@@ -1629,12 +1629,13 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 			return false, "", err
 		}
 		status, askedSignIn, err := t.phone.ApproveSeen(ctx, g)
+		// What the approval answered, beside what the grant said before the
+		// tap: a sign-in after "none" is the words not holding. Kept before
+		// the error, so a sign-in that then fails is still counted.
+		t.approvals[len(t.approvals)-1].AskedSignIn = askedSignIn
 		if err != nil {
 			return false, "", fmt.Errorf("the grant %s: %w", g.ID, err)
 		}
-		// What the approval answered, beside what the grant said before the
-		// tap: a sign-in after "none" is the words not holding.
-		t.approvals[len(t.approvals)-1].AskedSignIn = askedSignIn
 		*approved = g.ID
 		t.logf("grant %s approved on the phone: %s", g.ID, status)
 	}

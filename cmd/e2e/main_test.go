@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/kiff/agents/cmd/internal/testaccount"
 	"sync"
 
@@ -796,5 +797,29 @@ func TestTheModelSourceMovesEveryModelAndTheKeyItNeeds(t *testing.T) {
 	}
 	if _, err := useModelSource(context.Background(), "vertex"); err == nil || !strings.Contains(err.Error(), "anthropic or bedrock") {
 		t.Fatalf("an unknown source: %v", err)
+	}
+}
+
+// An approval that answers with a sign-in link says so, even when the
+// sign-in then fails: gate 4 counts the link, not how the sign-in went.
+func TestTheApprovalSaysItAskedASignInEvenWhenTheSignInFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/accounts/t1/grants/grt_1/approve" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":"approved","sign_in_url":"https://vendor.example/sign-in"}`))
+	}))
+	defer srv.Close()
+	p := &phone{Planque: &client{Base: srv.URL, HTTP: srv.Client()}, Tenant: "t1",
+		SignIn: func(context.Context, string) (string, error) {
+			return "", errors.New("the vendor's sign-in page failed")
+		}}
+	var g grant
+	g.ID, g.Digest, g.SignIn = "grt_1", "abc", "none"
+	_, asked, err := p.ApproveSeen(context.Background(), g)
+	if err == nil || !asked {
+		t.Fatalf("asked %t, err %v", asked, err)
 	}
 }
