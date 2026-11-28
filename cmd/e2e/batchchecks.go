@@ -45,6 +45,12 @@ type approvalSeen struct {
 	Grant, Draft string
 	Key          bool
 	Again        bool
+	// SignIn is what planque's grant said before the tap: "none" when
+	// approving it takes no sign-in at the vendor, "needed" when it does,
+	// "" where none applies or planque didn't say. AskedSignIn is whether
+	// the approval then answered with a sign-in link (the words hold).
+	SignIn      string
+	AskedSignIn bool
 }
 
 // connectAsksOf are the planque requests in a session's events, each paired

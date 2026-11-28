@@ -12,7 +12,7 @@ import (
 	"github.com/kiff/agents/eval"
 )
 
-// The bar for connecting an app (13 Nov): what every setup is held to, counted
+// The bar for connecting an app (13 Nov, gate 4 on 28 Nov): what every setup is held to, counted
 // from what the run did, never voted on.
 //
 //  1. One approval per app, plus its Card: the owner approves an app once, and
@@ -29,10 +29,17 @@ import (
 //     again. Distinct asks for one app are gate 1's to count, not a loop.
 //     And the taf is set up as its first version: a version drafted during
 //     setup (a repair, or the dial apart) is a loop.
+//  4. The words hold (28 Nov): what the owner read before the tap is what
+//     the tap does. A grant planque said takes no sign-in (sign_in "none")
+//     whose approval then answers with a sign-in link breaks it: the owner's
+//     Qonto step 3 read "no second sign-in" and got Qonto's sign-in page.
+//     Read from planque's own field, never from its words, so it holds in
+//     every language.
 const (
 	oneApprovalPerApp  = "one approval per app"
 	noRawErrorShown    = "no raw error reaches the person"
 	noLoopAfterRefusal = "no loop"
+	theWordsHold       = "the words hold"
 )
 
 // appOf names the app a request is for, so requests and approvals for the
@@ -86,7 +93,7 @@ type barRun struct {
 	dials []dialSeen
 }
 
-// gradeConnectBar grades the bar's three gates over the run. Each is skipped,
+// gradeConnectBar grades the bar's four gates over the run. Each is skipped,
 // with why, when the run didn't do what it grades.
 func gradeConnectBar(r barRun) []eval.CheckResult {
 	asks, approvals := r.asks, r.approvals
@@ -209,6 +216,27 @@ func gradeConnectBar(r barRun) []eval.CheckResult {
 		gate(noLoopAfterRefusal, eval.Grade{Why: strings.Join(loops, "; ")})
 	default:
 		gate(noLoopAfterRefusal, eval.Grade{Pass: true})
+	}
+
+	// 4. The words hold: a grant that said no sign-in, then asked for one.
+	var broke []string
+	said := false
+	for _, ap := range approvals {
+		if ap.SignIn == "" {
+			continue
+		}
+		said = true
+		if ap.SignIn == "none" && ap.AskedSignIn {
+			broke = append(broke, fmt.Sprintf("approval for %s said no sign-in, then answered with a sign-in link", ap.Grant))
+		}
+	}
+	switch {
+	case !said:
+		gate(theWordsHold, eval.Grade{Skipped: true, Why: "no approval said whether it takes a sign-in"})
+	case len(broke) > 0:
+		gate(theWordsHold, eval.Grade{Why: strings.Join(broke, "; ")})
+	default:
+		gate(theWordsHold, eval.Grade{Pass: true})
 	}
 	return out
 }
