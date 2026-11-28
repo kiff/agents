@@ -223,11 +223,15 @@ type Grant struct {
 	Status string `json:"status"`
 	// SignedIn: planque holds the grant's sign-in, or its key: adding tools
 	// takes an approval alone, with no second sign-in or key.
-	SignedIn bool     `json:"signed_in"`
-	Text     string   `json:"text"`
-	Digest   string   `json:"digest"`
-	Tools    []string `json:"tools"`
-	Reason   string   `json:"reason"`
+	SignedIn bool `json:"signed_in"`
+	// SignIn is whether approving it now takes a sign-in at the vendor:
+	// "needed" or "none", from the same state its words are; "" for a key's
+	// or the browser's grant (planque's sign_in).
+	SignIn string   `json:"sign_in"`
+	Text   string   `json:"text"`
+	Digest string   `json:"digest"`
+	Tools  []string `json:"tools"`
+	Reason string   `json:"reason"`
 	// Request is what the owner approved: the tools, as asked for.
 	Request struct {
 		Server string      `json:"server"`
@@ -306,38 +310,47 @@ func (p *Phone) GrantsProof(ctx context.Context) (string, error) {
 // whose sign-in planque already holds (its tools set after connecting
 // first) connects on approval, with no sign-in. It returns the status.
 func (p *Phone) ApproveAndSignIn(ctx context.Context, g Grant) (string, error) {
+	status, _, err := p.ApproveSeen(ctx, g)
+	return status, err
+}
+
+// ApproveSeen is ApproveAndSignIn, and whether planque's approval answered
+// with a sign-in link (a key given is no sign-in).
+func (p *Phone) ApproveSeen(ctx context.Context, g Grant) (status string, askedSignIn bool, err error) {
 	if g.Request.Kind == "api_key" && !g.SignedIn {
-		return p.GiveKey(ctx, g)
+		status, err := p.GiveKey(ctx, g)
+		return status, false, err
 	}
 	a, err := p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/approve", map[string]string{"digest": g.Digest})
 	if err != nil {
-		return "", err
+		return "", askedSignIn, err
 	}
 	if err := a.Err(); err != nil {
-		return "", fmt.Errorf("approve: %w", err)
+		return "", askedSignIn, fmt.Errorf("approve: %w", err)
 	}
 	if st, _ := a.Body["status"].(string); st == "connected" {
-		return "connected, with no second sign-in", nil
+		return "connected, with no second sign-in", false, nil
 	}
 	link, _ := a.Body["sign_in_url"].(string)
+	askedSignIn = link != ""
 	code, err := p.SignIn(ctx, link)
 	if err != nil {
-		return "", err
+		return "", askedSignIn, err
 	}
 	a, err = p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/confirm", map[string]string{"confirm": code})
 	if err != nil {
-		return "", err
+		return "", askedSignIn, err
 	}
 	if err := a.Err(); err != nil {
-		return "", fmt.Errorf("confirm: %w", err)
+		return "", askedSignIn, fmt.Errorf("confirm: %w", err)
 	}
 	switch st, _ := a.Body["status"].(string); st {
 	case "connected":
-		return "signed in at the vendor, confirmed: connected", nil
+		return "signed in at the vendor, confirmed: connected", true, nil
 	case "listed":
-		return "signed in at the vendor, confirmed: listed (the vendor's tools, for Setup to choose from)", nil
+		return "signed in at the vendor, confirmed: listed (the vendor's tools, for Setup to choose from)", true, nil
 	default:
-		return "", fmt.Errorf("after confirm the grant is %q", st)
+		return "", askedSignIn, fmt.Errorf("after confirm the grant is %q", st)
 	}
 }
 

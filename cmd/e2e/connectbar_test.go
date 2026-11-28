@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiff/agents/eval"
 	"github.com/kiff/agents/session"
 )
 
@@ -233,5 +234,67 @@ func TestACardReadAgainCountsOnce(t *testing.T) {
 	seen, _, _ = tt.readCard(component{Type: "approval", ID: "c4", Grant: "grt_1"}, grant{ID: "grt_1", Status: "connected"})
 	if !seen.Again {
 		t.Fatalf("a new card for an approved grant: %+v", seen)
+	}
+}
+
+// The owner's recorded setup threads of 13 Nov (A: Sheets and Gmail, C: Qonto),
+// each replayed through the bar: red on the old break, green on today's flow.
+func TestTheRecordedThreadsAgainstTheBar(t *testing.T) {
+	clean := []string{"Connect Google Sheets for Introduction drafts?", "Done: your taf drafts introductions on weekdays."}
+
+	// Thread A: Sheets approved and signed in, then a second Sheets sign-in
+	// asked on a new grant. One approval per app is red on that break.
+	sheets := func(grant string) connectAsk {
+		return connectAsk{Entry: "connector:managed:googlesheets", Uses: []string{"GOOGLESHEETS_BATCH_GET"}, Grant: grant}
+	}
+	gmail := connectAsk{Entry: "connector:managed:gmail", Uses: []string{"GMAIL_CREATE_EMAIL_DRAFT"}, Grant: "grt_g"}
+	old := barRun{asks: []connectAsk{sheets("grt_s1"), gmail, sheets("grt_s2")},
+		approvals: []approvalSeen{{Grant: "grt_s1"}, {Grant: "grt_g"}, {Grant: "grt_s2"}}, statements: clean}
+	if r := byName(gradeConnectBar(old))[oneApprovalPerApp]; r.Pass || !strings.Contains(r.Why, "connector:managed:googlesheets: 2 approval(s)") {
+		t.Errorf("thread A, a second Sheets sign-in: %+v", r)
+	}
+	// Today: each app approved once, the Card with one of them.
+	today := barRun{asks: []connectAsk{sheets("grt_s1"), gmail},
+		approvals: []approvalSeen{{Grant: "grt_s1"}, {Grant: "grt_g", Draft: "drf_1"}}, statements: clean}
+	if r := byName(gradeConnectBar(today))[oneApprovalPerApp]; !r.Pass {
+		t.Errorf("thread A, today: %+v", r)
+	}
+
+	// Thread C: Qonto reused from another taf's connection, so no approval
+	// for the app; the Card is its one approval. Green, and it stays so.
+	reuse := connectAsk{Reuse: "grt_q_other", Uses: []string{"list_client_invoices", "list_clients"}, Grant: "grt_q"}
+	c := byName(gradeConnectBar(barRun{asks: []connectAsk{reuse}, approvals: []approvalSeen{{Grant: "grt_q", Draft: "drf_c"}}, statements: clean}))
+	if !c[oneApprovalPerApp].Pass || !c[noLoopAfterRefusal].Pass {
+		t.Errorf("thread C, a reused connection: %+v", c)
+	}
+}
+
+// Gate 4, the words hold: read from planque's sign_in, never its words.
+// 28 Nov, the owner's Qonto step 3: "no second sign-in", then Qonto's page.
+func TestTheWordsHold(t *testing.T) {
+	qonto := []connectAsk{{Entry: "qonto", Uses: []string{"create_client_invoice"}, Grant: "grt_0ct"}}
+	grade := func(aps ...approvalSeen) eval.Grade {
+		return byName(gradeConnectBar(barRun{asks: qonto, approvals: aps}))[theWordsHold]
+	}
+	if r := grade(approvalSeen{Grant: "grt_0ct", SignIn: "none", AskedSignIn: true}); r.Pass || !strings.Contains(r.Why, "said no sign-in, then answered with a sign-in link") {
+		t.Errorf("said none, asked a sign-in: %+v", r)
+	}
+	// What it said is what it did: a sign-in it said was needed, or none it said wasn't.
+	if r := grade(approvalSeen{Grant: "grt_0ct", SignIn: "needed", AskedSignIn: true}); !r.Pass {
+		t.Errorf("said needed, asked a sign-in: %+v", r)
+	}
+	if r := grade(approvalSeen{Grant: "grt_0ct", SignIn: "none"}); !r.Pass {
+		t.Errorf("said none, connected: %+v", r)
+	}
+	// planque said nothing (a key, the browser, or before the field): skipped, with why.
+	if r := grade(approvalSeen{Grant: "grt_0ct", AskedSignIn: true}); !r.Skipped || r.Why == "" {
+		t.Errorf("nothing said: %+v", r)
+	}
+
+	// The card reads what the grant said before the tap.
+	tt := &test{}
+	seen, _, _ := tt.readCard(component{Type: "approval", ID: "c1", Grant: "grt_0ct"}, grant{ID: "grt_0ct", Status: "pending", SignIn: "none"})
+	if seen.SignIn != "none" {
+		t.Fatalf("the card's sign_in: %+v", seen)
 	}
 }

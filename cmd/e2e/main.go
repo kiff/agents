@@ -1628,7 +1628,11 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 		if err := t.madeGrant(ctx, g); err != nil {
 			return false, "", err
 		}
-		status, err := t.phone.ApproveAndSignIn(ctx, g)
+		status, askedSignIn, err := t.phone.ApproveSeen(ctx, g)
+		// What the approval answered, beside what the grant said before the
+		// tap: a sign-in after "none" is the words not holding. Kept before
+		// the error, so a sign-in that then fails is still counted.
+		t.approvals[len(t.approvals)-1].AskedSignIn = askedSignIn
 		if err != nil {
 			return false, "", fmt.Errorf("the grant %s: %w", g.ID, err)
 		}
@@ -1720,7 +1724,7 @@ func (t *test) readCard(c component, g grant) (seen approvalSeen, newDraft, rere
 	newDraft = c.Draft != "" && !slices.Contains(t.draftIDs, c.Draft)
 	nothingToDo := (g.Status == "connected" || g.Status == "listed") && !newDraft
 	again := nothingToDo && slices.ContainsFunc(t.approvals, func(a approvalSeen) bool { return a.Grant == c.Grant })
-	return approvalSeen{Grant: c.Grant, Draft: c.Draft, Key: g.Request.Kind == "api_key", Again: again}, newDraft, false
+	return approvalSeen{Grant: c.Grant, Draft: c.Draft, Key: g.Request.Kind == "api_key", Again: again, SignIn: g.SignIn}, newDraft, false
 }
 
 // errAPIReadsCapped stops a suite whose Setup can't read a key app's API
