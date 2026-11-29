@@ -185,6 +185,9 @@ const MaxWritesFor = 100
 // MaxTry bounds what an improvement is tried with, as tafs bounds it.
 const MaxTry = 500
 
+// MaxWithdraws bounds the versions a re-point withdraws.
+const MaxWithdraws = 10
+
 // MaxKeepBoth bounds a result's taf.keep_both: apps, and an app's name.
 var MaxKeepBoth = struct{ Apps, Name int }{10, 60}
 
@@ -217,12 +220,15 @@ func checkBrowse(b *Browse) error {
 	if way != b.Way {
 		return fmt.Errorf("taf.browse.reason %s goes with %s, not %s", b.Reason, way, b.Way)
 	}
-	if b.Reason == "schedule" {
-		if !hhmm.MatchString(b.Time) {
-			return fmt.Errorf(`taf.browse.time is the first scheduled run as "HH:MM" in the account's time zone, with reason schedule`)
-		}
-	} else if b.Time != "" {
-		return fmt.Errorf("taf.browse.time goes only with reason schedule")
+	// As tafs reads it: trimmed, and only with schedule (for any other
+	// reason tafs ignores it, so it's dropped here too).
+	b.Time = strings.TrimSpace(b.Time)
+	if b.Reason != "schedule" {
+		b.Time = ""
+		return nil
+	}
+	if !hhmm.MatchString(b.Time) {
+		return fmt.Errorf(`taf.browse.time is the first scheduled run as "HH:MM" in the account's time zone, with reason schedule`)
 	}
 	return nil
 }
@@ -961,6 +967,9 @@ func (c Component) check() error {
 			}
 			if c.Taf.Repoints > 0 && c.Taf.Draft == "" {
 				return fmt.Errorf("taf.repoints re-points that version at its new draft: taf.draft is required with it")
+			}
+			if len(c.Taf.Withdraws) > MaxWithdraws {
+				return fmt.Errorf("taf.withdraws names at most %d versions", MaxWithdraws)
 			}
 			if len(c.Taf.Withdraws) > 0 && c.Taf.Repoints == 0 {
 				return fmt.Errorf("taf.withdraws goes with taf.repoints: the versions made by mistake for the change being re-pointed")

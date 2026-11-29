@@ -644,14 +644,14 @@ func TestTheImprovementFieldsRefuseWhatTafsRefuses(t *testing.T) {
 		return `{"type":"result","id":"n","text":"t","taf":{"agent":"scout","name":"Scout","draft":"drf_01","unscheduled":true,"kickoff":"k",` + extra + `}}`
 	}
 	for in, want := range map[string]string{
-		imp(`"try":"` + strings.Repeat("x", show.MaxTry+1) + `"`):                   "at most",
-		imp(`"browse":{"way":"cloud","reason":"signed_in"}`):                        "goes with chrome",
-		imp(`"browse":{"way":"car","reason":"door"}`):                               `"cloud"`,
-		imp(`"browse":{"way":"cloud","reason":"because"}`):                          "never your own words",
-		imp(`"browse":{"way":"cloud","reason":"schedule"}`):                         "HH:MM",
-		imp(`"browse":{"way":"cloud","reason":"door","time":"09:30"}`):              "only with reason schedule",
-		imp(`"keep_both":["a","b","c","d","e","f","g","h","i","j","k"]`):            "at most 10",
-		imp(`"keep_both":["` + strings.Repeat("x", show.MaxKeepBoth.Name+1) + `"]`): "at most",
+		imp(`"try":"` + strings.Repeat("x", show.MaxTry+1) + `"`):                     "at most",
+		imp(`"browse":{"way":"cloud","reason":"signed_in"}`):                          "goes with chrome",
+		imp(`"browse":{"way":"car","reason":"door"}`):                                 `"cloud"`,
+		imp(`"browse":{"way":"cloud","reason":"because"}`):                            "never your own words",
+		imp(`"browse":{"way":"cloud","reason":"schedule"}`):                           "HH:MM",
+		imp(`"draft":"drf_9","repoints":4,"withdraws":[5,6,7,8,9,10,11,12,13,14,15]`): "at most 10",
+		imp(`"keep_both":["a","b","c","d","e","f","g","h","i","j","k"]`):              "at most 10",
+		imp(`"keep_both":["` + strings.Repeat("x", show.MaxKeepBoth.Name+1) + `"]`):   "at most",
 		imp(`"repoints":4`):                                 "taf.draft is required",
 		imp(`"repoints":-1`):                                "number of the version",
 		imp(`"draft":"drf_9","withdraws":[5]`):              "goes with taf.repoints",
@@ -666,5 +666,18 @@ func TestTheImprovementFieldsRefuseWhatTafsRefuses(t *testing.T) {
 		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in[strings.Index(in, `"note"`)+0:], err, want)
 		}
+	}
+}
+
+// browse.time is read as tafs reads it: trimmed, and dropped for any reason
+// but schedule.
+func TestBrowseTimeIsReadAsTafsReadsIt(t *testing.T) {
+	c, err := show.Parse(json.RawMessage(`{"type":"result","id":"v","text":"t","taf":{"agent":"scout-aaa1","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"n","browse":{"way":"cloud","reason":"schedule","time":" 08:00 "}}}`))
+	if err != nil || c.Taf.Browse.Time != "08:00" {
+		t.Fatalf("a schedule's time, trimmed: %v %+v", err, c.Taf)
+	}
+	c, err = show.Parse(json.RawMessage(`{"type":"result","id":"v","text":"t","taf":{"agent":"scout-aaa1","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"n","browse":{"way":"cloud","reason":"door","time":"09:30"}}}`))
+	if err != nil || c.Taf.Browse.Time != "" {
+		t.Fatalf("a door's time, dropped: %v %+v", err, c.Taf)
 	}
 }
