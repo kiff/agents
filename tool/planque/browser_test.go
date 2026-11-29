@@ -179,3 +179,38 @@ func TestAWebsiteTafsAnswerSaysTheWayPlanqueMadeIt(t *testing.T) {
 		t.Fatalf("no browser in the answer: %v", got)
 	}
 }
+
+// A Chrome name that isn't one the owner paired, or none when several are
+// paired, is planque's to refuse: the tool passes planque's refusal to Coach
+// as it came, with nothing made, so Coach asks the owner which Chrome from the
+// paired list instead of guessing one.
+func TestAChromeNameNotOnThePairedListIsRefusedByPlanque(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got struct {
+			Browser struct {
+				ChromeName string `json:"chrome_name"`
+			} `json:"browser"`
+		}
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &got)
+		w.Header().Set("Content-Type", "application/json")
+		if got.Browser.ChromeName != "tafs chrome MacBook" {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error":"no paired Chrome is named \"` + got.Browser.ChromeName + `\": name one of the paired Chromes in browser.chrome_name"}`))
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(`{"grant":{"id":"grt_ok","status":"pending","request":{"browser":{"sites":["otto.de"],"driver":"extension","chrome_name":"tafs chrome MacBook"}}}}`))
+	}))
+	t.Cleanup(srv.Close)
+	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+	ask := func(name string) (string, bool) {
+		return call(t, tl, `{"action":"request","entry":"browser@1","agent":"a1","taf_name":"T","browser":{"sites":["otto.de"],"driver":"extension","chrome_name":"`+name+`"},"tools":[{"tool":"browse_open","title":"Open a page"}]}`)
+	}
+	if text, isErr := ask("Work PC"); !isErr || !strings.Contains(text, "planque answered 400") || !strings.Contains(text, "name one of the paired Chromes") || strings.Contains(text, "grt_") {
+		t.Fatalf("a Chrome not paired: %s", text)
+	}
+	if text, isErr := ask("tafs chrome MacBook"); isErr || !strings.Contains(text, `"way":"chrome"`) {
+		t.Fatalf("the paired Chrome: %s", text)
+	}
+}
