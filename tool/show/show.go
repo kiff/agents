@@ -121,6 +121,11 @@ type Taf struct {
 	// Notes are the taf's instructions from the owner for the new version,
 	// in full; empty keeps them as they are (an improvement).
 	Notes string `json:"notes,omitempty"`
+	// How is the job's own instructions for the new version, rewritten in
+	// full (an improvement of a taf with its own job): the paragraph from
+	// setup that every run reads before the owner's, its sites and start
+	// pages included. Empty keeps them; tafs cloud keeps each version's.
+	How string `json:"how,omitempty"`
 	// Unscheduled says a new taf's tools can't find its work by themselves,
 	// so it gets no schedule: the owner hands it work in its chat
 	// (kiff/tafs#138). An improvement keeps the taf's schedule.
@@ -490,6 +495,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"improves":{"type":"string","description":"the tafs id of the taf this is the next version of"},` +
 			`"note":{"type":"string","description":"what changed, in the owner's language (an improvement)"},` +
 			`"notes":{"type":"string","description":"the taf's full new instructions from the owner (an improvement); omit to keep them"},` +
+			`"how":{"type":"string","description":"an improvement of a taf with its own job: its job's own instructions (the paragraph every run reads before the owner's, its sites included), rewritten in full when the change touches what they say; omit to keep them"},` +
 			`"summary":{"type":"string","description":"one short line on what the taf does, in the owner's language: its job line once it goes live"},` +
 			`"unscheduled":{"type":"boolean","description":"a new taf whose tools can't find its work by themselves: no schedule, the owner hands it work in its chat"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner"},` +
@@ -580,7 +586,7 @@ func (c *Component) clean() {
 		}
 	}
 	if t := c.Taf; t != nil {
-		t.Name, t.Summary, t.Note, t.Notes = s(t.Name), s(t.Summary), s(t.Note), s(t.Notes)
+		t.Name, t.Summary, t.Note, t.Notes, t.How = s(t.Name), s(t.Summary), s(t.Note), s(t.Notes), s(t.How)
 		t.Kickoff, t.Instructions = s(t.Kickoff), s(t.Instructions)
 	}
 }
@@ -785,8 +791,8 @@ func (c Component) check() error {
 			if !refPattern.MatchString(c.Taf.Draft) {
 				return fmt.Errorf("taf.draft is the taf's KIFF draft id, the one the owner confirmed")
 			}
-			if c.Taf.Note != "" || c.Taf.Notes != "" {
-				return fmt.Errorf("taf.note and taf.notes are for an improvement (taf.improves)")
+			if c.Taf.Note != "" || c.Taf.Notes != "" || c.Taf.How != "" {
+				return fmt.Errorf("taf.note, taf.notes and taf.how are for an improvement (taf.improves); a new taf's own instructions are taf.instructions")
 			}
 			// A new taf carries the job drafted with the owner, never one
 			// of a fixed list (kiff/tafs#476).
@@ -830,7 +836,16 @@ func (c Component) check() error {
 				return fmt.Errorf("taf.job is the taf's job, as tafs has it")
 			}
 			if c.Taf.Kickoff != "" || c.Taf.Instructions != "" || c.Taf.Cron != "" {
-				return fmt.Errorf("taf.kickoff, taf.instructions and taf.cron are for a new taf; an improvement changes its notes")
+				return fmt.Errorf("taf.kickoff, taf.instructions and taf.cron are for a new taf; an improvement changes its notes, and its job's own instructions as taf.how")
+			}
+			if c.Taf.How != "" {
+				// A starter job's instructions are tafs's, never rewritten.
+				if c.Taf.Job != "custom" {
+					return fmt.Errorf("taf.how is for a taf with its own job (taf.job custom): a starter job's instructions stay as tafs has them")
+				}
+				if err := text("taf.how", c.Taf.How, false, MaxNotes); err != nil {
+					return err
+				}
 			}
 			if c.Taf.Unscheduled {
 				return fmt.Errorf("taf.unscheduled is for a new taf: an improvement keeps its schedule")
