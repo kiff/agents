@@ -843,7 +843,7 @@ func (c Component) check() error {
 				if c.Taf.Job != "custom" {
 					return fmt.Errorf("taf.how is for a taf with its own job (taf.job custom): a starter job's instructions stay as tafs has them")
 				}
-				if err := text("taf.how", c.Taf.How, false, MaxJob); err != nil {
+				if err := text("taf.how", c.Taf.How, false, MaxNotes); err != nil {
 					return err
 				}
 			}

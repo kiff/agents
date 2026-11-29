@@ -575,7 +575,7 @@ func TestAnImprovementRewritesItsJobsOwnInstructionsAsHow(t *testing.T) {
 		`{"type":"result","id":"s","taf":{"agent":"refunds-k3f9","name":"Refunds","job":"refunds","improves":"taf-0123456789abcdef0123","note":"x","how":"x"},"text":"Ready."}`: "a taf with its own job",
 		// An improvement still never sends taf.instructions; the words point to how.
 		`{"type":"result","id":"i","taf":{"agent":"scout-k3f9","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"x","instructions":"x"},"text":"Ready."}`:                                 "as taf.how",
-		`{"type":"result","id":"l","taf":{"agent":"scout-k3f9","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"x","how":"` + strings.Repeat("x", show.MaxJob+1) + `"},"text":"Ready."}`: "at most",
+		`{"type":"result","id":"l","taf":{"agent":"scout-k3f9","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"x","how":"` + strings.Repeat("x", show.MaxNotes+1) + `"},"text":"Ready."}`: "at most",
 	} {
 		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in[:min(len(in), 80)], err, want)
