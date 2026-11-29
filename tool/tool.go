@@ -53,6 +53,11 @@ const (
 	// as an event of the vendor's app (the slow-tools design): the run
 	// pauses as for a card, and the event, matched by its key, answers it.
 	StateWaiting = "waiting"
+	// StateBusy is a call the connection didn't take because it was busy
+	// with another of the same connection's calls (planque's browser_busy,
+	// sent: false): nothing was sent, so it never counts as a failure, and
+	// the gateway tool has already waited and called once more.
+	StateBusy = "busy"
 	// StateFailed is a call KIFF couldn't decide or send: like a held or a
 	// refused one, it never reached the vendor. Every other state
 	// (forwarded, forwarding, sending, unknown, and deciding, which is "not

@@ -45,6 +45,7 @@ const (
 	OutcomeDone     = "done"
 	OutcomeFailed   = "failed"
 	OutcomeNotMade  = "not made: it was sent beside a read"
+	OutcomeBusy     = "not sent: its connection was busy with another call"
 	OutcomeHeld     = "held by KIFF for the owner"
 	OutcomeRefused  = "refused by KIFF, not sent"
 	OutcomeApproved = "held by KIFF, approved by the owner, then sent once: done"
@@ -101,6 +102,8 @@ func outcome(r ToolResultBody, answer string) string {
 		return "held by KIFF, " + answer + ", not sent"
 	case r.State == tool.StateRefused:
 		return OutcomeRefused
+	case r.State == tool.StateBusy:
+		return OutcomeBusy
 	case r.State == "unknown":
 		return "sent, but whether it took effect is unknown"
 	case r.IsError:

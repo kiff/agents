@@ -59,6 +59,17 @@ COMPLETED, ERROR and CANCELLED are final.
   it's refused back to the model unmade (`agent.OneAtATime`, recorded and
   streamed `not_made`), and the reads in that turn still run. Acts side by side
   go together. The agent's own tools (its notes, the chat's components) don't count.
+- **One page at a time.** A turn's browser calls to the same connection (a
+  planque browser grant's tools, `browse_<verb>_<grant>`: `agent.BrowserLane`)
+  go one after another, in the order the model wrote them, whatever the taf's
+  instructions say. Every other call goes side by side.
+- **A busy connection isn't a failure.** When a connection answers that it's
+  busy with another call and sent nothing (planque's `browser_busy`, with
+  `sent: false` and `retry_after`), the gateway tool waits that long (at most
+  `kiff.MaxBusyWait` seconds) and makes the call once more, as an operation of
+  its own. An answer still busy goes back to the model with the state `busy`
+  (`tool.StateBusy`, kept with the run's messages), and never counts toward the
+  run's failures below.
 - **Stop after a refused call.** For every call to an app through KIFF's
   gateway, whatever the taf's instructions say (`agent/stopped.go`): while a
   read of the run failed (an error from the vendor or KIFF, and not read

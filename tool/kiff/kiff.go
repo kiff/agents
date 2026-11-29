@@ -249,6 +249,20 @@ func (t *gatewayTool) ResultSchema() json.RawMessage { return t.result }
 // the result's _meta.
 func (t *gatewayTool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
 	out, m, err := t.callMeta(ctx, input)
+	// Its connection was busy with another call (nothing sent): wait the
+	// time it said, then call once more. Still busy, the model gets that
+	// answer, which never counts as a failure (tool.StateBusy).
+	if err == nil && m.busy > 0 && m.busy <= MaxBusyWait {
+		select {
+		case <-ctx.Done():
+			return out, nil
+		case <-time.After(time.Duration(m.busy) * BusyUnit):
+		}
+		// Nothing was sent, and the first operation's answer is the
+		// refusal, so it goes as an operation of its own, as a step sent
+		// again after the owner's Resume does (pause.go).
+		out, m, err = t.callMeta(tool.WithCall(ctx, tool.CallFrom(ctx)+"\x00busy"), withoutOperation(input))
+	}
 	if err == nil {
 		out = t.waitPaused(ctx, input, out, m.paused)
 	}
@@ -385,6 +399,7 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 	}
 	if res.IsError {
 		m.paused = pausedOf(res.Structured)
+		m.busy = busyOf(res.Structured)
 	}
 	if len(images) > 0 {
 		// The record keeps the text alone: said, so a run resumed from it knows an image was
@@ -400,6 +415,9 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 			path = name
 		}
 		out.Resource = str(atPath(input, path))
+	}
+	if m.busy > 0 {
+		out.State = tool.StateBusy
 	}
 	if _, trial := run.TrialFrom(ctx); trial {
 		// A trial never pauses: KIFF answers its writes with a decision. It
@@ -482,6 +500,9 @@ const MetaKey = "dev.kiff/call"
 // meta is what this client reads at MetaKey.
 type meta struct {
 	State string `json:"state"`
+	// busy is the seconds a connection busy with another call (planque's
+	// browser_busy, nothing sent) said to wait: 0 for any other answer.
+	busy int
 	// Retry "same_call" means the call has no final outcome yet: repeating
 	// it gets the answer.
 	Retry      string          `json:"retry"`
@@ -758,3 +779,28 @@ func scrub(err error, key string) error {
 	}
 	return errors.New(strings.ReplaceAll(err.Error(), key, "[key]"))
 }
+
+// MaxBusyWait is the longest wait, in seconds, the gateway tool takes for a
+// busy connection before calling once more: a longer one goes back to the
+// model as said.
+const MaxBusyWait = 30
+
+// busyOf is the seconds to wait that a connection's refusal says when it was
+// busy with another call and sent nothing (planque's browser_busy, sent:
+// false, retry_after), or 0.
+func busyOf(structured json.RawMessage) int {
+	var sc struct {
+		RefusedBy  string `json:"refused_by"`
+		Code       string `json:"code"`
+		Sent       *bool  `json:"sent"`
+		RetryAfter int    `json:"retry_after"`
+	}
+	if json.Unmarshal(structured, &sc) != nil || sc.RefusedBy != "connection" || sc.Code != "browser_busy" || sc.Sent == nil || *sc.Sent || sc.RetryAfter < 1 {
+		return 0
+	}
+	return sc.RetryAfter
+}
+
+// BusyUnit is what a connection's retry_after counts in: a second (a
+// variable for tests).
+var BusyUnit = time.Second
