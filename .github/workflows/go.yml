@@ -34,19 +34,40 @@ jobs:
       - name: The result fields match tafs cloud's
         # tool/show/testdata/tafs-result-fields.json is the contract with tafs cloud: every taf field
         # it reads from a Coach result. kiff/tafs keeps the same file as contracts/coach-result-fields.json
-        # and its CI compares it with this one; this compares that one with ours, so a field added on one
-        # side alone fails a build, not a run. Until tafs holds its copy, this says so and passes.
+        # and compares it with ours the same way. A change to the contract lands one side first, so:
+        # - a pull request passes when tafs' copy equals this PR's copy (it follows) or its base's
+        #   (it leads, and tafs must follow), and fails on drift it neither made nor mends;
+        # - a push to main only reports a difference, so it never holds a deploy back;
+        # - contract.yml's nightly run fails on any difference, so a side left behind is seen the next
+        #   morning (not here: a scheduled Go run would start a deploy).
+        # Any failed fetch fails the step, a missing file (404) too: both sides keep their copy.
         run: |
           set -euo pipefail
+          ours=tool/show/testdata/tafs-result-fields.json
           url=https://raw.githubusercontent.com/kiff/tafs/main/contracts/coach-result-fields.json
-          if ! curl -sfL --max-time 20 "$url" -o tafs-copy.json; then
-            echo "::notice::kiff/tafs has no contracts/coach-result-fields.json yet: nothing to compare"
-            exit 0
-          fi
-          if ! diff <(jq -S . tool/show/testdata/tafs-result-fields.json) <(jq -S . tafs-copy.json); then
-            echo "::error::the result fields differ from kiff/tafs' contracts/coach-result-fields.json: change both together"
+          code=$(curl -sL --max-time 20 -o tafs-copy.json -w '%{http_code}' "$url" || echo 000)
+          if [ "$code" != 200 ]; then
+            echo "::error::couldn't read kiff/tafs' contracts/coach-result-fields.json (HTTP $code)"
             exit 1
           fi
+          same() { diff -q <(jq -S . "$1") <(jq -S . tafs-copy.json) >/dev/null; }
+          if same "$ours"; then exit 0; fi
+          diff <(jq -S . "$ours") <(jq -S . tafs-copy.json) || true
+          case "$EVENT" in
+            pull_request)
+              git fetch --no-tags --depth=1 origin "$BASE"
+              if git show "origin/$BASE:$ours" > base-copy.json 2>/dev/null && same base-copy.json; then
+                echo "::notice::this pull request changes the result fields: kiff/tafs' contracts/coach-result-fields.json must follow"
+                exit 0
+              fi
+              echo "::error::the result fields differ from kiff/tafs' contracts/coach-result-fields.json, and this pull request doesn't bring them together: change both together"
+              exit 1 ;;
+            *)
+              echo "::warning::the result fields differ from kiff/tafs' contracts/coach-result-fields.json: one side must follow" ;;
+          esac
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
