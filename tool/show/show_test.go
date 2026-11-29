@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -545,6 +546,39 @@ func TestARuleNamesItsToolAndCurrency(t *testing.T) {
 	for _, f := range []string{`"title":{"type":"string","description":"the tool`, `"currency":{`, `"per_label":{`} {
 		if !strings.Contains(string(spec.InputSchema), f) {
 			t.Fatalf("the schema has no %s", f)
+		}
+	}
+}
+
+// An improvement of a taf with its own job may rewrite that job's own
+// instructions in full (taf.how), which tafs keeps for the version: the card
+// carries them as sent. A new taf's are taf.instructions, and a starter
+// job's are tafs's, so neither takes how.
+func TestAnImprovementRewritesItsJobsOwnInstructionsAsHow(t *testing.T) {
+	how := "You find things for the owner on public pages of these six sites only: amazon.fr, sncf-connect.com, thetrainline.com, ouigo.com, mediamarkt.de and otto.de. You may open a site's own search address."
+	raw := `{"type":"result","id":"v4","taf":{"agent":"scout-k3f9","name":"Shopping scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"Six sites, and search.","how":` + strconv.Quote(how) + `},"text":"Version 4 is ready to try."}`
+	c, err := show.Parse(json.RawMessage(raw))
+	if err != nil {
+		t.Fatalf("an improvement with how: %v", err)
+	}
+	if c.Taf == nil || c.Taf.How != how {
+		t.Fatalf("the card's how: %+v", c.Taf)
+	}
+	out, err := json.Marshal(c)
+	if err != nil || !strings.Contains(string(out), `"how":`) {
+		t.Fatalf("how isn't passed on with the card: %s %v", out, err)
+	}
+	for in, want := range map[string]string{
+		// A new taf: its own instructions are taf.instructions.
+		`{"type":"result","id":"n","taf":{"agent":"scout","name":"Scout","draft":"drf_01","unscheduled":true,"kickoff":"Find things.","how":"x"},"text":"Ready."}`: "taf.how are for an improvement",
+		// A starter job's instructions are tafs's own.
+		`{"type":"result","id":"s","taf":{"agent":"refunds-k3f9","name":"Refunds","job":"refunds","improves":"taf-0123456789abcdef0123","note":"x","how":"x"},"text":"Ready."}`: "a taf with its own job",
+		// An improvement still never sends taf.instructions; the words point to how.
+		`{"type":"result","id":"i","taf":{"agent":"scout-k3f9","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"x","instructions":"x"},"text":"Ready."}`:                                 "as taf.how",
+		`{"type":"result","id":"l","taf":{"agent":"scout-k3f9","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"x","how":"` + strings.Repeat("x", show.MaxJob+1) + `"},"text":"Ready."}`: "at most",
+	} {
+		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", in[:min(len(in), 80)], err, want)
 		}
 	}
 }
