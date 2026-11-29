@@ -107,7 +107,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"With either, taf_name is the taf's name as the owner will read it (e.g. Overdue invoice reminders): the approval names the taf by it, never by its agent id. " +
 			"When the account already has a connected grant to the vendor (grants with no agent lists them), request {reuse: <its id>, name or agent, taf_name, tools} instead: the new taf's grant uses that sign-in or key, and the owner approves the tools alone; " +
 			"a provider's app (entry) is reused with tools: [] and nothing more (no entry, uses or setup_reads), its tools picked after from catalog {grant}; " +
-			"A taf that works on websites: request {entry: \"browser@1\", name or agent, taf_name, browser: {sites, currency?}, tools}, where sites are only the hosts the owner named, currency only with browse_pay, and tools are planque's browse_open, browse_read, browse_act, browse_checkout and browse_pay, each {tool, title}; " +
+			"A taf that works on websites: request {entry: \"browser@1\", name or agent, taf_name, browser: {sites, currency?, driver?, chrome_name?}, tools}, where sites are only the hosts the owner named, currency only with browse_pay, driver \"extension\" for the owner's own Chrome (none for planque's hosted browser, which runs it whenever it's offered), and chrome_name, with that driver, the paired Chrome the owner chose, as its name is listed, when more than one is paired; the answer's way (chrome, with its chrome_name, or hosted) is where planque made it run: tell the owner that way, never the one you meant to ask for, and tools are planque's browse_open, browse_read, browse_act, browse_checkout and browse_pay, each {tool, title}; " +
 			"in the owner's own Chrome, browse_hand and browse_hand_result too, only when a step is the person's to do in the page (a card number, a check, a click the taf mustn't make): the taf hands it over and reads their answer, never doing that step itself. " +
 			"ask for a new sign-in or key only when there's none, planque refuses the reuse, or the owner wants another account at the app: request {entry, new_sign_in: true} (planque reuses a held sign-in to the app otherwise, the same account). Each tool is {tool, name?, title, read_only?, setup_reads?, amount_argument?, amount_unit?, amount_scale?, resource_argument?, unit_lookup?, fixed_arguments?, arguments?}: " +
 			"title says what the tool does, in the owner's words and language, on one line (e.g. Reply to a ticket, Read an event): the owner's approval, KIFF's Card and the record name the tool by it, never by its name. " +
@@ -181,7 +181,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"apps":{"type":"array","description":"the apps to search in, by their app slugs; none searches every app (search)","items":{"type":"string"}},` +
 			`"entry":{"type":"string","description":"a catalog entry from search, such as connector:composio:gmail: the app to connect (request, instead of server or api), or whose events to list before connecting (events; or grant, once connected), or whose guide to read (guide)"},` +
 			`"uses":{"type":"array","items":{"type":"string"},"maxItems":20,"description":"with request {entry}: the slugs of the app's tools the taf will use, as search named them: the sign-in asks only for what they need"},` +
-			`"browser":{"type":"object","description":"with request {entry: browser@1}: the sites the taf's browser may open, only the hosts the owner named, and the one currency browse_pay pays in","properties":{"sites":{"type":"array","items":{"type":"string"},"maxItems":20},"currency":{"type":"string"}}},` +
+			`"browser":{"type":"object","description":"with request {entry: browser@1}: the sites the taf's browser may open, only the hosts the owner named, the one currency browse_pay pays in, driver extension for the owner's own Chrome (omit it for planque's hosted browser), and with it chrome_name, the paired Chrome the owner chose, as its name is listed, when more than one is paired","properties":{"sites":{"type":"array","items":{"type":"string"},"maxItems":20},"currency":{"type":"string"},"driver":{"type":"string","enum":["extension"]},"chrome_name":{"type":"string","maxLength":64}}},` +
 			`"new_sign_in":{"type":"boolean","description":"with request {entry} for a provider's app: a sign-in of its own, so the owner can choose another account at the app; without it, a sign-in the account already holds to the app is reused"},` +
 			`"setup_reads":{"type":"array","items":{"type":"string"},"maxItems":10,"description":"with a first request that connects first, {entry} or {server} with tools []: your own setup reads, by the vendor's tool names; the owner approves them with the sign-in"},` +
 			`"arguments":{"type":"object","description":"the read's arguments (read)"},` +
@@ -307,9 +307,20 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			var b struct {
 				Sites    []string `json:"sites"`
 				Currency string   `json:"currency"`
+				Driver   *string  `json:"driver"`
+				Chrome   *string  `json:"chrome_name"`
 			}
 			if json.Unmarshal(in.Browser, &b) != nil || len(b.Sites) == 0 {
 				return tool.Result{Text: "browser.sites are the hosts the owner named (e.g. [\"shop.example\"]); planque's browser opens only those", IsError: true}, nil
+			}
+			// The owner's own Chrome is asked for by name: without it, planque
+			// runs the taf in its hosted browser whenever that's offered.
+			if b.Driver != nil && *b.Driver != DriverExtension {
+				return tool.Result{Text: "browser.driver is \"" + DriverExtension + "\" for the owner's own Chrome, or left out for planque's hosted browser", IsError: true}, nil
+			}
+			// A Chrome is named only for the owner's own Chrome, as the owner chose it.
+			if b.Chrome != nil && (b.Driver == nil || *b.Chrome == "") {
+				return tool.Result{Text: "browser.chrome_name goes with driver \"" + DriverExtension + "\": the paired Chrome the owner chose, as its name is listed", IsError: true}, nil
 			}
 			if len(in.Tools) == 0 || string(in.Tools) == "null" || string(in.Tools) == "[]" {
 				return tool.Result{Text: "a website taf names its tools: browse_open and browse_read to read, browse_act to fill in and click, browse_checkout and browse_pay to pay, browse_hand and browse_hand_result to hand the person a step that is theirs (the owner's Chrome only), each {tool, title}", IsError: true}, nil
@@ -604,6 +615,16 @@ const NoKeyTools = "a key request (api) names the job's operations as tools, by 
 // websites, limited to the sites the owner named.
 const BrowserEntry = "browser@1"
 
+// DriverExtension asks planque to run a website taf in the owner's own Chrome
+// (the tafs extension) instead of its hosted browser.
+const DriverExtension = "extension"
+
+// A website taf's way, as its grant says it (grantView.Way).
+const (
+	WayChrome = "chrome"
+	WayHosted = "hosted"
+)
+
 // NoTafName is the refusal of a new taf's request without taf_name.
 const NoTafName = "request with name (a new taf) also needs taf_name, the taf's name as the owner will read it (e.g. Refunds): the approval names the taf by it, never by its agent id. Nothing was sent: add it and ask again."
 
@@ -768,10 +789,16 @@ type grantView struct {
 	// the request's connector). Coach says so before the owner signs in, and
 	// never calls the connection read-only (kiff/tafs connect-an-app@28).
 	UsualAccess bool `json:"usual_access,omitempty"`
+	// Way is where a website taf's grant runs, as planque made it: "chrome"
+	// (the owner's own Chrome, named by Chrome) or "hosted" (planque's hosted
+	// browser). Coach tells the owner this way, never the one it meant to ask
+	// for: with both offered, a request that names no driver runs hosted.
+	Way    string `json:"way,omitempty"`
+	Chrome string `json:"chrome_name,omitempty"`
 }
 
-// UnmarshalJSON reads planque's grant, with its connector's usual_access
-// lifted to the top, where the model reads it.
+// UnmarshalJSON reads planque's grant, with its connector's usual_access and
+// a website taf's way lifted to the top, where the model reads them.
 func (g *grantView) UnmarshalJSON(b []byte) error {
 	type plain grantView
 	var v struct {
@@ -780,6 +807,10 @@ func (g *grantView) UnmarshalJSON(b []byte) error {
 			Connector struct {
 				UsualAccess bool `json:"usual_access"`
 			} `json:"connector"`
+			Browser *struct {
+				Driver     string `json:"driver"`
+				ChromeName string `json:"chrome_name"`
+			} `json:"browser"`
 		} `json:"request"`
 	}
 	if err := json.Unmarshal(b, &v); err != nil {
@@ -787,6 +818,12 @@ func (g *grantView) UnmarshalJSON(b []byte) error {
 	}
 	*g = grantView(v.plain)
 	g.UsualAccess = g.UsualAccess || v.Request.Connector.UsualAccess
+	if br := v.Request.Browser; br != nil {
+		g.Way, g.Chrome = WayHosted, ""
+		if br.Driver == DriverExtension {
+			g.Way, g.Chrome = WayChrome, br.ChromeName
+		}
+	}
 	return nil
 }
 
