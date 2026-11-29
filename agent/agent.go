@@ -924,6 +924,10 @@ func resultBlock(r ToolResultBody) model.Block {
 		// Kept with the run's messages, so a continued run still tells a call
 		// refused outside the Card from one that failed (stopped.go).
 		b.State = tool.StateRefused
+	case r.State == tool.StateBusy:
+		// Kept with the run's messages, so a continued run doesn't count a
+		// busy connection's answer as a failure either (stopped.go).
+		b.State = tool.StateBusy
 	case r.State == tool.StateHeld || r.State == tool.StateAwaiting || r.State == tool.StateWaiting:
 		// Held inside the agent (Your step, a card, a wait): nothing came of it
 		// yet, so it backs no claim (doneIn), and a continued run reads it as
@@ -1817,25 +1821,47 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			reads = true
 		}
 	}
+	runOne := func(i int, c model.Block) {
+		began := time.Now()
+		if reads && acts(byName[c.Tool], c.Input) {
+			results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: OneAtATime, IsError: true}, NotMade: true}
+			results[i].batch = len(calls)
+			return
+		}
+		// After a refused call, the run doesn't work around it: unmade, with words to stop on.
+		if why := stops.check(byName[c.Tool], c.Tool, c.Input); why != "" {
+			results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: why, IsError: true}, NotMade: true}
+			results[i].batch = len(calls)
+			return
+		}
+		results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: call(ctx, byName[c.Tool], c, a.maxToolResult())}
+		results[i].took, results[i].batch = time.Since(began), len(calls)
+	}
+	// A turn's browser calls to the same connection go one after another, in
+	// the order the model wrote them: a person's Chrome or a shop takes one
+	// page at a time, whatever the taf's own instructions say (a run that
+	// opened five pages at once was refused busy four times). Every other
+	// call goes side by side, as before.
 	var wg sync.WaitGroup
+	lanes := map[string][]int{}
 	for i, c := range calls {
+		if lane := BrowserLane(c.Tool); lane != "" {
+			lanes[lane] = append(lanes[lane], i)
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			began := time.Now()
-			if reads && acts(byName[c.Tool], c.Input) {
-				results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: OneAtATime, IsError: true}, NotMade: true}
-				results[i].batch = len(calls)
-				return
+			runOne(i, c)
+		}()
+	}
+	for _, idx := range lanes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, i := range idx {
+				runOne(i, calls[i])
 			}
-			// After a refused call, the run doesn't work around it: unmade, with words to stop on.
-			if why := stops.check(byName[c.Tool], c.Tool, c.Input); why != "" {
-				results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: why, IsError: true}, NotMade: true}
-				results[i].batch = len(calls)
-				return
-			}
-			results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: call(ctx, byName[c.Tool], c, a.maxToolResult())}
-			results[i].took, results[i].batch = time.Since(began), len(calls)
 		}()
 	}
 	wg.Wait()
@@ -1883,6 +1909,21 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 		}
 	}
 	return results, nil
+}
+
+// BrowserLane is the connection a browser tool's call goes to, as planque
+// names a browser grant's tools ("browse_<verb>_<grant>", such as
+// browse_open_4vxj): its grant's part, or "" for any other tool. Calls with
+// the same lane in a turn go one after another.
+func BrowserLane(name string) string {
+	if !strings.HasPrefix(name, "browse_") {
+		return ""
+	}
+	i := strings.LastIndexByte(name, '_')
+	if i <= len("browse_") || i == len(name)-1 {
+		return ""
+	}
+	return "browse:" + name[i+1:]
 }
 
 // OneAtATime is what a call that acts gets back, unmade, when the model sent

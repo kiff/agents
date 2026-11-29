@@ -223,13 +223,14 @@ func callKey(name string, input json.RawMessage) string {
 // failure says a call's result is a failure that counts: a call to an app
 // through KIFF's gateway that came back an error, or that KIFF refused. A
 // call held for the owner, waiting for its outcome, never made, or in a
-// trial didn't fail.
+// trial didn't fail, nor did one its connection was too busy to take.
 func failure(t tool.Tool, r tool.Result, notMade bool) bool {
 	if t == nil || !t.Gateway() || notMade || r.Trial != nil {
 		return false
 	}
 	switch r.State {
-	case tool.StateHeld, tool.StateAwaiting, tool.StateWaiting:
+	case tool.StateHeld, tool.StateAwaiting, tool.StateWaiting, tool.StateBusy:
+		// A connection busy with another call sent nothing: no failure.
 		return false
 	case tool.StateRefused:
 		return true
