@@ -1,8 +1,12 @@
 name: Result contract
-# Nightly: Coach's result fields (tool/show/testdata/tafs-result-fields.json) must equal tafs cloud's copy
-# (kiff/tafs contracts/coach-result-fields.json). go.yml lets one side lead in a pull request and only
-# warns on main; this is where a side left behind fails.
+# On every push to main and nightly: Coach's result fields (tool/show/testdata/tafs-result-fields.json)
+# must equal tafs cloud's copy (kiff/tafs contracts/coach-result-fields.json), or this fails. go.yml lets
+# one side lead in a pull request and only warns on main, because the Deploy workflow follows Go: a contract
+# change lands as a pair merged back to back, and failing Go on the first half's push would skip its deploy.
+# This workflow gates nothing, so it can fail on main and show a side left behind.
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
