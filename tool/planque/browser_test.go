@@ -77,3 +77,105 @@ func TestTheHandOverToolsAreNamedForThePersonsOwnStep(t *testing.T) {
 		t.Fatalf("no-tools error: %s", text)
 	}
 }
+
+// A website taf in the owner's own Chrome is asked for by naming the driver,
+// and the Chrome the owner chose when several are paired: the tool sends both
+// to planque as Coach gave them, and refuses any other driver or a Chrome named
+// without it, so a request that says Chrome never comes out as planque's hosted
+// browser when both are offered.
+func TestAWebsiteTafInTheOwnersChromeNamesItsDriver(t *testing.T) {
+	var got map[string]any
+	reached := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached++
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &got)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(`{"grant":{"id":"grt_chrome","status":"pending"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+
+	text, isErr := call(t, tl, `{"action":"request","entry":"browser@1","agent":"scout-a1","taf_name":"Shopping scout",`+
+		`"browser":{"sites":["otto.de"],"driver":"extension"},"tools":[{"tool":"browse_open","title":"Open a page"},{"tool":"browse_read","title":"Read a page"}]}`)
+	if isErr || !strings.Contains(text, "grt_chrome") {
+		t.Fatalf("request: %s", text)
+	}
+	if b, _ := got["browser"].(map[string]any); b["driver"] != "extension" {
+		t.Fatalf("sent: %v", got)
+	}
+
+	// With several Chromes paired, the owner's choice is named, and sent as given.
+	text, isErr = call(t, tl, `{"action":"request","entry":"browser@1","agent":"scout-a1","taf_name":"Shopping scout",`+
+		`"browser":{"sites":["otto.de"],"driver":"extension","chrome_name":"tafs chrome MacBook"},"tools":[{"tool":"browse_open","title":"Open a page"}]}`)
+	if b, _ := got["browser"].(map[string]any); isErr || b["chrome_name"] != "tafs chrome MacBook" || b["driver"] != "extension" {
+		t.Fatalf("named Chrome: %s, sent %v", text, got)
+	}
+
+	reached = 0
+	for _, browser := range []string{`"chrome_name":"tafs chrome MacBook"`, `"driver":"extension","chrome_name":""`} {
+		in := `{"action":"request","entry":"browser@1","agent":"a1","taf_name":"T","browser":{"sites":["shop.example"],` + browser + `},"tools":[{"tool":"browse_open","title":"Open"}]}`
+		if text, isErr := call(t, tl, in); !isErr {
+			t.Errorf("%s: %s", browser, text)
+		}
+	}
+	for _, driver := range []string{`"hosted"`, `"chrome"`, `""`, `1`} {
+		in := `{"action":"request","entry":"browser@1","agent":"a1","taf_name":"T","browser":{"sites":["shop.example"],"driver":` + driver + `},"tools":[{"tool":"browse_open","title":"Open"}]}`
+		if text, isErr := call(t, tl, in); !isErr {
+			t.Errorf("driver %s: %s", driver, text)
+		}
+	}
+	if reached != 0 {
+		t.Fatalf("a refused driver reached planque %d times", reached)
+	}
+
+	// The description and the schema name it, so Coach knows it can ask for the owner's Chrome.
+	spec := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec()
+	if !strings.Contains(spec.Description, `driver \"extension\" for the owner's own Chrome`) && !strings.Contains(spec.Description, `driver "extension" for the owner's own Chrome`) {
+		t.Errorf("description doesn't name the driver: %s", spec.Description)
+	}
+	if !strings.Contains(string(spec.InputSchema), `"driver":{"type":"string","enum":["extension"]}`) || !strings.Contains(string(spec.InputSchema), `"chrome_name":{"type":"string","maxLength":64}`) {
+		t.Errorf("schema doesn't name the driver and the Chrome")
+	}
+}
+
+// The answer says where planque made a website taf run, from planque's grant,
+// never from what was asked: a request that meant the owner's Chrome but came
+// back hosted says hosted, so Coach tells the owner the way the grant has.
+func TestAWebsiteTafsAnswerSaysTheWayPlanqueMadeIt(t *testing.T) {
+	answer := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(answer))
+	}))
+	t.Cleanup(srv.Close)
+	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+	ask := func(browser string) map[string]any {
+		t.Helper()
+		text, isErr := call(t, tl, `{"action":"request","entry":"browser@1","agent":"a1","taf_name":"T","browser":`+browser+`,"tools":[{"tool":"browse_open","title":"Open a page"}]}`)
+		if isErr {
+			t.Fatalf("request: %s", text)
+		}
+		var got map[string]any
+		if err := json.Unmarshal([]byte(text), &got); err != nil {
+			t.Fatalf("answer %s: %v", text, err)
+		}
+		return got
+	}
+	answer = `{"grant":{"id":"grt_1","status":"pending","request":{"browser":{"sites":["otto.de"],"driver":"extension","chrome_name":"tafs chrome MacBook"}}}}`
+	if got := ask(`{"sites":["otto.de"],"driver":"extension","chrome_name":"tafs chrome MacBook"}`); got["way"] != "chrome" || got["chrome_name"] != "tafs chrome MacBook" {
+		t.Fatalf("the owner's Chrome: %v", got)
+	}
+	// Asked for the Chrome, made hosted (both offered, no driver honoured): the answer says hosted, with no Chrome.
+	answer = `{"grant":{"id":"grt_2","status":"pending","request":{"browser":{"sites":["otto.de"]}}}}`
+	if got := ask(`{"sites":["otto.de"],"driver":"extension"}`); got["way"] != "hosted" || got["chrome_name"] != nil {
+		t.Fatalf("made hosted: %v", got)
+	}
+	// An app's grant has no way.
+	answer = `{"grant":{"id":"grt_3","status":"pending","request":{}}}`
+	if got := ask(`{"sites":["otto.de"]}`); got["way"] != nil {
+		t.Fatalf("no browser in the answer: %v", got)
+	}
+}
