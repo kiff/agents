@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/tool"
@@ -95,10 +96,14 @@ type stop struct {
 	// about (itemsOf), until a read of the tool answers: none for a read
 	// that named no item.
 	refused map[string][][]string
+	// pages is the run's page opens on each site (pages.go): counted as
+	// each call comes back (callTools), or from the run's own messages for
+	// a resumed run (stopIn).
+	pages *pageBudget
 }
 
 func newStop() *stop {
-	return &stop{refusedBy: map[string]int{}, erredBy: map[string]int{}, erred: map[string]int{}, refused: map[string][][]string{}}
+	return &stop{refusedBy: map[string]int{}, erredBy: map[string]int{}, erred: map[string]int{}, refused: map[string][][]string{}, pages: newPageBudget()}
 }
 
 // itemsOf are the items a read asked about, lowercased: the value KIFF says
@@ -243,6 +248,7 @@ func (s *stop) see(t tool.Tool, name string, input json.RawMessage, r tool.Resul
 	if t == nil || !t.Gateway() || notMade {
 		return
 	}
+
 	failed := failure(t, r, notMade)
 	switch {
 	case failed && r.State == tool.StateRefused:
@@ -270,6 +276,9 @@ func (s *stop) check(t tool.Tool, name string, input json.RawMessage) string {
 	}
 	if s.refusedBy[name] >= 2 {
 		return AfterTwoRefusals
+	}
+	if s.pages.over(name, input) {
+		return AfterPageBudget
 	}
 	if s.erredBy[name] >= FailuresPerTool {
 		return AfterToolFailures
@@ -321,6 +330,9 @@ func (a Agent) stopIn(msgs []model.Message, byName map[string]tool.Tool) *stop {
 					r.IsError = false
 				}
 				s.see(byName[c.Tool], c.Tool, c.Input, r, notMade)
+				if t := byName[c.Tool]; t != nil && t.Gateway() && !notMade {
+					s.pages.saw(c.Tool, c.Input, pageSent(r), time.Time{})
+				}
 			}
 		}
 	}
