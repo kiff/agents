@@ -1,0 +1,28 @@
+name: Result contract
+# Nightly: Coach's result fields (tool/show/testdata/tafs-result-fields.json) must equal tafs cloud's copy
+# (kiff/tafs contracts/coach-result-fields.json). go.yml lets one side lead in a pull request and only
+# warns on main; this is where a side left behind fails.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The result fields match tafs cloud's
+        run: |
+          set -euo pipefail
+          url=https://raw.githubusercontent.com/kiff/tafs/main/contracts/coach-result-fields.json
+          code=$(curl -sL --max-time 20 -o tafs-copy.json -w '%{http_code}' "$url" || echo 000)
+          if [ "$code" != 200 ]; then
+            echo "::error::couldn't read kiff/tafs' contracts/coach-result-fields.json (HTTP $code)"
+            exit 1
+          fi
+          if ! diff <(jq -S . tool/show/testdata/tafs-result-fields.json) <(jq -S . tafs-copy.json); then
+            echo "::error::the result fields differ from kiff/tafs' contracts/coach-result-fields.json: one side hasn't followed"
+            exit 1
+          fi
