@@ -1,0 +1,23 @@
+{
+  "about": "Every taf field tafs cloud reads from a Coach result (kiff/tafs runtime/src/cloud/handler.ts: the new-taf result and ImprovedTaf), each in a result Coach's show tool must accept. kiff/tafs keeps the same file as contracts/coach-result-fields.json, read by tafs cloud's own reader; each repo's CI compares its copy with the other's, so a field added on one side and not the other fails a build instead of a run.",
+  "new_taf": {"type": "result", "id": "new", "text": "Scout is ready.", "tools": ["browse_open_aaa1", "browse_read_aaa1"],
+    "taf": {"agent": "scout-aaa1", "name": "Scout", "job": "custom", "draft": "drf_01", "unscheduled": true,
+      "kickoff": "Find what the owner asks for on the listed sites.", "instructions": "Only public pages of the listed sites.",
+      "summary": "Finds things on public shop pages.", "recipe": "answer-questions-about-orders",
+      "browse": {"way": "cloud", "reason": "door"},
+      "sources": [{"kind": "sheet", "name": "Finds", "id": "Sh33t1d"}],
+      "disclose": [{"tool": "browse_open_aaa1", "fields": ["url"]}],
+      "writes_for": "Example Co"}},
+  "improvement": {"type": "result", "id": "v4", "text": "Version 4 is ready to try.", "tools": ["browse_open_aaa1", "browse_read_aaa1"],
+    "taf": {"agent": "scout-aaa1", "name": "Scout", "job": "custom", "improves": "taf-0123456789abcdef0123", "draft": "drf_02",
+      "note": "Six sites, and search.", "notes": "Cheapest first.", "how": "Only public pages of these six sites; you may open a site's own search address.",
+      "try": "Find a 55-inch TV under 600 EUR on otto.de.", "summary": "Finds the cheapest offers on six shops.",
+      "browse": {"way": "cloud", "reason": "schedule", "time": "09:30"},
+      "keep_both": ["otto"],
+      "sources": [{"kind": "sheet", "name": "Finds", "id": "Sh33t1d"}],
+      "disclose": [{"tool": "browse_read_aaa1", "fields": ["url"]}],
+      "writes_for": "Example Co"}},
+  "repoint": {"type": "result", "id": "rp", "text": "Version 4 now uses the new sign-in.",
+    "taf": {"agent": "scout-aaa1", "name": "Scout", "job": "custom", "improves": "taf-0123456789abcdef0123", "draft": "drf_03",
+      "note": "Uses the fresh sign-in.", "repoints": 4, "withdraws": [5]}}
+}

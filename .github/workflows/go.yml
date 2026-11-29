@@ -31,6 +31,22 @@ jobs:
           fi
         env:
           BASE: ${{ github.base_ref }}
+      - name: The result fields match tafs cloud's
+        # tool/show/testdata/tafs-result-fields.json is the contract with tafs cloud: every taf field
+        # it reads from a Coach result. kiff/tafs keeps the same file as contracts/coach-result-fields.json
+        # and its CI compares it with this one; this compares that one with ours, so a field added on one
+        # side alone fails a build, not a run. Until tafs holds its copy, this says so and passes.
+        run: |
+          set -euo pipefail
+          url=https://raw.githubusercontent.com/kiff/tafs/main/contracts/coach-result-fields.json
+          if ! curl -sfL --max-time 20 "$url" -o tafs-copy.json; then
+            echo "::notice::kiff/tafs has no contracts/coach-result-fields.json yet: nothing to compare"
+            exit 0
+          fi
+          if ! diff <(jq -S . tool/show/testdata/tafs-result-fields.json) <(jq -S . tafs-copy.json); then
+            echo "::error::the result fields differ from kiff/tafs' contracts/coach-result-fields.json: change both together"
+            exit 1
+          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

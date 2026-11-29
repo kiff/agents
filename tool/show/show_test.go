@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -303,8 +304,16 @@ func TestAResultCarriesTheFormItsJobNamesByItsID(t *testing.T) {
 			t.Errorf("%s: %+v", name, r)
 		}
 	}
-	if r := call(t, `{"type":"result","id":"b","taf":{"agent":"leads","name":"Leads","improves":"taf-1","job":"custom","note":"n","sources":[{"kind":"form","name":"Leads","id":"Lx9fQ2"}]},"text":"t"}`); !r.IsError || !strings.Contains(r.Text, "taf.sources is for a new taf") {
-		t.Errorf("an improvement's sources: %+v", r)
+	// An improvement of a taf with its own job names its sources again, in
+	// full, for the version; a starter job's are tafs's.
+	if r := call(t, `{"type":"result","id":"b","taf":{"agent":"leads","name":"Leads","improves":"taf-1","job":"custom","note":"n","sources":[{"kind":"form","name":"Leads","id":"Lx9fQ2"}]},"text":"t"}`); r.IsError {
+		t.Errorf("an improvement's sources, a taf with its own job: %+v", r)
+	}
+	if r := call(t, `{"type":"result","id":"b","taf":{"agent":"leads","name":"Leads","improves":"taf-1","job":"refunds","note":"n","sources":[{"kind":"form","name":"Leads","id":"Lx9fQ2"}]},"text":"t"}`); !r.IsError || !strings.Contains(r.Text, "a taf with its own job") {
+		t.Errorf("an improvement's sources, a starter job: %+v", r)
+	}
+	if r := call(t, `{"type":"result","id":"b","taf":{"agent":"leads","name":"Leads","improves":"taf-1","job":"custom","note":"n","sources":[{"kind":"form","name":"Leads","id":"Lx 9"}]},"text":"t"}`); !r.IsError || !strings.Contains(r.Text, "an id that isn't one") {
+		t.Errorf("an improvement's sources are checked as a new taf's: %+v", r)
 	}
 }
 
@@ -580,5 +589,95 @@ func TestAnImprovementRewritesItsJobsOwnInstructionsAsHow(t *testing.T) {
 		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in[:min(len(in), 80)], err, want)
 		}
+	}
+}
+
+// The contract with tafs cloud (testdata/tafs-result-fields.json): every taf
+// field tafs reads from a result, for a new taf, an improvement and a
+// re-point, passes show and reaches the card as sent. A field tafs reads that
+// show refuses fails here, not in a run.
+func TestEveryFieldTafsReadsPassesShow(t *testing.T) {
+	raw, err := os.ReadFile("testdata/tafs-result-fields.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"new_taf", "improvement", "repoint"} {
+		c, err := show.Parse(fixture[name])
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		// What show passes on holds every field as sent.
+		var sent, out map[string]any
+		_ = json.Unmarshal(fixture[name], &sent)
+		b, _ := json.Marshal(c)
+		_ = json.Unmarshal(b, &out)
+		want, got := sent["taf"].(map[string]any), out["taf"].(map[string]any)
+		for k, v := range want {
+			if gv, ok := got[k]; !ok || fieldJSON(t, gv) != fieldJSON(t, v) {
+				t.Errorf("%s: taf.%s reached the card as %v, sent %v", name, k, gv, v)
+			}
+		}
+	}
+}
+
+func fieldJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Each improvement field refuses a shape tafs would refuse, in words for
+// Coach, and goes only on the side tafs reads it from.
+func TestTheImprovementFieldsRefuseWhatTafsRefuses(t *testing.T) {
+	imp := func(extra string) string {
+		return `{"type":"result","id":"v","text":"t","taf":{"agent":"scout-aaa1","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"n",` + extra + `}}`
+	}
+	fresh := func(extra string) string {
+		return `{"type":"result","id":"n","text":"t","taf":{"agent":"scout","name":"Scout","draft":"drf_01","unscheduled":true,"kickoff":"k",` + extra + `}}`
+	}
+	for in, want := range map[string]string{
+		imp(`"try":"` + strings.Repeat("x", show.MaxTry+1) + `"`):                     "at most",
+		imp(`"browse":{"way":"cloud","reason":"signed_in"}`):                          "goes with chrome",
+		imp(`"browse":{"way":"car","reason":"door"}`):                                 `"cloud"`,
+		imp(`"browse":{"way":"cloud","reason":"because"}`):                            "never your own words",
+		imp(`"browse":{"way":"cloud","reason":"schedule"}`):                           "HH:MM",
+		imp(`"draft":"drf_9","repoints":4,"withdraws":[5,6,7,8,9,10,11,12,13,14,15]`): "at most 10",
+		imp(`"keep_both":["a","b","c","d","e","f","g","h","i","j","k"]`):              "at most 10",
+		imp(`"keep_both":["` + strings.Repeat("x", show.MaxKeepBoth.Name+1) + `"]`):   "at most",
+		imp(`"repoints":4`):                                 "taf.draft is required",
+		imp(`"repoints":-1`):                                "number of the version",
+		imp(`"draft":"drf_9","withdraws":[5]`):              "goes with taf.repoints",
+		imp(`"draft":"drf_9","repoints":4,"withdraws":[3]`): "made after the one re-pointed",
+		imp(`"recipe":"find-a-product"`):                    "for a new taf",
+		fresh(`"try":"x"`):                                  "for an improvement",
+		fresh(`"repoints":4`):                               "for an improvement",
+		fresh(`"keep_both":["otto"]`):                       "for an improvement",
+		fresh(`"recipe":"Not An Id"`):                       "taf.recipe is the id",
+		fresh(`"browse":{"way":"chrome","reason":"schedule","time":"09:30"}`): "goes with cloud",
+	} {
+		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", in[strings.Index(in, `"note"`)+0:], err, want)
+		}
+	}
+}
+
+// browse.time is read as tafs reads it: trimmed, and dropped for any reason
+// but schedule.
+func TestBrowseTimeIsReadAsTafsReadsIt(t *testing.T) {
+	c, err := show.Parse(json.RawMessage(`{"type":"result","id":"v","text":"t","taf":{"agent":"scout-aaa1","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"n","browse":{"way":"cloud","reason":"schedule","time":" 08:00 "}}}`))
+	if err != nil || c.Taf.Browse.Time != "08:00" {
+		t.Fatalf("a schedule's time, trimmed: %v %+v", err, c.Taf)
+	}
+	c, err = show.Parse(json.RawMessage(`{"type":"result","id":"v","text":"t","taf":{"agent":"scout-aaa1","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"n","browse":{"way":"cloud","reason":"door","time":"09:30"}}}`))
+	if err != nil || c.Taf.Browse.Time != "" {
+		t.Fatalf("a door's time, dropped: %v %+v", err, c.Taf)
 	}
 }
