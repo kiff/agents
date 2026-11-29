@@ -128,3 +128,80 @@ func TestARunActsAfterACardsAnswerAndFinishes(t *testing.T) {
 		t.Fatalf("acting %v, done %+v", acting, got.Done)
 	}
 }
+
+const approveCard = `{"type":"confirm","id":"install","text":"Install version 7?","options":[{"value":"approve","label":"Approve"},{"value":"decline","label":"Decline"}]}`
+
+// The owner writing while a card waits sets the card aside: the card's result
+// carries none of their words and approves nothing, and their words reach the
+// model as their own turn after it, never as a tool's result, which the model
+// reads as data. The chat's next run has their words as their turn and the
+// card's line without them.
+func TestWritingWhileACardWaitsIsTheOwnersOwnTurn(t *testing.T) {
+	f := newFixture(t, use("s1", "show", approveCard), say("Approve it on the card."), say("Got it: only otto.de."), say("Hello."))
+	f.extra = append(f.extra, show.New())
+	r := f.start(server.Start{Input: "Make version 7."})
+	got, err := f.r.Execute(ctx, "t1", r.ID, nil)
+	if err != nil || got.Status != run.Paused || len(got.Requirements) != 1 || !got.Requirements[0].Card() {
+		t.Fatalf("ran to %s with %+v, %v; want paused on the card", got.Status, got.Requirements, err)
+	}
+	q := got.Requirements[0]
+
+	// As the server records it when the owner writes instead (wroteInstead).
+	const wrote = "No, don't install that. Ask for mediamarkt.de and otto.de only."
+	result, _ := json.Marshal(show.Answered{Answer: json.RawMessage("null"), Words: "In your words: “" + wrote + "”", Wrote: wrote})
+	if _, err := run.AnswerCard(ctx, f.runs, "t1", r.ID, q.CallID, result, f.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed {
+		t.Fatalf("went on to %s, %v", got.Status, err)
+	}
+	reqs := f.model.requests()
+	last := reqs[len(reqs)-1].Messages
+	turn := last[len(last)-1]
+	if turn.Role != model.User {
+		t.Fatalf("the last message is %s's", turn.Role)
+	}
+	var results, owner []string
+	for _, b := range turn.Blocks {
+		switch b.Kind {
+		case model.ToolResult:
+			results = append(results, b.Result)
+		case model.Text:
+			owner = append(owner, b.Text)
+		}
+	}
+	if !slices.Equal(results, []string{agent.SetAside}) {
+		t.Fatalf("the card's result was %q; want only %q", results, agent.SetAside)
+	}
+	for _, res := range results {
+		if strings.Contains(res, "otto.de") || strings.Contains(strings.ToLower(res), "approve\"") {
+			t.Fatalf("the card's result carries the owner's words or an approval: %q", res)
+		}
+	}
+	if len(owner) == 0 || owner[len(owner)-1] != agent.OwnerWroteNote+wrote {
+		t.Fatalf("the owner's own turn was %q; want their words last", owner)
+	}
+	kinds := f.events(got)
+	if !slices.Contains(kinds, session.Answered) || !slices.Contains(kinds, session.OwnerMessage) {
+		t.Fatalf("recorded %v; want the card set aside and the owner's message", kinds)
+	}
+
+	// The chat's next message: their words as their turn, the card's line without them.
+	next := f.start(server.Start{Session: r.Session, Input: "hi"})
+	if _, err := f.r.Execute(ctx, "t1", next.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs = f.model.requests()
+	h := texts(reqs[len(reqs)-1].Messages)
+	if !slices.Contains(h, "user: "+wrote) {
+		t.Fatalf("the next run read %q; want the owner's words as their turn", h)
+	}
+	if !slices.Contains(h, "assistant: "+agent.AnsweredMark+" confirm install: "+agent.WroteInsteadLine) {
+		t.Fatalf("the next run read %q; want the card's line without their words", h)
+	}
+	for _, line := range h {
+		if strings.HasPrefix(line, "assistant: "+agent.AnsweredMark) && strings.Contains(line, "otto.de") {
+			t.Fatalf("the card's line repeats the owner's words as data: %q", line)
+		}
+	}
+}

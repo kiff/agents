@@ -844,6 +844,11 @@ func CardResult(q run.Requirement) agent.ToolResultBody {
 	if q.Answered.IsZero() || len(q.Result) == 0 {
 		return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: NoAnswer}}
 	}
+	// The owner wrote instead of answering: set aside, with none of their
+	// words, which the run gives the model as their own turn (agent.OwnerWrote).
+	if agent.OwnerWrote(q) != "" {
+		return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: agent.SetAside}}
+	}
 	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: string(q.Result)}}
 }
 

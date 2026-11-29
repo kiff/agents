@@ -628,6 +628,15 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	// What changed since the preface was first sent goes here, after the
 	// results: the conversation before them is the one the run sent.
 	results = append(results, a.Since...)
+	// What the owner wrote instead of answering a card: their own turn, last,
+	// never inside the card's result (SetAside), where it would read as data.
+	for _, h := range held {
+		if q, ok := requirement(r, h.CallID); ok {
+			if text := OwnerWrote(q); text != "" {
+				results = append(results, model.Block{Kind: model.Text, Text: OwnerWroteNote + Unforged(text)})
+			}
+		}
+	}
 	// The paused turn as it was sent, its thinking too: with nothing changed
 	// before it, the provider takes it, and the cache holds up to here; with
 	// something changed, the provider drops the block (block binding's

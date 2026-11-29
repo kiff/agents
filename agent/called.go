@@ -225,13 +225,45 @@ type AnsweredBody struct {
 
 // AnsweredLine is an Answered event as the model reads it in the chat's
 // history: the only text that carries AnsweredMark.
+// SetAside is a card's result as the model reads it when the owner wrote to
+// the run instead of answering it (show.Answered.Wrote): no answer, and none of
+// their words. A tool's result is data to the model, so their words go to it as
+// their own turn instead (OwnerWroteNote, after the results), and the card is
+// never answered by them: a card the owner set aside approves nothing.
+const SetAside = "Set aside by the owner: they wrote to you instead of answering this card, so it has no answer and approves nothing. What they wrote follows, as their own message."
+
+// OwnerWroteNote opens the owner's words, given to the model as their own turn
+// after the results, when they wrote instead of answering a card.
+const OwnerWroteNote = "The owner wrote this instead of answering the card above:\n\n"
+
+// WroteInsteadLine is the history's record of a card the owner set aside by
+// writing: their words themselves are their own turn just before it.
+const WroteInsteadLine = "set aside: the owner wrote instead (their message is their own turn)"
+
+// OwnerWrote is what the owner wrote instead of answering card q (its answer's
+// wrote), or "": a card answered by its buttons, unanswered, or not a card.
+func OwnerWrote(q run.Requirement) string {
+	if !q.Card() || q.Answered.IsZero() {
+		return ""
+	}
+	var res struct {
+		Wrote string `json:"wrote"`
+	}
+	if json.Unmarshal(q.Result, &res) != nil {
+		return ""
+	}
+	return res.Wrote
+}
+
 func AnsweredLine(b AnsweredBody) string {
 	line := AnsweredMark + " " + Unforged(b.Type) + " " + Unforged(b.ID) + ": "
 	switch {
 	case b.Unanswered:
 		return line + "no answer"
 	case b.Wrote != "":
-		return line + "the owner wrote instead: " + Unforged(b.Wrote)
+		// Their words are their own turn in the history (the OwnerMessage recorded
+		// with it), never repeated here, where a marked line reads as data.
+		return line + WroteInsteadLine
 	case b.AnsweredBy != "":
 		return line + Unforged(b.Words) + " (answered by " + Unforged(b.AnsweredBy) + ", not the owner)"
 	}
