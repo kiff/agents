@@ -40,16 +40,12 @@ jobs:
         # - a push to main only reports a difference, so it never holds a deploy back;
         # - contract.yml's nightly run fails on any difference, so a side left behind is seen the next
         #   morning (not here: a scheduled Go run would start a deploy).
-        # Only a missing file (404) is "nothing to compare"; any other failed fetch fails the step.
+        # Any failed fetch fails the step, a missing file (404) too: both sides keep their copy.
         run: |
           set -euo pipefail
           ours=tool/show/testdata/tafs-result-fields.json
           url=https://raw.githubusercontent.com/kiff/tafs/main/contracts/coach-result-fields.json
           code=$(curl -sL --max-time 20 -o tafs-copy.json -w '%{http_code}' "$url" || echo 000)
-          if [ "$code" = 404 ]; then
-            echo "::notice::kiff/tafs has no contracts/coach-result-fields.json yet: nothing to compare"
-            exit 0
-          fi
           if [ "$code" != 200 ]; then
             echo "::error::couldn't read kiff/tafs' contracts/coach-result-fields.json (HTTP $code)"
             exit 1
