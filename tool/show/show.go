@@ -126,6 +126,22 @@ type Taf struct {
 	// setup that every run reads before the owner's, its sites and start
 	// pages included. Empty keeps them; tafs cloud keeps each version's.
 	How string `json:"how,omitempty"`
+	// Try is what the owner tries the new version with (an improvement): one
+	// task, in their words, kept for its trial.
+	Try string `json:"try,omitempty"`
+	// Browse is the way a browser taf uses websites, as Coach picked it, and
+	// why (a new taf, or an improvement that changes it).
+	Browse *Browse `json:"browse,omitempty"`
+	// KeepBoth names the apps whose old connection the version's switch
+	// keeps beside the new one, as the owner answered (an improvement).
+	KeepBoth []string `json:"keep_both,omitempty"`
+	// Repoints is the version the owner is trying, re-pointed at Draft after
+	// a fresh sign-in, instead of a new version (an improvement); Withdraws
+	// names versions made by mistake for the same change.
+	Repoints  int   `json:"repoints,omitempty"`
+	Withdraws []int `json:"withdraws,omitempty"`
+	// Recipe is the recipe a new taf was built from, by its id.
+	Recipe string `json:"recipe,omitempty"`
 	// Unscheduled says a new taf's tools can't find its work by themselves,
 	// so it gets no schedule: the owner hands it work in its chat
 	// (kiff/tafs#138). An improvement keeps the taf's schedule.
@@ -165,6 +181,51 @@ type Taf struct {
 
 // MaxWritesFor bounds the name a taf writes for.
 const MaxWritesFor = 100
+
+// MaxTry bounds what an improvement is tried with, as tafs bounds it.
+const MaxTry = 500
+
+// MaxKeepBoth bounds a result's taf.keep_both: apps, and an app's name.
+var MaxKeepBoth = struct{ Apps, Name int }{10, 60}
+
+// Browse is a result's taf.browse: the way (cloud, the hosted browser, or
+// chrome, the owner's), a reason from a closed list that goes with it, and
+// for schedule the time of the taf's first scheduled run.
+type Browse struct {
+	Way    string `json:"way"`
+	Reason string `json:"reason"`
+	Time   string `json:"time,omitempty"`
+}
+
+// browseReasonWay is the way each reason goes with, as tafs checks it.
+var browseReasonWay = map[string]string{"schedule": "cloud", "door": "cloud", "signed_in": "chrome", "occasional": "chrome"}
+
+var hhmm = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+
+// checkBrowse says what's wrong with a result's taf.browse, if anything.
+func checkBrowse(b *Browse) error {
+	if b == nil {
+		return nil
+	}
+	if b.Way != "cloud" && b.Way != "chrome" {
+		return fmt.Errorf(`taf.browse.way is "cloud" (the hosted browser) or "chrome" (the owner's Chrome)`)
+	}
+	way, ok := browseReasonWay[b.Reason]
+	if !ok {
+		return fmt.Errorf("taf.browse.reason is one of schedule, door, signed_in or occasional, never your own words")
+	}
+	if way != b.Way {
+		return fmt.Errorf("taf.browse.reason %s goes with %s, not %s", b.Reason, way, b.Way)
+	}
+	if b.Reason == "schedule" {
+		if !hhmm.MatchString(b.Time) {
+			return fmt.Errorf(`taf.browse.time is the first scheduled run as "HH:MM" in the account's time zone, with reason schedule`)
+		}
+	} else if b.Time != "" {
+		return fmt.Errorf("taf.browse.time goes only with reason schedule")
+	}
+	return nil
+}
 
 // Source is one of a result's taf.sources: a form, sheet, folder or board,
 // by its name as the owner knows it and its id.
@@ -496,6 +557,12 @@ func (t Tool) Spec() model.ToolSpec {
 			`"note":{"type":"string","description":"what changed, in the owner's language (an improvement)"},` +
 			`"notes":{"type":"string","description":"the taf's full new instructions from the owner (an improvement); omit to keep them"},` +
 			`"how":{"type":"string","description":"an improvement of a taf with its own job: its job's own instructions (the paragraph every run reads before the owner's, its sites included), rewritten in full when the change touches what they say; omit to keep them"},` +
+			`"try":{"type":"string","description":"an improvement: one task to try the new version with, in the owner's words"},` +
+			`"browse":{"type":"object","description":"a browser taf: the way it uses websites and why","properties":{"way":{"type":"string","enum":["cloud","chrome"]},"reason":{"type":"string","enum":["schedule","door","signed_in","occasional"]},"time":{"type":"string","description":"with reason schedule: its first scheduled run, HH:MM"}},"required":["way","reason"]},` +
+			`"keep_both":{"type":"array","items":{"type":"string"},"description":"an improvement: the apps whose old connection the switch keeps beside the new one, as the owner answered"},` +
+			`"repoints":{"type":"integer","description":"an improvement after a fresh sign-in while the owner tries a version: that version's number, re-pointed at taf.draft instead of a new version"},` +
+			`"withdraws":{"type":"array","items":{"type":"integer"},"description":"with repoints: versions made by mistake for the same change"},` +
+			`"recipe":{"type":"string","description":"a new taf: the id of the recipe it was built from"},` +
 			`"summary":{"type":"string","description":"one short line on what the taf does, in the owner's language: its job line once it goes live"},` +
 			`"unscheduled":{"type":"boolean","description":"a new taf whose tools can't find its work by themselves: no schedule, the owner hands it work in its chat"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner"},` +
@@ -586,7 +653,7 @@ func (c *Component) clean() {
 		}
 	}
 	if t := c.Taf; t != nil {
-		t.Name, t.Summary, t.Note, t.Notes, t.How = s(t.Name), s(t.Summary), s(t.Note), s(t.Notes), s(t.How)
+		t.Name, t.Summary, t.Note, t.Notes, t.How, t.Try = s(t.Name), s(t.Summary), s(t.Note), s(t.Notes), s(t.How), s(t.Try)
 		t.Kickoff, t.Instructions = s(t.Kickoff), s(t.Instructions)
 	}
 }
@@ -794,6 +861,15 @@ func (c Component) check() error {
 			if c.Taf.Note != "" || c.Taf.Notes != "" || c.Taf.How != "" {
 				return fmt.Errorf("taf.note, taf.notes and taf.how are for an improvement (taf.improves); a new taf's own instructions are taf.instructions")
 			}
+			if c.Taf.Try != "" || len(c.Taf.KeepBoth) > 0 || c.Taf.Repoints != 0 || len(c.Taf.Withdraws) > 0 {
+				return fmt.Errorf("taf.try, taf.keep_both, taf.repoints and taf.withdraws are for an improvement (taf.improves)")
+			}
+			if c.Taf.Recipe != "" && !idPattern.MatchString(c.Taf.Recipe) {
+				return fmt.Errorf("taf.recipe is the id of the recipe the taf was built from")
+			}
+			if err := checkBrowse(c.Taf.Browse); err != nil {
+				return err
+			}
 			// A new taf carries the job drafted with the owner, never one
 			// of a fixed list (kiff/tafs#476).
 			if c.Taf.Job != "" && c.Taf.Job != "custom" {
@@ -853,8 +929,46 @@ func (c Component) check() error {
 			if c.Taf.Check != nil {
 				return fmt.Errorf("taf.check is for a new taf: an improvement keeps its schedule, and the dial changes its check")
 			}
+			// A taf with its own job may name its sources again, in full, for the
+			// version; a starter job's are tafs's.
 			if len(c.Taf.Sources) > 0 {
-				return fmt.Errorf("taf.sources is for a new taf: an improvement keeps its job's")
+				if c.Taf.Job != "custom" {
+					return fmt.Errorf("taf.sources on an improvement is for a taf with its own job (taf.job custom), the full list for the version")
+				}
+				if err := checkSources(c.Taf.Sources); err != nil {
+					return err
+				}
+			}
+			if c.Taf.Recipe != "" {
+				return fmt.Errorf("taf.recipe is for a new taf: an improvement keeps the recipe it was built from")
+			}
+			if err := text("taf.try", c.Taf.Try, false, MaxTry); err != nil {
+				return err
+			}
+			if err := checkBrowse(c.Taf.Browse); err != nil {
+				return err
+			}
+			if len(c.Taf.KeepBoth) > MaxKeepBoth.Apps {
+				return fmt.Errorf("taf.keep_both names at most %d apps", MaxKeepBoth.Apps)
+			}
+			for _, a := range c.Taf.KeepBoth {
+				if err := text("taf.keep_both", a, true, MaxKeepBoth.Name); err != nil {
+					return err
+				}
+			}
+			if c.Taf.Repoints < 0 {
+				return fmt.Errorf("taf.repoints is the number of the version the owner is trying")
+			}
+			if c.Taf.Repoints > 0 && c.Taf.Draft == "" {
+				return fmt.Errorf("taf.repoints re-points that version at its new draft: taf.draft is required with it")
+			}
+			if len(c.Taf.Withdraws) > 0 && c.Taf.Repoints == 0 {
+				return fmt.Errorf("taf.withdraws goes with taf.repoints: the versions made by mistake for the change being re-pointed")
+			}
+			for _, n := range c.Taf.Withdraws {
+				if n <= c.Taf.Repoints {
+					return fmt.Errorf("taf.withdraws names only versions made after the one re-pointed (%d)", c.Taf.Repoints)
+				}
 			}
 			// An improvement may add a disclosure, for a tool it adds or one a taf
 			// from before never had; tafs adds it to the taf's, never taking one
