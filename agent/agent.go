@@ -1834,8 +1834,16 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			results[i].batch = len(calls)
 			return
 		}
+		// A page on a site waits a person's pace after the last one (pages.go).
+		stops.pages.pace(c.Tool, c.Input, time.Now, time.Sleep)
 		results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: call(ctx, byName[c.Tool], c, a.maxToolResult())}
 		results[i].took, results[i].batch = time.Since(began), len(calls)
+		if byName[c.Tool] != nil && byName[c.Tool].Gateway() {
+			// Counted at once, so the next call on its lane, in this same
+			// turn, is paced and counted after it. A resumed run counts
+			// from its own messages (stopIn).
+			stops.pages.saw(c.Tool, c.Input, pageSent(results[i].Result), time.Now())
+		}
 	}
 	// A turn's browser calls to the same connection go one after another, in
 	// the order the model wrote them: a person's Chrome or a shop takes one

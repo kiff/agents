@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -62,6 +63,7 @@ func browse(id, name, url string) model.Block {
 // the taf's own instructions say: four opens in one turn reach the connection as four, never two at once. Another
 // connection's calls, and every other tool, still go side by side.
 func TestATurnsBrowserCallsToOneConnectionGoOneAfterAnother(t *testing.T) {
+	quickPages(t)
 	same := &laneLog{}
 	open := &laneTool{name: "browse_open_4vxj", log: same, result: tool.Result{Text: "page"}}
 	read := &laneTool{name: "browse_read_4vxj", log: same, result: tool.Result{Text: "text"}}
@@ -100,6 +102,7 @@ func TestATurnsBrowserCallsToOneConnectionGoOneAfterAnother(t *testing.T) {
 // busy answers in a row never stop the tool, while five real failures (each on its
 // own page) still do.
 func TestABusyConnectionsAnswerNeverCountsAsAFailure(t *testing.T) {
+	quickPages(t)
 	run := func(r tool.Result) int {
 		log := &laneLog{}
 		open := &laneTool{name: "browse_open_4vxj", log: log, result: r}
@@ -123,5 +126,83 @@ func TestABusyConnectionsAnswerNeverCountsAsAFailure(t *testing.T) {
 	failed := tool.Result{Text: "the page couldn't be opened", IsError: true}
 	if n := run(failed); n != agent.FailuresPerTool {
 		t.Fatalf("real failures: %d calls made, want the tool stopped after %d", n, agent.FailuresPerTool)
+	}
+}
+
+// quickPages makes the gap between a site's pages a millisecond for a test.
+func quickPages(t *testing.T) {
+	gap := agent.PageGap
+	agent.PageGap = time.Millisecond
+	t.Cleanup(func() { agent.PageGap = gap })
+}
+
+// A run opens at most MaxOpensPerSite pages on one site: the next open there comes back unmade, with words to stop
+// and say what was found, while another site, and a read of the rest of the page already open, still go.
+func TestARunOpensAtMostItsPageBudgetOnASite(t *testing.T) {
+	quickPages(t)
+	log := &laneLog{}
+	open := &laneTool{name: "browse_open_4vxj", log: log, result: tool.Result{Text: "page"}}
+	read := &laneTool{name: "browse_read_4vxj", log: log, result: tool.Result{Text: "text"}}
+	var replies []model.Reply
+	one := func(b model.Block) model.Reply {
+		return model.Reply{Blocks: []model.Block{b}, Stop: model.CallTools, Usage: model.Usage{InputTokens: 1000, OutputTokens: 100}}
+	}
+	for i := range agent.MaxOpensPerSite {
+		replies = append(replies, one(browse(fmt.Sprintf("o%d", i), "browse_open_4vxj", fmt.Sprintf("https://www.shop.example/p/%d", i))))
+	}
+	last := fmt.Sprintf("https://shop.example/p/%d", agent.MaxOpensPerSite-1)
+	replies = append(replies,
+		one(browse("r1", "browse_read_4vxj", last)),                              // the rest of the page already open: no new page
+		one(browse("o-past", "browse_open_4vxj", "https://shop.example/p/past")), // one page past the budget
+		one(browse("o-other", "browse_open_4vxj", "https://other.example/")),     // another site
+		say("Done."))
+	m := &script{replies: replies}
+	_, rec := start(t, session.KindRun)
+	if _, _, err := agent.Run(context.Background(), newAgent(m, open, read), rec, nil, "Find the cheapest.", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := agent.MaxOpensPerSite + 2 // every open within the budget, the read of the same page, the other site
+	if log.calls != want {
+		t.Fatalf("calls made: %d, want %d (%v)", log.calls, want, log.order)
+	}
+	for _, u := range log.order {
+		if u == "https://shop.example/p/past" {
+			t.Fatal("a page past the budget was opened")
+		}
+	}
+	// What the model read back for the page past the budget.
+	var past model.Block
+	for _, r := range m.reqs {
+		msgs := r.Messages
+		for _, b := range msgs[len(msgs)-1].Blocks {
+			if b.CallID == "o-past" {
+				past = b
+			}
+		}
+	}
+	if !past.IsError || past.Result != agent.AfterPageBudget {
+		t.Fatalf("the page past the budget: %+v", past)
+	}
+}
+
+// Pages on one site go at a person's pace: two opens there in one turn are at least PageGap apart; a busy answer
+// opened nothing, so it neither counts nor starts the gap.
+func TestASitesPagesGoAtAPersonsPace(t *testing.T) {
+	gap := agent.PageGap
+	agent.PageGap = 60 * time.Millisecond
+	t.Cleanup(func() { agent.PageGap = gap })
+	log := &laneLog{}
+	open := &laneTool{name: "browse_open_4vxj", log: log, result: tool.Result{Text: "page"}}
+	m := &script{replies: []model.Reply{
+		sideBySide(browse("c1", "browse_open_4vxj", "https://shop.example/1"), browse("c2", "browse_open_4vxj", "https://shop.example/2")),
+		say("Done."),
+	}}
+	_, rec := start(t, session.KindRun)
+	began := time.Now()
+	if _, _, err := agent.Run(context.Background(), newAgent(m, open), rec, nil, "Compare.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if log.calls != 2 || time.Since(began) < 60*time.Millisecond {
+		t.Fatalf("two opens on one site took %s (%d calls)", time.Since(began), log.calls)
 	}
 }

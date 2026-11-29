@@ -63,6 +63,15 @@ COMPLETED, ERROR and CANCELLED are final.
   planque browser grant's tools, `browse_<verb>_<grant>`: `agent.BrowserLane`)
   go one after another, in the order the model wrote them, whatever the taf's
   instructions say. Every other call goes side by side.
+- **Pages at a person's pace, within a budget.** A run opens at most
+  `agent.MaxOpensPerSite` (20) pages on one site, counted by host without
+  `www.`: a `browse_open`, or a `browse_read` of another address than its lane
+  read last (the rest of the same page isn't a new one). Past it, a call that
+  would open another page there is refused back unmade
+  (`agent.AfterPageBudget`), with words to stop and say what was found. Two
+  page opens on the same site are at least `agent.PageGap` (3 s) apart. A
+  refused, held or busy call opened nothing and doesn't count, and a resumed
+  run counts from its own messages (`agent/pages.go`).
 - **A busy connection isn't a failure.** When a connection answers that it's
   busy with another call and sent nothing (planque's `browser_busy`, with
   `sent: false` and `retry_after`), the gateway tool waits that long (at most
