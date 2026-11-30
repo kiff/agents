@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -113,7 +114,7 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 		if c.Lang != "" {
 			return fmt.Errorf("lang goes with lines")
 		}
-		return nil
+		return payFiguresHeld(c.Rules, c.Text)
 	}
 	// A definition with no endings (written before them, until its next
 	// Upgrade) is never offered lines, and a notice sent with them anyway is
@@ -121,7 +122,10 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 	// and the confirm agreeing to it unmade (Eval 44452262404). Its own text
 	// when it has one, else its lines' words, one a line, with no endings.
 	if len(t.keptWords) == 0 {
-		return textOnly(c)
+		if err := textOnly(c); err != nil {
+			return err
+		}
+		return payFiguresHeld(c.Rules, c.Text)
 	}
 	if ownText {
 		return fmt.Errorf("a notice with lines has no text of its own: show writes it from the lines, with each line's ending")
@@ -173,6 +177,10 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 		if l.Kept != KeptKIFF && l.What != "" {
 			return fmt.Errorf("line %d: what is for a kiff line", i+1)
 		}
+		if pay := payLimitElsewhere(ruled, l); pay != "" {
+			return fmt.Errorf("line %d: %s pays a checkout, so its limits are its Card's purchase rule, which KIFF holds and counts: never in the taf's instructions or by the connection. "+
+				"Put the figure in %s's rules as a limit (a day's purchases: count, calendar_day; an hour's: count, rolling_1h; each over refuse) and keep the line on the Card", i+1, pay, pay)
+		}
 		line := strings.TrimSpace(l.Text)
 		if l.Kept != KeptCard {
 			line += " " + words[l.Kept]
@@ -183,7 +191,7 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 	if utf8.RuneCountInString(c.Text) > MaxText {
 		return fmt.Errorf("the lines come to more than %d characters: fewer or shorter lines", MaxText)
 	}
-	return nil
+	return payFiguresHeld(c.Rules, c.Text)
 }
 
 // textOnly shows a notice sent with lines to a definition with no endings in
@@ -232,4 +240,91 @@ func (t Tool) langs() []string {
 	}
 	slices.Sort(langs)
 	return langs
+}
+
+// checkoutPay matches a browser's pay as planque names its tool: browse_pay, or browse_pay_ and its suffix.
+var checkoutPay = regexp.MustCompile(`^browse_pay(_[a-z0-9]+)?$`)
+
+// aFigure is a number written in digits, the way a limit is said on a line.
+var aFigure = regexp.MustCompile(`\d`)
+
+// payLimitElsewhere names the checkout pay a line keeps a limit of anywhere but its Card, or "": in a notice whose
+// rules have a pay, a line kept in the instructions or by the connection that names the pay, or names no tool and
+// writes a figure. A pay's limits are its grant's purchase rule, drafted from the rules, so a figure kept elsewhere is
+// held by nothing (30 Nov, a test purchase: "At most 3 purchases a day (in its instructions)" over rules with no count).
+func payLimitElsewhere(ruled []string, l Line) string {
+	if l.Kept != KeptInstructions && l.Kept != KeptConnection {
+		return ""
+	}
+	pay := ""
+	for _, r := range ruled {
+		if checkoutPay.MatchString(strings.ToLower(strings.TrimSpace(r))) {
+			pay = r
+			break
+		}
+	}
+	if pay == "" {
+		return ""
+	}
+	for _, tl := range l.Tools {
+		if checkoutPay.MatchString(strings.ToLower(strings.TrimSpace(tl))) {
+			return tl
+		}
+	}
+	if len(l.Tools) == 0 && aFigure.MatchString(l.Text) {
+		return pay
+	}
+	return ""
+}
+
+// kiffsCount is KIFF's own count of a tool's calls a day, which a notice may say beside the owner's figures.
+const kiffsCount = 10000
+
+// writtenNumber is a number as a notice writes it, separators and all ("5", "15,00", "10,000", "1 000").
+var writtenNumber = regexp.MustCompile(`\d(?:[\d\s.,\x{00a0}\x{202f}']*\d)?`)
+
+// payFiguresHeld refuses a notice whose rules have a checkout pay when its words say a figure no rule carries: a pay's
+// limits are its purchase rule, drafted from the rules, so a figure only the words give is held by nothing (30 Nov, a
+// test purchase: "At most 5 EUR a purchase and 15 EUR a day" over a pay's rules carrying only a count). A figure is
+// held when it's a rule's limit, in the Card's units or a hundredth of them (5 for 500 cents), or KIFF's own count.
+func payFiguresHeld(rules []Rule, text string) error {
+	pay := ""
+	held := map[float64]bool{kiffsCount: true}
+	for _, r := range rules {
+		if pay == "" && checkoutPay.MatchString(strings.ToLower(strings.TrimSpace(r.Tool))) {
+			pay = r.Tool
+		}
+		for _, l := range r.Limits {
+			if l.Limit != nil {
+				held[float64(*l.Limit)] = true
+				held[float64(*l.Limit)/100] = true
+			}
+		}
+	}
+	if pay == "" {
+		return nil
+	}
+	for _, m := range writtenNumber.FindAllString(text, -1) {
+		if !anyHeld(m, held) {
+			return fmt.Errorf("the notice says %s, but no rule carries it: %s pays a checkout, and its purchase rule is drafted from the rules, so a figure only the words give is held by nothing. "+
+				"Put each of its limits in %s's rules (each purchase: sum(amount), call; a day's amount: sum(amount), calendar_day; a day's purchases: count, calendar_day; an hour's: count, rolling_1h; each over refuse), in the Card's units, and show the notice again", m, pay, pay)
+		}
+	}
+	return nil
+}
+
+// anyHeld says whether a written number, read each way its separators allow, is one of held.
+func anyHeld(written string, held map[float64]bool) bool {
+	raw := strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "", "'", "").Replace(written)
+	var reads []string
+	if last := strings.LastIndexAny(raw, ".,"); last >= 0 {
+		reads = append(reads, strings.NewReplacer(".", "", ",", "").Replace(raw[:last])+"."+raw[last+1:])
+	}
+	reads = append(reads, strings.NewReplacer(".", "", ",", "").Replace(raw))
+	for _, r := range reads {
+		if f, err := strconv.ParseFloat(r, 64); err == nil && held[f] {
+			return true
+		}
+	}
+	return false
 }
