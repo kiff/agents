@@ -250,3 +250,28 @@ func TestADefinitionWithoutKeptWordsTakesTheNoticesOwnText(t *testing.T) {
 		t.Fatalf("the text form: %q %q", why, c.Text)
 	}
 }
+
+// A taf with no tools (a door that answers mail by itself) has rules to agree
+// all the same: its notice's words. Its rules are [], kept as [] when it's
+// recorded, so the confirm agreeing to it names a rules notice, never nothing
+// (30 Nov: an Agree under a notice with no rules named none, and the apps
+// offer no Agree that names nothing). With lines, it's refused: lines go with
+// rules to keep.
+func TestATafWithNoToolsHasARulesNoticeToAgree(t *testing.T) {
+	r, err := New().WithKeptWords(keptWordsForTest).Call(context.Background(), json.RawMessage(
+		`{"type":"notice","id":"rules","tone":"info","text":"It answers each new mail by itself, at most 20 a day.","rules":[]}`))
+	if err != nil || r.IsError {
+		t.Fatalf("%v %s", err, r.Text)
+	}
+	if !strings.Contains(string(r.Component), `"rules":[]`) {
+		t.Fatalf("recorded without its empty rules: %s", r.Component)
+	}
+	// A notice with no rules at all is recorded with none, as before.
+	r, _ = New().Call(context.Background(), json.RawMessage(`{"type":"notice","id":"n","tone":"info","text":"Asking planque."}`))
+	if strings.Contains(string(r.Component), `"rules"`) {
+		t.Fatalf("a plain notice recorded with rules: %s", r.Component)
+	}
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en","rules":[],"lines":[{"text":"Answers each new mail","kept":"instructions"}]}`); !strings.Contains(why, "lines go on a rules notice, with its rules") {
+		t.Fatalf("lines on a notice with no rules: %q", why)
+	}
+}
