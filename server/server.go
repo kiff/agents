@@ -12,9 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	_ "github.com/kiff/cloud/contract"
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -178,7 +180,13 @@ type Server struct {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		out := map[string]string{"status": "ok"}
+		// Which connection contract this build sends Cards by (kiff/cloud's contract module, as pinned): KIFF's deploy
+		// reads it to run that pin's Card cases against what it would ship.
+		if v := contractVersion(); v != "" {
+			out["contract"] = v
+		}
+		writeJSON(w, http.StatusOK, out)
 	})
 
 	route := func(pattern string, h func(context.Context, Caller, *http.Request) (int, any, error)) {
@@ -1419,4 +1427,32 @@ func (s *Server) switchSchedule(ctx context.Context, c Caller, r *http.Request, 
 		return 0, nil, err
 	}
 	return http.StatusOK, s.view(sc), nil
+}
+
+// contractPath is kiff/cloud's contract module, the Card shape the draft tool sends. The blank import below keeps it in
+// every binary that serves health, so the version said is always the one built in.
+const contractPath = "github.com/kiff/cloud/contract"
+
+// contractVersion is the contract module's version this binary was built with (its go.mod pin), or "" when the build
+// carries no module information (a test binary lists no dependencies).
+func contractVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	return contractVersionIn(bi)
+}
+
+// contractVersionIn is the contract module's version in bi: a replacement's, when the build replaced it.
+func contractVersionIn(bi *debug.BuildInfo) string {
+	for _, d := range bi.Deps {
+		if d.Path != contractPath {
+			continue
+		}
+		if d.Replace != nil {
+			return d.Replace.Version
+		}
+		return d.Version
+	}
+	return ""
 }
