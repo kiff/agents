@@ -72,6 +72,62 @@ func uncovered(granted [][]string, cards []map[string]json.RawMessage) []string 
 	return out
 }
 
+// browserPay matches the action of a hosted or Chrome browser's pay, as
+// planque names the grant's tool: browse_pay, or browse_pay_ and its suffix.
+var browserPay = regexp.MustCompile(`^browse_pay(_[a-z0-9]+)?$`)
+
+// payGrantRefusal says why a Card's grant on a browser's pay can't buy, or ""
+// when none of cards grants a pay, or each such grant can. A pay declares no
+// amount argument: KIFF counts its checkout's signed total, and buys only
+// under a grant that opens money and carries a purchase rule, so a pay
+// granted without one would draft a Card that never buys, and a sum on the
+// pay is refused by KIFF. The rule's own limits are KIFF's to check
+// (validatePurchase): nothing here adds or fills one in.
+func payGrantRefusal(cards []map[string]json.RawMessage) string {
+	for i, c := range cards {
+		var grants []struct {
+			Action string            `json:"action"`
+			PerMax []json.RawMessage `json:"per_action_max"`
+			Opens  []struct {
+				Class string `json:"class"`
+			} `json:"opens"`
+			Purchase *struct {
+				Mode string `json:"mode"`
+			} `json:"purchase"`
+		}
+		var aggregates []struct {
+			Quantity string `json:"quantity"`
+		}
+		if json.Unmarshal(c["grants"], &grants) != nil {
+			continue
+		}
+		_ = json.Unmarshal(c["aggregates"], &aggregates)
+		for _, g := range grants {
+			action := strings.TrimSpace(g.Action)
+			if !browserPay.MatchString(strings.ToLower(action)) {
+				continue
+			}
+			money := false
+			for _, o := range g.Opens {
+				money = money || o.Class == "money"
+			}
+			switch {
+			case g.Purchase == nil || !money:
+				return fmt.Sprintf("Not submitted: card %d grants %s, which pays a checkout, so its grant opens money (opens [{class: \"money\"}]) and carries a purchase rule "+
+					"(purchase {mode, currency, categories, and the limits the owner gave}). Without one KIFF buys nothing under it. Never put a limit in the taf's instructions instead.", i, action)
+			case len(g.PerMax) > 0:
+				return fmt.Sprintf("Not submitted: card %d limits %s with per_action_max, but a pay declares no amount argument: its purchase rule's per_purchase is its limit.", i, action)
+			}
+			for _, a := range aggregates {
+				if strings.HasPrefix(strings.ReplaceAll(a.Quantity, " ", ""), "sum(") {
+					return fmt.Sprintf("Not submitted: card %d grants %s and sums %s, but a pay declares no amount argument: the Card's total is a count, and its purchase rule holds the amounts.", i, action, a.Quantity)
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // holder is a planque that can say whether it holds any grant for an
 // agent (planque.Tool.AgentHolds).
 type holder interface {
@@ -98,12 +154,20 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"agent_id":{"type":"string","description":"the taf's KIFF agent id"},` +
 			`"label":{"type":"string","description":"the taf's name, at most 100 characters"},` +
 			`"cards":{"type":"array","items":{"type":"object"},"description":"the taf's Cards, on the gateway domain, each as KIFF issues it: ` +
-			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}]}], ` +
+			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
+			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
 			`aggregates (at least one): [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
 			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one)}], ` +
 			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\"}. ` +
 			`max and limit are in the argument's own units, as the call sends it: with the tool's amount_scale 2, 50.00 is 5000; with scale 0, 50. ` +
+			`A grant on a tool that pays a checkout (a browser's browse_pay) is a purchase grant: it opens money (opens [{class: \"money\"}]) and carries ` +
+			`purchase {mode: \"ask_each_time\" (each purchase waits for the owner; the default) or \"within_limits\" (KIFF buys inside every limit and holds the rest for the owner; ` +
+			`it needs per_purchase, per_day at least per_purchase, and purchases_per_day or purchases_per_hour), currency (\"EUR\"), per_purchase?, per_day? ` +
+			`(in the currency's minor units: 5.00 EUR is 500), purchases_per_hour?, purchases_per_day?, categories: 1 to 20 merchant categories, as the card issuer names them ` +
+			`(\"stationery_stores_office_and_school_supply_stores\", \"book_stores\")}. ` +
+			`A pay declares no amount argument (KIFF counts its checkout's signed total), so its grant has no per_action_max and no total sums one: its Card's total is a count. ` +
+			`A limit goes on the Card, never in the taf's instructions. ` +
 			`Convert what the owner said into those units, and say it back in theirs."}},` +
 			`"required":["action","agent_id","cards"]}`),
 	}
@@ -241,6 +305,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 					strings.Join(missing, ", "), them(len(missing)), them(len(missing))), IsError: true}, nil
 			}
 		}
+	}
+	if why := payGrantRefusal(cards); why != "" {
+		return tool.Result{Text: why, IsError: true}, nil
 	}
 	// Each id goes as the model named it, so a Card the agent holds is
 	// revised. An account keeps the Cards of tafs made before (an Eval's
