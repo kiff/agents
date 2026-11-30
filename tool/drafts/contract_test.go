@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/kiff/agents/drafts"
@@ -100,5 +101,34 @@ func TestTheCardContractCoversEveryKind(t *testing.T) {
 		if !carded {
 			t.Errorf("registration kind %q is accepted, and no accepted Card case is on it", kind)
 		}
+	}
+}
+
+// The model's Cards are read as KIFF reads them, strictly: a field the Card has no place for, at its top or inside a
+// grant's purchase rule, is refused before the call with KIFF's own words, and nothing is sent.
+func TestACardWithAFieldItHasNoPlaceForIsNotSent(t *testing.T) {
+	for name, card := range map[string]string{
+		"at the top": `{"id":"c1","subject":"agt_c","domain":"gateway","grants":[{"action":"list_rows"}],"aggregates":[{"quantity":"count","limit":10,"window":"calendar_day"}],"limits":{"per_day":5}}`,
+		"inside a purchase rule": `{"id":"c1","subject":"agt_c","domain":"gateway","grants":[{"action":"browse_pay_k3","opens":[{"class":"money"}],` +
+			`"purchase":{"mode":"ask_each_time","currency":"EUR","per_purchase":500,"daily_cap":1500}}],"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			sent := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent++
+				w.WriteHeader(201)
+				w.Write([]byte(`{"id":"drf_c","agent_id":"agt_c","status":"draft","version":"v1","claim_secret":"kiff_claim_c"}`))
+			}))
+			defer srv.Close()
+			m := memory.NewDrafts()
+			tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+			r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_c","label":"L","cards":[`+card+`]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !r.IsError || !strings.Contains(r.Text, "Not submitted: unknown field") || sent != 0 {
+				t.Fatalf("sent %d: %+v", sent, r)
+			}
+		})
 	}
 }
