@@ -120,6 +120,25 @@ func TestAPaysLimitIsNeverKeptOffItsCard(t *testing.T) {
 	if why != "" || !strings.Contains(c.Text, "At most 3 purchases a day\n") {
 		t.Errorf("a pay's limit on the Card: %q %q", why, c.Text)
 	}
+	// A notice with no lines (the rollover) is held to its rules too: every figure its words say is a limit the pay's
+	// rules carry, in the Card's units or a hundredth of them, or KIFF's own count. Run 1's notices, as Coach showed them.
+	const sayAll = "Every purchase asks you first. EUR only. At most 5 EUR a purchase. At most 15 EUR a day in total. At most 3 purchases a day. " +
+		"Opening, reading and checking pages are open; KIFF adds a count of 10,000 a day for them."
+	for name, rules := range map[string]string{
+		"rules-1: only the count in the data": `"rules":[{"tool":"browse_pay","over":"ask","limits":[{"quantity":"count","window":"calendar_day","limit":3}]}]`,
+		"rules-2: only the sums in the data": `"rules":[{"tool":"browse_pay","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},` +
+			`{"quantity":"sum(amount)","window":"calendar_day","limit":1500,"over":"refuse"}]}]`,
+	} {
+		_, why := shown(t, `{"type":"notice","id":"rules","tone":"info","text":"`+sayAll+`",`+rules+`}`)
+		if !strings.Contains(why, "but no rule carries it: browse_pay pays a checkout") {
+			t.Errorf("%s: %q", name, why)
+		}
+	}
+	every := `"rules":[{"tool":"browse_pay","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},` +
+		`{"quantity":"sum(amount)","window":"calendar_day","limit":1500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":3,"over":"refuse"}]}]`
+	if c, why := shown(t, `{"type":"notice","id":"rules","tone":"info","text":"`+sayAll+`",`+every+`}`); why != "" || c.Text != sayAll {
+		t.Errorf("every figure in the rules: %q %q", why, c.Text)
+	}
 	// With no pay in the rules, a figure in the instructions is as before.
 	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+lineRules+`,"lines":[{"text":"Writes at most 2 rows a minute","kept":"instructions"}]}`); why != "" {
 		t.Errorf("no pay: %q", why)

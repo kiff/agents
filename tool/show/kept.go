@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -113,7 +114,7 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 		if c.Lang != "" {
 			return fmt.Errorf("lang goes with lines")
 		}
-		return nil
+		return payFiguresHeld(c.Rules, c.Text)
 	}
 	// A definition with no endings (written before them, until its next
 	// Upgrade) is never offered lines, and a notice sent with them anyway is
@@ -187,7 +188,7 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 	if utf8.RuneCountInString(c.Text) > MaxText {
 		return fmt.Errorf("the lines come to more than %d characters: fewer or shorter lines", MaxText)
 	}
-	return nil
+	return payFiguresHeld(c.Rules, c.Text)
 }
 
 // textOnly shows a notice sent with lines to a definition with no endings in
@@ -271,4 +272,56 @@ func payLimitElsewhere(ruled []string, l Line) string {
 		return pay
 	}
 	return ""
+}
+
+// kiffsCount is KIFF's own count of a tool's calls a day, which a notice may say beside the owner's figures.
+const kiffsCount = 10000
+
+// writtenNumber is a number as a notice writes it, separators and all ("5", "15,00", "10,000", "1 000").
+var writtenNumber = regexp.MustCompile(`\d(?:[\d\s.,\x{00a0}\x{202f}']*\d)?`)
+
+// payFiguresHeld refuses a notice whose rules have a checkout pay when its words say a figure no rule carries: a pay's
+// limits are its purchase rule, drafted from the rules, so a figure only the words give is held by nothing (30 Nov, a
+// test purchase: "At most 5 EUR a purchase and 15 EUR a day" over a pay's rules carrying only a count). A figure is
+// held when it's a rule's limit, in the Card's units or a hundredth of them (5 for 500 cents), or KIFF's own count.
+func payFiguresHeld(rules []Rule, text string) error {
+	pay := ""
+	held := map[float64]bool{kiffsCount: true}
+	for _, r := range rules {
+		if pay == "" && checkoutPay.MatchString(strings.ToLower(strings.TrimSpace(r.Tool))) {
+			pay = r.Tool
+		}
+		for _, l := range r.Limits {
+			if l.Limit != nil {
+				held[float64(*l.Limit)] = true
+				held[float64(*l.Limit)/100] = true
+			}
+		}
+	}
+	if pay == "" {
+		return nil
+	}
+	for _, m := range writtenNumber.FindAllString(text, -1) {
+		if !anyHeld(m, held) {
+			return fmt.Errorf("the notice says %s, but no rule carries it: %s pays a checkout, and its purchase rule is drafted from the rules, so a figure only the words give is held by nothing. "+
+				"Put each of its limits in %s's rules (each purchase: sum(amount), call; a day's amount: sum(amount), calendar_day; a day's purchases: count, calendar_day; an hour's: count, rolling_1h; each over refuse), in the Card's units, and show the notice again", m, pay, pay)
+		}
+	}
+	return nil
+}
+
+// anyHeld says whether a written number, read each way its separators allow, is one of held.
+func anyHeld(written string, held map[float64]bool) bool {
+	raw := strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "", "'", "").Replace(written)
+	var reads []string
+	if last := strings.LastIndexAny(raw, ".,"); last >= 0 {
+		reads = append(reads, strings.NewReplacer(".", "", ",", "").Replace(raw[:last])+"."+raw[last+1:])
+	}
+	reads = append(reads, strings.NewReplacer(".", "", ",", "").Replace(raw))
+	for _, r := range reads {
+		if f, err := strconv.ParseFloat(r, 64); err == nil && held[f] {
+			return true
+		}
+	}
+	return false
 }
