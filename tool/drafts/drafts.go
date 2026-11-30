@@ -125,12 +125,14 @@ func (t *Tool) Spec() model.ToolSpec {
 		Name: Name,
 		Description: "Submit a taf's KIFF draft: its agent and its Cards, as KIFF takes them. It grants nothing until the owner confirms it on their phone: " +
 			"show an approval naming the draft (and the taf's planque grant). submit {agent_id, label, cards}: returns the draft's id, agent and status. " +
+			"A taf with no app (it works only from its door) is submit {agent_id, label, no_tools: true, cards: []}: an agent with no Card, for an agent planque holds no grant for; its approval names the draft alone. " +
 			"A Card named by an id the agent holds alone revises that Card. An id KIFF refuses as a Card the agent doesn't hold alone and in force goes again under the agent's name (\"reads\" as \"<agent_id>-reads\"), a new Card, and the result says so. " +
 			"You never get the taf's key; tafs cloud has it claimed once the owner has confirmed.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"action":{"type":"string","enum":["submit"]},` +
 			`"agent_id":{"type":"string","description":"the taf's KIFF agent id"},` +
 			`"label":{"type":"string","description":"the taf's name, at most 100 characters"},` +
+			`"no_tools":{"type":"boolean","description":"true for a taf with no app, which works only from its door: cards is [] and planque holds no grant for the agent"},` +
 			`"cards":{"type":"array","items":{"type":"object"},"description":"the taf's Cards, on the gateway domain, each as KIFF issues it: ` +
 			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
 			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
@@ -256,6 +258,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		AgentID string          `json:"agent_id"`
 		Label   string          `json:"label"`
 		Cards   json.RawMessage `json:"cards"`
+		NoTools bool            `json:"no_tools"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
@@ -268,6 +271,11 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	cards, why := cardsOf(in.Cards)
 	if why != "" {
 		return tool.Result{Text: why, IsError: true}, nil
+	}
+	// A taf with no app (a door-only taf): an agent with no Card at all, which the owner confirms as it is. Only for
+	// an agent planque holds no grant for, whose taf has no tool to cover: KIFF refuses it for an agent holding Cards.
+	if in.NoTools {
+		return t.submitNoTools(ctx, in.AgentID, in.Label, cards)
 	}
 	// Every tool the taf was given goes on a Card, the reads too: KIFF
 	// refuses any call no Card covers, so a tool left off is one the taf
@@ -332,6 +340,39 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		}
 		return tool.Result{Text: text}, nil
 	}
+}
+
+// submitNoTools submits a draft for an agent with no Card (KIFF's no_tools): a taf with no app, which works only
+// from its door. Its Cards are none, and planque must hold no grant for the agent, so nothing it could call goes
+// uncovered; when planque can't say, it isn't submitted.
+func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards []contract.Card) (tool.Result, error) {
+	if len(cards) > 0 {
+		return tool.Result{Text: "Not submitted: no_tools is a draft with no Card, for a taf with no app. Send cards as [], or leave no_tools out to draft Cards.", IsError: true}, nil
+	}
+	if t.granted != nil {
+		h, ok := t.granted.(holder)
+		if !ok {
+			return tool.Result{Text: "Not submitted: planque can't say whether it holds a grant for this agent, so a draft with no Card isn't sent.", IsError: true}, nil
+		}
+		held, err := h.AgentHolds(ctx, agentID)
+		if err != nil {
+			return tool.Result{Text: "Not submitted: planque didn't answer whether it holds a grant for this agent; try again.", IsError: true}, nil
+		}
+		if held {
+			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: draft its Cards over that app's tools, without no_tools.", agentID), IsError: true}, nil
+		}
+	}
+	body, _ := json.Marshal(map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true})
+	d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
+	var ke *kiffapi.Error
+	if errors.As(err, &ke) {
+		return tool.Result{Text: ke.Error(), IsError: true}, nil
+	}
+	if err != nil {
+		return tool.Result{}, err
+	}
+	b, _ := json.Marshal(d)
+	return tool.Result{Text: string(b)}, nil
 }
 
 // maxKeptLabel is the longest label kept with a draft, in characters, as the

@@ -355,6 +355,62 @@ func TestADraftForAnAgentWithNoGrantIsNotSent(t *testing.T) {
 	}
 }
 
+// A taf with no app (a door-only taf, such as Mail echo) is drafted as an agent with no Card: no_tools, cards [], for
+// an agent planque holds no grant for. KIFF gets no_tools and no Card. A Card with it, an agent planque holds a grant
+// for, or a planque that can't say, sends nothing.
+func TestADoorOnlyTafIsDraftedWithNoCard(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		w.WriteHeader(201)
+		w.Write([]byte(`{"id":"drf_1","agent_id":"mail-echo","status":"draft","version":"v1","claim_secret":"kiff_claim_s3cret"}`))
+	}))
+	defer srv.Close()
+	m := memory.NewDrafts()
+	newTool := func(g tool.Granted) *tooldrafts.Tool {
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+		tl.CheckGrants(g)
+		return tl
+	}
+	none := holds{granted: granted{known: true}, agents: map[string]bool{"refunds-k5j6m5qx": true}}
+	call := func(tl *tooldrafts.Tool, in string) tool.Result {
+		r, err := tl.Call(context.Background(), json.RawMessage(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := call(newTool(none), `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[]}`); r.IsError || !strings.Contains(r.Text, "drf_1") {
+		t.Fatalf("a door-only taf: %+v", r)
+	}
+	if len(bodies) != 1 || bodies[0]["no_tools"] != true || bodies[0]["agent_id"] != "mail-echo" || len(bodies[0]["cards"].([]any)) != 0 {
+		t.Fatalf("KIFF got %v", bodies)
+	}
+	for name, c := range map[string]struct {
+		g    tool.Granted
+		in   string
+		says string
+	}{
+		"with a Card":                 {none, `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[{"id":"reads","grants":[{"action":"read_rows"}]}]}`, "no_tools is a draft with no Card"},
+		"an agent with a grant":       {none, `{"action":"submit","agent_id":"refunds-k5j6m5qx","label":"Refunds","no_tools":true,"cards":[]}`, "planque holds a grant for agent"},
+		"planque can't say":           {holds{granted: granted{known: true}, err: context.DeadlineExceeded}, `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[]}`, "didn't answer"},
+		"a planque with no such read": {granted{known: true}, `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[]}`, "can't say whether it holds a grant"},
+	} {
+		if r := call(newTool(c.g), c.in); !r.IsError || !strings.Contains(r.Text, c.says) {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	if len(bodies) != 1 {
+		t.Fatalf("KIFF got %d drafts, want the door-only one alone", len(bodies))
+	}
+	// Without no_tools, an agent planque holds no grant for is refused as before.
+	if r := call(newTool(none), `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","cards":[{"id":"reads","grants":[{"action":"read_rows"}]}]}`); !r.IsError {
+		t.Fatalf("a Card for an agent with no grant: %+v", r)
+	}
+}
+
 // run1Card is the Card a taf that buys at a test shop drafts: each purchase
 // asked of the owner, at most 5.00 EUR (500 in minor units) and 3 a day, in
 // one merchant category, its total a count.
