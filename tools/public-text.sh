@@ -45,12 +45,16 @@ WORD = re.compile(r"(?:^|(?<=[^\w-]))[a-z0-9]+(?:-[a-z0-9]+)*(?=[^\w-]|$)")
 SELF, OWNERS = "tools/public-text.sh", ".github/CODEOWNERS"
 
 
-def named(path, line):
+# Names a pull request's text must not carry, though the code may: the live service's name, which the workflows name.
+TEXT_NAMES = {"6661e32e60209123"}
+
+
+def named(path, line, in_text=False):
     if SAID.search(line):
         return True
     for w in WORD.finditer(line.lower()):
         h = hashlib.sha256(w.group().encode()).hexdigest()[:16]
-        if path != OWNERS and (h in NAMES or h in LOGINS):
+        if path != OWNERS and (h in NAMES or h in LOGINS or (in_text and h in TEXT_NAMES)):
             return True
     return False
 
@@ -87,7 +91,7 @@ if wrong:
 
 if sys.argv[1:2] == ["--text"]:
     found = [f"line {n}: {line.strip()[:160]}"
-             for n, line in enumerate(os.environ.get("PUBLIC_TEXT_IN", "").splitlines(), 1) if named("", line)]
+             for n, line in enumerate(os.environ.get("PUBLIC_TEXT_IN", "").splitlines(), 1) if named("", line, in_text=True)]
     if found:
         print("This pull request's text names a thread, a lane, a manager or a dated rule; say what changed and why:")
         print("\n".join(found))
