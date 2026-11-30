@@ -2125,8 +2125,9 @@ func unshownAgrees(ctx context.Context, rec *session.Recording, component json.R
 			continue
 		}
 		// The latest by that id counts: a notice shown again without its rules, or
-		// another card by its id, replaced it.
-		shown = n.Type == "notice" && len(n.Rules) > 0
+		// another card by its id, replaced it. An empty list is a rules notice too:
+		// a taf with no tools, whose owner agrees to its words and to no tool.
+		shown = n.Type == "notice" && n.Rules != nil
 	}
 	if shown {
 		return "", nil

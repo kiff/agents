@@ -538,7 +538,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"id":{"type":"string","description":"1 to 64 of a-z 0-9 - _; the same id replaces the component"},` +
 			`"title":{"type":"string"},"text":{"type":"string"},` +
 			`"tone":{"type":"string","enum":["info","success","warning","error"]},` +
-			`"rules":{"type":"array","minItems":1,"maxItems":64,"description":"a notice only (type notice), never a confirm: the rules notice, one per tool the draft will cover, what the owner agrees to past its limit and the limit's figures",` +
+			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, one per tool the draft will cover, what the owner agrees to past its limit and the limit's figures",` +
 			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"planque's name for the tool, before KIFF's suffix"},"over":{"type":"string","enum":["ask","refuse"]},` +
 			`"limits":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"quantity":{"type":"string","description":"count, or sum(<arg>) such as sum(amount)"},` +
 			`"window":{"type":"string","enum":["call","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"call or calendar_day; with per, the window of the Card's aggregate"},` +
@@ -722,6 +722,17 @@ func Parse(input json.RawMessage) (Component, error) {
 		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
 	}
 	return c, nil
+}
+
+// MarshalJSON keeps a rules notice's empty rules: [] is a taf with no tools'
+// rules, which the confirm agreeing to it names, never the same as none.
+func (c Component) MarshalJSON() ([]byte, error) {
+	type plain Component
+	b, err := json.Marshal(plain(c))
+	if err != nil || c.Type != "notice" || c.Rules == nil || len(c.Rules) > 0 || len(b) < 2 {
+		return b, err
+	}
+	return append(append(b[:len(b)-1:len(b)-1], `,"rules":[]`...), '}'), nil
 }
 
 func text(name, s string, required bool, max int) error {

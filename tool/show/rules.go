@@ -100,10 +100,10 @@ func ruleWords(name, s string) error {
 	return nil
 }
 
+// checkRules: a rules notice's rules, one per tool. An empty list is the
+// rules of a taf with no tools: nothing is limited, and the owner's Agree
+// names the notice's words, never nothing; it agrees to no tool.
 func checkRules(rules []Rule) error {
-	if rules != nil && len(rules) == 0 {
-		return fmt.Errorf("rules, when given, has at least one rule: leave it out for a notice with none")
-	}
 	if len(rules) > MaxRules {
 		return fmt.Errorf("rules has at most %d rules, one per tool", MaxRules)
 	}

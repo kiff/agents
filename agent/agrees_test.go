@@ -19,6 +19,7 @@ const (
 	refusedRules = `{"type":"notice","id":"n1","tone":"loud","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","over":"ask"}]}`
 	otherNotice  = `{"type":"notice","id":"n2","tone":"info","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","over":"ask"}]}`
 	plainNotice  = `{"type":"notice","id":"n1","tone":"info","text":"Asking planque."}`
+	noToolsRules = `{"type":"notice","id":"n1","tone":"info","text":"It answers each new mail by itself.","rules":[]}`
 	agreeToN1    = `{"type":"confirm","id":"c1","text":"Agree to these rules?","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change something"}],"agrees":"n1"}`
 	plainConfirm = `{"type":"confirm","id":"c2","text":"Go on?","options":[{"value":"yes","label":"Yes"},{"value":"no","label":"No"}]}`
 )
@@ -109,7 +110,9 @@ func TestAConfirmAgreesOnlyToARulesNoticeTheConversationShowed(t *testing.T) {
 		"no notice by that id":                  {[]model.Reply{calls(agreeToN1)}, nil, true},
 		"the notice shown again without rules":  {[]model.Reply{calls(rulesNotice), calls(plainNotice, agreeToN1)}, []string{"notice:n1", "notice:n1"}, true},
 		"a confirm that agrees to nothing":      {[]model.Reply{calls(plainConfirm)}, []string{"confirm:c2"}, false},
-		"another notice's id":                   {[]model.Reply{calls(otherNotice), calls(agreeToN1)}, []string{"notice:n2"}, true},
+		// A taf with no tools: its notice's rules are [], and its owner agrees to its words.
+		"the rules of a taf with no tools": {[]model.Reply{calls(noToolsRules), calls(agreeToN1)}, []string{"notice:n1", "confirm:c1"}, false},
+		"another notice's id":              {[]model.Reply{calls(otherNotice), calls(agreeToN1)}, []string{"notice:n2"}, true},
 		// The batch is checked in call order: a confirm before its notice is refused, and the notice still shows.
 		"the confirm before its notice, in the same batch": {[]model.Reply{calls(agreeToN1, rulesNotice)}, []string{"notice:n1"}, true},
 	} {
