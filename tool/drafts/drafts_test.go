@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -350,5 +351,87 @@ func TestADraftForAnAgentWithNoGrantIsNotSent(t *testing.T) {
 	}
 	if len(agents) != 3 {
 		t.Fatalf("KIFF got %d drafts, want 3", len(agents))
+	}
+}
+
+// run1Card is the Card a taf that buys at a test shop drafts: each purchase
+// asked of the owner, at most 5.00 EUR (500 in minor units) and 3 a day, in
+// one merchant category, its total a count.
+const run1Card = `{"id":"shop-buys","subject":"agt_shop","domain":"gateway",` +
+	`"grants":[{"action":"browse_checkout_vqdf"},{"action":"browse_pay_vqdf","opens":[{"class":"money"}],` +
+	`"purchase":{"mode":"ask_each_time","currency":"EUR","per_purchase":500,"purchases_per_day":3,"categories":["stationery_stores_office_and_school_supply_stores"]}}],` +
+	`"aggregates":[{"quantity":"count","limit":20,"window":"calendar_day"}]}`
+
+// A Card that grants a browser's pay goes only with the pay's purchase rule
+// and money opened, exactly as written: no limit added, none filled in. One
+// without (Coach's sum(amount), or a Card with no rule that would buy nothing)
+// comes back with why, and KIFF never sees it.
+func TestAPayIsGrantedOnlyWithItsPurchaseRule(t *testing.T) {
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := make([]byte, r.ContentLength)
+		r.Body.Read(b)
+		sent = append(sent, string(b))
+		w.WriteHeader(201)
+		w.Write([]byte(`{"id":"drf_1","agent_id":"agt_shop","status":"draft","version":"v1","claim_secret":"kiff_claim_s3cret"}`))
+	}))
+	defer srv.Close()
+	m := memory.NewDrafts()
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+	submit := func(card string) (string, bool) {
+		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_shop","label":"Shop","cards":[`+card+`]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Text, r.IsError
+	}
+	if text, bad := submit(run1Card); bad {
+		t.Fatalf("run 1's Card was refused: %s", text)
+	}
+	var got struct {
+		Cards []json.RawMessage `json:"cards"`
+	}
+	if len(sent) != 1 || json.Unmarshal([]byte(sent[0]), &got) != nil || len(got.Cards) != 1 {
+		t.Fatalf("sent %q", sent)
+	}
+	var want, have any
+	_ = json.Unmarshal([]byte(run1Card), &want)
+	_ = json.Unmarshal(got.Cards[0], &have)
+	if !reflect.DeepEqual(want, have) {
+		t.Fatalf("KIFF got %s, not the Card as written", got.Cards[0])
+	}
+	for _, c := range []struct{ name, card, says string }{
+		{"no purchase rule", strings.Replace(run1Card, `,"purchase":{"mode":"ask_each_time","currency":"EUR","per_purchase":500,"purchases_per_day":3,"categories":["stationery_stores_office_and_school_supply_stores"]}`, "", 1),
+			"carries a purchase rule"},
+		{"money not opened", strings.Replace(run1Card, `"opens":[{"class":"money"}],`, "", 1), "opens money"},
+		{"a sum on the pay", strings.Replace(run1Card, `"opens"`, `"per_action_max":[{"quantity":"sum(amount)","max":500}],"opens"`, 1), "per_action_max"},
+		{"a total that sums", strings.Replace(run1Card, `"quantity":"count"`, `"quantity":"sum(total)"`, 1), "the Card's total is a count"},
+		{"the plain pay's name", strings.Replace(strings.Replace(run1Card, `"opens":[{"class":"money"}],`, "", 1), "browse_pay_vqdf", "browse_pay", 1), "opens money"},
+	} {
+		text, bad := submit(c.card)
+		if !bad || !strings.Contains(text, c.says) || !strings.Contains(text, "Not submitted") {
+			t.Errorf("%s: %v %s", c.name, bad, text)
+		}
+	}
+	if len(sent) != 1 {
+		t.Fatalf("a refused Card reached KIFF: %d sends", len(sent))
+	}
+	// Another tool whose name starts the same way is no browser pay, and a
+	// Card with no pay is untouched.
+	other := `{"id":"r","subject":"agt_shop","domain":"gateway","grants":[{"action":"browse_payment_report"}],"aggregates":[{"quantity":"sum(amount)","limit":5,"window":"calendar_day"}]}`
+	if text, bad := submit(other); bad {
+		t.Fatalf("a Card with no pay was refused: %s", text)
+	}
+}
+
+// The tool tells the model the purchase rule, in KIFF's shape and units.
+func TestTheToolSaysHowAPayIsGranted(t *testing.T) {
+	m := memory.NewDrafts()
+	spec := tooldrafts.New(&drafts.Service{Store: m, Keys: m}, "t1", "k").Spec()
+	for _, s := range []string{`opens?: [{class: \"money\"}]`, `purchase {mode: \"ask_each_time\"`, `\"within_limits\"`, "5.00 EUR is 500",
+		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "its Card's total is a count", "never in the taf's instructions"} {
+		if !strings.Contains(string(spec.InputSchema), s) {
+			t.Errorf("the schema doesn't say %s", s)
+		}
 	}
 }
