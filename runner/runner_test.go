@@ -2342,3 +2342,88 @@ func TestAnApprovedHoldKIFFRefusedToSendCountsAsRefused(t *testing.T) {
 		t.Fatalf("%d refused, %d declined; want 1 and 0", got.Refused, got.Declined)
 	}
 }
+
+// A person's chat that went quiet past the live window opens a new one
+// (server.liveChat), but to them it's one chat: every run of the new one
+// reads the quiet one's last turns first, theirs and the agent's words
+// (30 Nov: a chat quiet for half an hour lost the shop's page the person had
+// given, and the agent said it had no notes). Only their own chat with the
+// agent carries, within the agent's history bound.
+func TestANewChatCarriesTheLastTurnsOfTheQuietOneItFollows(t *testing.T) {
+	f := newFixture(t, say("Which pens?"), say("Added the blue pens."), say("Buying the blue pens again."), say("Two, then."))
+	zoe := run.Requester{Kind: run.ByMember, ID: "zoe"}
+	first := f.start(server.Start{Input: "buy pens at https://shop.example/pens", Requester: zoe})
+	if _, err := f.r.Execute(ctx, "t1", first.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	more := f.start(server.Start{Session: first.Session, Input: "the blue ones", Requester: zoe})
+	if _, err := f.r.Execute(ctx, "t1", more.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.add(time.Hour)
+	next := f.start(server.Start{Input: "buy again", Requester: zoe, Follows: first.Session})
+	if !next.NewSession || next.Follows != first.Session || next.Session == first.Session {
+		t.Fatalf("the new chat's run: new_session %v, follows %q, session %q", next.NewSession, next.Follows, next.Session)
+	}
+	if _, err := f.r.Execute(ctx, "t1", next.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs := f.model.requests()
+	got := texts(reqs[2].Messages)
+	if len(got) != 2 || got[1] != "user: buy again" {
+		t.Fatalf("the new chat's first run saw %q", got)
+	}
+	carried := got[0]
+	for _, want := range []string{"user: Your previous chat with this person went quiet", "Them: buy pens at https://shop.example/pens\n\nYou: Which pens?\n\nThem: the blue ones\n\nYou: Added the blue pens."} {
+		if !strings.Contains(carried, want) {
+			t.Fatalf("the carried turns %q lack %q", carried, want)
+		}
+	}
+	// The new chat's next run reads them too, before its own history.
+	again := f.start(server.Start{Session: next.Session, Input: "two of them", Requester: zoe})
+	if _, err := f.r.Execute(ctx, "t1", again.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs = f.model.requests()
+	if got := texts(reqs[3].Messages); !slices.Equal(got, []string{carried, "user: buy again", "assistant: Buying the blue pens again.", "user: two of them"}) {
+		t.Fatalf("the new chat's next run saw %q", got)
+	}
+
+	// Another person's chat named as followed: nothing carried.
+	f.model.add(say("Hello."))
+	luis := f.start(server.Start{Input: "hi", Requester: run.Requester{Kind: run.ByMember, ID: "luis"}, Follows: first.Session})
+	if _, err := f.r.Execute(ctx, "t1", luis.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs = f.model.requests()
+	if got := texts(reqs[4].Messages); !slices.Equal(got, []string{"user: hi"}) {
+		t.Fatalf("luis's chat saw %q", got)
+	}
+
+	// Within the agent's history bound: only the newest turns that fit.
+	d := registrytest.Definition("t1", "rae")
+	d.HistoryTokens = 20 // carries 10 tokens, about 40 bytes
+	_ = f.agents.Put(ctx, d)
+	f.model.add(say("Ok."))
+	bounded := f.start(server.Start{Input: "and again", Requester: zoe, Follows: first.Session})
+	if _, err := f.r.Execute(ctx, "t1", bounded.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs = f.model.requests()
+	got = texts(reqs[5].Messages)
+	if len(got) != 2 || !strings.HasSuffix(got[0], "\n\nThem: the blue ones\n\nYou: Added the blue pens.") || strings.Contains(got[0], "Which pens?") {
+		t.Fatalf("a bounded carry saw %q", got)
+	}
+	// A newest turn alone over the bound keeps its end.
+	d.HistoryTokens = 4 // carries 2 tokens, 8 bytes
+	_ = f.agents.Put(ctx, d)
+	f.model.add(say("Ok."))
+	tiny := f.start(server.Start{Input: "once more", Requester: zoe, Follows: first.Session})
+	if _, err := f.r.Execute(ctx, "t1", tiny.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs = f.model.requests()
+	if got := texts(reqs[6].Messages); len(got) != 2 || !strings.HasSuffix(got[0], "\n\n…ue pens.") {
+		t.Fatalf("a turn over the bound carried %q", got)
+	}
+}

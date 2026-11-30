@@ -243,6 +243,12 @@ type Run struct {
 	// the server picks the session, and the caller learns from this whether
 	// the message began a new one (#219).
 	NewSession bool `json:"new_session,omitempty"`
+	// Follows is the requester's chat that had gone quiet when this run's
+	// live message opened a new one (server.liveChat): the session this one
+	// carries on from. Only a run that opened its session has one. Every run
+	// of the new session reads that chat's last turns first (runner.past),
+	// since the person sees one chat.
+	Follows string `json:"follows,omitempty"`
 	// Source is what started the run within its trigger: the schedule's ID
 	// for a scheduled run, the event's for one an event started; empty for
 	// the owner's runs and evals'. ListSource lists the runs one source

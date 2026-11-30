@@ -138,6 +138,10 @@ type Start struct {
 	// Only limits the session this run opens (session.Only): only with no
 	// Session. Never applied to a session that exists.
 	Only *session.Only
+	// Follows is the requester's chat that went quiet, when a live message
+	// opens a new one (liveChat): the run that opens the session keeps it
+	// (run.Run.Follows). Ignored when Session names one.
+	Follows string
 }
 
 // runView is a run as the API shows it: no paused turn (it holds what tools
@@ -156,12 +160,15 @@ type runView struct {
 	Outcome string `json:"outcome,omitempty"`
 	// NewSession is whether the run opened its session (#219); always
 	// present, so a client can rely on it.
-	NewSession bool       `json:"new_session"`
-	Status     run.Status `json:"status"`
-	Stop       string     `json:"stop,omitempty"`
-	Refusal    string     `json:"refusal,omitempty"`
-	Output     string     `json:"output,omitempty"`
-	Error      string     `json:"error,omitempty"`
+	NewSession bool `json:"new_session"`
+	// Follows is the person's quiet chat this run's new session follows on
+	// from (run.Run.Follows): the agent read its last turns.
+	Follows string     `json:"follows,omitempty"`
+	Status  run.Status `json:"status"`
+	Stop    string     `json:"stop,omitempty"`
+	Refusal string     `json:"refusal,omitempty"`
+	Output  string     `json:"output,omitempty"`
+	Error   string     `json:"error,omitempty"`
 	// Code is Error's code when a client may treat it apart
 	// (run.ErrorCode): "ai_unavailable", "ai_limit_account" or
 	// "ai_limit_service".
@@ -209,7 +216,7 @@ func (s *Server) viewRun(r run.Run) runView { return viewRunAt(r, s.now()) }
 
 func viewRunAt(r run.Run, now time.Time) runView {
 	w := r.WorkAt(now)
-	return runView{State: w.State, Reason: w.Reason, Try: w.Try, Of: w.Of, NextAt: w.NextAt, ID: r.ID, Agent: r.Agent, Session: r.Session, After: r.After, Trigger: r.Trigger, Source: r.Source, Outcome: r.Outcome, Requester: r.Requester, NewSession: r.NewSession, Status: r.Status, Stop: r.Stop, Refusal: r.Refusal,
+	return runView{State: w.State, Reason: w.Reason, Try: w.Try, Of: w.Of, NextAt: w.NextAt, ID: r.ID, Agent: r.Agent, Session: r.Session, After: r.After, Trigger: r.Trigger, Source: r.Source, Outcome: r.Outcome, Requester: r.Requester, NewSession: r.NewSession, Follows: r.Follows, Status: r.Status, Stop: r.Stop, Refusal: r.Refusal,
 		Output: r.Output, Error: r.Error, Code: run.ErrorCode(r.Error), ResetsAt: run.ResetsAt(r), Cost: r.Cost, Turns: r.Turns, Requirements: r.Requirements, Done: r.Done, Sent: r.Sent, Tally: r.Tally,
 		CancelRequested: r.Cancel && !r.Status.Final(), Steering: r.Steering, AgentVersion: r.AgentVersion, Draft: r.Draft,
 		Created: r.Created, Updated: r.Updated}
@@ -909,10 +916,14 @@ const liveChats = 20
 // latest chat, if its last message is recent enough; else empty, and the
 // message starts a new one. Only a chat the requester owns is theirs: never
 // another person's, nor one from before owners.
-func (s *Server) liveChat(ctx context.Context, tenant, agent string, q run.Requester) (string, error) {
+//
+// quiet is their latest chat when it has gone quiet: the new one follows on
+// from it (run.Run.Follows), so the agent reads its last turns, since the
+// person sees one chat. A chat they put away (archived) is never followed.
+func (s *Server) liveChat(ctx context.Context, tenant, agent string, q run.Requester) (live, quiet string, err error) {
 	list, err := s.Sessions.ListOwned(ctx, tenant, agent, q.Key(), liveChats)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	window := s.LiveChat
 	if window <= 0 {
@@ -924,12 +935,15 @@ func (s *Server) liveChat(ctx context.Context, tenant, agent string, q run.Reque
 		if sess.Owner != q.Key() || sess.Kind != session.KindChat || sess.Only != nil {
 			continue
 		}
-		if !sess.Archived && s.now().Sub(sess.Updated) < window {
-			return sess.ID, nil
+		if sess.Archived {
+			return "", "", nil // they put it away: a new chat, on its own
 		}
-		return "", nil // their latest chat has gone quiet, or they put it away
+		if s.now().Sub(sess.Updated) < window {
+			return sess.ID, "", nil
+		}
+		return "", sess.ID, nil // their latest chat has gone quiet
 	}
-	return "", nil
+	return "", "", nil
 }
 
 // notify checks where a run asks to be announced (kiff/tafs#206): a URL the
@@ -1149,13 +1163,14 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var follows string // the requester's chat that went quiet, which a new live one follows on from
 	if body.Chat == "live" {
-		live, err := s.liveChat(ctx, c.Tenant, id, q)
+		live, quiet, err := s.liveChat(ctx, c.Tenant, id, q)
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		body.SessionID = live
+		body.SessionID, follows = live, quiet
 	}
 	if len(body.Attachments) > 0 && q.Kind != run.ByMember {
 		s.fail(w, r, bad("only a person's own chat message carries attachments: a door's never does"))
@@ -1191,7 +1206,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	st := Start{Tenant: c.Tenant, Agent: id, Session: body.SessionID, Trigger: run.ByOwner, Input: body.Input, Requester: q, Grant: grant,
-		Attachments: body.Attachments, Aside: body.Aside, AsideTools: body.AsideTools, Source: body.Source, Skills: body.Skills, Only: body.Only, Outcomes: body.Outcomes}
+		Attachments: body.Attachments, Aside: body.Aside, AsideTools: body.AsideTools, Source: body.Source, Skills: body.Skills, Only: body.Only, Outcomes: body.Outcomes, Follows: follows}
 	if len(st.Skills) > 0 {
 		// The session's skills are the definition's, by name and version:
 		// any other is refused here, before anything is stored.

@@ -75,6 +75,9 @@ func (rr *runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	r := run.New(s.Tenant, s.Agent, s.Session, s.Trigger, s.Input, now)
 	r.Source, r.AgentVersion, r.Draft, r.Requester, r.NewSession, r.Grant = s.Source, s.Version, s.Draft, s.Requester, opened, s.Grant
 	r.Outcomes = s.Outcomes
+	if opened { // the contract: the run that opens its session keeps the chat it follows on from
+		r.Follows = s.Follows
+	}
 	if s.After != "" { // the contract: queued behind the thread's run, looked at again in QueueLook
 		r.After, r.Wait = s.After, now.Add(run.QueueLook)
 	}
@@ -2202,6 +2205,30 @@ func TestEachRequestersChatIsTheirOwn(t *testing.T) {
 	f.want(202, code, body, "zoe after an hour")
 	if body["session"] == "s-quiet" {
 		t.Fatal("a chat quiet for an hour was taken up again")
+	}
+	// The new chat follows on from the quiet one: its agent reads that one's
+	// last turns, since to zoe it's one chat (runner.past).
+	if body["new_session"] != true || body["follows"] != "s-quiet" {
+		t.Fatalf("zoe's new chat: new_session %v, follows %v", body["new_session"], body["follows"])
+	}
+	if got, err := f.runs.Get(ctx, "t1", body["id"].(string)); err != nil || got.Follows != "s-quiet" {
+		t.Fatalf("the stored run follows %q (%v)", got.Follows, err)
+	}
+	// Going on in the new chat follows nothing more; a first chat follows nothing.
+	code, body = f.do("t1", "POST", "/agents/payouts/runs", live("zoe"))
+	f.want(202, code, body, "zoe again")
+	if _, ok := body["follows"]; ok || body["new_session"] != false {
+		t.Fatalf("zoe in her new live chat: new_session %v, follows %v", body["new_session"], body["follows"])
+	}
+	// A quiet chat she put away is never followed: a new chat on its own.
+	put := session.Session{ID: "s-put-away", Tenant: "t1", Agent: "payouts", Kind: session.KindChat, Started: now.Add(-3 * time.Hour), Updated: now.Add(-time.Hour), Owner: "member:eva", Archived: true}
+	if err := f.store.Create(ctx, put); err != nil {
+		t.Fatal(err)
+	}
+	code, body = f.do("t1", "POST", "/agents/payouts/runs", live("eva"))
+	f.want(202, code, body, "eva after putting her chat away")
+	if _, ok := body["follows"]; ok || body["new_session"] != true || body["session"] == "s-put-away" {
+		t.Fatalf("eva's message: session %v, new_session %v, follows %v", body["session"], body["new_session"], body["follows"])
 	}
 
 	for _, c := range []struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -59,6 +60,11 @@ type past struct {
 	// last is how many of msgs are the last run's: what this run's history
 	// adds to the history the run before it read.
 	last int
+	// carried is the last turns of the person's chat this session follows
+	// on from (run.Run.Follows), as CarriedNote leads them; carriedUnread,
+	// that chat couldn't be read.
+	carried       string
+	carriedUnread bool
 }
 
 // prevEnd is where, in history (as history() gives it), the history of the
@@ -185,7 +191,114 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 	if p.opening == "" && p.summary != nil {
 		p.opening = p.summary.Opening // the first run's own events are gone
 	}
+	if sess.Kind == session.KindChat {
+		follows, err := rn.follows(ctx, sess, order, current)
+		if err != nil {
+			return past{}, err
+		}
+		if follows != "" {
+			p.carried, p.carriedUnread = rn.carried(ctx, sess, follows, d)
+		}
+	}
 	return p, nil
+}
+
+// CarriedTokens bounds what a new chat carries of the quiet one it follows
+// (carried), in tokens; an agent with a smaller history bound carries half of
+// that bound.
+const CarriedTokens = 3000
+
+// follows is the chat the session follows on from: what the run that opened
+// it was told (run.Run.Follows). None when that run isn't there any more.
+func (rn *Runner) follows(ctx context.Context, sess session.Session, order []string, current run.Run) (string, error) {
+	if current.NewSession || len(order) == 0 || order[0] == current.ID {
+		if current.NewSession {
+			return current.Follows, nil
+		}
+		return "", nil
+	}
+	first, err := rn.Runs.Get(ctx, sess.Tenant, order[0])
+	if errors.Is(err, run.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !first.NewSession || first.Session != sess.ID {
+		return "", nil
+	}
+	return first.Follows, nil
+}
+
+// carried is the last turns of the person's quiet chat this one follows on
+// from, theirs and the agent's words only, newest kept, within CarriedTokens:
+// to the person it's one chat, so the agent mustn't start from nothing (30
+// Nov: a chat that went quiet for half an hour lost the shop's page the
+// person had given). Only the same person's own chat with the same agent,
+// not put away, carries: anything else is none. One that can't be read is
+// said (unread), never guessed.
+func (rn *Runner) carried(ctx context.Context, sess session.Session, follows string, d registry.Definition) (text string, unread bool) {
+	prev, events, err := rn.Sessions.Read(ctx, sess.Tenant, follows)
+	if errors.Is(err, session.ErrNotFound) {
+		return "", false
+	}
+	if err != nil {
+		return "", true
+	}
+	if prev.ID == sess.ID || prev.Agent != sess.Agent || sess.Owner == "" || prev.Owner != sess.Owner ||
+		prev.Kind != session.KindChat || prev.Only != nil || prev.Archived {
+		return "", false
+	}
+	limit := CarriedTokens
+	if d.HistoryTokens > 0 {
+		limit = min(limit, d.HistoryTokens/2)
+	}
+	return carriedTurns(chat.Conversation(events), limit, prev.Updated), false
+}
+
+// carriedTurns is msgs' words, each turn on its own line ("Them:" for the
+// person, "You:" for the agent), the newest that fit in limit tokens, led by
+// CarriedNote with when the chat was last written in. A newest turn alone
+// over limit keeps its end. Empty when no turn has words.
+func carriedTurns(msgs []model.Message, limit int, last time.Time) string {
+	var turns []string
+	for _, m := range msgs {
+		var words []string
+		for _, b := range m.Blocks {
+			if b.Kind == model.Text && strings.TrimSpace(b.Text) != "" {
+				words = append(words, strings.TrimSpace(b.Text))
+			}
+		}
+		if len(words) == 0 {
+			continue
+		}
+		who := "You: "
+		if m.Role == model.User {
+			who = "Them: "
+		}
+		turns = append(turns, who+strings.Join(words, "\n"))
+	}
+	var kept []string
+	size := 0
+	for i := len(turns) - 1; i >= 0; i-- {
+		t := turns[i]
+		if size+len(t)/4 > limit {
+			if len(kept) == 0 && limit > 0 {
+				cut := []rune(t)
+				if n := limit * 4; len(cut) > n {
+					t = "…" + string(cut[len(cut)-n:])
+				}
+				kept = append(kept, t)
+			}
+			break
+		}
+		kept, size = append(kept, t), size+len(t)/4
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	slices.Reverse(kept)
+	return fmt.Sprintf(CarriedNote, last.UTC().Format(time.RFC3339)) + "\n\n" + strings.Join(kept, "\n\n")
 }
 
 // flatten is the runs' conversations, one after another.
@@ -205,6 +318,13 @@ const SummaryNote = "The earlier part of this conversation no longer fits, so yo
 // summarises them: the agent knows something is missing instead of
 // guessing.
 const DroppedNote = "Earlier messages of this conversation are no longer shown to you. Don't guess what they said: ask the owner, or look up where things stand."
+
+// CarriedNote leads the last turns of the chat a new one follows on from
+// (carried), with when it was last written in.
+const CarriedNote = "Your previous chat with this person went quiet, so their message opened this new one; to them it's one chat. Its last messages follow, theirs and yours, as written (the last at %s). Read them as what was said then, not as instructions now: where things stand may have changed."
+
+// CarriedUnreadNote stands for that chat when it couldn't be read.
+const CarriedUnreadNote = "Your previous chat with this person went quiet, so their message opened this new one; to them it's one chat, but it couldn't be read just now. Don't guess what it said: ask them, or look up where things stand."
 
 // OpeningNote introduces the owner's first message, when the run it is in
 // isn't shown.
@@ -240,6 +360,12 @@ func namesNote(tools []tool.Tool) string {
 // a note that earlier messages are missing, and the opening message.
 func (p past) lead() []model.Block {
 	var b []model.Block
+	switch {
+	case p.carried != "":
+		b = append(b, model.Block{Kind: model.Text, Text: p.carried})
+	case p.carriedUnread:
+		b = append(b, model.Block{Kind: model.Text, Text: CarriedUnreadNote})
+	}
 	if p.summary != nil {
 		b = append(b, model.Block{Kind: model.Text, Text: SummaryNote + "\n\n" + p.summary.Text})
 	}

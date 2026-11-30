@@ -326,6 +326,9 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	r.Requester = s.Requester
 	r.Grant = s.Grant
 	r.NewSession = opened
+	if opened {
+		r.Follows = s.Follows
+	}
 	r.Meter = s.Meter
 	r.Notify = s.Notify
 	if s.After != "" {
