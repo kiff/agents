@@ -81,8 +81,7 @@ type proofApp struct {
 	Expires time.Time
 }
 
-// proofApps are the apps with a sandbox account today (integrations-prover's
-// fixtures). An app with no sandbox yet isn't proved, never proved empty.
+// proofApps are the apps with a sandbox account today (the test fixtures). An app with no sandbox yet isn't proved, never proved empty.
 var proofApps = map[string]proofApp{
 	"typeform": {
 		Name: "typeform", Entry: "typeform-key@1", KeyEnv: "PROOF_TYPEFORM_KEY",
