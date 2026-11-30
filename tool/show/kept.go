@@ -173,6 +173,10 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 		if l.Kept != KeptKIFF && l.What != "" {
 			return fmt.Errorf("line %d: what is for a kiff line", i+1)
 		}
+		if pay := payLimitElsewhere(ruled, l); pay != "" {
+			return fmt.Errorf("line %d: %s pays a checkout, so its limits are its Card's purchase rule, which KIFF holds and counts: never in the taf's instructions or by the connection. "+
+				"Put the figure in %s's rules as a limit (a day's purchases: count, calendar_day; an hour's: count, rolling_1h; each over refuse) and keep the line on the Card", i+1, pay, pay)
+		}
 		line := strings.TrimSpace(l.Text)
 		if l.Kept != KeptCard {
 			line += " " + words[l.Kept]
@@ -232,4 +236,39 @@ func (t Tool) langs() []string {
 	}
 	slices.Sort(langs)
 	return langs
+}
+
+// checkoutPay matches a browser's pay as planque names its tool: browse_pay, or browse_pay_ and its suffix.
+var checkoutPay = regexp.MustCompile(`^browse_pay(_[a-z0-9]+)?$`)
+
+// aFigure is a number written in digits, the way a limit is said on a line.
+var aFigure = regexp.MustCompile(`\d`)
+
+// payLimitElsewhere names the checkout pay a line keeps a limit of anywhere but its Card, or "": in a notice whose
+// rules have a pay, a line kept in the instructions or by the connection that names the pay, or names no tool and
+// writes a figure. A pay's limits are its grant's purchase rule, drafted from the rules, so a figure kept elsewhere is
+// held by nothing (30 Nov, a test purchase: "At most 3 purchases a day (in its instructions)" over rules with no count).
+func payLimitElsewhere(ruled []string, l Line) string {
+	if l.Kept != KeptInstructions && l.Kept != KeptConnection {
+		return ""
+	}
+	pay := ""
+	for _, r := range ruled {
+		if checkoutPay.MatchString(strings.ToLower(strings.TrimSpace(r))) {
+			pay = r
+			break
+		}
+	}
+	if pay == "" {
+		return ""
+	}
+	for _, tl := range l.Tools {
+		if checkoutPay.MatchString(strings.ToLower(strings.TrimSpace(tl))) {
+			return tl
+		}
+	}
+	if len(l.Tools) == 0 && aFigure.MatchString(l.Text) {
+		return pay
+	}
+	return ""
 }

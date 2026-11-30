@@ -97,6 +97,35 @@ func TestARulesNoticesLinesAreRefusedUnlessEachSaysWhereItsKept(t *testing.T) {
 	}
 }
 
+// A checkout pay's limits are its Card's purchase rule, which KIFF holds and counts: a line keeping one in the taf's
+// instructions or by the connection is refused when Coach shows it, before the owner can agree to a limit nothing holds
+// (30 Nov, a test purchase: "At most 3 purchases a day (in its instructions)" over the pay's rules with no count).
+func TestAPaysLimitIsNeverKeptOffItsCard(t *testing.T) {
+	const payRules = `"rules":[{"tool":"browse_pay_k3","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},` +
+		`{"quantity":"count","window":"calendar_day","limit":3,"over":"refuse"}]},{"tool":"browse_open_k3","over":"refuse"}]`
+	for name, line := range map[string]string{
+		"the count in the instructions":      `{"text":"At most 3 purchases a day","kept":"instructions"}`,
+		"the pay's line in the instructions": `{"text":"Buys only stationery","kept":"instructions","tools":["browse_pay_k3"]}`,
+		"the pay's line by the connection":   `{"text":"At most 3 purchases a day","kept":"connection","tools":["browse_pay_k3"]}`,
+	} {
+		_, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+payRules+`,"lines":[`+line+`]}`)
+		if !strings.Contains(why, "browse_pay_k3 pays a checkout, so its limits are its Card's purchase rule") {
+			t.Errorf("%s: %q", name, why)
+		}
+	}
+	// On the Card, and a line with no figure in the instructions, are shown as before.
+	c, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+payRules+`,"lines":[`+
+		`{"text":"At most 3 purchases a day","kept":"card","tools":["browse_pay_k3"]},`+
+		`{"text":"It never enters a card number, a password or a code","kept":"instructions"}]}`)
+	if why != "" || !strings.Contains(c.Text, "At most 3 purchases a day\n") {
+		t.Errorf("a pay's limit on the Card: %q %q", why, c.Text)
+	}
+	// With no pay in the rules, a figure in the instructions is as before.
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+lineRules+`,"lines":[{"text":"Writes at most 2 rows a minute","kept":"instructions"}]}`); why != "" {
+		t.Errorf("no pay: %q", why)
+	}
+}
+
 // Until TextOnlyUntil a rules notice may still bring its own text and no
 // lines, as before; from then, show refuses it. This test fails once the date
 // has passed, so the rollover can't quietly stay: end it, or move the date
