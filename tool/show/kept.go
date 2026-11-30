@@ -122,7 +122,10 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 	// and the confirm agreeing to it unmade (Eval 44452262404). Its own text
 	// when it has one, else its lines' words, one a line, with no endings.
 	if len(t.keptWords) == 0 {
-		return textOnly(c)
+		if err := textOnly(c); err != nil {
+			return err
+		}
+		return payFiguresHeld(c.Rules, c.Text)
 	}
 	if ownText {
 		return fmt.Errorf("a notice with lines has no text of its own: show writes it from the lines, with each line's ending")

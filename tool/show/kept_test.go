@@ -139,6 +139,13 @@ func TestAPaysLimitIsNeverKeptOffItsCard(t *testing.T) {
 	if c, why := shown(t, `{"type":"notice","id":"rules","tone":"info","text":"`+sayAll+`",`+every+`}`); why != "" || c.Text != sayAll {
 		t.Errorf("every figure in the rules: %q %q", why, c.Text)
 	}
+	// A definition with no kept words (before its next Upgrade) shows a notice's lines as text: held the same way.
+	r, err := New().Call(context.Background(), json.RawMessage(`{"type":"notice","id":"rules","tone":"info","lang":"en",`+
+		`"rules":[{"tool":"browse_pay","over":"ask","limits":[{"quantity":"count","window":"calendar_day","limit":3}]}],`+
+		`"lines":[{"text":"At most 5 EUR a purchase","kept":"card","tools":["browse_pay"]}]}`))
+	if err != nil || !r.IsError || !strings.Contains(r.Text, "the notice says 5, but no rule carries it") {
+		t.Errorf("no kept words: %v %+v", err, r)
+	}
 	// With no pay in the rules, a figure in the instructions is as before.
 	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+lineRules+`,"lines":[{"text":"Writes at most 2 rows a minute","kept":"instructions"}]}`); why != "" {
 		t.Errorf("no pay: %q", why)
