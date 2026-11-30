@@ -80,6 +80,35 @@ jobs:
           else
             echo "main is at $head now; its own run deploys it" >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: KIFF already speaks this contract
+        # The draft tool sends Cards by the contract go.mod pins (kiff/cloud's contract module). KIFF's live gateway says
+        # which commit it runs (KIFF-Commit on its health answer); a pin KIFF in production hasn't reached yet would send
+        # a Card shape it hasn't learned, so the deploy stops until it has. "At or after" is ancestry, not a date. An
+        # answer that can't be read stops it too: unknown is not a pass. With KIFF_GATEWAY_HEALTH unset (a repository
+        # variable, the gateway's health URL), the check is skipped and the summary says so.
+        if: steps.fresh.outputs.deploy == 'true'
+        env:
+          HEALTH: ${{ vars.KIFF_GATEWAY_HEALTH }}
+        run: |
+          set -euo pipefail
+          pin=$(grep -E '^\s*github\.com/kiff/cloud/contract\s' go.mod | awk '{print $2}' | grep -oE '[0-9a-f]{12}$' || true)
+          if [ -z "$pin" ]; then
+            echo "::error::go.mod pins no contract commit"; exit 1
+          fi
+          if [ -z "${HEALTH:-}" ]; then
+            echo "- contract: KIFF_GATEWAY_HEALTH isn't set, so KIFF's live commit wasn't checked against the pin $pin" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          live=$(curl -fsS --retry 3 -D - -o /dev/null "$HEALTH" | tr -d '\r' | awk -F': ' 'tolower($1)=="kiff-commit"{print $2}' | grep -oE '^[0-9a-f]{7,40}$' || true)
+          if [ -z "$live" ]; then
+            echo "::error::KIFF's gateway health answer carries no commit: the deploy stops"; exit 1
+          fi
+          status=$(curl -fsS --retry 3 "https://api.github.com/repos/kiff/cloud/compare/$pin...$live" | jq -r '.status // empty' || true)
+          case "$status" in
+            identical|ahead) echo "- contract: KIFF runs $live, at or after the pin $pin" >> "$GITHUB_STEP_SUMMARY" ;;
+            behind|diverged) echo "::error::KIFF runs $live, which hasn't reached the contract pin $pin ($status): the deploy stops until KIFF's deploy is live"; exit 1 ;;
+            *) echo "::error::couldn't compare KIFF's live $live with the pin $pin: the deploy stops"; exit 1 ;;
+          esac
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.fresh.outputs.deploy == 'true'
         with:

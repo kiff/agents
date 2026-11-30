@@ -87,6 +87,10 @@ github.com/googleapis/enterprise-certificate-proxy v0.3.2 h1:Vie5ybvEvT75RniqhfF
 github.com/googleapis/enterprise-certificate-proxy v0.3.2/go.mod h1:VLSiSSBs/ksPL8kq3OBOQ6WRI2QnaFynd1DCjZ62+V0=
 github.com/invopop/jsonschema v0.14.0 h1:MHQqLhvpNUZfw+hM3AZDYK7jxO8FZoQeQM77g8iyZjg=
 github.com/invopop/jsonschema v0.14.0/go.mod h1:ygm6C2EaVNMBDPpaPlnOA2pFAxBnxGjFlMZABxm9n2I=
+github.com/kiff/cloud/contract v0.0.0-20261130072128-2341937a2a56 h1:jRIUN++d6z7inNRraEKKG6+G7CTkbyWjLCugQx+aIk8=
+github.com/kiff/cloud/contract v0.0.0-20261130072128-2341937a2a56/go.mod h1:64iKeVJlEAGbMtUP3pdKQXD+O+qSYht+8Qfxqx4ZZ8A=
+github.com/kiff/cloud/contract v0.0.0-20261130081558-cf8ecd1f30a1 h1:s5cHvFCk4aqzMEkpmJzxxnnD63621DV8zdPxRGcFzMU=
+github.com/kiff/cloud/contract v0.0.0-20261130081558-cf8ecd1f30a1/go.mod h1:64iKeVJlEAGbMtUP3pdKQXD+O+qSYht+8Qfxqx4ZZ8A=
 github.com/modelcontextprotocol/go-sdk v1.3.1 h1:TfqtNKOIWN4Z1oqmPAiWDC2Jq7K9OdJaooe0teoXASI=
 github.com/modelcontextprotocol/go-sdk v1.3.1/go.mod h1:DgVX498dMD8UJlseK1S5i1T4tFz2fkBk4xogC3D15nw=
 github.com/pb33f/ordered-map/v2 v2.3.1 h1:5319HDO0aw4DA4gzi+zv4FXU9UlSs3xGZ40wcP1nBjY=
