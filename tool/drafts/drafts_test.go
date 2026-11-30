@@ -17,6 +17,7 @@ import (
 	"github.com/kiff/agents/store/memory"
 	"github.com/kiff/agents/tool"
 	tooldrafts "github.com/kiff/agents/tool/drafts"
+	"github.com/kiff/cloud/contract"
 )
 
 // The model reads the draft's id, agent and status; the claim secret KIFF
@@ -46,8 +47,8 @@ func TestSubmit(t *testing.T) {
 	if strings.Contains(r.Text, "kiff_claim") || r.Text != `{"id":"drf_1","agent_id":"agt_refunds","status":"draft"}` {
 		t.Fatalf("the model read %s", r.Text)
 	}
-	// What KIFF takes goes as the model wrote it: each Card's id and the rest.
-	if auth != "Bearer kiff_key_setup" || body != `{"agent_id":"agt_refunds","cards":[{"id":"c1"}],"label":"Refunds"}` {
+	// What KIFF takes goes as the Card type writes it (contract.Card, the shape KIFF decodes): each Card's id and the rest.
+	if auth != "Bearer kiff_key_setup" || body != `{"agent_id":"agt_refunds","cards":[{"id":"c1","subject":"","grants":null,"aggregates":null}],"label":"Refunds"}` {
 		t.Fatalf("sent %s with %q", body, auth)
 	}
 	if rec, _ := m.Get(context.Background(), "t1", "drf_1"); rec.Secret != "kiff_claim_s3cret" || rec.Label != "Refunds" || rec.Requester != nil {
@@ -164,15 +165,15 @@ func TestADraftRenamesOnlyTheCardsKIFFRefused(t *testing.T) {
 	// An improvement for an agent holding "reads" that names "reads" keeps "reads": KIFF revises it.
 	r := submit("agt_refunds", `[{"id":"reads","subject":"agt_refunds","aggregates":[{"quantity":"count","limit":20,"window":"rolling_7d"}]}]`)
 	if r.IsError || r.Text != `{"id":"drf_r","agent_id":"agt_refunds","status":"draft","revision":true}` ||
-		!slices.Equal(sent, []string{`{"agent_id":"agt_refunds","cards":[{"aggregates":[{"quantity":"count","limit":20,"window":"rolling_7d"}],"id":"reads","subject":"agt_refunds"}],"label":"Refunds"}`}) {
+		!slices.Equal(sent, []string{asSent(t, "agt_refunds", `[{"id":"reads","subject":"agt_refunds","aggregates":[{"quantity":"count","limit":20,"window":"rolling_7d"}]}]`)}) {
 		t.Fatalf("the revision: %+v, sent %q", r, sent)
 	}
 
 	// The same improvement adding "writes", another agent's: "reads" stays, and only "writes" goes under the agent's name.
 	r = submit("agt_refunds", `[{"id":"reads"},{"id":"writes"}]`)
 	if r.IsError || !slices.Equal(sent, []string{
-		`{"agent_id":"agt_refunds","cards":[{"id":"reads"},{"id":"writes"}],"label":"Refunds"}`,
-		`{"agent_id":"agt_refunds","cards":[{"id":"reads"},{"id":"agt_refunds-writes"}],"label":"Refunds"}`,
+		asSent(t, "agt_refunds", `[{"id":"reads"},{"id":"writes"}]`),
+		asSent(t, "agt_refunds", `[{"id":"reads"},{"id":"agt_refunds-writes"}]`),
 	}) {
 		t.Fatalf("the revision with a new Card: %+v, sent %q", r, sent)
 	}
@@ -183,7 +184,7 @@ func TestADraftRenamesOnlyTheCardsKIFFRefused(t *testing.T) {
 
 	// A new taf whose two ids are another agent's: each goes again under its name, one KIFF answer each, no turn.
 	r = submit("agt_new", `[{"id":"c1","grants":[{"action":"list_inboxes"}]},{"id":"writes"}]`)
-	if r.IsError || len(sent) != 3 || sent[2] != `{"agent_id":"agt_new","cards":[{"grants":[{"action":"list_inboxes"}],"id":"agt_new-c1"},{"id":"agt_new-writes"}],"label":"Refunds"}` ||
+	if r.IsError || len(sent) != 3 || sent[2] != asSent(t, "agt_new", `[{"id":"agt_new-c1","grants":[{"action":"list_inboxes"}]},{"id":"agt_new-writes"}]`) ||
 		!strings.Contains(r.Text, `the id "c1", "writes" that`) || strings.Contains(r.Text, "kiff_claim") {
 		t.Fatalf("the new taf: %+v, sent %q", r, sent)
 	}
@@ -434,4 +435,19 @@ func TestTheToolSaysHowAPayIsGranted(t *testing.T) {
 			t.Errorf("the schema doesn't say %s", s)
 		}
 	}
+}
+
+// asSent is a draft's body as the tool sends it: the Cards as the model wrote them, read as contract.Card (the shape
+// KIFF decodes), under the agent and the tests' label.
+func asSent(t *testing.T, agent, cards string) string {
+	t.Helper()
+	var cs []contract.Card
+	if err := json.Unmarshal([]byte(cards), &cs); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(map[string]any{"agent_id": agent, "label": "Refunds", "cards": cs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

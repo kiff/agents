@@ -21,6 +21,7 @@ import (
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/cloud/contract"
 )
 
 // Name is the tool's name, as the model sees it.
@@ -44,16 +45,10 @@ func (t *Tool) CheckGrants(g tool.Granted) { t.granted = g }
 // and spaces around). A grant the draft names none of is left alone: the
 // agent's Cards in force may cover it, and a draft revises only the Cards it
 // names, so the setup agent, which can't read those Cards, can't tell.
-func uncovered(granted [][]string, cards []map[string]json.RawMessage) []string {
+func uncovered(granted [][]string, cards []contract.Card) []string {
 	covered := map[string]bool{}
 	for _, c := range cards {
-		var grants []struct {
-			Action string `json:"action"`
-		}
-		if json.Unmarshal(c["grants"], &grants) != nil {
-			continue
-		}
-		for _, g := range grants {
+		for _, g := range c.Grants {
 			covered[strings.ToLower(strings.TrimSpace(g.Action))] = true
 		}
 	}
@@ -83,26 +78,9 @@ var browserPay = regexp.MustCompile(`^browse_pay(_[a-z0-9]+)?$`)
 // granted without one would draft a Card that never buys, and a sum on the
 // pay is refused by KIFF. The rule's own limits are KIFF's to check
 // (validatePurchase): nothing here adds or fills one in.
-func payGrantRefusal(cards []map[string]json.RawMessage) string {
+func payGrantRefusal(cards []contract.Card) string {
 	for i, c := range cards {
-		var grants []struct {
-			Action string            `json:"action"`
-			PerMax []json.RawMessage `json:"per_action_max"`
-			Opens  []struct {
-				Class string `json:"class"`
-			} `json:"opens"`
-			Purchase *struct {
-				Mode string `json:"mode"`
-			} `json:"purchase"`
-		}
-		var aggregates []struct {
-			Quantity string `json:"quantity"`
-		}
-		if json.Unmarshal(c["grants"], &grants) != nil {
-			continue
-		}
-		_ = json.Unmarshal(c["aggregates"], &aggregates)
-		for _, g := range grants {
+		for _, g := range c.Grants {
 			action := strings.TrimSpace(g.Action)
 			if !browserPay.MatchString(strings.ToLower(action)) {
 				continue
@@ -115,10 +93,10 @@ func payGrantRefusal(cards []map[string]json.RawMessage) string {
 			case g.Purchase == nil || !money:
 				return fmt.Sprintf("Not submitted: card %d grants %s, which pays a checkout, so its grant opens money (opens [{class: \"money\"}]) and carries a purchase rule "+
 					"(purchase {mode, currency, categories, and the limits the owner gave}). Without one KIFF buys nothing under it. Never put a limit in the taf's instructions instead.", i, action)
-			case len(g.PerMax) > 0:
+			case len(g.PerActionMax) > 0:
 				return fmt.Sprintf("Not submitted: card %d limits %s with per_action_max, but a pay declares no amount argument: its purchase rule's per_purchase is its limit.", i, action)
 			}
-			for _, a := range aggregates {
+			for _, a := range c.Aggregates {
 				if strings.HasPrefix(strings.ReplaceAll(a.Quantity, " ", ""), "sum(") {
 					return fmt.Sprintf("Not submitted: card %d grants %s and sums %s, but a pay declares no amount argument: the Card's total is a count, and its purchase rule holds the amounts.", i, action, a.Quantity)
 				}
@@ -246,13 +224,28 @@ func refusedCard(err error) int {
 // underAgent puts card's id under agent's own name ("refunds-s7zax3qf-reads"
 // for "reads") and says what it was, unless it is there already: then there
 // is nothing to rename, and KIFF's refusal goes to the model.
-func underAgent(agent string, card map[string]json.RawMessage) (string, bool) {
-	var id string
-	if json.Unmarshal(card["id"], &id) != nil || id == "" || id == agent || strings.HasPrefix(id, agent+"-") {
+func underAgent(agent string, card *contract.Card) (string, bool) {
+	id := card.ID
+	if id == "" || id == agent || strings.HasPrefix(id, agent+"-") {
 		return "", false
 	}
-	card["id"], _ = json.Marshal(agent + "-" + id)
+	card.ID = agent + "-" + id
 	return id, true
+}
+
+// cardsOf reads the model's Cards as KIFF takes them (contract.Card): a field the Card has no place for is refused here,
+// with KIFF's own words for it, rather than by KIFF after the round trip. What's submitted is the Cards as read.
+func cardsOf(raw json.RawMessage) ([]contract.Card, string) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var cards []contract.Card
+	if err := dec.Decode(&cards); err != nil {
+		if f, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			return nil, "Not submitted: unknown field " + f + " in a Card; nothing was changed. Check the field name against the Card (per-action limits are per_action_max)"
+		}
+		return nil, "cards is an array of Cards, each an object with its id"
+	}
+	return cards, ""
 }
 
 // Call submits the draft. What KIFF refuses comes back as a result the
@@ -272,9 +265,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	if in.AgentID == "" || len(in.Cards) == 0 || in.Cards[0] != '[' {
 		return tool.Result{Text: "submit needs agent_id and cards (an array)", IsError: true}, nil
 	}
-	var cards []map[string]json.RawMessage
-	if err := json.Unmarshal(in.Cards, &cards); err != nil {
-		return tool.Result{Text: "cards is an array of Cards, each an object with its id", IsError: true}, nil
+	cards, why := cardsOf(in.Cards)
+	if why != "" {
+		return tool.Result{Text: why, IsError: true}, nil
 	}
 	// Every tool the taf was given goes on a Card, the reads too: KIFF
 	// refuses any call no Card covers, so a tool left off is one the taf
@@ -319,7 +312,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		body, _ := json.Marshal(map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards})
 		d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, in.Label))
 		if i := refusedCard(err); i >= 0 && i < len(cards) {
-			if was, ok := underAgent(in.AgentID, cards[i]); ok {
+			if was, ok := underAgent(in.AgentID, &cards[i]); ok {
 				renamed = append(renamed, strconv.Quote(was))
 				continue
 			}

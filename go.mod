@@ -1,6 +1,6 @@
 module github.com/kiff/agents
 
-go 1.25
+go 1.25.0
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.81.0
@@ -14,6 +14,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.114.5
 	github.com/aws/aws-sdk-go-v2/service/scheduler v1.25.4
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.50.4
+	github.com/kiff/cloud/contract v0.0.0-20261130081558-cf8ecd1f30a1
 )
 
 require (
