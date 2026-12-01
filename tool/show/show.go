@@ -522,7 +522,7 @@ func (t Tool) Spec() model.ToolSpec {
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 1 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: several questions the owner answers together, when none depends on another's answer; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
 			"[questions <id>] then a JSON object from each question's id to {value}, {values} (multi) or {own} (the owner's own words); " +
-			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; " +
+			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; " +
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: the dial version you drafted for a taf (taf_dial's answer), which the app draws from tafs cloud's words, with the switch to it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
@@ -844,11 +844,17 @@ func (c Component) check() error {
 			return fmt.Errorf("service is the vendor's host: its MCP server's, or its API's base")
 		}
 	case "approval":
-		if !refPattern.MatchString(c.Grant) {
-			return fmt.Errorf("grant is planque's grant id: every approval names its grant, the Card's alone too (the same grant as its connection's, with the draft)")
-		}
 		if c.Draft != "" && !refPattern.MatchString(c.Draft) {
 			return fmt.Errorf("draft is KIFF's agent draft id")
+		}
+		// A taf with no app (submit with no_tools) has no grant: its approval names its draft alone, and tafs cloud
+		// takes it only for a draft with no Card whose agent planque holds no grant for. Any other taf's approval names
+		// its grant, the Card's alone too (a setup lost a round leaving it out, 14 Nov).
+		if c.Grant == "" && c.Draft == "" {
+			return fmt.Errorf("grant is planque's grant id: every approval names its grant, the Card's alone too (the same grant as its connection's, with the draft); only a taf with no app (submit with no_tools) names its draft alone")
+		}
+		if c.Grant != "" && !refPattern.MatchString(c.Grant) {
+			return fmt.Errorf("grant is planque's grant id")
 		}
 	case "knob":
 		if !refPattern.MatchString(c.TafID) {
