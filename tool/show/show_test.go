@@ -34,6 +34,8 @@ func TestEveryComponentIsShown(t *testing.T) {
 			`{"id":"limit","text":"How much a day before it asks you?","options":[{"value":"10000","label":"100 €"},{"value":"25000","label":"250 €"}],"note":"Each refund over 50 € already waits for you."},` +
 			`{"id":"tools","text":"What may it do?","multi":true,"options":[{"value":"refund","label":"Refund"},{"value":"read","label":"Look up payments"}]}]}`,
 		`{"type":"approval","id":"connect-stripe","grant":"grt_AbC-1","draft":"draft_9"}`,
+		// A taf with no app: its draft alone (submit with no_tools), which tafs cloud checks has no Card.
+		`{"type":"approval","id":"store-watch","draft":"draft_10"}`,
 		`{"type":"sign_in","id":"connect-stripe","grant":"grt_AbC-1","service":"mcp.stripe.com"}`,
 		// The card's own words, in the owner's language (kiff/tafs#75).
 		`{"type":"sign_in","id":"entrar","grant":"grt_AbC-1","service":"mcp.stripe.com","title":"Inicia sesión en Stripe","text":"Se abre la página de Stripe.","yes":"Abrir","no":"Ahora no"}`,
@@ -112,8 +114,10 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"steps","id":"a","steps":[{"label":"x","status":"maybe"}]}`:           "status is one of",
 		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"}]}`: "2 to 4",
 		`{"type":"approval","id":"a","grant":"grt 1"}`:                                 "planque's grant id",
-		// The Card's approval alone still names its grant (a setup lost a round leaving it out, 14 Nov).
-		`{"type":"approval","id":"a","draft":"drf_1"}`:                                                                     "the Card's alone too",
+		// The Card's approval alone still names its grant (a setup lost a round leaving it out, 14 Nov): only a taf with no
+		// app names its draft alone, and an approval naming neither is refused.
+		`{"type":"approval","id":"a"}`:                                                                                     "the Card's alone too",
+		`{"type":"approval","id":"a","draft":"drf 1"}`:                                                                     "KIFF's agent draft id",
 		`{"type":"approval","id":"a","grant":"grt_1","text":"Approve me"}`:                                                 `has no field "text"`,
 		`{"type":"approval","id":"a","grant":"grt_1","title":"Read only"}`:                                                 `has no field "title"`,
 		`{"type":"approval","id":"a","grant":"grt_1","yes":"Cancelar"}`:                                                    `has no field "yes"`,
