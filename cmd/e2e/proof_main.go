@@ -74,6 +74,9 @@ func runProofMode(ctx context.Context, name string, dry bool, stdout *redacting,
 	}
 	t.tenant, _ = me.Body["tenant_id"].(string)
 	stdout.hide(t.tenant, "<the account>")
+	if err := testaccount.CheckSetupKey(ctx, kiff.APIURL, cfg.setupKey, t.tenant, hc); err != nil {
+		return fmt.Errorf("the proof did nothing: %w", err)
+	}
 	// Before anything acts on the account, the phone's enrolment included.
 	fp, err := keyFingerprint(&pk.PublicKey)
 	if err != nil {

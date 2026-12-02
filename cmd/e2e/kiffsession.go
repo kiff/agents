@@ -19,6 +19,9 @@ import (
 	"time"
 )
 
+// setupAgentID is the agent the test's Setup (Coach) is drafted as: the one agent KIFF gives Setup's role to.
+const setupAgentID = testaccount.SetupAgentID
+
 // kiffSignIn is the one-time setup of the test's own account: a new phone
 // key, KIFF's device sign-in with it, approved by a person in their browser on
 // that account (whose id is account), then the setup agent, made through a
@@ -52,6 +55,11 @@ func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key *e
 
 	k := testaccount.KIFFSession(apiBase, token, tenant, key, hc)
 	d, err := k.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", map[string]any{"agent_id": setupAgent, "label": "Setup (e2e)", "cards": []any{}, "no_tools": true})
+	if err == nil && d.Status == http.StatusConflict {
+		// The account's Setup already holds Cards (an app's Coach started there with its own): a draft with no tools
+		// can't add a key to it, and the test never works around that. Its Setup is the app's, or a new account's.
+		return fmt.Errorf("the account's %s agent already holds Cards (an app's Coach), so the test can't mint its own key for it: %v", setupAgent, d.Err())
+	}
 	if err != nil || d.Err() != nil {
 		return fmt.Errorf("the setup agent's draft: %v %v", err, d.Err())
 	}
@@ -67,8 +75,10 @@ func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key *e
 		return fmt.Errorf("claiming the setup agent's key: %v %v", err, c.Err())
 	}
 	setupKey, _ := c.Body["plaintext"].(string)
-	if roles, _ := c.Body["roles"].([]any); len(roles) != 0 {
-		return fmt.Errorf("the setup agent's key holds roles %v; it should hold none", roles)
+	// Setup's key is Setup's role alone: anything else (none, or a taf's gateway_agent) means KIFF didn't mint it as
+	// Setup's, and the test's Coach would run as a taf.
+	if roles, _ := c.Body["roles"].([]any); len(roles) != 1 || roles[0] != testaccount.SetupRole {
+		return fmt.Errorf("the setup agent's key holds roles %v; it should hold setup_reader alone", roles)
 	}
 	fmt.Fprintf(say, "the setup agent %s has its key, with no tools\n", setupAgent)
 	_, err = fmt.Fprintf(out, "%s\n%s\n%s\n", token, setupKey, base64.StdEncoding.EncodeToString(der))

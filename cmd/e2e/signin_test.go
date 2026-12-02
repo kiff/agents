@@ -14,8 +14,14 @@ import (
 	"time"
 )
 
+// claimRoles are the roles the fake's claimed key holds: Setup's, as KIFF mints a key for agent setup.
+var claimRoles = []any{"setup_reader"}
+
+// draftConflict makes the fake refuse the setup agent's draft as KIFF does when that agent already holds Cards.
+var draftConflict bool
+
 // fakeSignInKIFF is KIFF's device sign-in, approved at once on account, the
-// setup agent's draft confirmed on submit, and its key claimed with no roles.
+// setup agent's draft confirmed on submit, and its key claimed with Setup's role.
 func fakeSignInKIFF(t *testing.T, account string) (*httptest.Server, *int, *[]string) {
 	t.Helper()
 	drafts := 0
@@ -28,13 +34,18 @@ func fakeSignInKIFF(t *testing.T, account string) (*httptest.Server, *int, *[]st
 		case "/v1/auth/device/token":
 			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "sess-e2e", "tenant": account})
 		case "/v1/me/agent-drafts":
+			if draftConflict {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "this agent already holds Cards; a draft with no_tools starts a new agent"})
+				return
+			}
 			drafts++
 			_ = json.NewEncoder(w).Encode(map[string]string{"id": "drf_1", "claim_secret": "cs", "status": "confirmed"})
 		case "/v1/auth/device/logout":
 			signedOut = append(signedOut, r.Header.Get("Authorization"))
 			w.WriteHeader(http.StatusNoContent)
 		case "/v1/agent-drafts/drf_1/claim":
-			_ = json.NewEncoder(w).Encode(map[string]any{"plaintext": "setup-key", "roles": []any{}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"plaintext": "setup-key", "roles": claimRoles})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -49,7 +60,7 @@ func TestTheTestSignsInOnItsOwnAccount(t *testing.T) {
 	devicePoll = time.Millisecond
 	srv, _, signedOut := fakeSignInKIFF(t, "t-test")
 	var out, say bytes.Buffer
-	if err := kiffSignIn(context.Background(), srv.URL, "t-test", "e2e-setup", nil, srv.Client(), &out, &say); err != nil {
+	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, srv.Client(), &out, &say); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
@@ -76,14 +87,14 @@ func TestTheTestsSignInOnAnotherAccountWritesNothing(t *testing.T) {
 	devicePoll = time.Millisecond
 	srv, drafts, signedOut := fakeSignInKIFF(t, "t-people")
 	var out, say bytes.Buffer
-	err := kiffSignIn(context.Background(), srv.URL, "t-test", "e2e-setup", nil, srv.Client(), &out, &say)
+	err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, srv.Client(), &out, &say)
 	if err == nil || !strings.Contains(err.Error(), "another account") || out.Len() != 0 || *drafts != 0 {
 		t.Fatalf("err %v, wrote %q, drafts %d", err, out.String(), *drafts)
 	}
 	if want := []string{"Bearer sess-e2e"}; !slices.Equal(*signedOut, want) {
 		t.Fatalf("signed out %v, want %v", *signedOut, want)
 	}
-	if err := kiffSignIn(context.Background(), srv.URL, "", "e2e-setup", nil, srv.Client(), &out, &say); err == nil || out.Len() != 0 {
+	if err := kiffSignIn(context.Background(), srv.URL, "", setupAgentID, nil, srv.Client(), &out, &say); err == nil || out.Len() != 0 {
 		t.Fatalf("no account: err %v, wrote %q", err, out.String())
 	}
 }
@@ -160,7 +171,7 @@ func TestAKeyMadeFirstIsTheOneSignedInWith(t *testing.T) {
 	}
 	srv, _, _ := fakeSignInKIFF(t, "t-test")
 	var out bytes.Buffer
-	if err := kiffSignIn(context.Background(), srv.URL, "t-test", "e2e-setup", key, srv.Client(), &out, &say); err != nil {
+	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, key, srv.Client(), &out, &say); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
@@ -175,4 +186,33 @@ func TestAKeyMadeFirstIsTheOneSignedInWith(t *testing.T) {
 	if lines := strings.Split(strings.TrimSuffix(pilotOut.String(), "\n"), "\n"); len(lines) != 2 || lines[1] != strings.TrimSpace(keyOut.String()) {
 		t.Fatalf("the pilot's sign-in didn't keep the key made first: %q", pilotOut.String())
 	}
+}
+
+// The account's setup agent already holds Cards (an app's Coach): the test stops and says so, writes nothing, and makes
+// no second agent to work around it.
+func TestTheTestsSignInStopsWhenTheAccountsSetupHoldsCards(t *testing.T) {
+	devicePoll = time.Millisecond
+	draftConflict = true
+	t.Cleanup(func() { draftConflict = false })
+	srv, drafts, _ := fakeSignInKIFF(t, "t-test")
+	var out, say bytes.Buffer
+	err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, srv.Client(), &out, &say)
+	if err == nil || !strings.Contains(err.Error(), "already holds Cards") || out.Len() != 0 || *drafts != 0 {
+		t.Fatalf("err %v, wrote %q, drafts %d", err, out.String(), *drafts)
+	}
+}
+
+// A key KIFF claims without Setup's role alone (none, or a taf's) isn't Setup's: the test stops and writes nothing.
+func TestTheTestsSignInRefusesAKeyWithoutSetupsRole(t *testing.T) {
+	devicePoll = time.Millisecond
+	for _, roles := range [][]any{{}, {"gateway_agent"}, {"setup_reader", "gateway_agent"}} {
+		claimRoles = roles
+		srv, _, _ := fakeSignInKIFF(t, "t-test")
+		var out, say bytes.Buffer
+		err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, srv.Client(), &out, &say)
+		if err == nil || !strings.Contains(err.Error(), "setup_reader alone") || out.Len() != 0 {
+			t.Errorf("roles %v: err %v, wrote %q", roles, err, out.String())
+		}
+	}
+	claimRoles = []any{"setup_reader"}
 }

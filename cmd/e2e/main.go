@@ -417,7 +417,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			return err
 		}
 		defer f.Close()
-		return kiffSignIn(ctx, kiff.APIURL, *account, "e2e-setup", signinKey, &http.Client{Timeout: 30 * time.Second}, f, stdout)
+		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	cfg.session, cfg.setupKey = env("E2E_KIFF_SESSION"), env("E2E_SETUP_KEY")
 	if *sweepMode {
@@ -683,6 +683,9 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	}
 	t.tenant, _ = me.Body["tenant_id"].(string)
 	t.out.hide(t.tenant, "<the account>")
+	if err := testaccount.CheckSetupKey(ctx, kiff.APIURL, t.cfg.setupKey, t.tenant, t.hc); err != nil {
+		return err
+	}
 	t.kiff = testaccount.KIFFSession(kiff.APIURL, t.cfg.session, t.tenant, pk, t.hc)
 	t.phone = testaccount.NewPhone(pk, t.cfg.planque, t.tenant, t.hc)
 	t.phone.VendorKey = t.cfg.deskKey
