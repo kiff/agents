@@ -82,7 +82,7 @@ jobs:
             # Setup's key alone is new: the session and the phone key are written as they are.
             "$RUNNER_TEMP/e2e" -setup-key >(set -o pipefail; awk 'NR<=2 {print} END {exit NR==3 ? 0 : 1}' | age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
           fi
-          wait $! || { rm -f "$sealed"; echo "::error::-signin wrote no session and key"; exit 1; }
+          wait $! || { rm -f "$sealed"; echo "::error::the mint wrote no session and key ($MODE)"; exit 1; }
           echo "Sealed. Open with: age -d -i <the key file> e2e-signin.age (line 1: E2E_KIFF_SESSION, line 2: E2E_SETUP_KEY)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
