@@ -68,3 +68,12 @@ func TestEndTrialAnswersKIFFsCounts(t *testing.T) {
 		}
 	}
 }
+
+// A trial with no Card of its own has nothing in KIFF to end: no key is read and KIFF isn't asked.
+func TestTrialEnderEndsACardlessTrialWithoutKIFF(t *testing.T) {
+	end := kiff.TrialEnder(nil, nil, nil, "http://unused.invalid")
+	got, err := end(context.Background(), registry.Trial{Tenant: "t1", Agent: "support", N: 8})
+	if err != nil || got != (registry.TrialCounts{}) {
+		t.Fatalf("TrialEnder of a cardless trial = %+v, %v", got, err)
+	}
+}

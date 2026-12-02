@@ -124,7 +124,7 @@ func TestATrialRefusesWhatIsntThere(t *testing.T) {
 	}{
 		{"PUT", "/agents/payouts/trial", map[string]any{"n": 9, "draft": "drf_t9"}, 404},
 		{"PUT", "/agents/nobody/trial", map[string]any{"n": 1, "draft": "drf_t1"}, 404},
-		{"PUT", "/agents/payouts/trial", map[string]any{"n": 2}, 400},
+		{"PUT", "/agents/payouts/trial", map[string]any{"draft": "drf_t2"}, 400},
 		{"GET", "/agents/payouts/trial", nil, 404},
 		{"POST", "/agents/payouts/trial/messages", map[string]any{"input": "go"}, 404},
 		{"DELETE", "/agents/payouts/trial", map[string]any{"why": "back"}, 404},
@@ -142,6 +142,34 @@ func TestATrialRefusesWhatIsntThere(t *testing.T) {
 	}
 	if code, body := f.do("t1", "POST", "/agents/payouts/trial/messages", map[string]any{"input": ""}); code != 400 {
 		t.Errorf("an empty message = %d %v", code, body)
+	}
+}
+
+// A version with no Card draft, on a taf with no live Card, is tried with no Card of its own: the trial opens with no
+// draft, and its runs carry none, so their calls go as KIFF-Trial: live, decided and never sent. Opened again the same
+// way it's the same trial; with a draft, it's another.
+func TestATrialWithNoCardOfItsOwn(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	f.putVersionTwo()
+	code, body := f.do("t1", "PUT", "/agents/payouts/trial", map[string]any{"n": 2})
+	f.want(200, code, body, "open a trial with no draft")
+	tr := body["trial"].(map[string]any)
+	if tr["n"] != float64(2) || tr["draft"] != "" || tr["session"] == nil {
+		t.Fatalf("trial = %v", tr)
+	}
+	code, body = f.do("t1", "PUT", "/agents/payouts/trial", map[string]any{"n": 2})
+	f.want(200, code, body, "open it again")
+	if body["trial"].(map[string]any)["id"] != tr["id"] {
+		t.Fatalf("the same trial opened again is another: %v", body)
+	}
+	code, body = f.do("t1", "PUT", "/agents/payouts/trial", map[string]any{"n": 2, "draft": "drf_t2"})
+	f.want(409, code, body, "open it with a draft")
+	code, body = f.do("t1", "POST", "/agents/payouts/trial/messages", map[string]any{"input": "A customer asks for an invoice."})
+	f.want(202, code, body, "trial message")
+	rn := body["run"].(map[string]any)
+	if rn["trigger"] != string(run.ByTrial) || rn["agent_version"] != float64(2) || rn["draft"] != nil {
+		t.Fatalf("trial run = %v; want a trial of version 2 with no draft", rn)
 	}
 }
 
