@@ -1128,6 +1128,42 @@ func TestANewTafsAgentIsNamedFromItsTafName(t *testing.T) {
 	}
 }
 
+// A taf with no app needs no connection: a request that names no app and no
+// tools sends nothing, and its refusal is the draft such a taf takes instead,
+// under its agent id. The description says so before any request.
+func TestATafWithNoAppIsNeverRequested(t *testing.T) {
+	srv, seen := fake(t, true)
+	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+	for in, agent := range map[string]string{
+		`{"action":"request","name":"review-summaries","taf_name":"Review summaries"}`: `^"review-summaries-[a-z2-7]{8}"$`,
+		`{"action":"request","agent":"review-summaries-k7q3x9xz","tools":null}`:        `^"review-summaries-k7q3x9xz"$`,
+	} {
+		text, isErr := call(t, tl, in)
+		id := regexp.MustCompile(`agent_id: ("[^"]*")`).FindStringSubmatch(text)
+		if !isErr || !strings.Contains(text, "needs no connection") || !strings.Contains(text, "no_tools: true, cards: []") ||
+			id == nil || !regexp.MustCompile(agent).MatchString(id[1]) {
+			t.Errorf("%s: %s %v", in, text, isErr)
+		}
+	}
+	// Tools, connect first or a website's sites name an app: refused as a request that lacks its way, as before.
+	for _, in := range []string{
+		`{"action":"request","name":"review-summaries","taf_name":"Review summaries","tools":[]}`,
+		`{"action":"request","agent":"a","tools":[{"tool":"x","title":"Do x"}]}`,
+		`{"action":"request","agent":"a","uses":["GMAIL_SEND_EMAIL"]}`,
+		`{"action":"request","agent":"a","browser":{"sites":["shop.example"]}}`,
+	} {
+		if text, isErr := call(t, tl, in); !isErr || !strings.Contains(text, "not two") {
+			t.Errorf("%s: %s %v", in, text, isErr)
+		}
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("a request with no app reached planque: %v", *seen)
+	}
+	if d := tl.Spec().Description; !strings.Contains(d, "A taf with no app needs no connection: never request one for it") {
+		t.Fatalf("the description doesn't say a taf with no app is never requested: %s", d)
+	}
+}
+
 // A managed app's profile marks a draft email or reply, as a send, with the
 // resource it reaches and outside: true, so Approve counts a draft that can
 // reach people outside the company like a send (its disclosure); a draft
