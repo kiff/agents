@@ -1881,6 +1881,13 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			if err != nil {
 				return nil, err
 			}
+			// A new taf's result only once the owner approved its draft in
+			// this conversation: never "set up" before the approval it needs.
+			if why == "" {
+				if why, err = unapprovedResult(ctx, rec, r.Component); err != nil {
+					return nil, err
+				}
+			}
 			// Never shown, so unmade: the app shows it as not made, not as a
 			// second failed step beside its refused notice.
 			if why != "" {
@@ -2093,6 +2100,57 @@ func Summarize(ctx context.Context, a Agent, rec *session.Recording, prior strin
 // UnshownNotice is what a confirm that agrees to a rules notice the
 // conversation hasn't shown gets back, unshown.
 const UnshownNotice = "show the rules notice first; it wasn't shown: agrees names a rules notice shown in this conversation"
+
+// UnapprovedResult is what a new taf's result answers, unmade, when the owner
+// hasn't approved its draft in this conversation: the approval comes first,
+// and the result only once it's answered approved.
+const UnapprovedResult = "show approval with this draft first, and the result once the owner approved it: a new taf's result comes after its draft's approval in this conversation"
+
+// unapprovedResult is UnapprovedResult when component is a new taf's result
+// (taf.draft, no taf.improves) whose draft has no approval card in this
+// conversation answered approved (or already approved); "" otherwise. An
+// improvement's result isn't held here: its Card revision is confirmed at the
+// switch.
+func unapprovedResult(ctx context.Context, rec *session.Recording, component json.RawMessage) (string, error) {
+	var c struct {
+		Type string `json:"type"`
+		Taf  struct {
+			Draft    string `json:"draft"`
+			Improves string `json:"improves"`
+		} `json:"taf"`
+	}
+	if json.Unmarshal(component, &c) != nil || c.Type != "result" || c.Taf.Draft == "" || c.Taf.Improves != "" {
+		return "", nil
+	}
+	events, err := rec.Events(ctx)
+	if err != nil {
+		return "", err
+	}
+	approvals := map[string]bool{}
+	for _, e := range events {
+		switch e.Kind {
+		case session.Component:
+			var a struct {
+				Type  string `json:"type"`
+				ID    string `json:"id"`
+				Draft string `json:"draft"`
+			}
+			if json.Unmarshal(e.Body, &a) == nil && a.Type == "approval" && a.ID != "" && a.Draft == c.Taf.Draft {
+				approvals[a.ID] = true
+			}
+		case session.Answered:
+			var b AnsweredBody
+			var answer string
+			if json.Unmarshal(e.Body, &b) != nil || !approvals[b.ID] || json.Unmarshal(b.Answer, &answer) != nil {
+				continue
+			}
+			if answer == "approved" || strings.HasPrefix(answer, "already approved") {
+				return "", nil
+			}
+		}
+	}
+	return UnapprovedResult, nil
+}
 
 // unshownAgrees is why component, a confirm that agrees to a rules notice
 // (its agrees), can't be shown: the notice by that id isn't the latest
