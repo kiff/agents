@@ -84,6 +84,7 @@ func (t *Tool) Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Ask planque for access to a vendor account for a taf, and follow the request. planque keeps the vendor's sign-in; you never see a token. " +
+			"A taf with no app needs no connection: never request one for it; draft it with kiff_draft submit {agent_id, label, no_tools: true, cards: []}. " +
 			"To look before you choose: request {server, agent} with no tools connects first. Once the owner approved and signed in, the grant is listed, " +
 			"and catalog {grant} shows the vendor's tools (name, description, arguments, read_only) and the account the sign-in acts in; nothing is called. " +
 			"The catalog follows vendor pages and lists tools by name. If next_cursor is present, catalog {grant, cursor: next_cursor} continues the list; keep going to find tools on later pages. In a large catalog some tools are shortened (shortened: true: arguments or description left out); catalog {grant, tool} searches the pages for one in full, so ask for the ones you need. " +
@@ -289,6 +290,12 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			if set {
 				ways++
 			}
+		}
+		// A taf with no app needs no connection: a request naming no app and no tools is refused with the draft
+		// such a taf takes instead, under its agent id, and nothing is sent.
+		if ways == 0 && (len(in.Tools) == 0 || string(in.Tools) == "null") && len(in.Uses) == 0 && len(in.SetupReads) == 0 &&
+			(len(in.Browser) == 0 || string(in.Browser) == "null") && (in.Agent == "") != (in.Name == "") {
+			return tool.Result{Text: noApp(newAgent(in.Agent, in.Name, in.TafName)), IsError: true}, nil
 		}
 		if ways != 1 || (in.Agent == "") == (in.Name == "") {
 			return tool.Result{Text: "request needs one of server (an MCP server), api (a REST vendor by its key), entry (an app from search, such as connector:composio:gmail) or reuse (a connected grant whose sign-in to use), not two, and either name (a new taf's agent) or agent (an id already made); and tools, unless you connect first or name an entry", IsError: true}, nil
@@ -627,6 +634,14 @@ const (
 
 // NoTafName is the refusal of a new taf's request without taf_name.
 const NoTafName = "request with name (a new taf) also needs taf_name, the taf's name as the owner will read it (e.g. Refunds): the approval names the taf by it, never by its agent id. Nothing was sent: add it and ask again."
+
+// noApp is the refusal of a request that names no app and no tools: a taf
+// with no app needs no connection, and is drafted under agent with no Card.
+func noApp(agent string) string {
+	return fmt.Sprintf("Nothing was sent: a taf with no app needs no connection, so never request one for it. "+
+		"Draft it with kiff_draft submit {agent_id: %q, label, no_tools: true, cards: []} and show an approval with its draft alone. "+
+		"A taf that calls an app requests it with one of server, api, entry or reuse.", agent)
+}
 
 // untitled is the refusal of tools any of which has no tool or no title: the
 // owner's approval, KIFF's Card and the record name each tool by its title,
