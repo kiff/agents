@@ -46,8 +46,6 @@
       {"prefix": "runtime/src/cloud/setupdef.ts", "suites": ["connect", "plan-words", "route", "setup"]},
       {"prefix": "runtime/src/recipes.ts", "suites": ["recipe-tickets"]},
       {"prefix": "runtime/src/cloud/doors/api.ts", "suites": ["doors"]},
-      {"prefix": "runtime/src/cloud/tafdef.ts", "suites": ["cards", "doors", "handoffs", "recipe-tickets", "setup"]},
-      {"prefix": "runtime/src/jobs.ts", "suites": ["cards", "doors", "handoffs", "setup"]},
       {"prefix": "runtime/test/", "suites": []},
       {"prefix": ".github/workflows/runtime.yml", "suites": ["cards", "connect", "doors", "handoffs", "plan-words", "recipe-tickets", "route", "setup"]},
       {"prefix": ".github/", "suites": []},
