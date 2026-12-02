@@ -412,12 +412,17 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	cfg.phone = env("E2E_PHONE_KEY")
 	if *signin != "" {
+		// Before a person is asked to approve anything: with the session it replaces, where the account's setup agent
+		// stands. One that holds Cards would get the approval refused after the click, so the sign-in stops first.
+		if err := signinStanding(ctx, kiff.APIURL, env("E2E_KIFF_SESSION"), cfg.phone, stdout); err != nil {
+			return err
+		}
 		f, err := os.OpenFile(*signin, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		return kiffSignIn(ctx, kiff.APIURL, *account, "e2e-setup", signinKey, &http.Client{Timeout: 30 * time.Second}, f, stdout)
+		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	cfg.session, cfg.setupKey = env("E2E_KIFF_SESSION"), env("E2E_SETUP_KEY")
 	if *sweepMode {
@@ -684,6 +689,9 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	t.tenant, _ = me.Body["tenant_id"].(string)
 	t.out.hide(t.tenant, "<the account>")
 	t.kiff = testaccount.KIFFSession(kiff.APIURL, t.cfg.session, t.tenant, pk, t.hc)
+	if err := testaccount.CheckSetupKey(ctx, kiff.APIURL, t.cfg.setupKey, t.tenant, t.kiff, t.hc); err != nil {
+		return err
+	}
 	t.phone = testaccount.NewPhone(pk, t.cfg.planque, t.tenant, t.hc)
 	t.phone.VendorKey = t.cfg.deskKey
 	// planque asks KIFF whether this device signed (d=), as for the app.

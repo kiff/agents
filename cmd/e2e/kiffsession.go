@@ -19,6 +19,9 @@ import (
 	"time"
 )
 
+// setupAgentID is the agent the test's Setup (Coach) is drafted as: the one agent KIFF gives Setup's role to.
+const setupAgentID = testaccount.SetupAgentID
+
 // kiffSignIn is the one-time setup of the test's own account: a new phone
 // key, KIFF's device sign-in with it, approved by a person in their browser on
 // that account (whose id is account), then the setup agent, made through a
@@ -52,6 +55,11 @@ func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key *e
 
 	k := testaccount.KIFFSession(apiBase, token, tenant, key, hc)
 	d, err := k.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", map[string]any{"agent_id": setupAgent, "label": "Setup (e2e)", "cards": []any{}, "no_tools": true})
+	if err == nil && d.Status == http.StatusConflict {
+		// The account's Setup already holds Cards (an app's Coach started there with its own): a draft with no tools
+		// can't add a key to it, and the test never works around that. Its Setup is the app's, or a new account's.
+		return fmt.Errorf("the account's %s agent already holds Cards (an app's Coach), so the test can't mint its own key for it: %v", setupAgent, d.Err())
+	}
 	if err != nil || d.Err() != nil {
 		return fmt.Errorf("the setup agent's draft: %v %v", err, d.Err())
 	}
@@ -67,8 +75,10 @@ func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key *e
 		return fmt.Errorf("claiming the setup agent's key: %v %v", err, c.Err())
 	}
 	setupKey, _ := c.Body["plaintext"].(string)
-	if roles, _ := c.Body["roles"].([]any); len(roles) != 0 {
-		return fmt.Errorf("the setup agent's key holds roles %v; it should hold none", roles)
+	// Setup's key is Setup's role alone: anything else (none, or a taf's gateway_agent) means KIFF didn't mint it as
+	// Setup's, and the test's Coach would run as a taf.
+	if roles, _ := c.Body["roles"].([]any); len(roles) != 1 || roles[0] != testaccount.SetupRole {
+		return fmt.Errorf("the setup agent's key holds roles %v; it should hold setup_reader alone", roles)
 	}
 	fmt.Fprintf(say, "the setup agent %s has its key, with no tools\n", setupAgent)
 	_, err = fmt.Fprintf(out, "%s\n%s\n%s\n", token, setupKey, base64.StdEncoding.EncodeToString(der))
@@ -296,5 +306,32 @@ func phoneKey(out io.Writer, say io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(say, "a new phone key: %s (SHA-256 of its SPKI: %s); add it to KIFF_PROOF_TEST_KEYS and deploy KIFF before signing in with it\n", short, full)
+	return nil
+}
+
+// signinStanding reads, with the session -signin replaces (when there is one), where the account's setup agent stands,
+// and stops before the sign-in when it holds Cards. With no session yet, or one KIFF no longer takes, it says so and
+// the sign-in goes on: the draft's own refusal still stops it.
+func signinStanding(ctx context.Context, apiBase, session, phone string, say io.Writer) error {
+	if session == "" || phone == "" {
+		fmt.Fprintln(say, "no session to read the account with first (E2E_KIFF_SESSION, E2E_PHONE_KEY): signing in")
+		return nil
+	}
+	pk, err := testaccount.ParsePhone(phone)
+	if err != nil {
+		return err
+	}
+	hc := &http.Client{Timeout: 30 * time.Second}
+	me, err := testaccount.KIFFSession(apiBase, session, "", pk, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
+	if err != nil || me.Err() != nil {
+		fmt.Fprintf(say, "the current session can't read the account first (%v %v): signing in\n", err, me.Err())
+		return nil
+	}
+	tenant, _ := me.Body["tenant_id"].(string)
+	st, refused := testaccount.SetupStanding(ctx, testaccount.KIFFSession(apiBase, session, tenant, pk, hc))
+	if refused {
+		return fmt.Errorf("not signing in: %s", st)
+	}
+	fmt.Fprintln(say, st)
 	return nil
 }
