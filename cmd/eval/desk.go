@@ -64,10 +64,10 @@ func newDesk(ctx context.Context, env func(string) string, kiffAPI string, log i
 		return nil, fmt.Errorf("KIFF didn't take the phone's session: %v %v", err, me.Err())
 	}
 	tenant, _ := me.Body["tenant_id"].(string)
-	if err := testaccount.CheckSetupKey(ctx, kiffAPI, env("E2E_SETUP_KEY"), tenant, hc); err != nil {
+	kiffc := testaccount.KIFFSession(kiffAPI, env("E2E_KIFF_SESSION"), tenant, key, hc)
+	if err := testaccount.CheckSetupKey(ctx, kiffAPI, env("E2E_SETUP_KEY"), tenant, kiffc, hc); err != nil {
 		return nil, err
 	}
-	kiffc := testaccount.KIFFSession(kiffAPI, env("E2E_KIFF_SESSION"), tenant, key, hc)
 	phone := testaccount.NewPhone(key, planque, tenant, hc)
 	if phone.Device, err = testaccount.ThisDevice(ctx, kiffc); err != nil {
 		return nil, err

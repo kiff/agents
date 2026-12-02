@@ -308,3 +308,30 @@ func phoneKey(out io.Writer, say io.Writer) error {
 	fmt.Fprintf(say, "a new phone key: %s (SHA-256 of its SPKI: %s); add it to KIFF_PROOF_TEST_KEYS and deploy KIFF before signing in with it\n", short, full)
 	return nil
 }
+
+// signinStanding reads, with the session -signin replaces (when there is one), where the account's setup agent stands,
+// and stops before the sign-in when it holds Cards. With no session yet, or one KIFF no longer takes, it says so and
+// the sign-in goes on: the draft's own refusal still stops it.
+func signinStanding(ctx context.Context, apiBase, session, phone string, say io.Writer) error {
+	if session == "" || phone == "" {
+		fmt.Fprintln(say, "no session to read the account with first (E2E_KIFF_SESSION, E2E_PHONE_KEY): signing in")
+		return nil
+	}
+	pk, err := testaccount.ParsePhone(phone)
+	if err != nil {
+		return err
+	}
+	hc := &http.Client{Timeout: 30 * time.Second}
+	me, err := testaccount.KIFFSession(apiBase, session, "", pk, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
+	if err != nil || me.Err() != nil {
+		fmt.Fprintf(say, "the current session can't read the account first (%v %v): signing in\n", err, me.Err())
+		return nil
+	}
+	tenant, _ := me.Body["tenant_id"].(string)
+	st, refused := testaccount.SetupStanding(ctx, testaccount.KIFFSession(apiBase, session, tenant, pk, hc))
+	if refused {
+		return fmt.Errorf("not signing in: %s", st)
+	}
+	fmt.Fprintln(say, st)
+	return nil
+}

@@ -5,6 +5,11 @@ import (
 
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -215,4 +220,50 @@ func TestTheTestsSignInRefusesAKeyWithoutSetupsRole(t *testing.T) {
 		}
 	}
 	claimRoles = []any{"setup_reader"}
+}
+
+// Before a person is asked to approve -signin, the session it replaces reads where the account's setup agent stands:
+// holding Cards, the sign-in stops before it starts; with none, or with no session to read with, it goes on.
+func TestTheSignInReadsTheSetupAgentBeforeAskingForApproval(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone := base64.StdEncoding.EncodeToString(der)
+	for _, c := range []struct {
+		mandates string
+		stops    bool
+	}{
+		{`[{"subject":"setup"}]`, true},
+		{`[{"subject":"rae"}]`, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v1/me":
+				_, _ = w.Write([]byte(`{"tenant_id":"t-test"}`))
+			case "/v1/me/agents":
+				_, _ = w.Write([]byte(`{"agents":[{"id":"setup"}]}`))
+			case "/v1/me/mandates":
+				_, _ = w.Write([]byte(`{"mandates":` + c.mandates + `}`))
+			default:
+				t.Errorf("the sign-in went on to %s", r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		var say bytes.Buffer
+		err := signinStanding(context.Background(), srv.URL, "sess-old", phone, &say)
+		srv.Close()
+		if c.stops != (err != nil) || c.stops && !strings.Contains(err.Error(), "holds 1 Cards") {
+			t.Errorf("%s: err %v, said %q", c.mandates, err, say.String())
+		}
+	}
+	var say bytes.Buffer
+	if err := signinStanding(context.Background(), "http://unused.invalid", "", "", &say); err != nil || !strings.Contains(say.String(), "no session") {
+		t.Errorf("with no session: err %v, said %q", err, say.String())
+	}
 }

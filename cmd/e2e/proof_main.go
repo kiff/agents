@@ -74,9 +74,6 @@ func runProofMode(ctx context.Context, name string, dry bool, stdout *redacting,
 	}
 	t.tenant, _ = me.Body["tenant_id"].(string)
 	stdout.hide(t.tenant, "<the account>")
-	if err := testaccount.CheckSetupKey(ctx, kiff.APIURL, cfg.setupKey, t.tenant, hc); err != nil {
-		return fmt.Errorf("the proof did nothing: %w", err)
-	}
 	// Before anything acts on the account, the phone's enrolment included.
 	fp, err := keyFingerprint(&pk.PublicKey)
 	if err != nil {
@@ -86,6 +83,9 @@ func runProofMode(ctx context.Context, name string, dry bool, stdout *redacting,
 		return fmt.Errorf("the proof did nothing: %w", err)
 	}
 	t.kiff = testaccount.KIFFSession(kiff.APIURL, cfg.session, t.tenant, pk, hc)
+	if err := testaccount.CheckSetupKey(ctx, kiff.APIURL, cfg.setupKey, t.tenant, t.kiff, hc); err != nil {
+		return fmt.Errorf("the proof did nothing: %w", err)
+	}
 	t.phone = testaccount.NewPhone(pk, cfg.planque, t.tenant, hc)
 	t.phone.VendorKey = vendorKey
 	if t.phone.Device, err = testaccount.ThisDevice(ctx, t.kiff); err != nil {
