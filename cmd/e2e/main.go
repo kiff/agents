@@ -707,6 +707,10 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	if err := testaccount.CheckSetupKey(ctx, kiff.APIURL, t.cfg.setupKey, t.tenant, t.kiff, t.hc); err != nil {
 		return err
 	}
+	// What KIFF sells now, held to the release list (E2E_SOLO_TIERS): the solo_tiers switch's day is checked by a run.
+	if err := testaccount.CheckSoloTiers(ctx, t.kiff, os.Getenv("E2E_SOLO_TIERS"), t.logf); err != nil {
+		return err
+	}
 	t.phone = testaccount.NewPhone(pk, t.cfg.planque, t.tenant, t.hc)
 	t.phone.VendorKey = t.cfg.deskKey
 	// planque asks KIFF whether this device signed (d=), as for the app.
