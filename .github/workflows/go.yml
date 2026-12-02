@@ -89,8 +89,9 @@ jobs:
         run: go test -run '^$' -bench . -benchtime 1000x ./...
   bench:
     # A pull request's benchmarks against its base branch's, in turns on one
-    # runner: fails on a clear slowdown (see .github/bench.sh).
-    if: github.event_name == 'pull_request'
+    # runner: fails on a clear slowdown (see .github/bench.sh). A dispatched run
+    # compares too: a skipped job would read as passed.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,7 +106,9 @@ jobs:
           go install golang.org/x/perf/cmd/benchstat@v0.0.0-20260813145340-fd4a688df892
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Compare with the base branch
-        run: .github/bench.sh "origin/$GITHUB_BASE_REF"
+        run: .github/bench.sh "origin/${GITHUB_BASE_REF:-$BASE}"
+        env:
+          BASE: ${{ inputs.base }}
   dynamodb:
     # The DynamoDB store against DynamoDB Local: tests never touch AWS, and
     # each one deletes the table it made.
