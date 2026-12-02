@@ -46,14 +46,22 @@ jobs:
           if [ "$busy" != 0 ]; then
             echo "An Eval is queued or running: nothing dispatched." >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
-          # The last full Eval on main that ran: all suites at the bar's repeat, no override, not cancelled or skipped.
-          last=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&status=completed&per_page=30" \
-            --jq '[.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "skipped")
-              | select(.display_title | (contains(", suites ") or contains(", override ") or contains(", repeat ")) | not)][0]
+          # The last full Eval on main that ran: all suites at the bar's repeat, no override, not cancelled or skipped,
+          # and its eval job ran (a scheduled night on Bedrock fails its scheduled-on-bedrock job and measures nothing:
+          # it never counts here, as it doesn't for kiff/tafs' Upgrade gate).
+          id="" sha="" conclusion=""
+          while read -r rid rsha rconclusion; do
+            [ -n "$rid" ] || continue
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$rid/jobs" \
+              --jq '.jobs | any(.name == "eval" and .conclusion != null and .conclusion != "skipped")' | grep -qx true; then
+              id=$rid sha=$rsha conclusion=$rconclusion; break
+            fi
+          done < <(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&status=completed&per_page=30" \
+            --jq '.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "skipped")
+              | select(.display_title | (contains(", suites ") or contains(", override ") or contains(", repeat ")) | not)
               | "\(.id) \(.head_sha) \(.conclusion)"')
-          read -r id sha conclusion <<<"$last"
           measured=""
-          if [ -n "$id" ] && [ "$id" != null ]; then measured=$(infra/eval-ref.sh "$id" "$sha" 2>/dev/null || true); fi
+          if [ -n "$id" ]; then measured=$(infra/eval-ref.sh "$id" "$sha" 2>/dev/null || true); fi
           # shellcheck disable=SC2086 # the sources are space-separated paths
           if [ -n "$measured" ] && git -C tafs cat-file -e "$measured^{commit}" 2>/dev/null \
             && git -C tafs diff --quiet "$measured" "$main" -- $sources; then
