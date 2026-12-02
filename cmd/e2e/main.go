@@ -23,7 +23,7 @@
 //	E2E_PHONE_KEY       base64 PKCS#8 P-256: the owner's phone, toward KIFF and planque (from -signin)
 //	E2E_KIFF_SESSION    the phone's KIFF session on the test's own account (from -signin; 14 days, a test key's).
 //	                    infra/e2e-signin.sh makes the key (-phone-key), then runs -signin with it and puts all three in the secrets
-//	E2E_SETUP_KEY       the setup agent's KIFF key (from -signin): an agent with no tools
+//	E2E_SETUP_KEY       the setup agent's KIFF key (from -setup-key, or -signin): agent setup, with no tools
 //	E2E_VENDOR          the vendor's MCP server (the fake vendor's /mcp)
 //	E2E_VENDOR_TOKEN    the fake vendor's /fake/calls token (the refund checks need it)
 //	E2E_DESK_KEY        the fake vendor's API key, which its desk and its billing (-invoices) take: the phone gives it when it
