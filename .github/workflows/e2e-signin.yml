@@ -6,21 +6,18 @@
 # shows one thing a person acts on: the KIFF device sign-in link, approved within 10 minutes in a browser signed in
 # to the test account. Nothing secret is printed.
 #
-# The new session and Setup key leave the run only sealed (age) to the public key given at dispatch, as an artifact
-# kept one day; whoever holds the matching private key opens them and sets E2E_KIFF_SESSION and E2E_SETUP_KEY. No
-# token here may write secrets. The phone key is unchanged, so KIFF's list of test keys is too.
+# The new session and Setup key leave the run only sealed (age) to the one public key pinned in the repository
+# variable E2E_SIGNIN_RECIPIENT, never one named at dispatch, as an artifact kept one day: whoever holds its private
+# key opens them and sets E2E_KIFF_SESSION and E2E_SETUP_KEY. They go from -signin to age through a pipe and touch no
+# file unsealed, and the phone key reaches -signin the same way. No token here may write secrets. The phone key is
+# unchanged, so KIFF's list of test keys is too.
 #
-# Only a login named in the repository variable E2E_SIGNIN_ACTORS (space-separated) may run it; with none named, no
-# one may.
+# Only a login named in the repository variable E2E_SIGNIN_ACTORS (space-separated) may run it, or re-run it; with
+# none named, no one may. With no E2E_SIGNIN_RECIPIENT, or one that isn't an age public key, it doesn't run.
 name: E2E sign-in
 
 on:
   workflow_dispatch:
-    inputs:
-      recipient:
-        description: The age public key (age1...) the new session and Setup key are sealed to
-        required: true
-        type: string
 
 permissions: {}
 
@@ -40,10 +37,13 @@ jobs:
         env:
           ACTORS: ${{ vars.E2E_SIGNIN_ACTORS }}
           ACTOR: ${{ github.actor }}
-          RECIPIENT: ${{ inputs.recipient }}
+          TRIGGERING: ${{ github.triggering_actor }}
+          RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
         run: |
-          [[ " $ACTORS " == *" $ACTOR "* && -n "${ACTORS// }" ]] || { echo "::error::only a login in E2E_SIGNIN_ACTORS runs the E2E sign-in"; exit 1; }
-          [[ "$RECIPIENT" =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || { echo "::error::recipient: an age public key (age1 and 58 more characters)"; exit 1; }
+          # Both who dispatched it and who started this attempt: a re-run keeps the dispatcher as actor.
+          [[ -n "${ACTORS// }" && " $ACTORS " == *" $ACTOR "* && " $ACTORS " == *" $TRIGGERING "* ]] || { echo "::error::only a login in E2E_SIGNIN_ACTORS runs the E2E sign-in"; exit 1; }
+          [[ "$RECIPIENT" =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || { echo "::error::E2E_SIGNIN_RECIPIENT: one age public key (age1 and 58 more characters)"; exit 1; }
+          echo "Sealed to E2E_SIGNIN_RECIPIENT: $RECIPIENT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -52,31 +52,23 @@ jobs:
           go-version-file: go.mod
       - name: age
         run: sudo apt-get install -y -q age >/dev/null && age --version
-      - name: Sign in (approve the link below within 10 minutes, on the test account)
+      - name: Sign in (approve the link below within 10 minutes, on the test account), sealed as it's written
         env:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
         run: |
           umask 077
-          printf '%s' "$E2E_PHONE_KEY" > "$RUNNER_TEMP/phone"
-          go run ./cmd/e2e -signin "$RUNNER_TEMP/signin" -key "$RUNNER_TEMP/phone"
-      - name: Seal the session and Setup key
-        env:
-          RECIPIENT: ${{ inputs.recipient }}
-        run: |
-          umask 077
-          trap 'rm -f "$RUNNER_TEMP/signin" "$RUNNER_TEMP/phone"' EXIT
           mkdir -p "$RUNNER_TEMP/out"
-          # -signin writes its three lines only once its own checks pass (agent setup, setup_reader alone).
-          [ "$(wc -l < "$RUNNER_TEMP/signin")" -eq 3 ] || { echo "::error::-signin wrote no session and key"; exit 1; }
-          # Masked in this log from here on, though nothing below prints them.
-          while IFS= read -r v; do if [ -n "$v" ]; then echo "::add-mask::$v"; fi; done < "$RUNNER_TEMP/signin"
-          # Lines 1 and 2: E2E_KIFF_SESSION, then E2E_SETUP_KEY. Line 3, the phone key, stays where it is.
-          head -n 2 "$RUNNER_TEMP/signin" | age -r "$RECIPIENT" -o "$RUNNER_TEMP/out/e2e-signin.age"
-          echo "Sealed. Open with: age -d -i <your key file> e2e-signin.age (line 1: E2E_KIFF_SESSION, line 2: E2E_SETUP_KEY)" >> "$GITHUB_STEP_SUMMARY"
-      - name: Leave nothing unsealed
-        if: always()
-        run: rm -f "$RUNNER_TEMP/signin" "$RUNNER_TEMP/phone"
+          sealed="$RUNNER_TEMP/out/e2e-signin.age"
+          # -signin writes its three lines (session, Setup key, phone key) once, and only once its own checks pass
+          # (agent setup, setup_reader alone). Lines 1 and 2 go straight into age; anything but three lines fails.
+          go build -o "$RUNNER_TEMP/e2e" ./cmd/e2e
+          # The sealing substitution comes last, so $! is its process and wait gives its status.
+          "$RUNNER_TEMP/e2e" -key <(printf '%s' "$E2E_PHONE_KEY") \
+            -signin >(set -o pipefail; awk 'NR<=2 {print} END {exit NR==3 ? 0 : 1}' | age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
+          wait $! || { rm -f "$sealed"; echo "::error::-signin wrote no session and key"; exit 1; }
+          echo "Sealed. Open with: age -d -i <the key file> e2e-signin.age (line 1: E2E_KIFF_SESSION, line 2: E2E_SETUP_KEY)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-signin
