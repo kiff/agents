@@ -3,6 +3,16 @@ on:
   push:
     branches: [main]
   pull_request:
+  # By hand, on a pull request's branch, when its pull_request run never started (an Actions
+  # outage). Checked as that pull request would be, against `base`: a dispatched run never
+  # deploys (deploy.yml follows only a push to main).
+  workflow_dispatch:
+    inputs:
+      base:
+        description: The branch the pull request merges into
+        type: choice
+        options: [main]
+        default: main
 permissions:
   contents: read
 jobs:
@@ -30,7 +40,7 @@ jobs:
             fi
           fi
         env:
-          BASE: ${{ github.base_ref }}
+          BASE: ${{ github.base_ref || inputs.base }}
       - name: The result fields match tafs cloud's
         # tool/show/testdata/tafs-result-fields.json is the contract with tafs cloud: every taf field
         # it reads from a Coach result. kiff/tafs keeps the same file as contracts/coach-result-fields.json
@@ -54,7 +64,7 @@ jobs:
           if same "$ours"; then exit 0; fi
           diff <(jq -S . "$ours") <(jq -S . tafs-copy.json) || true
           case "$EVENT" in
-            pull_request)
+            pull_request|workflow_dispatch)
               git fetch --no-tags --depth=1 origin "$BASE"
               if git show "origin/$BASE:$ours" > base-copy.json 2>/dev/null && same base-copy.json; then
                 echo "::notice::this pull request changes the result fields: kiff/tafs' contracts/coach-result-fields.json must follow"
@@ -67,7 +77,7 @@ jobs:
           esac
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
+          BASE: ${{ github.base_ref || inputs.base }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
