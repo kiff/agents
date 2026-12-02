@@ -1,15 +1,21 @@
 name: Eval follows tafs
 # Each day: when kiff/tafs main's definition sources (what the Eval measures and
-# tafs' Upgrade rolls out) differ from the tafs commit the last full Eval on
-# main measured, dispatch a full Eval on tafs main (eval.yml's tafs_ref), so
-# tafs' Upgrade gate measures what's live without anyone pinning a ref by hand.
+# tafs' Upgrade rolls out) differ from what the recent Evals on main measured,
+# dispatch an Eval on tafs main (eval.yml's tafs_ref), so tafs' Upgrade gate
+# measures what's live without anyone pinning a ref by hand.
+#
+# Only the suites the change touches run, once (one dispatch, at the bar's
+# repeat of 3, below which no run counts for the gate). eval/suites.json maps
+# tafs' paths to suites (cmd/evalsuites), and the suites it doesn't touch carry
+# their last pass (infra/eval-carry.sh), so the gate still reads a whole Eval.
+# All suites run only when a path touches every suite, or when another suite has
+# no pass to carry (none in the last 7 days, or one a change has touched since).
 #
 # The sources are kiff/tafs' own list, read from its upgrade.yml, so the two
 # never drift. Nothing is dispatched while an Eval is queued or running, or when
-# a recent full Eval already measured these sources: a red stays red until tafs
-# changes them again, or someone dispatches by hand. Each dispatch spends one
-# full Eval. With the Eval workflow disabled, the dispatch fails, and so does
-# this run, with why.
+# a recent Eval that ran already measured these sources: a red stays red until
+# tafs changes them again, or someone dispatches by hand. With the Eval workflow
+# disabled, the dispatch fails, and so does this run, with why.
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -23,13 +29,16 @@ concurrency:
 jobs:
   follow:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Has tafs main moved past the last full Eval?
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Has tafs main moved past the recent Evals, and which suites does it touch?
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -46,28 +55,54 @@ jobs:
           if [ "$busy" != 0 ]; then
             echo "An Eval is queued or running: nothing dispatched." >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
-          # The recent full Evals on main that ran: all suites at the bar's repeat, no override, not cancelled or
-          # skipped, and their eval job ran (a scheduled night on Bedrock fails its scheduled-on-bedrock job and
-          # measures nothing). If any of them measured tafs main's sources, they've been measured, green or red: nothing
-          # is dispatched. Any, not only the newest: a later night on eval/tafs.ref doesn't make tafs main unmeasured.
-          checked=0 last=""
+          # The recent Evals on main that measured something: of all suites or some, at the bar's repeat and with no
+          # override, not cancelled or skipped, whose eval job ran (a scheduled night on Bedrock fails its
+          # scheduled-on-bedrock job and measures nothing), and that neither refused to start ("Can this run open the
+          # gate?") nor ended uncounted ("A run of some suites counts only on earlier passes"): such a run measured
+          # nothing the gate reads, so it never stalls the follow. If any of the rest measured tafs main's sources,
+          # they've been measured, green or red: nothing is dispatched. The newest one's commit is where "what changed"
+          # starts.
+          checked=0 base="" last=""
           while read -r rid rsha rconclusion; do
             [ -n "$rid" ] || continue
-            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$rid/jobs" \
-              --jq '.jobs | any(.name == "eval" and .conclusion != null and .conclusion != "skipped")' | grep -qx true || continue
+            counts=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$rid/jobs" --jq '[.jobs[] | select(.name == "eval")][0]
+              | if . == null or .conclusion == null or .conclusion == "skipped" then "no"
+                elif any(.steps[]; (.name == "Can this run open the gate?" or .name == "A run of some suites counts only on earlier passes")
+                  and .conclusion == "failure") then "no" else "yes" end')
+            [ "$counts" = yes ] || continue
             checked=$((checked + 1))
             measured=$(infra/eval-ref.sh "$rid" "$rsha" 2>/dev/null || true)
-            [ -n "$last" ] || last="${measured:0:12} (run $rid, $rconclusion)"
+            git -C tafs cat-file -e "$measured^{commit}" 2>/dev/null || measured=""
+            if [ -z "$base" ] && [ -n "$measured" ]; then base=$measured last="${measured:0:12} (run $rid, $rconclusion)"; fi
             # shellcheck disable=SC2086 # the sources are space-separated paths
-            if [ -n "$measured" ] && git -C tafs cat-file -e "$measured^{commit}" 2>/dev/null \
-              && git -C tafs diff --quiet "$measured" "$main" -- $sources; then
-              echo "tafs main \`${main:0:12}\` has the sources a full Eval already measured at \`${measured:0:12}\` (run $rid, $rconclusion): nothing dispatched." >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$measured" ] && git -C tafs diff --quiet "$measured" "$main" -- $sources; then
+              echo "tafs main \`${main:0:12}\` has the sources an Eval already measured at \`${measured:0:12}\` (run $rid, $rconclusion): nothing dispatched." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             [ "$checked" -lt 10 ] || break
           done < <(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&status=completed&per_page=30" \
             --jq '.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "skipped")
-              | select(.display_title | (contains(", suites ") or contains(", override ") or contains(", repeat ")) | not)
+              | select(.display_title | (contains(", override ") or contains(", repeat ")) | not)
               | "\(.id) \(.head_sha) \(.conclusion)"')
-          gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites=all -f repeat=3
-          echo "Dispatched a full Eval on tafs main \`${main:0:12}\`: none of the last $checked full Evals that ran measured its sources (the newest: ${last:-none})." >> "$GITHUB_STEP_SUMMARY"
+          # The suites tafs' change since the newest Eval that ran touches (eval/suites.json; an unmapped path touches
+          # every suite). With no Eval to start from, all of them.
+          go build -o "$RUNNER_TEMP/evalsuites" ./cmd/evalsuites
+          if [ -n "$base" ]; then
+            suites=$(git -C tafs diff --name-only "$base" "$main" | "$RUNNER_TEMP/evalsuites" -repo kiff/tafs)
+          else
+            suites=all
+          fi
+          if [ -z "$suites" ]; then
+            echo "tafs main \`${main:0:12}\` changed since \`${base:0:12}\` touches no suite: nothing dispatched." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Some suites count for the gate only when every other suite carries a pass (infra/eval-carry.sh, as
+          # eval.yml's preflight decides it). If one can't, all suites run, once.
+          if [ "$suites" != all ]; then
+            if ! TAFS_REF_MEASURED=$main infra/eval-carry.sh ",${suites// /},"; then
+              echo "Another suite has no pass to carry (above), so all suites run." >> "$GITHUB_STEP_SUMMARY"
+              suites=all
+            fi
+          fi
+          gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites="$suites" -f repeat=3
+          echo "Dispatched an Eval of **$suites** on tafs main \`${main:0:12}\`: none of the last $checked Evals that ran measured its sources (the newest: ${last:-none})." >> "$GITHUB_STEP_SUMMARY"
