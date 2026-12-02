@@ -256,14 +256,14 @@ func TestTheSignInReadsTheSetupAgentBeforeAskingForApproval(t *testing.T) {
 			}
 		}))
 		var say bytes.Buffer
-		err := signinStanding(context.Background(), srv.URL, "sess-old", phone, &say)
+		tenant, err := signinStanding(context.Background(), srv.URL, "sess-old", phone, &say)
 		srv.Close()
-		if c.stops != (err != nil) || c.stops && !strings.Contains(err.Error(), "holds 1 Cards") {
-			t.Errorf("%s: err %v, said %q", c.mandates, err, say.String())
+		if c.stops != (err != nil) || c.stops && !strings.Contains(err.Error(), "holds 1 Cards") || !c.stops && tenant != "t-test" {
+			t.Errorf("%s: account %q, err %v, said %q", c.mandates, tenant, err, say.String())
 		}
 	}
 	var say bytes.Buffer
-	if err := signinStanding(context.Background(), "http://unused.invalid", "", "", &say); err != nil || !strings.Contains(say.String(), "no session") {
+	if tenant, err := signinStanding(context.Background(), "http://unused.invalid", "", "", &say); err != nil || tenant != "" || !strings.Contains(say.String(), "no session") {
 		t.Errorf("with no session: err %v, said %q", err, say.String())
 	}
 }

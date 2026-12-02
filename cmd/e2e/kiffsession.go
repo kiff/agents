@@ -310,28 +310,28 @@ func phoneKey(out io.Writer, say io.Writer) error {
 }
 
 // signinStanding reads, with the session -signin replaces (when there is one), where the account's setup agent stands,
-// and stops before the sign-in when it holds Cards. With no session yet, or one KIFF no longer takes, it says so and
-// the sign-in goes on: the draft's own refusal still stops it.
-func signinStanding(ctx context.Context, apiBase, session, phone string, say io.Writer) error {
+// and stops before the sign-in when it holds Cards. It returns that session's account. With no session yet, or one
+// KIFF no longer takes, it says so and the sign-in goes on: the draft's own refusal still stops it.
+func signinStanding(ctx context.Context, apiBase, session, phone string, say io.Writer) (string, error) {
 	if session == "" || phone == "" {
 		fmt.Fprintln(say, "no session to read the account with first (E2E_KIFF_SESSION, E2E_PHONE_KEY): signing in")
-		return nil
+		return "", nil
 	}
 	pk, err := testaccount.ParsePhone(phone)
 	if err != nil {
-		return err
+		return "", err
 	}
 	hc := &http.Client{Timeout: 30 * time.Second}
 	me, err := testaccount.KIFFSession(apiBase, session, "", pk, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
 	if err != nil || me.Err() != nil {
 		fmt.Fprintf(say, "the current session can't read the account first (%v %v): signing in\n", err, me.Err())
-		return nil
+		return "", nil
 	}
 	tenant, _ := me.Body["tenant_id"].(string)
 	st, refused := testaccount.SetupStanding(ctx, testaccount.KIFFSession(apiBase, session, tenant, pk, hc))
 	if refused {
-		return fmt.Errorf("not signing in: %s", st)
+		return "", fmt.Errorf("not signing in: %s", st)
 	}
 	fmt.Fprintln(say, st)
-	return nil
+	return tenant, nil
 }

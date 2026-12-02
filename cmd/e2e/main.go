@@ -265,7 +265,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"the session's token and the key to this new file (0600; an existing one is never overwritten)")
 	person := fs.String("person", "", "-people-key and -people-signin: maria (an editor) or luis (a viewer)")
 	keyFile := fs.String("key", "", "-people-signin: the file -people-key wrote; -signin and -pilot-signin: the file -phone-key wrote (without it, a new key is made)")
-	account := fs.String("account", "", "-signin: the test's own account's id; -people-signin: the shared account's id; -pilot-signin: the test user's own account's id. A sign-in approved on another account writes nothing")
+	account := fs.String("account", "", "-signin: the test's own account's id (by default the account E2E_KIFF_SESSION is on); -people-signin: the shared account's id; -pilot-signin: the test user's own account's id. A sign-in approved on another account writes nothing")
 	proofName := fs.String("proof", "", "only this: the proof of one app (proof.go), "+
 		"model-free, on the test account, posted to KIFF from a GitHub run: "+strings.Join(proofAppNames(), ", ")+
 		". Needs PROOF_TENANT, PROOF_PHONE_KEY, PROOF_KIFF_SESSION, E2E_SETUP_KEY and the app's sandbox key, from the kiff-test environment")
@@ -414,8 +414,14 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	if *signin != "" {
 		// Before a person is asked to approve anything: with the session it replaces, where the account's setup agent
 		// stands. One that holds Cards would get the approval refused after the click, so the sign-in stops first.
-		if err := signinStanding(ctx, kiff.APIURL, env("E2E_KIFF_SESSION"), cfg.phone, stdout); err != nil {
+		tenant, err := signinStanding(ctx, kiff.APIURL, env("E2E_KIFF_SESSION"), cfg.phone, stdout)
+		if err != nil {
 			return err
+		}
+		// With no -account, the account is the one the session it replaces is on (in a workflow, where the
+		// session is and the account's id is posted nowhere). The approval must still be on that account.
+		if *account == "" {
+			*account = tenant
 		}
 		f, err := os.OpenFile(*signin, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
