@@ -9,13 +9,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/tool/show"
 )
 
+// approvedAll is a session where the owner approved every draft: the
+// components' own checks, apart from the order a new taf's result waits for
+// (TestANewTafsResultWaitsForItsApproval).
+func approvedAll() context.Context {
+	return show.WithApproved(context.Background(), func(string) bool { return true })
+}
+
 func call(t *testing.T, input string) tool.Result {
 	t.Helper()
-	r, err := show.New().Call(context.Background(), json.RawMessage(input))
+	r, err := show.New().Call(approvedAll(), json.RawMessage(input))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -695,5 +703,66 @@ func TestResultDescriptionLeavesJobOutOfANewTaf(t *testing.T) {
 	}
 	if !strings.Contains(desc, "a new taf leaves job out") {
 		t.Fatal("the description doesn't say a new taf leaves job out")
+	}
+}
+
+// A new taf's result comes only after the owner approved its draft in this
+// session: a result shown before the approval was
+// refused by tafs cloud, and the owner read a failed set-up before being
+// asked. show refuses it itself, naming the step, so nothing is drawn. An
+// improvement's draft is confirmed at the switch, so it waits for nothing.
+func TestANewTafsResultWaitsForItsApproval(t *testing.T) {
+	result := `{"type":"result","id":"done","taf":{"agent":"notes","name":"Meeting action items","draft":"drf_7","unscheduled":true,"kickoff":"List each action item with its owner and due date."},"text":"Meeting action items is ready."}`
+	for name, approved := range map[string]show.Approved{
+		"no approval":            nil,
+		"another draft approved": func(d string) bool { return d == "drf_6" },
+	} {
+		ctx := context.Background()
+		if approved != nil {
+			ctx = show.WithApproved(ctx, approved)
+		}
+		r, err := show.New().Call(ctx, json.RawMessage(result))
+		if err != nil || !r.IsError || r.Component != nil || r.Waits() ||
+			!strings.Contains(r.Text, "hasn't approved draft drf_7") || !strings.Contains(r.Text, "show approval with this draft") {
+			t.Errorf("%s: %+v, %v; want it refused, naming the approval", name, r, err)
+		}
+	}
+	ctx := show.WithApproved(context.Background(), func(d string) bool { return d == "drf_7" })
+	if r, err := show.New().Call(ctx, json.RawMessage(result)); err != nil || r.IsError || !r.Waits() {
+		t.Fatalf("after its approval: %+v, %v; want it shown, waiting for the hand-over", r, err)
+	}
+	improves := `{"type":"result","id":"v2","taf":{"agent":"notes-k3f9","name":"Meeting action items","job":"notes","improves":"taf-0123456789abcdef0123","note":"Asks who owns each item.","draft":"drf_8"},"text":"Ready as version 2."}`
+	if r, err := show.New().Call(context.Background(), json.RawMessage(improves)); err != nil || r.IsError {
+		t.Fatalf("an improvement: %+v, %v; its draft is confirmed at the switch", r, err)
+	}
+}
+
+// ApprovedIn reads the conversation: a draft is approved by its approval
+// card's answer, "approved" or "already approved: …", and by nothing else.
+func TestADraftIsApprovedOnlyByItsCardsAnswer(t *testing.T) {
+	approval := func(id, draft string) model.Block {
+		return model.Block{Kind: model.ToolUse, CallID: id, Tool: show.Name, Input: json.RawMessage(`{"type":"approval","id":"a-` + id + `","draft":"` + draft + `"}`)}
+	}
+	answer := func(id, said string) model.Block {
+		return model.Block{Kind: model.ToolResult, CallID: id, Result: `{"answer":` + strconv.Quote(said) + `,"words":"x"}`}
+	}
+	msgs := []model.Message{
+		{Role: model.Assistant, Blocks: []model.Block{approval("c1", "drf_1"), approval("c2", "drf_2"), approval("c3", "drf_3"), approval("c4", "drf_4"),
+			approval("c5", "drf_5"), approval("c6", "drf_6"), approval("c7", "drf_7"),
+			{Kind: model.ToolUse, CallID: "c8", Tool: "other", Input: json.RawMessage(`{"type":"approval","id":"x","draft":"drf_8"}`)}}},
+		{Role: model.User, Blocks: []model.Block{
+			answer("c1", "approved"),
+			answer("c2", "already approved: the connection and its Card were approved before"),
+			answer("c3", "declined"),
+			answer("c4", "failed: the phone's approval didn't go through"),
+			{Kind: model.ToolResult, CallID: "c5", Result: "shown: approval a-c5, waiting for the owner's answer", State: "awaiting"},
+			{Kind: model.ToolResult, CallID: "c6", Result: `{"answer":"approved"}`, IsError: true},
+			{Kind: model.ToolResult, CallID: "c7", Result: `{"answer":null,"words":"","wrote":"wait"}`},
+			answer("c8", "approved"),
+		}},
+	}
+	got := show.ApprovedIn(msgs)
+	if len(got) != 2 || !got["drf_1"] || !got["drf_2"] {
+		t.Fatalf("approved %v; want drf_1 and drf_2 alone", got)
 	}
 }

@@ -980,6 +980,11 @@ func (a Agent) loopFrom(ctx context.Context, rec *session.Recording, msgs []mode
 	// What the run's calls to apps failed, so far: after a refused call, it
 	// stops working around it (stopped.go).
 	stops := a.stopIn(msgs, byName)
+	// The drafts the owner approved on a card in this session, history
+	// included: show hands a new taf over only after its approval. A card
+	// always pauses the run, so its answer is in msgs before the loop starts.
+	approved := show.ApprovedIn(msgs)
+	ctx = show.WithApproved(ctx, func(draft string) bool { return approved[draft] })
 	nudged := false  // CloseInText's one more turn, at most once a run
 	reworded := 0    // messages held back for a wording rule (Reworded at most)
 	var listed pages // reads of the same list in a row: LoopPages of them ask the owner
