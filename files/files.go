@@ -158,7 +158,7 @@ type Blobs interface {
 
 // Name is a file's name as kept and downloaded: its base only, with no
 // control, format or direction characters (a U+202E that would show
-// "invoice‮fdp.exe" as "invoiceexe.pdf"), at most MaxName characters, and
+// "invoice\u202efdp.exe" as "invoiceexe.pdf"), at most MaxName characters, and
 // ending in its type's extension, so nothing downloads under another type's
 // name. It's "file" plus the extension when nothing is left.
 func Name(n, mediaType string) string {

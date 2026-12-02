@@ -41,6 +41,13 @@ jobs:
           fi
         env:
           BASE: ${{ github.base_ref || inputs.base }}
+      - name: No raw bidi control in code
+        # A bidi control (U+202A-202E, U+2066-2069) is written as an escape in code, never raw: raw, it can make code
+        # read other than it runs.
+        run: |
+          if LC_ALL=C.UTF-8 git grep -nP '[\x{202A}-\x{202E}\x{2066}-\x{2069}]' -- '*.go' '*.ts' '*.js' '*.sh' '*.py' '*.yml'; then
+            echo "::error::a raw bidi control is in code: write it as an escape (\\u202e)"; exit 1
+          fi
       - name: The result fields match tafs cloud's
         # tool/show/testdata/tafs-result-fields.json is the contract with tafs cloud: every taf field
         # it reads from a Coach result. kiff/tafs keeps the same file as contracts/coach-result-fields.json
