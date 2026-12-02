@@ -1,0 +1,77 @@
+# E2E sign-in: Setup's key and the test phone's session, minted again on the test's own account, by hand only.
+#
+# It runs cmd/e2e -signin with the test phone's own key (E2E_PHONE_KEY, the one KIFF lists for the test account), on
+# the account the current session (E2E_KIFF_SESSION) is on, so no account id is typed or posted. Before asking anyone
+# for anything it reads where the account's agent setup stands, and stops if KIFF would refuse its draft. Its log
+# shows one thing a person acts on: the KIFF device sign-in link, approved within 10 minutes in a browser signed in
+# to the test account. Nothing secret is printed.
+#
+# The new session and Setup key leave the run only sealed (age) to the one public key pinned in the repository
+# variable E2E_SIGNIN_RECIPIENT, never one named at dispatch, as an artifact kept one day: whoever holds its private
+# key opens them and sets E2E_KIFF_SESSION and E2E_SETUP_KEY. They go from -signin to age through a pipe and touch no
+# file unsealed, and the phone key reaches -signin the same way. No token here may write secrets. The phone key is
+# unchanged, so KIFF's list of test keys is too.
+#
+# Only a login named in the repository variable E2E_SIGNIN_ACTORS (space-separated) may run it, or re-run it; with
+# none named, no one may. With no E2E_SIGNIN_RECIPIENT, or one that isn't an age public key, it doesn't run.
+name: E2E sign-in
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: e2e-signin
+  cancel-in-progress: false
+
+jobs:
+  signin:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Who may run it, and the recipient
+        env:
+          ACTORS: ${{ vars.E2E_SIGNIN_ACTORS }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING: ${{ github.triggering_actor }}
+          RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
+        run: |
+          # Both who dispatched it and who started this attempt: a re-run keeps the dispatcher as actor.
+          [[ -n "${ACTORS// }" && " $ACTORS " == *" $ACTOR "* && " $ACTORS " == *" $TRIGGERING "* ]] || { echo "::error::only a login in E2E_SIGNIN_ACTORS runs the E2E sign-in"; exit 1; }
+          [[ "$RECIPIENT" =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || { echo "::error::E2E_SIGNIN_RECIPIENT: one age public key (age1 and 58 more characters)"; exit 1; }
+          echo "Sealed to E2E_SIGNIN_RECIPIENT: $RECIPIENT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: age
+        run: sudo apt-get install -y -q age >/dev/null && age --version
+      - name: Sign in (approve the link below within 10 minutes, on the test account), sealed as it's written
+        env:
+          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
+          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/out"
+          sealed="$RUNNER_TEMP/out/e2e-signin.age"
+          # -signin writes its three lines (session, Setup key, phone key) once, and only once its own checks pass
+          # (agent setup, setup_reader alone). Lines 1 and 2 go straight into age; anything but three lines fails.
+          go build -o "$RUNNER_TEMP/e2e" ./cmd/e2e
+          # The sealing substitution comes last, so $! is its process and wait gives its status.
+          "$RUNNER_TEMP/e2e" -key <(printf '%s' "$E2E_PHONE_KEY") \
+            -signin >(set -o pipefail; awk 'NR<=2 {print} END {exit NR==3 ? 0 : 1}' | age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
+          wait $! || { rm -f "$sealed"; echo "::error::-signin wrote no session and key"; exit 1; }
+          echo "Sealed. Open with: age -d -i <the key file> e2e-signin.age (line 1: E2E_KIFF_SESSION, line 2: E2E_SETUP_KEY)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-signin
+          path: ${{ runner.temp }}/out/e2e-signin.age
+          retention-days: 1
+          if-no-files-found: error
