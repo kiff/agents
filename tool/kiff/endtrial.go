@@ -88,6 +88,11 @@ func trialCall(ctx context.Context, hc *http.Client, method, path, key string) (
 // the KIFF key of the trial's own agent, which may end only its own trials.
 func TrialEnder(agents registry.Agents, secrets registry.Secrets, hc *http.Client, apiURL string) func(ctx context.Context, t registry.Trial) (registry.TrialCounts, error) {
 	return func(ctx context.Context, t registry.Trial) (registry.TrialCounts, error) {
+		// A trial with no Card of its own has nothing in KIFF to end: its calls
+		// went under the live Cards, decided and never sent.
+		if t.Draft == "" {
+			return registry.TrialCounts{}, nil
+		}
 		d, err := agents.Get(ctx, t.Tenant, t.Agent)
 		if err != nil {
 			return registry.TrialCounts{}, fmt.Errorf("kiff: ending a trial: its agent: %v", err)

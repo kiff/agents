@@ -30,7 +30,10 @@ import (
 type openTrialBody struct {
 	N int `json:"n"`
 	// Draft is the KIFF draft confirmed as the trial's Card: its calls go
-	// under it (KIFF-Trial).
+	// under it (KIFF-Trial). Empty is a trial with no Card of its own, for a
+	// version with no Card draft on a taf with no live Card: its calls go as
+	// KIFF-Trial: live, so KIFF decides each under the live Cards and sends
+	// none, and with none live refuses them all.
 	Draft string `json:"draft"`
 	// Requester is the person who opens it: its chat is theirs alone.
 	Requester *run.Requester `json:"requester,omitempty"`
@@ -53,8 +56,8 @@ func (s *Server) openTrial(ctx context.Context, c Caller, r *http.Request) (int,
 	if err := decode(r, &body); err != nil {
 		return 0, nil, err
 	}
-	if body.N < 1 || body.Draft == "" {
-		return 0, nil, bad("a trial needs its version (n) and its trial Card's draft")
+	if body.N < 1 {
+		return 0, nil, bad("a trial needs its version (n)")
 	}
 	q, err := requesterOf(body.Requester)
 	if err != nil {
