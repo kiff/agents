@@ -6,3 +6,6 @@
 # Trail-Code's local code map (AGENTS.md): never committed.
 .trail/
 **/graft/.cache/
+# What trail build writes beside it: a local graph cache, and an .ignore for search tools.
+/graft/
+/.ignore
