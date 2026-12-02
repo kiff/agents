@@ -1,0 +1,73 @@
+name: Eval follows tafs
+# Each day: when kiff/tafs main's definition sources (what the Eval measures and
+# tafs' Upgrade rolls out) differ from the tafs commit the last full Eval on
+# main measured, dispatch a full Eval on tafs main (eval.yml's tafs_ref), so
+# tafs' Upgrade gate measures what's live without anyone pinning a ref by hand.
+#
+# The sources are kiff/tafs' own list, read from its upgrade.yml, so the two
+# never drift. Nothing is dispatched while an Eval is queued or running, or when
+# a recent full Eval already measured these sources: a red stays red until tafs
+# changes them again, or someone dispatches by hand. Each dispatch spends one
+# full Eval. With the Eval workflow disabled, the dispatch fails, and so does
+# this run, with why.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: eval-follow
+  cancel-in-progress: false
+jobs:
+  follow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Has tafs main moved past the last full Eval?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --quiet https://github.com/kiff/tafs tafs
+          main=$(git -C tafs rev-parse HEAD)
+          line=$(grep -m1 -oE 'sources="[^"]+"' tafs/.github/workflows/upgrade.yml || true)
+          sources=${line#sources=\"}; sources=${sources%\"}
+          if [ -z "$sources" ]; then
+            echo "::error::kiff/tafs' upgrade.yml names no definition sources (sources=\"...\"): nothing to compare"; exit 1
+          fi
+          # An Eval queued or running measures first.
+          busy=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&per_page=20" \
+            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [ "$busy" != 0 ]; then
+            echo "An Eval is queued or running: nothing dispatched." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          # The recent full Evals on main that ran: all suites at the bar's repeat, no override, not cancelled or
+          # skipped, and their eval job ran (a scheduled night on Bedrock fails its scheduled-on-bedrock job and
+          # measures nothing). If any of them measured tafs main's sources, they've been measured, green or red: nothing
+          # is dispatched. Any, not only the newest: a later night on eval/tafs.ref doesn't make tafs main unmeasured.
+          checked=0 last=""
+          while read -r rid rsha rconclusion; do
+            [ -n "$rid" ] || continue
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$rid/jobs" \
+              --jq '.jobs | any(.name == "eval" and .conclusion != null and .conclusion != "skipped")' | grep -qx true || continue
+            checked=$((checked + 1))
+            measured=$(infra/eval-ref.sh "$rid" "$rsha" 2>/dev/null || true)
+            [ -n "$last" ] || last="${measured:0:12} (run $rid, $rconclusion)"
+            # shellcheck disable=SC2086 # the sources are space-separated paths
+            if [ -n "$measured" ] && git -C tafs cat-file -e "$measured^{commit}" 2>/dev/null \
+              && git -C tafs diff --quiet "$measured" "$main" -- $sources; then
+              echo "tafs main \`${main:0:12}\` has the sources a full Eval already measured at \`${measured:0:12}\` (run $rid, $rconclusion): nothing dispatched." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            [ "$checked" -lt 10 ] || break
+          done < <(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&status=completed&per_page=30" \
+            --jq '.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "skipped")
+              | select(.display_title | (contains(", suites ") or contains(", override ") or contains(", repeat ")) | not)
+              | "\(.id) \(.head_sha) \(.conclusion)"')
+          gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites=all -f repeat=3
+          echo "Dispatched a full Eval on tafs main \`${main:0:12}\`: none of the last $checked full Evals that ran measured its sources (the newest: ${last:-none})." >> "$GITHUB_STEP_SUMMARY"

@@ -3,7 +3,7 @@ name: Eval
 # than the bar's 3, says so in its name, so it reads apart from the shipped
 # definitions' full runs in the list, and infra/eval-carry.sh leaves the last
 # two out.
-run-name: ${{ format('Eval{0}{1}{2}', inputs.suites != '' && inputs.suites != 'all' && format(', suites {0}', inputs.suites) || '', (inputs.model != '' || inputs.effort != '') && format(', override {0}', inputs.label != '' && inputs.label || format('{0} {1}', inputs.model, inputs.effort)) || '', inputs.repeat != '' && inputs.repeat != '3' && format(', repeat {0}', inputs.repeat) || '') }}
+run-name: ${{ format('Eval{0}{1}{2}{3}', inputs.suites != '' && inputs.suites != 'all' && format(', suites {0}', inputs.suites) || '', (inputs.model != '' || inputs.effort != '') && format(', override {0}', inputs.label != '' && inputs.label || format('{0} {1}', inputs.model, inputs.effort)) || '', inputs.repeat != '' && inputs.repeat != '3' && format(', repeat {0}', inputs.repeat) || '', inputs.tafs_ref != '' && format(', tafs {0}', inputs.tafs_ref) || '') }}
 # The eval loop (#78): each night, the Chargebacks case runs on this commit's
 # runtime as kiff/tafs defines its job (eval/tafs.ref), twice on a
 # fresh Stripe test-mode seed each, is graded, and fails on a mean below
@@ -67,6 +67,16 @@ on:
         description: "Run some suites even when the run can't count for the Upgrade gate (for their checks alone; it ends red)"
         type: boolean
         default: false
+      # The kiff/tafs commit to measure, in place of eval/tafs.ref: what the
+      # daily follow (eval-follow.yml) dispatches when tafs main's definition
+      # sources moved past what the last Eval measured. The run's title then
+      # ends ", tafs <sha>": kiff/tafs' Upgrade gate reads the commit a run
+      # measured from there (else eval/tafs.ref at the run's commit), and so do
+      # infra/eval-carry.sh and eval-follow.yml (infra/eval-ref.sh).
+      tafs_ref:
+        description: "The kiff/tafs commit to measure, a full 40-character sha (empty: eval/tafs.ref)"
+        type: string
+        default: ""
 permissions:
   contents: read
   actions: read
@@ -160,6 +170,10 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only "$sha" HEAD | grep -v -E '^docs/|\.md$' || true)
+          # A pass carries only when it measured the tafs commit this night would (a run given tafs_ref may
+          # have measured another): else the night runs.
+          measured=$(infra/eval-ref.sh "$id" "$sha" 2>/dev/null || true)
+          [ "$measured" = "$(tr -d '[:space:]' < eval/tafs.ref)" ] || changed="the measured tafs commit"
           if [ -z "$changed" ]; then
             echo "skipped: unchanged since run $id (${sha:0:12})"
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -184,14 +198,28 @@ jobs:
           echo "list=$list" >> "$GITHUB_OUTPUT"
           [ "$list" = ",all," ] || echo "Suites **${list:1:-1}** only: it doesn't count for the Upgrade gate." >> "$GITHUB_STEP_SUMMARY"
       - name: tafs' definitions, at eval/tafs.ref
+        # Or at tafs_ref, when the run was given one (its title says so, ", tafs <sha>"). A tafs_ref that
+        # isn't a commit of kiff/tafs stops the run before it spends anything.
+        id: defs
         if: steps.unchanged.outputs.skip != 'true'
         env:
           # tafs cloud's flags that change a definition (tafdef.ts), as set on the live tafs-cloud: so the
           # Eval measures what the Upgrade, which runs there, writes. Set the variable when the flag changes.
           TAFS_YOUR_STEP: ${{ vars.TAFS_YOUR_STEP }}
+          TAFS_REF: ${{ inputs.tafs_ref }}
         run: |
+          ref=${TAFS_REF:-$(tr -d '[:space:]' < eval/tafs.ref)}
+          if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::tafs_ref must be a full 40-character commit sha of kiff/tafs, not \"$ref\""; exit 1
+          fi
           git clone --quiet https://github.com/kiff/tafs tafs
-          git -C tafs checkout --quiet "$(cat eval/tafs.ref)"
+          if ! git -C tafs cat-file -e "$ref^{commit}" 2>/dev/null; then
+            echo "::error::kiff/tafs has no commit $ref"; exit 1
+          fi
+          git -C tafs checkout --quiet "$ref"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          [ -n "$TAFS_REF" ] && from="tafs_ref" || from="eval/tafs.ref"
+          echo "Measures kiff/tafs at \`${ref:0:12}\` (from $from)." >> "$GITHUB_STEP_SUMMARY"
           infra/eval-definitions.sh tafs defs
           echo "Definitions built with TAFS_YOUR_STEP=${TAFS_YOUR_STEP:-off}." >> "$GITHUB_STEP_SUMMARY"
       - name: Can this run open the gate?
@@ -209,6 +237,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LIST: ${{ steps.suites.outputs.list }}
           REPEAT: ${{ inputs.repeat || '3' }}
+          TAFS_REF_MEASURED: ${{ steps.defs.outputs.ref }}
         run: |
           why=""
           if [ "$REPEAT" != 3 ]; then
@@ -656,6 +685,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LIST: ${{ steps.suites.outputs.list }}
           REPEAT: ${{ inputs.repeat || '3' }}
+          TAFS_REF_MEASURED: ${{ steps.defs.outputs.ref }}
         run: |
           if [ "$REPEAT" != 3 ]; then
             echo "::error::Suites ${LIST:1:-1} at repeat $REPEAT: below the bar's 3, so this run doesn't count for the Upgrade gate."
