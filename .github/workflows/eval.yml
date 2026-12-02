@@ -105,7 +105,7 @@ jobs:
           exit 1
   eval:
     runs-on: ubuntu-latest
-    # A scheduled run on Bedrock is the job above's (it says why it didn't run).
+    # A scheduled run on Bedrock is scheduled-on-bedrock's, above (it says why it didn't run).
     if: github.event_name != 'schedule' || vars.EVAL_MODEL_SOURCE != 'bedrock'
     # Only this job may ask GitHub for an OIDC token, to assume the AWS role
     # its Bedrock turns and its report use.
