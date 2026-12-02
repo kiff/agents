@@ -11,7 +11,8 @@
 # definitions step) and this repository's history (fetch-depth 0). "Touched"
 # is cmd/evalsuites (eval/suites.json's paths, where anything unmapped
 # touches every suite) over:
-#   - kiff/tafs, every path from that run's eval/tafs.ref to this one's, and
+#   - kiff/tafs, every path from the tafs commit that run measured to this
+#     one's (infra/eval-ref.sh), and
 #     every path changed on tafs' main since that run started: tafs cloud
 #     deploys from main, not from the ref, and the setups call it live;
 #   - kiff/agents, from that run's commit to this one;
@@ -24,7 +25,8 @@
 set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: $0 <,suites,>" >&2; exit 2; }
 list=$1
-ref=$(tr -d '[:space:]' < eval/tafs.ref)
+# The tafs commit this run measures (eval.yml's definitions step), else eval/tafs.ref.
+ref=${TAFS_REF_MEASURED:-$(tr -d '[:space:]' < eval/tafs.ref)}
 bin=${RUNNER_TEMP:-/tmp}/evalsuites
 go build -o "$bin" ./cmd/evalsuites
 
@@ -38,7 +40,7 @@ runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch
 earlier='[]'
 while read -r id sha started; do
   [ -n "$id" ] || continue
-  if git cat-file -e "$sha^{commit}" 2>/dev/null && their=$(git show "$sha:eval/tafs.ref" 2>/dev/null | tr -d '[:space:]') \
+  if git cat-file -e "$sha^{commit}" 2>/dev/null && their=$(infra/eval-ref.sh "$id" "$sha" 2>/dev/null) \
     && git -C tafs cat-file -e "$their^{commit}" 2>/dev/null; then
     planque=$(gh api "repos/kiff/planque/commits?sha=main&since=$started&per_page=1" --jq length)
     planque_paths=main
