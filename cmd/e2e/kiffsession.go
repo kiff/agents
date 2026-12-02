@@ -53,36 +53,45 @@ func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key *e
 	}
 	fmt.Fprintln(say, "signed in to KIFF; the session is bound to the test phone's key")
 
-	k := testaccount.KIFFSession(apiBase, token, tenant, key, hc)
+	setupKey, err := mintSetupKey(ctx, apiBase, testaccount.KIFFSession(apiBase, token, tenant, key, hc), setupAgent, hc, say)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "%s\n%s\n%s\n", token, setupKey, base64.StdEncoding.EncodeToString(der))
+	return err
+}
+
+// mintSetupKey drafts the test's Setup as setupAgent, with no tools, through the phone's session k (the draft signed
+// with its key), and claims the agent's key: Setup's role alone, or an error and no key.
+func mintSetupKey(ctx context.Context, apiBase string, k *testaccount.Client, setupAgent string, hc *http.Client, say io.Writer) (string, error) {
 	d, err := k.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", map[string]any{"agent_id": setupAgent, "label": "Setup (e2e)", "cards": []any{}, "no_tools": true})
 	if err == nil && d.Status == http.StatusConflict {
 		// The account's Setup already holds Cards (an app's Coach started there with its own): a draft with no tools
 		// can't add a key to it, and the test never works around that. Its Setup is the app's, or a new account's.
-		return fmt.Errorf("the account's %s agent already holds Cards (an app's Coach), so the test can't mint its own key for it: %v", setupAgent, d.Err())
+		return "", fmt.Errorf("the account's %s agent already holds Cards (an app's Coach), so the test can't mint its own key for it: %v", setupAgent, d.Err())
 	}
 	if err != nil || d.Err() != nil {
-		return fmt.Errorf("the setup agent's draft: %v %v", err, d.Err())
+		return "", fmt.Errorf("the setup agent's draft: %v %v", err, d.Err())
 	}
 	id, _ := d.Body["id"].(string)
 	secret, _ := d.Body["claim_secret"].(string)
 	if st, _ := d.Body["status"].(string); st != "confirmed" {
-		return fmt.Errorf("the setup agent's draft is %q, not confirmed on submit", st)
+		return "", fmt.Errorf("the setup agent's draft is %q, not confirmed on submit", st)
 	}
 	claim := &client{Base: strings.TrimRight(apiBase, "/"), HTTP: hc,
 		Auth: func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer "+secret) }}
 	c, err := claim.Do(ctx, http.MethodPost, "/v1/agent-drafts/"+id+"/claim", map[string]any{})
 	if err != nil || c.Err() != nil {
-		return fmt.Errorf("claiming the setup agent's key: %v %v", err, c.Err())
+		return "", fmt.Errorf("claiming the setup agent's key: %v %v", err, c.Err())
 	}
 	setupKey, _ := c.Body["plaintext"].(string)
 	// Setup's key is Setup's role alone: anything else (none, or a taf's gateway_agent) means KIFF didn't mint it as
 	// Setup's, and the test's Coach would run as a taf.
 	if roles, _ := c.Body["roles"].([]any); len(roles) != 1 || roles[0] != testaccount.SetupRole {
-		return fmt.Errorf("the setup agent's key holds roles %v; it should hold setup_reader alone", roles)
+		return "", fmt.Errorf("the setup agent's key holds roles %v; it should hold setup_reader alone", roles)
 	}
 	fmt.Fprintf(say, "the setup agent %s has its key, with no tools\n", setupAgent)
-	_, err = fmt.Fprintf(out, "%s\n%s\n%s\n", token, setupKey, base64.StdEncoding.EncodeToString(der))
-	return err
+	return setupKey, nil
 }
 
 // signOut ends a session the test won't keep, as the app's sign out does: one
@@ -334,4 +343,35 @@ func signinStanding(ctx context.Context, apiBase, session, phone string, say io.
 	}
 	fmt.Fprintln(say, st)
 	return tenant, nil
+}
+
+// setupKeyAgain mints Setup's key again with the session the test already holds (E2E_KIFF_SESSION and E2E_PHONE_KEY),
+// no sign-in and no one's approval: the phone's session may draft an agent signed with its key, as -signin's new
+// session does. It reads where the account's setup agent stands first, and writes the same three lines as -signin: the
+// session and the phone key as they are, and Setup's new key.
+func setupKeyAgain(ctx context.Context, apiBase, session, phone, setupAgent string, hc *http.Client, out, say io.Writer) error {
+	if session == "" || phone == "" {
+		return errors.New("-setup-key needs E2E_KIFF_SESSION and E2E_PHONE_KEY, the session it mints with")
+	}
+	pk, err := testaccount.ParsePhone(phone)
+	if err != nil {
+		return err
+	}
+	me, err := testaccount.KIFFSession(apiBase, session, "", pk, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
+	if err != nil || me.Err() != nil {
+		return fmt.Errorf("KIFF didn't take the session (renew it with -signin): %v %v", err, me.Err())
+	}
+	tenant, _ := me.Body["tenant_id"].(string)
+	k := testaccount.KIFFSession(apiBase, session, tenant, pk, hc)
+	st, refused := testaccount.SetupStanding(ctx, k)
+	if refused {
+		return fmt.Errorf("not minting: %s", st)
+	}
+	fmt.Fprintln(say, st)
+	setupKey, err := mintSetupKey(ctx, apiBase, k, setupAgent, hc, say)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "%s\n%s\n%s\n", session, setupKey, strings.TrimSpace(phone))
+	return err
 }

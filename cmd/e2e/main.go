@@ -252,6 +252,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	fs.StringVar(&cfg.signInFile, "stripe-signin", "/tmp/e2e-signin", "with E2E_STRIPE_KEY: the file a person writes the tafs:// link to after signing in at Stripe")
 	transcript := fs.String("transcript", "", "write each step's details (what the owner and the agents said) to this file, in CI too: "+
 		"for the private reports bucket, never the public log")
+	setupKeyFile := fs.String("setup-key", "", "mint Setup's key again into this file (0600), with the session and phone key the test holds (E2E_KIFF_SESSION, E2E_PHONE_KEY): no sign-in, no one's approval. Writes -signin's three lines")
 	signin := fs.String("signin", "", "once, before the test runs: sign a new phone key in to KIFF on the test's own -account (a person approves in a browser), "+
 		"make the setup agent, and write the session's token, the setup agent's key and the phone key to this file (0600)")
 	peopleKeyFile := fs.String("people-key", "", "once per person, first (step 9): make -person a new phone key, write it to this new file (0600), "+
@@ -411,6 +412,14 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		cfg.judge = j
 	}
 	cfg.phone = env("E2E_PHONE_KEY")
+	if *setupKeyFile != "" {
+		f, err := os.OpenFile(*setupKeyFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return setupKeyAgain(ctx, kiff.APIURL, env("E2E_KIFF_SESSION"), cfg.phone, setupAgentID, &http.Client{Timeout: 30 * time.Second}, f, stdout)
+	}
 	if *signin != "" {
 		// Before a person is asked to approve anything: with the session it replaces, where the account's setup agent
 		// stands. One that holds Cards would get the approval refused after the click, so the sign-in stops first.
