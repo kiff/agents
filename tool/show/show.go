@@ -526,7 +526,7 @@ func (t Tool) Spec() model.ToolSpec {
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: the dial version you drafted for a taf (taf_dial's answer), which the app draws from tafs cloud's words, with the switch to it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
-			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron or unscheduled, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed; summary is one short line on what the taf does, in the owner's language; " +
+			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron or unscheduled, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
 			"to improve a taf instead, result {taf:{agent, name, job, improves, note, notes?, draft?, summary?}, text, tools}: improves is the taf's tafs id, note what changed, notes its full new instructions from the owner (omit to keep them), " +
 			"and draft the KIFF draft revising its Cards, which the owner confirms only when they switch to the new version, never in this chat. " +
 			"A result waits while the taf or its version is made for the owner; what came of it is the call's result: {taf_id} (set up; with check, set up but its first check couldn't read its work: say so and what to fix, never that it's working), {version} (the new version) or {failed} (why not): then say why, and hand over again once it's fixed. " +
@@ -605,6 +605,10 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	}
 	if !slices.Contains(t.allowed(), c.Type) {
 		return tool.Result{Text: "type must be one of " + strings.Join(t.allowed(), ", "), IsError: true}, nil
+	}
+	// A new taf's result only once the owner approved its draft (approved.go).
+	if err := approvedFirst(c, approvedFrom(ctx)); err != nil {
+		return tool.Result{Text: err.Error(), IsError: true}, nil
 	}
 	if err := stepsDone(c, tool.OutcomesFrom(ctx)); err != nil {
 		return tool.Result{Text: err.Error(), IsError: true}, nil

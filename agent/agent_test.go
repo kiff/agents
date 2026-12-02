@@ -2526,3 +2526,37 @@ func TestCloseInTextAnswersAtTheCostCapWithinIt(t *testing.T) {
 func member() context.Context {
 	return run.WithRequester(context.Background(), run.Requester{Kind: run.ByMember, ID: "user_ana"})
 }
+
+// The loop gives show the drafts the owner approved on a card in this
+// session, its history included: a new taf's result before its approval is
+// refused back to the model, naming the step, and the
+// same result after the owner approved that draft is shown and waits.
+func TestANewTafsResultFollowsItsApprovedCard(t *testing.T) {
+	result := `{"type":"result","id":"result-1","taf":{"agent":"notes","name":"Meeting action items","draft":"drf_7","unscheduled":true,"kickoff":"List each action item."},"text":"Meeting action items is ready."}`
+
+	m := &script{replies: []model.Reply{use("c1", "show", result), say("I'll ask you to approve it first.")}}
+	_, r := start(t, session.KindChat)
+	if _, _, err := agent.Run(context.Background(), newAgent(m, show.New()), r, nil, "Set it up.", nil); err != nil {
+		t.Fatal(err)
+	}
+	got := m.reqs[1].Messages[len(m.reqs[1].Messages)-1].Blocks[0]
+	if !got.IsError || !strings.Contains(got.Result, "hasn't approved draft drf_7") {
+		t.Fatalf("a result before its approval: %+v; want it refused", got)
+	}
+
+	history := []model.Message{
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Set it up."}}},
+		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c0", Tool: "show", Input: json.RawMessage(`{"type":"approval","id":"approval-1","draft":"drf_7"}`)}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c0", Result: `{"answer":"approved","words":"Approved"}`}}},
+		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.Text, Text: "Approved: setting it up."}}},
+	}
+	m = &script{replies: []model.Reply{use("c2", "show", result), say("Handing it over.")}}
+	_, r = start(t, session.KindChat)
+	out, _, err := agent.Run(context.Background(), newAgent(m, show.New()), r, history, "Go on.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Stop != agent.Paused || len(out.Requirements) != 1 || !out.Requirements[0].Card() {
+		t.Fatalf("a result after its approval: stop %s, requirements %+v; want it shown, waiting for the hand-over", out.Stop, out.Requirements)
+	}
+}

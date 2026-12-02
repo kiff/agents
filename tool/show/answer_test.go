@@ -91,7 +91,8 @@ func TestOnlyAnAnswerableCardWaits(t *testing.T) {
 func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 	newTaf := card(t, `{"type":"result","id":"done","text":"Refunds is ready.","taf":{"agent":"refunds","name":"Refunds","draft":"drf_1","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}}}`)
 	improves := card(t, `{"type":"result","id":"v","text":"A new version.","taf":{"agent":"refunds","name":"Refunds","job":"refunds","improves":"taf_1","note":"asks first"}}`)
-	res, err := show.Tool{}.Call(t.Context(), json.RawMessage(`{"type":"result","id":"done","text":"Refunds is ready.","taf":{"agent":"refunds","name":"Refunds","draft":"drf_1","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}}}`))
+	approved := show.WithApproved(t.Context(), func(d string) bool { return d == "drf_1" })
+	res, err := show.Tool{}.Call(approved, json.RawMessage(`{"type":"result","id":"done","text":"Refunds is ready.","taf":{"agent":"refunds","name":"Refunds","draft":"drf_1","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}}}`))
 	if err != nil || !res.Waits() || !strings.Contains(res.Text, "what came of the hand-over") {
 		t.Fatalf("a result: %+v, %v; want it to wait for the hand-over", res, err)
 	}
