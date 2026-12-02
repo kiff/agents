@@ -684,3 +684,16 @@ func TestBrowseTimeIsReadAsTafsReadsIt(t *testing.T) {
 		t.Fatalf("a door's time, dropped: %v %+v", err, c.Taf)
 	}
 }
+
+// The result card's description tells Coach what a new taf carries and that
+// it leaves job out, as the check says: a description that named job for a
+// new taf had Coach send it, and the card refused (customer zero, 2 Dec).
+func TestResultDescriptionLeavesJobOutOfANewTaf(t *testing.T) {
+	desc := show.New().Spec().Description
+	if strings.Contains(desc, "one of tafs' jobs") || strings.Contains(desc, "{agent, name, job, draft") {
+		t.Fatalf("the result card's description still asks a new taf for a job: %q", desc)
+	}
+	if !strings.Contains(desc, "a new taf leaves job out") {
+		t.Fatal("the description doesn't say a new taf leaves job out")
+	}
+}
