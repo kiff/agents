@@ -55,15 +55,21 @@ jobs:
           if [ "$busy" != 0 ]; then
             echo "An Eval is queued or running: nothing dispatched." >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
-          # The recent Evals on main that ran, of all suites or some, at the bar's repeat and with no override, not
-          # cancelled or skipped, and whose eval job ran (a scheduled night on Bedrock fails its scheduled-on-bedrock job
-          # and measures nothing). If any of them measured tafs main's sources, they've been measured, green or red:
-          # nothing is dispatched. The newest one's commit is where "what changed" starts.
+          # The recent Evals on main that measured something: of all suites or some, at the bar's repeat and with no
+          # override, not cancelled or skipped, whose eval job ran (a scheduled night on Bedrock fails its
+          # scheduled-on-bedrock job and measures nothing), and that neither refused to start ("Can this run open the
+          # gate?") nor ended uncounted ("A run of some suites counts only on earlier passes"): such a run measured
+          # nothing the gate reads, so it never stalls the follow. If any of the rest measured tafs main's sources,
+          # they've been measured, green or red: nothing is dispatched. The newest one's commit is where "what changed"
+          # starts.
           checked=0 base="" last=""
           while read -r rid rsha rconclusion; do
             [ -n "$rid" ] || continue
-            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$rid/jobs" \
-              --jq '.jobs | any(.name == "eval" and .conclusion != null and .conclusion != "skipped")' | grep -qx true || continue
+            counts=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$rid/jobs" --jq '[.jobs[] | select(.name == "eval")][0]
+              | if . == null or .conclusion == null or .conclusion == "skipped" then "no"
+                elif any(.steps[]; (.name == "Can this run open the gate?" or .name == "A run of some suites counts only on earlier passes")
+                  and .conclusion == "failure") then "no" else "yes" end')
+            [ "$counts" = yes ] || continue
             checked=$((checked + 1))
             measured=$(infra/eval-ref.sh "$rid" "$rsha" 2>/dev/null || true)
             git -C tafs cat-file -e "$measured^{commit}" 2>/dev/null || measured=""
