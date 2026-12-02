@@ -267,3 +267,67 @@ func TestTheSignInReadsTheSetupAgentBeforeAskingForApproval(t *testing.T) {
 		t.Errorf("with no session: err %v, said %q", err, say.String())
 	}
 }
+
+// -setup-key mints Setup's key again with the session and phone key the test holds: no device sign-in, the draft signed
+// with the phone's key, and the same three lines as -signin (the session and phone key unchanged). Holding Cards, it stops
+// before drafting.
+func TestTheSetupKeyIsMintedAgainWithTheSessionItHolds(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone := base64.StdEncoding.EncodeToString(der)
+	for _, c := range []struct {
+		mandates string
+		stops    bool
+	}{
+		{`[{"subject":"rae"}]`, false},
+		{`[{"subject":"setup"}]`, true},
+	} {
+		var drafted, signed bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v1/me":
+				_, _ = w.Write([]byte(`{"tenant_id":"t-test"}`))
+			case "/v1/me/agents":
+				_, _ = w.Write([]byte(`{"agents":[{"id":"setup"}]}`))
+			case "/v1/me/mandates":
+				_, _ = w.Write([]byte(`{"mandates":` + c.mandates + `}`))
+			case "/v1/me/agent-drafts":
+				drafted, signed = true, r.Header.Get("Authorization") == "Bearer sess-held" && r.Header.Get("KIFF-Device-Signature") != ""
+				_ = json.NewEncoder(w).Encode(map[string]string{"id": "drf_1", "claim_secret": "cs", "status": "confirmed"})
+			case "/v1/agent-drafts/drf_1/claim":
+				_ = json.NewEncoder(w).Encode(map[string]any{"plaintext": "setup-key-2", "roles": []any{"setup_reader"}})
+			default:
+				t.Errorf("asked %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		var out, say bytes.Buffer
+		err := setupKeyAgain(context.Background(), srv.URL, "sess-held", phone, setupAgentID, srv.Client(), &out, &say)
+		srv.Close()
+		if c.stops {
+			if err == nil || !strings.Contains(err.Error(), "holds 1 Cards") || drafted || out.Len() != 0 {
+				t.Errorf("holding Cards: err %v, drafted %v, wrote %q", err, drafted, out.String())
+			}
+			continue
+		}
+		if err != nil || !signed {
+			t.Fatalf("err %v, draft signed %v", err, signed)
+		}
+		if want := "sess-held\nsetup-key-2\n" + phone + "\n"; out.String() != want {
+			t.Fatalf("wrote %q, want the session, the new key and the phone key", out.String())
+		}
+		if strings.Contains(say.String(), "setup-key-2") || strings.Contains(say.String(), "sess-held") {
+			t.Fatalf("printed a secret: %q", say.String())
+		}
+	}
+	if err := setupKeyAgain(context.Background(), "http://unused.invalid", "", "", setupAgentID, nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+		t.Fatal("no session: no error")
+	}
+}
