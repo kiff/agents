@@ -9,15 +9,6 @@ import (
 	"strings"
 )
 
-// weeklyTafTools reads the tools tafs cloud keeps for a taf (tafs#1367: an
-// approved connection's tools are its taf's from then on; tafs#1371 shows
-// them, by name, to whoever manages the account's Cards).
-type weeklyTafTools interface {
-	// TafTools is the taf's kept tools, by the KIFF agent it acts as; none
-	// when tafs cloud has no such taf yet.
-	TafTools(ctx context.Context, agent string) ([]string, error)
-}
-
 // toolsKept is the weekly proof's check after the approval, both ways:
 // every tool of the approved connection is the taf's now,
 // and every tool the taf gained since before the approval is one the signed
