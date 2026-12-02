@@ -155,14 +155,9 @@ func unless(next string, words []string) bool {
 	return false
 }
 
-// Said is why text, a message the agent is about to say, breaks one of
+// SaidAfter is why text, a message the agent is about to say, breaks one of
 // rules: the phrase and the rule's fix, as a refused card's answer has them.
-// "" when it breaks none.
-func Said(text string, rules []Wording) string {
-	return SaidAfter(text, rules, nil)
-}
-
-// SaidAfter is Said for a message whose run made the calls done names ("tool"
+// "" when it breaks none. done names the calls the message's run made ("tool"
 // and "tool:action", for each that went through): a rule one of whose
 // UnlessDone is among them doesn't hold it.
 func SaidAfter(text string, rules []Wording, done map[string]bool) string {
@@ -184,7 +179,7 @@ var sentences = regexp.MustCompile(`[^.!?。！？\n]*(?:[.!?。！？\n]+\s*|$)
 // Unbacked is text with every sentence that makes a claim of a rule with
 // UnlessDone and Instead, none of whose calls is in done, replaced by the
 // rule's Instead: once where such sentences follow each other, the rest of the
-// message as written. why is the first such claim, as Said says it; "" and
+// message as written. why is the first such claim, as SaidAfter says it; "" and
 // text itself when there's none.
 func Unbacked(text string, rules []Wording, done map[string]bool) (out, why string) {
 	var b strings.Builder

@@ -221,20 +221,6 @@ func (r planRun) before(at int) []string {
 	return out
 }
 
-// from is the texts written at or after event at; none when at is -1.
-func (r planRun) from(at int) []string {
-	var out []string
-	if at < 0 {
-		return out
-	}
-	for _, t := range r.texts {
-		if t.at >= at {
-			out = append(out, t.text)
-		}
-	}
-	return out
-}
-
 // readOnlyWordsIn names, by where it was written and the word from the list,
 // each text that calls something read-only; empty when none does. The words
 // are the list's, never Coach's, so the line is safe in a public log.
