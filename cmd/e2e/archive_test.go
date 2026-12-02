@@ -104,6 +104,12 @@ func TestEachEvalSuiteStopsOnItsOwnLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
+	// The eval job's own block: another job (scheduled-on-bedrock) may come first, with a limit of its own.
+	if _, job, ok := strings.Cut(s, "\n  eval:\n"); ok {
+		s = job
+	} else {
+		t.Fatal("eval.yml has no eval job")
+	}
 	limit := func(block string) int {
 		for _, l := range strings.Split(block, "\n") {
 			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "timeout-minutes:"); ok {

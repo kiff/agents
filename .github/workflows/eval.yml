@@ -80,11 +80,32 @@ concurrency:
   group: test-account-2
   cancel-in-progress: false
 jobs:
+  # Until Bedrock's turns are paid for by credits, a run on Bedrock is by hand
+  # only. A scheduled one doesn't run the Eval, and it says so: this job fails
+  # with the reason, so the week's run reads red with why, never a quiet
+  # "skipped" that leaves kiff/tafs' Upgrade gate measuring an old tafs ref.
+  # Take this job and the eval job's condition out once Bedrock's turns are paid
+  # for by credits.
+  scheduled-on-bedrock:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' && vars.EVAL_MODEL_SOURCE == 'bedrock'
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The scheduled Eval didn't run
+        run: |
+          ref=$(cat eval/tafs.ref)
+          msg="The scheduled Eval didn't run: EVAL_MODEL_SOURCE is bedrock, and a run on Bedrock is by hand until its turns are paid for by credits. kiff/tafs' Upgrade gate still measures tafs ${ref:0:12}. Dispatch the Eval by hand (suites all, repeat 3) to measure it again."
+          echo "::error::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
   eval:
     runs-on: ubuntu-latest
-    # Until Bedrock's turns are paid for by credits, a run on Bedrock is by
-    # hand only: a scheduled one is skipped, and its run's conclusion is
-    # "skipped", never a pass. Take this out once they are.
+    # A scheduled run on Bedrock is scheduled-on-bedrock's, above (it says why it didn't run).
     if: github.event_name != 'schedule' || vars.EVAL_MODEL_SOURCE != 'bedrock'
     # Only this job may ask GitHub for an OIDC token, to assume the AWS role
     # its Bedrock turns and its report use.
