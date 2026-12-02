@@ -55,6 +55,9 @@ jobs:
       REPORTS: kiff-agents-eval-reports
       # Each taf a run makes, for the sweep at the end (cmd/e2e -made).
       E2E_MADE: e2e-made.txt
+      # Whether KIFF sells Solo Plus and Solo Max now (on/off), as the release list says: every run holds KIFF's store.plans
+      # to it, so the solo_tiers switch's day is checked. Unset, a run only says what it read.
+      E2E_SOLO_TIERS: ${{ vars.E2E_SOLO_TIERS }}
       # Whether step 9's people are signed in: a step's if can't read secrets.
       HAS_PEOPLE: ${{ secrets.E2E_MARIA_SESSION != '' && secrets.E2E_LUIS_SESSION != '' }}
       # Where the setup agent's and the judges' turns run (cmd/e2e
