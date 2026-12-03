@@ -787,7 +787,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 			fmt.Fprintln(t.cfg.log, otherAppFirstLine(events))
 			empty = emptyCards(events)
 			unshown = unshownConfirms(events)
-			afterRefused = otherAppFirstFailure(events)
+			afterRefused = otherAppFirstFailure(events, t.cfg.replay != nil && t.cfg.replay.hold != "")
 		}
 	}
 	if err != nil {
