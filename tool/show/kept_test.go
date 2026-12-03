@@ -115,6 +115,7 @@ func TestAPaysLimitIsNeverKeptOffItsCard(t *testing.T) {
 	}
 	// On the Card, and a line with no figure in the instructions, are shown as before.
 	c, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+payRules+`,"lines":[`+
+		`{"text":"At most €5 a purchase","kept":"card","tools":["browse_pay_k3"]},`+
 		`{"text":"At most 3 purchases a day","kept":"card","tools":["browse_pay_k3"]},`+
 		`{"text":"It never enters a card number, a password or a code","kept":"instructions"}]}`)
 	if why != "" || !strings.Contains(c.Text, "At most 3 purchases a day\n") {
@@ -273,5 +274,157 @@ func TestATafWithNoToolsHasARulesNoticeToAgree(t *testing.T) {
 	}
 	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en","rules":[],"lines":[{"text":"Answers each new mail","kept":"instructions"}]}`); !strings.Contains(why, "lines go on a rules notice, with its rules") {
 		t.Fatalf("lines on a notice with no rules: %q", why)
+	}
+}
+
+// A pay's notice writes every limit its Card will hold, a change's notice too: the owner agrees to the purchase rule by
+// its words (3 Dec, run 1's Card revision: "The Card's limits don't change", with no figure, reached Agree). A limit
+// of 0 is the rule's mode, said in words.
+func TestAPaysNoticeWritesEachOfItsLimits(t *testing.T) {
+	const payRules = `"rules":[{"tool":"browse_pay_k3","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},` +
+		`{"quantity":"sum(amount)","window":"calendar_day","limit":1500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":6,"over":"refuse"}]}]`
+	notice := func(lines ...string) string {
+		return `{"type":"notice","id":"rules","tone":"info","lang":"en",` + payRules + `,"lines":[` + strings.Join(lines, ",") + `]}`
+	}
+	line := func(text string) string { return `{"text":"` + text + `","kept":"card","tools":["browse_pay_k3"]}` }
+	// Run 1's revision as Coach showed it: no figure at all.
+	if _, why := shown(t, notice(line("The Card's limits don't change"), line("Buying asks you each time"))); !strings.Contains(why, "no Card line naming browse_pay_k3 says browse_pay_k3's limit sum(amount), 500 (call)") {
+		t.Errorf("no figure: %q", why)
+	}
+	// One left out.
+	if _, why := shown(t, notice(line("Up to €5 a purchase"), line("Up to €15 a day"))); !strings.Contains(why, "limit count, 6 (calendar_day)") {
+		t.Errorf("the count left out: %q", why)
+	}
+	// Every one written, in any of the ways a figure is written, is shown.
+	if _, why := shown(t, notice(line("Up to 5,00 € a purchase"), line("Up to €15 a day"), line("6 purchases a day"))); why != "" {
+		t.Errorf("every limit written: %q", why)
+	}
+	// A count of 5 never writes a limit of €5: an amount is written as money, a count as a number.
+	five := `"rules":[{"tool":"browse_pay_k3","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},` +
+		`{"quantity":"sum(amount)","window":"calendar_day","limit":1500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":5,"over":"refuse"}]}]`
+	fiveNotice := func(lines ...string) string {
+		return `{"type":"notice","id":"rules","tone":"info","lang":"en",` + five + `,"lines":[` + strings.Join(lines, ",") + `]}`
+	}
+	if _, why := shown(t, fiveNotice(line("Up to €15 a day"), line("5 purchases a day"))); !strings.Contains(why, "limit sum(amount), 500 (call), written as money") {
+		t.Errorf("€5 written only by the count's 5: %q", why)
+	}
+	if _, why := shown(t, fiveNotice(line("Up to €5 a purchase"), line("Up to €15 a day"), line("At most €5 purchases a day"))); !strings.Contains(why, "limit count, 5 (calendar_day), written as a plain number") {
+		t.Errorf("the count written only as €5: %q", why)
+	}
+	if _, why := shown(t, fiveNotice(line("Up to €5 a purchase"), line("Up to 15 EUR a day"), line("5 purchases a day"))); why != "" {
+		t.Errorf("€5 and 5 purchases, each as itself: %q", why)
+	}
+	// A limit is written on a Card line naming the pay, never only on another tool's line or the instructions'.
+	other := `{"text":"6 purchases a day","kept":"card","tools":["browse_open_k3"]}`
+	twoTools := strings.Replace(payRules, `]}]`, `]},{"tool":"browse_open_k3","over":"refuse"}]`, 1)
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+twoTools+`,"lines":[`+line("Up to €5 a purchase")+`,`+line("Up to €15 a day")+`,`+other+`]}`); !strings.Contains(why, "no Card line naming browse_pay_k3 says browse_pay_k3's limit count, 6") {
+		t.Errorf("the count on another tool's line: %q", why)
+	}
+	// A count of 0 is said in words.
+	zero := `"rules":[{"tool":"browse_pay_k3","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":0}]}]`
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+zero+`,"lines":[`+line("Every purchase asks you, up to €5 each")+`]}`); why != "" {
+		t.Errorf("a count of 0: %q", why)
+	}
+}
+
+// A pay's rule carries the delivery address its Card's purchase rule will (KIFF's deliver_to), and the notice writes it
+// as the owner gave it: its numbers are the address's, not figures no rule carries. Run 1's revision, with the address.
+func TestAPaysRuleCarriesItsDeliveryAddress(t *testing.T) {
+	if s := string(New().Spec().InputSchema); !strings.Contains(s, `"deliver_to":{"type":"object"`) || !json.Valid([]byte(s)) {
+		t.Fatal("the rules' schema doesn't offer deliver_to")
+	}
+	const lyon = `"deliver_to":{"line1":"12 rue des Lilas","postal_code":"69003","city":"Lyon","country":"FR"}`
+	rules := func(addr string) string {
+		return `"rules":[{"tool":"browse_pay_k3","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},` +
+			`{"quantity":"sum(amount)","window":"calendar_day","limit":1500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":6,"over":"refuse"}]` + addr + `}]`
+	}
+	line := func(text string) string { return `{"text":"` + text + `","kept":"card","tools":["browse_pay_k3"]}` }
+	lines := `"lines":[` + strings.Join([]string{line("Buying asks you each time"), line("Up to €5 a purchase"), line("Up to €15 a day"),
+		line("6 purchases a day"), line("Only stationery shops"), line("Delivered only to 12 rue des Lilas, 69003 Lyon, France")}, ",") + `]`
+	c, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+lyon)+`,`+lines+`}`)
+	if why != "" || !strings.Contains(c.Text, "Delivered only to 12 rue des Lilas, 69003 Lyon, France") {
+		t.Fatalf("run 1's revision with its address: %q %q", why, c.Text)
+	}
+	// Without the address in the rule, its numbers are figures no rule carries.
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules("")+`,`+lines+`}`); !strings.Contains(why, "the notice says 12, but no rule carries it") {
+		t.Errorf("the address only in words: %q", why)
+	}
+	// The notice writes the address as given, and its numbers are cut before any figure is read; each of these was
+	// shown before.
+	for name, tc := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"an address never written": {[]string{line("Up to €5 a purchase"), line("Up to €15 a day"), line("6 purchases a day"), line("Delivered to your address in Lyon, France")},
+			`its line1, "12 rue des Lilas", isn't in the words`},
+		"another address": {[]string{line("Up to €5 a purchase"), line("Up to €15 a day"), line("6 purchases a day"), line("Delivered only to 12 avenue Foch, 69003 Lyon")},
+			`its line1, "12 rue des Lilas", isn't in the words`},
+		"a false figure equal to the street's": {[]string{line("Up to €5 a purchase"), line("Up to €15 a day"), line("6 purchases a day"), line("At most 12 purchases an hour"),
+			line("Delivered only to 12 rue des Lilas, 69003 Lyon")}, "the notice says 12, but no rule carries it"},
+		"a wrong limit the street holds": {[]string{line("Up to €12 a purchase"), line("Up to €15 a day"), line("6 purchases a day"), line("Delivered only to 12 rue des Lilas, 69003 Lyon")},
+			"the notice says 12, but no rule carries it"},
+	} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+lyon)+`,"lines":[`+strings.Join(tc.lines, ",")+`]}`); !strings.Contains(why, tc.want) {
+			t.Errorf("%s: %q, want %q", name, why, tc.want)
+		}
+	}
+	// A figure is held only by a limit of its own unit, and a second address's number by nothing.
+	for _, extra := range []string{"At most 5 purchases an hour", "At most 15 purchases an hour", "At most €6 an hour", "Or to 5 rue Foch, Lyon"} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+lyon)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+			line("6 purchases a day"), line("Delivered only to 12 rue des Lilas, 69003 Lyon"), line(extra)}, ",")+`]}`); !strings.Contains(why, "but no rule carries it") {
+			t.Errorf("%s: %q", extra, why)
+		}
+	}
+	// A field is its own words: never inside a longer word or number.
+	for _, where := range []string{"Delivered only to 12 rue des Lilas, 69003 Lyonnes", "Delivered only to 112 rue des Lilas, 69003 Lyon", "Delivered only to 12 rue des Lilas, 690031 Lyon"} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+lyon)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+			line("6 purchases a day"), line(where)}, ",")+`]}`); !strings.Contains(why, "isn't in the words of a line naming browse_pay_k3") {
+			t.Errorf("%s: %q", where, why)
+		}
+	}
+	// A postcode that's an ordinary figure: cut only on the line that writes the address, so the same number elsewhere is a
+	// figure like any other.
+	sydney := `"deliver_to":{"line1":"1 George Street","postal_code":"2000","city":"Sydney","country":"AU"}`
+	for _, extra := range []string{"Up to €2000 a week", "At most 2000 purchases a month"} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+sydney)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+			line("6 purchases a day"), line("Delivered only to 1 George Street, 2000 Sydney"), line(extra)}, ",")+`]}`); !strings.Contains(why, "the notice says 2000, but no rule carries it") {
+			t.Errorf("%s: %q", extra, why)
+		}
+	}
+	// On the address's own line too: each field is cut once, where the address writes it.
+	for _, tail := range []string{", and at most 2000 purchases a month", ", up to 2000 EUR a week", ", up to EUR 2000 a week", ", up to €2000 a week"} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+sydney)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+			line("6 purchases a day"), line("Delivered only to 1 George Street, 2000 Sydney" + tail)}, ",")+`]}`); !strings.Contains(why, "the notice says 2000, but no rule carries it") {
+			t.Errorf("%s: %q", tail, why)
+		}
+	}
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+sydney)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+		line("6 purchases a day"), line("Delivered only to 1 George Street, 2000 Sydney")}, ",")+`]}`); why != "" {
+		t.Errorf("Sydney, written right: %q", why)
+	}
+	// A limit never written, with a number of the street standing in for it: 6 rue des Lilas, and no 6 a day.
+	six := strings.Replace(lyon, "12 rue", "6 rue", 1)
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+six)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+		line("Delivered only to 6 rue des Lilas, 69003 Lyon")}, ",")+`]}`); !strings.Contains(why, "limit count, 6 (calendar_day)") {
+		t.Errorf("the street's 6 for 6 a day: %q", why)
+	}
+	// Its case and spaces as the notice writes them, its name and second line too when given.
+	named := `"deliver_to":{"name":"Atelier Rae","line1":"12 rue des Lilas","line2":"Bât. B","postal_code":"69003","city":"Lyon","country":"FR"}`
+	full := []string{line("Up to €5 a purchase"), line("Up to €15 a day"), line("6 purchases a day")}
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+named)+`,"lines":[`+strings.Join(append(full, line("Delivered only to Atelier Rae, 12 Rue des  Lilas, Bât. B, 69003 LYON")), ",")+`]}`); why != "" {
+		t.Errorf("the full address, its case and spaces as written: %q", why)
+	}
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+named)+`,"lines":[`+strings.Join(append(full, line("Delivered only to 12 rue des Lilas, 69003 Lyon")), ",")+`]}`); !strings.Contains(why, `its line2, "Bât. B"`) {
+		t.Errorf("its second line left out: %q", why)
+	}
+	for name, tc := range map[string]struct{ rules, want string }{
+		"no postcode":      {rules(`,"deliver_to":{"line1":"12 rue des Lilas","city":"Lyon","country":"FR"}`), "deliver_to.postal_code is required"},
+		"a country's name": {rules(`,"deliver_to":{"line1":"12 rue des Lilas","postal_code":"69003","city":"Lyon","country":"France"}`), "two-letter code"},
+		"on another tool":  {`"rules":[{"tool":"browse_open_k3","over":"refuse",` + lyon + `}]`, "a checkout pay's (browse_pay) only"},
+		"two lines in one": {rules(`,"deliver_to":{"line1":"12 rue des Lilas\nBât. B","postal_code":"69003","city":"Lyon","country":"FR"}`), "deliver_to.line1 is one line"},
+	} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+tc.rules+`,"lines":[`+line("x")+`]}`); !strings.Contains(why, tc.want) {
+			t.Errorf("%s: %q, want %q", name, why, tc.want)
+		}
 	}
 }

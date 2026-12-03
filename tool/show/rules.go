@@ -44,12 +44,60 @@ const (
 // ("replies to customers"), never a figure, which come only from Limits;
 // Currency is the ISO 4217 code of a sum(<arg>) figure's minor units, so a
 // line says €5.00 and not 500. A rule without them is read as before.
+//
+// DeliverTo is a checkout pay's only: the one address its purchases are
+// delivered to, as the owner gave it, which its Card's purchase rule carries
+// (KIFF's deliver_to) and tafs cloud checks the draft's against. The notice
+// writes it, so its numbers (a street's, a postcode) are figures it may say.
 type Rule struct {
-	Tool     string  `json:"tool"`
-	Over     string  `json:"over"`
-	Limits   []Limit `json:"limits,omitempty"`
-	Title    string  `json:"title,omitempty"`
-	Currency string  `json:"currency,omitempty"`
+	Tool      string   `json:"tool"`
+	Over      string   `json:"over"`
+	Limits    []Limit  `json:"limits,omitempty"`
+	Title     string   `json:"title,omitempty"`
+	Currency  string   `json:"currency,omitempty"`
+	DeliverTo *Address `json:"deliver_to,omitempty"`
+}
+
+// Address is a delivery address in the shape of KIFF's Card (contract.CardAddress): line1, postal_code, city and
+// country (ISO 3166-1 alpha-2, as KIFF reads it) always; name, line2 and region only when the owner gave them.
+type Address struct {
+	Name       string `json:"name,omitempty"`
+	Line1      string `json:"line1"`
+	Line2      string `json:"line2,omitempty"`
+	PostalCode string `json:"postal_code"`
+	City       string `json:"city"`
+	Region     string `json:"region,omitempty"`
+	Country    string `json:"country"`
+}
+
+// MaxAddressField is the most an address field is, in characters.
+const MaxAddressField = 200
+
+var countryCode = regexp.MustCompile(`^[A-Z]{2}$`)
+
+// checkAddress: each field one line and at most MaxAddressField, the four KIFF needs given, the country its code.
+func checkAddress(at string, a *Address) error {
+	fields := []struct {
+		name, v  string
+		required bool
+	}{
+		{"name", a.Name, false}, {"line1", a.Line1, true}, {"line2", a.Line2, false},
+		{"postal_code", a.PostalCode, true}, {"city", a.City, true}, {"region", a.Region, false}, {"country", a.Country, true},
+	}
+	for _, f := range fields {
+		switch {
+		case f.required && strings.TrimSpace(f.v) == "":
+			return fmt.Errorf("%s: deliver_to.%s is required: line1, postal_code, city and country, as the owner gave them", at, f.name)
+		case utf8.RuneCountInString(f.v) > MaxAddressField:
+			return fmt.Errorf("%s: deliver_to.%s is at most %d characters", at, f.name, MaxAddressField)
+		case strings.ContainsAny(f.v, "\n\r\t"):
+			return fmt.Errorf("%s: deliver_to.%s is one line", at, f.name)
+		}
+	}
+	if !countryCode.MatchString(a.Country) {
+		return fmt.Errorf("%s: deliver_to.country is the country's two-letter code, in capitals (FR)", at)
+	}
+	return nil
 }
 
 // Limit is one figure the owner agreed for a tool: Quantity (count, or
@@ -135,6 +183,14 @@ func checkRules(rules []Rule) error {
 			}
 			if !slices.ContainsFunc(r.Limits, func(l Limit) bool { return sumPattern.MatchString(l.Quantity) }) {
 				return fmt.Errorf("rule %d (%s): currency is for a rule with a sum(<arg>) limit; leave it out otherwise", i+1, r.Tool)
+			}
+		}
+		if r.DeliverTo != nil {
+			if !checkoutPay.MatchString(name) {
+				return fmt.Errorf("rule %d (%s): deliver_to is a checkout pay's (browse_pay) only: where its purchases are delivered", i+1, r.Tool)
+			}
+			if err := checkAddress(fmt.Sprintf("rule %d (%s)", i+1, r.Tool), r.DeliverTo); err != nil {
+				return err
 			}
 		}
 		tools[name] = true

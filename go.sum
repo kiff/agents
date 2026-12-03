@@ -91,6 +91,8 @@ github.com/kiff/cloud/contract v0.0.0-20261130072128-2341937a2a56 h1:jRIUN++d6z7
 github.com/kiff/cloud/contract v0.0.0-20261130072128-2341937a2a56/go.mod h1:64iKeVJlEAGbMtUP3pdKQXD+O+qSYht+8Qfxqx4ZZ8A=
 github.com/kiff/cloud/contract v0.0.0-20261130081558-cf8ecd1f30a1 h1:s5cHvFCk4aqzMEkpmJzxxnnD63621DV8zdPxRGcFzMU=
 github.com/kiff/cloud/contract v0.0.0-20261130081558-cf8ecd1f30a1/go.mod h1:64iKeVJlEAGbMtUP3pdKQXD+O+qSYht+8Qfxqx4ZZ8A=
+github.com/kiff/cloud/contract v0.0.0-20261203103414-8b93526c6c3e h1:EHzUo9wYX/US75iIZ7WV7cqxnqUUESNAIFxvICjerD8=
+github.com/kiff/cloud/contract v0.0.0-20261203103414-8b93526c6c3e/go.mod h1:64iKeVJlEAGbMtUP3pdKQXD+O+qSYht+8Qfxqx4ZZ8A=
 github.com/modelcontextprotocol/go-sdk v1.3.1 h1:TfqtNKOIWN4Z1oqmPAiWDC2Jq7K9OdJaooe0teoXASI=
 github.com/modelcontextprotocol/go-sdk v1.3.1/go.mod h1:DgVX498dMD8UJlseK1S5i1T4tFz2fkBk4xogC3D15nw=
 github.com/pb33f/ordered-map/v2 v2.3.1 h1:5319HDO0aw4DA4gzi+zv4FXU9UlSs3xGZ40wcP1nBjY=

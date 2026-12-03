@@ -546,7 +546,10 @@ func (t Tool) Spec() model.ToolSpec {
 			`"over":{"type":"string","enum":["ask","refuse"],"description":"what happens past this figure, when it isn't the rule's over"},` +
 			`"per_label":{"type":"string","description":"with per only: what per counts, the noun alone and singular (customer, not each customer), no figure"}},"required":["quantity","window","limit"]}},` +
 			`"title":{"type":"string","description":"the tool in the notice's own words (replies to customers), no figure"},` +
-			`"currency":{"type":"string","description":"a rule with a sum(<arg>) limit: the ISO 4217 code of its amounts (EUR)"}},"required":["tool","over"]}},` +
+			`"currency":{"type":"string","description":"a rule with a sum(<arg>) limit: the ISO 4217 code of its amounts (EUR)"},` +
+			`"deliver_to":{"type":"object","description":"a checkout pay's rule only (browse_pay): the one address its purchases are delivered to, as the owner gave it, which its Card's purchase rule carries; the notice writes it",` +
+			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
+			`"country":{"type":"string","description":"the country's two-letter code (FR)"}},"required":["line1","postal_code","city","country"]}},"required":["tool","over"]}},` +
 			linesSchema(t) +
 			`"agrees":{"type":"string","description":"a confirm that agrees to a rules notice: the notice's id; it has an option with value agree"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
