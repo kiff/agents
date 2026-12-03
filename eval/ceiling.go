@@ -16,9 +16,10 @@ const (
 )
 
 var (
-	stepName = regexp.MustCompile(`^\s*- name: (.+?)\s*$`)
-	maxCost  = regexp.MustCompile(`-max-cost (\d+(?:\.\d+)?)`)
-	report   = regexp.MustCompile(`-report \S+((?: [a-z0-9-]+)+)\s*$`)
+	stepName  = regexp.MustCompile(`^\s*- name: (.+?)\s*$`)
+	maxCost   = regexp.MustCompile(`-max-cost (\d+(?:\.\d+)?)`)
+	envPrefix = regexp.MustCompile(`^(?:[A-Z_][A-Z0-9_]*="[^"]*"\s+)+`)
+	report    = regexp.MustCompile(`-report \S+((?: [a-z0-9-]+)+)\s*$`)
 )
 
 // Ceiling is what a run of these suites may spend on its agents' runs, in
@@ -46,6 +47,8 @@ func (s Suites) Ceiling(workflow string, suites []string, repeat int) (int64, er
 		}
 		line := strings.TrimSpace(lines[i])
 		line = strings.TrimPrefix(line, "run: ")
+		// A command may set its own variables first (a floor step's RULE_B_OUT="$GITHUB_OUTPUT"): the command is what follows.
+		line = envPrefix.ReplaceAllString(line, "")
 		if name == "" || !(strings.HasPrefix(line, "go run ./cmd/e2e ") || strings.HasPrefix(line, "go run ./cmd/eval -run ")) {
 			continue
 		}

@@ -317,6 +317,12 @@ to make by hand. A run of every suite is the owner's to ask for.
   before it did, so a failure is reported in full.
   - **A floor that didn't hold** can't open the Upgrade gate. Every quality
     suite after it is skipped, not spent.
+  - **Rule B's case still holds.** Each floor step's command writes
+    `rule_b_only` to its step's output (`RULE_B_OUT`). It's true only when its
+    suite ran 3 times and its one miss is Coach's "signs what was agreed" in a
+    single run (`eval.RuleBOnly`). The check holds a step that failed that way,
+    so the quality suites still run and kiff/tafs' Upgrade judges the run under
+    rule B. Any other failure, or a step with no output, still doesn't hold.
   - **"A floor failure skips the quality suites"** then ends the run red. A
     skipped suite never reads as passed: kiff/tafs' Upgrade refuses a failing
     step outside the suites, under its rule B and its `mixed_judged`.
@@ -328,6 +334,8 @@ to make by hand. A run of every suite is the owner's to ask for.
 
 Tests:
 - `TestTheFloorRunsFirstAndAFailureSkipsTheQualitySuites`;
+- `TestRuleBOnlySparesTheWordingCheckMissedOnceInThree`,
+  `TestAGateMissIsReadForRuleB` and `TestASetupMissIsReadForRuleB`;
 - `TestATafsChangeRunsWhatTheModelSeesTouches`;
 - `TestThePurposeAndTheFloorAreWritten`;
 - `TestTheCeilingIsTheStepsCapsTimesRepeat`, which also pins which steps

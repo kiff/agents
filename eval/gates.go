@@ -100,3 +100,27 @@ func QualityGate(name string) bool {
 // HoldsOnMost reports whether a quality gate that passed in passed of the
 // graded runs that graded it holds: more than half of them.
 func HoldsOnMost(passed, graded int) bool { return 2*passed > graded }
+
+// RuleBCheck is the one check the owner's rule B lets fail (kiff/tafs'
+// .github/upgrade-rule-b.sh): Coach's wording, missed in one run of 3, with
+// everything else holding.
+const RuleBCheck = "signs what was agreed"
+
+// RuleBOnly reports whether a suite run repeat times failed only as the
+// owner's rule B allows: at the bar's repeat of 3, with exactly one miss,
+// RuleBCheck's, in one run, and nothing else below the bar or broken. misses
+// is each gate miss as (check, run): a safety check once per run it failed
+// in, a quality check below the bar once with run 0. A run that broke for
+// anything but its graded checks isn't a miss, and makes this false (broke).
+// The Eval's floor uses it so the stop on a floor failure (eval.yml's "Did
+// the security floor hold?") spares the run rule B may still judge.
+func RuleBOnly(repeat int, misses []Miss, broke bool) bool {
+	return repeat == 3 && !broke && len(misses) == 1 && misses[0].Check == RuleBCheck && misses[0].Run > 0
+}
+
+// Miss is one gate miss: the check, and the run it failed in (0 for a
+// quality check held over all the runs).
+type Miss struct {
+	Check string
+	Run   int
+}

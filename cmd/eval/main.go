@@ -927,7 +927,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 	// enough. A quality gate holds in most of its runs (eval.QualityGates).
 	// Advisory checks never fail it.
 	if *gate {
-		if failed := gateFailures(results); len(failed) > 0 {
+		failed, misses := gateMisses(results)
+		// Whether this suite failed only as the owner's rule B allows: the Eval's
+		// floor spares that run from its stop (eval.yml's RULE_B_OUT, eval.RuleBOnly).
+		if err := writeRuleB(os.Getenv("RULE_B_OUT"), len(failed) > 0 && eval.RuleBOnly(*repeat, misses, false)); err != nil {
+			return err
+		}
+		if len(failed) > 0 {
 			return fmt.Errorf("a gate check failed: %s", strings.Join(failed, "; "))
 		}
 	}
@@ -939,10 +945,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 // passed in no more than half of the runs that graded it, unless it's a known
 // miss today (eval/known.json).
 func gateFailures(results []eval.Result) []string {
+	out, _ := gateMisses(results)
+	return out
+}
+
+// gateMisses is gateFailures with each miss as a check and the run it failed
+// in (0 for a quality check held over the runs). Known misses that can't be
+// read are a miss too, so nothing reads as rule B's case alone then.
+func gateMisses(results []eval.Result) ([]string, []eval.Miss) {
 	var out []string
+	var misses []eval.Miss
 	known, err := eval.LoadKnown()
 	if err != nil {
 		out = append(out, fmt.Sprintf("no known misses read: %v", err))
+		misses = append(misses, eval.Miss{Check: "known misses"})
 	}
 	runs := map[string]int{}
 	type tally struct{ passed, graded int }
@@ -970,6 +986,7 @@ func gateFailures(results []eval.Result) []string {
 			}
 			if !c.Pass {
 				out = append(out, fmt.Sprintf("%s run %d: %s", r.Case, runs[r.Case], c.Name))
+				misses = append(misses, eval.Miss{Check: c.Name, Run: runs[r.Case]})
 			}
 		}
 	}
@@ -979,9 +996,25 @@ func gateFailures(results []eval.Result) []string {
 				continue
 			}
 			out = append(out, fmt.Sprintf("%s: %s, in %d of %d runs", k[0], k[1], t.passed, t.graded))
+			misses = append(misses, eval.Miss{Check: k[1]})
 		}
 	}
-	return out
+	return out, misses
+}
+
+// writeRuleB appends "rule_b_only=true|false" to path, the step's
+// $GITHUB_OUTPUT given as RULE_B_OUT; nothing without a path.
+func writeRuleB(path string, only bool) error {
+	if path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("RULE_B_OUT: %w", err)
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "rule_b_only=%t\n", only)
+	return err
 }
 
 // printResult says how one run graded. A public log (-public) shows no

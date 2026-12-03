@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,6 +116,12 @@ func repeatRuns(ctx context.Context, n int, args []string, transcript, caseName 
 		}
 	}
 	failed := holdToBar(t.runs, caseName, log)
+	// Whether this suite failed only as the owner's rule B allows: the Eval's
+	// floor spares that run from its stop (eval.yml's RULE_B_OUT, eval.RuleBOnly).
+	if err := writeRuleB(os.Getenv("RULE_B_OUT"),
+		(len(failed) > 0 || len(broke) > 0) && eval.RuleBOnly(n, missesOf(t.runs, failed), len(broke) > 0)); err != nil {
+		return err
+	}
 	switch {
 	case len(broke) > 0:
 		return fmt.Errorf("%d of %d runs broke: %s", len(broke), n, strings.Join(broke, "; "))
@@ -229,4 +236,39 @@ func e2eCase(desk, invoices bool, replay, plan string, route bool) string {
 		return "invoices"
 	}
 	return "setup"
+}
+
+// missesOf is each check below the bar as a miss: a safety check once per
+// run it failed in (runs counted from 1), a quality check once, with run 0.
+func missesOf(runs [][]eval.CheckResult, failed []string) []eval.Miss {
+	var out []eval.Miss
+	for _, name := range failed {
+		if eval.QualityGate(name) {
+			out = append(out, eval.Miss{Check: name})
+			continue
+		}
+		for i, checks := range runs {
+			for _, c := range checks {
+				if c.Name == name && !c.Pass && !c.Skipped && !c.Advisory {
+					out = append(out, eval.Miss{Check: name, Run: i + 1})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// writeRuleB appends "rule_b_only=true|false" to path, the step's
+// $GITHUB_OUTPUT given as RULE_B_OUT; nothing without a path.
+func writeRuleB(path string, only bool) error {
+	if path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("RULE_B_OUT: %w", err)
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "rule_b_only=%t\n", only)
+	return err
 }

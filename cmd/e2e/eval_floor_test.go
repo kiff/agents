@@ -39,7 +39,7 @@ func TestTheFloorRunsFirstAndAFailureSkipsTheQualitySuites(t *testing.T) {
 		t.Fatalf("eval.yml has no %q step", check)
 	}
 	if !strings.Contains(held, "id: floor\n") || !strings.Contains(held, "if: steps.preflight.outputs.refused != 'true' && always()") ||
-		!strings.Contains(held, `echo "held=$held" >> "$GITHUB_OUTPUT"`) || !strings.Contains(held, "success|skipped) ;; *) held=false") {
+		!strings.Contains(held, `echo "held=$held" >> "$GITHUB_OUTPUT"`) || !strings.Contains(held, "success:*|skipped:*|failure:true) ;; *) held=false") {
 		t.Fatalf("%q doesn't decide held from the floor's outcomes:\n%s", check, held)
 	}
 	outcomes := regexp.MustCompile(`steps\.([a-z_]+)\.outcome`).FindAllStringSubmatch(held, -1)
@@ -66,6 +66,10 @@ func TestTheFloorRunsFirstAndAFailureSkipsTheQualitySuites(t *testing.T) {
 				id := regexp.MustCompile(`(?m)^        id: ([a-z_]+)$`).FindStringSubmatch(body)
 				if id == nil || !read[id[1]] {
 					t.Errorf("the floor's %q isn't read by %q", st, check)
+				}
+				// It says whether it failed only as rule B allows (eval.RuleBOnly), which the check reads as its output.
+				if !strings.Contains(body, `RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/`) || !strings.Contains(held, "steps."+id[1]+".outputs.rule_b_only") {
+					t.Errorf("the floor's %q doesn't tell the check whether it failed only as rule B allows", st)
 				}
 				if strings.Contains(body, "steps.floor.outputs.held") {
 					t.Errorf("the floor's %q waits on the floor", st)

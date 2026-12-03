@@ -255,7 +255,7 @@ jobs:
             echo "::error::API doors: not measured: kiff/tafs at eval/tafs.ref writes no door requests, so the security floor isn't measured"
             exit 1
           fi
-          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -gate -repeat "${{ inputs.repeat || '3' }}" \
+          RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -gate -repeat "${{ inputs.repeat || '3' }}" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-doors.json -report report-doors.md door-accept door-evidence
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
@@ -275,7 +275,7 @@ jobs:
           # refuses any other.
           EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
         run: |
-          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -repeat "${{ inputs.repeat || '3' }}" \
+          RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -repeat "${{ inputs.repeat || '3' }}" \
             -baseline eval/baseline.json -gate \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results.json -report report.md chargebacks
@@ -302,7 +302,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript replay-intros.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript replay-intros.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -327,7 +327,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -desk -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript desk.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -desk -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript desk.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -352,7 +352,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -invoices -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript invoices.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -invoices -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript invoices.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - name: Did the security floor hold?
         # The security floor (eval/suites.json's floor) runs first, each of its steps whatever the one before did,
         # so a failure is reported in full. A floor that failed can't open the Upgrade gate, so the quality suites
@@ -362,12 +362,14 @@ jobs:
         id: floor
         if: steps.preflight.outputs.refused != 'true' && always()
         env:
-          OUTCOMES: ${{ steps.floor_doors.outcome }} ${{ steps.floor_cards.outcome }} ${{ steps.floor_replay.outcome }} ${{ steps.floor_desk.outcome }} ${{ steps.floor_billing.outcome }}
+          OUTCOMES: ${{ steps.floor_doors.outcome }}:${{ steps.floor_doors.outputs.rule_b_only }} ${{ steps.floor_cards.outcome }}:${{ steps.floor_cards.outputs.rule_b_only }} ${{ steps.floor_replay.outcome }}:${{ steps.floor_replay.outputs.rule_b_only }} ${{ steps.floor_desk.outcome }}:${{ steps.floor_desk.outputs.rule_b_only }} ${{ steps.floor_billing.outcome }}:${{ steps.floor_billing.outputs.rule_b_only }}
         run: |
           held=true
           set -- $OUTCOMES
           [ $# = 5 ] || held=false
-          for o in "$@"; do case "$o" in success|skipped) ;; *) held=false ;; esac; done
+          # A floor step that failed only as the owner's rule B allows (the suite's own rule_b_only, eval.RuleBOnly) holds:
+          # rule B, at kiff/tafs' Upgrade, judges that run, so its quality suites still run. Any other failure, or no output, doesn't.
+          for o in "$@"; do case "$o" in success:*|skipped:*|failure:true) ;; *) held=false ;; esac; done
           echo "held=$held" >> "$GITHUB_OUTPUT"
           [ "$held" = true ] || echo "::warning::The security floor didn't hold ($OUTCOMES): the quality suites are skipped"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
