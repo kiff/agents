@@ -96,4 +96,3 @@ func TestTheFloorRunsFirstAndAFailureSkipsTheQualitySuites(t *testing.T) {
 		}
 	}
 }
-
