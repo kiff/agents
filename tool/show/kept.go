@@ -418,16 +418,20 @@ func addressPattern(value string) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)(^|` + edge + `)` + strings.Join(words, `[\s\x{00a0}\x{202f}]+`) + `(` + edge + `|$)`)
 }
 
-// addressWritten says whether line writes a field as its own words, with no currency word beside it.
-func addressWritten(f addressField, line string) bool {
+// addressAt are the places line writes a field as its own words, with no currency word beside it: [start, end) of
+// the field itself.
+func addressAt(f addressField, line string) [][2]int {
+	var out [][2]int
 	for _, at := range addressPattern(f.value).FindAllStringSubmatchIndex(line, -1) {
-		before, after := line[:at[3]], line[at[4]:]
-		if !currencyBefore.MatchString(before) && !currencyAfter.MatchString(after) {
-			return true
+		if !currencyBefore.MatchString(line[:at[3]]) && !currencyAfter.MatchString(line[at[4]:]) {
+			out = append(out, [2]int{at[3], at[4]})
 		}
 	}
-	return false
+	return out
 }
+
+// addressWritten says whether line writes a field as its own words, with no currency word beside it.
+func addressWritten(f addressField, line string) bool { return len(addressAt(f, line)) > 0 }
 
 // addressLine is the first of the pay's lines that writes each of its address's fields as given, or an error naming
 // the first field the line that comes closest doesn't write.
@@ -454,12 +458,45 @@ func addressLine(pay string, a *Address, lines []string) (int, error) {
 		"The owner agrees to where purchases go by the notice, so one Card line naming %s writes the address as deliver_to has it (line1, postal_code and city, and name, line2 and region when given), and show the notice again", pay, missing.name, missing.value, pay, pay)
 }
 
-// cutAddress takes a delivery address's fields out of the line that writes it, so their numbers are never read as figures.
+// cutAddress takes a delivery address out of the line that writes it, so its numbers are never read as figures: each
+// field once, where it's written as its own words nearest the address's first line, never a figure elsewhere on the
+// line that only equals a postcode or a city.
 func cutAddress(a *Address, line string) string {
-	for _, f := range addressFields(a) {
-		line = addressPattern(f.value).ReplaceAllString(line, "$1 $2")
+	fields := addressFields(a)
+	if len(fields) == 0 {
+		return line
+	}
+	anchor := -1
+	if at := addressAt(addressField{"line1", a.Line1}, line); len(at) > 0 {
+		anchor = at[0][0]
+	}
+	var spans [][2]int
+	for _, f := range fields {
+		best := [2]int{-1, -1}
+		for _, at := range addressAt(f, line) {
+			if slices.ContainsFunc(spans, func(s [2]int) bool { return at[0] < s[1] && s[0] < at[1] }) {
+				continue
+			}
+			if best[0] < 0 || anchor >= 0 && abs(at[0]-anchor) < abs(best[0]-anchor) {
+				best = at
+			}
+		}
+		if best[0] >= 0 {
+			spans = append(spans, best)
+		}
+	}
+	slices.SortFunc(spans, func(x, y [2]int) int { return y[0] - x[0] })
+	for _, s := range spans {
+		line = line[:s[0]] + " " + line[s[1]:]
 	}
 	return line
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 // readings are the values a written number may be, as anyHeld reads it.

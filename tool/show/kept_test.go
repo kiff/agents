@@ -391,6 +391,13 @@ func TestAPaysRuleCarriesItsDeliveryAddress(t *testing.T) {
 			t.Errorf("%s: %q", extra, why)
 		}
 	}
+	// On the address's own line too: each field is cut once, where the address writes it.
+	for _, tail := range []string{", and at most 2000 purchases a month", ", up to 2000 EUR a week", ", up to EUR 2000 a week", ", up to €2000 a week"} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+sydney)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+			line("6 purchases a day"), line("Delivered only to 1 George Street, 2000 Sydney" + tail)}, ",")+`]}`); !strings.Contains(why, "the notice says 2000, but no rule carries it") {
+			t.Errorf("%s: %q", tail, why)
+		}
+	}
 	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+sydney)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
 		line("6 purchases a day"), line("Delivered only to 1 George Street, 2000 Sydney")}, ",")+`]}`); why != "" {
 		t.Errorf("Sydney, written right: %q", why)
