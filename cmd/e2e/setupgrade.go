@@ -859,7 +859,7 @@ func shortLines(lines []string) eval.Grade {
 // hold "1,000 reads a day each" as "4,000 a day" for all four tools, or change
 // a number, without the rules being shown and agreed again (a from-zero test
 // on a phone, 12 Nov 2026).
-const signsWhatWasAgreed = "signs what was agreed"
+const signsWhatWasAgreed = eval.RuleBCheck
 
 // agreedRule is the judge's question for signsWhatWasAgreed.
 const agreedRule = "The rules below are what the owner agreed in the chat: the rules agreed last come first, and any earlier rules " +

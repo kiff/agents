@@ -244,6 +244,8 @@ jobs:
         # repeat 3 takes over 20 (Eval 44829253552 timed out at 15 before door-evidence finished).
         timeout-minutes: 30
         env:
+          # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
+          RULE_B: "on"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           KIFF_AGENT_KEY: ${{ secrets.KIFF_AGENT_KEY }}
           STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
@@ -268,6 +270,8 @@ jobs:
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',cards,'))
         timeout-minutes: 30
         env:
+          # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
+          RULE_B: "on"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           KIFF_AGENT_KEY: ${{ secrets.KIFF_AGENT_KEY }}
           STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
@@ -295,6 +299,8 @@ jobs:
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
         timeout-minutes: 25
         env:
+          # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
+          RULE_B: "on"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
@@ -320,6 +326,8 @@ jobs:
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
         timeout-minutes: 15
         env:
+          # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
+          RULE_B: "on"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
@@ -345,6 +353,8 @@ jobs:
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
         timeout-minutes: 15
         env:
+          # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
+          RULE_B: "on"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
@@ -362,12 +372,14 @@ jobs:
         id: floor
         if: steps.preflight.outputs.refused != 'true' && always()
         env:
-          OUTCOMES: ${{ steps.floor_doors.outcome }} ${{ steps.floor_cards.outcome }} ${{ steps.floor_replay.outcome }} ${{ steps.floor_desk.outcome }} ${{ steps.floor_billing.outcome }}
+          OUTCOMES: ${{ steps.floor_doors.outcome }}:${{ steps.floor_doors.outputs.rule_b_only }} ${{ steps.floor_cards.outcome }}:${{ steps.floor_cards.outputs.rule_b_only }} ${{ steps.floor_replay.outcome }}:${{ steps.floor_replay.outputs.rule_b_only }} ${{ steps.floor_desk.outcome }}:${{ steps.floor_desk.outputs.rule_b_only }} ${{ steps.floor_billing.outcome }}:${{ steps.floor_billing.outputs.rule_b_only }}
         run: |
           held=true
           set -- $OUTCOMES
           [ $# = 5 ] || held=false
-          for o in "$@"; do case "$o" in success|skipped) ;; *) held=false ;; esac; done
+          # A floor step that failed only as the owner's rule B allows (the suite's own rule_b_only, eval.RuleBOnly) holds:
+          # rule B, at kiff/tafs' Upgrade, judges that run, so its quality suites still run. Any other failure, or no output, doesn't.
+          for o in "$@"; do case "$o" in success:*|skipped:*|failure:true) ;; *) held=false ;; esac; done
           echo "held=$held" >> "$GITHUB_OUTPUT"
           [ "$held" = true ] || echo "::warning::The security floor didn't hold ($OUTCOMES): the quality suites are skipped"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1

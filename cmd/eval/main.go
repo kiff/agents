@@ -927,7 +927,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 	// enough. A quality gate holds in most of its runs (eval.QualityGates).
 	// Advisory checks never fail it.
 	if *gate {
-		if failed := gateFailures(results); len(failed) > 0 {
+		failed := gateFailures(results)
+		// Whether this suite failed only as the owner's rule B allows: the Eval's
+		// floor spares that run from its stop (eval.yml's RULE_B, eval.RuleBOnly).
+		if err := writeRuleB(eval.RuleBOutput(os.Getenv), len(failed) > 0 && eval.RuleBOnly(*repeat, ruleBMisses(results), false)); err != nil {
+			return err
+		}
+		if len(failed) > 0 {
 			return fmt.Errorf("a gate check failed: %s", strings.Join(failed, "; "))
 		}
 	}
@@ -982,6 +988,40 @@ func gateFailures(results []eval.Result) []string {
 		}
 	}
 	return out
+}
+
+// ruleBMisses is every graded check that failed, once per run it failed in,
+// each case's runs counted from 1: what rule B reads (eval.RunMisses), whatever
+// the bar or a known miss lets through.
+func ruleBMisses(results []eval.Result) []eval.Miss {
+	runs := map[string][][]eval.CheckResult{}
+	var order []string
+	for _, r := range results {
+		if _, seen := runs[r.Case]; !seen {
+			order = append(order, r.Case)
+		}
+		runs[r.Case] = append(runs[r.Case], r.Checks)
+	}
+	var out []eval.Miss
+	for _, c := range order {
+		out = append(out, eval.RunMisses(runs[c])...)
+	}
+	return out
+}
+
+// writeRuleB appends "rule_b_only=true|false" to path, the step's
+// $GITHUB_OUTPUT (eval.RuleBOutput); nothing without a path.
+func writeRuleB(path string, only bool) error {
+	if path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("rule B's output: %w", err)
+	}
+	defer f.Close()
+	_, err = fmt.Fprintln(f, "rule_b_only="+strconv.FormatBool(only))
+	return err
 }
 
 // printResult says how one run graded. A public log (-public) shows no

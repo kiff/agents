@@ -100,3 +100,56 @@ func QualityGate(name string) bool {
 // HoldsOnMost reports whether a quality gate that passed in passed of the
 // graded runs that graded it holds: more than half of them.
 func HoldsOnMost(passed, graded int) bool { return 2*passed > graded }
+
+// RuleBCheck is the one check the owner's rule B lets fail (kiff/tafs'
+// .github/upgrade-rule-b.sh): Coach's wording, missed in one run of 3, with
+// everything else holding.
+const RuleBCheck = "signs what was agreed"
+
+// RuleBOutput is the file a floor step's rule_b_only goes to: the step's
+// $GITHUB_OUTPUT when its env has RULE_B "on" (eval.yml's floor steps), else
+// none. The switch is in the step's env so its command still starts with
+// `go run`, which kiff/tafs' upgrade-rule-b.sh reads the repeat from.
+func RuleBOutput(getenv func(string) string) string {
+	if getenv("RULE_B") != "on" {
+		return ""
+	}
+	return getenv("GITHUB_OUTPUT")
+}
+
+// RuleBOnly reports whether a suite run repeat times failed only as the
+// owner's rule B allows: at the bar's repeat of 3, with exactly one miss,
+// RuleBCheck's, in one run, and nothing else failed or broken. misses is
+// RunMisses: every graded check that failed, once per run, whatever the bar
+// or a known miss lets through, as kiff/tafs' upgrade-rule-b.sh reads them. A
+// run that broke for anything but its graded checks makes this false (broke).
+// The Eval's floor uses it so the stop on a floor failure (eval.yml's "Did
+// the security floor hold?") spares the run rule B may still judge. It's
+// needed for rule B, not enough: the Upgrade still reads the whole run.
+func RuleBOnly(repeat int, misses []Miss, broke bool) bool {
+	return repeat == 3 && !broke && len(misses) == 1 && misses[0].Check == RuleBCheck && misses[0].Run > 0
+}
+
+// Miss is one failed graded check: the check, and the run it failed in
+// (counted from 1; 0 when the run can't be told).
+type Miss struct {
+	Check string
+	Run   int
+}
+
+// RunMisses is every graded check that failed in runs (each run's checks, in
+// order), once per run it failed in, runs counted from 1. Skipped and advisory
+// checks aren't graded. It ignores the bar and known misses: rule B wants
+// every check but its own held in all the runs (upgrade-rule-b.sh's every()),
+// so a quality check that held on most, or a known miss, is still a miss here.
+func RunMisses(runs [][]CheckResult) []Miss {
+	var out []Miss
+	for i, checks := range runs {
+		for _, c := range checks {
+			if !c.Pass && !c.Skipped && !c.Advisory {
+				out = append(out, Miss{Check: c.Name, Run: i + 1})
+			}
+		}
+	}
+	return out
+}
