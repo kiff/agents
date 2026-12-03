@@ -228,7 +228,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	fs.BoolVar(&cfg.invoices, "invoices", false, "billing (kiff/tafs#771): Setup connects the fake vendor's billing, a REST API by its key "+
 		"(E2E_DESK_KEY), for draft invoices the owner approves and sends; checked once its tools are connected (status pinned to draft, "+
 		"no send), with no taf after")
-	replayName := fs.String("replay", "", "a setup that failed an owner, run again on the fake vendor with their words (replay.go): intros. "+
+	replayName := fs.String("replay", "", "a setup that failed an owner, run again on the fake vendor with their words (replay.go): intros, or intros-hold (the first approval held until the other app's is shown). "+
 		"Needs E2E_DESK_KEY; graded with the bar for connecting an app, through to the result, with no taf after")
 	planName := fs.String("plan", "", "what Coach says about an app before the owner signs in to it (planwords.go): sheets or gmail, "+
 		"today's examples of a sign-in planque can't narrow and one it can. The owner asks for a job that only reads, in -owner en or fr; the run "+
@@ -637,6 +637,8 @@ type test struct {
 	said      said   // what Setup wrote, for -grade
 	// cardAnswers is this turn's answer to each card shown, by its id.
 	cardAnswers map[string]string
+	// held is the grant whose first approval the owner held (a replay's hold), "" before.
+	held string
 	// noticesRead is what each notice and confirm card said when the
 	// transcript last printed it, by its id: printed once, and again only
 	// when its words change.
@@ -1490,6 +1492,13 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 					t.said.chose = "test" // answerQuestions picks test for the mode, as on a confirm
 				}
 			case "approval", "sign_in":
+				if words := t.holdsFirst(ctx, c); words != "" {
+					// The owner holds this app's first approval and asks for the other's (intros-hold): their
+					// words answer the card, and it's approved when shown again. Not marked answered.
+					msg = words
+					t.cardAnswers[c.ID] = msg
+					continue
+				}
 				reread, refused, err := t.approve(ctx, c, &approvedGrant)
 				if err != nil {
 					return "", "", err

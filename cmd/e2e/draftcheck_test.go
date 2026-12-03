@@ -621,3 +621,41 @@ func TestADraftsCheckShowsTheChatsCardsAndAnswers(t *testing.T) {
 		t.Fatal("a chat that can't be read was checked without its rules")
 	}
 }
+
+// intros-hold: the owner holds the first approval shown alone for an app that
+// still waits, once, and asks for the other app's; it's approved when shown
+// again. A connected app's, one with a Card draft, or any after the first
+// held is answered as it comes, and so is every approval in a replay with no
+// hold.
+func TestTheReplayOwnerHoldsTheFirstApprovalOnce(t *testing.T) {
+	tt, _ := checkWorld(t, map[string]any{"outcome": "ok", "version": "v3"})
+	ctx := context.Background()
+	intros := replays["intros"]
+	tt.cfg.replay = &intros
+	if got := tt.holdsFirst(ctx, component{Type: "approval", ID: "a1", Grant: "grt_key"}); got != "" {
+		t.Fatalf("a replay with no hold held: %q", got)
+	}
+	hold := replays["intros-hold"]
+	if hold.hold == "" || hold.taf != intros.taf || hold.ask(vendorRoot("https://v.example/mcp")) != intros.ask(vendorRoot("https://v.example/mcp")) {
+		t.Fatalf("intros-hold isn't intros' owner with a hold: %+v", hold)
+	}
+	tt.cfg.replay = &hold
+	for name, c := range map[string]component{
+		"with its Card draft": {Type: "approval", ID: "a1", Grant: "grt_key", Draft: "drf_1"},
+		"a connected app's":   {Type: "approval", ID: "a2", Grant: "grt_1"},
+		"a sign-in card":      {Type: "sign_in", ID: "s1", Grant: "grt_key"},
+	} {
+		if got := tt.holdsFirst(ctx, c); got != "" {
+			t.Errorf("%s: held %q", name, got)
+		}
+	}
+	if got := tt.holdsFirst(ctx, component{Type: "approval", ID: "a3", Grant: "grt_key"}); got != hold.hold || tt.held != "grt_key" {
+		t.Fatalf("the first alone: %q, held %q", got, tt.held)
+	}
+	// Shown again, or another app's alone: answered as it comes.
+	for _, g := range []string{"grt_key", "grt_adding"} {
+		if got := tt.holdsFirst(ctx, component{Type: "approval", ID: "a4", Grant: g}); got != "" {
+			t.Errorf("%s after the hold: %q", g, got)
+		}
+	}
+}
