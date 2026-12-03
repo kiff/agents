@@ -1,10 +1,12 @@
 package runner_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/server"
+	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool"
 )
 
@@ -51,5 +53,31 @@ func TestANoToolsTurnCanCallNothing(t *testing.T) {
 	}
 	if !offered(f.model.requests()[3], "browse_pay_ab12") {
 		t.Fatalf("the next run lost its tools: %+v", f.model.requests()[3].Tools)
+	}
+}
+
+// Invariant: the service continues a person's chat only with a turn offered no tool
+// Category: money
+// Attack: a service run with tools goes on in a person's chat, acting there on what the person never sent
+// Refused: the runner finds a person's session not found for the service unless the run is NoTools; another
+// person's run in it is not found either way
+func TestOnlyANoToolsServiceTurnGoesOnInAPersonsChat(t *testing.T) {
+	f := newFixture(t, say("Sent."), say("Bought."))
+	ana := run.Requester{Kind: run.ByMember, ID: "ana"}
+	chat := f.start(server.Start{Input: "buy it", Requester: ana})
+	if _, err := f.r.Execute(ctx, "t1", chat.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]server.Start{
+		"the service, with tools": {Tenant: "t1", Agent: "rae", Trigger: run.ByOwner, Session: chat.Session, Input: "buy it again"},
+		"another person":          {Tenant: "t1", Agent: "rae", Trigger: run.ByOwner, Session: chat.Session, Input: "hi", Requester: run.Requester{Kind: run.ByMember, ID: "bo"}, NoTools: true},
+	} {
+		if _, err := f.r.Start(ctx, s); !errors.Is(err, session.ErrNotFound) {
+			t.Fatalf("%s: got %v, want session.ErrNotFound", name, err)
+		}
+	}
+	turn := f.start(server.Start{Session: chat.Session, Input: "KIFF's word on the payment: done.", NoTools: true})
+	if turn.Session != chat.Session || !turn.NoTools || turn.Requester.Key() != "" {
+		t.Fatalf("the turn: %+v", turn)
 	}
 }

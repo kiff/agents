@@ -1158,9 +1158,11 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.SessionID != "" {
 		// A session is one agent's thread, and an owned one its owner's:
-		// another agent's, or another person's, is not found.
+		// another agent's, or another person's, is not found. The one turn
+		// the service may say in a person's chat is one offered no tool
+		// (no_tools): it can say a line there, and act on nothing.
 		sess, _, err := s.Sessions.Read(ctx, c.Tenant, body.SessionID)
-		if err == nil && (sess.Agent != id || !sess.ContinuedBy(q.Key())) {
+		if err == nil && (sess.Agent != id || !(sess.ContinuedBy(q.Key()) || body.NoTools)) {
 			err = session.ErrNotFound
 		}
 		if err != nil {

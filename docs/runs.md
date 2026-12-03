@@ -767,6 +767,10 @@ tafs cloud asks later, with ids only, and KIFF answers from its purchase case.
   - `no_tools` is a flag, not a list, so nothing can widen it to one tool.
   - It needs a `session_id` and an input, `as=service`, and no aside,
     attachments, `only` or `chat`. Anything else is a 400.
+  - It's the one service run that may go on in a person's chat, where a pay
+    is usually made: it can say a line there and act on nothing. A service
+    run with tools in a person's chat is still not found, and so is another
+    agent's session.
 
 ## Chat
 

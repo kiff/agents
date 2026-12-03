@@ -64,8 +64,10 @@ func (rr *runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		if err := rr.store.Create(ctx, session.Session{ID: s.Session, Tenant: s.Tenant, Agent: s.Agent, Kind: session.KindChat, Started: now, Updated: now, Owner: s.Requester.Key(), Only: s.Only.Clone()}); err != nil {
 			return run.Run{}, err
 		}
-	} else if sess, _, err := rr.store.Read(ctx, s.Tenant, s.Session); err != nil || sess.Agent != s.Agent || !sess.OwnedBy(s.Requester.Key()) {
-		return run.Run{}, session.ErrNotFound // the contract: another tenant's, agent's or person's session isn't found
+	} else if sess, _, err := rr.store.Read(ctx, s.Tenant, s.Session); err != nil || sess.Agent != s.Agent || !(sess.OwnedBy(s.Requester.Key()) || (s.NoTools && s.Requester.Key() == "")) {
+		// the contract: another tenant's, agent's or person's session isn't found, but the service's turn offered no
+		// tool may say a line in a person's chat
+		return run.Run{}, session.ErrNotFound
 	}
 	if len(s.Skills) > 0 {
 		if _, err := rr.store.AddSkills(ctx, s.Tenant, s.Session, s.Skills); err != nil {

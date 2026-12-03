@@ -297,8 +297,10 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		if err != nil {
 			return run.Run{}, err
 		}
-		// Another agent's session, or another person's, is not found.
-		if sess.Agent != s.Agent || !sess.ContinuedBy(s.Requester.Key()) {
+		// Another agent's session, or another person's, is not found: the
+		// service's turn offered no tool (NoTools) alone may say a line in a
+		// person's chat, acting on nothing.
+		if sess.Agent != s.Agent || !(sess.ContinuedBy(s.Requester.Key()) || (s.NoTools && s.Requester.Key() == "")) {
 			return run.Run{}, session.ErrNotFound
 		}
 		// A later run adds no named-only skill, and none at all to a

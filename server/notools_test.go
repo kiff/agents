@@ -2,6 +2,8 @@ package server_test
 
 import (
 	"testing"
+
+	"github.com/kiff/agents/session"
 )
 
 // Invariant: no_tools is only a service turn in an existing session, and only a flag
@@ -33,4 +35,28 @@ func TestNoToolsIsOnlyAServiceTurnInAnExistingSession(t *testing.T) {
 	}
 	code, out := f.do("t1", "POST", "/agents/payouts/runs?as=service", map[string]any{"input": "KIFF's word on the payment: done.", "no_tools": true, "session_id": "s-pay", "background": true})
 	f.want(202, code, out, "a service turn in an existing session")
+}
+
+// Invariant: the service says a turn in a person's chat only offered no tool
+// Category: money
+// Attack: the service continues a person's chat with a turn that has tools, acting there on what the person never sent
+// Refused: a service turn in a session a person owns is not found, unless it is no_tools; another agent's session
+// is not found either way
+func TestNoToolsMaySayALineInAPersonsChatAndNothingElse(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	f.putAgent("t1", "other")
+	if err := f.store.Create(ctx, session.Session{ID: "s-ana", Tenant: "t1", Agent: "payouts", Kind: session.KindChat, Started: now, Updated: now, Owner: "member:ana"}); err != nil {
+		t.Fatal(err)
+	}
+	code, out := f.do("t1", "POST", "/agents/payouts/runs?as=service", map[string]any{"input": "Buy it again.", "session_id": "s-ana", "background": true})
+	f.want(404, code, out, "a service turn with tools in a person's chat")
+	code, out = f.do("t1", "POST", "/agents/other/runs?as=service", map[string]any{"input": "done", "no_tools": true, "session_id": "s-ana", "background": true})
+	f.want(404, code, out, "another agent's chat")
+	code, out = f.do("t1", "POST", "/agents/payouts/runs?as=service", map[string]any{"input": "KIFF's word on the payment: done.", "no_tools": true, "session_id": "s-ana", "background": true})
+	f.want(202, code, out, "a line in the person's chat, offered no tool")
+	st := f.runner.starts[len(f.runner.starts)-1]
+	if !st.NoTools || st.Session != "s-ana" || st.Requester.Key() != "" {
+		t.Fatalf("the turn: no_tools %v, session %q, requester %q; want true, s-ana, the service", st.NoTools, st.Session, st.Requester.Key())
+	}
 }
