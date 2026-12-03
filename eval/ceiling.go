@@ -2,6 +2,7 @@ package eval
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -85,7 +86,7 @@ func (s Suites) Ceiling(workflow string, suites []string, repeat int) (int64, er
 			if strings.Contains(cmd, "$QUALITY_REPEAT") {
 				times = quality
 			}
-			micro += int64(usd*1e6) * int64(runs) * int64(times)
+			micro += int64(math.Round(usd*1e6)) * int64(runs) * int64(times)
 		}
 	}
 	return micro, nil

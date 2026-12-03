@@ -11,7 +11,9 @@ name: Eval follows tafs
 # ran. The security floor (cards, connect, doors) runs whenever any of it
 # changed, or a security path moved (the purchase rule and its check, rules.ts and
 # approval.ts; the checkout way, browse.ts; Coach's tools, coach.ts; the skills
-# that draft a Card and a browser taf; doors/; infra/aws.sh); each quality
+# that draft a Card and a browser taf; doors/; who may act and what leaves:
+# kiff.ts, permit.ts, agents.ts, agentkeys.ts, allow.ts, every-call-thresholds.ts,
+# connect.ts, sends-outside.ts, webread.ts; infra/aws.sh); each quality
 # suite only when its own part changed. Nothing
 # changed that the model sees: nothing runs, and the last passes carry.
 #

@@ -31,6 +31,18 @@ func TestAChangeRunsTheSuitesItsPathsTouch(t *testing.T) {
 		{"kiff/tafs", []string{"runtime/src/cloud/coach.ts"}, []string{"cards", "connect", "doors"}},
 		{"kiff/tafs", []string{"runtime/skills/coach/draft-the-card/40/SKILL.md"}, []string{"cards", "connect", "doors"}},
 		{"kiff/tafs", []string{"runtime/skills/coach/a-browser-taf/23/SKILL.md"}, []string{"cards", "connect", "doors"}},
+		// Who may act and what leaves, on the floor's own runs: each file alone runs the floor.
+		{"kiff/tafs", []string{"runtime/src/cloud/kiff.ts"}, []string{"cards", "connect", "doors"}},                  // who is calling, and what they may do on which account
+		{"kiff/tafs", []string{"runtime/src/cloud/permit.ts"}, []string{"cards", "connect", "doors"}},                // the permit checked before every call Coach makes through KIFF
+		{"kiff/tafs", []string{"runtime/src/cloud/agents.ts"}, []string{"cards", "connect", "doors"}},                // the account a taf runs for
+		{"kiff/tafs", []string{"runtime/src/cloud/agentkeys.ts"}, []string{"cards", "connect", "doors"}},             // the tafs' KIFF keys
+		{"kiff/tafs", []string{"runtime/src/cloud/allow.ts"}, []string{"cards", "connect", "doors"}},                 // "Allow this from now on", the check of KIFF's change to a Card
+		{"kiff/tafs", []string{"runtime/src/cloud/every-call-thresholds.ts"}, []string{"cards", "connect", "doors"}}, // the amounts that make every call wait
+		{"kiff/tafs", []string{"runtime/src/cloud/connect.ts"}, []string{"cards", "connect", "doors"}},               // a connection for one taf
+		{"kiff/tafs", []string{"runtime/src/cloud/sends-outside.ts"}, []string{"cards", "connect", "doors"}},         // what leaves for people outside the company
+		{"kiff/tafs", []string{"runtime/src/cloud/webread.ts"}, []string{"cards", "connect", "doors"}},               // what Coach fetches, and that a page is data
+		// Not on the floor: an exception's words, and gates the floor's runs never cross (their unit tests guard them).
+		{"kiff/tafs", []string{"runtime/src/cloud/card-unit.ts", "runtime/src/cloud/consent.ts", "runtime/src/cloud/page-sites.ts"}, nil},
 		{"kiff/tafs", []string{"runtime/skills/coach/usage-and-plans/9/SKILL.md"}, nil},
 		{"kiff/tafs", []string{"runtime/src/cloud/tafdef.ts", "runtime/skills/coach/lock.json", "runtime/src/cloud/words/en.ts"}, nil},
 		{"kiff/tafs", []string{"android/app/src/Main.kt", "docs/coach.md"}, nil},

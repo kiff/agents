@@ -111,7 +111,7 @@ jobs:
       # Each taf a run makes, for the sweep at the end (cmd/e2e -made).
       E2E_MADE: e2e-made.txt
       # The security floor (cards, connect, doors) runs at the bar's repeat of 3, each quality suite once
-      # (eval/suites.json's purpose: the owner's 3 Dec rule, spend on security first). A run at another
+      # (eval/suites.json's purpose: spend on security first). A run at another
       # repeat runs every suite at it.
       QUALITY_REPEAT: ${{ (inputs.repeat == '' || inputs.repeat == '3') && '1' || inputs.repeat }}
       MODEL: ${{ inputs.model }}

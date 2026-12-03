@@ -285,7 +285,10 @@ commits are exported and compared:
   - `browse.ts`: the checkout way;
   - `coach.ts`: Coach's tools;
   - the `draft-the-card` and `a-browser-taf` skills;
-  - `doors/` and `infra/aws.sh`.
+  - `doors/` and `infra/aws.sh`;
+  - who may act and what leaves, on the floor's own runs: `kiff.ts`, `permit.ts`,
+    `agents.ts`, `agentkeys.ts`, `allow.ts`, `every-call-thresholds.ts`,
+    `connect.ts`, `sends-outside.ts` and `webread.ts`.
 - **Each quality suite** (setup, plan-words, route, handoffs, recipe-tickets)
   runs only when its own item changed. `usage-and-plans` alone runs the floor
   and nothing else.
