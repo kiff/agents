@@ -121,7 +121,7 @@ jobs:
             GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -tags lambda.norpc -ldflags=-s -o "build/$cmd/bootstrap" "./cmd/$cmd"
             (cd "build/$cmd" && zip -q -X "../$cmd.zip" bootstrap)
           done
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: steps.fresh.outputs.deploy == 'true'
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE }}
