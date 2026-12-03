@@ -92,7 +92,7 @@ jobs:
           fi
       # On Bedrock, credentials for the model's turns first. One session covers
       # the job: its limit (timeout-minutes) is within the role's hour.
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
@@ -119,7 +119,7 @@ jobs:
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
         run: go run ./cmd/e2e -sweep
       # The role assumes only from main (infra/aws.sh).
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: always() && github.ref == 'refs/heads/main'
         with:
           role-to-assume: ${{ secrets.AWS_EVAL_ROLE }}
