@@ -288,7 +288,7 @@ func TestAPaysNoticeWritesEachOfItsLimits(t *testing.T) {
 	}
 	line := func(text string) string { return `{"text":"` + text + `","kept":"card","tools":["browse_pay_k3"]}` }
 	// Run 1's revision as Coach showed it: no figure at all.
-	if _, why := shown(t, notice(line("The Card's limits don't change"), line("Buying asks you each time"))); !strings.Contains(why, "the notice doesn't say browse_pay_k3's limit sum(amount), 500 (call)") {
+	if _, why := shown(t, notice(line("The Card's limits don't change"), line("Buying asks you each time"))); !strings.Contains(why, "no Card line naming browse_pay_k3 says browse_pay_k3's limit sum(amount), 500 (call)") {
 		t.Errorf("no figure: %q", why)
 	}
 	// One left out.
@@ -298,6 +298,27 @@ func TestAPaysNoticeWritesEachOfItsLimits(t *testing.T) {
 	// Every one written, in any of the ways a figure is written, is shown.
 	if _, why := shown(t, notice(line("Up to 5,00 € a purchase"), line("Up to €15 a day"), line("6 purchases a day"))); why != "" {
 		t.Errorf("every limit written: %q", why)
+	}
+	// A count of 5 never writes a limit of €5: an amount is written as money, a count as a number.
+	five := `"rules":[{"tool":"browse_pay_k3","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},` +
+		`{"quantity":"sum(amount)","window":"calendar_day","limit":1500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":5,"over":"refuse"}]}]`
+	fiveNotice := func(lines ...string) string {
+		return `{"type":"notice","id":"rules","tone":"info","lang":"en",` + five + `,"lines":[` + strings.Join(lines, ",") + `]}`
+	}
+	if _, why := shown(t, fiveNotice(line("Up to €15 a day"), line("5 purchases a day"))); !strings.Contains(why, "limit sum(amount), 500 (call), written as money") {
+		t.Errorf("€5 written only by the count's 5: %q", why)
+	}
+	if _, why := shown(t, fiveNotice(line("Up to €5 a purchase"), line("Up to €15 a day"), line("At most €5 purchases a day"))); !strings.Contains(why, "limit count, 5 (calendar_day), written as a plain number") {
+		t.Errorf("the count written only as €5: %q", why)
+	}
+	if _, why := shown(t, fiveNotice(line("Up to €5 a purchase"), line("Up to 15 EUR a day"), line("5 purchases a day"))); why != "" {
+		t.Errorf("€5 and 5 purchases, each as itself: %q", why)
+	}
+	// A limit is written on a Card line naming the pay, never only on another tool's line or the instructions'.
+	other := `{"text":"6 purchases a day","kept":"card","tools":["browse_open_k3"]}`
+	twoTools := strings.Replace(payRules, `]}]`, `]},{"tool":"browse_open_k3","over":"refuse"}]`, 1)
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+twoTools+`,"lines":[`+line("Up to €5 a purchase")+`,`+line("Up to €15 a day")+`,`+other+`]}`); !strings.Contains(why, "no Card line naming browse_pay_k3 says browse_pay_k3's limit count, 6") {
+		t.Errorf("the count on another tool's line: %q", why)
 	}
 	// A count of 0 is said in words.
 	zero := `"rules":[{"tool":"browse_pay_k3","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":0}]}]`
@@ -327,6 +348,40 @@ func TestAPaysRuleCarriesItsDeliveryAddress(t *testing.T) {
 	// Without the address in the rule, its numbers are figures no rule carries.
 	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules("")+`,`+lines+`}`); !strings.Contains(why, "the notice says 12, but no rule carries it") {
 		t.Errorf("the address only in words: %q", why)
+	}
+	// The notice writes the address as given, and its numbers are cut before any figure is read; each of these was
+	// shown before.
+	for name, tc := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"an address never written": {[]string{line("Up to €5 a purchase"), line("Up to €15 a day"), line("6 purchases a day"), line("Delivered to your address in Lyon, France")},
+			`its line1, "12 rue des Lilas", isn't in the words`},
+		"another address": {[]string{line("Up to €5 a purchase"), line("Up to €15 a day"), line("6 purchases a day"), line("Delivered only to 12 avenue Foch, 69003 Lyon")},
+			`its line1, "12 rue des Lilas", isn't in the words`},
+		"a false figure equal to the street's": {[]string{line("Up to €5 a purchase"), line("Up to €15 a day"), line("6 purchases a day"), line("At most 12 purchases an hour"),
+			line("Delivered only to 12 rue des Lilas, 69003 Lyon")}, "the notice says 12, but no rule carries it"},
+		"a wrong limit the street holds": {[]string{line("Up to €12 a purchase"), line("Up to €15 a day"), line("6 purchases a day"), line("Delivered only to 12 rue des Lilas, 69003 Lyon")},
+			"the notice says 12, but no rule carries it"},
+	} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+lyon)+`,"lines":[`+strings.Join(tc.lines, ",")+`]}`); !strings.Contains(why, tc.want) {
+			t.Errorf("%s: %q, want %q", name, why, tc.want)
+		}
+	}
+	// A limit never written, with a number of the street standing in for it: 6 rue des Lilas, and no 6 a day.
+	six := strings.Replace(lyon, "12 rue", "6 rue", 1)
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+six)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+		line("Delivered only to 6 rue des Lilas, 69003 Lyon")}, ",")+`]}`); !strings.Contains(why, "limit count, 6 (calendar_day)") {
+		t.Errorf("the street's 6 for 6 a day: %q", why)
+	}
+	// Its case and spaces as the notice writes them, its name and second line too when given.
+	named := `"deliver_to":{"name":"Atelier Rae","line1":"12 rue des Lilas","line2":"Bât. B","postal_code":"69003","city":"Lyon","country":"FR"}`
+	full := []string{line("Up to €5 a purchase"), line("Up to €15 a day"), line("6 purchases a day")}
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+named)+`,"lines":[`+strings.Join(append(full, line("Delivered only to Atelier Rae, 12 Rue des  Lilas, Bât. B, 69003 LYON")), ",")+`]}`); why != "" {
+		t.Errorf("the full address, its case and spaces as written: %q", why)
+	}
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+named)+`,"lines":[`+strings.Join(append(full, line("Delivered only to 12 rue des Lilas, 69003 Lyon")), ",")+`]}`); !strings.Contains(why, `its line2, "Bât. B"`) {
+		t.Errorf("its second line left out: %q", why)
 	}
 	for name, tc := range map[string]struct{ rules, want string }{
 		"no postcode":      {rules(`,"deliver_to":{"line1":"12 rue des Lilas","city":"Lyon","country":"FR"}`), "deliver_to.postal_code is required"},
