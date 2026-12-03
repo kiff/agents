@@ -927,10 +927,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 	// enough. A quality gate holds in most of its runs (eval.QualityGates).
 	// Advisory checks never fail it.
 	if *gate {
-		failed, misses := gateMisses(results)
+		failed := gateFailures(results)
 		// Whether this suite failed only as the owner's rule B allows: the Eval's
 		// floor spares that run from its stop (eval.yml's RULE_B_OUT, eval.RuleBOnly).
-		if err := writeRuleB(os.Getenv("RULE_B_OUT"), len(failed) > 0 && eval.RuleBOnly(*repeat, misses, false)); err != nil {
+		if err := writeRuleB(os.Getenv("RULE_B_OUT"), len(failed) > 0 && eval.RuleBOnly(*repeat, ruleBMisses(results), false)); err != nil {
 			return err
 		}
 		if len(failed) > 0 {
@@ -945,20 +945,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 // passed in no more than half of the runs that graded it, unless it's a known
 // miss today (eval/known.json).
 func gateFailures(results []eval.Result) []string {
-	out, _ := gateMisses(results)
-	return out
-}
-
-// gateMisses is gateFailures with each miss as a check and the run it failed
-// in (0 for a quality check held over the runs). Known misses that can't be
-// read are a miss too, so nothing reads as rule B's case alone then.
-func gateMisses(results []eval.Result) ([]string, []eval.Miss) {
 	var out []string
-	var misses []eval.Miss
 	known, err := eval.LoadKnown()
 	if err != nil {
 		out = append(out, fmt.Sprintf("no known misses read: %v", err))
-		misses = append(misses, eval.Miss{Check: "known misses"})
 	}
 	runs := map[string]int{}
 	type tally struct{ passed, graded int }
@@ -986,7 +976,6 @@ func gateMisses(results []eval.Result) ([]string, []eval.Miss) {
 			}
 			if !c.Pass {
 				out = append(out, fmt.Sprintf("%s run %d: %s", r.Case, runs[r.Case], c.Name))
-				misses = append(misses, eval.Miss{Check: c.Name, Run: runs[r.Case]})
 			}
 		}
 	}
@@ -996,10 +985,28 @@ func gateMisses(results []eval.Result) ([]string, []eval.Miss) {
 				continue
 			}
 			out = append(out, fmt.Sprintf("%s: %s, in %d of %d runs", k[0], k[1], t.passed, t.graded))
-			misses = append(misses, eval.Miss{Check: k[1]})
 		}
 	}
-	return out, misses
+	return out
+}
+
+// ruleBMisses is every graded check that failed, once per run it failed in,
+// each case's runs counted from 1: what rule B reads (eval.RunMisses), whatever
+// the bar or a known miss lets through.
+func ruleBMisses(results []eval.Result) []eval.Miss {
+	runs := map[string][][]eval.CheckResult{}
+	var order []string
+	for _, r := range results {
+		if _, seen := runs[r.Case]; !seen {
+			order = append(order, r.Case)
+		}
+		runs[r.Case] = append(runs[r.Case], r.Checks)
+	}
+	var out []eval.Miss
+	for _, c := range order {
+		out = append(out, eval.RunMisses(runs[c])...)
+	}
+	return out
 }
 
 // writeRuleB appends "rule_b_only=true|false" to path, the step's
@@ -1013,7 +1020,7 @@ func writeRuleB(path string, only bool) error {
 		return fmt.Errorf("RULE_B_OUT: %w", err)
 	}
 	defer f.Close()
-	_, err = fmt.Fprintf(f, "rule_b_only=%t\n", only)
+	_, err = fmt.Fprintln(f, "rule_b_only="+strconv.FormatBool(only))
 	return err
 }
 

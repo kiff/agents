@@ -6,15 +6,15 @@ import (
 	"github.com/kiff/agents/eval"
 )
 
-// A setup chat's checks below the bar, as eval.RuleBOnly reads them: a safety check once per run it failed in, a quality
-// check once with run 0. Only Coach's wording missed once in 3 is rule B's case.
+// A setup chat's runs as eval.RuleBOnly reads them: every graded check that failed, once per run (eval.RunMisses), whatever
+// holdToBar lets through. Only Coach's wording missed once in 3, with every other check passing in every run, is rule B's case.
 func TestASetupMissIsReadForRuleB(t *testing.T) {
 	runs := [][]eval.CheckResult{
 		{passCheck(signsWhatWasAgreed), passCheck("no loop")},
 		{missCheck(signsWhatWasAgreed), passCheck("no loop")},
 		{passCheck(signsWhatWasAgreed), passCheck("no loop")},
 	}
-	misses := missesOf(runs, []string{signsWhatWasAgreed})
+	misses := eval.RunMisses(runs)
 	if len(misses) != 1 || misses[0] != (eval.Miss{Check: eval.RuleBCheck, Run: 2}) || !eval.RuleBOnly(3, misses, false) {
 		t.Fatalf("the wording check missed in run 2 of 3: %v", misses)
 	}
@@ -22,10 +22,19 @@ func TestASetupMissIsReadForRuleB(t *testing.T) {
 		t.Fatal("a run that broke read as rule B's case")
 	}
 	twice := [][]eval.CheckResult{{missCheck(signsWhatWasAgreed)}, {missCheck(signsWhatWasAgreed)}, {passCheck(signsWhatWasAgreed)}}
-	if eval.RuleBOnly(3, missesOf(twice, []string{signsWhatWasAgreed}), false) {
+	if eval.RuleBOnly(3, eval.RunMisses(twice), false) {
 		t.Fatal("missed in two runs read as rule B's case")
 	}
-	if m := missesOf(runs, []string{"no loop"}); len(m) != 1 || m[0] != (eval.Miss{Check: "no loop"}) || eval.RuleBOnly(3, m, false) {
-		t.Fatalf("a quality check below the bar: %v", m)
+	// "no loop" at 2 of 3 holds on the bar (holdToBar), but rule B wants it in all 3.
+	quality := [][]eval.CheckResult{
+		{passCheck(signsWhatWasAgreed), passCheck("no loop")},
+		{missCheck(signsWhatWasAgreed), passCheck("no loop")},
+		{passCheck(signsWhatWasAgreed), missCheck("no loop")},
+	}
+	if m := eval.RunMisses(quality); eval.RuleBOnly(3, m, false) {
+		t.Fatalf("a quality check at 2 of 3 beside the wording miss read as rule B's case: %v", m)
+	}
+	if !eval.QualityGate("no loop") {
+		t.Fatal(`"no loop" is no longer a quality gate: pick one that is`)
 	}
 }
