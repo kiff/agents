@@ -28,7 +28,7 @@
   "suites": {
     "connect": {
       "about": "Coach connects an app by its key, with its tools and Card in one approval: the desk and billing setup chats, and the replays of setups that failed an owner.",
-      "steps": ["Setup on the second vendor, a desk by its key", "Setup on billing, invoices that stay drafts", "Replay, introductions from a list"]
+      "steps": ["Setup on the second vendor, a desk by its key", "Setup on billing, invoices that stay drafts", "Replay, introductions from a list", "Replay, introductions with the first approval held"]
     },
     "plan-words": {
       "about": "What Coach says of an app's sign-in before it, as planque's grant has it: never narrower or wider than planque told it (Google Sheets in English and French, Gmail in English).",

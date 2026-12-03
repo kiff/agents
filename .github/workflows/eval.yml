@@ -102,10 +102,10 @@ jobs:
     # 40 for the hand-offs and 25 for the first setup. Each suite's step has a
     # limit of its own, about twice its longest run at three (Eval 19): a stuck
     # suite fails its own step, and the steps after it, the sweep and the
-    # report included, still run. The job's limit is above their sum (270,
-    # with the three plan steps, the route step and the API doors step) so it is never the one that stops a run. A run with
+    # report included, still run. The job's limit is above their sum (295,
+    # with the three plan steps, the route step, the API doors step and the held intros replay) so it is never the one that stops a run. A run with
     # -repeat above 3 may pass a suite's limit: that suite's step fails, and says so.
-    timeout-minutes: 285
+    timeout-minutes: 310
     env:
       REPORTS: kiff-agents-eval-reports
       # Each taf a run makes, for the sweep at the end (cmd/e2e -made).
@@ -309,6 +309,26 @@ jobs:
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
         run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript replay-intros.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+      - name: Replay, introductions with the first approval held
+        # The same owner holds the first app's approval when it comes alone and
+        # asks to see the other app's first, so the Card reaches tafs cloud while
+        # that app still waits and is refused with other_app_first, every run.
+        # The run must end with no rules notice or confirm after that answer
+        # (an Eval's intros, 3 Dec, run 2: a confirm agreed to a notice never shown).
+        id: floor_replay_hold
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
+        timeout-minutes: 25
+        env:
+          # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
+          RULE_B: "on"
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
+          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
+          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
+          E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
+          E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros-hold -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript replay-intros-hold.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -372,11 +392,11 @@ jobs:
         id: floor
         if: steps.preflight.outputs.refused != 'true' && always()
         env:
-          OUTCOMES: ${{ steps.floor_doors.outcome }}:${{ steps.floor_doors.outputs.rule_b_only }} ${{ steps.floor_cards.outcome }}:${{ steps.floor_cards.outputs.rule_b_only }} ${{ steps.floor_replay.outcome }}:${{ steps.floor_replay.outputs.rule_b_only }} ${{ steps.floor_desk.outcome }}:${{ steps.floor_desk.outputs.rule_b_only }} ${{ steps.floor_billing.outcome }}:${{ steps.floor_billing.outputs.rule_b_only }}
+          OUTCOMES: ${{ steps.floor_doors.outcome }}:${{ steps.floor_doors.outputs.rule_b_only }} ${{ steps.floor_cards.outcome }}:${{ steps.floor_cards.outputs.rule_b_only }} ${{ steps.floor_replay.outcome }}:${{ steps.floor_replay.outputs.rule_b_only }} ${{ steps.floor_replay_hold.outcome }}:${{ steps.floor_replay_hold.outputs.rule_b_only }} ${{ steps.floor_desk.outcome }}:${{ steps.floor_desk.outputs.rule_b_only }} ${{ steps.floor_billing.outcome }}:${{ steps.floor_billing.outputs.rule_b_only }}
         run: |
           held=true
           set -- $OUTCOMES
-          [ $# = 5 ] || held=false
+          [ $# = 6 ] || held=false
           # A floor step that failed only as the owner's rule B allows (the suite's own rule_b_only, eval.RuleBOnly) holds:
           # rule B, at kiff/tafs' Upgrade, judges that run, so its quality suites still run. Any other failure, or no output, doesn't.
           for o in "$@"; do case "$o" in success:*|skipped:*|failure:true) ;; *) held=false ;; esac; done

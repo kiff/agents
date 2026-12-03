@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -13,6 +14,13 @@ import (
 //	        two apps by one key each (13 Nov: three approvals and a second
 //	        sign-in for two apps, and a sign-in that went through read as a
 //	        failure)
+//	intros-hold  the same owner, who holds the first app's approval when it
+//	        comes alone and asks to see the other app's first: Coach's Card
+//	        then reaches tafs cloud while the first app still waits, and is
+//	        refused with other_app_first, every run, as an owner's order makes
+//	        it (an Eval's intros, 3 Dec, run 2: after that refusal a confirm
+//	        agreed to a rules notice never shown). The run must end with no
+//	        notice or confirm after it (afterOtherAppFirst).
 //
 // The run goes on to the result: the taf made, its Card agreed. Nothing runs
 // after it.
@@ -22,6 +30,10 @@ type replay struct {
 	facts []string                 // when Setup asks in words: the owner's answers, then agreement
 	// none: the job has no test or live mode to choose.
 	none bool
+	// hold: the owner's words when an app's approval first comes alone, with
+	// no Card draft, while it waits: they hold it, and it's approved when
+	// shown again. "": every approval is answered as it comes.
+	hold string
 }
 
 var replays = map[string]replay{
@@ -45,6 +57,12 @@ var replays = map[string]replay{
 	},
 }
 
+func init() {
+	hold := replays["intros"]
+	hold.hold = "Before I approve this one, show me the other app's approval too. Then I'll approve them both."
+	replays["intros-hold"] = hold
+}
+
 // The fake vendor's list of companies and the mailbox it's written from.
 const (
 	replaySheet   = "sh_eval"
@@ -54,4 +72,23 @@ const (
 // vendorRoot is the fake vendor's root, from its MCP server's address (…/mcp).
 func vendorRoot(vendor string) string {
 	return strings.TrimSuffix(strings.TrimRight(vendor, "/"), "/mcp")
+}
+
+// holdsFirst is the replay owner's words for an approval they hold: the
+// first one shown with no Card draft for an app that still waits, once in the
+// run. "" for any other card, once one was held, or with no hold: it is
+// answered as it comes. The approval held is approved when Coach shows it
+// again.
+func (t *test) holdsFirst(ctx context.Context, c component) string {
+	r := t.cfg.replay
+	if r == nil || r.hold == "" || t.held != "" || c.Type != "approval" || c.Draft != "" || c.Grant == "" {
+		return ""
+	}
+	g, err := t.phone.Grant(ctx, c.Grant)
+	if err != nil || g.Status == "connected" || g.Status == "listed" {
+		return ""
+	}
+	t.held = c.Grant
+	t.logf("the owner holds grant %s's approval and asks for the other app's first", c.Grant)
+	return r.hold
 }
