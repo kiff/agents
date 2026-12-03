@@ -759,6 +759,14 @@ tafs cloud asks later, with ids only, and KIFF answers from its purchase case.
 - **A failed read is an error**, never a status. So is an answer that isn't
   KIFF's: another proposal, a value KIFF doesn't give, or money on a pay that
   isn't done. The key never appears in one.
+- **The turn that says it can't buy:** tafs cloud tells the chat with a
+  service run in the pay's own session, started with `no_tools: true`
+  (`run.Run.NoTools`). The runner offers that run no tool at all, so the model
+  request has none, and a call its model names anyway reaches no tool. It's
+  this run only: the session's next run has its tools again.
+  - `no_tools` is a flag, not a list, so nothing can widen it to one tool.
+  - It needs a `session_id` and an input, `as=service`, and no aside,
+    attachments, `only` or `chat`. Anything else is a 400.
 
 ## Chat
 
