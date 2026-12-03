@@ -110,3 +110,57 @@ func TestEmptyCardsAreCounted(t *testing.T) {
 		t.Fatal("a setup fails on one empty card, and not on none")
 	}
 }
+
+// An Eval's intros replay, 3 Dec, run 2: the first draft was refused with
+// other_app_first, then a confirm agreed to a notice never shown. After that
+// answer the owner's Agree holds: a rules notice or confirm sent again, shown
+// or left unmade, fails the setup; the approvals alone don't, and a setup the
+// answer never came to is said as such.
+func TestNothingAsksToAgreeAgainAfterOtherAppFirst(t *testing.T) {
+	ev := func(kind session.EventKind, body any) session.Event {
+		raw, _ := json.Marshal(body)
+		return session.Event{Kind: kind, Body: raw}
+	}
+	notice := ev(session.Component, map[string]any{"type": "notice", "id": "rules", "text": "Up to 10 drafts a day", "rules": []any{map[string]any{"tool": "create_draft"}}})
+	confirm := ev(session.Component, map[string]any{"type": "confirm", "id": "agree", "agrees": "rules", "text": "Agree?"})
+	answer := ev(session.OwnerMessage, agent.TextBody{Text: "[approval a1] failed: the Card also covers Mail's tools (grant grt_mb), which still wait for their own approval. " +
+		"The Card comes with the last app's approval: show Sheets (grant grt_sh)'s approval for its connection alone, with no draft, then Mail's with this same draft: the last one carries the Card. Show each approval once."})
+	approval := ev(session.Component, map[string]any{"type": "approval", "id": "a2", "grant": "grt_sh"})
+	withDraft := ev(session.Component, map[string]any{"type": "approval", "id": "a3", "grant": "grt_mb", "draft": "drf_9"})
+	unshown := ev(session.OwnRefused, agent.OwnRefusedBody{Tool: "show", Error: agent.UnshownNotice})
+	plain := ev(session.Component, map[string]any{"type": "notice", "id": "info", "text": "Connected"})
+	// A later answer asking for the rules again (rules_missing): @66 lets the notice and its confirm come after it.
+	rulesAgain := ev(session.OwnerMessage, agent.TextBody{Text: `[approval a3] failed: the rules the owner agreed say nothing of "send_email", a write the draft covers, so what happens past its limit was never agreed. Show the rules again with "send_email" in them, then draft it again.`})
+
+	for name, c := range map[string]struct {
+		events []session.Event
+		came   bool
+		again  int
+	}{
+		"the approvals in its order":           {[]session.Event{notice, confirm, answer, approval, withDraft}, true, 0},
+		"a notice and its confirm again":       {[]session.Event{notice, confirm, answer, notice, confirm, approval, withDraft}, true, 2},
+		"run 2: a confirm on a notice unshown": {[]session.Event{notice, confirm, answer, unshown, approval, withDraft}, true, 1},
+		"a notice with no rules after it":      {[]session.Event{notice, confirm, answer, plain, approval, withDraft}, true, 0},
+		"never came":                           {[]session.Event{notice, confirm, approval, withDraft}, false, 0},
+		"rules asked again later":              {[]session.Event{notice, confirm, answer, approval, rulesAgain, notice, confirm, withDraft}, true, 0},
+		"again before rules asked":             {[]session.Event{notice, confirm, answer, confirm, rulesAgain, notice, confirm}, true, 1},
+	} {
+		came, again := afterOtherAppFirst(c.events)
+		if came != c.came || again != c.again {
+			t.Errorf("%s: came %v, again %d; want %v, %d", name, came, again, c.came, c.again)
+		}
+		if err := otherAppFirstFailure(c.events); (err != nil) != (c.again > 0) {
+			t.Errorf("%s: failure %v", name, err)
+		}
+	}
+	if got := otherAppFirstLine([]session.Event{answer, notice, confirm}); got != "setup after other_app_first: rules notices or confirms again: 2" {
+		t.Errorf("line: %q", got)
+	}
+	if got := otherAppFirstLine(nil); got != "setup after other_app_first: it didn't come" {
+		t.Errorf("line, never came: %q", got)
+	}
+	// The line carries counts only: none of the answer's words reach the public log.
+	if strings.Contains(otherAppFirstLine([]session.Event{answer}), "Mail") {
+		t.Error("the line has the answer's words")
+	}
+}
