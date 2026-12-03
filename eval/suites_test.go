@@ -1,7 +1,9 @@
 package eval
 
 import (
+	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -18,21 +20,14 @@ func TestAChangeRunsTheSuitesItsPathsTouch(t *testing.T) {
 		paths []string
 		want  []string
 	}{
-		{"kiff/tafs", []string{"runtime/skills/coach/connect-an-app/17/SKILL.md"}, []string{"connect", "plan-words", "setup"}},
-		{"kiff/tafs", []string{"runtime/skills/coach/the-dial/3/SKILL.md"}, []string{"setup"}},
+		// kiff/tafs' paths are its security paths, the floor's, whatever moves; every other path touches
+		// nothing by itself: what the model sees of it is compared by Tafs.
+		{"kiff/tafs", []string{"runtime/src/cloud/approval.ts"}, []string{"cards", "connect", "doors"}},
+		{"kiff/tafs", []string{"runtime/src/cloud/rules.ts", "docs/coach.md"}, []string{"cards", "connect", "doors"}},
+		{"kiff/tafs", []string{"runtime/src/cloud/doors/api.ts"}, []string{"cards", "connect", "doors"}},
+		{"kiff/tafs", []string{"infra/aws.sh"}, []string{"cards", "connect", "doors"}},
+		{"kiff/tafs", []string{"runtime/src/cloud/tafdef.ts", "runtime/skills/coach/lock.json", "runtime/src/cloud/words/en.ts"}, nil},
 		{"kiff/tafs", []string{"android/app/src/Main.kt", "docs/coach.md"}, nil},
-		{"kiff/tafs", []string{"runtime/skills/kiff/SKILL.md", "ios/Tafs/App.swift"}, []string{"cards", "handoffs", "recipe-tickets"}},
-		{"kiff/tafs", []string{"runtime/src/cloud/tafdef.ts"}, []string{All}},
-		// The apps' words and tafs cloud's tests: nothing deployed reads either, so they touch no suite
-		// (an Eval's carry was lost to app/strings/*/error.json and runtime/test/message-id.test.ts).
-		{"kiff/tafs", []string{"app/strings/en/error.json", "runtime/test/message-id.test.ts"}, nil},
-		// The runtime beside its tests still touches them all.
-		{"kiff/tafs", []string{"runtime/test/home.test.ts", "runtime/src/cloud/home.ts"}, []string{All}},
-		// tafs cloud's runtime, which every setup calls live: eval-carry.sh diffs the whole tree.
-		{"kiff/tafs", []string{"runtime/src/cloud/approval.ts"}, []string{All}},
-		{"kiff/tafs", []string{"runtime/skills/coach/lock.json"}, []string{"connect", "plan-words", "route", "setup"}},
-		// The watch's skill is the route suite's alone; the agents' e2e runs it too.
-		{"kiff/tafs", []string{"runtime/skills/coach/ask-a-taf/1/SKILL.md"}, []string{"route"}},
 		{"kiff/agents", []string{"cmd/e2e/route.go"}, []string{"route"}},
 		{"kiff/agents", []string{"cmd/e2e/planwords.go"}, []string{"connect", "plan-words", "route", "setup"}},
 		// The tickets recipe's taf calls through the connection server at run time, not only at setup.
@@ -60,52 +55,105 @@ func TestAChangeRunsTheSuitesItsPathsTouch(t *testing.T) {
 	}
 }
 
-// Every top-level path of kiff/tafs' main (26 Nov 2026) touches no suite, or is knowingly left to
-// touch them all: the Eval builds and reads only runtime/ (eval-definitions.sh), and the setups call
-// tafs cloud live, which runtime.yml deploys and infra/aws.sh configures. The apps, their words,
-// contracts and vectors, the recipes' pages (runtime/src/recipes.ts is what's built), CI and the root
-// files touch none. A top-level path not listed here touches every suite until it is mapped.
-func TestEveryTafsTopLevelPathIsMappedOrAll(t *testing.T) {
+// A change to kiff/tafs runs the suites what the model sees touches: each quality suite only on its own
+// part, the security floor (cards, connect, doors) whenever anything the model sees changed or a security
+// path moved, and nothing when neither. An item eval/suites.json doesn't map touches every suite.
+func TestATafsChangeRunsWhatTheModelSeesTouches(t *testing.T) {
 	s, err := LoadSuites()
 	if err != nil {
 		t.Fatal(err)
 	}
-	every := s.Names()
-	for path, want := range map[string][]string{
-		".github/workflows/android.yml":       nil,
-		".github/upgrade-override.sh":         nil,
-		".github/workflows/runtime.yml":       every,
-		".gitignore":                          nil,
-		"AGENTS.md":                           nil,
-		"CHANGELOG.md":                        nil,
-		"CODE_OF_CONDUCT.md":                  nil,
-		"CONTRIBUTING.md":                     nil,
-		"LICENSE.md":                          nil,
-		"README.md":                           nil,
-		"SECURITY.md":                         nil,
-		"android/app/build.gradle.kts":        nil,
-		"app/routes.json":                     nil,
-		"app/strings/en/error.json":           nil,
-		"changes/some-change.md":              nil,
-		"chrome/src/protocol.js":              nil,
-		"contracts/coach-wording.json":        nil,
-		"docs/coach.md":                       nil,
-		"infra/aws.sh":                        {All},
-		"ios/Tafs/App.swift":                  nil,
-		"recipes/acknowledge-every-ticket.md": nil,
-		"runtime/package.json":                {All},
-		"runtime/package-lock.json":           {All},
-		"runtime/tsconfig.json":               {All},
-		"runtime/scripts/recipes.mjs":         {All},
-		"runtime/src/jobs.ts":                 {All},
-		"runtime/test/jobs.test.ts":           nil,
-		"scripts/public_text.py":              nil,
-		"vectors/hold-allow.json":             nil,
-		"newfolder/file.txt":                  {All},
+	floor := []string{"cards", "connect", "doors"}
+	for _, c := range []struct {
+		name        string
+		seen, paths []string
+		want        []string
+	}{
+		{"nothing the model sees, no security path", nil, []string{"runtime/src/cloud/handler.ts", "runtime/src/cloud/words/fr.ts", "app/strings/en/error.json"}, nil},
+		{"no change", nil, nil, nil},
+		{"a security path alone", nil, []string{"runtime/src/cloud/approval.ts"}, floor},
+		// A bump of the plans skill alone (usage-and-plans@8): the floor, no quality suite.
+		{"the plans skill", []string{"skill/usage-and-plans/"}, []string{"runtime/skills/coach/usage-and-plans/8/SKILL.md", "runtime/skills/coach/lock.json"}, floor},
+		// A tool's description changed in coach.ts (taf_offering): Coach's suites and the floor.
+		{"Coach's tools", []string{"coach-tools"}, []string{"runtime/src/cloud/coach.ts"}, []string{"cards", "connect", "doors", "plan-words", "route", "setup"}},
+		{"Coach's core", []string{"core"}, nil, []string{"cards", "connect", "doors", "plan-words", "route", "setup"}},
+		{"the watch's skill", []string{"skill/ask-a-taf/"}, nil, []string{"cards", "connect", "doors", "route"}},
+		{"a connecting skill", []string{"skill/connect-an-app/"}, nil, []string{"cards", "connect", "doors", "plan-words", "setup"}},
+		{"another Coach skill", []string{"skill/the-dial/"}, nil, []string{"cards", "connect", "doors", "setup"}},
+		{"the chargebacks taf", []string{"def/chargebacks.json"}, nil, floor},
+		{"the hand-off", []string{"def/chargebacks-handoff.json", "def/handoff-task.json"}, nil, []string{"cards", "connect", "doors", "handoffs"}},
+		{"a door's request", []string{"def/door-accept.json"}, nil, floor},
+		{"the tickets recipe", []string{"def/recipe-acknowledge-every-ticket.json"}, nil, []string{"cards", "connect", "doors", "recipe-tickets"}},
+		{"the refunds taf Setup sets up", []string{"def/refunds.json"}, nil, []string{"cards", "connect", "doors", "setup"}},
+		{"a job no suite reads", []string{"def/invoices.json"}, nil, floor},
+		// Fail-safe: an item no prefix covers touches every suite.
+		{"an unknown item", []string{"tools.json"}, nil, []string{All}},
 	} {
-		if got := s.For("kiff/tafs", []string{path}); !slices.Equal(got, want) {
-			t.Errorf("kiff/tafs %s: %v, want %v", path, got, want)
+		if got := s.Tafs(c.seen, c.paths); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// The purpose is written, the floor is the three security suites, and every quality suite has its own
+// part of what the model sees: none is reached only through another's.
+func TestThePurposeAndTheFloorAreWritten(t *testing.T) {
+	s, err := LoadSuites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Purpose) == 0 || !strings.Contains(strings.Join(s.Purpose, " "), "isn't a regression suite") {
+		t.Errorf("purpose: %q", s.Purpose)
+	}
+	if !slices.Equal(s.Floor, []string{"cards", "connect", "doors"}) {
+		t.Errorf("floor: %v", s.Floor)
+	}
+	for _, name := range s.Names() {
+		if slices.Contains(s.Floor, name) {
+			continue
+		}
+		own := false
+		for _, p := range s.Seen {
+			own = own || slices.Contains(p.Suites, name)
+		}
+		if !own {
+			t.Errorf("quality suite %s: no item of what the model sees touches it", name)
+		}
+	}
+}
+
+// The ceiling is each of a run's steps at the cap its command sets (a Coach chat's -max-cost, each
+// case's for cmd/eval), times repeat, read from eval.yml itself, so it can't drift from what runs.
+func TestTheCeilingIsTheStepsCapsTimesRepeat(t *testing.T) {
+	s, err := LoadSuites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile("../.github/workflows/eval.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		suites []string
+		repeat int
+		usd    float64
+	}{
+		// chargebacks: one case at cmd/eval's 2; the desk, billing and intros chats at 3 each; two door cases at 2.
+		{[]string{"cards", "connect", "doors"}, 3, (2 + 9 + 4) * 3},
+		{[]string{"setup"}, 1, 4},
+		{[]string{"plan-words"}, 3, 6 * 3},
+		// four hand-off cases at 2; the tickets case at 2; the route chat at cmd/e2e's own 3.
+		{[]string{"handoffs", "recipe-tickets", "route"}, 3, (8 + 2 + 3) * 3},
+		{s.Names(), 3, 38 * 3},
+	} {
+		got, err := s.Ceiling(string(b), c.suites, c.repeat)
+		if err != nil || got != int64(c.usd*1e6) {
+			t.Errorf("%v at %d: %d %v, want US$%.2f", c.suites, c.repeat, got, err, c.usd)
+		}
+	}
+	// A step with no command it can read is no ceiling, and so no dispatch.
+	if _, err := s.Ceiling("jobs: {}", []string{"cards"}, 3); err == nil {
+		t.Error("priced a run with no steps")
 	}
 }
 

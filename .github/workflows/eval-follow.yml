@@ -1,20 +1,30 @@
 name: Eval follows tafs
-# Each day: when kiff/tafs main's definition sources (what the Eval measures and
-# tafs' Upgrade rolls out) differ from what the recent Evals on main measured,
-# dispatch an Eval on tafs main (eval.yml's tafs_ref), so tafs' Upgrade gate
-# measures what's live without anyone pinning a ref by hand.
+# Each day: when what the model sees of kiff/tafs main differs from what the
+# recent Evals on main measured, dispatch an Eval of the suites that change
+# touches on tafs main (eval.yml's tafs_ref), so tafs' Upgrade gate measures
+# what's live without anyone pinning a ref by hand. eval/suites.json's purpose
+# says what the Eval is for; this follow spends only on that.
 #
-# Only the suites the change touches run, once (one dispatch, at the bar's
-# repeat of 3, below which no run counts for the gate). eval/suites.json maps
-# tafs' paths to suites (cmd/evalsuites), and the suites it doesn't touch carry
-# their last pass (infra/eval-carry.sh), so the gate still reads a whole Eval.
-# All suites run only when a path touches every suite, or when another suite has
-# no pass to carry (none in the last 7 days, or one a change has touched since).
+# What a change touches is infra/eval-touched.sh's: what the model sees
+# (infra/eval-seen.sh: Coach's core, Coach's tools, each skill Coach uses, each
+# definition the Eval reads), compared item by item with the newest Eval that
+# ran. The security floor (cards, connect, doors) runs whenever any of it
+# changed, or a security path moved (approval.ts, rules.ts, doors/,
+# infra/aws.sh); each quality suite only when its own part changed. Nothing
+# changed that the model sees: nothing runs, and the last passes carry.
 #
-# The sources are kiff/tafs' own list, read from its upgrade.yml, so the two
-# never drift. Nothing is dispatched while an Eval is queued or running, or when
-# a recent Eval that ran already measured these sources: a red stays red until
-# tafs changes them again, or someone dispatches by hand. With the Eval workflow
+# Only the touched suites run, once (one dispatch, at the bar's repeat of 3,
+# below which no run counts for the gate), and the suites it doesn't touch
+# carry their last pass (infra/eval-carry.sh), so the gate still reads a whole
+# Eval. A run of every suite is the owner's to ask for, never this follow's:
+# when a change touches every suite (or what it touched can't be read, which
+# counts as every suite), or another suite has no pass to carry, it dispatches
+# nothing, fails, and says what to dispatch by hand. Every dispatch first writes
+# its ceiling, what its agents' runs may spend (cmd/evalsuites -ceiling).
+#
+# Nothing is dispatched while an Eval is queued or running, or when a recent
+# Eval that ran already measured tafs main's runtime: a red stays red until tafs
+# changes it again, or someone dispatches by hand. With the Eval workflow
 # disabled, the dispatch fails, and so does this run, with why.
 on:
   schedule:
@@ -29,7 +39,8 @@ concurrency:
 jobs:
   follow:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Each export of what the model sees builds tafs' runtime (about two minutes), and the carry may export a few.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,17 +49,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Has tafs main moved past the recent Evals, and which suites does it touch?
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Has what the model sees of tafs main moved past the recent Evals, and which suites does it touch?
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           git clone --quiet https://github.com/kiff/tafs tafs
           main=$(git -C tafs rev-parse HEAD)
-          line=$(grep -m1 -oE 'sources="[^"]+"' tafs/.github/workflows/upgrade.yml || true)
-          sources=${line#sources=\"}; sources=${sources%\"}
-          if [ -z "$sources" ]; then
-            echo "::error::kiff/tafs' upgrade.yml names no definition sources (sources=\"...\"): nothing to compare"; exit 1
-          fi
           # An Eval queued or running measures first.
           busy=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&per_page=20" \
             --jq '[.workflow_runs[] | select(.status != "completed")] | length')
@@ -56,12 +65,11 @@ jobs:
             echo "An Eval is queued or running: nothing dispatched." >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
           # The recent Evals on main that measured something: of all suites or some, at the bar's repeat and with no
-          # override, not cancelled or skipped, whose eval job ran (a scheduled night on Bedrock fails its
-          # scheduled-on-bedrock job and measures nothing), and that neither refused to start ("Can this run open the
-          # gate?") nor ended uncounted ("A run of some suites counts only on earlier passes"): such a run measured
-          # nothing the gate reads, so it never stalls the follow. If any of the rest measured tafs main's sources,
-          # they've been measured, green or red: nothing is dispatched. The newest one's commit is where "what changed"
-          # starts.
+          # override, not cancelled or skipped, whose eval job ran, and that neither refused to start ("Can this run
+          # open the gate?") nor ended uncounted ("A run of some suites counts only on earlier passes"): such a run
+          # measured nothing the gate reads, so it never stalls the follow. If any of the rest measured tafs main's
+          # runtime as it is (runtime/ and infra/aws.sh, everything the model sees is built from), it's been measured,
+          # green or red: nothing is dispatched. The newest one's tafs commit is where "what changed" starts.
           checked=0 base="" last=""
           while read -r rid rsha rconclusion; do
             [ -n "$rid" ] || continue
@@ -74,9 +82,8 @@ jobs:
             measured=$(infra/eval-ref.sh "$rid" "$rsha" 2>/dev/null || true)
             git -C tafs cat-file -e "$measured^{commit}" 2>/dev/null || measured=""
             if [ -z "$base" ] && [ -n "$measured" ]; then base=$measured last="${measured:0:12} (run $rid, $rconclusion)"; fi
-            # shellcheck disable=SC2086 # the sources are space-separated paths
-            if [ -n "$measured" ] && git -C tafs diff --quiet "$measured" "$main" -- $sources; then
-              echo "tafs main \`${main:0:12}\` has the sources an Eval already measured at \`${measured:0:12}\` (run $rid, $rconclusion): nothing dispatched." >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$measured" ] && git -C tafs diff --quiet "$measured" "$main" -- runtime/ infra/aws.sh; then
+              echo "tafs main \`${main:0:12}\` has the runtime an Eval already measured at \`${measured:0:12}\` (run $rid, $rconclusion): nothing dispatched." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             [ "$checked" -lt 10 ] || break
@@ -84,25 +91,36 @@ jobs:
             --jq '.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "skipped")
               | select(.display_title | (contains(", override ") or contains(", repeat ")) | not)
               | "\(.id) \(.head_sha) \(.conclusion)"')
-          # The suites tafs' change since the newest Eval that ran touches (eval/suites.json; an unmapped path touches
-          # every suite). With no Eval to start from, all of them.
+          # The suites tafs' change since the newest Eval that ran touches (infra/eval-touched.sh: what the model sees,
+          # and the security paths; anything it can't read counts as every suite). With no Eval to start from, all.
           go build -o "$RUNNER_TEMP/evalsuites" ./cmd/evalsuites
           if [ -n "$base" ]; then
-            suites=$(git -C tafs diff --name-only "$base" "$main" | "$RUNNER_TEMP/evalsuites" -repo kiff/tafs)
+            suites=$(infra/eval-touched.sh tafs "$base" "$main")
           else
             suites=all
           fi
           if [ -z "$suites" ]; then
-            echo "tafs main \`${main:0:12}\` changed since \`${base:0:12}\` touches no suite: nothing dispatched." >> "$GITHUB_STEP_SUMMARY"
+            echo "Nothing the model sees changed from tafs \`${base:0:12}\` to main \`${main:0:12}\`, and no security path moved: nothing dispatched, the last passes carry." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # Some suites count for the gate only when every other suite carries a pass (infra/eval-carry.sh, as
-          # eval.yml's preflight decides it). If one can't, all suites run, once.
-          if [ "$suites" != all ]; then
-            if ! TAFS_REF_MEASURED=$main infra/eval-carry.sh ",${suites// /},"; then
-              echo "Another suite has no pass to carry (above), so all suites run." >> "$GITHUB_STEP_SUMMARY"
-              suites=all
-            fi
+          # A run of every suite is the owner's to ask for, never this follow's: say what to dispatch, and fail.
+          by_hand="dispatch eval.yml by hand with suites all, repeat 3 and tafs_ref $main (its ceiling: $("$RUNNER_TEMP/evalsuites" -ceiling -asked all -repeat 3 || echo unknown))"
+          if [ "$suites" = all ]; then
+            echo "::error::tafs main ${main:0:12} touches every suite (since ${last:-no Eval}): nothing dispatched. A run of every suite is the owner's go: $by_hand."
+            echo "tafs main \`${main:0:12}\` touches every suite (since ${last:-no Eval}): nothing dispatched. A run of every suite is the owner's go: $by_hand." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
+          # Some suites count for the gate only when every other suite carries a pass (infra/eval-carry.sh, as
+          # eval.yml's preflight decides it). If one can't, a run of these couldn't open the gate: nothing is spent.
+          if ! TAFS_REF_MEASURED=$main infra/eval-carry.sh ",${suites// /},"; then
+            echo "::error::Another suite has no pass to carry (above), so a run of $suites couldn't open the gate: nothing dispatched. A run of every suite is the owner's go: $by_hand."
+            echo "Another suite has no pass to carry (above), so a run of **$suites** couldn't open the gate: nothing dispatched. A run of every suite is the owner's go: $by_hand." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          # The ceiling first: what the dispatched run's agents may spend. A run that can't be priced isn't dispatched.
+          if ! ceiling=$("$RUNNER_TEMP/evalsuites" -ceiling -asked "$suites" -repeat 3); then
+            echo "::error::The run of $suites can't be priced (above): nothing dispatched."; exit 1
+          fi
+          echo "Ceiling of the run of **$suites** at repeat 3: **$ceiling** on its agents' runs (each step's cap, times 3; the judges aren't in it, and a chat's cap holds for each of Coach's runs in it)." >> "$GITHUB_STEP_SUMMARY"
           gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites="$suites" -f repeat=3
-          echo "Dispatched an Eval of **$suites** on tafs main \`${main:0:12}\`: none of the last $checked Evals that ran measured its sources (the newest: ${last:-none})." >> "$GITHUB_STEP_SUMMARY"
+          echo "Dispatched an Eval of **$suites** on tafs main \`${main:0:12}\`: what the model sees changed since the newest Eval that ran (${last:-none})." >> "$GITHUB_STEP_SUMMARY"
