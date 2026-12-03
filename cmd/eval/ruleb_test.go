@@ -61,6 +61,6 @@ func TestAGateMissIsReadForRuleB(t *testing.T) {
 		t.Fatalf("the step's output reads %q", b)
 	}
 	if err := writeRuleB("", true); err != nil {
-		t.Fatalf("with no RULE_B_OUT, nothing is written: %v", err)
+		t.Fatalf("with no output file, nothing is written: %v", err)
 	}
 }

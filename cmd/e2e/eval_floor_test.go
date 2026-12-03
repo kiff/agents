@@ -67,9 +67,14 @@ func TestTheFloorRunsFirstAndAFailureSkipsTheQualitySuites(t *testing.T) {
 				if id == nil || !read[id[1]] {
 					t.Errorf("the floor's %q isn't read by %q", st, check)
 				}
-				// It says whether it failed only as rule B allows (eval.RuleBOnly), which the check reads as its output.
-				if !strings.Contains(body, `RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/`) || !strings.Contains(held, "steps."+id[1]+".outputs.rule_b_only") {
+				// It says whether it failed only as rule B allows (eval.RuleBOnly), which the check reads as its output. The
+				// switch is in its env: its command starts with `go run`, the line kiff/tafs' upgrade-rule-b.sh reads the
+				// repeat from (its grep for "go run ./cmd/(e2e|eval) " at the start of a script line).
+				if !strings.Contains(body, "\n          RULE_B: \"on\"\n") || !strings.Contains(held, "steps."+id[1]+".outputs.rule_b_only") {
 					t.Errorf("the floor's %q doesn't tell the check whether it failed only as rule B allows", st)
+				}
+				if !regexp.MustCompile(`(?m)^ *(run: )?go run \./cmd/(e2e|eval) .*-repeat "\$\{\{ inputs\.repeat \|\| '3' \}\}"`).MatchString(body) {
+					t.Errorf("the floor's %q has no line that starts `go run ./cmd/…` with its repeat: upgrade-rule-b.sh can't read it", st)
 				}
 				if strings.Contains(body, "steps.floor.outputs.held") {
 					t.Errorf("the floor's %q waits on the floor", st)

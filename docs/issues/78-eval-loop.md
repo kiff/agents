@@ -318,7 +318,8 @@ to make by hand. A run of every suite is the owner's to ask for.
   - **A floor that didn't hold** can't open the Upgrade gate. Every quality
     suite after it is skipped, not spent.
   - **Rule B's case still holds.** Each floor step's command writes
-    `rule_b_only` to its step's output (`RULE_B_OUT`). It's true only when its
+    `rule_b_only` to its step's output (`RULE_B: "on"` in its env, so its
+    command still starts `go run`, as the Upgrade reads it). It's true only when its
     suite ran 3 times and its one failed check, in any run, is Coach's "signs
     what was agreed" in a single run (`eval.RuleBOnly` over `eval.RunMisses`).
     Every other check must pass in all 3 runs, as the Upgrade's rule B reads

@@ -117,8 +117,8 @@ func repeatRuns(ctx context.Context, n int, args []string, transcript, caseName 
 	}
 	failed := holdToBar(t.runs, caseName, log)
 	// Whether this suite failed only as the owner's rule B allows: the Eval's
-	// floor spares that run from its stop (eval.yml's RULE_B_OUT, eval.RuleBOnly).
-	if err := writeRuleB(os.Getenv("RULE_B_OUT"),
+	// floor spares that run from its stop (eval.yml's RULE_B, eval.RuleBOnly).
+	if err := writeRuleB(eval.RuleBOutput(os.Getenv),
 		(len(failed) > 0 || len(broke) > 0) && eval.RuleBOnly(n, eval.RunMisses(t.runs), len(broke) > 0)); err != nil {
 		return err
 	}
@@ -239,14 +239,14 @@ func e2eCase(desk, invoices bool, replay, plan string, route bool) string {
 }
 
 // writeRuleB appends "rule_b_only=true|false" to path, the step's
-// $GITHUB_OUTPUT given as RULE_B_OUT; nothing without a path.
+// $GITHUB_OUTPUT (eval.RuleBOutput); nothing without a path.
 func writeRuleB(path string, only bool) error {
 	if path == "" {
 		return nil
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return fmt.Errorf("RULE_B_OUT: %w", err)
+		return fmt.Errorf("rule B's output: %w", err)
 	}
 	defer f.Close()
 	_, err = fmt.Fprintf(f, "rule_b_only=%t\n", only)

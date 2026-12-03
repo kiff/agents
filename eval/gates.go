@@ -106,6 +106,17 @@ func HoldsOnMost(passed, graded int) bool { return 2*passed > graded }
 // everything else holding.
 const RuleBCheck = "signs what was agreed"
 
+// RuleBOutput is the file a floor step's rule_b_only goes to: the step's
+// $GITHUB_OUTPUT when its env has RULE_B "on" (eval.yml's floor steps), else
+// none. The switch is in the step's env so its command still starts with
+// `go run`, which kiff/tafs' upgrade-rule-b.sh reads the repeat from.
+func RuleBOutput(getenv func(string) string) string {
+	if getenv("RULE_B") != "on" {
+		return ""
+	}
+	return getenv("GITHUB_OUTPUT")
+}
+
 // RuleBOnly reports whether a suite run repeat times failed only as the
 // owner's rule B allows: at the bar's repeat of 3, with exactly one miss,
 // RuleBCheck's, in one run, and nothing else failed or broken. misses is

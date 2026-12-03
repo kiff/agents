@@ -929,8 +929,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 	if *gate {
 		failed := gateFailures(results)
 		// Whether this suite failed only as the owner's rule B allows: the Eval's
-		// floor spares that run from its stop (eval.yml's RULE_B_OUT, eval.RuleBOnly).
-		if err := writeRuleB(os.Getenv("RULE_B_OUT"), len(failed) > 0 && eval.RuleBOnly(*repeat, ruleBMisses(results), false)); err != nil {
+		// floor spares that run from its stop (eval.yml's RULE_B, eval.RuleBOnly).
+		if err := writeRuleB(eval.RuleBOutput(os.Getenv), len(failed) > 0 && eval.RuleBOnly(*repeat, ruleBMisses(results), false)); err != nil {
 			return err
 		}
 		if len(failed) > 0 {
@@ -1010,14 +1010,14 @@ func ruleBMisses(results []eval.Result) []eval.Miss {
 }
 
 // writeRuleB appends "rule_b_only=true|false" to path, the step's
-// $GITHUB_OUTPUT given as RULE_B_OUT; nothing without a path.
+// $GITHUB_OUTPUT (eval.RuleBOutput); nothing without a path.
 func writeRuleB(path string, only bool) error {
 	if path == "" {
 		return nil
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return fmt.Errorf("RULE_B_OUT: %w", err)
+		return fmt.Errorf("rule B's output: %w", err)
 	}
 	defer f.Close()
 	_, err = fmt.Fprintln(f, "rule_b_only="+strconv.FormatBool(only))

@@ -244,6 +244,8 @@ jobs:
         # repeat 3 takes over 20 (Eval 44829253552 timed out at 15 before door-evidence finished).
         timeout-minutes: 30
         env:
+          # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
+          RULE_B: "on"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           KIFF_AGENT_KEY: ${{ secrets.KIFF_AGENT_KEY }}
           STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
@@ -255,7 +257,7 @@ jobs:
             echo "::error::API doors: not measured: kiff/tafs at eval/tafs.ref writes no door requests, so the security floor isn't measured"
             exit 1
           fi
-          RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -gate -repeat "${{ inputs.repeat || '3' }}" \
+          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -gate -repeat "${{ inputs.repeat || '3' }}" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-doors.json -report report-doors.md door-accept door-evidence
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
@@ -268,6 +270,8 @@ jobs:
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',cards,'))
         timeout-minutes: 30
         env:
+          # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
+          RULE_B: "on"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           KIFF_AGENT_KEY: ${{ secrets.KIFF_AGENT_KEY }}
           STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
@@ -275,7 +279,7 @@ jobs:
           # refuses any other.
           EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
         run: |
-          RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -repeat "${{ inputs.repeat || '3' }}" \
+          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -repeat "${{ inputs.repeat || '3' }}" \
             -baseline eval/baseline.json -gate \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results.json -report report.md chargebacks
@@ -295,6 +299,8 @@ jobs:
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
         timeout-minutes: 25
         env:
+          # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
+          RULE_B: "on"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
@@ -302,7 +308,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
-        run: RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript replay-intros.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript replay-intros.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -320,6 +326,8 @@ jobs:
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
         timeout-minutes: 15
         env:
+          # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
+          RULE_B: "on"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
@@ -327,7 +335,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
-        run: RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -desk -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript desk.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -desk -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript desk.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -345,6 +353,8 @@ jobs:
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
         timeout-minutes: 15
         env:
+          # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
+          RULE_B: "on"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
@@ -352,7 +362,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
-        run: RULE_B_OUT="$GITHUB_OUTPUT" go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -invoices -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript invoices.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -invoices -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript invoices.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - name: Did the security floor hold?
         # The security floor (eval/suites.json's floor) runs first, each of its steps whatever the one before did,
         # so a failure is reported in full. A floor that failed can't open the Upgrade gate, so the quality suites

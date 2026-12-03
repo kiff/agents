@@ -55,3 +55,16 @@ func TestRunMissesCountsEveryFailedRun(t *testing.T) {
 		t.Fatalf("the wording miss alone: %v", got)
 	}
 }
+
+// Rule B's output goes to the step's $GITHUB_OUTPUT only when the step's env turns it on (eval.yml's floor steps).
+func TestRuleBOutputIsOnlyWhereTheStepTurnsItOn(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if got := RuleBOutput(env(map[string]string{"RULE_B": "on", "GITHUB_OUTPUT": "/out"})); got != "/out" {
+		t.Fatalf("on: %q", got)
+	}
+	for _, m := range []map[string]string{{"GITHUB_OUTPUT": "/out"}, {"RULE_B": "yes", "GITHUB_OUTPUT": "/out"}, {"RULE_B": "on"}} {
+		if got := RuleBOutput(env(m)); got != "" {
+			t.Fatalf("%v: %q", m, got)
+		}
+	}
+}
