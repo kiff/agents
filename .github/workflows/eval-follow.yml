@@ -123,6 +123,6 @@ jobs:
           if ! ceiling=$("$RUNNER_TEMP/evalsuites" -ceiling -asked "$suites" -repeat 3); then
             echo "::error::The run of $suites can't be priced (above): nothing dispatched."; exit 1
           fi
-          echo "Ceiling of the run of **$suites** at repeat 3: **$ceiling** on its agents' runs (each step's cap, times 3; the judges aren't in it, and a chat's cap holds for each of Coach's runs in it)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Ceiling of the run of **$suites** at repeat 3: **$ceiling** on its agents' runs (each step's cap: the floor's three times, each quality suite's once; the judges aren't in it, and a chat's cap holds for each of Coach's runs in it)." >> "$GITHUB_STEP_SUMMARY"
           gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites="$suites" -f repeat=3
           echo "Dispatched an Eval of **$suites** on tafs main \`${main:0:12}\`: what the model sees changed since the newest Eval that ran (${last:-none})." >> "$GITHUB_STEP_SUMMARY"

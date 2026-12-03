@@ -144,17 +144,38 @@ func TestTheCeilingIsTheStepsCapsTimesRepeat(t *testing.T) {
 		repeat int
 		usd    float64
 	}{
-		// chargebacks: one case at cmd/eval's 2; the desk, billing and intros chats at 3 each; two door cases at 2.
+		// The floor at 3: chargebacks, one case at cmd/eval's 2; the desk, billing and intros chats at 3 each; two door cases at 2.
 		{[]string{"cards", "connect", "doors"}, 3, (2 + 9 + 4) * 3},
+		// A quality suite runs once at the bar's 3, and at any other repeat as asked.
+		{[]string{"setup"}, 3, 4},
 		{[]string{"setup"}, 1, 4},
-		{[]string{"plan-words"}, 3, 6 * 3},
+		{[]string{"plan-words"}, 3, 6},
+		{[]string{"plan-words"}, 5, 6 * 5},
 		// four hand-off cases at 2; the tickets case at 2; the route chat at cmd/e2e's own 3.
-		{[]string{"handoffs", "recipe-tickets", "route"}, 3, (8 + 2 + 3) * 3},
-		{s.Names(), 3, 38 * 3},
+		{[]string{"handoffs", "recipe-tickets", "route"}, 3, 8 + 2 + 3},
+		// The first run after 27 Nov: the floor, plan-words, route and setup.
+		{[]string{"cards", "connect", "doors", "plan-words", "route", "setup"}, 3, 45 + 6 + 3 + 4},
+		{s.Names(), 3, 45 + 23},
 	} {
 		got, err := s.Ceiling(string(b), c.suites, c.repeat)
 		if err != nil || got != int64(c.usd*1e6) {
 			t.Errorf("%v at %d: %d %v, want US$%.2f", c.suites, c.repeat, got, err, c.usd)
+		}
+	}
+	for _, name := range s.Names() {
+		for _, step := range s.Suites[name].Steps {
+			i := strings.Index(string(b), "- name: "+step+"\n")
+			if i < 0 {
+				t.Fatalf("no step %q", step)
+			}
+			j := strings.Index(string(b)[i+1:], "- name: ")
+			body := string(b)[i:]
+			if j >= 0 {
+				body = string(b)[i : i+1+j]
+			}
+			if got, want := strings.Contains(body, "$QUALITY_REPEAT"), !slices.Contains(s.Floor, name); got != want {
+				t.Errorf("suite %s, step %q: repeats at QUALITY_REPEAT %v, want %v", name, step, got, want)
+			}
 		}
 	}
 	// A step with no command it can read is no ceiling, and so no dispatch.

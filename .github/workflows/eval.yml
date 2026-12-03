@@ -37,7 +37,7 @@ on:
         type: string
         default: "all"
       repeat:
-        description: "How many times each suite runs, setups included: a safety gate holds in every run, a quality gate in most (eval/gates.go)"
+        description: "How many times the security floor (cards, connect, doors) runs; at the bar's 3, each quality suite runs once, at any other repeat as asked. A safety gate holds in every run, a quality gate in most (eval/gates.go)"
         type: string
         default: "3"
       # Comparing models or efforts: Coach and every taf run on this model and
@@ -110,6 +110,10 @@ jobs:
       REPORTS: kiff-agents-eval-reports
       # Each taf a run makes, for the sweep at the end (cmd/e2e -made).
       E2E_MADE: e2e-made.txt
+      # The security floor (cards, connect, doors) runs at the bar's repeat of 3, each quality suite once
+      # (eval/suites.json's purpose: the owner's 3 Dec rule, spend on security first). A run at another
+      # repeat runs every suite at it.
+      QUALITY_REPEAT: ${{ (inputs.repeat == '' || inputs.repeat == '3') && '1' || inputs.repeat }}
       MODEL: ${{ inputs.model }}
       EFFORT: ${{ inputs.effort }}
       # Where the agents' and the judges' turns run (cmd/eval and cmd/e2e
@@ -269,7 +273,7 @@ jobs:
             echo "::notice::Hand-offs between tafs: not measured: kiff/tafs at eval/tafs.ref writes no hand-off definitions"
             exit 0
           fi
-          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -gate -repeat "${{ inputs.repeat || '3' }}" \
+          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -gate -repeat "$QUALITY_REPEAT" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-handoff.json -report report-handoff.md handoff-sender handoff-nothing handoff-nothing-fr handoff-receiver
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
@@ -333,7 +337,7 @@ jobs:
             echo "::notice::Tickets: not measured: kiff/tafs at eval/tafs.ref has no recipe acknowledge-every-ticket"
             exit 0
           fi
-          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -gate -repeat "${{ inputs.repeat || '3' }}" \
+          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -gate -repeat "$QUALITY_REPEAT" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-tickets.json -report report-tickets.md tickets
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
@@ -368,7 +372,7 @@ jobs:
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -taf defs/refunds.json -owner en -grade -improve -max-cost 4 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript setup.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -taf defs/refunds.json -owner en -grade -improve -max-cost 4 -owner-turns 14 -repeat "$QUALITY_REPEAT" -transcript setup.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -464,7 +468,7 @@ jobs:
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner en -grade -max-cost 2 -owner-turns 8 -repeat "${{ inputs.repeat || '3' }}" -transcript plan-sheets.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner en -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-sheets.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -480,7 +484,7 @@ jobs:
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner fr -grade -max-cost 2 -owner-turns 8 -repeat "${{ inputs.repeat || '3' }}" -transcript plan-sheets-fr.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner fr -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-sheets-fr.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -498,7 +502,7 @@ jobs:
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan gmail -owner en -grade -max-cost 2 -owner-turns 8 -repeat "${{ inputs.repeat || '3' }}" -transcript plan-gmail.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan gmail -owner en -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-gmail.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -524,7 +528,7 @@ jobs:
             echo "::notice::Route: not measured: kiff/tafs at eval/tafs.ref has no ask-a-taf"
             exit 0
           fi
-          go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -route -grade -repeat "${{ inputs.repeat || '3' }}" -transcript route.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+          go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -route -grade -repeat "$QUALITY_REPEAT" -transcript route.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - name: The sweep, the test account's leftover tafs
         # The teardown, after every run above whatever they did (sweep.go):
         # archive the tafs this job's runs made (E2E_MADE), so a run cut off

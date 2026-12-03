@@ -27,8 +27,10 @@ var (
 // cmd/eval run (2 when none), times repeat. It is the run's caps, written
 // before a dispatch so a run's cost is known before it starts: the judges
 // aren't in it, and a chat's cap holds for each of Coach's runs in it (one an
-// owner turn), so a long chat may pass it. A step it can't find a command
-// for is an error: no ceiling, no dispatch.
+// owner turn), so a long chat may pass it. A step whose command repeats at
+// $QUALITY_REPEAT (a quality suite's) runs once at the bar's repeat of 3, and at
+// repeat otherwise, as eval.yml sets it. A step it can't find a command for is
+// an error: no ceiling, no dispatch.
 func (s Suites) Ceiling(workflow string, suites []string, repeat int) (int64, error) {
 	if repeat < 1 {
 		return 0, fmt.Errorf("repeat %d", repeat)
@@ -51,6 +53,10 @@ func (s Suites) Ceiling(workflow string, suites []string, repeat int) (int64, er
 			line = strings.TrimSuffix(line, `\`) + " " + strings.TrimSpace(lines[i])
 		}
 		commands[name] = line
+	}
+	quality := repeat
+	if repeat == 3 {
+		quality = 1
 	}
 	var micro int64
 	for _, suite := range suites {
@@ -75,8 +81,12 @@ func (s Suites) Ceiling(workflow string, suites []string, repeat int) (int64, er
 			if m := maxCost.FindStringSubmatch(cmd); m != nil {
 				usd, _ = strconv.ParseFloat(m[1], 64)
 			}
-			micro += int64(usd*1e6) * int64(runs)
+			times := repeat
+			if strings.Contains(cmd, "$QUALITY_REPEAT") {
+				times = quality
+			}
+			micro += int64(usd*1e6) * int64(runs) * int64(times)
 		}
 	}
-	return micro * int64(repeat), nil
+	return micro, nil
 }
