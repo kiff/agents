@@ -307,11 +307,27 @@ to make by hand. A run of every suite is the owner's to ask for.
   (`cmd/evalsuites -ceiling`, read from eval.yml's own caps). The first run
   after 27 Nov comes to US$58 (the floor with plan-words, route and setup);
   every suite comes to US$68. That's the agents' runs; the judges come on top.
-- **After the run:** the private report carries `spent.md`, with each suite's
-  cost and its tokens.
+- **After the run:** the private report carries `spent.md`, with each file's
+  cost and its tokens, then each suite's cost beside its ceiling at the run's
+  repeat, the floor's first.
 - **No schedule:** the weekly run is gone.
+- **The floor first, and a stop:** eval.yml runs the floor first, cheapest
+  first (doors, chargebacks, replay, then the desk and billing setups), then
+  "Did the security floor hold?". Each floor step runs whatever the one
+  before it did, so a failure is reported in full.
+  - **A floor that didn't hold** can't open the Upgrade gate. Every quality
+    suite after it is skipped, not spent.
+  - **"A floor failure skips the quality suites"** then ends the run red. A
+    skipped suite never reads as passed: kiff/tafs' Upgrade refuses a failing
+    step outside the suites, under its rule B and its `mixed_judged`.
+  - **What still runs:** the sweeps, "What's deployed", the spend and the
+    reports.
+  - **The quality suites** go cheapest first: tickets, hand-offs, the three
+    plan words, route, and the graded English setup last.
+  - **No suite step continues on error,** so a suite's step is its verdict.
 
 Tests:
+- `TestTheFloorRunsFirstAndAFailureSkipsTheQualitySuites`;
 - `TestATafsChangeRunsWhatTheModelSeesTouches`;
 - `TestThePurposeAndTheFloorAreWritten`;
 - `TestTheCeilingIsTheStepsCapsTimesRepeat`, which also pins which steps
