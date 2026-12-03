@@ -368,6 +368,33 @@ func TestAPaysRuleCarriesItsDeliveryAddress(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, why, tc.want)
 		}
 	}
+	// A figure is held only by a limit of its own unit, and a second address's number by nothing.
+	for _, extra := range []string{"At most 5 purchases an hour", "At most 15 purchases an hour", "At most €6 an hour", "Or to 5 rue Foch, Lyon"} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+lyon)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+			line("6 purchases a day"), line("Delivered only to 12 rue des Lilas, 69003 Lyon"), line(extra)}, ",")+`]}`); !strings.Contains(why, "but no rule carries it") {
+			t.Errorf("%s: %q", extra, why)
+		}
+	}
+	// A field is its own words: never inside a longer word or number.
+	for _, where := range []string{"Delivered only to 12 rue des Lilas, 69003 Lyonnes", "Delivered only to 112 rue des Lilas, 69003 Lyon", "Delivered only to 12 rue des Lilas, 690031 Lyon"} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+lyon)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+			line("6 purchases a day"), line(where)}, ",")+`]}`); !strings.Contains(why, "isn't in the words of a line naming browse_pay_k3") {
+			t.Errorf("%s: %q", where, why)
+		}
+	}
+	// A postcode that's an ordinary figure: cut only on the line that writes the address, so the same number elsewhere is a
+	// figure like any other.
+	sydney := `"deliver_to":{"line1":"1 George Street","postal_code":"2000","city":"Sydney","country":"AU"}`
+	for _, extra := range []string{"Up to €2000 a week", "At most 2000 purchases a month"} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+sydney)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+			line("6 purchases a day"), line("Delivered only to 1 George Street, 2000 Sydney"), line(extra)}, ",")+`]}`); !strings.Contains(why, "the notice says 2000, but no rule carries it") {
+			t.Errorf("%s: %q", extra, why)
+		}
+	}
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+sydney)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),
+		line("6 purchases a day"), line("Delivered only to 1 George Street, 2000 Sydney")}, ",")+`]}`); why != "" {
+		t.Errorf("Sydney, written right: %q", why)
+	}
 	// A limit never written, with a number of the street standing in for it: 6 rue des Lilas, and no 6 a day.
 	six := strings.Replace(lyon, "12 rue", "6 rue", 1)
 	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+six)+`,"lines":[`+strings.Join([]string{line("Up to €5 a purchase"), line("Up to €15 a day"),

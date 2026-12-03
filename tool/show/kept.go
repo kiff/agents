@@ -285,68 +285,85 @@ var writtenNumber = regexp.MustCompile(`\d(?:[\d\s.,\x{00a0}\x{202f}']*\d)?`)
 
 // payFiguresHeld refuses a notice whose rules have a checkout pay when its words say a figure no rule carries: a pay's
 // limits are its purchase rule, drafted from the rules, so a figure only the words give is held by nothing (30 Nov, a
-// test purchase: "At most 5 EUR a purchase and 15 EUR a day" over a pay's rules carrying only a count). A figure is
-// held when it's a rule's limit, in the Card's units or a hundredth of them (5 for 500 cents), or KIFF's own count.
+// test purchase: "At most 5 EUR a purchase and 15 EUR a day" over a pay's rules carrying only a count). A figure written
+// as money (beside its currency) is held only by an amount's limit, in the Card's units or a hundredth of them (5 for
+// 500 cents); a plain number only by a count's limit or KIFF's own count.
 //
-// A pay's delivery address is written as the owner gave it (its first line, postcode and city, and its name, second
-// line and region when given), else the notice is refused naming the field; those words then come out of the text
-// before any figure is read, so a street's number never stands in for a limit, nor holds a figure no rule carries.
+// A pay's delivery address is written as the owner gave it, on one of its lines (a Card line naming the pay, or, with
+// no lines, a line of the text): its first line, postcode and city, and its name, second line and region when given,
+// each as its own words, with no letter, digit or currency beside it. Else the notice is refused naming the field. Its
+// words are cut from that line alone before any figure is read, so a street's number never holds a figure no rule
+// carries, and a postcode's number elsewhere is a figure like any other.
 //
 // It also refuses a pay's notice that leaves out one of the pay's own limits: the owner agrees to the purchase rule by
 // its words, so each figure the Card will hold is written (3 Dec, a Card revision: "The Card's limits don't change",
 // with no figure, reached Agree). A limit of 0 is the rule's mode, said in words, and needn't be. Each limit is written
-// on a Card line that names the pay (with lines), an amount as money (beside its currency) and a count as a plain
-// number, so a count of 5 never writes a limit of 5 euros.
+// on a Card line that names the pay (with lines), an amount as money and a count as a plain number, so a count of 5
+// never writes a limit of 5 euros.
 func payFiguresHeld(rules []Rule, text string, lines []Line) error {
 	pay := ""
 	var payRule Rule
-	held := map[float64]bool{kiffsCount: true}
+	money := map[float64]bool{}
+	plain := map[float64]bool{kiffsCount: true}
 	for _, r := range rules {
 		if pay == "" && checkoutPay.MatchString(strings.ToLower(strings.TrimSpace(r.Tool))) {
 			pay, payRule = r.Tool, r
 		}
 		for _, l := range r.Limits {
-			if l.Limit != nil {
-				held[float64(*l.Limit)] = true
-				held[float64(*l.Limit)/100] = true
+			if l.Limit == nil {
+				continue
+			}
+			if sumPattern.MatchString(l.Quantity) {
+				money[float64(*l.Limit)], money[float64(*l.Limit)/100] = true, true
+			} else {
+				plain[float64(*l.Limit)] = true
 			}
 		}
 	}
 	if pay == "" {
 		return nil
 	}
-	if err := addressWritten(pay, payRule.DeliverTo, text); err != nil {
-		return err
+	// The pay's own lines: its Card lines with lines, else the text's lines.
+	var own []string
+	if len(lines) > 0 {
+		for _, l := range lines {
+			if l.Kept == KeptCard && slices.Contains(l.Tools, pay) {
+				own = append(own, l.Text)
+			}
+		}
+	} else {
+		own = strings.Split(text, "\n")
 	}
-	text = cutAddress(payRule.DeliverTo, text)
+	if a := payRule.DeliverTo; a != nil {
+		at, err := addressLine(pay, a, own)
+		if err != nil {
+			return err
+		}
+		cut := cutAddress(a, own[at])
+		text = strings.Replace(text, own[at], cut, 1)
+		own[at] = cut
+	}
 	for _, f := range figuresIn(text) {
-		if !anyHeld(f.written, held) {
-			return fmt.Errorf("the notice says %s, but no rule carries it: %s pays a checkout, and its purchase rule is drafted from the rules, so a figure only the words give is held by nothing. "+
+		if held := map[bool]map[float64]bool{true: money, false: plain}[f.money]; !anyHeld(f.written, held) {
+			return fmt.Errorf("the notice says %s, but no rule carries it: %s pays a checkout, and its purchase rule is drafted from the rules, so a figure only the words give is held by nothing (an amount by an amount's limit, a count by a count's). "+
 				"Put each of its limits in %s's rules (each purchase: sum(amount), call; a day's amount: sum(amount), calendar_day; a day's purchases: count, calendar_day; an hour's: count, rolling_1h; each over refuse), in the Card's units, and show the notice again", f.written, pay, pay)
 		}
 	}
-	// Where the pay's limits are read: its own Card lines when the notice has lines, else the whole text.
-	where, missing := text, "the notice doesn't say"
+	missing := "the notice doesn't say"
 	if len(lines) > 0 {
-		var own []string
-		for _, l := range lines {
-			if l.Kept == KeptCard && slices.Contains(l.Tools, pay) {
-				own = append(own, cutAddress(payRule.DeliverTo, l.Text))
-			}
-		}
-		where, missing = strings.Join(own, "\n"), "no Card line naming "+pay+" says"
+		missing = "no Card line naming " + pay + " says"
 	}
-	written := figuresIn(where)
+	written := figuresIn(strings.Join(own, "\n"))
 	for _, l := range payRule.Limits {
 		if l.Limit == nil || *l.Limit == 0 {
 			continue
 		}
-		money := sumPattern.MatchString(l.Quantity)
-		own, as := map[float64]bool{float64(*l.Limit): true}, "a plain number"
-		if money {
-			own, as = map[float64]bool{float64(*l.Limit) / 100: true, float64(*l.Limit): true}, "money, beside its currency (€5)"
+		isMoney := sumPattern.MatchString(l.Quantity)
+		held, as := map[float64]bool{float64(*l.Limit): true}, "a plain number"
+		if isMoney {
+			held, as = map[float64]bool{float64(*l.Limit) / 100: true, float64(*l.Limit): true}, "money, beside its currency (€5)"
 		}
-		if !slices.ContainsFunc(written, func(f figure) bool { return f.money == money && anyHeld(f.written, own) }) {
+		if !slices.ContainsFunc(written, func(f figure) bool { return f.money == isMoney && anyHeld(f.written, held) }) {
 			return fmt.Errorf("%s %s's limit %s, %d (%s), written as %s: the owner agrees to a purchase rule by its words, so the notice writes every limit its Card will hold, in digits, "+
 				"on a Card line naming %s, a change's notice too, with the ones that don't change. Write each of %s's limits and show the notice again", missing, pay, l.Quantity, *l.Limit, l.Window, as, pay, pay)
 		}
@@ -360,8 +377,10 @@ type figure struct {
 	money   bool
 }
 
+const currencies = `€|\$|£|\b(?:eur|usd|gbp)`
+
 var (
-	currencyBefore = regexp.MustCompile(`(?i)(?:€|\$|£|\b(?:eur|usd|gbp))\s?$`)
+	currencyBefore = regexp.MustCompile(`(?i)(?:` + currencies + `)\s?$`)
 	currencyAfter  = regexp.MustCompile(`(?i)^\s?(?:€|\$|£|(?:eur|euros?|usd|gbp|dollars?)\b)`)
 )
 
@@ -387,32 +406,60 @@ func addressFields(a *Address) []addressField {
 		func(f addressField) bool { return strings.TrimSpace(f.value) == "" })
 }
 
-// addressPattern matches a field's words in a notice, whatever its case and however its spaces are written.
+// addressPattern matches a field as its own words in a notice, whatever its case and however its spaces are written:
+// no letter, digit or currency touches it on either side (RE2 has no lookaround, so the edges are matched as groups 1
+// and 2 and kept when it's cut).
 func addressPattern(value string) *regexp.Regexp {
 	words := strings.Fields(value)
 	for i, w := range words {
 		words[i] = regexp.QuoteMeta(w)
 	}
-	return regexp.MustCompile(`(?i)` + strings.Join(words, `[\s\x{00a0}\x{202f}]+`))
+	edge := `[^\p{L}\p{N}€$£]`
+	return regexp.MustCompile(`(?i)(^|` + edge + `)` + strings.Join(words, `[\s\x{00a0}\x{202f}]+`) + `(` + edge + `|$)`)
 }
 
-// addressWritten says which of a pay's delivery address fields the notice doesn't write as the owner gave it, or nil.
-func addressWritten(pay string, a *Address, text string) error {
-	for _, f := range addressFields(a) {
-		if !addressPattern(f.value).MatchString(text) {
-			return fmt.Errorf("the notice doesn't write %s's delivery address as the owner gave it: its %s, %q, isn't in the words. "+
-				"The owner agrees to where purchases go by the notice, so it writes the address as deliver_to has it (line1, postal_code and city, and name, line2 and region when given), on the Card's line, and show the notice again", pay, f.name, f.value)
+// addressWritten says whether line writes a field as its own words, with no currency word beside it.
+func addressWritten(f addressField, line string) bool {
+	for _, at := range addressPattern(f.value).FindAllStringSubmatchIndex(line, -1) {
+		before, after := line[:at[3]], line[at[4]:]
+		if !currencyBefore.MatchString(before) && !currencyAfter.MatchString(after) {
+			return true
 		}
 	}
-	return nil
+	return false
 }
 
-// cutAddress takes a delivery address's fields out of text, so their numbers are never read as figures.
-func cutAddress(a *Address, text string) string {
-	for _, f := range addressFields(a) {
-		text = addressPattern(f.value).ReplaceAllString(text, " ")
+// addressLine is the first of the pay's lines that writes each of its address's fields as given, or an error naming
+// the first field the line that comes closest doesn't write.
+func addressLine(pay string, a *Address, lines []string) (int, error) {
+	fields := addressFields(a)
+	most, missing := 0, fields[0]
+	for i, line := range lines {
+		written, first := 0, addressField{}
+		for _, f := range fields {
+			if addressWritten(f, line) {
+				written++
+			} else if first.name == "" {
+				first = f
+			}
+		}
+		if written == len(fields) {
+			return i, nil
+		}
+		if written > most {
+			most, missing = written, first
+		}
 	}
-	return text
+	return -1, fmt.Errorf("the notice doesn't write %s's delivery address as the owner gave it: its %s, %q, isn't in the words of a line naming %s. "+
+		"The owner agrees to where purchases go by the notice, so one Card line naming %s writes the address as deliver_to has it (line1, postal_code and city, and name, line2 and region when given), and show the notice again", pay, missing.name, missing.value, pay, pay)
+}
+
+// cutAddress takes a delivery address's fields out of the line that writes it, so their numbers are never read as figures.
+func cutAddress(a *Address, line string) string {
+	for _, f := range addressFields(a) {
+		line = addressPattern(f.value).ReplaceAllString(line, "$1 $2")
+	}
+	return line
 }
 
 // readings are the values a written number may be, as anyHeld reads it.
