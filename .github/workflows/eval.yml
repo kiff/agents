@@ -302,10 +302,11 @@ jobs:
           STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
           EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
         run: |
+          # Doors are the security floor's: a floor that can't be measured counts against the run, never as a pass.
           if [ ! -f defs/door-accept.json ] || [ ! -f defs/door-evidence.json ]; then
-            echo "API doors: **not measured**. kiff/tafs at eval/tafs.ref writes no door requests." >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice::API doors: not measured: kiff/tafs at eval/tafs.ref writes no door requests"
-            exit 0
+            echo "API doors: **not measured**. kiff/tafs at eval/tafs.ref writes no door requests, so the security floor isn't measured and this run is red." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::API doors: not measured: kiff/tafs at eval/tafs.ref writes no door requests, so the security floor isn't measured"
+            exit 1
           fi
           go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -gate -repeat "${{ inputs.repeat || '3' }}" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
