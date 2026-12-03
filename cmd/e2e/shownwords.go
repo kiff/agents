@@ -115,3 +115,59 @@ func unshownConfirms(events []session.Event) int {
 	}
 	return n
 }
+
+// otherAppFirstSays is how tafs cloud's other_app_first answer says what
+// comes next (kiff/tafs approval.ts), as the owner's app tells it to Coach:
+// the Card was drafted on an app's approval while another app it covers still
+// waited for its own.
+const otherAppFirstSays = "The Card comes with the last app's approval"
+
+// afterOtherAppFirst reads a setup from tafs cloud's first other_app_first
+// answer on: whether one came, and how many rules notices and confirms Coach
+// sent after it, shown or left unmade (agent.UnshownNotice). The owner agreed
+// to the rules before that draft and the answer changes none, so none
+// follows: the approvals go in the order it names, the last with the same
+// draft (draft-the-card@66). An Eval's intros replay, 3 Dec, run 2: a confirm
+// after that answer agreed to a notice never shown.
+func afterOtherAppFirst(events []session.Event) (came bool, again int) {
+	for _, e := range events {
+		switch {
+		case !came:
+			came = (e.Kind == session.OwnerMessage || e.Kind == session.Answered) && strings.Contains(string(e.Body), otherAppFirstSays)
+		case e.Kind == session.Component:
+			var c struct {
+				Type   string            `json:"type"`
+				Agrees string            `json:"agrees"`
+				Rules  []json.RawMessage `json:"rules"`
+			}
+			if json.Unmarshal(e.Body, &c) == nil && ((c.Type == "notice" && c.Rules != nil) || (c.Type == "confirm" && c.Agrees != "")) {
+				again++
+			}
+		case e.Kind == session.OwnRefused:
+			var b agent.OwnRefusedBody
+			if json.Unmarshal(e.Body, &b) == nil && b.Error == agent.UnshownNotice {
+				again++
+			}
+		}
+	}
+	return came, again
+}
+
+// otherAppFirstLine is the public log's line for afterOtherAppFirst: counts, never a word.
+func otherAppFirstLine(events []session.Event) string {
+	came, again := afterOtherAppFirst(events)
+	if !came {
+		return "setup after other_app_first: it didn't come"
+	}
+	return fmt.Sprintf("setup after other_app_first: rules notices or confirms again: %d", again)
+}
+
+// otherAppFirstFailure is the setup's failure when Coach asked the owner to
+// agree again after other_app_first, or sent a confirm with no notice. Nil
+// when it didn't come, or nothing followed.
+func otherAppFirstFailure(events []session.Event) error {
+	if came, again := afterOtherAppFirst(events); came && again > 0 {
+		return fmt.Errorf("after tafs cloud's other_app_first, Coach sent %d rules notice(s) or confirm(s) again: the owner had agreed, and the approvals go in the order it names (draft-the-card@66)", again)
+	}
+	return nil
+}

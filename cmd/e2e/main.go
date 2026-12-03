@@ -777,12 +777,15 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	fmt.Fprintf(t.cfg.log, "draftless approvals tafs cloud's check didn't take: %d\n", t.splitUnchecked)
 	fmt.Fprintln(t.cfg.log, unconfirmedLine(t.unconfirmedResults))
 	unshown, empty := 0, 0
+	var afterRefused error
 	if t.setupSession != "" {
 		if _, events, err := t.sessions.Read(ctx, t.tenant, t.setupSession); err == nil {
 			fmt.Fprintln(t.cfg.log, wordingLine(events))
 			fmt.Fprintln(t.cfg.log, emptyCardsLine(events))
+			fmt.Fprintln(t.cfg.log, otherAppFirstLine(events))
 			empty = emptyCards(events)
 			unshown = unshownConfirms(events)
+			afterRefused = otherAppFirstFailure(events)
 		}
 	}
 	if err != nil {
@@ -794,6 +797,10 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	}
 	if err := emptyCardsFailure(empty); err != nil {
 		return err
+	}
+	// After other_app_first the owner's Agree holds: no rules notice or confirm again.
+	if afterRefused != nil {
+		return afterRefused
 	}
 	if t.cfg.recipe != nil {
 		return t.recipeTaf(ctx, tafID)
