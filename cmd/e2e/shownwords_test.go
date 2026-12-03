@@ -129,6 +129,8 @@ func TestNothingAsksToAgreeAgainAfterOtherAppFirst(t *testing.T) {
 	withDraft := ev(session.Component, map[string]any{"type": "approval", "id": "a3", "grant": "grt_mb", "draft": "drf_9"})
 	unshown := ev(session.OwnRefused, agent.OwnRefusedBody{Tool: "show", Error: agent.UnshownNotice})
 	plain := ev(session.Component, map[string]any{"type": "notice", "id": "info", "text": "Connected"})
+	// A later answer asking for the rules again (rules_missing): @66 lets the notice and its confirm come after it.
+	rulesAgain := ev(session.OwnerMessage, agent.TextBody{Text: `[approval a3] failed: the rules the owner agreed say nothing of "send_email", a write the draft covers, so what happens past its limit was never agreed. Show the rules again with "send_email" in them, then draft it again.`})
 
 	for name, c := range map[string]struct {
 		events []session.Event
@@ -140,6 +142,8 @@ func TestNothingAsksToAgreeAgainAfterOtherAppFirst(t *testing.T) {
 		"run 2: a confirm on a notice unshown": {[]session.Event{notice, confirm, answer, unshown, approval, withDraft}, true, 1},
 		"a notice with no rules after it":      {[]session.Event{notice, confirm, answer, plain, approval, withDraft}, true, 0},
 		"never came":                           {[]session.Event{notice, confirm, approval, withDraft}, false, 0},
+		"rules asked again later":              {[]session.Event{notice, confirm, answer, approval, rulesAgain, notice, confirm, withDraft}, true, 0},
+		"again before rules asked":             {[]session.Event{notice, confirm, answer, confirm, rulesAgain, notice, confirm}, true, 1},
 	} {
 		came, again := afterOtherAppFirst(c.events)
 		if came != c.came || again != c.again {

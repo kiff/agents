@@ -122,6 +122,27 @@ func unshownConfirms(events []session.Event) int {
 // waited for its own.
 const otherAppFirstSays = "The Card comes with the last app's approval"
 
+// rulesAgainSays is how a later tafs cloud answer asks for the rules again
+// (rules_missing, rules_required, rules_unagreed, pay_address_unwritten and
+// the like, read lower-cased): draft-the-card@66 lets a notice and its
+// confirm come after such an answer, so the count stops there.
+var rulesAgainSays = []string{"show the rules", "show its confirm"}
+
+// asksRulesAgain says whether an event is tafs cloud's answer asking for the
+// rules again.
+func asksRulesAgain(e session.Event) bool {
+	if e.Kind != session.OwnerMessage && e.Kind != session.Answered {
+		return false
+	}
+	body := strings.ToLower(string(e.Body))
+	for _, s := range rulesAgainSays {
+		if strings.Contains(body, s) {
+			return true
+		}
+	}
+	return false
+}
+
 // afterOtherAppFirst reads a setup from tafs cloud's first other_app_first
 // answer on: whether one came, and how many rules notices and confirms Coach
 // sent after it, shown or left unmade (agent.UnshownNotice). The owner agreed
@@ -134,6 +155,8 @@ func afterOtherAppFirst(events []session.Event) (came bool, again int) {
 		switch {
 		case !came:
 			came = (e.Kind == session.OwnerMessage || e.Kind == session.Answered) && strings.Contains(string(e.Body), otherAppFirstSays)
+		case asksRulesAgain(e):
+			return came, again
 		case e.Kind == session.Component:
 			var c struct {
 				Type   string            `json:"type"`
