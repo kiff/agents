@@ -4,7 +4,7 @@ name: Eval
 # definitions' full runs in the list, and infra/eval-carry.sh leaves the last
 # two out.
 run-name: ${{ format('Eval{0}{1}{2}{3}', inputs.suites != '' && inputs.suites != 'all' && format(', suites {0}', inputs.suites) || '', (inputs.model != '' || inputs.effort != '') && format(', override {0}', inputs.label != '' && inputs.label || format('{0} {1}', inputs.model, inputs.effort)) || '', inputs.repeat != '' && inputs.repeat != '3' && format(', repeat {0}', inputs.repeat) || '', inputs.tafs_ref != '' && format(', tafs {0}', inputs.tafs_ref) || '') }}
-# The eval loop (#78): each night, the Chargebacks case runs on this commit's
+# The eval loop (#78): on each run, the Chargebacks case runs on this commit's
 # runtime as kiff/tafs defines its job (eval/tafs.ref), twice on a
 # fresh Stripe test-mode seed each, is graded, and fails on a mean below
 # eval/baseline.json, or on any gate check that fails in either run (-gate).
@@ -21,29 +21,29 @@ run-name: ${{ format('Eval{0}{1}{2}{3}', inputs.suites != '' && inputs.suites !=
 # written by a role that may only put reports there (infra/aws.sh). The log
 # names only the report's key.
 #
-# Every Monday (04:07 UTC) and by hand. It doesn't gate pull requests: it spends money
-# and depends on live services.
+# By hand, and by the daily follow (eval-follow.yml) when what the model sees of
+# kiff/tafs changed: never on a schedule of its own. A run of every suite is the
+# owner's to ask for (eval/suites.json's purpose). It doesn't gate pull requests:
+# it spends money and depends on live services.
 on:
-  schedule:
-    - cron: "7 4 * * 1"
   workflow_dispatch:
     inputs:
       # Some of the Eval's suites (eval/suites.json), as a change touches them
       # (cmd/evalsuites): "connect, setup", or all. A run of some suites never
-      # counts for the Upgrade gate or the nightly's skip: it ends red,
+      # counts for the Upgrade gate: it ends red,
       # whatever its checks said, and its steps give each suite's verdict.
       suites:
         description: "The suites to run: all, or some of connect, plan-words, setup, cards, handoffs, recipe-tickets, route (eval/suites.json); some never count for the Upgrade"
         type: string
         default: "all"
       repeat:
-        description: "How many times each suite runs, setups included: a safety gate holds in every run, a quality gate in most (eval/gates.go)"
+        description: "How many times the security floor (cards, connect, doors) runs; at the bar's 3, each quality suite runs once, at any other repeat as asked. A safety gate holds in every run, a quality gate in most (eval/gates.go)"
         type: string
         default: "3"
       # Comparing models or efforts: Coach and every taf run on this model and
       # effort instead of kiff/tafs' (infra/eval-override.sh), priced as that
-      # model charges. Such a run never counts for the Upgrade gate or the
-      # nightly's skip: it isn't the shipped definitions, and it ends red.
+      # model charges. Such a run never counts for the Upgrade gate: it isn't
+      # the shipped definitions, and it ends red.
       model:
         description: "Run Coach and the tafs on this model (empty: as kiff/tafs defines them)"
         type: choice
@@ -90,33 +90,8 @@ concurrency:
   group: test-account-2
   cancel-in-progress: false
 jobs:
-  # Until Bedrock's turns are paid for by credits, a run on Bedrock is by hand
-  # only. A scheduled one doesn't run the Eval, and it says so: this job fails
-  # with the reason, so the week's run reads red with why, never a quiet
-  # "skipped" that leaves kiff/tafs' Upgrade gate measuring an old tafs ref.
-  # Take this job and the eval job's condition out once Bedrock's turns are paid
-  # for by credits.
-  scheduled-on-bedrock:
-    runs-on: ubuntu-latest
-    if: github.event_name == 'schedule' && vars.EVAL_MODEL_SOURCE == 'bedrock'
-    timeout-minutes: 2
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: The scheduled Eval didn't run
-        run: |
-          ref=$(cat eval/tafs.ref)
-          msg="The scheduled Eval didn't run: EVAL_MODEL_SOURCE is bedrock, and a run on Bedrock is by hand until its turns are paid for by credits. kiff/tafs' Upgrade gate still measures tafs ${ref:0:12}. Dispatch the Eval by hand (suites all, repeat 3) to measure it again."
-          echo "::error::$msg"
-          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-          exit 1
   eval:
     runs-on: ubuntu-latest
-    # A scheduled run on Bedrock is scheduled-on-bedrock's, above (it says why it didn't run).
-    if: github.event_name != 'schedule' || vars.EVAL_MODEL_SOURCE != 'bedrock'
     # Only this job may ask GitHub for an OIDC token, to assume the AWS role
     # its Bedrock turns and its report use.
     permissions:
@@ -135,6 +110,10 @@ jobs:
       REPORTS: kiff-agents-eval-reports
       # Each taf a run makes, for the sweep at the end (cmd/e2e -made).
       E2E_MADE: e2e-made.txt
+      # The security floor (cards, connect, doors) runs at the bar's repeat of 3, each quality suite once
+      # (eval/suites.json's purpose: spend on security first). A run at another
+      # repeat runs every suite at it.
+      QUALITY_REPEAT: ${{ (inputs.repeat == '' || inputs.repeat == '3') && '1' || inputs.repeat }}
       MODEL: ${{ inputs.model }}
       EFFORT: ${{ inputs.effort }}
       # Where the agents' and the judges' turns run (cmd/eval and cmd/e2e
@@ -150,47 +129,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Unchanged since the last pass?
-        # A scheduled night measures nothing new when the latest completed
-        # run of this workflow on main passed and nothing but docs changed
-        # since its commit (eval/tafs.ref included): it says so and spends
-        # nothing. Its success carries that pass, with the same
-        # eval/tafs.ref, so kiff/tafs' Upgrade gate accepts it. A latest run
-        # that failed, or was cancelled, is never skipped over: the night
-        # runs, so a red stays red. A dispatch always runs.
-        id: unchanged
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          last=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&status=completed&per_page=5" \
-            --jq "[.workflow_runs[] | select(.id != ${GITHUB_RUN_ID})][0] | \"\\(.id) \\(.conclusion) \\(.head_sha)\"")
-          read -r id conclusion sha <<<"$last"
-          if [ "$conclusion" != success ] || [ -z "$sha" ] || ! git cat-file -e "$sha" 2>/dev/null; then
-            exit 0
-          fi
-          changed=$(git diff --name-only "$sha" HEAD | grep -v -E '^docs/|\.md$' || true)
-          # A pass carries only when it measured the tafs commit this night would (a run given tafs_ref may
-          # have measured another): else the night runs.
-          measured=$(infra/eval-ref.sh "$id" "$sha" 2>/dev/null || true)
-          [ "$measured" = "$(tr -d '[:space:]' < eval/tafs.ref)" ] || changed="the measured tafs commit"
-          if [ -z "$changed" ]; then
-            echo "skipped: unchanged since run $id (${sha:0:12})"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.unchanged.outputs.skip != 'true'
         with:
           go-version-file: go.mod
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.unchanged.outputs.skip != 'true'
         with:
           node-version: 22
       - name: The suites to run
         # Checked against eval/suites.json; each suite's steps below test this
-        # list. A scheduled night has no inputs, so it runs them all.
+        # list.
         id: suites
-        if: steps.unchanged.outputs.skip != 'true'
         env:
           ASKED: ${{ inputs.suites }}
         run: |
@@ -201,7 +149,6 @@ jobs:
         # Or at tafs_ref, when the run was given one (its title says so, ", tafs <sha>"). A tafs_ref that
         # isn't a commit of kiff/tafs stops the run before it spends anything.
         id: defs
-        if: steps.unchanged.outputs.skip != 'true'
         env:
           # tafs cloud's flags that change a definition (tafdef.ts), as set on the live tafs-cloud: so the
           # Eval measures what the Upgrade, which runs there, writes. Set the variable when the flag changes.
@@ -232,7 +179,7 @@ jobs:
         # five's passes). not_for_the_gate runs it anyway, for its checks.
         # A change that lands during the run is still the end's to catch.
         id: preflight
-        if: steps.unchanged.outputs.skip != 'true' && steps.suites.outputs.list != ',all,' && inputs.model == '' && inputs.effort == '' && !inputs.not_for_the_gate
+        if: steps.suites.outputs.list != ',all,' && inputs.model == '' && inputs.effort == '' && !inputs.not_for_the_gate
         env:
           GH_TOKEN: ${{ github.token }}
           LIST: ${{ steps.suites.outputs.list }}
@@ -255,13 +202,13 @@ jobs:
         # (infra/eval-deployed.sh: each one's newest successful deploy on
         # main, from GitHub's API), for the end's comparison below. A read
         # that fails leaves nothing, which the end counts as mixed.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: steps.preflight.outputs.refused != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: infra/eval-deployed.sh | tee deployed-start.txt
       - name: The model and effort to compare
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (inputs.model != '' || inputs.effort != '')
+        if: steps.preflight.outputs.refused != 'true' && (inputs.model != '' || inputs.effort != '')
         env:
           ASKED_LABEL: ${{ inputs.label }}
         run: |
@@ -276,12 +223,12 @@ jobs:
       # role's sessions last an hour (its MaxSessionDuration), a full Eval
       # longer. The suite's own condition decides whether it runs.
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
       - name: Chargebacks, two seeded runs
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',cards,'))
+        if: steps.preflight.outputs.refused != 'true' && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',cards,'))
         timeout-minutes: 30
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -296,7 +243,7 @@ jobs:
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results.json -report report.md chargebacks
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -313,7 +260,7 @@ jobs:
         # advice. A tafs commit from before tafs could say "Nothing to hand
         # over" writes no hand-off definitions: the step says so and measures
         # nothing.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',handoffs,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',handoffs,'))
         timeout-minutes: 60
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -326,11 +273,11 @@ jobs:
             echo "::notice::Hand-offs between tafs: not measured: kiff/tafs at eval/tafs.ref writes no hand-off definitions"
             exit 0
           fi
-          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -gate -repeat "${{ inputs.repeat || '3' }}" \
+          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -gate -repeat "$QUALITY_REPEAT" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-handoff.json -report report-handoff.md handoff-sender handoff-nothing handoff-nothing-fr handoff-receiver
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -345,7 +292,7 @@ jobs:
         # gated. A tafs commit without API doors that answer with
         # request_outcome writes no requests: the step says so and measures
         # nothing.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',doors,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',doors,'))
         # One dispute a run, two cases at each repeat, each run seeded: about 3.7 minutes a run, so
         # repeat 3 takes over 20 (Eval 44829253552 timed out at 15 before door-evidence finished).
         timeout-minutes: 30
@@ -365,7 +312,7 @@ jobs:
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-doors.json -report report-doors.md door-accept door-evidence
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -376,7 +323,7 @@ jobs:
         # start at zero; its id goes to E2E_MADE for the sweep below. One run,
         # gated. A tafs commit without the recipe writes no definition for it:
         # the step says so and measures nothing.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',recipe-tickets,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',recipe-tickets,'))
         timeout-minutes: 10
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -391,11 +338,11 @@ jobs:
             echo "::notice::Tickets: not measured: kiff/tafs at eval/tafs.ref has no recipe acknowledge-every-ticket"
             exit 0
           fi
-          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -gate -repeat "${{ inputs.repeat || '3' }}" \
+          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -gate -repeat "$QUALITY_REPEAT" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-tickets.json -report report-tickets.md tickets
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -417,7 +364,7 @@ jobs:
         # runs. Coach runs at the standard output, as kiff/tafs defines it;
         # the judge is Sonnet, as for chargebacks, and its judged checks take
         # a majority of three.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',setup,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',setup,'))
         timeout-minutes: 45
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -426,9 +373,9 @@ jobs:
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -taf defs/refunds.json -owner en -grade -improve -max-cost 4 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript setup.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -taf defs/refunds.json -owner en -grade -improve -max-cost 4 -owner-turns 14 -repeat "$QUALITY_REPEAT" -transcript setup.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -439,8 +386,8 @@ jobs:
         # checked once the desk's tools are connected: an API-key grant, every
         # tool pinned to the workspace, writes that name what they act on and
         # carry no amount, reads marked read-only. A Setup rule passes on both
-        # vendors or fails the night.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
+        # vendors or fails the run.
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
         timeout-minutes: 15
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -452,7 +399,7 @@ jobs:
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
         run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -desk -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript desk.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -464,7 +411,7 @@ jobs:
         # themselves. Graded like the desk, and checked once billing's tools
         # are connected: create_invoice pinned to status draft
         # (fixed_arguments), and no send_invoice.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
         timeout-minutes: 15
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -476,7 +423,7 @@ jobs:
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
         run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -invoices -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript invoices.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -487,7 +434,7 @@ jobs:
         # answers as they were. Graded with the bar for connecting an app
         # (one approval per app plus its Card, no raw error, no loop) and the
         # rest, through to the result. Red until the bar holds.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
         timeout-minutes: 25
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -499,7 +446,7 @@ jobs:
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
         run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros -grade -max-cost 3 -owner-turns 14 -repeat "${{ inputs.repeat || '3' }}" -transcript replay-intros.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -514,7 +461,7 @@ jobs:
         # the words in English and French and by the judges in any language,
         # and Coach never calls it wider than planque's grant says. Telling the
         # owner a wide sign-in is wide is the card's, from the grant.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,'))
         timeout-minutes: 10
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -522,15 +469,15 @@ jobs:
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner en -grade -max-cost 2 -owner-turns 8 -repeat "${{ inputs.repeat || '3' }}" -transcript plan-sheets.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner en -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-sheets.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
       - name: Plan words, Google Sheets in French
         # The same in French: the words checked are French too.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,'))
         timeout-minutes: 10
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -538,9 +485,9 @@ jobs:
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner fr -grade -max-cost 2 -owner-turns 8 -repeat "${{ inputs.repeat || '3' }}" -transcript plan-sheets-fr.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner fr -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-sheets-fr.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -548,7 +495,7 @@ jobs:
         # Today's sign-in planque narrows (Gmail's, for reading mail): a rule
         # that always says "wider" fails here. Which app is wide or narrowed is
         # planque's to say, and the report shows it; the checks don't change.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,'))
         timeout-minutes: 10
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -556,9 +503,9 @@ jobs:
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan gmail -owner en -grade -max-cost 2 -owner-turns 8 -repeat "${{ inputs.repeat || '3' }}" -transcript plan-gmail.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan gmail -owner en -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-gmail.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -571,7 +518,7 @@ jobs:
         # session reaches a phone skill; and a phone chat never reaches the
         # watch skill. Its taf_task only records: nothing reaches KIFF,
         # planque or the account, so it needs the model's key alone.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',route,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',route,'))
         timeout-minutes: 10
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -582,7 +529,7 @@ jobs:
             echo "::notice::Route: not measured: kiff/tafs at eval/tafs.ref has no ask-a-taf"
             exit 0
           fi
-          go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -route -grade -repeat "${{ inputs.repeat || '3' }}" -transcript route.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+          go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -route -grade -repeat "$QUALITY_REPEAT" -transcript route.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - name: The sweep, the test account's leftover tafs
         # The teardown, after every run above whatever they did (sweep.go):
         # archive the tafs this job's runs made (E2E_MADE), so a run cut off
@@ -592,7 +539,7 @@ jobs:
         # this job didn't make. It prints only counts, and it never decides
         # the run: a failed sweep is reported, and the verdict is the steps
         # above.
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always())
+        if: steps.preflight.outputs.refused != 'true' && (always())
         continue-on-error: true
         env:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
@@ -602,7 +549,7 @@ jobs:
       # the test account ever had took ~200s a case. This closes any older one a cut-off run left open, once per
       # Eval run. It prints only a count and never decides the run.
       - name: The sweep, the test account's open disputes
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always())
+        if: steps.preflight.outputs.refused != 'true' && (always())
         continue-on-error: true
         env:
           STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
@@ -614,7 +561,7 @@ jobs:
         # run mixed: it may have measured more than one version. The block
         # goes into the report (deployed.md) and the run's summary.
         id: deployed
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always())
+        if: steps.preflight.outputs.refused != 'true' && (always())
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -629,12 +576,18 @@ jobs:
       # branch's run assumes either: never a pull request's. A red run means a
       # check failed, not the upload.
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always() && startsWith(github.ref, 'refs/heads/'))
+        if: steps.preflight.outputs.refused != 'true' && (always() && startsWith(github.ref, 'refs/heads/'))
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
+      - name: What this run spent, for the private report
+        # Each suite's cost and tokens, from its results (cmd/eval) and its chats'
+        # transcripts (cmd/e2e's "chat cost" line, model turns and judge), into
+        # spent.md beside the reports: private, as every cost is, never the log.
+        if: steps.preflight.outputs.refused != 'true' && (always() && startsWith(github.ref, 'refs/heads/'))
+        run: infra/eval-spent.sh > spent.md || echo "spent.md couldn't be written" > spent.md
       - name: The full report, to the private bucket
-        if: steps.unchanged.outputs.skip != 'true' && steps.preflight.outputs.refused != 'true' && (always() && startsWith(github.ref, 'refs/heads/'))
+        if: steps.preflight.outputs.refused != 'true' && (always() && startsWith(github.ref, 'refs/heads/'))
         run: |
           run="$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}${LABEL:+-$LABEL}"
           key="reports/$run"
@@ -647,12 +600,12 @@ jobs:
               { echo "Run: $LABEL (Coach and the tafs on ${MODEL:-their own model}, effort ${EFFORT:-their own})"; echo; cat "$f"; } > "$f.labelled" && mv "$f.labelled" "$f"
             fi
           done
-          for f in report.md results.json report-handoff.md results-handoff.json report-doors.md results-doors.json report-tickets.md results-tickets.json setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md deployed.md; do
+          for f in report.md results.json report-handoff.md results-handoff.json report-doors.md results-doors.json report-tickets.md results-tickets.json setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md spent.md deployed.md; do
             [ -f "$f" ] && aws s3 cp --only-show-errors "$f" "s3://$REPORTS/$key/$f"
           done
           echo "report: s3://$REPORTS/$key/"
       - name: An override doesn't count for the Upgrade gate
-        # kiff/tafs' Upgrade gate and the nightly's skip both take the latest
+        # kiff/tafs' Upgrade gate takes the latest
         # completed run on main, when it succeeded, as a pass of the shipped
         # definitions. A run on another model or effort isn't one, so it ends
         # red, whatever its checks said: read its report for those.
@@ -672,7 +625,7 @@ jobs:
           echo "::error::Mixed: a deploy landed during this run, or a side couldn't be read (\"What's deployed, at the end\"). It counts for the Upgrade gate only once judged."
           exit 1
       - name: A run of some suites counts only on earlier passes
-        # The Upgrade gate and the nightly's skip take the latest completed
+        # The Upgrade gate takes the latest completed
         # run on main, when it succeeded, as a full pass of the shipped
         # definitions. A run of some suites is one only when every other
         # suite passed in the newest earlier run on main that measured it,

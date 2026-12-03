@@ -10,19 +10,39 @@ import (
 
 // The Eval runs in suites (suites.json): each a few of eval.yml's steps, by
 // their names, over one area (connecting an app, setting up a taf, a taf
-// within its Cards, hand-offs, each recipe). A change runs only the suites
-// its paths touch; the full run, every suite, comes before an Upgrade.
+// within its Cards, hand-offs, each recipe). What it is for is suites.json's
+// first field: it gates Coach's definitions reaching every account and guards
+// the security and money rules; it isn't a regression suite for words or
+// plans. A change runs only the suites it touches. Of kiff/tafs, that is what
+// the model sees (infra/eval-seen.sh, Tafs): the security floor whenever any
+// of it changed or a security path moved, and each quality suite only when its
+// own part changed. A run of every suite is the owner's to ask for.
 
 //go:embed suites.json
 var suitesJSON []byte
 
 // Suites is the Eval's suites and which paths touch each.
 type Suites struct {
-	Suites map[string]Suite `json:"suites"`
+	// Purpose is what the Eval is for and what it isn't: read it before adding
+	// a suite, a step or a path.
+	Purpose []string         `json:"purpose"`
+	Suites  map[string]Suite `json:"suites"`
+	// Floor is the security suites: they run whenever anything the model sees
+	// of kiff/tafs changed, and whenever a security path moved, whatever else did.
+	Floor []string `json:"floor"`
+	// Seen maps what the model sees of kiff/tafs, item by item as
+	// infra/eval-seen.sh writes it (Coach's core, Coach's tools, each skill
+	// Coach uses, each definition the Eval reads), to the quality suites each
+	// item touches: the first prefix an item starts with decides, and an item
+	// no prefix covers touches every suite.
+	Seen []PathSuites `json:"seen"`
 	// Paths maps a repository's paths to the suites they touch: the first
 	// prefix a path starts with decides, and none (an empty list) means the
 	// path touches no suite (the apps, docs). A path no prefix covers, or a
-	// repository not listed, touches every suite.
+	// repository not listed, touches every suite. kiff/tafs lists only its
+	// security paths, the floor's whatever moves, and none for the rest:
+	// what the model sees of it is compared by Seen, not by its paths (the
+	// definitions' modules import 141 of tafs cloud's 154 files).
 	Paths map[string][]PathSuites `json:"paths"`
 }
 
@@ -47,16 +67,73 @@ func LoadSuites() (Suites, error) {
 	if err := json.Unmarshal(suitesJSON, &s); err != nil {
 		return Suites{}, fmt.Errorf("suites.json: %w", err)
 	}
+	known := func(where string, names []string) error {
+		for _, name := range names {
+			if _, ok := s.Suites[name]; !ok {
+				return fmt.Errorf("suites.json: %s names no suite %q", where, name)
+			}
+		}
+		return nil
+	}
+	if len(s.Purpose) == 0 {
+		return Suites{}, fmt.Errorf("suites.json: no purpose")
+	}
+	if len(s.Floor) == 0 {
+		return Suites{}, fmt.Errorf("suites.json: no security floor")
+	}
+	if err := known("floor", s.Floor); err != nil {
+		return Suites{}, err
+	}
+	for _, p := range s.Seen {
+		if err := known(fmt.Sprintf("seen %q", p.Prefix), p.Suites); err != nil {
+			return Suites{}, err
+		}
+	}
 	for repo, ps := range s.Paths {
 		for _, p := range ps {
-			for _, name := range p.Suites {
-				if _, ok := s.Suites[name]; !ok {
-					return Suites{}, fmt.Errorf("suites.json: %s %q names no suite %q", repo, p.Prefix, name)
-				}
+			if err := known(fmt.Sprintf("%s %q", repo, p.Prefix), p.Suites); err != nil {
+				return Suites{}, err
 			}
 		}
 	}
 	return s, nil
+}
+
+// Tafs is the suites a change to kiff/tafs touches, sorted, or [All]: the
+// quality suites of each item of what the model sees that changed (seen, as
+// infra/eval-touched.sh compares two of infra/eval-seen.sh's exports), the
+// security floor when any item changed, and the suites its changed paths
+// touch (the security paths, the floor's, whether or not an item moved). An
+// item no prefix of Seen covers touches every suite. With nothing changed
+// that the model sees and no security path moved, no suite: the last passes
+// carry.
+func (s Suites) Tafs(seen, paths []string) []string {
+	var out []string
+	add := func(names []string) {
+		for _, n := range names {
+			if !slices.Contains(out, n) {
+				out = append(out, n)
+			}
+		}
+	}
+	for _, item := range seen {
+		i := slices.IndexFunc(s.Seen, func(r PathSuites) bool { return strings.HasPrefix(item, r.Prefix) })
+		if i < 0 {
+			return []string{All}
+		}
+		add(s.Seen[i].Suites)
+	}
+	if len(seen) > 0 {
+		add(s.Floor)
+	}
+	for _, n := range s.For("kiff/tafs", paths) {
+		if n == All {
+			return []string{All}
+		}
+		add([]string{n})
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Names are the suites, sorted.

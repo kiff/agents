@@ -9,12 +9,13 @@
 #
 # Needs GH_TOKEN, a full clone of kiff/tafs at ./tafs (eval.yml's
 # definitions step) and this repository's history (fetch-depth 0). "Touched"
-# is cmd/evalsuites (eval/suites.json's paths, where anything unmapped
-# touches every suite) over:
-#   - kiff/tafs, every path from the tafs commit that run measured to this
-#     one's (infra/eval-ref.sh), and
-#     every path changed on tafs' main since that run started: tafs cloud
-#     deploys from main, not from the ref, and the setups call it live;
+# is cmd/evalsuites (eval/suites.json, where anything unmapped touches every
+# suite) over:
+#   - kiff/tafs, what the model sees and the security paths
+#     (infra/eval-touched.sh), from the tafs commit that run measured
+#     (infra/eval-ref.sh) to this one's, and to tafs' main now: tafs cloud
+#     deploys from main, not from the ref, and the setups call it live (Coach's
+#     tools). Anything eval-touched.sh can't read counts as every suite;
 #   - kiff/agents, from that run's commit to this one;
 #   - kiff/planque, every path changed on its main since that run started
 #     (its deploys follow main): its guides touch Coach's suites, its docs
@@ -28,6 +29,7 @@ list=$1
 # The tafs commit this run measures (eval.yml's definitions step), else eval/tafs.ref.
 ref=${TAFS_REF_MEASURED:-$(tr -d '[:space:]' < eval/tafs.ref)}
 bin=${RUNNER_TEMP:-/tmp}/evalsuites
+tafs_main=$(git -C tafs rev-parse --verify origin/main)
 go build -o "$bin" ./cmd/evalsuites
 
 # Earlier runs on main of the last 7 days, newest first: never this one, an
@@ -51,8 +53,8 @@ while read -r id sha started; do
         [ -z "$changed" ] || planque_paths=$changed
       fi
     fi
-    touched=$({ { git -C tafs diff --name-only "$their" "$ref"
-        git -C tafs log --format= --name-only --since="$started" origin/main; } | sort -u | "$bin" -repo kiff/tafs
+    touched=$({ infra/eval-touched.sh tafs "$their" "$ref"
+      infra/eval-touched.sh tafs "$their" "$tafs_main"
       git diff --name-only "$sha" HEAD | "$bin" -repo kiff/agents
       # "main" maps as any planque path: what can't be read touches every planque suite.
       [ "$planque" = 0 ] || echo "$planque_paths" | "$bin" -repo kiff/planque; } | tr ',' '\n' | sed '/^$/d' | jq -R . | jq -s .)
