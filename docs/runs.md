@@ -736,6 +736,42 @@ balance, and `Start` asks it before each run (`runner.Runner.Allowance`).
 - A chat's AI bound (`ai`), from before, is ignored: nothing is counted toward
   a period, and `GET /usage/ai` reads what was.
 
+## A pay's outcome, after the run
+
+A checkout pay can go through at the gateway before the shop's order or the
+card's money is settled, so the run ends not knowing whether it bought.
+tafs cloud asks later, with ids only, and KIFF answers from its purchase case.
+
+- **The route:** `GET /agents/{id}/runs/{run_id}/pays/{proposal}`, where
+  `proposal` is KIFF's key for the call, the `invocation` of one of the run's
+  `done` calls whose tool is a checkout pay (`browse_pay`, or `browse_pay_`
+  and its grant's suffix).
+- **The read:** KIFF's `GET /v1/me/pays/{proposal}`, with the run's agent's own
+  key (`kiff.PayReader`). The answer is passed on as KIFF gives it:
+  `{proposal, status, asked, money?}`. `status` is `sending`, `done`,
+  `refused_by_tool` or `unknown`. `asked` says whether KIFF asked the owner what
+  happened. A done pay's `money` is `captured`, `authorized`, or `differs`
+  (captured past what was authorized, or with no authorization). There's no
+  amount and no shop.
+- **Only the run's own pay:** another run's call, a call that isn't a pay, one
+  the run didn't make, another agent's path and another tenant's run are the
+  same 404. So is KIFF's own 404, and the route with no reader configured.
+- **A failed read is an error**, never a status. So is an answer that isn't
+  KIFF's: another proposal, a value KIFF doesn't give, or money on a pay that
+  isn't done. The key never appears in one.
+- **The turn that says it can't buy:** tafs cloud tells the chat with a
+  service run in the pay's own session, started with `no_tools: true`
+  (`run.Run.NoTools`). The runner offers that run no tool at all, so the model
+  request has none, and a call its model names anyway reaches no tool. It's
+  this run only: the session's next run has its tools again.
+  - `no_tools` is a flag, not a list, so nothing can widen it to one tool.
+  - It needs a `session_id` and an input, `as=service`, and no aside,
+    attachments, `only` or `chat`. Anything else is a 400.
+  - It's the one service run that may go on in a person's chat, where a pay
+    is usually made: it can say a line there and act on nothing. A service
+    run with tools in a person's chat is still not found, and so is another
+    agent's session.
+
 ## Chat
 
 ```go

@@ -279,6 +279,10 @@ type Run struct {
 	// AsideTools names the only tools the run is offered while it has an Aside (the sender's choice, since
 	// the page can steer a call as any input can). Dropped with Aside when the run ends.
 	AsideTools []string `json:"aside_tools,omitempty"`
+	// NoTools is a service turn in an existing session that is offered no tool at all, this run only: a
+	// later run in the session has its tools as before. tafs cloud starts one to say a pay's outcome in
+	// the chat the pay was made in, so the turn that hears it can never buy (server.Start.NoTools).
+	NoTools bool `json:"no_tools,omitempty"`
 
 	// Stop is why a COMPLETED run stopped: the agent answered, a cap (cost,
 	// turns, output length) stopped it, or the model's turn was refused. On

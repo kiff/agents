@@ -110,6 +110,9 @@ type Start struct {
 	// AsideTools names the only tools a run with an Aside is offered (run.Run.AsideTools): required with
 	// one, and none at all is a turn that only answers.
 	AsideTools []string
+	// NoTools makes the run a service turn offered no tool at all (run.Run.NoTools): only in an existing
+	// session, with no requester, aside, attachments or limit.
+	NoTools bool
 	// Version is the agent's version a trial runs (kiff/tafs#107); 0 runs
 	// the live one. Draft is the KIFF draft its writes are decided against.
 	// Only a trial (Trigger run.ByTrial) has either.
@@ -797,8 +800,11 @@ type startBody struct {
 	// so the sender says which tools a page may lead to, and a sender that forgets is refused rather than
 	// left with all of them.
 	AsideTools []string `json:"aside_tools,omitempty"`
-	SessionID  string   `json:"session_id,omitempty"`
-	Background bool     `json:"background,omitempty"`
+	// NoTools is a service turn in an existing session offered no tool at all, this run only
+	// (run.Run.NoTools). It's a flag, not a list, so nothing can widen it to one tool.
+	NoTools    bool   `json:"no_tools,omitempty"`
+	SessionID  string `json:"session_id,omitempty"`
+	Background bool   `json:"background,omitempty"`
 	// AI counts the run's cost toward its account's AI fair use, and refuses
 	// to start it past the bound (kiff/tafs#193). Nil: not counted.
 	AI *aiBody `json:"ai,omitempty"`
@@ -1044,6 +1050,11 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	// A turn offered no tool is a service's, in a session that exists, and nothing else rides on it.
+	if body.NoTools && (body.SessionID == "" || q.Key() != "" || body.Aside != "" || body.Only != nil || len(body.Attachments) > 0 || body.Chat != "" || body.Input == "") {
+		s.fail(w, r, bad("no_tools is a service turn in an existing session: a session_id and an input, as=service, and no aside, attachments, only or chat"))
+		return
+	}
 	switch body.Chat {
 	case "":
 	case "live":
@@ -1147,9 +1158,11 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.SessionID != "" {
 		// A session is one agent's thread, and an owned one its owner's:
-		// another agent's, or another person's, is not found.
+		// another agent's, or another person's, is not found. The one turn
+		// the service may say in a person's chat is one offered no tool
+		// (no_tools): it can say a line there, and act on nothing.
 		sess, _, err := s.Sessions.Read(ctx, c.Tenant, body.SessionID)
-		if err == nil && (sess.Agent != id || !sess.ContinuedBy(q.Key())) {
+		if err == nil && (sess.Agent != id || !(sess.ContinuedBy(q.Key()) || body.NoTools)) {
 			err = session.ErrNotFound
 		}
 		if err != nil {
@@ -1206,7 +1219,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	st := Start{Tenant: c.Tenant, Agent: id, Session: body.SessionID, Trigger: run.ByOwner, Input: body.Input, Requester: q, Grant: grant,
-		Attachments: body.Attachments, Aside: body.Aside, AsideTools: body.AsideTools, Source: body.Source, Skills: body.Skills, Only: body.Only, Outcomes: body.Outcomes, Follows: follows}
+		Attachments: body.Attachments, Aside: body.Aside, AsideTools: body.AsideTools, NoTools: body.NoTools, Source: body.Source, Skills: body.Skills, Only: body.Only, Outcomes: body.Outcomes, Follows: follows}
 	if len(st.Skills) > 0 {
 		// The session's skills are the definition's, by name and version:
 		// any other is refused here, before anything is stored.

@@ -429,6 +429,16 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	// Another person's sessions are served only with a read grant KIFF
 	// recorded and resolves: with none, a caller reads its own.
 	f.api.ResolveReadGrant = kiff.ReadGrantResolver(agents, keys, &http.Client{Timeout: withdrawTimeout}, f.kiffAPI)
+	// KIFF's word on a run's pay call, read with the agent's own key, for
+	// tafs cloud's check after a run that paid (GET …/runs/{run_id}/pays/{proposal}).
+	pays := kiff.PayReader(agents, keys, &http.Client{Timeout: withdrawTimeout}, f.kiffAPI)
+	f.api.Pays = func(ctx context.Context, tenant, agent, proposal string) (server.Pay, error) {
+		p, err := pays(ctx, tenant, agent, proposal)
+		if errors.Is(err, kiff.ErrNoPay) {
+			return server.Pay{}, server.ErrNoPay
+		}
+		return server.Pay(p), err
+	}
 	if keyRecords != nil {
 		f.api.Keys, f.api.KeyWriters = movingKeys, keyWriters
 		// A key never read since the table came stays a secret of its own:

@@ -297,8 +297,10 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		if err != nil {
 			return run.Run{}, err
 		}
-		// Another agent's session, or another person's, is not found.
-		if sess.Agent != s.Agent || !sess.ContinuedBy(s.Requester.Key()) {
+		// Another agent's session, or another person's, is not found: the
+		// service's turn offered no tool (NoTools) alone may say a line in a
+		// person's chat, acting on nothing.
+		if sess.Agent != s.Agent || !(sess.ContinuedBy(s.Requester.Key()) || (s.NoTools && s.Requester.Key() == "")) {
 			return run.Run{}, session.ErrNotFound
 		}
 		// A later run adds no named-only skill, and none at all to a
@@ -322,6 +324,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	r.Plan = plan
 	r.Aside = s.Aside
 	r.AsideTools = slices.Clone(s.AsideTools)
+	r.NoTools = s.NoTools
 	r.Outcomes = s.Outcomes
 	r.Requester = s.Requester
 	r.Grant = s.Grant
@@ -610,6 +613,10 @@ func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agen
 	}
 	if r.Aside != "" {
 		a.Tools = asideTools(a.Tools, r.AsideTools)
+	}
+	if r.NoTools {
+		// A turn offered no tool: none goes to the model, and a call it makes anyway is to no tool.
+		a.Tools = nil
 	}
 	if sess.Kind == session.KindChat {
 		a.System += "\n\n" + namesNote(a.Tools) // the same for each of the agent's chats, so it caches
