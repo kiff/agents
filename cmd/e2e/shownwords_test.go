@@ -149,8 +149,12 @@ func TestNothingAsksToAgreeAgainAfterOtherAppFirst(t *testing.T) {
 		if came != c.came || again != c.again {
 			t.Errorf("%s: came %v, again %d; want %v, %d", name, came, again, c.came, c.again)
 		}
-		if err := otherAppFirstFailure(c.events); (err != nil) != (c.again > 0) {
+		if err := otherAppFirstFailure(c.events, false); (err != nil) != (c.again > 0) {
 			t.Errorf("%s: failure %v", name, err)
+		}
+		// The forced replay (intros-hold) fails as well when the answer never came: it tested nothing.
+		if err := otherAppFirstFailure(c.events, true); (err != nil) != (c.again > 0 || !c.came) {
+			t.Errorf("%s, forced: failure %v", name, err)
 		}
 	}
 	if got := otherAppFirstLine([]session.Event{answer, notice, confirm}); got != "setup after other_app_first: rules notices or confirms again: 2" {

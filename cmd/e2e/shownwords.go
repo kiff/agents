@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -186,10 +187,16 @@ func otherAppFirstLine(events []session.Event) string {
 }
 
 // otherAppFirstFailure is the setup's failure when Coach asked the owner to
-// agree again after other_app_first, or sent a confirm with no notice. Nil
-// when it didn't come, or nothing followed.
-func otherAppFirstFailure(events []session.Event) error {
-	if came, again := afterOtherAppFirst(events); came && again > 0 {
+// agree again after other_app_first, or sent a confirm with no notice. When
+// the replay forced the answer (forced: intros-hold), its never coming fails
+// too: the step would pass without testing anything. Else nil when it didn't
+// come, or nothing followed.
+func otherAppFirstFailure(events []session.Event, forced bool) error {
+	came, again := afterOtherAppFirst(events)
+	if forced && !came {
+		return errors.New("the replay held the first approval, and tafs cloud's other_app_first answer never came: the step tested nothing (Coach drafted another way, or the answer's words changed)")
+	}
+	if came && again > 0 {
 		return fmt.Errorf("after tafs cloud's other_app_first, Coach sent %d rules notice(s) or confirm(s) again: the owner had agreed, and the approvals go in the order it names (draft-the-card@66)", again)
 	}
 	return nil
