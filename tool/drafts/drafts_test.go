@@ -473,6 +473,22 @@ func TestAPayIsGrantedOnlyWithItsPurchaseRule(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("a refused Card reached KIFF: %d sends", len(sent))
 	}
+	// Run 1's revision: the same Card with the owner's delivery address in its purchase rule, in KIFF's shape, reaches
+	// KIFF as written (3 Dec: KIFF's Card took deliver_to since 2 Dec, and this tool refused it as an unknown field).
+	withAddress := strings.Replace(run1Card, `"categories":["stationery_stores_office_and_school_supply_stores"]}`,
+		`"categories":["stationery_stores_office_and_school_supply_stores"],"deliver_to":{"line1":"12 rue des Lilas","postal_code":"69003","city":"Lyon","country":"FR"}}`, 1)
+	if text, bad := submit(withAddress); bad {
+		t.Fatalf("run 1's Card with its address was refused: %s", text)
+	}
+	if len(sent) != 2 || json.Unmarshal([]byte(sent[1]), &got) != nil || len(got.Cards) != 1 {
+		t.Fatalf("sent %q", sent)
+	}
+	_ = json.Unmarshal([]byte(withAddress), &want)
+	_ = json.Unmarshal(got.Cards[0], &have)
+	if !reflect.DeepEqual(want, have) {
+		t.Fatalf("KIFF got %s, not the Card with its address as written", got.Cards[0])
+	}
+	sent = sent[:1]
 	// Another tool whose name starts the same way is no browser pay, and a
 	// Card with no pay is untouched.
 	other := `{"id":"r","subject":"agt_shop","domain":"gateway","grants":[{"action":"browse_payment_report"}],"aggregates":[{"quantity":"sum(amount)","limit":5,"window":"calendar_day"}]}`
@@ -486,7 +502,8 @@ func TestTheToolSaysHowAPayIsGranted(t *testing.T) {
 	m := memory.NewDrafts()
 	spec := tooldrafts.New(&drafts.Service{Store: m, Keys: m}, "t1", "k").Spec()
 	for _, s := range []string{`opens?: [{class: \"money\"}]`, `purchase {mode: \"ask_each_time\"`, `\"within_limits\"`, "5.00 EUR is 500",
-		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "its Card's total is a count", "never in the taf's instructions"} {
+		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "its Card's total is a count", "never in the taf's instructions",
+		"deliver_to: the one address its purchases are delivered to", "postal_code", "two-letter code"} {
 		if !strings.Contains(string(spec.InputSchema), s) {
 			t.Errorf("the schema doesn't say %s", s)
 		}

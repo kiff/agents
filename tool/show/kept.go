@@ -286,13 +286,19 @@ var writtenNumber = regexp.MustCompile(`\d(?:[\d\s.,\x{00a0}\x{202f}']*\d)?`)
 // payFiguresHeld refuses a notice whose rules have a checkout pay when its words say a figure no rule carries: a pay's
 // limits are its purchase rule, drafted from the rules, so a figure only the words give is held by nothing (30 Nov, a
 // test purchase: "At most 5 EUR a purchase and 15 EUR a day" over a pay's rules carrying only a count). A figure is
-// held when it's a rule's limit, in the Card's units or a hundredth of them (5 for 500 cents), or KIFF's own count.
+// held when it's a rule's limit, in the Card's units or a hundredth of them (5 for 500 cents), KIFF's own count, or a
+// number of the pay's delivery address (its street's, its postcode), which the notice writes as the owner gave it.
+//
+// It also refuses a pay's notice that leaves out one of the pay's own limits: the owner agrees to the purchase rule by
+// its words, so each figure the Card will hold is written (3 Dec, a Card revision: "The Card's limits don't change",
+// with no figure, reached Agree). A limit of 0 is the rule's mode, said in words, and needn't be.
 func payFiguresHeld(rules []Rule, text string) error {
 	pay := ""
+	var payRule Rule
 	held := map[float64]bool{kiffsCount: true}
 	for _, r := range rules {
 		if pay == "" && checkoutPay.MatchString(strings.ToLower(strings.TrimSpace(r.Tool))) {
-			pay = r.Tool
+			pay, payRule = r.Tool, r
 		}
 		for _, l := range r.Limits {
 			if l.Limit != nil {
@@ -304,27 +310,54 @@ func payFiguresHeld(rules []Rule, text string) error {
 	if pay == "" {
 		return nil
 	}
-	for _, m := range writtenNumber.FindAllString(text, -1) {
+	if a := payRule.DeliverTo; a != nil {
+		for _, f := range []string{a.Name, a.Line1, a.Line2, a.PostalCode, a.City, a.Region} {
+			for _, m := range writtenNumber.FindAllString(f, -1) {
+				for _, v := range readings(m) {
+					held[v] = true
+				}
+			}
+		}
+	}
+	written := writtenNumber.FindAllString(text, -1)
+	for _, m := range written {
 		if !anyHeld(m, held) {
 			return fmt.Errorf("the notice says %s, but no rule carries it: %s pays a checkout, and its purchase rule is drafted from the rules, so a figure only the words give is held by nothing. "+
 				"Put each of its limits in %s's rules (each purchase: sum(amount), call; a day's amount: sum(amount), calendar_day; a day's purchases: count, calendar_day; an hour's: count, rolling_1h; each over refuse), in the Card's units, and show the notice again", m, pay, pay)
 		}
 	}
+	for _, l := range payRule.Limits {
+		if l.Limit == nil || *l.Limit == 0 {
+			continue
+		}
+		own := map[float64]bool{float64(*l.Limit): true}
+		if sumPattern.MatchString(l.Quantity) {
+			own = map[float64]bool{float64(*l.Limit) / 100: true, float64(*l.Limit): true}
+		}
+		if !slices.ContainsFunc(written, func(m string) bool { return anyHeld(m, own) }) {
+			return fmt.Errorf("the notice doesn't say %s's limit %s, %d (%s): the owner agrees to a purchase rule by its words, so the notice writes every limit its Card will hold, in digits, "+
+				"a change's notice too, with the ones that don't change. Write each of %s's limits and show the notice again", pay, l.Quantity, *l.Limit, l.Window, pay)
+		}
+	}
 	return nil
+}
+
+// readings are the values a written number may be, as anyHeld reads it.
+func readings(written string) []float64 {
+	raw := strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "", "'", "").Replace(written)
+	var out []float64
+	if last := strings.LastIndexAny(raw, ".,"); last >= 0 {
+		if f, err := strconv.ParseFloat(strings.NewReplacer(".", "", ",", "").Replace(raw[:last])+"."+raw[last+1:], 64); err == nil {
+			out = append(out, f)
+		}
+	}
+	if f, err := strconv.ParseFloat(strings.NewReplacer(".", "", ",", "").Replace(raw), 64); err == nil {
+		out = append(out, f)
+	}
+	return out
 }
 
 // anyHeld says whether a written number, read each way its separators allow, is one of held.
 func anyHeld(written string, held map[float64]bool) bool {
-	raw := strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "", "'", "").Replace(written)
-	var reads []string
-	if last := strings.LastIndexAny(raw, ".,"); last >= 0 {
-		reads = append(reads, strings.NewReplacer(".", "", ",", "").Replace(raw[:last])+"."+raw[last+1:])
-	}
-	reads = append(reads, strings.NewReplacer(".", "", ",", "").Replace(raw))
-	for _, r := range reads {
-		if f, err := strconv.ParseFloat(r, 64); err == nil && held[f] {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(readings(written), func(f float64) bool { return held[f] })
 }

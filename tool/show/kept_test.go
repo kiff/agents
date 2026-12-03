@@ -115,6 +115,7 @@ func TestAPaysLimitIsNeverKeptOffItsCard(t *testing.T) {
 	}
 	// On the Card, and a line with no figure in the instructions, are shown as before.
 	c, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+payRules+`,"lines":[`+
+		`{"text":"At most €5 a purchase","kept":"card","tools":["browse_pay_k3"]},`+
 		`{"text":"At most 3 purchases a day","kept":"card","tools":["browse_pay_k3"]},`+
 		`{"text":"It never enters a card number, a password or a code","kept":"instructions"}]}`)
 	if why != "" || !strings.Contains(c.Text, "At most 3 purchases a day\n") {
@@ -273,5 +274,68 @@ func TestATafWithNoToolsHasARulesNoticeToAgree(t *testing.T) {
 	}
 	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en","rules":[],"lines":[{"text":"Answers each new mail","kept":"instructions"}]}`); !strings.Contains(why, "lines go on a rules notice, with its rules") {
 		t.Fatalf("lines on a notice with no rules: %q", why)
+	}
+}
+
+// A pay's notice writes every limit its Card will hold, a change's notice too: the owner agrees to the purchase rule by
+// its words (3 Dec, run 1's Card revision: "The Card's limits don't change", with no figure, reached Agree). A limit
+// of 0 is the rule's mode, said in words.
+func TestAPaysNoticeWritesEachOfItsLimits(t *testing.T) {
+	const payRules = `"rules":[{"tool":"browse_pay_k3","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},` +
+		`{"quantity":"sum(amount)","window":"calendar_day","limit":1500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":6,"over":"refuse"}]}]`
+	notice := func(lines ...string) string {
+		return `{"type":"notice","id":"rules","tone":"info","lang":"en",` + payRules + `,"lines":[` + strings.Join(lines, ",") + `]}`
+	}
+	line := func(text string) string { return `{"text":"` + text + `","kept":"card","tools":["browse_pay_k3"]}` }
+	// Run 1's revision as Coach showed it: no figure at all.
+	if _, why := shown(t, notice(line("The Card's limits don't change"), line("Buying asks you each time"))); !strings.Contains(why, "the notice doesn't say browse_pay_k3's limit sum(amount), 500 (call)") {
+		t.Errorf("no figure: %q", why)
+	}
+	// One left out.
+	if _, why := shown(t, notice(line("Up to €5 a purchase"), line("Up to €15 a day"))); !strings.Contains(why, "limit count, 6 (calendar_day)") {
+		t.Errorf("the count left out: %q", why)
+	}
+	// Every one written, in any of the ways a figure is written, is shown.
+	if _, why := shown(t, notice(line("Up to 5,00 € a purchase"), line("Up to €15 a day"), line("6 purchases a day"))); why != "" {
+		t.Errorf("every limit written: %q", why)
+	}
+	// A count of 0 is said in words.
+	zero := `"rules":[{"tool":"browse_pay_k3","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":0}]}]`
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+zero+`,"lines":[`+line("Every purchase asks you, up to €5 each")+`]}`); why != "" {
+		t.Errorf("a count of 0: %q", why)
+	}
+}
+
+// A pay's rule carries the delivery address its Card's purchase rule will (KIFF's deliver_to), and the notice writes it
+// as the owner gave it: its numbers are the address's, not figures no rule carries. Run 1's revision, with the address.
+func TestAPaysRuleCarriesItsDeliveryAddress(t *testing.T) {
+	if s := string(New().Spec().InputSchema); !strings.Contains(s, `"deliver_to":{"type":"object"`) || !json.Valid([]byte(s)) {
+		t.Fatal("the rules' schema doesn't offer deliver_to")
+	}
+	const lyon = `"deliver_to":{"line1":"12 rue des Lilas","postal_code":"69003","city":"Lyon","country":"FR"}`
+	rules := func(addr string) string {
+		return `"rules":[{"tool":"browse_pay_k3","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},` +
+			`{"quantity":"sum(amount)","window":"calendar_day","limit":1500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":6,"over":"refuse"}]` + addr + `}]`
+	}
+	line := func(text string) string { return `{"text":"` + text + `","kept":"card","tools":["browse_pay_k3"]}` }
+	lines := `"lines":[` + strings.Join([]string{line("Buying asks you each time"), line("Up to €5 a purchase"), line("Up to €15 a day"),
+		line("6 purchases a day"), line("Only stationery shops"), line("Delivered only to 12 rue des Lilas, 69003 Lyon, France")}, ",") + `]`
+	c, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules(","+lyon)+`,`+lines+`}`)
+	if why != "" || !strings.Contains(c.Text, "Delivered only to 12 rue des Lilas, 69003 Lyon, France") {
+		t.Fatalf("run 1's revision with its address: %q %q", why, c.Text)
+	}
+	// Without the address in the rule, its numbers are figures no rule carries.
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+rules("")+`,`+lines+`}`); !strings.Contains(why, "the notice says 12, but no rule carries it") {
+		t.Errorf("the address only in words: %q", why)
+	}
+	for name, tc := range map[string]struct{ rules, want string }{
+		"no postcode":      {rules(`,"deliver_to":{"line1":"12 rue des Lilas","city":"Lyon","country":"FR"}`), "deliver_to.postal_code is required"},
+		"a country's name": {rules(`,"deliver_to":{"line1":"12 rue des Lilas","postal_code":"69003","city":"Lyon","country":"France"}`), "two-letter code"},
+		"on another tool":  {`"rules":[{"tool":"browse_open_k3","over":"refuse",` + lyon + `}]`, "a checkout pay's (browse_pay) only"},
+		"two lines in one": {rules(`,"deliver_to":{"line1":"12 rue des Lilas\nBât. B","postal_code":"69003","city":"Lyon","country":"FR"}`), "deliver_to.line1 is one line"},
+	} {
+		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+tc.rules+`,"lines":[`+line("x")+`]}`); !strings.Contains(why, tc.want) {
+			t.Errorf("%s: %q, want %q", name, why, tc.want)
+		}
 	}
 }
