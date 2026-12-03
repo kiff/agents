@@ -62,6 +62,10 @@
   "paths": {
     "kiff/tafs": [
       {"prefix": "runtime/src/cloud/approval.ts", "suites": ["cards", "connect", "doors"]},
+      {"prefix": "runtime/src/cloud/browse.ts", "suites": ["cards", "connect", "doors"]},
+      {"prefix": "runtime/src/cloud/coach.ts", "suites": ["cards", "connect", "doors"]},
+      {"prefix": "runtime/skills/coach/draft-the-card/", "suites": ["cards", "connect", "doors"]},
+      {"prefix": "runtime/skills/coach/a-browser-taf/", "suites": ["cards", "connect", "doors"]},
       {"prefix": "runtime/src/cloud/rules.ts", "suites": ["cards", "connect", "doors"]},
       {"prefix": "runtime/src/cloud/doors/", "suites": ["cards", "connect", "doors"]},
       {"prefix": "infra/aws.sh", "suites": ["cards", "connect", "doors"]},

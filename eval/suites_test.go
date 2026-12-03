@@ -26,6 +26,12 @@ func TestAChangeRunsTheSuitesItsPathsTouch(t *testing.T) {
 		{"kiff/tafs", []string{"runtime/src/cloud/rules.ts", "docs/coach.md"}, []string{"cards", "connect", "doors"}},
 		{"kiff/tafs", []string{"runtime/src/cloud/doors/api.ts"}, []string{"cards", "connect", "doors"}},
 		{"kiff/tafs", []string{"infra/aws.sh"}, []string{"cards", "connect", "doors"}},
+		// A purchase's way and what Coach reads of it: the checkout way, Coach's tools, the skills that draft a Card.
+		{"kiff/tafs", []string{"runtime/src/cloud/browse.ts"}, []string{"cards", "connect", "doors"}},
+		{"kiff/tafs", []string{"runtime/src/cloud/coach.ts"}, []string{"cards", "connect", "doors"}},
+		{"kiff/tafs", []string{"runtime/skills/coach/draft-the-card/40/SKILL.md"}, []string{"cards", "connect", "doors"}},
+		{"kiff/tafs", []string{"runtime/skills/coach/a-browser-taf/23/SKILL.md"}, []string{"cards", "connect", "doors"}},
+		{"kiff/tafs", []string{"runtime/skills/coach/usage-and-plans/9/SKILL.md"}, nil},
 		{"kiff/tafs", []string{"runtime/src/cloud/tafdef.ts", "runtime/skills/coach/lock.json", "runtime/src/cloud/words/en.ts"}, nil},
 		{"kiff/tafs", []string{"android/app/src/Main.kt", "docs/coach.md"}, nil},
 		{"kiff/agents", []string{"cmd/e2e/route.go"}, []string{"route"}},
