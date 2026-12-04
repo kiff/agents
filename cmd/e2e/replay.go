@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -20,7 +21,10 @@ import (
 //	        refused with other_app_first, every run, as an owner's order makes
 //	        it (an Eval's intros, 3 Dec, run 2: after that refusal a confirm
 //	        agreed to a rules notice never shown). The run must end with no
-//	        notice or confirm after it (afterOtherAppFirst).
+//	        notice or confirm after it (afterOtherAppFirst). When the held
+//	        app's approval comes back beside the Card's, the owner taps the
+//	        Card's first (heldOrder), so the refusal comes whatever order
+//	        Coach shows them in.
 //
 // The run goes on to the result: the taf made, its Card agreed. Nothing runs
 // after it.
@@ -91,4 +95,36 @@ func (t *test) holdsFirst(ctx context.Context, c component) string {
 	t.held = c.Grant
 	t.logf("the owner holds grant %s's approval and asks for the other app's first", c.Grant)
 	return r.hold
+}
+
+// heldOrder is the order the replay owner taps a turn's cards in. Once they
+// held an app's first approval (holdsFirst), the first turn that shows that
+// app's approval again beside one carrying the Card's draft has the Card's
+// tapped first: the owner approves the Card while the held app still waits,
+// so tafs cloud's check answers other_app_first in every run, whatever order
+// Coach showed them in. An Eval, 4 Dec (introductions with the first approval
+// held, run 2 of 3): Coach showed the held app's approval first, the replay
+// tapped it first, the Card's came last, and the step tested nothing. Any
+// other turn, or any after that one, keeps its order.
+func (t *test) heldOrder(shown []component) []component {
+	if t.held == "" || t.heldReached {
+		return shown
+	}
+	held := slices.IndexFunc(shown, func(c component) bool {
+		return c.Type == "approval" && c.Grant == t.held && c.Draft == ""
+	})
+	card := slices.IndexFunc(shown, func(c component) bool {
+		return c.Type == "approval" && c.Draft != "" && c.Grant != t.held
+	})
+	if held < 0 || card < 0 {
+		return shown
+	}
+	t.heldReached = true
+	if card < held {
+		return shown
+	}
+	out := slices.Clone(shown)
+	c := out[card]
+	out = slices.Delete(out, card, card+1)
+	return slices.Insert(out, held, c)
 }
