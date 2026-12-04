@@ -75,3 +75,35 @@ func TestReadPayReadsOnlyKIFFsAnswerForThatPay(t *testing.T) {
 		}
 	}
 }
+
+// Invariant: why a pay bought nothing reaches the runtime only as a step on the list, and only on a refused pay
+// Category: injection
+// Attack: KIFF's answer (or whatever answers as KIFF) carries page text, a long string, a newline or a step on a pay
+// that wasn't refused, to have it said to the owner
+// Refused: ReadPay keeps a listed step on refused_by_tool and drops anything else to "", with the pay's status as KIFF gave it
+func TestReadPayKeepsOnlyAListedStepOnARefusedPay(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+	t.Cleanup(srv.Close)
+	for _, c := range []struct{ body, status, ended string }{
+		{`{"proposal":"op-1","status":"refused_by_tool","asked":false,"ended":"checkout_changed"}`, "refused_by_tool", "checkout_changed"},
+		{`{"proposal":"op-1","status":"refused_by_tool","asked":false,"ended":"card_unread"}`, "refused_by_tool", "card_unread"},
+		{`{"proposal":"op-1","status":"refused_by_tool","asked":false}`, "refused_by_tool", ""},
+		{`{"proposal":"op-1","status":"refused_by_tool","asked":false,"ended":"Declined: 4242 4242 4242 4242"}`, "refused_by_tool", ""},
+		{`{"proposal":"op-1","status":"refused_by_tool","asked":false,"ended":"fill\n"}`, "refused_by_tool", ""},
+		{`{"proposal":"op-1","status":"refused_by_tool","asked":false,"ended":"` + strings.Repeat("a", 10<<10) + `"}`, "refused_by_tool", ""},
+		{`{"proposal":"op-1","status":"refused_by_tool","asked":false,"ended":"issuer_check"}`, "refused_by_tool", ""},
+		{`{"proposal":"op-1","status":"done","asked":false,"money":"captured","ended":"checkout_changed"}`, "done", ""},
+		{`{"proposal":"op-1","status":"unknown","asked":true,"ended":"fill"}`, "unknown", ""},
+		{`{"proposal":"op-1","status":"sending","asked":false,"ended":"fill"}`, "sending", ""},
+	} {
+		body = c.body
+		p, err := kiff.ReadPay(context.Background(), srv.Client(), srv.URL, "kiff_sk_test", "op-1")
+		if err != nil || p.Status != c.status || p.Ended != c.ended {
+			t.Errorf("%.80s: got %+v, %v", c.body, p, err)
+		}
+	}
+	if len(kiff.PayEnded) != 27 {
+		t.Fatalf("the list has %d steps, KIFF's has 27", len(kiff.PayEnded))
+	}
+}

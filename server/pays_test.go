@@ -49,6 +49,14 @@ func TestPaysReadsOnlyTheRunsOwnPay(t *testing.T) {
 	if len(asked) != 1 || asked[0] != "t1/payouts/op-pay" {
 		t.Fatalf("KIFF asked %v", asked)
 	}
+	// A pay that bought nothing says the step it ended at, as KIFF's read gave it.
+	answer = server.Pay{Proposal: "op-pay", Status: "refused_by_tool", Ended: "checkout_changed"}
+	code, body = f.do("t1", "GET", path("payouts", rn.ID, "op-pay"), nil)
+	f.want(200, code, body, "the run's pay, not bought")
+	if body["status"] != "refused_by_tool" || body["ended"] != "checkout_changed" || len(body) != 4 {
+		t.Fatalf("got %v", body)
+	}
+	asked = asked[:1]
 
 	// Not the run's pay, not a pay, another agent's path, another tenant: the same 404, and KIFF isn't asked.
 	for _, c := range []struct{ tenant, path string }{
