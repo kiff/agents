@@ -659,3 +659,43 @@ func TestTheReplayOwnerHoldsTheFirstApprovalOnce(t *testing.T) {
 		}
 	}
 }
+
+// intros-hold, once the first approval was held: when the held app's comes
+// back beside the Card's, the Card's is tapped first, once, so tafs cloud's
+// check answers other_app_first in every run (an Eval, 4 Dec, run 2 of 3:
+// Coach showed the held app's first, and nothing was refused).
+func TestTheReplayOwnerTapsTheCardsApprovalBeforeTheHeldApps(t *testing.T) {
+	tt := &test{}
+	sheet := component{Type: "approval", ID: "approve-sheet", Grant: "grt_sheet"}
+	mail := component{Type: "approval", ID: "approve-mail", Grant: "grt_mail", Draft: "drf_1"}
+	note := component{Type: "notice", ID: "n1"}
+	ids := func(cs []component) []string {
+		out := []string{}
+		for _, c := range cs {
+			out = append(out, c.ID)
+		}
+		return out
+	}
+	// Nothing held: the order Coach showed.
+	if got := ids(tt.heldOrder([]component{sheet, mail})); !slices.Equal(got, []string{"approve-sheet", "approve-mail"}) {
+		t.Fatalf("with nothing held: %v", got)
+	}
+	tt.held = "grt_sheet"
+	// The held app's alone, or the Card's alone: as shown, and still to come.
+	if got := ids(tt.heldOrder([]component{note, sheet})); !slices.Equal(got, []string{"n1", "approve-sheet"}) || tt.heldReached {
+		t.Fatalf("the held app's alone: %v, reached %v", got, tt.heldReached)
+	}
+	// Both, the held app's first: the Card's is tapped first, the rest as shown.
+	if got := ids(tt.heldOrder([]component{note, sheet, mail})); !slices.Equal(got, []string{"n1", "approve-mail", "approve-sheet"}) || !tt.heldReached {
+		t.Fatalf("both, the held app's first: %v, reached %v", got, tt.heldReached)
+	}
+	// Once only: shown again after the refusal, they're tapped as Coach shows them.
+	if got := ids(tt.heldOrder([]component{sheet, mail})); !slices.Equal(got, []string{"approve-sheet", "approve-mail"}) {
+		t.Fatalf("after the first: %v", got)
+	}
+	// The Card's already first: kept, and reached.
+	tt.heldReached = false
+	if got := ids(tt.heldOrder([]component{mail, sheet})); !slices.Equal(got, []string{"approve-mail", "approve-sheet"}) || !tt.heldReached {
+		t.Fatalf("the Card's first: %v, reached %v", got, tt.heldReached)
+	}
+}

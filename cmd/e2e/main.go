@@ -639,6 +639,9 @@ type test struct {
 	cardAnswers map[string]string
 	// held is the grant whose first approval the owner held (a replay's hold), "" before.
 	held string
+	// heldReached: the held app's approval came back beside the Card's, and
+	// the Card's was tapped first (heldOrder), once.
+	heldReached bool
 	// noticesRead is what each notice and confirm card said when the
 	// transcript last printed it, by its id: printed once, and again only
 	// when its words change.
@@ -1450,7 +1453,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 		// Each card this turn's answer goes to, by its id: Setup may wait on
 		// two at once (an approval beside its questions), each answered apart.
 		t.cardAnswers = map[string]string{}
-		for _, c := range resultsLast(shown) {
+		for _, c := range t.heldOrder(resultsLast(shown)) {
 			t.noteRead(c)
 			key := c.Type + "/" + c.ID + "/" + c.Grant + "/" + c.Draft
 			if c.Grant != "" {
