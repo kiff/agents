@@ -36,10 +36,12 @@ type ListedTool struct {
 // getInForce is GET /agents/{id}/cards: what the agent runs under, read
 // with its own KIFF key, so tafs cloud can judge an install the owner isn't
 // there to sign (tafs' Install line B) without the owner's session. Read as
-// the service only. A failed read is an error, never an empty list: no Card
-// read is never no Card.
+// the service only, and only by tafs cloud's own role (KeyWriters, the role
+// that writes the tafs' keys): any other caller of the API, a run among
+// them, gets the same 404 as no route. A failed read is an error, never an
+// empty list: no Card read is never no Card.
 func (s *Server) getInForce(ctx context.Context, c Caller, r *http.Request) (int, any, error) {
-	if s.InForce == nil {
+	if s.InForce == nil || s.keyWriter(c) != nil {
 		return 0, nil, run.ErrNotFound
 	}
 	if err := asService(r); err != nil {
