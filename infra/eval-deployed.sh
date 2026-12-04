@@ -14,6 +14,11 @@
 #	infra/eval-deployed.sh compare START END the report's block on stdout;
 #	    exit 0 when nothing changed, 3 when the run is mixed (or a side is
 #	    missing, which proves nothing)
+#	infra/eval-deployed.sh is SERVICE COMMIT SNAPSHOT  exit 0 when the
+#	    snapshot (the first form's lines) has SERVICE's newest successful
+#	    deploy at COMMIT, with none of it under way; else 4, saying on stdout
+#	    which deploy the run waits for. eval.yml's preflight refuses to start
+#	    on it, so a run never starts before its own commit's deploy has landed.
 #
 # Needs GH_TOKEN for the first form.
 set -euo pipefail
@@ -88,11 +93,35 @@ compare() { # compare <start> <end>
 	echo "deployed: unchanged"
 }
 
+is() { # is <service> <commit> <snapshot>
+	local service=$1 commit=$2 snap=$3 line under
+	under=$(grep -E "^$service deploying " "$snap" 2>/dev/null | head -1 | cut -d' ' -f3 || true)
+	line=$(grep -E "^$service [0-9a-f]{40} " "$snap" 2>/dev/null | head -1 || true)
+	if [ -n "$under" ]; then
+		echo "$service's deploy run $under is under way: start again once it has finished"
+		return 4
+	fi
+	if [ -z "$line" ]; then
+		echo "$service's deploys couldn't be read, so what it runs is unknown"
+		return 4
+	fi
+	read -r _ sha _ id <<<"$line"
+	if [ "$sha" != "$commit" ]; then
+		echo "$service runs ${sha:0:12} (deploy run $id), not the dispatched ${commit:0:12}: wait for its Go workflow and deploy on main"
+		return 4
+	fi
+	echo "$service runs the dispatched ${commit:0:12} (deploy run $id)"
+}
+
 case "${1:-}" in
 "") snapshot ;;
+is)
+	[ $# -eq 4 ] || { echo "usage: $0 is <service> <commit> <snapshot>" >&2; exit 2; }
+	is "$2" "$3" "$4"
+	;;
 compare)
 	[ $# -eq 3 ] || { echo "usage: $0 [compare <start> <end>]" >&2; exit 2; }
 	compare "$2" "$3"
 	;;
-*) echo "usage: $0 [compare <start> <end>]" >&2; exit 2 ;;
+*) echo "usage: $0 [compare <start> <end> | is <service> <commit> <snapshot>]" >&2; exit 2 ;;
 esac

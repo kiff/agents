@@ -181,14 +181,27 @@ jobs:
         # though a tafs merge an hour before had already voided the other
         # five's passes). not_for_the_gate runs it anyway, for its checks.
         # A change that lands during the run is still the end's to catch.
+        # And every run, whatever its suites, starts only once agents' newest
+        # successful deploy is the commit it was dispatched on, none under way
+        # (infra/eval-deployed.sh is): an Eval, 4 Dec, started four minutes
+        # before its own commit's deploy landed, and ran mixed.
         id: preflight
-        if: steps.suites.outputs.list != ',all,' && inputs.model == '' && inputs.effort == '' && !inputs.not_for_the_gate
         env:
           GH_TOKEN: ${{ github.token }}
+          DISPATCHED: ${{ github.sha }}
+          PARTIAL: ${{ steps.suites.outputs.list != ',all,' && inputs.model == '' && inputs.effort == '' && !inputs.not_for_the_gate }}
           LIST: ${{ steps.suites.outputs.list }}
           REPEAT: ${{ inputs.repeat || '3' }}
           TAFS_REF_MEASURED: ${{ steps.defs.outputs.ref }}
         run: |
+          infra/eval-deployed.sh > deployed-now.txt || true
+          if ! wait=$(infra/eval-deployed.sh is agents "$DISPATCHED" deployed-now.txt); then
+            echo "refused=true" >> "$GITHUB_OUTPUT"
+            echo "::error::Not started: $wait. A run before its own commit's deploy lands runs mixed."
+            exit 1
+          fi
+          echo "$wait" >> "$GITHUB_STEP_SUMMARY"
+          [ "$PARTIAL" = true ] || exit 0
           why=""
           if [ "$REPEAT" != 3 ]; then
             why="repeat $REPEAT is below the bar's 3"
