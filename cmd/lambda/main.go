@@ -439,6 +439,23 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		}
 		return server.Pay(p), err
 	}
+	// What a taf runs under, read with its own key, for an install the
+	// owner isn't there to sign (GET /agents/{id}/cards).
+	inForce := kiff.InForceReader(agents, keys, &http.Client{Timeout: withdrawTimeout}, f.kiffAPI)
+	f.api.InForce = func(ctx context.Context, tenant, agent string) (server.InForce, error) {
+		v, err := inForce(ctx, tenant, agent)
+		if err != nil {
+			return server.InForce{}, err
+		}
+		out := server.InForce{Cards: make([]server.InForceCard, 0, len(v.Cards)), Tools: make([]server.ListedTool, 0, len(v.Tools))}
+		for _, c := range v.Cards {
+			out.Cards = append(out.Cards, server.InForceCard(c))
+		}
+		for _, t := range v.Tools {
+			out.Tools = append(out.Tools, server.ListedTool(t))
+		}
+		return out, nil
+	}
 	if keyRecords != nil {
 		f.api.Keys, f.api.KeyWriters = movingKeys, keyWriters
 		// A key never read since the table came stays a secret of its own:
