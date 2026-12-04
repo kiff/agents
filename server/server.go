@@ -122,6 +122,10 @@ type Server struct {
 	// own key (kiff.PayReader), ErrNoPay for KIFF's 404. Nil: GET
 	// /agents/{id}/runs/{run_id}/pays/{proposal} answers 404.
 	Pays func(ctx context.Context, tenant, agent, proposal string) (Pay, error)
+	// InForce reads what an agent runs under with the agent's own key
+	// (kiff.InForceReader): its Cards in force and the tools its gateway
+	// lists to it. Nil: GET /agents/{id}/cards answers 404.
+	InForce func(ctx context.Context, tenant, agent string) (InForce, error)
 	// ResolveReadGrant asks the account what a read grant for this agent
 	// allows: the one way to read another person's sessions, which the
 	// account records before it grants. Nil: no read grant is taken, and
@@ -287,6 +291,7 @@ func (s *Server) Handler() http.Handler {
 	route("GET /agents/{id}/runs/by-key", s.runByKey)
 	route("GET /agents/{id}/runs/{run_id}", s.getRun)
 	route("GET /agents/{id}/runs/{run_id}/pays/{proposal}", s.getPay)
+	route("GET /agents/{id}/cards", s.getInForce)
 	route("GET /agents/{id}/runs/{run_id}/requester/access", s.requesterAccess)
 	route("POST /agents/{id}/runs/{run_id}/cancel", s.cancelRun)
 	route("POST /agents/{id}/runs/{run_id}/messages", s.steerRun)
