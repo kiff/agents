@@ -138,7 +138,8 @@ func (t *Tool) Spec() model.ToolSpec {
 			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
 			`aggregates (at least one): [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
-			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one)}], ` +
+			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one), ` +
+			`origin?: \"guard\" on KIFF's own count only (quantity \"count\", limit 10000, window \"calendar_day\", no per), on that total, never on the Card}], ` +
 			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\"}. ` +
 			`max and limit are in the argument's own units, as the call sends it: with the tool's amount_scale 2, 50.00 is 5000; with scale 0, 50. ` +
 			`A grant on a tool that pays a checkout (a browser's browse_pay) is a purchase grant: it opens money (opens [{class: \"money\"}]) and carries ` +

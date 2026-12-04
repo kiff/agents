@@ -563,7 +563,7 @@ func TestARuleNamesItsToolAndCurrency(t *testing.T) {
 		t.Fatalf("a rule without them gained them: %s", b)
 	}
 	spec := show.New().Spec()
-	for _, f := range []string{`"title":{"type":"string","description":"the tool`, `"currency":{`, `"per_label":{`} {
+	for _, f := range []string{`"title":{"type":"string","maxLength":`, "the tool in the notice's own words", `"currency":{`, `"per_label":{`} {
 		if !strings.Contains(string(spec.InputSchema), f) {
 			t.Fatalf("the schema has no %s", f)
 		}
@@ -764,5 +764,38 @@ func TestADraftIsApprovedOnlyByItsCardsAnswer(t *testing.T) {
 	got := show.ApprovedIn(msgs)
 	if len(got) != 2 || !got["drf_1"] || !got["drf_2"] {
 		t.Fatalf("approved %v; want drf_1 and drf_2 alone", got)
+	}
+}
+
+// A rule's title and a limit's per_label carry show's own limit in the schema
+// Coach writes from, so a title past it isn't the first the model hears of it:
+// on 4 Dec a rules notice was refused three times over a long title, and the
+// confirm that followed agreed to a notice never shown.
+func TestTheSchemaGivesARuleTitleItsLimit(t *testing.T) {
+	var schema map[string]any
+	if err := json.Unmarshal(show.New().Spec().InputSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	at := func(m map[string]any, path ...string) map[string]any {
+		for _, k := range path {
+			next, ok := m[k].(map[string]any)
+			if !ok {
+				t.Fatalf("the schema has no %s", strings.Join(path, "."))
+			}
+			m = next
+		}
+		return m
+	}
+	rule := at(schema, "properties", "rules", "items", "properties")
+	for name, field := range map[string]map[string]any{
+		"title":     at(rule, "title"),
+		"per_label": at(rule, "limits", "items", "properties", "per_label"),
+	} {
+		if n, _ := field["maxLength"].(float64); int(n) != show.MaxRuleTitle {
+			t.Errorf("%s: maxLength %v, want %d", name, field["maxLength"], show.MaxRuleTitle)
+		}
+	}
+	if d, _ := at(rule, "title")["description"].(string); !strings.Contains(d, fmt.Sprintf("at most %d characters", show.MaxRuleTitle)) {
+		t.Errorf("a rule's title doesn't say its limit: %q", d)
 	}
 }

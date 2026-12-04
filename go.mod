@@ -14,7 +14,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.114.5
 	github.com/aws/aws-sdk-go-v2/service/scheduler v1.25.4
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.50.4
-	github.com/kiff/cloud/contract v0.0.0-20261203103414-8b93526c6c3e
+	github.com/kiff/cloud/contract v0.0.0-20261204004950-053b50e2138c
 )
 
 require (

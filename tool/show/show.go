@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -544,8 +545,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"window":{"type":"string","enum":["call","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"call or calendar_day; with per, the window of the Card's aggregate"},` +
 			`"per":{"type":"string","description":"a total for each item: the argument the Card's aggregate counts it by (its per)"},"limit":{"type":"integer","minimum":0,"description":"in the Card's own units: minor units of the connection's currency for an amount"},` +
 			`"over":{"type":"string","enum":["ask","refuse"],"description":"what happens past this figure, when it isn't the rule's over"},` +
-			`"per_label":{"type":"string","description":"with per only: what per counts, the noun alone and singular (customer, not each customer), no figure"}},"required":["quantity","window","limit"]}},` +
-			`"title":{"type":"string","description":"the tool in the notice's own words (replies to customers), no figure"},` +
+			`"per_label":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"with per only: what per counts, the noun alone and singular (customer, not each customer), no figure"}},"required":["quantity","window","limit"]}},` +
+			`"title":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"a short name, at most ` + strconv.Itoa(MaxRuleTitle) + ` characters: the tool in the notice's own words (replies to customers), no figure"},` +
 			`"currency":{"type":"string","description":"a rule with a sum(<arg>) limit: the ISO 4217 code of its amounts (EUR)"},` +
 			`"deliver_to":{"type":"object","description":"a checkout pay's rule only (browse_pay): the one address its purchases are delivered to, as the owner gave it, which its Card's purchase rule carries; the notice writes it",` +
 			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +

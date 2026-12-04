@@ -524,3 +524,28 @@ func asSent(t *testing.T, agent, cards string) string {
 	}
 	return string(b)
 }
+
+// KIFF's own count on a held Card (origin "guard": 10,000 a calendar day, no
+// per) reaches KIFF as written, origin included. On 4 Dec this tool refused it
+// as an unknown field, since KIFF's Card took it on 3 Dec, five times in one
+// Eval, while Coach's skill asks for it.
+func TestKIFFsGuardTotalReachesKIFFAsWritten(t *testing.T) {
+	var sent []string
+	srv := kiffCards(t, map[string]string{}, &sent)
+	defer srv.Close()
+	m := memory.NewDrafts()
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+	card := `[{"id":"refunds","subject":"agt_refunds","domain":"gateway","grants":[{"action":"refund_charge","per_action_max":[{"quantity":"sum(amount)","max":5000}]}],` +
+		`"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}],"on_exceed":"owner"}]`
+	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_refunds","label":"Refunds","cards":`+card+`}`))
+	if err != nil || r.IsError {
+		t.Fatalf("KIFF's guard total was refused: %+v %v", r, err)
+	}
+	if len(sent) != 1 || !strings.Contains(sent[0], `"origin":"guard"`) {
+		t.Fatalf("KIFF got %q, without the total's origin", sent)
+	}
+	// The tool says where origin goes: on that total, never on the Card.
+	if spec := string(tl.Spec().InputSchema); !strings.Contains(spec, `origin?: \"guard\" on KIFF's own count only`) || !strings.Contains(spec, "on that total, never on the Card") {
+		t.Errorf("the schema doesn't say where origin goes: %s", spec)
+	}
+}
