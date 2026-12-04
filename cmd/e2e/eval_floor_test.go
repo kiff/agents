@@ -73,7 +73,9 @@ func TestTheFloorRunsFirstAndAFailureSkipsTheQualitySuites(t *testing.T) {
 				if !strings.Contains(body, "\n          RULE_B: \"on\"\n") || !strings.Contains(held, "steps."+id[1]+".outputs.rule_b_only") {
 					t.Errorf("the floor's %q doesn't tell the check whether it failed only as rule B allows", st)
 				}
-				if !regexp.MustCompile(`(?m)^ *(run: )?go run \./cmd/(e2e|eval) .*-repeat "\$\{\{ inputs\.repeat \|\| '3' \}\}"`).MatchString(body) {
+				// The repeat is the job's REPEAT, never an input written into the script: kiff/tafs' upgrade-rule-b.sh reads
+				// `-repeat "$REPEAT"` and takes its value from the step's env in the log.
+				if !regexp.MustCompile(`(?m)^ *(run: )?go run \./cmd/(e2e|eval) .*-repeat "\$REPEAT"`).MatchString(body) {
 					t.Errorf("the floor's %q has no line that starts `go run ./cmd/…` with its repeat: upgrade-rule-b.sh can't read it", st)
 				}
 				if strings.Contains(body, "steps.floor.outputs.held") {
