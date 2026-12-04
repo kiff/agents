@@ -104,14 +104,15 @@ func TestReadCardsReadsOnlyTheAgentsCardsInForce(t *testing.T) {
 // Invariant: the tools a taf runs with are the ones KIFF's gateway lists to its own key, read only only when the gateway says
 // Category: security
 // Attack: a tool the gateway doesn't mark read only is passed on as a read, so a write looks held when it isn't
-// Refused: ListedTools reads tools/list as the agent and marks a tool read only only on readOnlyHint
+// Refused: ListedTools reads tools/list as the agent and marks a tool read only only on readOnlyHint, and names its vendor
+// tool only from KIFF's dev.kiff/vendor_tool (a name that isn't a string, or under any other key, is none)
 func TestListedToolsAreTheGatewaysListToTheAgent(t *testing.T) {
 	srv, _ := gateway(t, false)
 	tools, err := kiff.ListedTools(context.Background(), srv.Client(), srv.URL, testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools) != 2 || tools[0] != (kiff.ListedTool{Name: "stripe_get_charge", ReadOnly: true}) || tools[1] != (kiff.ListedTool{Name: "stripe_refund"}) {
+	if len(tools) != 2 || tools[0] != (kiff.ListedTool{Name: "stripe_get_charge", ReadOnly: true, VendorTool: "get_charge"}) || tools[1] != (kiff.ListedTool{Name: "stripe_refund"}) {
 		t.Fatalf("got %+v", tools)
 	}
 	if _, err := kiff.ListedTools(context.Background(), srv.Client(), srv.URL, "another_key"); err == nil {

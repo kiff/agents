@@ -136,6 +136,9 @@ func (c *Client) Tools(ctx context.Context) ([]tool.Tool, error) {
 				Annotations  *struct {
 					ReadOnlyHint bool `json:"readOnlyHint"`
 				} `json:"annotations"`
+				// Meta is KIFF's _meta on the tool: its vendor name, from
+				// KIFF's record of the connection (MetaVendorTool).
+				Meta map[string]json.RawMessage `json:"_meta"`
 			} `json:"tools"`
 			NextCursor string `json:"nextCursor"`
 		}
@@ -152,7 +155,9 @@ func (c *Client) Tools(ctx context.Context) ([]tool.Tool, error) {
 				access = tool.Read
 			}
 			schema, session := withoutSessionArg(schema)
-			out = append(out, &gatewayTool{c: c, access: access, session: session, result: t.OutputSchema,
+			var vendor string
+			_ = json.Unmarshal(t.Meta[MetaVendorTool], &vendor) // a name that isn't a string is none
+			out = append(out, &gatewayTool{c: c, access: access, session: session, result: t.OutputSchema, vendor: vendor,
 				spec: model.ToolSpec{Name: t.Name, Description: t.Description, InputSchema: schema}})
 		}
 		if page.NextCursor == "" {
@@ -181,7 +186,15 @@ type gatewayTool struct {
 	session bool
 	// result is the tool's outputSchema, when the gateway lists one.
 	result json.RawMessage
+	// vendor is the tool's own name at its vendor, as the gateway lists it
+	// from KIFF's record (MetaVendorTool); "" when it lists none.
+	vendor string
 }
+
+// MetaVendorTool is the _meta key KIFF's gateway lists a tool's vendor name
+// under: the tool's own name at its vendor, from KIFF's record of the approved
+// connection tool, never the tool server's.
+const MetaVendorTool = "dev.kiff/vendor_tool"
 
 // withoutSessionArg is a tool's schema without SessionArg, and whether it
 // declared it: the model never sees it, and kiff/agents sets it on each call.
