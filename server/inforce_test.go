@@ -22,7 +22,7 @@ func TestInForceIsReadAsTheServiceForTheTenantsOwnAgent(t *testing.T) {
 	var asked []string
 	answer := server.InForce{
 		Cards: []server.InForceCard{{ID: "m1", Revision: 3, Grants: json.RawMessage(`[{"action":"gmail_send_ab12"}]`), Aggregates: json.RawMessage(`[]`), Limits: json.RawMessage(`[]`), OnExceed: "owner"}},
-		Tools: []server.ListedTool{{Name: "gmail_send_ab12"}, {Name: "gmail_read_ab12", ReadOnly: true}},
+		Tools: []server.ListedTool{{Name: "gmail_send_ab12"}, {Name: "gmail_read_ab12", ReadOnly: true, VendorTool: "gmail_read"}},
 	}
 	var fail error
 	role := tafsCloud
@@ -42,7 +42,7 @@ func TestInForceIsReadAsTheServiceForTheTenantsOwnAgent(t *testing.T) {
 	f.want(200, code, body, "the taf's Cards")
 	got, _ := json.Marshal(body)
 	want := `{"cards":[{"aggregates":[],"grants":[{"action":"gmail_send_ab12"}],"id":"m1","limits":[],"on_exceed":"owner","revision":3}],` +
-		`"tools":[{"name":"gmail_send_ab12","read_only":false},{"name":"gmail_read_ab12","read_only":true}]}`
+		`"tools":[{"name":"gmail_send_ab12","read_only":false},{"name":"gmail_read_ab12","read_only":true,"vendor_tool":"gmail_read"}]}`
 	if string(got) != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}

@@ -31,6 +31,9 @@ type InForceCard struct {
 type ListedTool struct {
 	Name     string `json:"name"`
 	ReadOnly bool   `json:"read_only"`
+	// VendorTool is the tool's own name at its vendor, as KIFF's gateway
+	// lists it from KIFF's record; "" when it lists none.
+	VendorTool string `json:"vendor_tool,omitempty"`
 }
 
 // getInForce is GET /agents/{id}/cards: what the agent runs under, read

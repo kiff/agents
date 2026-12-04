@@ -28,11 +28,13 @@ type Card struct {
 	OnExceed   string          `json:"on_exceed"`
 }
 
-// ListedTool is one tool KIFF's gateway lists to the agent: its name, and
-// whether the gateway marks it read only.
+// ListedTool is one tool KIFF's gateway lists to the agent: its name,
+// whether the gateway marks it read only, and its vendor name as the gateway
+// lists it from KIFF's record ("" when it lists none).
 type ListedTool struct {
-	Name     string `json:"name"`
-	ReadOnly bool   `json:"read_only"`
+	Name       string `json:"name"`
+	ReadOnly   bool   `json:"read_only"`
+	VendorTool string `json:"vendor_tool,omitempty"`
 }
 
 // InForce is what an agent runs under, read with its own key: its Cards in
@@ -162,7 +164,11 @@ func ListedTools(ctx context.Context, hc *http.Client, gateway, key string) ([]L
 	}
 	out := make([]ListedTool, 0, len(tools))
 	for _, t := range tools {
-		out = append(out, ListedTool{Name: t.Spec().Name, ReadOnly: t.Access() == tool.Read})
+		lt := ListedTool{Name: t.Spec().Name, ReadOnly: t.Access() == tool.Read}
+		if g, ok := t.(*gatewayTool); ok {
+			lt.VendorTool = g.vendor
+		}
+		out = append(out, lt)
 	}
 	return out, nil
 }

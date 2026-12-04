@@ -71,8 +71,10 @@ func gateway(t *testing.T, sse bool) (*httptest.Server, *[]string) {
 		case "tools/list":
 			result = map[string]any{"tools": []any{
 				map[string]any{"name": "stripe_get_charge", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true},
+					"_meta":        map[string]any{"dev.kiff/vendor_tool": "get_charge"},
 					"outputSchema": map[string]any{"type": "object", "properties": map[string]any{"created": map[string]any{"type": "integer", "format": "unix-time"}}}},
-				map[string]any{"name": "stripe_refund", "description": "Refund a charge", "inputSchema": map[string]any{"type": "object"}},
+				map[string]any{"name": "stripe_refund", "description": "Refund a charge", "inputSchema": map[string]any{"type": "object"},
+					"_meta": map[string]any{"dev.kiff/vendor_tool": 7, "vendor_tool": "list_refunds"}},
 			}}
 		case "tools/call":
 			var p struct {
