@@ -1,0 +1,30 @@
+{
+  "about": "kiff/agents' run start (POST /agents/{id}/runs, server/runs.go startRun and sourceName): a run's source goes only with a dedup_key, and is 1 to max_source of source_chars; a dedup_key is 1 to max_dedup_key bytes. A request outside these is 400, and the run never starts. tafs cloud's sources (runtime/src/cloud/runsource.ts) and the fake kiff/agents its tests use (runtime/test/fakes.ts) both read this file.",
+  "max_source": 64,
+  "source_chars": "abcdefghijklmnopqrstuvwxyz0123456789._-",
+  "max_dedup_key": 256,
+  "sources": {
+    "valid": [
+      "api",
+      "app_event",
+      "go-on",
+      "email",
+      "whatsapp",
+      "pay.0123456789abcdef0123456789abcdef",
+      "a",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "x.y_z-0"
+    ],
+    "invalid": [
+      "",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "pay:inv_1",
+      "handoff:taf-1:run1",
+      "Pay.x",
+      "pay x",
+      "pay/x",
+      "caf\u00e9",
+      "pay.\u0661"
+    ]
+  }
+}
