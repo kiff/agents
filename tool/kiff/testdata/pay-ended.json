@@ -1,0 +1,24 @@
+{
+  "about": "Every step a not_ordered pay may name in planque's purchase_result \"ended\" (planque payjob.Ended). Each hop keeps a value on this list and drops any other to \"\".",
+  "steps": [
+    "address", "address_after_fill", "arm", "attach", "busy", "card_not_this_case", "card_unread",
+    "case_not_fillable", "checkout_changed", "checkout_differs", "chrome_missing", "chrome_start",
+    "core_dumps", "egress", "fill", "no_pay_guard", "not_approved", "off_site", "open", "pay_control",
+    "pay_control_changed", "payment_frame", "profile_dir", "profile_sweep", "proxy", "read_again", "redirected"
+  ],
+  "dropped": [
+    "",
+    "Checkout",
+    "checkout_changed ",
+    " checkout_changed",
+    "checkout_changed\n",
+    "checkout_changed\u0000",
+    "checkout_changéd",
+    "not_used_in_time",
+    "issuer_check",
+    "The card was declined: insufficient funds on 4242 4242 4242 4242",
+    "<html><body>Order refused</body></html>",
+    "ordered",
+    "unknown"
+  ]
+}
