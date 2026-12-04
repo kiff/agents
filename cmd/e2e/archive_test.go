@@ -145,3 +145,44 @@ func TestEachEvalSuiteStopsOnItsOwnLimit(t *testing.T) {
 		t.Fatalf("the job's limit (%d) doesn't leave the sweep room after the suites' (%d in all)", job, sum)
 	}
 }
+
+// The connect suites' limits leave room for three runs and their grading, as
+// they took at repeat 3 on 4 Dec: the intros replay 15 minutes, the held one
+// past 25 (runs of 5, 11 and 8 minutes, then the grading), the desk 12 and the
+// invoices 14. A limit under that fails a floor step that hadn't failed.
+func TestTheConnectSuitesHaveRoomForThreeRuns(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	least := map[string]int{
+		"Replay, introductions from a list":                  45,
+		"Replay, introductions with the first approval held": 45,
+		"Setup on the second vendor, a desk by its key":      25,
+		"Setup on billing, invoices that stay drafts":        25,
+	}
+	for _, step := range strings.Split(string(b), "\n      - name: ")[1:] {
+		name, body, _ := strings.Cut(step, "\n")
+		want, ok := least[name]
+		if !ok {
+			continue
+		}
+		delete(least, name)
+		got := 0
+		for _, l := range strings.Split(body, "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "timeout-minutes:"); ok {
+				got, _ = strconv.Atoi(strings.TrimSpace(v))
+				break
+			}
+			if strings.HasPrefix(l, "      - ") {
+				break
+			}
+		}
+		if got < want {
+			t.Errorf("%s: a limit of %d minutes, want %d at least", name, got, want)
+		}
+	}
+	for name := range least {
+		t.Errorf("eval.yml has no step %q", name)
+	}
+}

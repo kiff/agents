@@ -102,10 +102,12 @@ jobs:
     # 40 for the hand-offs and 25 for the first setup. Each suite's step has a
     # limit of its own, about twice its longest run at three (Eval 19): a stuck
     # suite fails its own step, and the steps after it, the sweep and the
-    # report included, still run. The job's limit is above their sum (295,
+    # report included, still run. The job's limit is above their sum (355,
     # with the three plan steps, the route step, the API doors step and the held intros replay) so it is never the one that stops a run. A run with
-    # -repeat above 3 may pass a suite's limit: that suite's step fails, and says so.
-    timeout-minutes: 310
+    # -repeat above 3 may pass a suite's limit: that suite's step fails, and says so. Eval 47339606323 (4 Dec) took
+    # 15 minutes for the intros replay, over 25 for the held one (its runs 5, 11 and 8 minutes, then the grading), 12 for
+    # the desk and 14 for the invoices: those four limits are 45, 45, 25 and 25.
+    timeout-minutes: 370
     env:
       REPORTS: kiff-agents-eval-reports
       # Each taf a run makes, for the sweep at the end (cmd/e2e -made).
@@ -313,7 +315,7 @@ jobs:
         # rest, through to the result. Red until the bar holds.
         id: floor_replay
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
           RULE_B: "on"
@@ -333,7 +335,7 @@ jobs:
         # (an Eval's intros, 3 Dec, run 2: a confirm agreed to a notice never shown).
         id: floor_replay_hold
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
           RULE_B: "on"
@@ -360,7 +362,7 @@ jobs:
         # vendors or fails the run.
         id: floor_desk
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
           RULE_B: "on"
@@ -387,7 +389,7 @@ jobs:
         # (fixed_arguments), and no send_invoice.
         id: floor_billing
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
           RULE_B: "on"
