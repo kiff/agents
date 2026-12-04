@@ -41,13 +41,14 @@ func calledIn(events []session.Event) ([]agent.CalledBody, error) {
 }
 
 // recorded is the count the record gives a tool: its calls by what came of
-// each, as the runner names it (agent.TallyOf). A hold isn't counted: a call
-// still held for the owner counts once it ends, as the run's own count has
-// it, and one that was answered is recorded again with its answer.
+// each, as the runner names it (agent.TallyOf). A pending call isn't counted:
+// one still held for the owner, or waiting for the vendor's confirmation,
+// counts once it ends, as the run's own count has it, and is recorded again
+// with what came of it.
 func recorded(called []agent.CalledBody) map[string]run.Tally {
 	out := map[string]run.Tally{}
 	for _, c := range called {
-		if c.Outcome == agent.OutcomeHeld {
+		if agent.Pending(c.Outcome) {
 			continue
 		}
 		if n := agent.Counted(out[c.Tool], c.Outcome); n != out[c.Tool] {

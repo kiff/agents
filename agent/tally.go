@@ -65,8 +65,9 @@ func TallyOf(outcome string) string {
 	case outcome == OutcomeNotMade, outcome == OutcomeStopped:
 		return ""
 	}
-	// Sent with no word on what came of it (the vendor's event didn't come
-	// in time, or the answer was lost), and any outcome named since.
+	// Sent with no word on what came of it (the vendor's event hasn't come
+	// yet, or didn't in time, or the answer was lost), and any outcome named
+	// since.
 	return "unknown"
 }
 

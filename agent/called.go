@@ -51,6 +51,7 @@ const (
 	OutcomeApproved = "held by KIFF, approved by the owner, then sent once: done"
 	OutcomeDeclined = "held by KIFF, refused by the owner, not sent"
 	OutcomeChanged  = "held by KIFF, its Card changed for it by the owner, then sent once: done"
+	OutcomeWaiting  = "sent; waiting for the vendor's confirmation"
 	OutcomeCame     = "sent; its outcome came later, as the vendor's event"
 	OutcomeNotCame  = "sent; its outcome didn't come in time (the wait for the vendor's event ran out)"
 )
@@ -96,6 +97,11 @@ func outcome(r ToolResultBody, answer string) string {
 		return OutcomeNotMade
 	case r.Held():
 		return OutcomeHeld
+	case r.State == tool.StateWaiting:
+		// Sent, and the vendor's event says what came of it: never "done"
+		// before it comes. The run records OutcomeCame or OutcomeNotCame
+		// when it goes on.
+		return OutcomeWaiting
 	case r.State == tool.StateRefused && ownerRefused(answer):
 		return OutcomeDeclined
 	case r.State == tool.StateRefused && answer != "" && answer != "approved":
@@ -115,6 +121,11 @@ func outcome(r ToolResultBody, answer string) string {
 	}
 	return OutcomeDone
 }
+
+// Pending is whether a call's recorded outcome is one the run records again
+// when the call ends: held by KIFF for the owner, or sent and waiting for the
+// vendor's confirmation. It isn't counted until then.
+func Pending(outcome string) bool { return outcome == OutcomeHeld || outcome == OutcomeWaiting }
 
 // ownerRefused is whether KIFF's answer to a hold is the owner's no, the
 // words refusals counts as declined.

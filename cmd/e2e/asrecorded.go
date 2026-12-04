@@ -117,7 +117,7 @@ func calledUpTo(events []session.Event, run string, acting map[string]bool) ([]e
 			return nil, err
 		}
 		answered := false
-		if b.Outcome != agent.OutcomeHeld {
+		if !agent.Pending(b.Outcome) {
 			for i := range entries {
 				if h := &entries[i]; h.held && h.run == e.Run && h.body.Tool == b.Tool && sameInput(h.body.Input, b.Input) {
 					h.body.Outcome, h.held, answered = b.Outcome, false, true
@@ -126,7 +126,7 @@ func calledUpTo(events []session.Event, run string, acting map[string]bool) ([]e
 			}
 		}
 		if !answered {
-			entries = append(entries, entry{run: e.Run, body: b, held: b.Outcome == agent.OutcomeHeld})
+			entries = append(entries, entry{run: e.Run, body: b, held: agent.Pending(b.Outcome)})
 		}
 	}
 	calls := make([]eval.RecordedCall, len(entries))
