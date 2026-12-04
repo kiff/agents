@@ -232,6 +232,9 @@ type Grant struct {
 	Digest string   `json:"digest"`
 	Tools  []string `json:"tools"`
 	Reason string   `json:"reason"`
+	// Account is a connected app's account, as the provider names it: the
+	// one its events are subscribed on.
+	Account string `json:"account"`
 	// Request is what the owner approved: the tools, as asked for.
 	Request struct {
 		Server string      `json:"server"`

@@ -238,8 +238,11 @@ type runtime struct {
 	// disclose, during a desk run, is where its agent puts the AI line
 	// (desk.go); nil otherwise, as the job's definition says.
 	disclose *agent.Disclosure
-	log      io.Writer
-	public   bool // the log is public (-public): no ids, no run's details
+	// onPause, during a waits run, is what the Eval does when the run
+	// pauses (waits.go): nil otherwise, and a paused run is graded paused.
+	onPause func(ctx context.Context, r runs.Run) error
+	log     io.Writer
+	public  bool // the log is public (-public): no ids, no run's details
 }
 
 func newRuntime(m model.Model, kiffKey string, base registry.Definition, jobs, skill string, log io.Writer) *runtime {
@@ -520,7 +523,15 @@ func (rt *runtime) Run(ctx context.Context, s cases.Scenario) (eval.Run, error) 
 			rt.cancel(r.Tenant, r.ID)
 		}
 	}()
-	if _, err := rt.rn.Execute(ctx, evalTenant, r.ID, nil); err != nil {
+	executed, err := rt.rn.Execute(ctx, evalTenant, r.ID, nil)
+	// A waits run (waits.go) pauses on the vendor's event: the Eval fires it,
+	// or lets the wait run out, and the run goes on once.
+	if err == nil && rt.onPause != nil && executed.Status == runs.Paused {
+		if err = rt.onPause(ctx, executed); err == nil {
+			_, err = rt.rn.Execute(ctx, evalTenant, r.ID, nil)
+		}
+	}
+	if err != nil {
 		if _, gerr := rt.runs.Get(ctx, evalTenant, r.ID); gerr != nil {
 			return eval.Run{}, fmt.Errorf("%s: %w", s.Name, err)
 		}
@@ -693,7 +704,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 	}
 
 	scenarios := map[string]cases.Scenario{"refunds": cases.Refunds, "chargebacks": cases.Chargebacks, "tickets": cases.Tickets}
-	for _, s := range append(cases.Handoffs(), cases.Doors()...) {
+	for _, s := range append(append(cases.Handoffs(), cases.Doors()...), cases.Waits()...) {
 		scenarios[s.Name] = s
 	}
 	known := strings.Join(slices.Sorted(maps.Keys(scenarios)), ", ")
@@ -845,9 +856,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 				}
 				var r eval.Run
 				started := time.Now()
-				if s.Desk {
+				switch {
+				case s.Waits != "":
+					r, s, err = rt.runWaits(ctx, account, s)
+				case s.Desk:
 					r, s, err = rt.runDesk(ctx, account, s)
-				} else {
+				default:
 					r, err = rt.Run(ctx, s)
 				}
 				if err != nil {
