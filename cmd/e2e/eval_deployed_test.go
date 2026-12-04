@@ -94,3 +94,68 @@ func TestTheEvalSaysWhatWasDeployedAndAMixedRunEndsRed(t *testing.T) {
 		t.Errorf("no start: %v\n%s", err, out)
 	}
 }
+
+// Every Eval starts only once agents' newest successful deploy is the commit
+// it was dispatched on, with none under way (infra/eval-deployed.sh is, in the
+// preflight): an Eval, 4 Dec, started four minutes before its own commit's
+// deploy landed, and ran mixed. Refused, it says which deploy it waits for.
+func TestTheEvalStartsOnlyOnceItsOwnCommitIsDeployed(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pre string
+	for _, part := range strings.Split(string(b), "\n      - ")[1:] {
+		if strings.HasPrefix(part, "name: Can this run open the gate?\n") {
+			pre = part
+		}
+	}
+	if pre == "" {
+		t.Fatal("no preflight step")
+	}
+	// It runs for every run, all suites and overrides too, and refuses through the output every suite tests.
+	if strings.Contains(pre, "\n        if: ") {
+		t.Error("the preflight runs only for some runs: the deploy check must hold for every run")
+	}
+	for _, want := range []string{"DISPATCHED: ${{ github.sha }}", `infra/eval-deployed.sh is agents "$DISPATCHED" deployed-now.txt`, `echo "refused=true" >> "$GITHUB_OUTPUT"`, `[ "$PARTIAL" = true ] || exit 0`} {
+		if !strings.Contains(pre, want) {
+			t.Errorf("the preflight doesn't hold %s", want)
+		}
+	}
+	if strings.Index(pre, "infra/eval-deployed.sh is agents") > strings.Index(pre, `[ "$PARTIAL" = true ]`) {
+		t.Error("the deploy check comes after the partial runs' early exit")
+	}
+
+	dir := t.TempDir()
+	const sha, older = "c74a96605228aaaaaaaaaaaaaaaaaaaaaaaaaaaa", "edfb8aca1290bbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for _, c := range []struct {
+		name, snap string
+		ok         bool
+		says       string
+	}{
+		{"its own commit", "tafs-cloud " + older + " 2026-12-04T10:19:40Z 1\nagents " + sha + " 2026-12-04T11:06:22Z 47321869715\n", true, "agents runs the dispatched c74a96605228 (deploy run 47321869715)"},
+		{"an older commit", "agents " + older + " 2026-12-04T04:28:04Z 47266590832\n", false, "agents runs edfb8aca1290 (deploy run 47266590832), not the dispatched c74a96605228"},
+		{"a deploy under way", "agents deploying 47321869715\nagents " + older + " 2026-12-04T04:28:04Z 47266590832\n", false, "agents's deploy run 47321869715 is under way"},
+		{"its own, with a newer under way", "agents deploying 47400000000\nagents " + sha + " 2026-12-04T11:06:22Z 47321869715\n", false, "deploy run 47400000000 is under way"},
+		{"not read", "agents unknown\n", false, "agents's deploys couldn't be read"},
+		{"another service's line only", "planque " + sha + " 2026-12-04T03:41:15Z 9\n", false, "couldn't be read"},
+	} {
+		f := filepath.Join(dir, strings.ReplaceAll(c.name, " ", "-"))
+		if err := os.WriteFile(f, []byte(c.snap), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("bash", "../../infra/eval-deployed.sh", "is", "agents", sha, f).Output()
+		code := 0
+		if e, ok := err.(*exec.ExitError); ok {
+			code = e.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if (code == 0) != c.ok || (!c.ok && code != 4) || !strings.Contains(string(out), c.says) {
+			t.Errorf("%s: exit %d, %q; want ok %v, saying %q", c.name, code, out, c.ok, c.says)
+		}
+	}
+	if err := exec.Command("bash", "../../infra/eval-deployed.sh", "is", "agents", sha, filepath.Join(dir, "none")).Run(); err == nil {
+		t.Error("a snapshot that isn't there passed")
+	}
+}
