@@ -186,3 +186,33 @@ func TestTheConnectSuitesHaveRoomForThreeRuns(t *testing.T) {
 		t.Errorf("eval.yml has no step %q", name)
 	}
 }
+
+// Every step that runs a model comes right after fresh AWS credentials: the
+// Eval role's sessions last an hour, a full Eval much longer, so a step that
+// shared the one before's session could run out of it partway through and
+// fail as an AWS error rather than on its own limit.
+func TestEachModelStepGetsFreshCredentialsFirst(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, job, ok := strings.Cut(string(b), "\n  eval:\n")
+	if !ok {
+		t.Fatal("eval.yml has no eval job")
+	}
+	steps := strings.Split(job, "\n      - ")
+	suites := 0
+	for i := 1; i < len(steps); i++ {
+		if !strings.Contains(steps[i], "ANTHROPIC_API_KEY") {
+			continue
+		}
+		suites++
+		name, _, _ := strings.Cut(steps[i], "\n")
+		if !strings.HasPrefix(steps[i-1], "uses: aws-actions/configure-aws-credentials@") {
+			t.Errorf("%s: the step before it doesn't refresh the AWS credentials", name)
+		}
+	}
+	if suites < 7 {
+		t.Fatalf("%d steps run a model, want the 7 suites at least", suites)
+	}
+}
