@@ -12,11 +12,14 @@ import (
 // Pay is KIFF's word on one of a run's pay calls, as GET
 // /agents/{id}/runs/{run_id}/pays/{proposal} answers it: the same fields as
 // KIFF's GET /v1/me/pays/{proposal} (kiff.Pay), with no amount and no shop.
+// Ended is the step a pay that bought nothing ended at, from kiff.PayEnded's
+// list, or absent.
 type Pay struct {
 	Proposal string `json:"proposal"`
 	Status   string `json:"status"`
 	Asked    bool   `json:"asked"`
 	Money    string `json:"money,omitempty"`
+	Ended    string `json:"ended,omitempty"`
 }
 
 // ErrNoPay is KIFF's answer that the agent has no pay call by that id.

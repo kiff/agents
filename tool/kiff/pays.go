@@ -18,12 +18,15 @@ import (
 // (sending, done, refused_by_tool or unknown), whether KIFF asked the owner
 // what happened, and, once done, whether the money is captured, only
 // authorized, or differs from the payment approved (captured past what was
-// authorized, or with no authorization). It holds no amount and no shop.
+// authorized, or with no authorization), and, for a pay its case ended not
+// bought, the step planque's pay task ended it at (PayEnded). It holds no
+// amount and no shop.
 type Pay struct {
 	Proposal string `json:"proposal"`
 	Status   string `json:"status"`
 	Asked    bool   `json:"asked"`
 	Money    string `json:"money,omitempty"`
+	Ended    string `json:"ended,omitempty"`
 }
 
 // ErrNoPay is KIFF's 404: no pay call of this agent by that id.
@@ -35,6 +38,19 @@ var (
 	payStatuses = map[string]bool{"sending": true, "done": true, "refused_by_tool": true, "unknown": true}
 	payMoney    = map[string]bool{"": true, "captured": true, "authorized": true, "differs": true}
 )
+
+// PayEnded is every step KIFF may name as where a pay that bought nothing
+// ended (KIFF's contract.PayEndedStep, planque's payjob.Ended): the pay
+// task's own two, before the browser worker runs, and the worker's steps
+// before anything is clicked. A step's name only, never a page's words.
+var PayEnded = map[string]bool{
+	"card_unread": true, "card_not_this_case": true,
+	"busy": true, "case_not_fillable": true, "no_pay_guard": true, "not_approved": true, "egress": true, "off_site": true,
+	"chrome_missing": true, "profile_dir": true, "profile_sweep": true, "proxy": true, "core_dumps": true,
+	"chrome_start": true, "attach": true, "open": true, "redirected": true, "checkout_differs": true, "address": true,
+	"pay_control": true, "payment_frame": true, "fill": true, "read_again": true, "checkout_changed": true,
+	"address_after_fill": true, "pay_control_changed": true, "arm": true,
+}
 
 // ReadPay asks KIFF for the key's agent's pay call proposal, with that
 // agent's own key. A 404 is ErrNoPay; any other answer but a 200 that reads
@@ -65,6 +81,12 @@ func ReadPay(ctx context.Context, hc *http.Client, apiURL, key, proposal string)
 	if err := json.Unmarshal(b, &p); err != nil || p.Proposal != proposal || !payStatuses[p.Status] || !payMoney[p.Money] ||
 		(p.Money != "" && p.Status != "done") {
 		return Pay{}, errors.New("kiff: pay: not an answer KIFF gives")
+	}
+	// Why a pay bought nothing is kept only as a step on the list, and only
+	// on a pay KIFF says was refused: anything else is dropped, never passed
+	// on, and the pay's status stands as KIFF gave it.
+	if p.Status != "refused_by_tool" || !PayEnded[p.Ended] {
+		p.Ended = ""
 	}
 	return p, nil
 }

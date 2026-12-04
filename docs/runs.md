@@ -748,11 +748,17 @@ tafs cloud asks later, with ids only, and KIFF answers from its purchase case.
   and its grant's suffix).
 - **The read:** KIFF's `GET /v1/me/pays/{proposal}`, with the run's agent's own
   key (`kiff.PayReader`). The answer is passed on as KIFF gives it:
-  `{proposal, status, asked, money?}`. `status` is `sending`, `done`,
+  `{proposal, status, asked, money?, ended?}`. `status` is `sending`, `done`,
   `refused_by_tool` or `unknown`. `asked` says whether KIFF asked the owner what
   happened. A done pay's `money` is `captured`, `authorized`, or `differs`
   (captured past what was authorized, or with no authorization). There's no
   amount and no shop.
+- **Why a pay bought nothing:** a `refused_by_tool` pay may carry `ended`, the
+  step planque's pay task ended it at, from a fixed list of 27 step names
+  (`kiff.PayEnded`: `checkout_changed`, `checkout_differs`, `card_unread`…).
+  It's a step's name, never a page's words. A value off the list, or one on any
+  other status, is dropped, never passed on, and the status stands as KIFF
+  gave it.
 - **Only the run's own pay:** another run's call, a call that isn't a pay, one
   the run didn't make, another agent's path and another tenant's run are the
   same 404. So is KIFF's own 404, and the route with no reader configured.
