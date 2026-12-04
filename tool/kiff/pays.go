@@ -43,6 +43,8 @@ var (
 // ended (KIFF's contract.PayEndedStep, planque's payjob.Ended): the pay
 // task's own two, before the browser worker runs, and the worker's steps
 // before anything is clicked. A step's name only, never a page's words.
+// KIFF's contract/testdata/pay-ended.json is the list; a test holds this one
+// to it, name for name, from a copy in testdata.
 var PayEnded = map[string]bool{
 	"card_unread": true, "card_not_this_case": true,
 	"busy": true, "case_not_fillable": true, "no_pay_guard": true, "not_approved": true, "egress": true, "off_site": true,

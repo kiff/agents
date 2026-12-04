@@ -2,9 +2,13 @@ package kiff_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -103,7 +107,68 @@ func TestReadPayKeepsOnlyAListedStepOnARefusedPay(t *testing.T) {
 			t.Errorf("%.80s: got %+v, %v", c.body, p, err)
 		}
 	}
-	if len(kiff.PayEnded) != 27 {
-		t.Fatalf("the list has %d steps, KIFF's has 27", len(kiff.PayEnded))
+}
+
+// PayEnded is KIFF's list of steps, name for name: kiff/cloud contract/testdata/pay-ended.json, vendored byte for byte
+// (kiff/tafs contracts/pay-ended.json is the same file). ReadPay keeps each step on a refused pay and drops each of
+// the file's dropped values, so a step added on one side and not the other fails here, whatever the count.
+func TestPayEndedIsKIFFsListOfSteps(t *testing.T) {
+	raw, err := os.ReadFile("testdata/pay-ended.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) != payEndedSHA256 {
+		t.Fatalf("testdata/pay-ended.json isn't the vendored copy (sha256 %x): take it again from KIFF and update the hash", sum)
+	}
+	var c struct {
+		Steps   []string `json:"steps"`
+		Dropped []string `json:"dropped"`
+	}
+	if err := json.Unmarshal(raw, &c); err != nil || len(c.Steps) == 0 || len(c.Dropped) == 0 {
+		t.Fatalf("the contract: %v, %d steps, %d dropped", err, len(c.Steps), len(c.Dropped))
+	}
+	want := map[string]bool{}
+	for _, s := range c.Steps {
+		if want[s] {
+			t.Errorf("%q is listed twice", s)
+		}
+		want[s] = true
+	}
+	for s := range kiff.PayEnded {
+		if !want[s] {
+			t.Errorf("PayEnded has %q, which KIFF's list hasn't", s)
+		}
+	}
+	for s := range want {
+		if !kiff.PayEnded[s] {
+			t.Errorf("KIFF's list has %q, which PayEnded hasn't: it would be dropped on its way to the owner", s)
+		}
+	}
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+	t.Cleanup(srv.Close)
+	read := func(ended string) string {
+		b, _ := json.Marshal(map[string]any{"proposal": "op-1", "status": "refused_by_tool", "asked": false, "ended": ended})
+		body = string(b)
+		p, err := kiff.ReadPay(context.Background(), srv.Client(), srv.URL, "kiff_sk_test", "op-1")
+		if err != nil {
+			t.Fatalf("%q: %v", ended, err)
+		}
+		return p.Ended
+	}
+	for _, s := range c.Steps {
+		if got := read(s); got != s {
+			t.Errorf("step %q read as %q", s, got)
+		}
+	}
+	for _, d := range c.Dropped {
+		if want[d] {
+			t.Errorf("%q is both a step and dropped", d)
+		}
+		if got := read(d); got != "" {
+			t.Errorf("%q kept as %q, want dropped", d, got)
+		}
 	}
 }
+
+const payEndedSHA256 = "30a05089433f4da9635fa06590946cf6053892114d3b310ed88afdc971e2abf6"
