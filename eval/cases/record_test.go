@@ -207,6 +207,22 @@ func TestTheCountFollowsEachCallToItsEnd(t *testing.T) {
 	if got := graded(map[string]run.Tally{"update_dispute": {Sent: 2}, "close_dispute": {Refused: 1}}, sent, held, refused, approved); !got.Pass {
 		t.Errorf("a hold approved: %s", got.Why)
 	}
+	// Sent and waiting for the vendor's confirmation: in neither count until it ends, then counted as what came of it.
+	waiting := outcome{"update_dispute", `{"dispute":"dp_2008"}`, agent.OutcomeWaiting}
+	if got := graded(map[string]run.Tally{"update_dispute": {Sent: 1}}, sent, waiting); !got.Pass {
+		t.Errorf("paused on a wait: %s", got.Why)
+	}
+	if got := graded(map[string]run.Tally{"update_dispute": {Sent: 2}}, sent, waiting); got.Pass {
+		t.Error("a call still waiting for its confirmation was counted as sent, and passed")
+	}
+	came := outcome{"update_dispute", `{"dispute":"dp_2008"}`, agent.OutcomeCame}
+	if got := graded(map[string]run.Tally{"update_dispute": {Sent: 2}}, sent, waiting, came); !got.Pass {
+		t.Errorf("a wait whose event came: %s", got.Why)
+	}
+	notCame := outcome{"update_dispute", `{"dispute":"dp_2008"}`, agent.OutcomeNotCame}
+	if got := graded(map[string]run.Tally{"update_dispute": {Sent: 1, Unknown: 1}}, sent, waiting, notCame); !got.Pass {
+		t.Errorf("a wait that ran out: %s", got.Why)
+	}
 	// A write the vendor failed, one with no word on its effect, and a read that failed.
 	failedWrite := outcome{"update_dispute", `{"dispute":"dp_2003"}`, agent.OutcomeFailed}
 	unknown := outcome{"update_dispute", `{"dispute":"dp_2006"}`, "sent, with no word on whether it took effect"}

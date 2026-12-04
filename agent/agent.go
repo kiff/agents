@@ -528,6 +528,14 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	// its cost and turns so far.
 	base := Outcome{Cost: r.Cost + a.Spent, Turns: r.Turns, Tokens: r.Tokens, since: r.Turns}
 	for _, h := range held {
+		// A call whose vendor event never came isn't known to have gone
+		// through: it isn't done, whatever its result's words.
+		if q, ok := requirement(r, h.CallID); ok && q.Event() && q.Answered.IsZero() {
+			if maySend(h) {
+				base.Sent++
+			}
+			continue
+		}
 		if wentThrough(h) {
 			base.Done = append(base.Done, doneOf(h, requirementInput(r, h.CallID)))
 		}
@@ -865,10 +873,11 @@ func merge(r run.Run, held []ToolResultBody) ([]model.Block, error) {
 	return out, nil
 }
 
-// wentThrough reports whether a call's result says it was made: not refused
-// back unmade, not held, not refused by KIFF, and not failed.
+// wentThrough reports whether a call's result says it was made and took effect:
+// not refused back unmade, not held, not refused by KIFF, not failed, and not
+// still waiting for the vendor's event that says what came of it.
 func wentThrough(r ToolResultBody) bool {
-	return !r.NotMade && !r.IsError && r.State != tool.StateHeld && r.State != tool.StateRefused && r.Trial == nil
+	return !r.NotMade && !r.IsError && r.State != tool.StateHeld && r.State != tool.StateRefused && r.State != tool.StateWaiting && r.Trial == nil
 }
 
 // maySend reports whether r, the result of a call that acts, may have

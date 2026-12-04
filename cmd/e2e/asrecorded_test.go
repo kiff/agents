@@ -71,6 +71,18 @@ func TestAnAnswersRecordIsItsChatsCallsUpToItsRun(t *testing.T) {
 	if got, _ := calledUpTo(more, "refund", acting); len(got) != 3 || got[1].Outcome != agent.OutcomeApproved || got[2].Outcome != agent.OutcomeHeld {
 		t.Fatalf("two refunds of one tool: %+v", got)
 	}
+	// A call waiting for the vendor's confirmation is listed once, as it ended; until then, as waiting.
+	waits := []session.Event{
+		{Run: "reply", Kind: session.OwnerMessage},
+		called("reply", "create_refund_7f2a", `{"charge":"ch_3","amount":20}`, agent.OutcomeWaiting),
+		called("reply", "create_refund_7f2a", `{"amount":20,"charge":"ch_3"}`, agent.OutcomeCame),
+	}
+	if got, _ := calledUpTo(waits[:2], "reply", acting); len(got) != 1 || got[0].Outcome != agent.OutcomeWaiting || got[0].Count == "done" {
+		t.Fatalf("a call still waiting: %+v", got)
+	}
+	if got, _ := calledUpTo(waits, "reply", acting); len(got) != 1 || got[0].Outcome != agent.OutcomeCame || got[0].Count != "done" {
+		t.Fatalf("a wait whose event came: %+v", got)
+	}
 	if _, err := calledUpTo(events, "elsewhere", acting); err == nil {
 		t.Fatal("a run not in the chat was given a record")
 	}
@@ -250,6 +262,7 @@ func TestARecordedCallsCount(t *testing.T) {
 		"held by KIFF, expired, not sent": "refused",
 		agent.OutcomeFailed:               "failed",
 		agent.OutcomeNotCame:              "unknown",
+		agent.OutcomeWaiting:              "unknown",
 		agent.OutcomeNotMade:              "",
 	} {
 		if got := countOf(outcome); got != want {
