@@ -307,7 +307,8 @@ func TestACallWhoseOutcomeComesLaterIsCounted(t *testing.T) {
 		}
 		a := newAgent(m, reply)
 		stored, s := paused(t, store, rec, a)
-		if got, want := counts(m.reqs[1]), agent.TallyLine(map[string]run.Tally{"desk_reply": {Sent: 1}}); got != want {
+		// While it waits, the call is sent with no word yet on what came of it: never counted as gone through.
+		if got, want := counts(m.reqs[1]), agent.TallyLine(map[string]run.Tally{"desk_reply": {Unknown: 1}}); got != want {
 			t.Fatalf("the turn that says what waits read\n%q\nwant\n%q", got, want)
 		}
 		if len(stored.Paused.Tally) != 0 {
