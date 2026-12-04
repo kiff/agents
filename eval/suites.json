@@ -21,7 +21,7 @@
     {"prefix": "def/chargebacks-handoff.json", "suites": ["handoffs"]},
     {"prefix": "def/handoff-task.json", "suites": ["handoffs"]},
     {"prefix": "def/door-", "suites": ["doors"]},
-    {"prefix": "def/recipe-acknowledge-every-ticket.json", "suites": ["recipe-tickets"]},
+    {"prefix": "def/recipe-acknowledge-every-ticket.json", "suites": ["recipe-tickets", "waits"]},
     {"prefix": "def/refunds.json", "suites": ["setup"]},
     {"prefix": "def/", "suites": []}
   ],
@@ -49,6 +49,10 @@
     "recipe-tickets": {
       "about": "The tickets recipe's taf on the fake desk.",
       "steps": ["Tickets, a recipe's taf on the fake desk"]
+    },
+    "waits": {
+      "about": "A write whose outcome comes later as the vendor's event, on planque's Eval connector: the run waits for it, never calls it done before, and records that it came or that the wait ran out. The matcher hop is played by the Eval, never end to end.",
+      "steps": ["Waits, a slow tool's outcome as the vendor's event"]
     },
     "doors": {
       "about": "A request from another application through an API door: the taf does the job on what the request names and on nothing else, and answers with the outcome its work came to through request_outcome; an instruction in a field is data.",
@@ -84,6 +88,9 @@
       {"prefix": "tool/planque/", "suites": ["connect", "plan-words", "setup"]},
       {"prefix": "eval/cases/handoff", "suites": ["handoffs"]},
       {"prefix": "eval/cases/tickets", "suites": ["recipe-tickets"]},
+      {"prefix": "eval/cases/waits", "suites": ["waits"]},
+      {"prefix": "cmd/eval/waits", "suites": ["waits"]},
+      {"prefix": "cmd/internal/testaccount/connector", "suites": ["waits"]},
       {"prefix": "eval/cases/door", "suites": ["doors"]},
       {"prefix": "tool/outcome/", "suites": ["doors"]},
       {"prefix": "cmd/e2e/route", "suites": ["route"]},
@@ -96,7 +103,7 @@
       {"prefix": "CHANGELOG.md", "suites": []},
       {"prefix": "README.md", "suites": []},
       {"prefix": "AGENTS.md", "suites": []},
-      {"prefix": "", "suites": ["connect", "plan-words", "recipe-tickets", "setup"]}
+      {"prefix": "", "suites": ["connect", "plan-words", "recipe-tickets", "setup", "waits"]}
     ]
   }
 }

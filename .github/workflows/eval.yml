@@ -102,12 +102,12 @@ jobs:
     # 40 for the hand-offs and 25 for the first setup. Each suite's step has a
     # limit of its own, about twice its longest run at three (Eval 19): a stuck
     # suite fails its own step, and the steps after it, the sweep and the
-    # report included, still run. The job's limit is above their sum (355,
-    # with the three plan steps, the route step, the API doors step and the held intros replay) so it is never the one that stops a run. A run with
+    # report included, still run. The job's limit is above their sum (370,
+    # with the three plan steps, the route step, the API doors step, the held intros replay and the waits step) so it is never the one that stops a run. A run with
     # -repeat above 3 may pass a suite's limit: that suite's step fails, and says so. Eval 47339606323 (4 Dec) took
     # 15 minutes for the intros replay, over 25 for the held one (its runs 5, 11 and 8 minutes, then the grading), 12 for
     # the desk and 14 for the invoices: those four limits are 45, 45, 25 and 25.
-    timeout-minutes: 370
+    timeout-minutes: 385
     env:
       REPORTS: kiff-agents-eval-reports
       # Each taf a run makes, for the sweep at the end (cmd/e2e -made).
@@ -455,6 +455,47 @@ jobs:
           go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -gate -repeat "$QUALITY_REPEAT" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-tickets.json -report report-tickets.md tickets
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        with:
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          aws-region: eu-west-1
+      - name: Waits, a slow tool's outcome as the vendor's event
+        # The tickets recipe's taf on planque's Eval connector (eval/cases,
+        # waits.go): its reply completes later, on the app's delivery event.
+        # A fresh agent each run, connected as the owner connects an app
+        # (cmd/eval, waits.go); its id goes to E2E_MADE for the sweep below.
+        # waits-came fires the event at the fake vendor, which signs it to
+        # planque; the hop from planque to the run is played by the Eval
+        # (tafs cloud's matcher answers only tafs it holds), and the report
+        # says so. waits-ran-out fires nothing. One run each, gated. Without
+        # the fake vendor's connect key (E2E_CONNECT_KEY), which is set only
+        # while planque's Eval connector is on, or without the recipe, the
+        # step says so and measures nothing.
+        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',waits,'))
+        timeout-minutes: 15
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
+          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
+          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
+          E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
+          E2E_CONNECT_KEY: ${{ secrets.E2E_CONNECT_KEY }}
+        run: |
+          if [ -z "$E2E_CONNECT_KEY" ]; then
+            echo "Waits: **not measured**. No E2E_CONNECT_KEY: planque's Eval connector isn't on for the test account." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Waits: not measured: no E2E_CONNECT_KEY"
+            exit 0
+          fi
+          if [ ! -f defs/recipe-acknowledge-every-ticket.json ]; then
+            echo "Waits: **not measured**. kiff/tafs at eval/tafs.ref has no recipe acknowledge-every-ticket." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Waits: not measured: kiff/tafs at eval/tafs.ref has no recipe acknowledge-every-ticket"
+            exit 0
+          fi
+          go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -gate -repeat "$QUALITY_REPEAT" \
+            -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
+            -out results-waits.json -report report-waits.md waits-came waits-ran-out
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:

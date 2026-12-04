@@ -97,48 +97,57 @@ func (a Account) NewAgent(ctx context.Context, spec AgentSpec, made func(agent s
 		return ag, fmt.Errorf("the grant isn't connected after the key: %s", status)
 	}
 
-	cards := make([]any, len(spec.Cards))
-	for i, c := range spec.Cards {
-		card := map[string]any{"subject": ag.ID}
+	ag.Key, err = a.draftAndClaim(ctx, ag.ID, spec.Label, spec.Cards, made)
+	return ag, err
+}
+
+// draftAndClaim drafts agent's Cards on the phone, confirms the draft at the
+// version read, and claims the agent's key. made, when set, hears of the
+// agent as soon as KIFF has it.
+func (a Account) draftAndClaim(ctx context.Context, agent, label string, specCards []map[string]any, made func(agent string) error) (string, error) {
+	cards := make([]any, len(specCards))
+	for i, c := range specCards {
+		card := map[string]any{"subject": agent}
 		for k, v := range c {
 			card[k] = v
 		}
 		cards[i] = card
 	}
-	d, err := a.KIFF.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", map[string]any{"agent_id": ag.ID, "label": spec.Label, "cards": cards})
+	d, err := a.KIFF.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", map[string]any{"agent_id": agent, "label": label, "cards": cards})
 	if err != nil {
-		return ag, fmt.Errorf("drafting the agent: %w", err)
+		return "", fmt.Errorf("drafting the agent: %w", err)
 	}
 	if err := d.Err(); err != nil {
-		return ag, fmt.Errorf("drafting the agent: %w", err)
+		return "", fmt.Errorf("drafting the agent: %w", err)
 	}
 	draft, _ := d.Body["id"].(string)
 	secret, _ := d.Body["claim_secret"].(string)
 	if made != nil {
-		if err := made(ag.ID); err != nil {
-			return ag, fmt.Errorf("recording the agent for the sweep: %w", err)
+		if err := made(agent); err != nil {
+			return "", fmt.Errorf("recording the agent for the sweep: %w", err)
 		}
 	}
 	if st, _ := d.Body["status"].(string); st != "confirmed" {
 		r, err := a.KIFF.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(draft), nil)
 		if err != nil || r.Err() != nil {
-			return ag, fmt.Errorf("reading the draft: %v %v", err, r.Err())
+			return "", fmt.Errorf("reading the draft: %v %v", err, r.Err())
 		}
 		version, _ := r.Body["version"].(string)
 		c, err := a.KIFF.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+url.PathEscape(draft)+"/confirm", map[string]string{"version": version})
 		if err != nil || c.Err() != nil {
-			return ag, fmt.Errorf("confirming the draft: %v %v", err, c.Err())
+			return "", fmt.Errorf("confirming the draft: %v %v", err, c.Err())
 		}
 	}
 	claim := &Client{Base: a.KIFF.Base, HTTP: a.KIFF.HTTP, Auth: func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer "+secret) }}
 	k, err := claim.Do(ctx, http.MethodPost, "/v1/agent-drafts/"+url.PathEscape(draft)+"/claim", map[string]any{})
 	if err != nil || k.Err() != nil {
-		return ag, fmt.Errorf("claiming the agent's key: %v %v", err, k.Err())
+		return "", fmt.Errorf("claiming the agent's key: %v %v", err, k.Err())
 	}
-	if ag.Key, _ = k.Body["plaintext"].(string); ag.Key == "" {
-		return ag, errors.New("KIFF's claim gave no key")
+	key, _ := k.Body["plaintext"].(string)
+	if key == "" {
+		return "", errors.New("KIFF's claim gave no key")
 	}
-	return ag, nil
+	return key, nil
 }
 
 // Remove takes a fresh agent back: its grant disconnected on the phone, and

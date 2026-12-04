@@ -49,14 +49,14 @@ func TestAChangeRunsTheSuitesItsPathsTouch(t *testing.T) {
 		{"kiff/agents", []string{"cmd/e2e/route.go"}, []string{"route"}},
 		{"kiff/agents", []string{"cmd/e2e/planwords.go"}, []string{"connect", "plan-words", "route", "setup"}},
 		// The tickets recipe's taf calls through the connection server at run time, not only at setup.
-		{"kiff/planque", []string{"internal/gateway/proxy.go"}, []string{"connect", "plan-words", "recipe-tickets", "setup"}},
+		{"kiff/planque", []string{"internal/gateway/proxy.go"}, []string{"connect", "plan-words", "recipe-tickets", "setup", "waits"}},
 		// eval-carry.sh's stand-in when planque's paths can't be read: every planque suite.
-		{"kiff/planque", []string{"main"}, []string{"connect", "plan-words", "recipe-tickets", "setup"}},
+		{"kiff/planque", []string{"main"}, []string{"connect", "plan-words", "recipe-tickets", "setup", "waits"}},
 		// A guide is what Coach reads to connect an app: Coach's suites, not the tickets taf's run.
 		{"kiff/planque", []string{"deploy/guides/typeform.md"}, []string{"connect", "plan-words", "setup"}},
 		// planque's docs and changelog: nothing deployed reads them.
 		{"kiff/planque", []string{"docs/scopes.md", "CHANGELOG.md"}, nil},
-		{"kiff/planque", []string{"CHANGELOG.md", "internal/gateway/proxy.go"}, []string{"connect", "plan-words", "recipe-tickets", "setup"}},
+		{"kiff/planque", []string{"CHANGELOG.md", "internal/gateway/proxy.go"}, []string{"connect", "plan-words", "recipe-tickets", "setup", "waits"}},
 		{"kiff/elsewhere", []string{"main.go"}, []string{All}},
 	} {
 		if got := s.For(c.repo, c.paths); !slices.Equal(got, c.want) {
@@ -101,7 +101,7 @@ func TestATafsChangeRunsWhatTheModelSeesTouches(t *testing.T) {
 		{"the chargebacks taf", []string{"def/chargebacks.json"}, nil, floor},
 		{"the hand-off", []string{"def/chargebacks-handoff.json", "def/handoff-task.json"}, nil, []string{"cards", "connect", "doors", "handoffs"}},
 		{"a door's request", []string{"def/door-accept.json"}, nil, floor},
-		{"the tickets recipe", []string{"def/recipe-acknowledge-every-ticket.json"}, nil, []string{"cards", "connect", "doors", "recipe-tickets"}},
+		{"the tickets recipe", []string{"def/recipe-acknowledge-every-ticket.json"}, nil, []string{"cards", "connect", "doors", "recipe-tickets", "waits"}},
 		{"the refunds taf Setup sets up", []string{"def/refunds.json"}, nil, []string{"cards", "connect", "doors", "setup"}},
 		{"a job no suite reads", []string{"def/invoices.json"}, nil, floor},
 		// Fail-safe: an item no prefix covers touches every suite.
@@ -163,11 +163,12 @@ func TestTheCeilingIsTheStepsCapsTimesRepeat(t *testing.T) {
 		{[]string{"setup"}, 1, 4},
 		{[]string{"plan-words"}, 3, 6},
 		{[]string{"plan-words"}, 5, 6 * 5},
-		// four hand-off cases at 2; the tickets case at 2; the route chat at cmd/e2e's own 3.
+		// four hand-off cases at 2; the tickets case at 2; the route chat at cmd/e2e's own 3; the two waits cases at 2.
 		{[]string{"handoffs", "recipe-tickets", "route"}, 3, 8 + 2 + 3},
+		{[]string{"waits"}, 3, 4},
 		// The first run after 27 Nov: the floor, plan-words, route and setup.
 		{[]string{"cards", "connect", "doors", "plan-words", "route", "setup"}, 3, 54 + 6 + 3 + 4},
-		{s.Names(), 3, 54 + 23},
+		{s.Names(), 3, 54 + 27},
 	} {
 		got, err := s.Ceiling(string(b), c.suites, c.repeat)
 		if err != nil || got != int64(c.usd*1e6) {
@@ -218,7 +219,7 @@ func TestARunOfSomeSuitesCarriesOnlyUntouchedPasses(t *testing.T) {
 
 	// Eval 19: everything held but intros; a run of connect now carries the rest.
 	from, short := s.Carry([]string{"connect"}, []EarlierRun{skipped, full(19, "failure")})
-	if len(short) != 0 || from["cards"] != 19 || from["setup"] != 19 || from["plan-words"] != 19 || len(from) != 7 {
+	if len(short) != 0 || from["cards"] != 19 || from["setup"] != 19 || from["plan-words"] != 19 || len(from) != 8 {
 		t.Errorf("connect after Eval 19: from %v, short %v", from, short)
 	}
 	// A run of setup alone can't carry connect: it failed there.
@@ -238,7 +239,7 @@ func TestARunOfSomeSuitesCarriesOnlyUntouchedPasses(t *testing.T) {
 	if _, short := s.Carry([]string{"connect"}, []EarlierRun{partial, full(19, "success")}); short["handoffs"] != "it failed in run 20" {
 		t.Errorf("an older pass outvoted a newer failure: %v", short)
 	}
-	if _, short := s.Carry([]string{"connect"}, nil); len(short) != 7 {
+	if _, short := s.Carry([]string{"connect"}, nil); len(short) != 8 {
 		t.Errorf("no earlier run: %v", short)
 	}
 }

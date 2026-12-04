@@ -35,6 +35,10 @@ type desk struct {
 	vendor  string // the fake vendor's desk, its API and description beside it
 	made    string // the sweep's list of the agents a run made (E2E_MADE)
 	log     io.Writer
+	// connect and connectKey are the fake vendor's connect API, for a waits
+	// case (waits.go): its root, and its key (E2E_CONNECT_KEY), with which
+	// the Eval fires the vendor's event. Empty: no waits case runs.
+	connect, connectKey string
 }
 
 // newDesk signs the phone in to KIFF and planque as the E2E job does: the
@@ -78,6 +82,9 @@ func newDesk(ctx context.Context, env func(string) string, kiffAPI string, log i
 		vendor:  strings.TrimSuffix(strings.TrimRight(env("E2E_VENDOR"), "/"), "/mcp") + "/desk",
 		made:    env("E2E_MADE"),
 		log:     log,
+		connect: strings.TrimSuffix(strings.TrimRight(env("E2E_VENDOR"), "/"), "/mcp"),
+		// The fake vendor's connect key, never planque's copy of it.
+		connectKey: env("E2E_CONNECT_KEY"),
 	}, nil
 }
 
