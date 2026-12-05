@@ -518,7 +518,7 @@ func (t Tool) Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Show the owner a component in the chat; the app draws it. Showing an id again replaces that component in place (to advance steps). " +
-			"steps {title, steps:[{label, status: pending|active|done|failed|skipped, call?}]}, where call names the tool a step waits on, and the step is done only once that call went through; notice {tone: info|success|warning|error, title?, text}, and a rules notice {tone, title?, rules, lang, lines:[{text, kept, tools?, what?}]} with no text: each line one rule in plain words, kept card (tools: the rules' tools it is), connection (tools it holds for), kiff (what: disclosure, reads_total or held_approval) or instructions, and never its ending, which show adds; " +
+			"steps {title, steps:[{label, status: pending|active|done|failed|skipped, call?}]}, where call names the tool a step waits on, and the step is done only once that call went through; notice {tone: info|success|warning|error, title?, text}, " + rulesNoticeSpec(t) + "" +
 			"confirm {text, options:[{value, label}], 2 to 4}: the owner's choice comes back as their next message, \"[confirm <id>] <value>\"; " +
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 1 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: several questions the owner answers together, when none depends on another's answer; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
@@ -1102,4 +1102,16 @@ func linesSchema(t Tool) string {
 		`"kept":{"type":"string","enum":["card","connection","kiff","instructions"]},"tools":{"type":"array","items":{"type":"string"},"description":"card and connection: the tools of this notice's rules it's about"},` +
 		`"what":{"type":"string","enum":["disclosure","reads_total","held_approval"],"description":"kiff only: what KIFF does"}},"required":["text","kept"]}},` +
 		`"lang":{"type":"string","description":"a rules notice with lines: the owner's language, as a two-letter code"},`
+}
+
+// rulesNoticeSpec is the rules notice in show's description, as its schema
+// offers it: with lines only when the definition carries kept words
+// (linesSchema), else with its own text, a row a rule. Told to send lines its
+// schema didn't offer, a Coach sent a lead-in as its text beside them, and the
+// owner read the lead-in alone over an Agree (5 Dec).
+func rulesNoticeSpec(t Tool) string {
+	if len(t.keptWords) == 0 {
+		return "and a rules notice {tone, title?, rules, text}: its text written out with a row for each rule, one rule a line, and never lines or lang; "
+	}
+	return "and a rules notice {tone, title?, rules, lang, lines:[{text, kept, tools?, what?}]} with no text: each line one rule in plain words, kept card (tools: the rules' tools it is), connection (tools it holds for), kiff (what: disclosure, reads_total or held_approval) or instructions, and never its ending, which show adds; "
 }

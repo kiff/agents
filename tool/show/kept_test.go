@@ -161,7 +161,7 @@ func TestARulesNoticeWithoutLinesIsRefusedOnceTheRolloverEnds(t *testing.T) {
 	if !time.Now().Before(TextOnlyUntil) {
 		t.Fatalf("the rollover ended on %s: refuse rules notices without lines for good (drop TextOnlyUntil)", TextOnlyUntil.Format(time.DateOnly))
 	}
-	plain := `{"type":"notice","id":"rules","tone":"info","text":"Adds at most 50 rows a day",` + lineRules + `}`
+	plain := `{"type":"notice","id":"rules","tone":"info","text":"Adds at most 50 rows a day\nSkips anyone",` + lineRules + `}`
 	if _, why := shown(t, plain); why != "" {
 		t.Fatalf("during the rollover: %s", why)
 	}
@@ -235,10 +235,19 @@ func TestADefinitionWithoutKeptWordsTakesTheNoticesOwnText(t *testing.T) {
 	if c.Text != "Adds at most 50 rows a day\nSkips anyone" || c.Lines != nil || c.Lang != "" || len(c.Rules) != 2 {
 		t.Fatalf("shown as %q, lines %v, lang %q, %d rules", c.Text, c.Lines, c.Lang, len(c.Rules))
 	}
-	// Its own text and lines: its own text, and the lines go.
-	c, why = call(`{"type":"notice","id":"rules","tone":"info","text":"Adds at most 50 rows a day; skips anyone.","lang":"en",` + lineRules + `,"lines":[{"text":"Skips anyone","kept":"instructions"}]}`)
-	if why != "" || c.Text != "Adds at most 50 rows a day; skips anyone." || c.Lines != nil || c.Lang != "" {
+	// Its own text and lines: the lines go under its text, one a row, never dropped (5 Dec: the owner read a lead-in
+	// alone over two rules' Agree).
+	c, why = call(`{"type":"notice","id":"rules","tone":"info","text":"Inbox summaries' rules.","lang":"en",` + lineRules + `,"lines":[{"text":"Adds at most 50 rows a day","kept":"card","tools":["append_row"]},{"text":"Skips anyone","kept":"instructions"}]}`)
+	if why != "" || c.Text != "Inbox summaries' rules.\nAdds at most 50 rows a day\nSkips anyone" || c.Lines != nil || c.Lang != "" {
 		t.Fatalf("own text with lines: %q, %q, lines %v", why, c.Text, c.Lines)
+	}
+	// A lead-in alone over two rules: refused, with what to fix, so no Agree comes under rules not drawn.
+	if _, why := call(`{"type":"notice","id":"rules","tone":"info","text":"Inbox summaries' rules.",` + lineRules + `}`); !strings.Contains(why, "a row for each rule") {
+		t.Fatalf("a lead-in alone: %q", why)
+	}
+	// rules: [] is a taf with no tools: one row is enough.
+	if _, why := call(`{"type":"notice","id":"rules","tone":"info","text":"No app: it only answers from its door.","rules":[]}`); why != "" {
+		t.Fatalf("rules: []: %q", why)
 	}
 	// A line is still a line: markup or an empty one is refused, with what to fix.
 	if _, why := call(`{"type":"notice","id":"rules","tone":"info",` + lineRules + `,"lines":[{"text":"**Adds** rows","kept":"card","tools":["append_row"]}]}`); !strings.Contains(why, "line 1: plain words on one line, no markup") {
@@ -247,7 +256,7 @@ func TestADefinitionWithoutKeptWordsTakesTheNoticesOwnText(t *testing.T) {
 	if _, why := call(`{"type":"notice","id":"rules","tone":"info",` + lineRules + `,"lines":[{"text":"  ","kept":"instructions"}]}`); !strings.Contains(why, "line 1: text is 1 to") {
 		t.Fatalf("an empty line: %q", why)
 	}
-	if c, why := call(`{"type":"notice","id":"rules","tone":"info","text":"Adds at most 50 rows a day",` + lineRules + `}`); why != "" || c.Text != "Adds at most 50 rows a day" {
+	if c, why := call(`{"type":"notice","id":"rules","tone":"info","text":"Adds at most 50 rows a day\nSkips anyone",` + lineRules + `}`); why != "" || c.Text != "Adds at most 50 rows a day\nSkips anyone" {
 		t.Fatalf("the text form: %q %q", why, c.Text)
 	}
 }
@@ -426,5 +435,18 @@ func TestAPaysRuleCarriesItsDeliveryAddress(t *testing.T) {
 		if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+tc.rules+`,"lines":[`+line("x")+`]}`); !strings.Contains(why, tc.want) {
 			t.Errorf("%s: %q, want %q", name, why, tc.want)
 		}
+	}
+}
+
+// show's description offers a rules notice's lines only when its schema does: told to send lines its schema didn't
+// offer, a Coach sent a lead-in beside them (5 Dec).
+func TestTheDescriptionOffersLinesOnlyWithKeptWords(t *testing.T) {
+	plain := New().Spec().Description
+	if strings.Contains(plain, "lines:[") || !strings.Contains(plain, "a row for each rule") {
+		t.Fatalf("no kept words: %q", plain)
+	}
+	kept := New().WithKeptWords(KeptWords{"en": {KeptConnection: "(the connection keeps it)", KeptKIFF: "(KIFF adds it)", KeptInstructions: "(in its instructions)"}}).Spec().Description
+	if !strings.Contains(kept, "lines:[{text, kept, tools?, what?}]} with no text") {
+		t.Fatalf("kept words: %q", kept)
 	}
 }
