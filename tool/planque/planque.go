@@ -952,7 +952,8 @@ func (t *Tool) read(ctx context.Context, name string, args json.RawMessage) (too
 	if len(text) > MaxCatalog {
 		text = text[:MaxCatalog] + " …(shortened)"
 	}
-	return tool.Result{Text: text, IsError: res.IsError}, nil
+	// The connection's code for refusing the read, as the gateway tool took it from KIFF: what reads the call goes by it.
+	return tool.Result{Text: text, IsError: res.IsError, Code: res.Code}, nil
 }
 
 // The catalog goes into the model's context, as the vendor wrote it: it is
