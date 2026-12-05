@@ -440,9 +440,15 @@ func after(a, b string) bool {
 	return a > b
 }
 
+// fieldName is a key that reads as a field's name. Any other key (a person's
+// name, a phone number, an id) may be data, so it is never said.
+var fieldName = regexp.MustCompile(`^[A-Za-z_@$][A-Za-z_@$-]{0,63}$`)
+
 // listsAt says where the read's answer holds lists, as the key paths a check's
 // Items takes, so whoever drafted the check can fix it without reading the
-// answer: names only, never a value, two levels deep and five paths at most.
+// answer: field names only, never a value, two levels deep and five paths at
+// most. An object any of whose keys isn't a field name is a map keyed by data:
+// it is named itself, and nothing under it is.
 func listsAt(root any) string {
 	if _, ok := root.([]any); ok {
 		return `the answer itself is the list (items "")`
@@ -463,19 +469,21 @@ func listsAt(root any) string {
 			if len(paths) == 5 {
 				return
 			}
-			if k == "" || len(k) > 64 || strings.Contains(k, ".") {
+			if !fieldName.MatchString(k) {
 				continue
 			}
 			path := k
 			if prefix != "" {
 				path = prefix + "." + k
 			}
-			switch m[k].(type) {
+			switch v := m[k].(type) {
 			case []any:
 				paths = append(paths, path)
 			case map[string]any:
-				if depth < 2 {
-					walk(m[k], path, depth+1)
+				if keyedByData(v) {
+					paths = append(paths, path)
+				} else if depth < 2 {
+					walk(v, path, depth+1)
 				}
 			}
 		}
@@ -489,4 +497,15 @@ func listsAt(root any) string {
 		q[i] = strconv.Quote(p)
 	}
 	return "its lists are at " + strings.Join(q, ", ")
+}
+
+// keyedByData is an object with a key that isn't a field name: a map whose
+// keys are values, such as lists by customer.
+func keyedByData(m map[string]any) bool {
+	for k := range m {
+		if !fieldName.MatchString(k) {
+			return true
+		}
+	}
+	return false
 }

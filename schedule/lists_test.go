@@ -41,3 +41,24 @@ func TestAMisfitCheckNamesWhereTheListsAre(t *testing.T) {
 		t.Fatalf("a bare list: %q", got)
 	}
 }
+
+// A key that doesn't read as a field name may be data (a person's name, a phone
+// number, an id): it is never said. An object keyed by data is named itself, and
+// nothing under it is.
+func TestListsAtNeverSaysAKeyThatMayBeData(t *testing.T) {
+	result := `{"by_customer":{"Ana Lopez":[{"x":1}],"+33612345678":[1],"AAMk1":[2],"cus_Q1w2e3":[3]},` +
+		`"Ana Lopez":[1],"meta":{"page_items":[1]}}`
+	_, _, _, _, err := Check{Tool: "t", Items: "data.items", Cursor: "id"}.batch("", result)
+	var ce *CheckError
+	if !errors.As(err, &ce) || ce.Reason != ReasonNoItems {
+		t.Fatalf("err %v, want %s", err, ReasonNoItems)
+	}
+	if want := `its lists are at "by_customer", "meta.page_items"`; !strings.HasSuffix(err.Error(), want) {
+		t.Fatalf("%q, want it to end %q", err.Error(), want)
+	}
+	for _, key := range []string{"Ana", "Lopez", "+33612345678", "33612345678", "AAMk1", "cus_Q1w2e3", "Q1w2e3"} {
+		if strings.Contains(err.Error(), key) {
+			t.Fatalf("%q says a key that may be data (%s)", err.Error(), key)
+		}
+	}
+}
