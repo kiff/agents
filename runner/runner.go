@@ -238,8 +238,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		plan = p
 		if err != nil {
 			if rn.Log != nil {
-				// KIFF's own answer, capped: its words never carry a run's text.
-				rn.Log.Warn("KIFF didn't say whether a run may start", "err", logsafe.Capped(err, logsafe.MaxWords))
+				rn.Log.Warn("KIFF didn't say whether a run may start", logsafe.Attr(err))
 			}
 			return run.Run{}, server.KIFFUnanswered("KIFF didn't say whether a run may start")
 		}

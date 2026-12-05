@@ -97,7 +97,7 @@ func ReportUsage(ctx context.Context, hc *http.Client, apiURL, key, id string, u
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("kiff: usage report for run %s: %s: %s", id, resp.Status, strings.TrimSpace(scrub(errors.New(string(b)), key).Error()))
+		return &AnswerError{Op: "usage report for run " + id, Status: resp.StatusCode, Words: strings.TrimSpace(scrub(errors.New(string(b)), key).Error())}
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponse))
 	return nil

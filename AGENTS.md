@@ -17,8 +17,11 @@ and ARCHITECTURE.md, which says where everything goes and in what order.
   platform might need. If no tafs issue asks for it, it waits.
 - **A log line never carries an error's words.** An error can quote a
   message, a mail or a person's data, so a log call takes `logsafe.Attr(err)`
-  (what the error is: its known sentinels, its types, an AWS call's codes),
-  never `err` or `err.Error()`. `logsafe/guard_test.go` reads every log call.
+  (what the error is: its known sentinels, its types, a status, an AWS call's
+  codes), never `err` or its words in any form. `logsafe/guard_test.go`
+  type-checks every log call. An error a Lambda handler returns is reported
+  by the runtime outside slog; it reaches no log today (no retries, no
+  destination). Add either, and the handler returns a fixed error instead.
 - **Docs describe what this is and does.** They don't describe what inspired it.
 - **Small and fast.** Prefer the standard library. Add a dependency only when it
   saves real work, and pin it exactly. Hot paths (the run loop, recording an
@@ -70,6 +73,7 @@ cmd/eval            grades runs against the eval cases
 cmd/lambda          the server and schedule firings on Lambda
 docs/issues/        what each issue delivers, with the tests that guard it
 logsafe/            what of an error a log line may hold: never its words
+logsafe/awslog      adapter: an AWS call's service, operation and error code, from the SDK's types
 ```
 
 Model, tools, the run loop and evals follow the same shape: a core package

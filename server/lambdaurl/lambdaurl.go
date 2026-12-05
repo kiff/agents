@@ -21,6 +21,7 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 
+	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/server"
 )
 
@@ -93,7 +94,7 @@ func Serve(ctx context.Context, h http.Handler, e events.LambdaFunctionURLReques
 		defer func() {
 			if p := recover(); p != nil {
 				if log != nil {
-					log.ErrorContext(ctx, "handler panicked", "path", r.URL.Path, "panic", fmt.Sprint(p))
+					log.ErrorContext(ctx, "handler panicked", "path", r.URL.Path, "panic", logsafe.Panic(p))
 				}
 				w.WriteHeader(http.StatusInternalServerError) // if nothing was sent yet
 				_ = pw.CloseWithError(errFailed)

@@ -2,8 +2,14 @@
 // can quote what passed through the code that made it: a message, a mail, a
 // vendor's answer, a person's data. So a log line never carries them: Why
 // says what an error is from code alone, the known sentinels it wraps, the
-// types it's made of and, for an AWS call, the service, operation, status
-// and AWS's own error code.
+// types it's made of, an HTTP status and what an adapter's describer adds
+// (logsafe/awslog: an AWS call's service, operation and AWS's error code).
+//
+// Why is safe because of where its parts come from, not because of its
+// filter: clean drops spaces and punctuation but keeps letters, so free
+// text would pass with its words run together. Every part is chosen by
+// code: a registered code, a Go type, an int, or what a describer reads
+// from an SDK's own types.
 package logsafe
 
 import (
@@ -21,10 +27,6 @@ import (
 
 // MaxWhy is the most Why returns, in bytes.
 const MaxWhy = 300
-
-// MaxWords is the most of an error's words a caller keeps with Capped, in
-// bytes.
-const MaxWords = 300
 
 var (
 	mu    sync.RWMutex
@@ -49,14 +51,25 @@ func Register(sentinel error, code string) error {
 	return sentinel
 }
 
+var describers []func(error) []string
+
+// Describe adds a describer: from an error, parts Why adds after its types.
+// An adapter's own, matching its SDK's error types exactly (never by a
+// method another type could have), registered in cmd/ before the first log
+// line. Each part passes clean like the rest.
+func Describe(d func(error) []string) {
+	mu.Lock()
+	defer mu.Unlock()
+	describers = append(describers, d)
+}
+
 // Attr is the "err" attribute of a log line: Why(err).
 func Attr(err error) slog.Attr { return slog.String("err", Why(err)) }
 
 // Why says what err is without its words: each error in its chain, outermost
 // first, as the code it was registered under or, if none, its Go type, with
-// the wrappers fmt.Errorf and errors.Join make left out; then, for an AWS
-// call, "aws:" with its service and operation, its HTTP status and AWS's
-// error code. Only the characters of Go and AWS identifiers pass, and the
+// the wrappers fmt.Errorf and errors.Join make left out; then "http:" and a
+// status any error in it carries, and what the describers add. Only the characters of Go and AWS identifiers pass, and the
 // whole is at most MaxWhy bytes. nil is "".
 func Why(err error) string {
 	if err == nil {
@@ -83,24 +96,19 @@ func Why(err error) string {
 		}
 	}, 0)
 	mu.RUnlock()
-	// The AWS SDK's errors, by the methods they have, so this package stays
-	// on the standard library: smithy.OperationError, the transport's
-	// ResponseError and smithy.APIError.
-	var op interface {
-		Service() string
-		Operation() string
+	// A status is a number, whatever error carries it: KIFF's answers
+	// (tool/kiff.AnswerError), the AWS SDK's transport errors.
+	var status interface{ HTTPStatusCode() int }
+	if errors.As(err, &status) {
+		add(fmt.Sprintf("http:%d", status.HTTPStatusCode()))
 	}
-	if errors.As(err, &op) {
-		add("aws:" + op.Service() + "." + op.Operation())
+	mu.RLock()
+	for _, d := range describers {
+		for _, p := range d(err) {
+			add(p)
+		}
 	}
-	var resp interface{ HTTPStatusCode() int }
-	if errors.As(err, &resp) {
-		add(fmt.Sprintf("http:%d", resp.HTTPStatusCode()))
-	}
-	var api interface{ ErrorCode() string }
-	if errors.As(err, &api) {
-		add("aws_code:" + api.ErrorCode())
-	}
+	mu.RUnlock()
 	why := strings.Join(parts, " ")
 	if len(why) > MaxWhy {
 		why = why[:MaxWhy] // only ASCII passes clean
@@ -151,20 +159,12 @@ func clean(s string) string {
 	return b.String()
 }
 
-// Capped is err's words, at most n bytes of them, cut at a character. Only
-// for an error whose words come from a source the caller names and wants in
-// the log, never one that could carry a message's text: everywhere else,
-// Why.
-func Capped(err error, n int) string {
-	if err == nil {
-		return ""
+// Panic says what a recovered panic value is: Why for an error, its Go type
+// for anything else. A panic value can be an error quoting a message, or
+// one built from a request.
+func Panic(p any) string {
+	if err, ok := p.(error); ok {
+		return Why(err)
 	}
-	s := err.Error()
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "…"
+	return clean(fmt.Sprintf("%T", p))
 }

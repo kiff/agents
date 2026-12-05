@@ -4,13 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"testing"
-
-	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
-	"github.com/aws/smithy-go"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 // message is text a person wrote, the kind an error can quote.
@@ -53,22 +48,30 @@ type wordsError struct{ s string }
 
 func (e wordsError) Error() string { return e.s }
 
-// An AWS call says its service, operation, status and AWS's own code, never
-// AWS's message, which can quote an item's values.
-func TestWhySaysAnAWSCallsCodes(t *testing.T) {
-	api := &smithy.GenericAPIError{Code: "ValidationException", Message: "One or more parameter values were invalid: " + message}
-	resp := &awshttp.ResponseError{ResponseError: &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: 400}}, Err: api}}
-	err := fmt.Errorf("dynamodb: putting the run: %w", &smithy.OperationError{ServiceID: "DynamoDB", OperationName: "PutItem", Err: resp})
-	why := Why(err)
-	for _, want := range []string{"aws:DynamoDB.PutItem", "http:400", "aws_code:ValidationException"} {
-		if !strings.Contains(why, want) {
-			t.Errorf("%q doesn't say %s", why, want)
-		}
+// A method another type could have is never trusted for words: an error
+// of our own with an ErrorCode, a Service or an Operation that return text
+// says only its type.
+func TestWhyTrustsNoMethodThatReturnsText(t *testing.T) {
+	why := Why(fmt.Errorf("call: %w", coder{}))
+	if why != "logsafe.coder" {
+		t.Errorf("%q", why)
 	}
-	if strings.Contains(why, "invoice") || strings.Contains(why, "invalid") {
-		t.Errorf("%q carries AWS's message", why)
+	if got := Why(fmt.Errorf("kiff: %w", statusError{503})); got != "logsafe.statusError http:503" {
+		t.Errorf("%q", got)
 	}
 }
+
+type coder struct{}
+
+func (coder) Error() string     { return message }
+func (coder) ErrorCode() string { return message }
+func (coder) Service() string   { return message }
+func (coder) Operation() string { return message }
+
+type statusError struct{ status int }
+
+func (e statusError) Error() string       { return message }
+func (e statusError) HTTPStatusCode() int { return e.status }
 
 func TestWhyIsBounded(t *testing.T) {
 	err := errors.New("x")
@@ -91,16 +94,11 @@ type wrapType struct {
 func (w wrapType) Error() string { return w.err.Error() }
 func (w wrapType) Unwrap() error { return w.err }
 
-func TestCappedCutsAtACharacter(t *testing.T) {
-	err := errors.New(strings.Repeat("é", 200))
-	got := Capped(err, 301)
-	if !strings.HasSuffix(got, "…") || len(got) > 301+len("…") || !strings.HasPrefix(got, "éé") {
+func TestPanicSaysWhatItIs(t *testing.T) {
+	if got := Panic(message); got != "string" {
 		t.Errorf("%q", got)
 	}
-	if strings.Contains(strings.TrimSuffix(got, "…"), "�") {
-		t.Error("cut inside a character")
-	}
-	if Capped(errors.New("short"), 300) != "short" || Capped(nil, 3) != "" {
-		t.Error("a short error isn't kept whole")
+	if got := Panic(fmt.Errorf("%q: %w", message, context.Canceled)); got != "canceled" {
+		t.Errorf("%q", got)
 	}
 }

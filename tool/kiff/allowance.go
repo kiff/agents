@@ -45,7 +45,7 @@ func Allowance(ctx context.Context, hc *http.Client, apiURL, key string) (allowe
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
 	if resp.StatusCode != http.StatusOK {
-		return false, "", plan, fmt.Errorf("kiff: allowance: %s: %s", resp.Status, strings.TrimSpace(scrub(errors.New(string(b)), key).Error()))
+		return false, "", plan, &AnswerError{Op: "allowance", Status: resp.StatusCode, Words: strings.TrimSpace(scrub(errors.New(string(b)), key).Error())}
 	}
 	var out struct {
 		Allowed *bool  `json:"allowed"`

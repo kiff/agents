@@ -198,8 +198,8 @@ func TestServeFlushCommits(t *testing.T) {
 	}
 }
 
-// What a panic says stays in the log: the runtime sends a body's error to the
-// client.
+// What a panic says stays out of the answer, which the runtime sends to the
+// client, and out of the log.
 func TestServeKeepsAPanicPrivate(t *testing.T) {
 	var logs bytes.Buffer
 	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -214,8 +214,9 @@ func TestServeKeepsAPanicPrivate(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "secret") || err.Error() != "the response failed" {
 		t.Fatalf("the body's error is %v; want only \"the response failed\"", err)
 	}
-	if !strings.Contains(logs.String(), "secret detail") || !strings.Contains(logs.String(), "/x") {
-		t.Fatalf("the panic wasn't logged: %q", logs.String())
+	// Logged, as what it is (here a string), never what it says (logsafe).
+	if l := logs.String(); !strings.Contains(l, "panic=string") || !strings.Contains(l, "/x") || strings.Contains(l, "secret") {
+		t.Fatalf("the panic wasn't logged, or was with its words: %q", l)
 	}
 }
 

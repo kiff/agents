@@ -1,103 +1,235 @@
 package logsafe
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/json"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
-	"io/fs"
+	"go/types"
+	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// logMethods are slog's calls, which write a log line. A package's Log
-// hook (func(msg string, err error)) hands its error on to the one that
-// writes it, cmd/lambda's, whose slog call this test reads.
-var logMethods = map[string]bool{
-	"Debug": true, "Info": true, "Warn": true, "Error": true,
-	"DebugContext": true, "InfoContext": true, "WarnContext": true, "ErrorContext": true,
-}
-
-// offline are the directories whose code never runs in the service: the
-// eval and proof tools, which print to their own CI logs.
+// offline are the module's directories whose code never runs in the
+// service: the eval and proof tools, which print to their own CI logs.
 var offline = []string{"eval", "cmd/eval", "cmd/evalsuites", "cmd/e2e"}
 
-// TestNoLogLineTakesAnErrorsWords reads every Go file of the service: no
-// log call takes an error itself (`err`, `…Err`) or its words (`.Error()`),
-// so what an error quotes can't reach a log. An error goes through Attr,
-// Why, or, where its source is named, Capped.
+// writers are the packages whose functions and methods write a log line.
+var writers = []string{"log/slog", "log"}
+
+// TestNoLogLineTakesAnErrorsWords type-checks every package of the service:
+// no argument of a log call holds, at any depth, an error or an error's
+// words, unless through Attr, Why or Panic. A wrapping call, a field or a
+// name can't hide one: the check reads types.
 func TestNoLogLineTakesAnErrorsWords(t *testing.T) {
-	fset := token.NewFileSet()
-	root := ".."
+	root, exports := exportData(t, "./...")
+	pkgs := map[string][]string{} // import path: its files
+	var list bytes.Buffer
+	cmd := exec.Command("go", "list", "-f", "{{.ImportPath}} {{.Dir}} {{join .GoFiles \",\"}}", "./...")
+	cmd.Dir, cmd.Stdout, cmd.Stderr = root, &list, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	sc := bufio.NewScanner(&list)
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 3 {
+			continue
+		}
+		rel, _ := filepath.Rel(root, f[1])
+		if slices.ContainsFunc(offline, func(o string) bool { return rel == o || strings.HasPrefix(rel, o+"/") }) {
+			continue
+		}
+		for _, g := range strings.Split(f[2], ",") {
+			pkgs[f[0]] = append(pkgs[f[0]], filepath.Join(f[1], g))
+		}
+	}
 	var found []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	for path, files := range pkgs {
+		found = append(found, leaks(t, root, path, files, exports)...)
+	}
+	slices.Sort(found)
+	if len(found) > 0 {
+		t.Errorf("log calls that take an error or its words; use logsafe.Attr, Why or Panic:\n%s", strings.Join(found, "\n"))
+	}
+}
+
+// TestTheGuardFlagsEachForm runs the guard on testdata/probe: every line
+// marked "// flag" is flagged, and no other.
+func TestTheGuardFlagsEachForm(t *testing.T) {
+	root, exports := exportData(t, "./logsafe", "log")
+	file, _ := filepath.Abs("testdata/probe/probe.go")
+	got := map[int]bool{}
+	for _, f := range leaks(t, root, "probe", []string{file}, exports) {
+		var line int
+		if _, err := fmtSscan(f, &line); err != nil {
+			t.Fatal(f, err)
 		}
-		rel, _ := filepath.Rel(root, path)
-		if d.IsDir() {
-			for _, o := range offline {
-				if rel == o {
-					return filepath.SkipDir
-				}
-			}
-			if strings.HasPrefix(d.Name(), ".") && rel != "." {
-				return filepath.SkipDir
-			}
+		got[line] = true
+	}
+	src, _ := os.ReadFile(file)
+	for i, l := range strings.Split(string(src), "\n") {
+		if want := strings.Contains(l, "// flag"); want != got[i+1] {
+			t.Errorf("line %d (%s): flagged %v, want %v", i+1, strings.TrimSpace(l), got[i+1], want)
+		}
+	}
+}
+
+// fmtSscan reads the line number out of "file:line: …".
+func fmtSscan(f string, line *int) (int, error) {
+	parts := strings.SplitN(f, ":", 3)
+	return 1, json.Unmarshal([]byte(parts[1]), line)
+}
+
+// exportData builds the patterns' packages and their dependencies and
+// answers where each one's export data is, with the module's root.
+func exportData(t *testing.T, patterns ...string) (string, map[string]string) {
+	t.Helper()
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", append([]string{"list", "-export", "-deps", "-json=ImportPath,Export"}, patterns...)...)
+	cmd.Dir, cmd.Stderr = root, os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exports := map[string]string{}
+	for dec := json.NewDecoder(bytes.NewReader(out)); ; {
+		var p struct{ ImportPath, Export string }
+		if err := dec.Decode(&p); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		exports[p.ImportPath] = p.Export
+	}
+	return root, exports
+}
+
+// leaks type-checks one package and lists its log calls that take an error
+// or its words, as "file:line: call".
+func leaks(t *testing.T, root, path string, files []string, exports map[string]string) []string {
+	t.Helper()
+	fset := token.NewFileSet()
+	var parsed []*ast.File
+	for _, f := range files {
+		af, err := parser.ParseFile(fset, f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed = append(parsed, af)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "gc", func(p string) (io.ReadCloser, error) {
+		if e, ok := exports[p]; ok && e != "" {
+			return os.Open(e)
+		}
+		return nil, os.ErrNotExist
+	})}
+	if _, err := conf.Check(path, fset, parsed, info); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	errType := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
+	isError := func(e ast.Expr) bool {
+		tv, ok := info.Types[e]
+		return ok && tv.Type != nil && !tv.IsNil() && types.Implements(tv.Type, errType)
+	}
+	// callee is the function a call calls, when it's a named one.
+	callee := func(c *ast.CallExpr) *types.Func {
+		var id *ast.Ident
+		switch fn := c.Fun.(type) {
+		case *ast.SelectorExpr:
+			id = fn.Sel
+		case *ast.Ident:
+			id = fn
+		}
+		if id == nil {
 			return nil
 		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.HasPrefix(rel, "logsafe/") {
-			return nil
-		}
-		f, err := parser.ParseFile(fset, path, nil, 0)
-		if err != nil {
-			return err
-		}
-		ast.Inspect(f, func(n ast.Node) bool {
+		f, _ := info.Uses[id].(*types.Func)
+		return f
+	}
+	var found []string
+	for _, file := range parsed {
+		rel, _ := filepath.Rel(root, fset.File(file.Pos()).Name())
+		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
-			name := ""
-			switch fn := call.Fun.(type) {
-			case *ast.SelectorExpr:
-				if pkg, ok := fn.X.(*ast.Ident); ok && (pkg.Name == "http" || pkg.Name == "errors" || pkg.Name == "fmt" || pkg.Name == "t") {
-					return true
-				}
-				name = fn.Sel.Name
-			case *ast.Ident:
-				name = fn.Name
-			}
-			if !logMethods[name] {
+			fn := callee(call)
+			if fn == nil || fn.Pkg() == nil || !slices.Contains(writers, fn.Pkg().Path()) || !writes(fn.Name()) {
 				return true
 			}
+			leak := false
 			for _, a := range call.Args {
-				if words(a) {
-					found = append(found, fset.Position(call.Pos()).String())
-					break
-				}
+				ast.Inspect(a, func(n ast.Node) bool {
+					if leak {
+						return false
+					}
+					if c, ok := n.(*ast.CallExpr); ok {
+						if f := callee(c); f != nil && f.Pkg() != nil && f.Pkg().Name() == "logsafe" {
+							switch f.Name() {
+							case "Attr", "Why", "Panic":
+								return false
+							}
+						}
+					}
+					e, ok := n.(ast.Expr)
+					if !ok {
+						return true
+					}
+					if isError(e) {
+						leak = true
+						return false
+					}
+					if tv, ok := info.Types[e]; ok && tv.Type != nil && types.Identical(tv.Type, types.Typ[types.Bool]) {
+						return false // a yes or no: err != nil, errors.Is(…)
+					}
+					if sel, ok := e.(*ast.SelectorExpr); ok {
+						// err.Error() is its words; a field of an error that
+						// isn't one (a refusal's Why code) is data its type
+						// names, read like any other.
+						if sel.Sel.Name == "Error" && isError(sel.X) {
+							leak = true
+						}
+						return false
+					}
+					return true
+				})
+			}
+			if leak {
+				p := fset.Position(call.Pos())
+				found = append(found, filepath.ToSlash(rel)+":"+itoa(p.Line)+": "+fn.Name())
 			}
 			return true
 		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
-	if len(found) > 0 {
-		t.Errorf("log calls that take an error's words; use logsafe.Attr, Why or Capped:\n%s", strings.Join(found, "\n"))
-	}
+	return found
 }
 
-// words is whether a log argument is an error or its words.
-func words(e ast.Expr) bool {
-	switch x := e.(type) {
-	case *ast.Ident:
-		return x.Name == "err" || strings.HasSuffix(x.Name, "Err")
-	case *ast.CallExpr:
-		if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Error" && len(x.Args) == 0 {
-			return true
-		}
+// writes is whether a log or slog function or method of this name writes
+// a line.
+func writes(name string) bool {
+	switch name {
+	case "Debug", "Info", "Warn", "Error", "DebugContext", "InfoContext", "WarnContext", "ErrorContext", "Log", "LogAttrs",
+		"Print", "Printf", "Println", "Fatal", "Fatalf", "Fatalln", "Panic", "Panicf", "Panicln", "Output":
+		return true
 	}
 	return false
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
 }

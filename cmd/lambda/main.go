@@ -96,6 +96,7 @@ import (
 	"github.com/kiff/agents/files"
 	tafkeys "github.com/kiff/agents/keys"
 	"github.com/kiff/agents/logsafe"
+	"github.com/kiff/agents/logsafe/awslog"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/model/anthropic"
 	"github.com/kiff/agents/registry"
@@ -120,6 +121,8 @@ import (
 )
 
 func main() {
+	// An AWS call's error is logged by its service, operation and code.
+	logsafe.Describe(awslog.Parts)
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	fn, err := setup(context.Background(), log)
 	if err != nil {
@@ -263,8 +266,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	runs := run.Reporting{
 		Runs:   run.Notifying{Runs: dynamodb.NewRuns(db, table), Log: func(msg string, err error) { log.Warn(msg, logsafe.Attr(err)) }},
 		Report: kiff.UsageReporter(agents, keys, &http.Client{Timeout: usageTimeout}, kiffAPI),
-		// KIFF's answer to a usage report, or the store's, capped: never a run's text.
-		Log: func(msg string, err error) { log.Warn(msg, "err", logsafe.Capped(err, logsafe.MaxWords)) },
+		Log:    func(msg string, err error) { log.Warn(msg, logsafe.Attr(err)) },
 	}
 	var claims *drafts.Service
 	var draftRecords *dynamodb.Drafts
