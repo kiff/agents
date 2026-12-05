@@ -36,8 +36,9 @@ var writers = []string{"log/slog", "log"}
 // copied into a string (msg := err.Error()), a field of an error (it lets a
 // refusal's code through, and would let a string field that holds the words
 // through just the same), a value typed any that holds an error, a slice a
-// function returns, nor a call through an interface of our own with a Warn
-// method: review keeps those out.
+// function returns, one held in a struct field or filled through a pointer
+// by another function, nor a call through an interface of our own with a
+// Warn method: review keeps those out.
 func TestNoLogLineTakesAnErrorsWords(t *testing.T) {
 	root, exports := exportData(t, "./...")
 	pkgs := map[string][]string{} // import path: its files
