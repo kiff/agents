@@ -786,7 +786,6 @@ func (c *Client) redact(s string) string {
 	return strings.ReplaceAll(s, c.key, "[key]")
 }
 
-// scrub keeps the key out of an error's text.
 // AnswerError is KIFF answering a call with a status it doesn't succeed
 // with. Words are KIFF's body, the key scrubbed out. A log line reads only
 // its status (HTTPStatusCode, through logsafe), never its words.
@@ -803,6 +802,7 @@ func (e *AnswerError) Error() string {
 // HTTPStatusCode is KIFF's status.
 func (e *AnswerError) HTTPStatusCode() int { return e.Status }
 
+// scrub keeps the key out of an error's text.
 func scrub(err error, key string) error {
 	if key == "" || !strings.Contains(err.Error(), key) {
 		return err
