@@ -1,13 +1,18 @@
 package runner_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/server"
+	"github.com/kiff/agents/tool/kiff"
 )
 
 // No new run starts while the account's tafs wait for credits: KIFF's
@@ -93,5 +98,33 @@ func TestARunKeepsThePlanKIFFSaidAtItsStart(t *testing.T) {
 		if req.Plan != (model.Plan{Kind: model.PlanSolo, PeriodMicroUSD: 80_000_000}) || req.Tenant != "t1" {
 			t.Fatalf("a turn's plan: %+v (%s)", req.Plan, req.Tenant)
 		}
+	}
+}
+
+// KIFF not answering whether a run may start is logged as what failed:
+// neither KIFF's words nor a store's message, which can quote what was
+// stored, reaches the log.
+func TestAnUnansweredStartCheckLogsNoWords(t *testing.T) {
+	const text = "Hi Anna, the invoice for 12 rue Exemple"
+	f := newFixture(t, say("Done."))
+	var logs bytes.Buffer
+	f.r.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	for _, failure := range []error{
+		&kiff.AnswerError{Op: "allowance", Status: 503, Words: text},
+		fmt.Errorf("kiff: allowance: the run's agent: %v", errors.New("ValidationException: "+text)),
+	} {
+		logs.Reset()
+		f.r.Allowance = func(context.Context, string, string) (bool, string, model.Plan, error) {
+			return false, "", model.Plan{}, failure
+		}
+		if _, err := f.r.Start(ctx, server.Start{Tenant: "t1", Agent: "rae", Trigger: run.ByOwner, Input: "go"}); err == nil {
+			t.Fatal("started")
+		}
+		if l := logs.String(); l == "" || strings.Contains(l, "invoice") || strings.Contains(l, "Validation") {
+			t.Errorf("the log is %q", l)
+		}
+	}
+	if !strings.Contains(logs.String(), `"err":"*errors.errorString"`) {
+		t.Errorf("the log doesn't say what failed: %s", logs.String())
 	}
 }

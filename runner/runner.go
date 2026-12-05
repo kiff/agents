@@ -23,6 +23,7 @@ import (
 
 	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/attach"
+	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/registry"
 	"github.com/kiff/agents/run"
@@ -86,7 +87,7 @@ const (
 
 // ErrNoCollect means a paused run can't be continued: no Collect is set to get
 // its held calls' outcomes from KIFF.
-var ErrNoCollect = errors.New("runner: a paused run can't continue: nothing collects its held calls' outcomes")
+var ErrNoCollect = logsafe.Register(errors.New("runner: a paused run can't continue: nothing collects its held calls' outcomes"), "runner.no_collect")
 
 // Runner starts and executes runs on its stores. It is a server.Runner.
 type Runner struct {
@@ -237,7 +238,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		plan = p
 		if err != nil {
 			if rn.Log != nil {
-				rn.Log.Warn("KIFF didn't say whether a run may start", "err", err)
+				rn.Log.Warn("KIFF didn't say whether a run may start", logsafe.Attr(err))
 			}
 			return run.Run{}, server.KIFFUnanswered("KIFF didn't say whether a run may start")
 		}

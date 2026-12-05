@@ -14,6 +14,7 @@ import (
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	sm "github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 
+	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/registry"
 	"github.com/kiff/agents/run"
@@ -87,20 +88,20 @@ func (f *function) executed(ctx context.Context, tenant, id string) run.Run {
 	if r.Agent != "" && !r.Active() && f.schedules != nil {
 		// Its agent may be free now: a firing kept waiting for it runs.
 		if err := f.schedules.Free(ctx, tenant, r.Agent); err != nil {
-			f.log.ErrorContext(ctx, "freeing the agent's waiting firing", "tenant", tenant, "agent", r.Agent, "err", err)
+			f.log.ErrorContext(ctx, "freeing the agent's waiting firing", "tenant", tenant, "agent", r.Agent, logsafe.Attr(err))
 		}
 	}
 	switch {
 	case err == nil:
 		f.log.InfoContext(ctx, "run", "tenant", tenant, "run", id, "status", r.Status, "stop", r.Stop)
 	case errors.Is(err, run.ErrConflict), errors.Is(err, run.ErrTransition), errors.Is(err, run.ErrNotFound):
-		f.log.WarnContext(ctx, "run not executed", "tenant", tenant, "run", id, "err", err)
+		f.log.WarnContext(ctx, "run not executed", "tenant", tenant, "run", id, logsafe.Attr(err))
 	case errors.Is(err, runner.ErrNoCollect):
 		f.log.WarnContext(ctx, "paused run can't continue yet", "tenant", tenant, "run", id)
 	case errors.Is(err, run.ErrQueued):
 		f.log.InfoContext(ctx, "run waits for its thread", "tenant", tenant, "run", id)
 	default:
-		f.log.ErrorContext(ctx, "run", "tenant", tenant, "run", id, "status", r.Status, "err", err)
+		f.log.ErrorContext(ctx, "run", "tenant", tenant, "run", id, "status", r.Status, "code", "run_failed", logsafe.Attr(err))
 	}
 	return r
 }
@@ -302,7 +303,7 @@ func (f *function) lastWorked(ctx context.Context, fi schedule.Firing) string {
 	}
 	recent, err := f.runs.ListSource(ctx, fi.Tenant, run.BySchedule, fi.Schedule, lastLook)
 	if err != nil {
-		f.log.WarnContext(ctx, "reading the schedule's last runs", "tenant", fi.Tenant, "schedule", fi.Schedule, "err", err)
+		f.log.WarnContext(ctx, "reading the schedule's last runs", "tenant", fi.Tenant, "schedule", fi.Schedule, logsafe.Attr(err))
 		return ""
 	}
 	for _, r := range recent {
@@ -397,7 +398,7 @@ func (f *function) sweep(ctx context.Context) error {
 	}
 	n, err := f.sweeper(ctx, now)
 	if err != nil {
-		f.log.ErrorContext(ctx, "sweep", "ended", n, "err", err)
+		f.log.ErrorContext(ctx, "sweep", "ended", n, logsafe.Attr(err))
 		return err
 	}
 	if n > 0 {
@@ -407,7 +408,7 @@ func (f *function) sweep(ctx context.Context) error {
 	// chat, a run this sweep ended) runs now; one still busy keeps waiting.
 	if f.schedules != nil {
 		if err := f.schedules.FreeAll(ctx, sweepLimit); err != nil {
-			f.log.ErrorContext(ctx, "freeing waiting firings", "err", err)
+			f.log.ErrorContext(ctx, "freeing waiting firings", logsafe.Attr(err))
 		}
 	}
 	// Attached files go when due: an upload no message named within an
@@ -416,7 +417,7 @@ func (f *function) sweep(ctx context.Context) error {
 	if f.files != nil {
 		n, err := f.files.Sweep(ctx, sweepLimit)
 		if err != nil {
-			f.log.ErrorContext(ctx, "sweeping attachments", "removed", n, "err", err)
+			f.log.ErrorContext(ctx, "sweeping attachments", "removed", n, logsafe.Attr(err))
 		} else if n > 0 {
 			f.log.InfoContext(ctx, "sweeping attachments", "removed", n)
 		}
@@ -425,7 +426,7 @@ func (f *function) sweep(ctx context.Context) error {
 	if f.delivered != nil {
 		n, err := f.delivered.Sweep(ctx, sweepLimit)
 		if err != nil {
-			f.log.ErrorContext(ctx, "sweeping delivered files", "removed", n, "err", err)
+			f.log.ErrorContext(ctx, "sweeping delivered files", "removed", n, logsafe.Attr(err))
 		} else if n > 0 {
 			f.log.InfoContext(ctx, "sweeping delivered files", "removed", n)
 		}
@@ -437,7 +438,7 @@ func (f *function) sweep(ctx context.Context) error {
 	}
 	trials, err := f.api.SweepTrials(ctx)
 	if err != nil {
-		f.log.ErrorContext(ctx, "sweeping trials", "ended", len(trials), "err", err)
+		f.log.ErrorContext(ctx, "sweeping trials", "ended", len(trials), logsafe.Attr(err))
 	}
 	if len(trials) > 0 {
 		f.log.InfoContext(ctx, "sweeping trials", "ended", len(trials))

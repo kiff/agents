@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kiff/agents/agent"
+	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/schedule"
 	"github.com/kiff/agents/session"
@@ -672,7 +673,7 @@ func (s *Server) cancelPaused(ctx context.Context, rn run.Run) (run.Run, error) 
 	}
 	if s.Background != nil && next.Status == run.Paused && resolved(next, s.now()) {
 		if err := s.Background(context.WithoutCancel(ctx), next.Tenant, next.ID); err != nil && s.Log != nil {
-			s.Log.ErrorContext(ctx, "continuing a cancelled paused run; the sweep will", "run", next.ID, "err", err)
+			s.Log.ErrorContext(ctx, "continuing a cancelled paused run; the sweep will", "run", next.ID, logsafe.Attr(err))
 		}
 	}
 	return next, nil
@@ -721,7 +722,7 @@ func (s *Server) cancelOnCards(ctx context.Context, rn run.Run) (run.Run, error)
 	}
 	if s.Background != nil && resolved(next, at) {
 		if err := s.Background(context.WithoutCancel(ctx), next.Tenant, next.ID); err != nil && s.Log != nil {
-			s.Log.ErrorContext(ctx, "continuing a cancelled run paused on cards; the sweep will", "run", next.ID, "err", err)
+			s.Log.ErrorContext(ctx, "continuing a cancelled run paused on cards; the sweep will", "run", next.ID, logsafe.Attr(err))
 		}
 	}
 	return next, nil
@@ -739,7 +740,7 @@ func (s *Server) askKIFF(ctx context.Context, rn run.Run) (run.Run, error) {
 	answers, err := s.Answers(ctx, rn)
 	if err != nil {
 		if s.Log != nil {
-			s.Log.ErrorContext(ctx, "asking KIFF for held calls' answers", "run", rn.ID, "err", err)
+			s.Log.ErrorContext(ctx, "asking KIFF for held calls' answers", "run", rn.ID, logsafe.Attr(err))
 		}
 		return run.Run{}, unavailable("KIFF couldn't be asked for the held calls' answers: try again, or wait for its alert")
 	}
@@ -1506,7 +1507,7 @@ func (s *Server) requesterAccess(ctx context.Context, c Caller, r *http.Request)
 	a, err := s.AccessNow(ctx, c.Tenant, rn.Agent, rn.Requester.ID)
 	if err != nil {
 		if s.Log != nil {
-			s.Log.WarnContext(ctx, "requester access unanswered", "run", rn.ID, "err", err)
+			s.Log.WarnContext(ctx, "requester access unanswered", "run", rn.ID, logsafe.Attr(err))
 		}
 		return 0, nil, kiffUnanswered{"KIFF didn't say what this person may do now"}
 	}
@@ -1587,7 +1588,7 @@ func (s *Server) execute(w http.ResponseWriter, r *http.Request, c Caller, rn ru
 		// Another invocation claimed the run first (an alert's, the
 		// sweep's): expected, and the end below is the run as stored.
 		if s.Log != nil {
-			s.Log.InfoContext(ctx, "the run was claimed elsewhere", "run", rn.ID, "err", err)
+			s.Log.InfoContext(ctx, "the run was claimed elsewhere", "run", rn.ID, logsafe.Attr(err))
 		}
 	case err != nil:
 		s.logError(r, "run failed", err)
@@ -1774,7 +1775,7 @@ func (s *Server) caller(w http.ResponseWriter, r *http.Request) (Caller, error) 
 
 func (s *Server) logError(r *http.Request, msg string, err error) {
 	if s.Log != nil {
-		s.Log.ErrorContext(r.Context(), msg, "method", r.Method, "path", r.URL.Path, "err", err)
+		s.Log.ErrorContext(r.Context(), msg, "method", r.Method, "path", r.URL.Path, logsafe.Attr(err))
 	}
 }
 

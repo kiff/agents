@@ -95,6 +95,8 @@ import (
 	draftsapi "github.com/kiff/agents/drafts/kiffapi"
 	"github.com/kiff/agents/files"
 	tafkeys "github.com/kiff/agents/keys"
+	"github.com/kiff/agents/logsafe"
+	"github.com/kiff/agents/logsafe/awslog"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/model/anthropic"
 	"github.com/kiff/agents/registry"
@@ -119,10 +121,12 @@ import (
 )
 
 func main() {
+	// An AWS call's error is logged by its service, operation and code.
+	logsafe.Describe(awslog.Parts)
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	fn, err := setup(context.Background(), log)
 	if err != nil {
-		log.Error("setup", "err", err)
+		log.Error("setup", logsafe.Attr(err))
 		os.Exit(1)
 	}
 	lambda.Start(fn.handle)
@@ -241,7 +245,9 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	if kk := strings.TrimSpace(os.Getenv("AGENTS_KEYS_KMS_KEY")); kk != "" {
 		keyRecords = dynamodb.NewKeys(db, table, kms.NewFromConfig(cfg), kk)
 		movingKeys = tafkeys.Moving{New: keyRecords, Old: secretsmanager.NewOldKeys(oldKeys, secrets),
-			Log: func(msg, tenant, ref string, err error) { log.Warn(msg, "tenant", tenant, "ref", ref, "err", err) }}
+			Log: func(msg, tenant, ref string, err error) {
+				log.Warn(msg, "tenant", tenant, "ref", ref, logsafe.Attr(err))
+			}}
 		keys = movingKeys
 	}
 	keyWriters := split(os.Getenv("AGENTS_KEY_WRITERS"))
@@ -258,9 +264,9 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	// used AI is reported to KIFF with its agent's key, which keeps it and
 	// works out its credits: run records go with their agents' keep rules.
 	runs := run.Reporting{
-		Runs:   run.Notifying{Runs: dynamodb.NewRuns(db, table), Log: func(msg string, err error) { log.Warn(msg, "err", err) }},
+		Runs:   run.Notifying{Runs: dynamodb.NewRuns(db, table), Log: func(msg string, err error) { log.Warn(msg, logsafe.Attr(err)) }},
 		Report: kiff.UsageReporter(agents, keys, &http.Client{Timeout: usageTimeout}, kiffAPI),
-		Log:    func(msg string, err error) { log.Warn(msg, "err", err) },
+		Log:    func(msg string, err error) { log.Warn(msg, logsafe.Attr(err)) },
 	}
 	var claims *drafts.Service
 	var draftRecords *dynamodb.Drafts
@@ -274,7 +280,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		// only read, for records written before.
 		if kk := strings.TrimSpace(os.Getenv("AGENTS_DRAFTS_KMS_KEY")); kk != "" {
 			draftRecords = dynamodb.NewDrafts(db, table, kms.NewFromConfig(cfg), kk)
-			store = drafts.Moving{New: draftRecords, Old: secretsmanager.NewDrafts(secrets, dp), Log: func(msg string, err error) { log.Warn(msg, "err", err) }}
+			store = drafts.Moving{New: draftRecords, Old: secretsmanager.NewDrafts(secrets, dp), Log: func(msg string, err error) { log.Warn(msg, logsafe.Attr(err)) }}
 		}
 		var claimKeys drafts.Keys = secretsmanager.NewKeys(oldKeys, secrets)
 		if keyRecords != nil {
@@ -300,7 +306,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	// callers show a run's count beside its words, so live agents change only then.
 	rn := &runner.Runner{Runs: runs, Sessions: store, RecordTotals: strings.TrimSpace(os.Getenv("AGENTS_TOTALS")) == "record", Builder: &registry.Builder{
 		Agents: agents, Secrets: keys, Skills: skills,
-		Model: sourced(llm, sc, cfg, use, func(msg string, err error) { log.Warn(msg, "err", err) }), Gateways: gateways,
+		Model: sourced(llm, sc, cfg, use, func(msg string, err error) { log.Warn(msg, logsafe.Attr(err)) }), Gateways: gateways,
 		// A chat's next message reuses its agent's gateway session for up to two
 		// minutes, keyed by tenant, agent and key (kiff.Sessions): its handshake
 		// is skipped, and its tools are listed afresh each run.
@@ -678,7 +684,7 @@ func (f *function) handle(ctx context.Context, raw json.RawMessage) (any, error)
 			return nil, err
 		}
 		if err := f.schedules.Fire(ctx, tenant, id, due); err != nil {
-			f.log.ErrorContext(ctx, "firing", "schedule", eventbridge.Name(tenant, id), "err", err)
+			f.log.ErrorContext(ctx, "firing", "schedule", eventbridge.Name(tenant, id), logsafe.Attr(err))
 			return nil, err
 		}
 		return nil, nil

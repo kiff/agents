@@ -1,0 +1,40 @@
+// Package probe holds the log calls guard_test.go must flag, each marked
+// so at its end, and those it must let through, marked ok.
+package probe
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"log/slog"
+
+	"github.com/kiff/agents/logsafe"
+)
+
+type result struct{ Err error }
+
+type refusal struct{ Why string }
+
+func (r refusal) Error() string { return r.Why + ": refused" }
+
+func calls(ctx context.Context, lg *slog.Logger, err, rerr, cause error, r result) {
+	lg.Warn("a", slog.String("err", err.Error()))               // flag
+	lg.Warn("b", slog.Any("err", err))                          // flag
+	lg.Warn("c", "err", fmt.Sprint(err))                        // flag
+	lg.Warn("d", "err", rerr)                                   // flag
+	lg.Warn("e", "err", r.Err)                                  // flag
+	lg.Log(ctx, slog.LevelWarn, "f", "err", err)                // flag
+	lg.Warn("g", "cause", cause)                                // flag
+	lg.Warn("h", "err", err)                                    // flag
+	lg.LogAttrs(ctx, slog.LevelWarn, "i", slog.Any("err", err)) // flag
+	lg.Warn("j", "err", err.Error()[:3])                        // flag
+	slog.Error("k", "err", err)                                 // flag
+	log.Printf("l: %v", err)                                    // flag
+	lg.Warn("m", "err", fmt.Sprintf("%v", wrap(err)))           // flag
+	lg.Warn("n", logsafe.Attr(err))                             // ok
+	lg.Warn("o", "why", logsafe.Why(err))                       // ok
+	lg.Warn("r", "panic", logsafe.Panic(err))                   // ok
+	lg.Warn("p", "failed", err != nil)                          // ok
+}
+
+func wrap(err error) error { return fmt.Errorf("again: %w", err) }

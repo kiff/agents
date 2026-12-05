@@ -465,8 +465,9 @@ func TestStartThatFailsEndsWithTheStoredRun(t *testing.T) {
 	if end.name != "end" || end.data["status"] != string(run.Error) || strings.Contains(fmt.Sprint(end.data), "secret detail") {
 		t.Fatalf("end %s %v", end.name, end.data)
 	}
-	if !strings.Contains(f.logs.String(), "secret detail") {
-		t.Fatal("the failure wasn't logged")
+	// Logged, as what the error is: never its words (logsafe).
+	if logs := f.logs.String(); !strings.Contains(logs, "errors.errorString") || strings.Contains(logs, "secret detail") {
+		t.Fatalf("the failure wasn't logged, or was with its words: %s", logs)
 	}
 }
 
@@ -842,8 +843,8 @@ func TestCancelAPausedRunNeedsKIFF(t *testing.T) {
 	if got, _ := f.runs.Get(ctx, "t1", two.ID); !got.Cancel {
 		t.Fatalf("stored %+v", got)
 	}
-	if !strings.Contains(f.logs.String(), "invoke failed") {
-		t.Fatal("the failed hand-on wasn't logged")
+	if logs := f.logs.String(); !strings.Contains(logs, "errors.errorString") || strings.Contains(logs, "invoke failed") {
+		t.Fatalf("the failed hand-on wasn't logged, or was with its words: %s", logs)
 	}
 }
 

@@ -29,6 +29,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/session"
@@ -305,7 +306,7 @@ func (t *gatewayTool) checkStep(ctx context.Context, input json.RawMessage, out 
 		return
 	}
 	if err := w.Post(ctx, run.OperationOf(ref.Run, id, input)); err != nil {
-		slog.WarnContext(ctx, "your_step check not kept", "handoff", w.Handoff, "err", err)
+		slog.WarnContext(ctx, "your_step check not kept", "handoff", w.Handoff, logsafe.Attr(err))
 	}
 }
 
@@ -786,6 +787,22 @@ func (c *Client) redact(s string) string {
 }
 
 // scrub keeps the key out of an error's text.
+// AnswerError is KIFF answering a call with a status it doesn't succeed
+// with. Words are KIFF's body, the key scrubbed out. A log line reads only
+// its status (HTTPStatusCode, through logsafe), never its words.
+type AnswerError struct {
+	Op     string
+	Status int
+	Words  string
+}
+
+func (e *AnswerError) Error() string {
+	return fmt.Sprintf("kiff: %s: %d %s: %s", e.Op, e.Status, http.StatusText(e.Status), e.Words)
+}
+
+// HTTPStatusCode is KIFF's status.
+func (e *AnswerError) HTTPStatusCode() int { return e.Status }
+
 func scrub(err error, key string) error {
 	if key == "" || !strings.Contains(err.Error(), key) {
 		return err

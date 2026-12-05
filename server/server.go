@@ -25,6 +25,7 @@ import (
 	"github.com/kiff/agents/attach"
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/files"
+	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/registry"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/schedule"
@@ -47,7 +48,7 @@ const (
 )
 
 // ErrUnauthorized means the request's caller couldn't be verified.
-var ErrUnauthorized = errors.New("server: the caller is not verified")
+var ErrUnauthorized = logsafe.Register(errors.New("server: the caller is not verified"), "server.unauthorized")
 
 // Caller is who made a request, as verified by Auth.
 type Caller struct {
@@ -444,7 +445,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, run.ErrNoOversight) {
 		// A read of another person's work the account didn't allow.
 		if s.Log != nil {
-			s.Log.InfoContext(r.Context(), "no read grant", "method", r.Method, "path", r.URL.Path, "err", err)
+			s.Log.InfoContext(r.Context(), "no read grant", "method", r.Method, "path", r.URL.Path, logsafe.Attr(err))
 		}
 		writeJSON(w, http.StatusForbidden, failure{Code: "no_access", Message: "the account doesn't let this person read that work", Need: "oversee"})
 		return
@@ -453,7 +454,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		// The account says this person may not use the agent (#221), or
 		// couldn't say: the app says so, and nothing more.
 		if s.Log != nil {
-			s.Log.InfoContext(r.Context(), "no access", "method", r.Method, "path", r.URL.Path, "err", err)
+			s.Log.InfoContext(r.Context(), "no access", "method", r.Method, "path", r.URL.Path, logsafe.Attr(err))
 		}
 		writeJSON(w, http.StatusForbidden, failure{Code: "no_access", Message: "the account doesn't let this person use the agent", Need: "use"})
 		return
@@ -519,7 +520,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if status >= 500 || status == http.StatusUnauthorized {
 		if s.Log != nil {
-			s.Log.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "status", status, "err", err)
+			s.Log.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "status", status, "code", code, logsafe.Attr(err))
 		}
 	}
 	writeJSON(w, status, failure{Code: code, Message: msg})
