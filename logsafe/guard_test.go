@@ -30,8 +30,10 @@ var writers = []string{"log/slog", "log"}
 // struct, pointer, slice or map holding one) or an error's Error(), unless
 // through Attr, Why or Panic; and no log writer is taken as a value. It
 // reads types, so it can't see words already copied into a string
-// (msg := err.Error()), nor a call through an interface of our own with a
-// Warn method: review keeps those out.
+// (msg := err.Error()), a field of an error (it lets a refusal's code
+// through, and would let a string field that holds the words through just
+// the same), a value typed any that holds an error, nor a call through an
+// interface of our own with a Warn method: review keeps those out.
 func TestNoLogLineTakesAnErrorsWords(t *testing.T) {
 	root, exports := exportData(t, "./...")
 	pkgs := map[string][]string{} // import path: its files

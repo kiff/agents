@@ -21,7 +21,7 @@ type described struct{ Text string }
 
 func describe(err error) described { return described{err.Error()} }
 
-func calls(ctx context.Context, lg *slog.Logger, err, rerr, cause error, r result) {
+func calls(ctx context.Context, lg *slog.Logger, err, rerr, cause error, r result, rf refusal, v any) {
 	lg.Warn("a", slog.String("err", err.Error()))               // flag
 	lg.Warn("b", slog.Any("err", err))                          // flag
 	lg.Warn("c", "err", fmt.Sprint(err))                        // flag
@@ -45,6 +45,8 @@ func calls(ctx context.Context, lg *slog.Logger, err, rerr, cause error, r resul
 	lg.Warn("x", "rp", &r)             // flag
 	lg.Warn("y", "all", []result{r})   // flag
 	lg.Warn("p", "failed", err != nil) // ok
+	lg.Warn("z", "why", rf.Why)        // ok: an error's own field, a stated limit
+	lg.Warn("q", "v", v)               // ok: a value typed any, a stated limit
 }
 
 func wrap(err error) error { return fmt.Errorf("again: %w", err) }
