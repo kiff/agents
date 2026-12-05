@@ -213,7 +213,7 @@ func (t *Tool) catalog(ctx context.Context, path, only, q, cursor string) (tool.
 	} else if only != "" {
 		if len(c.Tools) == 0 {
 			if c.Next == "" && !c.Truncated && c.Skipped == 0 {
-				return tool.Result{Text: noToolNamed(only, looked), IsError: true}, nil
+				return tool.Result{Text: noToolNamed(only, looked), IsError: true, Code: tool.CodeCoachRequest}, nil
 			}
 			c.Truncated = true
 			c.Note = "The search is incomplete; the tool is not known to be absent."
@@ -247,7 +247,12 @@ func (t *Tool) catalog(ctx context.Context, path, only, q, cursor string) (tool.
 	if len(b) > MaxCatalog {
 		return tool.Result{Text: "this tool's description and arguments are larger than the catalog may be", IsError: true}, nil
 	}
-	return tool.Result{Text: string(b), IsError: incompleteSearch}, nil
+	r := tool.Result{Text: string(b), IsError: incompleteSearch}
+	if incompleteSearch {
+		// A search that stopped short says nothing is missing: the agent searches on.
+		r.Code = tool.CodeCoachRequest
+	}
+	return r, nil
 }
 
 // noToolNamed refuses a tool asked for by a name the grant's catalog doesn't

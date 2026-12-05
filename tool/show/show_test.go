@@ -799,3 +799,26 @@ func TestTheSchemaGivesARuleTitleItsLimit(t *testing.T) {
 		t.Errorf("a rule's title doesn't say its limit: %q", d)
 	}
 }
+
+// A grant that isn't planque's grant id is how the agent asked: its refusal
+// carries the code that says so, and any other refusal of a card carries none.
+func TestAGrantRefusalCarriesTheCoachRequestCode(t *testing.T) {
+	for _, in := range []string{
+		`{"type":"approval","id":"a","grant":"grt 1"}`,
+		`{"type":"approval","id":"a"}`,
+		`{"type":"sign_in","id":"a","grant":"grt 1","service":"x.test"}`,
+	} {
+		if r := call(t, in); !r.IsError || r.Code != tool.CodeCoachRequest || !strings.Contains(r.Text, "planque's grant id") {
+			t.Errorf("%s: %+v", in, r)
+		}
+	}
+	for _, in := range []string{
+		`{"type":"approval","id":"a","draft":"drf 1"}`,
+		`{"type":"sign_in","id":"a","grant":"grt_1"}`,
+		`{"type":"banner","id":"a"}`,
+	} {
+		if r := call(t, in); !r.IsError || r.Code != "" {
+			t.Errorf("%s: %+v", in, r)
+		}
+	}
+}

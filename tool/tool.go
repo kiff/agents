@@ -83,6 +83,11 @@ func (r Result) MaySend() bool {
 	return true
 }
 
+// CodeCoachRequest is the code of a refusal of how the agent asked, the
+// same as planque's code by that name: nothing was made, and the agent asks
+// again. It is never the person's to read.
+const CodeCoachRequest = "coach_request"
+
 // Result is what a call returned. State is the gateway's word on the call,
 // empty for tools that don't go through it.
 type Result struct {
@@ -90,8 +95,9 @@ type Result struct {
 	IsError bool   `json:"is_error,omitempty"`
 	// Code is a connection server's own code for its refusal (planque's
 	// "code", such as grant_pending), so what reads the call goes by the code
-	// and never by the refusal's words. Only the planque tool sets it, from
-	// planque's answer and only in a code's shape; never from a vendor's.
+	// and never by the refusal's words. The planque tool sets it from
+	// planque's answer, only in a code's shape and never from a vendor's; a
+	// tool's own refusal of how the agent asked sets CodeCoachRequest.
 	Code  string `json:"code,omitempty"`
 	State string `json:"state,omitempty"`
 	// Hold names a held call in KIFF: how to collect its outcome, how its

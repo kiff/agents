@@ -295,10 +295,10 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// such a taf takes instead, under its agent id, and nothing is sent.
 		if ways == 0 && (len(in.Tools) == 0 || string(in.Tools) == "null") && len(in.Uses) == 0 && len(in.SetupReads) == 0 &&
 			(len(in.Browser) == 0 || string(in.Browser) == "null") && (in.Agent == "") != (in.Name == "") {
-			return tool.Result{Text: noApp(newAgent(in.Agent, in.Name, in.TafName)), IsError: true}, nil
+			return tool.Result{Text: noApp(newAgent(in.Agent, in.Name, in.TafName)), IsError: true, Code: tool.CodeCoachRequest}, nil
 		}
 		if ways != 1 || (in.Agent == "") == (in.Name == "") {
-			return tool.Result{Text: "request needs one of server (an MCP server), api (a REST vendor by its key), entry (an app from search, such as connector:composio:gmail) or reuse (a connected grant whose sign-in to use), not two, and either name (a new taf's agent) or agent (an id already made); and tools, unless you connect first or name an entry", IsError: true}, nil
+			return tool.Result{Text: "request needs one of server (an MCP server), api (a REST vendor by its key), entry (an app from search, such as connector:composio:gmail) or reuse (a connected grant whose sign-in to use), not two, and either name (a new taf's agent) or agent (an id already made); and tools, unless you connect first or name an entry", IsError: true, Code: tool.CodeCoachRequest}, nil
 		}
 		if in.Name != "" && tafName(in.TafName) == "" {
 			// The approval names a new taf by it, never by its agent id.
