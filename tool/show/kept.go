@@ -114,15 +114,22 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 		if c.Lang != "" {
 			return fmt.Errorf("lang goes with lines")
 		}
+		if err := rowEachRule(c); err != nil {
+			return err
+		}
 		return payFiguresHeld(c.Rules, c.Text, nil)
 	}
 	// A definition with no endings (written before them, until its next
 	// Upgrade) is never offered lines, and a notice sent with them anyway is
 	// shown, not refused: refused, it left the owner a "your OK" with no card,
 	// and the confirm agreeing to it unmade (Eval 44452262404). Its own text
-	// when it has one, else its lines' words, one a line, with no endings.
+	// when it has one, then its lines' words under it, one a row, with no
+	// endings: a line is never dropped (textOnly).
 	if len(t.keptWords) == 0 {
 		if err := textOnly(c); err != nil {
+			return err
+		}
+		if err := rowEachRule(c); err != nil {
 			return err
 		}
 		return payFiguresHeld(c.Rules, c.Text, nil)
@@ -191,31 +198,55 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 	if utf8.RuneCountInString(c.Text) > MaxText {
 		return fmt.Errorf("the lines come to more than %d characters: fewer or shorter lines", MaxText)
 	}
+	// A line naming two tools is one row for two rules: each rule gets its own.
+	if err := rowEachRule(c); err != nil {
+		return err
+	}
 	return payFiguresHeld(c.Rules, c.Text, c.Lines)
 }
 
 // textOnly shows a notice sent with lines to a definition with no endings in
-// the form that definition takes: its own text, or, with none, the lines'
-// words as its text, each checked as a line is. Lines and lang go.
+// the form that definition takes: its own text, then the lines' words under it,
+// one a row, each checked as a line is. A line is never dropped: sent beside a
+// lead-in, the lines were, and the owner read the lead-in alone over the
+// rules' Agree (5 Dec). Lines and lang go.
 func textOnly(c *Component) error {
-	if c.Text == "" {
-		text := make([]string, 0, len(c.Lines))
-		for i, l := range c.Lines {
-			line := strings.TrimSpace(l.Text)
-			if n := utf8.RuneCountInString(line); n == 0 || n > MaxLine {
-				return fmt.Errorf("line %d: text is 1 to %d characters", i+1, MaxLine)
-			}
-			if markupLike.MatchString(l.Text) {
-				return fmt.Errorf("line %d: plain words on one line, no markup", i+1)
-			}
-			text = append(text, line)
+	text := make([]string, 0, len(c.Lines)+1)
+	if own := strings.TrimSpace(c.Text); own != "" {
+		text = append(text, own)
+	}
+	for i, l := range c.Lines {
+		line := strings.TrimSpace(l.Text)
+		if n := utf8.RuneCountInString(line); n == 0 || n > MaxLine {
+			return fmt.Errorf("line %d: text is 1 to %d characters", i+1, MaxLine)
 		}
-		c.Text = strings.Join(text, "\n")
-		if utf8.RuneCountInString(c.Text) > MaxText {
-			return fmt.Errorf("the lines come to more than %d characters: fewer or shorter lines", MaxText)
+		if markupLike.MatchString(l.Text) {
+			return fmt.Errorf("line %d: plain words on one line, no markup", i+1)
 		}
+		text = append(text, line)
+	}
+	c.Text = strings.Join(text, "\n")
+	if utf8.RuneCountInString(c.Text) > MaxText {
+		return fmt.Errorf("the lines come to more than %d characters: fewer or shorter lines", MaxText)
 	}
 	c.Lines, c.Lang = nil, ""
+	return nil
+}
+
+// rowEachRule checks that a rules notice written as its own text has a row for
+// each rule: the apps draw the text alone, so a rule without a row is never
+// seen, and an Agree under it is blind. Rows are counted, never read; tafs
+// cloud refuses the Agree by the same count.
+func rowEachRule(c *Component) error {
+	rows := 0
+	for _, r := range strings.Split(c.Text, "\n") {
+		if strings.TrimSpace(r) != "" {
+			rows++
+		}
+	}
+	if rows < len(c.Rules) {
+		return fmt.Errorf("a rules notice's text has a row for each rule, one rule a line: %d rules, %d rows", len(c.Rules), rows)
+	}
 	return nil
 }
 
