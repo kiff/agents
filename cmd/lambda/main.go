@@ -551,14 +551,21 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	return f, nil
 }
 
-// resultTool gives the result tool to a run no person's chat or door
-// started, keeping a long result in delivered when the account has files.
+// appEventSource is the source tafs cloud starts an app's event's run with.
+const appEventSource = "app_event"
+
+// resultTool gives the result tool only to the runs tafs cloud draws a card
+// for: no requester, and started by an app's event or by the agent's
+// timetable (Run now fires the timetable too). An allow list, as tafs
+// cloud's: a retry, a hand-off, a door's run or a task under a person's
+// grant gets no tool, so it writes no card nobody draws. A long result is
+// kept in delivered when the account has files.
 func resultTool(runs interface {
 	Get(ctx context.Context, tenant, id string) (run.Run, error)
 }, delivered *files.Service) func(ctx context.Context, tenant, agent, runID string) (tool.Tool, error) {
 	return func(ctx context.Context, tenant, agent, runID string) (tool.Tool, error) {
 		r, err := runs.Get(ctx, tenant, runID)
-		if err != nil || r.Requester.Kind != "" {
+		if err != nil || r.Requester.Kind != "" || (r.Trigger != run.BySchedule && r.Source != appEventSource) {
 			return nil, err
 		}
 		var fs result.Deliverer
