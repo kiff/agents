@@ -22,18 +22,22 @@ import (
 // service: the eval and proof tools, which print to their own CI logs.
 var offline = []string{"eval", "cmd/eval", "cmd/evalsuites", "cmd/e2e"}
 
-// writers are the packages whose functions and methods write a log line.
+// writers are the packages whose functions and methods write a log line,
+// or build what one writes.
 var writers = []string{"log/slog", "log"}
 
 // TestNoLogLineTakesAnErrorsWords type-checks every package of the service:
-// no argument of a log call holds, at any depth, an error value (or a
-// struct, pointer, slice or map holding one) or an error's Error(), unless
-// through Attr, Why or Panic; and no log writer is taken as a value. It
-// reads types, so it can't see words already copied into a string
-// (msg := err.Error()), a field of an error (it lets a refusal's code
-// through, and would let a string field that holds the words through just
-// the same), a value typed any that holds an error, nor a call through an
-// interface of our own with a Warn method: review keeps those out.
+// no argument of any call into log or slog (a writer, lg.With, slog.Any)
+// holds, at any depth, an error value (or a struct, pointer, slice or map
+// holding one), or a string from an error's method (Error(), an SDK's
+// ErrorMessage()), unless through Attr, Why or Panic; a spread argument
+// (args...) is read through to everything the file gave it; and no log
+// writer is taken as a value. It reads types, so it can't see words already
+// copied into a string (msg := err.Error()), a field of an error (it lets a
+// refusal's code through, and would let a string field that holds the words
+// through just the same), a value typed any that holds an error, a slice a
+// function returns, nor a call through an interface of our own with a Warn
+// method: review keeps those out.
 func TestNoLogLineTakesAnErrorsWords(t *testing.T) {
 	root, exports := exportData(t, "./...")
 	pkgs := map[string][]string{} // import path: its files
@@ -134,7 +138,7 @@ func leaks(t *testing.T, root, path string, files []string, exports map[string]s
 		}
 		parsed = append(parsed, af)
 	}
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "gc", func(p string) (io.ReadCloser, error) {
 		if e, ok := exports[p]; ok && e != "" {
 			return os.Open(e)
@@ -223,56 +227,113 @@ func leaks(t *testing.T, root, path string, files []string, exports map[string]s
 			}
 			return true
 		})
+		// What each variable of the file was given (args := []any{…},
+		// args = append(args, …), args[i] = …), so that a spread argument
+		// (lg.Warn(msg, args...)) is read through to what it holds.
+		given := map[types.Object][]ast.Expr{}
+		ast.Inspect(file, func(n ast.Node) bool {
+			add := func(lhs ast.Expr, rhs ast.Expr) {
+				if ix, ok := lhs.(*ast.IndexExpr); ok {
+					lhs = ix.X
+				}
+				if id, ok := lhs.(*ast.Ident); ok {
+					if o := info.ObjectOf(id); o != nil {
+						given[o] = append(given[o], rhs)
+					}
+				}
+			}
+			switch st := n.(type) {
+			case *ast.AssignStmt:
+				if len(st.Lhs) == len(st.Rhs) {
+					for i := range st.Lhs {
+						add(st.Lhs[i], st.Rhs[i])
+					}
+				}
+			case *ast.ValueSpec:
+				if len(st.Names) == len(st.Values) {
+					for i := range st.Names {
+						add(st.Names[i], st.Values[i])
+					}
+				}
+			}
+			return true
+		})
+		// leaks is whether an argument holds an error or an error's words.
+		var leaks func(a ast.Expr, traced map[types.Object]bool) bool
+		leaks = func(a ast.Expr, traced map[types.Object]bool) bool {
+			leak := false
+			ast.Inspect(a, func(n ast.Node) bool {
+				if leak {
+					return false
+				}
+				if c, ok := n.(*ast.CallExpr); ok {
+					if f := callee(c); f != nil && f.Pkg() != nil && f.Pkg().Name() == "logsafe" {
+						switch f.Name() {
+						case "Attr", "Why", "Panic":
+							return false
+						}
+					}
+				}
+				e, ok := n.(ast.Expr)
+				if !ok {
+					return true
+				}
+				if isError(e) {
+					leak = true
+					return false
+				}
+				if tv, ok := info.Types[e]; ok && tv.Type != nil && types.Identical(tv.Type, types.Typ[types.Bool]) {
+					return false // a yes or no: err != nil, errors.Is(…)
+				}
+				if sel, ok := e.(*ast.SelectorExpr); ok && isError(sel.X) {
+					// A method of an error that answers a string (Error(),
+					// an SDK's ErrorMessage()) is its words. A field of an
+					// error (a refusal's Why code) is data its type names,
+					// read like any other.
+					if m, ok := info.Uses[sel.Sel].(*types.Func); ok {
+						if r := m.Type().(*types.Signature).Results(); r.Len() == 1 {
+							if b, ok := r.At(0).Type().Underlying().(*types.Basic); ok && b.Info()&types.IsString != 0 {
+								leak = true
+							}
+						}
+					}
+					return false
+				}
+				if id, ok := e.(*ast.Ident); ok {
+					if o, ok := info.Uses[id].(*types.Var); ok && !traced[o] {
+						if _, slice := o.Type().Underlying().(*types.Slice); slice {
+							traced[o] = true
+							for _, v := range given[o] {
+								if leaks(v, traced) {
+									leak = true
+									return false
+								}
+							}
+						}
+					}
+				}
+				return true
+			})
+			return leak
+		}
+		// Every call into log or slog is read, not only the ones that
+		// write: lg.With(…) carries its attrs onto every later line, and a
+		// slog.Any(…) built first is written wherever it goes.
 		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
 			fn := callee(call)
-			if !isWriter(fn) {
+			if fn == nil || fn.Pkg() == nil || !slices.Contains(writers, fn.Pkg().Path()) {
 				return true
 			}
-			leak := false
 			for _, a := range call.Args {
-				ast.Inspect(a, func(n ast.Node) bool {
-					if leak {
-						return false
-					}
-					if c, ok := n.(*ast.CallExpr); ok {
-						if f := callee(c); f != nil && f.Pkg() != nil && f.Pkg().Name() == "logsafe" {
-							switch f.Name() {
-							case "Attr", "Why", "Panic":
-								return false
-							}
-						}
-					}
-					e, ok := n.(ast.Expr)
-					if !ok {
-						return true
-					}
-					if isError(e) {
-						leak = true
-						return false
-					}
-					if tv, ok := info.Types[e]; ok && tv.Type != nil && types.Identical(tv.Type, types.Typ[types.Bool]) {
-						return false // a yes or no: err != nil, errors.Is(…)
-					}
-					if sel, ok := e.(*ast.SelectorExpr); ok {
-						// err.Error() is its words; a field of an error that
-						// isn't one (a refusal's Why code) is data its type
-						// names, read like any other. Anything else under a
-						// selector (a call that took the error) is read.
-						if sel.Sel.Name == "Error" && isError(sel.X) {
-							leak = true
-						}
-						return !isError(sel.X)
-					}
-					return true
-				})
-			}
-			if leak {
-				p := fset.Position(call.Pos())
-				found = append(found, filepath.ToSlash(rel)+":"+itoa(p.Line)+": "+fn.Name())
+				if leaks(a, map[types.Object]bool{}) {
+					p := fset.Position(call.Pos())
+					found = append(found, filepath.ToSlash(rel)+":"+itoa(p.Line)+": "+fn.Name())
+					break
+				}
 			}
 			return true
 		})
