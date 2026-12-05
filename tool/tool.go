@@ -88,7 +88,12 @@ func (r Result) MaySend() bool {
 type Result struct {
 	Text    string `json:"text"`
 	IsError bool   `json:"is_error,omitempty"`
-	State   string `json:"state,omitempty"`
+	// Code is a connection server's own code for its refusal (planque's
+	// "code", such as grant_pending), so what reads the call goes by the code
+	// and never by the refusal's words. Only the planque tool sets it, from
+	// planque's answer and only in a code's shape; never from a vendor's.
+	Code  string `json:"code,omitempty"`
+	State string `json:"state,omitempty"`
 	// Hold names a held call in KIFF: how to collect its outcome, how its
 	// answer is announced and withdrawn, and when it stops waiting. Set only
 	// when State is StateHeld.

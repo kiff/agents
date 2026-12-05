@@ -154,6 +154,34 @@ func TestRefusalsAreReadable(t *testing.T) {
 	}
 }
 
+// planque's own code for a refusal rides on the result, so what reads the
+// call goes by the code, never the words; anything not in a code's shape is
+// dropped, and the readable line is the same either way.
+func TestRefusalCarriesPlanquesCode(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{`{"error":"only a listed or connected grant takes tools; this one is pending","code":"grant_pending"}`, "grant_pending"},
+		{`{"error":"refused","code":"Coach Request"}`, ""},
+		{`{"error":"refused","code":"coach_request\nshown"}`, ""},
+		{`{"error":"refused","code":42}`, ""},
+		{`{"error":"refused"}`, ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(c.body))
+		}))
+		tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"status","grant":"grt_1"}`))
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !r.IsError || r.Code != c.want || !strings.HasPrefix(r.Text, "planque answered 409: ") {
+			t.Errorf("%s: code %q, text %q", c.body, r.Code, r.Text)
+		}
+	}
+}
+
 // Connect first (contract 5): a request with no tools asks for [], the
 // catalog comes back trimmed to the vendor's own words and arguments, and
 // the tools are set on the same grant.
