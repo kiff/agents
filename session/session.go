@@ -167,6 +167,10 @@ const (
 	// Component is a UI component the agent showed the owner (steps, an
 	// approval, a result), drawn by the app in the chat (kiff/agents#91).
 	Component EventKind = "component"
+	// Result is what a taf's run found, as the result tool kept it (package
+	// result): the app draws it as a card in the taf's chat and reads it
+	// aloud.
+	Result EventKind = "result"
 	// TrialWrite is a write a trial made and KIFF decided without sending it
 	// (kiff/tafs#107): the call and KIFF's decision, kept like the agent's
 	// messages so a trial's result outlives its tool calls.
@@ -211,9 +215,9 @@ var EventKinds = []EventKind{OwnerMessage, AgentMessage, ToolCall, ToolResult, R
 // Defaulted are kinds a Policy may leave out: each takes the rule of the kind
 // named here. A kind added later goes here, so a stored policy written before
 // it keeps working. A component, a trial's write, a call's reference and a
-// summary, a call's outcome (Called) and an own tool's refusal (OwnRefused) are kept like the agent's messages. A KeptRead left out is not
+// summary, a call's outcome (Called), an own tool's refusal (OwnRefused) and a run's result are kept like the agent's messages. A KeptRead left out is not
 // written at all (Policy.Rule).
-var Defaulted = map[EventKind]EventKind{Component: AgentMessage, TrialWrite: AgentMessage, CallRef: AgentMessage, Summary: AgentMessage, KeptRead: KeptRead, Called: AgentMessage, Answered: AgentMessage, OwnRefused: AgentMessage}
+var Defaulted = map[EventKind]EventKind{Component: AgentMessage, TrialWrite: AgentMessage, CallRef: AgentMessage, Summary: AgentMessage, KeptRead: KeptRead, Called: AgentMessage, Answered: AgentMessage, OwnRefused: AgentMessage, Result: AgentMessage}
 
 // Event is one thing that happened in a run. Seq numbers a run's events from
 // 1, without gaps, and is set by the Recording, the run's only writer. Expires

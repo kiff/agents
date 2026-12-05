@@ -118,6 +118,7 @@ import (
 	toolmemory "github.com/kiff/agents/tool/memory"
 	"github.com/kiff/agents/tool/outcome"
 	"github.com/kiff/agents/tool/planque"
+	"github.com/kiff/agents/tool/result"
 )
 
 func main() {
@@ -531,6 +532,13 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		}
 		return outcome.New(r.Outcomes), nil
 	}
+	// A run no person's chat or door started (an app's event, its timetable, Run now) hands back what it found as a
+	// card in the taf's chat; past what a card holds, as a file in Files, when the account keeps files.
+	// AGENTS_RESULTS=on once tafs cloud serves the card: until then no run is given the tool, so none
+	// writes its findings where nobody reads them.
+	if strings.TrimSpace(os.Getenv("AGENTS_RESULTS")) == "on" {
+		rn.Builder.Result = resultTool(runs, f.delivered)
+	}
 	f.http = f.api.Handler()
 	f.sweeper = sweeping(runs, rn, f.cont)
 	// A firing starts its run and executes it in its own invocation.
@@ -541,6 +549,27 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		return handedEnded(ctx, runs, tenant, id)
 	}
 	return f, nil
+}
+
+// resultTool gives the result tool to a run no person's chat or door
+// started, keeping a long result in delivered when the account has files.
+func resultTool(runs interface {
+	Get(ctx context.Context, tenant, id string) (run.Run, error)
+}, delivered *files.Service) func(ctx context.Context, tenant, agent, runID string) (tool.Tool, error) {
+	return func(ctx context.Context, tenant, agent, runID string) (tool.Tool, error) {
+		r, err := runs.Get(ctx, tenant, runID)
+		if err != nil || r.Requester.Kind != "" {
+			return nil, err
+		}
+		var fs result.Deliverer
+		if delivered != nil {
+			fs = delivered
+		}
+		return result.New(fs, tenant, agent, runID, func(ctx context.Context, tenant, runID string) (string, error) {
+			r, err := runs.Get(ctx, tenant, runID)
+			return r.Session, err
+		}), nil
+	}
 }
 
 // draftTool is the draft tool on claims, or nil when drafts are off.

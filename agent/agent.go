@@ -335,6 +335,7 @@ const (
 	CallStart  EventKind = "tool_call"     // the agent calls a tool
 	CallResult EventKind = "tool_result"   // a tool answered
 	Shown      EventKind = "component"     // the agent showed the owner a component
+	Resulted   EventKind = "result"        // the run kept what it found (package result)
 	Steered    EventKind = "owner_message" // the run took a message the owner wrote while it went
 	// Thought is more of the summary of the model's thinking (Agent.Thinking),
 	// for showing while the run goes. It isn't recorded.
@@ -358,6 +359,9 @@ type Event struct {
 	NotMade bool `json:"not_made,omitempty"`
 	// Component is what Shown shows: the component as the show tool checked it.
 	Component json.RawMessage `json:"component,omitempty"`
+	// TafResult is what Resulted keeps: the run's result as the result tool
+	// checked it.
+	TafResult json.RawMessage `json:"taf_result,omitempty"`
 }
 
 // Stop is why a run stopped.
@@ -1929,6 +1933,12 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			}
 			emit(Event{Kind: Shown, CallID: r.CallID, Component: r.Component})
 		}
+		if len(r.TafResult) > 0 && !r.IsError && keepsResult(byName[r.Tool]) {
+			if err := rec.Record(session.Result, r.TafResult); err != nil {
+				return nil, err
+			}
+			emit(Event{Kind: Resulted, CallID: r.CallID, TafResult: r.TafResult})
+		}
 	}
 	return results, nil
 }
@@ -1975,6 +1985,12 @@ func acts(t tool.Tool, input json.RawMessage) bool {
 func shows(t tool.Tool) bool {
 	s, ok := t.(tool.Shower)
 	return ok && s.Shows()
+}
+
+// keepsResult is whether t keeps a run's result (tool.Resulter).
+func keepsResult(t tool.Tool) bool {
+	s, ok := t.(tool.Resulter)
+	return ok && s.Results()
 }
 
 // call runs one tool. A missing tool or a failed call is an error result the

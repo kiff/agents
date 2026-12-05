@@ -198,6 +198,9 @@ a, def, err := b.Build(ctx, "t1", "rae")
 6. adds the run's `deliver_file` tool when the definition asks for files and
    a run is named. A build for no run (a check's probe) goes without it, and a
    run on a server with no files is refused (`ErrNoFiles`);
+   then the run's `result` tool, when the server's `Result` gives one: none
+   for a run a person's chat or a door started, for a build with no run, or
+   for an agent that drafts tafs (Coach);
 7. returns the agent, checked, and the definition (its keep rules and history
    size are the runner's to apply).
 

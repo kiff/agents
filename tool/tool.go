@@ -114,6 +114,11 @@ type Result struct {
 	// kiff/agents#91). The run records it as its own event, kept like the
 	// agent's messages; it is not part of the tool's recorded result.
 	Component json.RawMessage `json:"-"`
+	// TafResult is what a run found, as the result tool kept it (package
+	// result): the run records it as its own result event, which the app
+	// draws as a card in the taf's chat. It is not part of the tool's
+	// recorded result.
+	TafResult json.RawMessage `json:"-"`
 	// Images are what the tool showed besides its text (a screenshot of the
 	// app Coach drives, kiff/tafs#544): the model reads them with the text
 	// while the run lives; the record keeps the text alone.
@@ -163,6 +168,13 @@ type Wait struct {
 // from the agent, and the show tool checks each against contract 1.
 type Shower interface {
 	Shows() bool
+}
+
+// Resulter is a tool whose results may carry a run's result (TafResult).
+// Only a Resulter's is recorded: the result tool checks each by kind and
+// size.
+type Resulter interface {
+	Results() bool
 }
 
 // Reader is a tool some of whose calls only read, and others don't (planque's

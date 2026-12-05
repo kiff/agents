@@ -780,6 +780,9 @@ type Builder struct {
 	// Outcome, when set, returns the request_outcome tool for one run of an
 	// agent: nil for a run whose caller named no outcomes (tool/outcome).
 	Outcome func(ctx context.Context, tenant, agent, run string) (tool.Tool, error)
+	// Result, when set, returns the result tool for one run of an agent: nil
+	// for a run a person's chat or a door started (tool/result).
+	Result func(ctx context.Context, tenant, agent, run string) (tool.Tool, error)
 	// FollowUp, when set, returns the follow-up tool for an agent whose
 	// definition asks for one, at its version.
 	FollowUp func(tenant, agent string, version int) tool.Tool
@@ -914,6 +917,17 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 	// A run its caller named outcomes for answers with one of them, and with nothing else.
 	if b.Outcome != nil && run != "" {
 		t, err := b.Outcome(ctx, tenant, id, run)
+		if err != nil {
+			return agent.Agent{}, d, err
+		}
+		if t != nil {
+			tools = append(tools, t)
+		}
+	}
+	// A run no person's chat started (an app's event, its timetable, Run now) hands back what it found as a card.
+	// Coach, which drafts tafs, answers in its chat alone.
+	if b.Result != nil && run != "" && !d.Drafts {
+		t, err := b.Result(ctx, tenant, id, run)
 		if err != nil {
 			return agent.Agent{}, d, err
 		}

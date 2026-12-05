@@ -827,6 +827,40 @@ no count.
 - **Removing** a taf removes its files; erasing an account removes all of
   them.
 
+## A run's result, as a card
+
+A taf's run that no person's chat or door started (an app's event, its
+timetable, Run now) gets the `result` tool (package `result`): it hands back
+what the run found as a summary, a list or a table, with a title and the words
+a voice says for it (`spoken.short`, then `spoken.more`). The apps draw it as
+a card in the taf's chat and read it aloud; tafs cloud serves it. Coach, which
+drafts tafs, never gets it: its words are its chat's. It's the agent's own
+tool, like `deliver_file`: no Card governs it.
+
+- **Off until tafs cloud serves the card:** the server gives the tool only
+  with `AGENTS_RESULTS=on`, so no run writes its findings where nobody reads
+  them.
+
+- **Checked by kind and size:** `title` 1 to 80 characters on one line,
+  `spoken.short` 1 to 280, `spoken.more` at most 1,200. A summary has text,
+  fields (at most 20) or both; a list 1 to 10,000 items; a table 1 to 30
+  columns and at most 10,000 rows, each with a cell per column. A body with
+  another kind's parts, or any field the tool doesn't name, is refused, so the
+  run corrects it.
+- **Plain text:** every word may come from outside the account (an email's
+  sender). Control, format and direction characters are taken out; line
+  breaks stay only in a summary's text, `spoken.more` and list items.
+- **Past what a card holds** (more than 50 list items, 20 table rows or 20,000
+  characters of text), the body is kept as a file through `deliver_file`'s
+  store (a table as CSV, the rest as plain text, named by the title; the same
+  30 days, for everyone on the account) and the result becomes
+  `{kind: "file", of, title, spoken, file: {id, name, type, size}}`. With no
+  files store, a long result is refused, so the run shortens it.
+- **Kept:** the run records the result as its own `result` event, kept like
+  the agent's messages, and streams it (`kind: "result"`, `taf_result`). Only
+  the `result` tool's is recorded (`tool.Resulter`). A second call replaces
+  the first: the newest event is the run's result.
+
 ## Writing runs directly
 
 The runner does this; use it only for a runner of your own.
