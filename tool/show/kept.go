@@ -198,6 +198,10 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 	if utf8.RuneCountInString(c.Text) > MaxText {
 		return fmt.Errorf("the lines come to more than %d characters: fewer or shorter lines", MaxText)
 	}
+	// A line naming two tools is one row for two rules: each rule gets its own.
+	if err := rowEachRule(c); err != nil {
+		return err
+	}
 	return payFiguresHeld(c.Rules, c.Text, c.Lines)
 }
 

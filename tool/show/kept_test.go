@@ -53,8 +53,8 @@ func TestARulesNoticesTextIsWrittenFromItsLines(t *testing.T) {
 		t.Fatalf("the lines aren't kept beside the text: %+v", c)
 	}
 	// In French, French endings.
-	c, why = shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"fr",`+lineRules+`,"lines":[{"text":"Saute qui a déjà reçu un message","kept":"instructions"}]}`)
-	if why != "" || c.Text != "Saute qui a déjà reçu un message (dans ses instructions)" {
+	c, why = shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"fr",`+lineRules+`,"lines":[{"text":"Lit les lignes","kept":"card","tools":["read_rows"]},{"text":"Saute qui a déjà reçu un message","kept":"instructions"}]}`)
+	if why != "" || c.Text != "Lit les lignes\nSaute qui a déjà reçu un message (dans ses instructions)" {
 		t.Fatalf("%q %s", c.Text, why)
 	}
 }
@@ -148,7 +148,7 @@ func TestAPaysLimitIsNeverKeptOffItsCard(t *testing.T) {
 		t.Errorf("no kept words: %v %+v", err, r)
 	}
 	// With no pay in the rules, a figure in the instructions is as before.
-	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+lineRules+`,"lines":[{"text":"Writes at most 2 rows a minute","kept":"instructions"}]}`); why != "" {
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+lineRules+`,"lines":[{"text":"Reads rows","kept":"card","tools":["read_rows"]},{"text":"Writes at most 2 rows a minute","kept":"instructions"}]}`); why != "" {
 		t.Errorf("no pay: %q", why)
 	}
 }
@@ -448,5 +448,17 @@ func TestTheDescriptionOffersLinesOnlyWithKeptWords(t *testing.T) {
 	kept := New().WithKeptWords(KeptWords{"en": {KeptConnection: "(the connection keeps it)", KeptKIFF: "(KIFF adds it)", KeptInstructions: "(in its instructions)"}}).Spec().Description
 	if !strings.Contains(kept, "lines:[{text, kept, tools?, what?}]} with no text") {
 		t.Fatalf("kept words: %q", kept)
+	}
+}
+
+// With kept words too, each rule gets its own row: one card line naming both tools is one row for two rules, refused
+// with what to fix, so no Agree comes under a rule without its row.
+func TestKeptLinesGiveEachRuleARow(t *testing.T) {
+	_, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+lineRules+`,"lines":[{"text":"Adds and reads rows","kept":"card","tools":["append_row","read_rows"]}]}`)
+	if !strings.Contains(why, "a row for each rule") {
+		t.Fatalf("one line for two rules: %q", why)
+	}
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+lineRules+`,"lines":[{"text":"Adds at most 50 rows a day","kept":"card","tools":["append_row"]},{"text":"Reads rows","kept":"card","tools":["read_rows"]}]}`); why != "" {
+		t.Fatalf("a line a rule: %q", why)
 	}
 }
