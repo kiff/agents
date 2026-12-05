@@ -26,9 +26,12 @@ var offline = []string{"eval", "cmd/eval", "cmd/evalsuites", "cmd/e2e"}
 var writers = []string{"log/slog", "log"}
 
 // TestNoLogLineTakesAnErrorsWords type-checks every package of the service:
-// no argument of a log call holds, at any depth, an error or an error's
-// words, unless through Attr, Why or Panic. A wrapping call, a field or a
-// name can't hide one: the check reads types.
+// no argument of a log call holds, at any depth, an error value (or a
+// struct, pointer, slice or map holding one) or an error's Error(), unless
+// through Attr, Why or Panic; and no log writer is taken as a value. It
+// reads types, so it can't see words already copied into a string
+// (msg := err.Error()), nor a call through an interface of our own with a
+// Warn method: review keeps those out.
 func TestNoLogLineTakesAnErrorsWords(t *testing.T) {
 	root, exports := exportData(t, "./...")
 	pkgs := map[string][]string{} // import path: its files
@@ -140,9 +143,43 @@ func leaks(t *testing.T, root, path string, files []string, exports map[string]s
 		t.Fatalf("%s: %v", path, err)
 	}
 	errType := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
+	// holdsError is whether a value of t is an error or holds one: in a
+	// field, behind a pointer, in a slice, an array or a map (slog prints
+	// what's inside).
+	var holdsError func(t types.Type, seen map[types.Type]bool) bool
+	holdsError = func(t types.Type, seen map[types.Type]bool) bool {
+		if t == nil || seen[t] {
+			return false
+		}
+		seen[t] = true
+		if types.Implements(t, errType) {
+			return true
+		}
+		switch u := t.Underlying().(type) {
+		case *types.Pointer:
+			return holdsError(u.Elem(), seen)
+		case *types.Slice:
+			return holdsError(u.Elem(), seen)
+		case *types.Array:
+			return holdsError(u.Elem(), seen)
+		case *types.Map:
+			return holdsError(u.Key(), seen) || holdsError(u.Elem(), seen)
+		case *types.Struct:
+			for i := range u.NumFields() {
+				if holdsError(u.Field(i).Type(), seen) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	isError := func(e ast.Expr) bool {
 		tv, ok := info.Types[e]
-		return ok && tv.Type != nil && !tv.IsNil() && types.Implements(tv.Type, errType)
+		return ok && tv.Type != nil && !tv.IsNil() && holdsError(tv.Type, map[types.Type]bool{})
+	}
+	// isWriter is whether f writes a log line.
+	isWriter := func(f *types.Func) bool {
+		return f != nil && f.Pkg() != nil && slices.Contains(writers, f.Pkg().Path()) && writes(f.Name())
 	}
 	// callee is the function a call calls, when it's a named one.
 	callee := func(c *ast.CallExpr) *types.Func {
@@ -162,13 +199,35 @@ func leaks(t *testing.T, root, path string, files []string, exports map[string]s
 	var found []string
 	for _, file := range parsed {
 		rel, _ := filepath.Rel(root, fset.File(file.Pos()).Name())
+		// A writer used as a value (warn := lg.Warn) would write lines this
+		// check doesn't read: it's flagged where it's taken.
+		called := map[*ast.Ident]bool{}
+		ast.Inspect(file, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				switch fn := c.Fun.(type) {
+				case *ast.SelectorExpr:
+					called[fn.Sel] = true
+				case *ast.Ident:
+					called[fn] = true
+				}
+			}
+			return true
+		})
+		ast.Inspect(file, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && !called[id] {
+				if f, ok := info.Uses[id].(*types.Func); ok && isWriter(f) {
+					found = append(found, filepath.ToSlash(rel)+":"+itoa(fset.Position(id.Pos()).Line)+": "+f.Name()+" as a value")
+				}
+			}
+			return true
+		})
 		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
 			fn := callee(call)
-			if fn == nil || fn.Pkg() == nil || !slices.Contains(writers, fn.Pkg().Path()) || !writes(fn.Name()) {
+			if !isWriter(fn) {
 				return true
 			}
 			leak := false
@@ -199,11 +258,12 @@ func leaks(t *testing.T, root, path string, files []string, exports map[string]s
 					if sel, ok := e.(*ast.SelectorExpr); ok {
 						// err.Error() is its words; a field of an error that
 						// isn't one (a refusal's Why code) is data its type
-						// names, read like any other.
+						// names, read like any other. Anything else under a
+						// selector (a call that took the error) is read.
 						if sel.Sel.Name == "Error" && isError(sel.X) {
 							leak = true
 						}
-						return false
+						return !isError(sel.X)
 					}
 					return true
 				})

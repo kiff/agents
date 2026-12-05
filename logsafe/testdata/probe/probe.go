@@ -17,6 +17,10 @@ type refusal struct{ Why string }
 
 func (r refusal) Error() string { return r.Why + ": refused" }
 
+type described struct{ Text string }
+
+func describe(err error) described { return described{err.Error()} }
+
 func calls(ctx context.Context, lg *slog.Logger, err, rerr, cause error, r result) {
 	lg.Warn("a", slog.String("err", err.Error()))               // flag
 	lg.Warn("b", slog.Any("err", err))                          // flag
@@ -34,7 +38,13 @@ func calls(ctx context.Context, lg *slog.Logger, err, rerr, cause error, r resul
 	lg.Warn("n", logsafe.Attr(err))                             // ok
 	lg.Warn("o", "why", logsafe.Why(err))                       // ok
 	lg.Warn("r", "panic", logsafe.Panic(err))                   // ok
-	lg.Warn("p", "failed", err != nil)                          // ok
+	lg.Warn("t", "err", describe(err).Text)                     // flag
+	warn := lg.Warn                                             // flag
+	warn("u", "x", 1)
+	lg.Warn("w", "r", r)               // flag
+	lg.Warn("x", "rp", &r)             // flag
+	lg.Warn("y", "all", []result{r})   // flag
+	lg.Warn("p", "failed", err != nil) // ok
 }
 
 func wrap(err error) error { return fmt.Errorf("again: %w", err) }
