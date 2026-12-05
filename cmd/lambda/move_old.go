@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/registry/secretsmanager"
 	"github.com/kiff/agents/server/kiffalert"
 )
@@ -46,7 +47,7 @@ func moveOldKeys(list func(context.Context) ([]secretsmanager.OldKey, error), ke
 			case err != nil:
 				c.Failed++
 				failed = errors.Join(failed, err)
-				log.WarnContext(ctx, "old key not moved", "tenant", k.Tenant, "ref", k.Ref, "err", err)
+				log.WarnContext(ctx, "old key not moved", "tenant", k.Tenant, "ref", k.Ref, logsafe.Attr(err))
 			case copied:
 				c.Copied++
 				log.InfoContext(ctx, "old key moved", "tenant", k.Tenant, "ref", k.Ref)
@@ -91,7 +92,7 @@ func moveOldAccounts(list func(context.Context) ([]string, error), old kiffalert
 			case err != nil:
 				c.Failed++
 				failed = errors.Join(failed, fmt.Errorf("account %s: %w", account, err))
-				log.WarnContext(ctx, "old alert secret not moved", "account", account, "err", err)
+				log.WarnContext(ctx, "old alert secret not moved", "account", account, logsafe.Attr(err))
 			case copied:
 				c.Copied++
 				log.InfoContext(ctx, "old alert secret moved", "account", account)

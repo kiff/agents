@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/run"
 )
 
@@ -138,7 +139,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the alert doesn't check", http.StatusUnauthorized)
 		return
 	case err != nil:
-		h.log().Error("kiffalert: reading the account", "err", err)
+		h.log().Error("kiffalert: reading the account", logsafe.Attr(err))
 		http.Error(w, "try again", http.StatusServiceUnavailable)
 		return
 	}
@@ -175,7 +176,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	case err != nil:
-		h.log().Error("kiffalert: recording the answer", "hold", id, "err", err)
+		h.log().Error("kiffalert: recording the answer", "hold", id, logsafe.Attr(err))
 		http.Error(w, "try again", http.StatusServiceUnavailable)
 		return
 	}
@@ -186,7 +187,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.Continue != nil {
 		if err := h.Continue(ctx, tenant, rn.ID); err != nil {
 			// The answer is recorded; a later delivery continues the run.
-			h.log().Error("kiffalert: continuing the run", "run", rn.ID, "err", err)
+			h.log().Error("kiffalert: continuing the run", "run", rn.ID, logsafe.Attr(err))
 			http.Error(w, "the answer is recorded; continuing failed, try again", http.StatusServiceUnavailable)
 			return
 		}

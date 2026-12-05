@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/kiff/agents/logsafe"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -933,7 +934,7 @@ func (sv *Service) signInStopped(ctx context.Context, s Schedule) *SignInStopped
 	stopped, err := sv.SignedIn(ctx, s.Tenant, s.Agent, s.SignIn.Grant)
 	if err != nil {
 		if sv.Log != nil {
-			sv.Log.WarnContext(ctx, "sign_in_check_failed", "agent", s.Agent, "schedule", s.ID, "err", err.Error())
+			sv.Log.WarnContext(ctx, "sign_in_check_failed", "agent", s.Agent, "schedule", s.ID, logsafe.Attr(err))
 		}
 		return nil
 	}

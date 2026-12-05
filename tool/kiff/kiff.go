@@ -29,6 +29,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/session"
@@ -305,7 +306,7 @@ func (t *gatewayTool) checkStep(ctx context.Context, input json.RawMessage, out 
 		return
 	}
 	if err := w.Post(ctx, run.OperationOf(ref.Run, id, input)); err != nil {
-		slog.WarnContext(ctx, "your_step check not kept", "handoff", w.Handoff, "err", err)
+		slog.WarnContext(ctx, "your_step check not kept", "handoff", w.Handoff, logsafe.Attr(err))
 	}
 }
 

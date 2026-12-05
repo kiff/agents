@@ -60,6 +60,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	sm "github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 
+	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/registry/secretsmanager"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/server/kiffalert"
@@ -71,7 +72,7 @@ func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	fn, err := setup(context.Background(), log)
 	if err != nil {
-		log.Error("setup", "err", err)
+		log.Error("setup", logsafe.Attr(err))
 		os.Exit(1)
 	}
 	lambda.Start(fn.handle)

@@ -795,8 +795,8 @@ func TestInternalErrorsStayInside(t *testing.T) {
 	if resp.StatusCode != 500 || strings.Contains(string(raw), "secret detail") || !strings.Contains(string(raw), "internal error") {
 		t.Fatalf("got %d %s", resp.StatusCode, raw)
 	}
-	if !strings.Contains(f.logs.String(), "secret detail") {
-		t.Fatal("the error wasn't logged")
+	if logs := f.logs.String(); !strings.Contains(logs, "code=internal") || strings.Contains(logs, "secret detail") {
+		t.Fatalf("the error wasn't logged, or was with its words: %s", logs)
 	}
 }
 

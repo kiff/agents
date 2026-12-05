@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/model"
 )
 
@@ -59,10 +60,10 @@ const PausedGiveUp = 24 * time.Hour
 // paused run still waits for a requirement; ErrCancelled, that a pending run
 // was asked to stop, so it never starts (it is also ErrTransition).
 var (
-	ErrNotFound   = errors.New("run: not found")
+	ErrNotFound   = logsafe.Register(errors.New("run: not found"), "run.not_found")
 	ErrExists     = errors.New("run: already exists")
-	ErrConflict   = errors.New("run: changed meanwhile")
-	ErrTransition = errors.New("run: status can't move so")
+	ErrConflict   = logsafe.Register(errors.New("run: changed meanwhile"), "run.conflict")
+	ErrTransition = logsafe.Register(errors.New("run: status can't move so"), "run.transition")
 	ErrLeaseLost  = errors.New("run: lease ran out")
 	ErrNotReady   = errors.New("run: a requirement is still unresolved")
 	ErrFixed      = errors.New("run: what it is can't change")
@@ -1012,7 +1013,7 @@ const QueueLook = time.Minute
 
 // ErrQueued: the run waits for another in its thread (Run.After) and isn't
 // started yet; the sweep lets it go once that run is no longer at work.
-var ErrQueued = errors.New("run: it waits for the thread's run before it")
+var ErrQueued = logsafe.Register(errors.New("run: it waits for the thread's run before it"), "run.queued")
 
 // queued looks at a run waiting for another in its thread: still at work,
 // it looks again in QueueLook; otherwise the run is let go (After cleared,
