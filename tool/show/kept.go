@@ -123,7 +123,8 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 	// Upgrade) is never offered lines, and a notice sent with them anyway is
 	// shown, not refused: refused, it left the owner a "your OK" with no card,
 	// and the confirm agreeing to it unmade (Eval 44452262404). Its own text
-	// when it has one, else its lines' words, one a line, with no endings.
+	// when it has one, then its lines' words under it, one a row, with no
+	// endings: a line is never dropped (textOnly).
 	if len(t.keptWords) == 0 {
 		if err := textOnly(c); err != nil {
 			return err
