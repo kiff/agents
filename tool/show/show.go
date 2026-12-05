@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -600,12 +601,22 @@ func (t Tool) Spec() model.ToolSpec {
 	}
 }
 
+// grantRefused is a component's grant that isn't planque's grant id: how
+// the agent asked, so its refusal carries tool.CodeCoachRequest.
+type grantRefused string
+
+func (g grantRefused) Error() string { return string(g) }
+
 // Call checks the component and returns it to be recorded. A component that
 // doesn't fit is an error result naming what to fix.
 func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
 	c, err := Parse(input)
 	if err != nil {
-		return tool.Result{Text: err.Error(), IsError: true}, nil
+		r := tool.Result{Text: err.Error(), IsError: true}
+		if errors.As(err, new(grantRefused)) {
+			r.Code = tool.CodeCoachRequest
+		}
+		return r, nil
 	}
 	if !slices.Contains(t.allowed(), c.Type) {
 		return tool.Result{Text: "type must be one of " + strings.Join(t.allowed(), ", "), IsError: true}, nil
@@ -846,7 +857,7 @@ func (c Component) check() error {
 			return err
 		}
 		if !refPattern.MatchString(c.Grant) {
-			return fmt.Errorf("grant is planque's grant id")
+			return grantRefused("grant is planque's grant id")
 		}
 		if !refPattern.MatchString(c.Service) {
 			return fmt.Errorf("service is the vendor's host: its MCP server's, or its API's base")
@@ -859,10 +870,10 @@ func (c Component) check() error {
 		// takes it only for a draft with no Card whose agent planque holds no grant for. Any other taf's approval names
 		// its grant, the Card's alone too (a setup lost a round leaving it out, 14 Nov).
 		if c.Grant == "" && c.Draft == "" {
-			return fmt.Errorf("grant is planque's grant id: every approval names its grant, the Card's alone too (the same grant as its connection's, with the draft); only a taf with no app (submit with no_tools) names its draft alone")
+			return grantRefused("grant is planque's grant id: every approval names its grant, the Card's alone too (the same grant as its connection's, with the draft); only a taf with no app (submit with no_tools) names its draft alone")
 		}
 		if c.Grant != "" && !refPattern.MatchString(c.Grant) {
-			return fmt.Errorf("grant is planque's grant id")
+			return grantRefused("grant is planque's grant id")
 		}
 	case "knob":
 		if !refPattern.MatchString(c.TafID) {
