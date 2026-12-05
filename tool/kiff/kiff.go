@@ -421,6 +421,11 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 		text = append(text, fmt.Sprintf("[%d image(s) with this answer, for this run only: not kept once it pauses]", len(images)))
 	}
 	out := tool.Result{Text: strings.Join(text, "\n"), IsError: res.IsError, State: m.State, Invocation: str(m.Invocation), Images: images}
+	// The connection's own code for refusing the call, as the gateway names it (never the tool's own answer): what
+	// reads the call goes by the code, never by the refusal's words.
+	if code := str(m.ConnectionRefusal); res.IsError && tool.IsCode(code) {
+		out.Code = code
+	}
 	// What the call is on: the argument KIFF's Card scopes on, where KIFF
 	// says it is in the call's arguments (never a guess), and only a string.
 	if name := str(m.ResourceArgument); name != "" {
@@ -538,6 +543,11 @@ type meta struct {
 	// the vendor's event (the slow-tools design): written by the gateway
 	// only, for a planque connection's tool on the caller's own grant.
 	Wait *tool.Wait `json:"wait"`
+	// ConnectionRefusal is the connection's own code for a call it refused
+	// before sending anything: written by the gateway only, for a planque
+	// connection's tool on the caller's own account. A tool's structured
+	// content is never read for it: a vendor writes that as it likes.
+	ConnectionRefusal json.RawMessage `json:"connection_refusal"`
 	// paused is the run the answer says is paused in the owner's Chrome
 	// (pause.go), read from its structured content; never in _meta.
 	paused pausedRun

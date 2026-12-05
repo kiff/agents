@@ -952,7 +952,8 @@ func (t *Tool) read(ctx context.Context, name string, args json.RawMessage) (too
 	if len(text) > MaxCatalog {
 		text = text[:MaxCatalog] + " …(shortened)"
 	}
-	return tool.Result{Text: text, IsError: res.IsError}, nil
+	// The connection's code for refusing the read, as the gateway tool took it from KIFF: what reads the call goes by it.
+	return tool.Result{Text: text, IsError: res.IsError, Code: res.Code}, nil
 }
 
 // The catalog goes into the model's context, as the vendor wrote it: it is
@@ -1066,10 +1067,6 @@ func deref(r *tool.Result) tool.Result {
 	return *r
 }
 
-// refusalCode is the shape of planque's own refusal codes (grant_pending,
-// signature_required): a format, never words to match.
-var refusalCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
-
 // do calls planque with the agent's key. A refusal comes back as a result
 // the model can read; err is for planque not answering.
 func (t *Tool) do(ctx context.Context, method, path string, body []byte) ([]byte, *tool.Result, error) {
@@ -1114,7 +1111,7 @@ func (t *Tool) doBounded(ctx context.Context, method, path string, body []byte, 
 		r := &tool.Result{Text: fmt.Sprintf("planque answered %d: %s", resp.StatusCode, e.Error), IsError: true}
 		// planque's own code for the refusal, which it sets only itself:
 		// passed on in a code's shape, or not at all.
-		if refusalCode.MatchString(e.Code) {
+		if tool.IsCode(e.Code) {
 			r.Code = e.Code
 		}
 		return nil, r, nil

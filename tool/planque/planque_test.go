@@ -417,6 +417,17 @@ func TestReadGoesThroughKIFF(t *testing.T) {
 	}
 }
 
+// A read through KIFF's gateway that its connection refused carries the code the gateway tool took for it, so what
+// reads the call goes by the code, never by the refusal's words.
+func TestARefusedReadCarriesTheConnectionsCode(t *testing.T) {
+	g := &gateway{res: tool.Result{Text: "Refused by the connection: stripe_api_details_x1 waits for the owner's approval.", IsError: true, Code: "waits_for_approval"}}
+	tl := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).ReadThrough(g)
+	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"read","grant":"grt_1","tool":"stripe_api_details_x1"}`))
+	if err != nil || !r.IsError || r.Code != "waits_for_approval" {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
 // describe is gone (kiff/planque#23): the action is refused before planque.
 // describe reads a key vendor's public description before any grant, as
 // planque names its operations; the old describe of a grant, which read the

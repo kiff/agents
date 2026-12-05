@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -88,6 +89,13 @@ func (r Result) MaySend() bool {
 // again. It is never the person's to read.
 const CodeCoachRequest = "coach_request"
 
+// IsCode says whether s has the shape of a connection server's refusal code
+// (grant_pending, waits_for_approval): a format, never words to match. A
+// code in any other shape is not passed on.
+func IsCode(s string) bool { return codeShape.MatchString(s) }
+
+var codeShape = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+
 // Result is what a call returned. State is the gateway's word on the call,
 // empty for tools that don't go through it.
 type Result struct {
@@ -96,8 +104,10 @@ type Result struct {
 	// Code is a connection server's own code for its refusal (planque's
 	// "code", such as grant_pending), so what reads the call goes by the code
 	// and never by the refusal's words. The planque tool sets it from
-	// planque's answer, only in a code's shape and never from a vendor's; a
-	// tool's own refusal of how the agent asked sets CodeCoachRequest.
+	// planque's answer, and the gateway tool from the connection's refusal of
+	// a call as the gateway names it, only in a code's shape and never from a
+	// vendor's; a tool's own refusal of how the agent asked sets
+	// CodeCoachRequest.
 	Code  string `json:"code,omitempty"`
 	State string `json:"state,omitempty"`
 	// Hold names a held call in KIFF: how to collect its outcome, how its
