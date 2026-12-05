@@ -20,6 +20,7 @@ import (
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/store/memory"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/result"
 	"github.com/kiff/agents/tool/show"
 )
 
@@ -2558,5 +2559,47 @@ func TestANewTafsResultFollowsItsApprovedCard(t *testing.T) {
 	}
 	if out.Stop != agent.Paused || len(out.Requirements) != 1 || !out.Requirements[0].Card() {
 		t.Fatalf("a result after its approval: stop %s, requirements %+v; want it shown, waiting for the hand-over", out.Stop, out.Requirements)
+	}
+}
+
+// A run's result, as the result tool kept it, is recorded as its own event,
+// kept like the agent's messages after the run ends, and streamed. A result
+// from any other tool is not.
+func TestARunsResultIsKeptAndOnlyTheResultToolsCounts(t *testing.T) {
+	other := &fakeTool{name: "lookup", access: tool.Read, result: tool.Result{Text: "ok", TafResult: json.RawMessage(`{"kind":"summary","title":"from lookup"}`)}}
+	m := &script{replies: []model.Reply{
+		use("c1", "lookup", `{}`),
+		use("c2", "result", `{"kind":"summary","title":"One email","spoken":{"short":"One email, from Acme."},"body":{"text":"Ana asks for a refund."}}`),
+		say("Done."),
+	}}
+	store, r := start(t, session.KindRun)
+	var streamed []agent.Event
+	if _, _, err := agent.Run(context.Background(), newAgent(m, other, result.New(nil, "t1", "a1", "r1", nil)), r, nil, "New email.", func(e agent.Event) { streamed = append(streamed, e) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.End(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, events, err := store.Read(context.Background(), "t1", r.Session().ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, e := range events {
+		if e.Kind == session.Result {
+			kept = append(kept, string(e.Body))
+		}
+	}
+	if len(kept) != 1 || !strings.Contains(kept[0], `"title":"One email"`) || strings.Contains(kept[0], "from lookup") {
+		t.Fatalf("kept results %v", kept)
+	}
+	var got []string
+	for _, e := range streamed {
+		if e.Kind == agent.Resulted {
+			got = append(got, string(e.TafResult))
+		}
+	}
+	if len(got) != 1 || got[0] != kept[0] {
+		t.Fatalf("streamed %v", got)
 	}
 }

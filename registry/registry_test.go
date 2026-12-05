@@ -415,6 +415,48 @@ func TestBuildGivesDeliverFileOnlyWhenAskedAndOnlyForTheRun(t *testing.T) {
 	}
 }
 
+// The result tool is the run's, when the builder gives one (none for a run a
+// person's chat or a door started): never for a build with no run, and never
+// for an agent that drafts tafs (Coach), which answers in its chat alone.
+func TestBuildGivesTheResultToolToARunAndNeverToCoach(t *testing.T) {
+	f := newFixture(t)
+	var got []string
+	f.b.Result = func(_ context.Context, tenant, agent, run string) (tool.Tool, error) {
+		got = append(got, run)
+		if run == "chat-run" {
+			return nil, nil
+		}
+		return stub{name: "result", access: tool.Own}, nil
+	}
+	has := func(a agent.Agent) bool {
+		for _, tl := range a.Tools {
+			if tl.Spec().Name == "result" {
+				return true
+			}
+		}
+		return false
+	}
+	if a, _, err := f.b.BuildRun(ctx, "t1", "payouts", "run-1"); err != nil || !has(a) {
+		t.Fatalf("a taf's run: tool %v, err %v", has(a), err)
+	}
+	if a, _, err := f.b.BuildRun(ctx, "t1", "payouts", "chat-run"); err != nil || has(a) {
+		t.Fatalf("a run the builder gives none: tool %v, err %v", has(a), err)
+	}
+	if a, _, err := f.b.Build(ctx, "t1", "payouts"); err != nil || has(a) {
+		t.Fatalf("no run: tool %v, err %v", has(a), err)
+	}
+	d := registrytest.Definition("t1", "payouts")
+	d.Drafts = true
+	if err := f.agents.Put(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	f.b.Drafts = func(tenant, key string) tool.Tool { return stub{name: "kiff_draft", access: tool.Own} }
+	got = nil
+	if a, _, err := f.b.BuildRun(ctx, "t1", "payouts", "run-2"); err != nil || has(a) || len(got) != 0 {
+		t.Fatalf("Coach: tool %v, asked for %v, err %v", has(a), got, err)
+	}
+}
+
 // The show tool is the definition's to turn on; it is off unless set.
 func TestShowIsOptIn(t *testing.T) {
 	f := newFixture(t)
