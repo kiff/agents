@@ -104,8 +104,8 @@ type Result struct {
 	// Code is a connection server's own code for its refusal (planque's
 	// "code", such as grant_pending), so what reads the call goes by the code
 	// and never by the refusal's words. The planque tool sets it from
-	// planque's answer, and the gateway tool from a connection's refusal of a
-	// call (refused_by: connection), only in a code's shape and never from a
+	// planque's answer, and the gateway tool from the connection's refusal of
+	// a call as the gateway names it, only in a code's shape and never from a
 	// vendor's; a tool's own refusal of how the agent asked sets
 	// CodeCoachRequest.
 	Code  string `json:"code,omitempty"`
