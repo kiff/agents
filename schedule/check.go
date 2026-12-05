@@ -447,8 +447,12 @@ var fieldName = regexp.MustCompile(`^[A-Za-z_@$][A-Za-z_@$-]{0,63}$`)
 // listsAt says where the read's answer holds lists, as the key paths a check's
 // Items takes, so whoever drafted the check can fix it without reading the
 // answer: field names only, never a value, two levels deep and five paths at
-// most. An object any of whose keys isn't a field name is a map keyed by data:
-// it is named itself, and nothing under it is.
+// most. An object under the answer that is keyed by data (keyedByData) is named
+// itself, and nothing under it is.
+//
+// The limit that stays: a list at the answer's own top level, or beside a value
+// that isn't a list, is named by its key when that key reads as a field name.
+// There a one-word name ("Carolina") can't be told from a field ("items").
 func listsAt(root any) string {
 	if _, ok := root.([]any); ok {
 		return `the answer itself is the list (items "")`
@@ -499,13 +503,18 @@ func listsAt(root any) string {
 	return "its lists are at " + strings.Join(q, ", ")
 }
 
-// keyedByData is an object with a key that isn't a field name: a map whose
-// keys are values, such as lists by customer.
+// keyedByData is a map whose keys may be values, such as lists by customer:
+// an object with a key that isn't a field name, or one holding two or more
+// lists and nothing else, whose keys, even one-word ones, may be names.
 func keyedByData(m map[string]any) bool {
-	for k := range m {
+	lists := 0
+	for k, v := range m {
 		if !fieldName.MatchString(k) {
 			return true
 		}
+		if _, ok := v.([]any); ok {
+			lists++
+		}
 	}
-	return false
+	return lists >= 2 && lists == len(m)
 }
