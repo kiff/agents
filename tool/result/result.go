@@ -5,7 +5,8 @@
 //
 // The tool checks the result by kind and size and keeps it as the run's
 // result event. A body past what a card holds (more than MaxItems list items,
-// MaxRows table rows or MaxText characters) is kept as a file in Files
+// MaxRows table rows or MaxText characters, a list's or a table's words
+// counted too) is kept as a file in Files
 // instead, and the card names it. It writes only inside the account, so it's
 // the agent's own tool: no Card governs it.
 //
@@ -138,9 +139,9 @@ func (t *Tool) Results() bool       { return true }
 func (t *Tool) Gateway() bool       { return false }
 
 func (t *Tool) Spec() model.ToolSpec {
-	long := fmt.Sprintf("A list past %d items, a table past %d rows or a text past %d characters is kept as a file in Files, and the card names it. ", MaxItems, MaxRows, MaxText)
+	long := fmt.Sprintf("A list past %d items, a table past %d rows, or any body past %d characters is kept as a file in Files, and the card names it. ", MaxItems, MaxRows, MaxText)
 	if t.files == nil {
-		long = fmt.Sprintf("A list holds at most %d items, a table %d rows and a text %d characters. ", MaxItems, MaxRows, MaxText)
+		long = fmt.Sprintf("A list holds at most %d items, a table %d rows, and any body %d characters. ", MaxItems, MaxRows, MaxText)
 	}
 	return model.ToolSpec{
 		Name: Name,
@@ -181,7 +182,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	defer t.mu.Unlock()
 	if Long(in.Kind, *k.Body) {
 		if t.files == nil {
-			return tool.Result{Text: fmt.Sprintf("a card holds at most %d list items, %d table rows or %d characters of text: shorten it", MaxItems, MaxRows, MaxText), IsError: true}, nil
+			return tool.Result{Text: fmt.Sprintf("a card holds at most %d list items, %d table rows or %d characters: shorten it", MaxItems, MaxRows, MaxText), IsError: true}, nil
 		}
 		session := ""
 		if t.session != nil {
@@ -303,15 +304,34 @@ func Check(in Input) (Kept, error) {
 
 // Long is whether a body is past what a card holds.
 func Long(kind string, b Body) bool {
+	// A list or a table is past it by its count, or by its characters as a
+	// text is: 50 items of 2,000 would be a card of 100,000.
+	n := 0
 	switch kind {
 	case "list":
-		return len(b.Items) > MaxItems
+		if len(b.Items) > MaxItems {
+			return true
+		}
+		for _, i := range b.Items {
+			n += utf8.RuneCountInString(i)
+		}
 	case "table":
-		return len(b.Rows) > MaxRows
-	}
-	n := utf8.RuneCountInString(b.Text)
-	for _, f := range b.Fields {
-		n += utf8.RuneCountInString(f.Label) + utf8.RuneCountInString(f.Value)
+		if len(b.Rows) > MaxRows {
+			return true
+		}
+		for _, c := range b.Columns {
+			n += utf8.RuneCountInString(c)
+		}
+		for _, row := range b.Rows {
+			for _, c := range row {
+				n += utf8.RuneCountInString(c)
+			}
+		}
+	default:
+		n = utf8.RuneCountInString(b.Text)
+		for _, f := range b.Fields {
+			n += utf8.RuneCountInString(f.Label) + utf8.RuneCountInString(f.Value)
+		}
 	}
 	return n > MaxText
 }

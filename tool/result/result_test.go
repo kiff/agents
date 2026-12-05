@@ -203,3 +203,44 @@ func TestTheJoinersWordsNeedAreKept(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestAListOrATableIsLongByItsCharactersToo(t *testing.T) {
+	item := strings.Repeat("é", MaxItem)
+	list := func(n int) Body {
+		items := make([]string, n)
+		for i := range items {
+			items[i] = item
+		}
+		return Body{Items: items}
+	}
+	if Long("list", list(MaxText/MaxItem)) {
+		t.Fatalf("%d items of %d characters is a card", MaxText/MaxItem, MaxItem)
+	}
+	if !Long("list", list(MaxText/MaxItem+1)) {
+		t.Fatalf("%d items of %d characters is past a card", MaxText/MaxItem+1, MaxItem)
+	}
+	row := func(cells int) []string {
+		r := make([]string, cells)
+		for i := range r {
+			r[i] = strings.Repeat("x", MaxCell)
+		}
+		return r
+	}
+	short := Body{Columns: []string{"a", "b"}, Rows: [][]string{row(2), row(2)}}
+	if Long("table", short) {
+		t.Fatal("a small table is a card")
+	}
+	wide := Body{Columns: []string{"a"}, Rows: [][]string{}}
+	for range MaxText/MaxCell + 1 {
+		wide.Rows = append(wide.Rows, row(1))
+	}
+	if len(wide.Rows) > MaxRows || !Long("table", wide) {
+		t.Fatalf("%d rows past %d characters is past a card", len(wide.Rows), MaxText)
+	}
+	fs := &kept{}
+	tl := New(fs, "t", "a", "r", session)
+	b, _ := json.Marshal(map[string]any{"kind": "list", "title": "Long", "spoken": map[string]string{"short": "Eleven long items."}, "body": map[string]any{"items": list(MaxText/MaxItem + 1).Items}})
+	if k, text, isErr := call(t, tl, string(b)); isErr || k.Kind != "file" || k.Of != "list" || len(fs.got) != 1 {
+		t.Fatalf("%q %+v", text, k)
+	}
+}
