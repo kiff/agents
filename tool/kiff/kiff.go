@@ -421,6 +421,9 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 		text = append(text, fmt.Sprintf("[%d image(s) with this answer, for this run only: not kept once it pauses]", len(images)))
 	}
 	out := tool.Result{Text: strings.Join(text, "\n"), IsError: res.IsError, State: m.State, Invocation: str(m.Invocation), Images: images}
+	if res.IsError {
+		out.Code = connectionCode(res.Structured)
+	}
 	// What the call is on: the argument KIFF's Card scopes on, where KIFF
 	// says it is in the call's arguments (never a guess), and only a string.
 	if name := str(m.ResourceArgument); name != "" {
@@ -829,6 +832,22 @@ func busyOf(structured json.RawMessage) int {
 		return 0
 	}
 	return sc.RetryAfter
+}
+
+// connectionCode is a connection's own code for refusing the call, read from
+// its structured content only where it says the connection refused it
+// (refused_by: connection, which planque writes for its own refusals and
+// strips from any vendor's answer), and only in a code's shape; else none.
+// A reader of the call then goes by the code, never by the refusal's words.
+func connectionCode(structured json.RawMessage) string {
+	var sc struct {
+		RefusedBy string `json:"refused_by"`
+		Code      string `json:"code"`
+	}
+	if json.Unmarshal(structured, &sc) != nil || sc.RefusedBy != "connection" || !tool.IsCode(sc.Code) {
+		return ""
+	}
+	return sc.Code
 }
 
 // BusyUnit is what a connection's retry_after counts in: a second (a
