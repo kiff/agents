@@ -362,12 +362,14 @@ func csvCell(c string) string {
 	return c
 }
 
-// Plain is s as plain text: line breaks and tabs kept, every other control,
-// format or direction character taken out, and its ends trimmed.
+// Plain is s as plain text: line breaks, tabs and the zero-width joiner and
+// non-joiner (Persian, the Indic scripts, emoji sequences) kept, every other
+// control, format or direction character taken out, and its ends trimmed.
+// tafs cloud cleans a result the same way when it serves it.
 func Plain(s string) string {
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		switch {
-		case r == '\n' || r == '\t':
+		case r == '\n' || r == '\t' || r == '\u200c' || r == '\u200d':
 			return r
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == utf8.RuneError:
 			return -1

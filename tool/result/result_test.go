@@ -192,3 +192,14 @@ func TestAFileTheStoreRefusesIsTheRunsToFix(t *testing.T) {
 		t.Fatalf("%q", text)
 	}
 }
+
+func TestTheJoinersWordsNeedAreKept(t *testing.T) {
+	for _, w := range []string{"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0915\u094d\u200d\u0937", "\U0001F469\u200d\U0001F4BB team"} {
+		if got := Plain(w); got != w {
+			t.Errorf("Plain(%q) = %q", w, got)
+		}
+	}
+	if got := Plain("a\u200bb\u202ec\u2066d\ufffde"); got != "abcde" {
+		t.Errorf("got %q", got)
+	}
+}
