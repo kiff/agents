@@ -45,7 +45,7 @@ func session(context.Context, string, string) (string, error) { return "s1", nil
 func TestASummaryIsKeptAsPlainTextForTheCard(t *testing.T) {
 	tl := New(&kept{}, "t", "a", "r", session)
 	k, text, isErr := call(t, tl, `{"kind":"summary","title":"Refund request\nfrom Acme",`+
-		`"spoken":{"short":"One email, from Acme.‮","more":"She attached two photos."},`+
+		`"spoken":{"short":"One email, from Acme.\u202e","more":"She attached two photos."},`+
 		`"body":{"text":"Ana asks for a refund.\u0007","fields":[{"label":"From","value":"Ana Lind"}]}}`)
 	if isErr {
 		t.Fatal(text)
@@ -86,7 +86,7 @@ func TestTheWordsAreCheckedAgainstTheirCaps(t *testing.T) {
 		fmt.Sprintf(`{"kind":"summary","title":"x","spoken":{"short":%q},%s}`, strings.Repeat("s", MaxShort+1), body),
 		fmt.Sprintf(`{"kind":"summary","title":"x","spoken":{"short":"x","more":%q},%s}`, strings.Repeat("m", MaxMore+1), body),
 		fmt.Sprintf(`{"kind":"summary","title":" ","spoken":{"short":"x"},%s}`, body),
-		fmt.Sprintf(`{"kind":"summary","title":"x","spoken":{"short":"​"},%s}`, body),
+		fmt.Sprintf(`{"kind":"summary","title":"x","spoken":{"short":"\u200b"},%s}`, body),
 	} {
 		if _, text, isErr := call(t, tl, in); !isErr {
 			t.Errorf("kept past a cap: %.80s, %q", in, text)
