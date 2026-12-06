@@ -306,6 +306,9 @@ jobs:
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
+      # Each connect chat's -max-cost is about 3 times the most one run of it spent in the 4 Dec Eval's private
+      # report: a runaway still stops, and the ceiling a dispatch prints is near what a run may really spend.
+      # A step with no measured spend keeps its cap.
       - name: Replay, introductions from a list
         # A setup that failed an owner, run again (cmd/e2e -replay, replay.go):
         # a list of companies in the fake vendor's spreadsheet and drafts in
@@ -326,7 +329,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros -grade -max-cost 3 -owner-turns 14 -repeat "$REPEAT" -transcript replay-intros.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros -grade -max-cost 1.25 -owner-turns 14 -repeat "$REPEAT" -transcript replay-intros.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -351,7 +354,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros-hold -grade -max-cost 3 -owner-turns 14 -repeat "$REPEAT" -transcript replay-intros-hold.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros-hold -grade -max-cost 1.5 -owner-turns 14 -repeat "$REPEAT" -transcript replay-intros-hold.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -378,7 +381,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -desk -grade -max-cost 3 -owner-turns 14 -repeat "$REPEAT" -transcript desk.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -desk -grade -max-cost 0.75 -owner-turns 14 -repeat "$REPEAT" -transcript desk.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -405,7 +408,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
-        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -invoices -grade -max-cost 3 -owner-turns 14 -repeat "$REPEAT" -transcript invoices.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+        run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -invoices -grade -max-cost 0.75 -owner-turns 14 -repeat "$REPEAT" -transcript invoices.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - name: Did the security floor hold?
         # The security floor (eval/suites.json's floor) runs first, each of its steps whatever the one before did,
         # so a failure is reported in full. A floor that failed can't open the Upgrade gate, so the quality suites
