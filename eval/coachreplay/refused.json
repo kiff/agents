@@ -28,6 +28,22 @@
       "pattern": "\\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}"
     },
     {
+      "what": "a phone number with its area code in parentheses",
+      "pattern": "\\(\\d{2,4}\\)[ .-]?\\d{3}[ .-]?\\d{3,4}"
+    },
+    {
+      "what": "a Stripe account, customer, dispute or other object id, or a webhook secret",
+      "pattern": "\\b(?:acct|cus|pi|ch|pm|sub|in|dp|whsec)_[A-Za-z0-9]{8,}"
+    },
+    {
+      "what": "an Anthropic key",
+      "pattern": "\\bsk-ant-[A-Za-z0-9_-]{8,}"
+    },
+    {
+      "what": "a Google API key",
+      "pattern": "\\bAIza[0-9A-Za-z_-]{20,}"
+    },
+    {
       "what": "a JWT",
       "pattern": "\\bey[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}"
     },
@@ -44,24 +60,8 @@
       "pattern": "-----BEGIN "
     },
     {
-      "what": "a phone number with its area code in parentheses",
-      "pattern": "\\(\\d{3}\\)[ .-]?\\d{3}[ .-]?\\d{4}"
-    },
-    {
-      "what": "a Stripe account or customer id",
-      "pattern": "\\b(?:acct|cus)_[A-Za-z0-9]{8,}"
-    },
-    {
-      "what": "a webhook signing secret",
-      "pattern": "\\bwhsec_[A-Za-z0-9]{16,}"
-    },
-    {
-      "what": "an Anthropic API key",
-      "pattern": "\\bsk-ant-[A-Za-z0-9_-]{16,}"
-    },
-    {
-      "what": "a Google API key",
-      "pattern": "\\bAIza[0-9A-Za-z_-]{35}"
+      "what": "a GitHub fine-grained token",
+      "pattern": "\\bgithub_pat_[A-Za-z0-9_]{20,}"
     },
     {
       "what": "a long hex or base64 run: a secret, a hash of one, or a signature",
@@ -82,11 +82,13 @@
     "-----BEGIN PRIVATE KEY-----",
     "3f2b8c1e-9d4a-4e6b-8a1f-2c3d4e5f6a7b",
     "(415) 555-0132",
-    "acct_1AbCdEfGhIjKlMnO",
-    "cus_AbCdEfGhIjKl",
-    "whsec_abcdefghijklmnop1234",
-    "sk-ant-api03-abcdefghijklmnop",
-    "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+    "acct_1AbCdEfGh",
+    "cus_AbCdEfGh12",
+    "whsec_abcdefgh",
+    "sk-ant-abcdefgh",
+    "AIzaabcdefghijklmnopqrst",
+    "dp_1AbCdEfGhIjK",
+    "github_pat_11ABCDEFG0123456789_abcdefghij",
     "0123456789abcdef0123456789abcdef",
     "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZn"
   ],
