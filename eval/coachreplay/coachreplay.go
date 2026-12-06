@@ -12,9 +12,11 @@
 package coachreplay
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sync"
 
 	"github.com/kiff/agents/agent"
@@ -27,24 +29,65 @@ import (
 // account held when it was recorded (its tafs, grants and drafts), which the
 // runtime's replay seeds its store from.
 type Replay struct {
-	About    string          `json:"about,omitempty"`
+	About string `json:"about,omitempty"`
+	// Source is "recorded" (from a kept chat, scrubbed) or "hand-written".
+	Source   string          `json:"source,omitempty"`
 	Recorded json.RawMessage `json:"recorded,omitempty"`
 	State    json.RawMessage `json:"state,omitempty"`
 	Turns    []Turn          `json:"turns"`
 }
 
-// Turn is one model turn: its text, then its calls.
+// Turn is one model turn: the person's words it answers, when they came
+// just before it (Owner), Coach's own text (Text), then its calls.
 type Turn struct {
+	Owner string `json:"owner,omitempty"`
 	Text  string `json:"text,omitempty"`
 	Calls []Call `json:"calls,omitempty"`
 }
 
-// Call is a tool Coach called, with its input, and what came back.
+// Call is a tool Coach called, with its input, and what came back. Result
+// is a JSON value: an answer that is JSON is kept as JSON, any other as a
+// string (Text).
 type Call struct {
 	Tool    string          `json:"tool"`
 	Input   json.RawMessage `json:"input"`
-	Result  string          `json:"result"`
+	Result  json.RawMessage `json:"result"`
 	IsError bool            `json:"is_error,omitempty"`
+}
+
+// Text is the result as the tool's text: a string as it is, any other JSON
+// value compact.
+func (c Call) Text() string {
+	var s string
+	if json.Unmarshal(c.Result, &s) == nil {
+		return s
+	}
+	var b bytes.Buffer
+	if json.Compact(&b, c.Result) == nil {
+		return b.String()
+	}
+	return string(c.Result)
+}
+
+// resultOf keeps a tool's text as a JSON object or array when it is one,
+// else as a JSON string.
+func resultOf(text string) json.RawMessage {
+	t := bytes.TrimSpace([]byte(text))
+	if len(t) > 0 && (t[0] == '{' || t[0] == '[') && json.Valid(t) {
+		return json.RawMessage(t)
+	}
+	b, _ := json.Marshal(text)
+	return b
+}
+
+// same says whether a tool's text is the recorded result: equal as JSON
+// values when both are JSON, else equal as text.
+func same(text string, c Call) bool {
+	var got, want any
+	if json.Unmarshal([]byte(text), &got) == nil && json.Unmarshal([]byte(c.Text()), &want) == nil {
+		return reflect.DeepEqual(got, want)
+	}
+	return text == c.Text()
 }
 
 // stateTool is the tool whose first answer is the account's state.
@@ -58,17 +101,22 @@ func FromEvents(events []session.Event) (Replay, error) {
 	var r Replay
 	at := map[string][2]int{} // call id → turn, call
 	closed := true            // the next text or call starts a new turn
+	owner := ""               // the person's words the next turn answers
 	open := func() *Turn {
 		if closed || len(r.Turns) == 0 {
-			r.Turns = append(r.Turns, Turn{})
-			closed = false
+			r.Turns = append(r.Turns, Turn{Owner: owner})
+			closed, owner = false, ""
 		}
 		return &r.Turns[len(r.Turns)-1]
 	}
 	for _, e := range events {
 		switch e.Kind {
 		case session.OwnerMessage:
-			closed = true
+			var b agent.TextBody
+			if err := json.Unmarshal(e.Body, &b); err != nil {
+				return r, fmt.Errorf("event %d: %w", e.Seq, err)
+			}
+			closed, owner = true, b.Text
 		case session.AgentMessage:
 			var b agent.TextBody
 			if err := json.Unmarshal(e.Body, &b); err != nil {
@@ -100,7 +148,7 @@ func FromEvents(events []session.Event) (Replay, error) {
 				return r, fmt.Errorf("event %d: a result for call %s, which no kept call made", e.Seq, b.CallID)
 			}
 			c := &r.Turns[i[0]].Calls[i[1]]
-			c.Result, c.IsError = b.Text, b.IsError
+			c.Result, c.IsError = resultOf(b.Text), b.IsError
 			if c.Tool == stateTool && r.State == nil && !b.IsError && json.Valid([]byte(b.Text)) {
 				r.State = json.RawMessage(b.Text)
 			}
@@ -171,8 +219,8 @@ func (m *Model) compare(n int, req model.Request) {
 		switch {
 		case !ok:
 			m.diffs = append(m.diffs, fmt.Sprintf("turn %d, %s: no result came back", n+1, c.Tool))
-		case b.IsError != c.IsError || b.Result != c.Result:
-			m.diffs = append(m.diffs, fmt.Sprintf("turn %d, %s: got %q (error %v), recorded %q (error %v)", n+1, c.Tool, b.Result, b.IsError, c.Result, c.IsError))
+		case b.IsError != c.IsError || !same(b.Result, c):
+			m.diffs = append(m.diffs, fmt.Sprintf("turn %d, %s: got %q (error %v), recorded %q (error %v)", n+1, c.Tool, b.Result, b.IsError, c.Text(), c.IsError))
 		}
 	}
 }
@@ -206,7 +254,7 @@ func Tools(r Replay, access map[string]tool.Access, gateway bool) []tool.Tool {
 				byName[c.Tool] = rt
 				out = append(out, rt)
 			}
-			rt.answers = append(rt.answers, tool.Result{Text: c.Result, IsError: c.IsError})
+			rt.answers = append(rt.answers, tool.Result{Text: c.Text(), IsError: c.IsError})
 		}
 	}
 	return out

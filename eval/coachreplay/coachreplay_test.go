@@ -51,11 +51,18 @@ func TestAKeptChatBecomesTurnsWithTheirResults(t *testing.T) {
 		t.Fatalf("turn 1 = %+v, want only the state read", r.Turns[0])
 	}
 	t2 := r.Turns[1]
-	if t2.Text != "You have one taf. I'll draft its card." || len(t2.Calls) != 1 || t2.Calls[0].Result != "refused: other_app_first" || !t2.Calls[0].IsError {
+	if t2.Text != "You have one taf. I'll draft its card." || len(t2.Calls) != 1 || t2.Calls[0].Text() != "refused: other_app_first" || !t2.Calls[0].IsError {
 		t.Fatalf("turn 2 = %+v, want the text, then the refused draft", t2)
 	}
 	if r.Turns[2].Text == "" || len(r.Turns[2].Calls) != 0 {
 		t.Fatalf("turn 3 = %+v, want the closing words alone", r.Turns[2])
+	}
+	if r.Turns[0].Owner != "Set up my invoices taf; mail ana.real@gmail.com" {
+		t.Fatalf("turn 1's owner = %q, want the person's words it answers", r.Turns[0].Owner)
+	}
+	// A JSON answer is kept as JSON, so the runtime's replay compares its fields.
+	if !strings.HasPrefix(string(r.Turns[0].Calls[0].Result), "{") {
+		t.Fatalf("the state read's result = %s, want a JSON object", r.Turns[0].Calls[0].Result)
 	}
 	if !strings.Contains(string(r.State), `"tafs"`) {
 		t.Fatalf("state = %s, want the first tafs_state answer", r.State)
@@ -124,7 +131,7 @@ func TestScrubReadsEachStringDecoded(t *testing.T) {
 	r := coachreplay.Replay{Turns: []coachreplay.Turn{{
 		Text: "Write to:\nana.real@gmail.com",
 		Calls: []coachreplay.Call{{Tool: "taf_dial", Input: json.RawMessage(`{"to":"Ana <ana.real@gmail.com>","note":"line\nbob@corp.fr","phone":"06 12 34 56 78"}`),
-			Result: "sent to Ana <ana.real@gmail.com>, key kiff_live_ab_cd"}},
+			Result: json.RawMessage(`"sent to Ana <ana.real@gmail.com>, key kiff_live_ab_cd"`)}},
 	}}}
 	s, err := coachreplay.Scrub(r)
 	if err != nil {
@@ -136,9 +143,59 @@ func TestScrubReadsEachStringDecoded(t *testing.T) {
 			t.Fatalf("scrubbed replay still holds %q: %s", real, b)
 		}
 	}
-	if !strings.Contains(s.Turns[0].Text, "\nperson1@example.com") || !strings.Contains(s.Turns[0].Calls[0].Result, "Ana <person1@example.com>") {
-		t.Fatalf("the text around a value changed: %q / %q", s.Turns[0].Text, s.Turns[0].Calls[0].Result)
+	if !strings.Contains(s.Turns[0].Text, "\nperson1@example.com") || !strings.Contains(s.Turns[0].Calls[0].Text(), "Ana <person1@example.com>") {
+		t.Fatalf("the text around a value changed: %q / %q", s.Turns[0].Text, s.Turns[0].Calls[0].Text())
 	}
+}
+
+// A file the runtime wrote (a result as a JSON object, a "source") reads the
+// same, and an object answers equal when its fields are, in any order.
+func TestAReplayWithJSONResultsReadsAsTheRuntimeWritesIt(t *testing.T) {
+	var r coachreplay.Replay
+	if err := json.Unmarshal([]byte(`{"source":"hand-written","state":{"tafs":[]},"turns":[{"owner":"Why?","calls":[
+		{"tool":"taf_check","input":{"taf":"taf-aaaa"},"result":{"taf":"Refunds","runs_read":0},"is_error":false},
+		{"tool":"taf_run","input":{"taf":"taf-aaaa","run":"run_x"},"result":"not found","is_error":true}]}]}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Source != "hand-written" {
+		t.Fatalf("source = %q", r.Source)
+	}
+	c := r.Turns[0].Calls
+	if c[0].Text() != `{"taf":"Refunds","runs_read":0}` || c[1].Text() != "not found" {
+		t.Fatalf("texts = %q, %q", c[0].Text(), c[1].Text())
+	}
+	m := coachreplay.NewModel(r)
+	a := agent.Agent{Tenant: "t1", ID: "coach", Model: m, ModelID: "replay", MaxTokens: 1024, MaxCost: 1_000_000,
+		Tools: answers{"taf_check": `{"runs_read":0,"taf":"Refunds"}`, "taf_run": "not found"}.tools()}
+	_, _, err := agent.Run(context.Background(), a, recording(t), nil, "Why?", nil)
+	if err == nil || !strings.Contains(err.Error(), "no turn 2") {
+		t.Fatalf("err = %v, want the recording to end after its one turn", err)
+	}
+	if d := m.Diffs(); len(d) != 1 || !strings.Contains(d[0], "taf_run") {
+		t.Fatalf("diffs = %v, want only taf_run's (answered without its error); taf_check's fields match in another order", d)
+	}
+}
+
+// answers are tools that answer with fixed texts, never as errors.
+type answers map[string]string
+
+func (a answers) tools() []tool.Tool {
+	var out []tool.Tool
+	for name, text := range a {
+		out = append(out, fixed{name, text})
+	}
+	return out
+}
+
+type fixed struct{ name, text string }
+
+func (f fixed) Spec() model.ToolSpec {
+	return model.ToolSpec{Name: f.name, InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
+func (f fixed) Access() tool.Access { return tool.Read }
+func (f fixed) Gateway() bool       { return false }
+func (f fixed) Call(context.Context, json.RawMessage) (tool.Result, error) {
+	return tool.Result{Text: f.text}, nil
 }
 
 func TestARecordedChatReplaysThroughTheLoopWithNoModel(t *testing.T) {
@@ -173,7 +230,7 @@ func TestAChangedAnswerIsADiff(t *testing.T) {
 	m := coachreplay.NewModel(r)
 	changed := r
 	changed.Turns = append([]coachreplay.Turn(nil), r.Turns...)
-	changed.Turns[1].Calls = []coachreplay.Call{{Tool: "taf_dial", Input: r.Turns[1].Calls[0].Input, Result: "drafted"}}
+	changed.Turns[1].Calls = []coachreplay.Call{{Tool: "taf_dial", Input: r.Turns[1].Calls[0].Input, Result: json.RawMessage(`"drafted"`)}}
 	a := agent.Agent{Tenant: "t1", ID: "coach", Model: m, ModelID: "replay", MaxTokens: 1024, MaxCost: 1_000_000,
 		Tools: coachreplay.Tools(changed, nil, false)}
 	if _, _, err := agent.Run(context.Background(), a, recording(t), nil, "Set up my invoices taf.", nil); err != nil {

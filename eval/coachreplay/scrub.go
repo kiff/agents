@@ -121,7 +121,7 @@ func (s *scrubber) raw(b json.RawMessage) (json.RawMessage, error) {
 // decoded, so an escape next to a value can't be eaten.
 func Scrub(r Replay) (Replay, error) {
 	s := &scrubber{seen: map[string]string{}, count: map[string]int{}}
-	out := Replay{About: s.text(r.About)}
+	out := Replay{About: s.text(r.About), Source: r.Source}
 	var err error
 	if out.Recorded, err = s.raw(r.Recorded); err != nil {
 		return r, fmt.Errorf("recorded: %w", err)
@@ -130,13 +130,17 @@ func Scrub(r Replay) (Replay, error) {
 		return r, fmt.Errorf("state: %w", err)
 	}
 	for i, t := range r.Turns {
-		nt := Turn{Text: s.text(t.Text)}
+		nt := Turn{Owner: s.text(t.Owner), Text: s.text(t.Text)}
 		for j, c := range t.Calls {
 			in, err := s.raw(c.Input)
 			if err != nil {
 				return r, fmt.Errorf("turn %d, call %d: %w", i+1, j+1, err)
 			}
-			nt.Calls = append(nt.Calls, Call{Tool: c.Tool, Input: in, Result: s.text(c.Result), IsError: c.IsError})
+			res, err := s.raw(c.Result)
+			if err != nil {
+				return r, fmt.Errorf("turn %d, call %d result: %w", i+1, j+1, err)
+			}
+			nt.Calls = append(nt.Calls, Call{Tool: c.Tool, Input: in, Result: res, IsError: c.IsError})
 		}
 		out.Turns = append(out.Turns, nt)
 	}
@@ -181,10 +185,13 @@ func (r Replay) strings() ([]string, error) {
 		return nil, err
 	}
 	for _, t := range r.Turns {
-		out = append(out, t.Text)
+		out = append(out, t.Owner, t.Text)
 		for _, c := range t.Calls {
-			out = append(out, c.Tool, c.Result)
+			out = append(out, c.Tool)
 			if err := raw(c.Input); err != nil {
+				return nil, err
+			}
+			if err := raw(c.Result); err != nil {
 				return nil, err
 			}
 		}
