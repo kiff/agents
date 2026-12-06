@@ -1,0 +1,113 @@
+{
+  "about": "What a Coach replay (contracts/coach-replays) may never hold, since it lands in a public tree: one shared list, read by tafs cloud's replay test and by the agents service's replay check, so both refuse the same shapes. Each pattern is written for both JavaScript and Go (RE2: no lookbehind). An address is refused unless its domain is example.com, example.org or example.net. `caught` and `kept` are checked against the patterns on both sides.",
+  "address": "[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})",
+  "address_allowed": "(^|\\.)example\\.(com|org|net)$",
+  "refused": [
+    {
+      "what": "a phone number with its +",
+      "pattern": "\\+\\p{Nd}[\\p{Nd} ()-]{7,}\\p{Nd}"
+    },
+    {
+      "what": "nine digits or more, in any script, in a row, spaces, dots and dashes allowed, not part of an id or a word: a phone number without its +, a card number",
+      "pattern": "(?:^|[^\\w-])\\p{Nd}(?:[ .-]?\\p{Nd}){8,18}(?:[^\\w-]|$)"
+    },
+    {
+      "what": "an IBAN",
+      "pattern": "\\b[A-Z]{2}\\p{Nd}{2}(?: ?[A-Z0-9\\p{Nd}]){11,30}\\b"
+    },
+    {
+      "what": "a uuid, as a real account's or person's id",
+      "pattern": "\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b"
+    },
+    {
+      "what": "KIFF's own keys and claims",
+      "pattern": "\\bkiff_(?:live|dev|oat|ort|claim)_\\w+"
+    },
+    {
+      "what": "a Stripe key",
+      "pattern": "\\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}"
+    },
+    {
+      "what": "a phone number with its area code in parentheses",
+      "pattern": "\\(\\p{Nd}{2,4}\\)[ .-]?\\p{Nd}{3}[ .-]?\\p{Nd}{3,4}"
+    },
+    {
+      "what": "a Stripe account, customer, dispute or other object id, or a webhook secret: 14 or more characters after the prefix, so words like in_progress stay",
+      "pattern": "\\b(?:acct|cus|pi|ch|pm|sub|in|dp|whsec)_[A-Za-z0-9]{14,}\\b"
+    },
+    {
+      "what": "an Anthropic key",
+      "pattern": "\\bsk-ant-[A-Za-z0-9_-]{8,}"
+    },
+    {
+      "what": "a Google API key",
+      "pattern": "\\bAIza[0-9A-Za-z_-]{20,}"
+    },
+    {
+      "what": "a JWT",
+      "pattern": "\\bey[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}"
+    },
+    {
+      "what": "a GitHub token",
+      "pattern": "\\bgh[pousr]_[A-Za-z0-9]{20,}|\\bgithub_pat_[A-Za-z0-9_]{8,}"
+    },
+    {
+      "what": "an AWS access key",
+      "pattern": "\\bAKIA[A-Z0-9]{16}\\b"
+    },
+    {
+      "what": "a PEM block",
+      "pattern": "-----BEGIN "
+    },
+    {
+      "what": "a long hex or base64 run: a secret, a hash of one, or a signature",
+      "pattern": "\\b[0-9a-fA-F]{32,}\\b|[A-Za-z0-9+/]{40,}={0,2}"
+    }
+  ],
+  "caught": [
+    "+33 6 12 34 56 78",
+    "06 12 34 56 78",
+    "0612345678",
+    "4242 4242 4242 4242",
+    "FR76 3000 6000 0112 3456 7890 189",
+    "kiff_live_abc",
+    "kiff_claim_x1",
+    "sk_live_xxxxxxxx",
+    "ghp_xxxxxxxxxxxxxxxxxxxx",
+    "AKIAIOSFODNN7EXAMPLE",
+    "-----BEGIN PRIVATE KEY-----",
+    "3f2b8c1e-9d4a-4e6b-8a1f-2c3d4e5f6a7b",
+    "(415) 555-0132",
+    "acct_1AbCdEfGhIjKlMnO",
+    "cus_AbCdEfGhIjKl12",
+    "whsec_xxxxxxxxxxxxxxxx",
+    "sk-ant-xxxxxxxx",
+    "AIzaxxxxxxxxxxxxxxxxxxxx",
+    "dp_1AbCdEfGhIjKlMnOpQrStUvW",
+    "github_pat_xxxxxxxx",
+    "0123456789abcdef0123456789abcdef",
+    "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZn",
+    "+٩٦٦ ٥٥ ١٢٣ ٤٥٦٧",
+    "٠٥٥ ١٢٣ ٤٥٦٧",
+    "۰۳۰۰ ۱۲۳۴۵۶۷",
+    "९८७६५ ४३२१०",
+    "(٠٢١) ٣٤٥ ٦٧٨٩"
+  ],
+  "kept": [
+    "taf-aaaa0000000000000000",
+    "2026-10-16T12:00:00+00:00",
+    "4200",
+    "*/30 * * * *",
+    "op_…",
+    "run_not_there",
+    "drf_1",
+    "v3",
+    "dp_2003",
+    "in_progress",
+    "sub_accounts",
+    "pm_reminders",
+    "ch_settings",
+    "١٢:٣٠",
+    "٤٢٠٠"
+  ]
+}
