@@ -53,6 +53,23 @@ jobs:
             0) echo "::error::a raw bidi control is in code: write it as an escape (\\u202e)"; exit 1 ;;
             *) echo "::error::the bidi check couldn't run (git grep exit $rc)"; exit 1 ;;
           esac
+      - name: The replay's refused list is tafs' copy at its pinned commit
+        # eval/coachreplay/refused.json is kiff/tafs contracts/coach-replay-refused.json, the one source, byte for
+        # byte at the commit eval/coachreplay/refused.ref names: a change lands in tafs first, then the ref and
+        # the copy move together here. Any failed fetch fails the step.
+        run: |
+          set -euo pipefail
+          ref=$(tr -d '[:space:]' < eval/coachreplay/refused.ref)
+          url=https://raw.githubusercontent.com/kiff/tafs/$ref/contracts/coach-replay-refused.json
+          code=$(curl -sL --max-time 20 -o tafs-refused.json -w '%{http_code}' "$url" || echo 000)
+          if [ "$code" != 200 ]; then
+            echo "::error::couldn't read kiff/tafs' contracts/coach-replay-refused.json at $ref (HTTP $code)"
+            exit 1
+          fi
+          if ! cmp eval/coachreplay/refused.json tafs-refused.json; then
+            echo "::error::eval/coachreplay/refused.json isn't kiff/tafs' contracts/coach-replay-refused.json at $ref, byte for byte"
+            exit 1
+          fi
       - name: The result fields match tafs cloud's
         # tool/show/testdata/tafs-result-fields.json is the contract with tafs cloud: every taf field
         # it reads from a Coach result. kiff/tafs keeps the same file as contracts/coach-result-fields.json
