@@ -62,9 +62,20 @@ jobs:
         run: |
           git clone --quiet https://github.com/kiff/tafs tafs
           main=$(git -C tafs rev-parse HEAD)
-          # An Eval queued or running measures first.
-          busy=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&per_page=20" \
-            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          # An Eval queued or running measures first. One that isn't completed a day after it was made never will:
+          # GitHub left it queued with no job (a run displaced in the test account's concurrency group), and cancel
+          # refuses it. It no longer stops the follow (it stopped every Eval from 26 Nov to 6 Dec, each follow green);
+          # it's named as a warning, for the owner to delete.
+          # Both sides are UTC ISO 8601 with a Z (GitHub's created_at and this), so they compare as strings.
+          day_ago=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          open=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&per_page=100" \
+            --jq '[.workflow_runs[] | select(.status != "completed") | {id, created_at}]')
+          busy=$(jq --arg since "$day_ago" '[.[] | select(.created_at >= $since)] | length' <<<"$open")
+          stuck=$(jq -r --arg since "$day_ago" '[.[] | select(.created_at < $since) | .id] | join(", ")' <<<"$open")
+          if [ -n "$stuck" ]; then
+            echo "::warning::Eval runs not completed a day after they were made, which never will: $stuck. They don't stop the follow; the owner deletes them (Actions, the run, Delete workflow run)."
+            echo "Eval runs not completed a day after they were made, which never will: $stuck. They don't stop the follow; the owner deletes them." >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ "$busy" != 0 ]; then
             echo "An Eval is queued or running: nothing dispatched." >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi

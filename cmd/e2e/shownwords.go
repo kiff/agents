@@ -117,6 +117,32 @@ func unshownConfirms(events []session.Event) int {
 	return n
 }
 
+// unshownBecause is, for each confirm left unmade because its rules notice
+// was never shown (unshownConfirms), show's refusal of the card before it in
+// the session, as show said it, or "" when no card was refused before it.
+// It may quote Coach's card, so it goes to the private transcript only, never
+// the log: it says which of show's checks the notice failed (Eval
+// 47339606323's two unshown confirms named none anywhere).
+func unshownBecause(events []session.Event) []string {
+	var out []string
+	last := ""
+	for _, e := range events {
+		if e.Kind != session.OwnRefused {
+			continue
+		}
+		var b agent.OwnRefusedBody
+		if json.Unmarshal(e.Body, &b) != nil || b.Tool != "show" {
+			continue
+		}
+		if b.Error == agent.UnshownNotice {
+			out = append(out, last)
+			continue
+		}
+		last = b.Error
+	}
+	return out
+}
+
 // otherAppFirstSays is how tafs cloud's other_app_first answer says what
 // comes next (kiff/tafs approval.ts), as the owner's app tells it to Coach:
 // the Card was drafted on an app's approval while another app it covers still
