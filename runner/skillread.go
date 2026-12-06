@@ -28,8 +28,8 @@ type skillRead struct {
 	took func(string)
 }
 
-// VendorTool is the wrapped tool's name at its vendor (tool.VendorNamer).
-func (t skillRead) VendorTool() string { return vendorTool(t.Tool) }
+// Unwrap is the skill tool it reads through (tool.Unwrapper).
+func (t skillRead) Unwrap() tool.Tool { return t.Tool }
 
 // Call reads as the skill tool does; a read that found the skill notes its
 // name. One that didn't (a name it doesn't have, a bad input) notes nothing.

@@ -128,18 +128,11 @@ func (d *Disclosure) fields(tool, vendor string) []string {
 	return nil
 }
 
-// vendorOf is t's name at its vendor when KIFF's gateway lists one for it
-// (tool.VendorNamer), "" otherwise: only a gateway tool's, so no tool of the
-// agent's own can name itself into or out of the disclosure.
-func vendorOf(t tool.Tool) string {
-	if t == nil || !t.Gateway() {
-		return ""
-	}
-	if v, ok := t.(tool.VendorNamer); ok {
-		return v.VendorTool()
-	}
-	return ""
-}
+// vendorOf is t's name at its vendor when KIFF's gateway lists one for it,
+// through any wrapper (tool.VendorOf), "" otherwise: only a gateway tool's,
+// so no tool of the agent's own can name itself into or out of the
+// disclosure.
+func vendorOf(t tool.Tool) string { return tool.VendorOf(t) }
 
 // word is one lowercase word of letters and digits, at most 16: a
 // connection's part or a vendor's name, never more of a tool's name.

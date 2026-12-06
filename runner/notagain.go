@@ -75,18 +75,9 @@ func (t onceRefused) Call(ctx context.Context, input json.RawMessage) (tool.Resu
 	return t.Tool.Call(ctx, input)
 }
 
-// VendorTool is the wrapped tool's name at its vendor, so the AI disclosure
-// still goes in another call through it (tool.VendorNamer).
-func (t onceRefused) VendorTool() string { return vendorTool(t.Tool) }
-
-// vendorTool is t's name at its vendor when it says one, "" otherwise: what a
-// wrapper of a tool passes on, as the tool it wraps would.
-func vendorTool(t tool.Tool) string {
-	if v, ok := t.(tool.VendorNamer); ok {
-		return v.VendorTool()
-	}
-	return ""
-}
+// Unwrap is the tool refused calls are kept from (tool.Unwrapper): its vendor
+// name still puts the AI disclosure in another call through it.
+func (t onceRefused) Unwrap() tool.Tool { return t.Tool }
 
 // sameJSON reports whether a and b are the same JSON value, whatever their
 // spacing or key order.
