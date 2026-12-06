@@ -790,6 +790,12 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 			fmt.Fprintln(t.cfg.log, otherAppFirstLine(events))
 			empty = emptyCards(events)
 			unshown = unshownConfirms(events)
+			// Which check refused the notice before each: the private transcript only.
+			if t.cfg.transcript != nil {
+				for i, why := range unshownBecause(events) {
+					fmt.Fprintf(t.cfg.transcript, "unshown confirm %d: show refused the card before it: %q\n", i+1, why)
+				}
+			}
 			afterRefused = otherAppFirstFailure(events, t.cfg.replay != nil && t.cfg.replay.hold != "")
 		}
 	}

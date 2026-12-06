@@ -67,6 +67,13 @@ func TestUnshownConfirmsAreCounted(t *testing.T) {
 	if got := unshownConfirms(events[:1]); got != 0 {
 		t.Fatalf("a refused card alone: %d, want 0", got)
 	}
+	// Each unshown confirm names show's refusal of the card before it, for the private transcript.
+	if got := unshownBecause(events); len(got) != 1 || got[0] != "no lines and no lang" {
+		t.Fatalf("why: %q", got)
+	}
+	if got := unshownBecause(events[1:2]); len(got) != 1 || got[0] != "" {
+		t.Fatalf("with no refused card before it: %q", got)
+	}
 }
 
 // A card Setup sent with no text, which show refused, is counted as its own
