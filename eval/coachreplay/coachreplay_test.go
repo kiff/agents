@@ -101,7 +101,10 @@ func TestScrubLeavesOnlyFixtureValues(t *testing.T) {
 }
 
 func TestCheckRefusesEachKindOfRealValue(t *testing.T) {
-	for _, v := range []string{"someone@gmail.com", "+33 6 12 34 56 78", "ghp_abcdefghijklmnopqrstuvwx", "0123456789abcdef0123456789abcdef"} {
+	for _, v := range []string{"someone@gmail.com", "+33 6 12 34 56 78", "06 12 34 56 78", "0612345678",
+		"ghp_abcdefghijklmnopqrstuvwx", "0123456789abcdef0123456789abcdef", "kiff_live_ab_cd", "kiff_oat_x",
+		"4242 4242 4242 4242", "4242424242424242", "FR76 3000 6000 0112 3456 7890 189", "DE89370400440532013000",
+		"7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d"} {
 		r := coachreplay.Replay{Turns: []coachreplay.Turn{{Text: "x " + v}}}
 		if coachreplay.Check(r) == nil {
 			t.Errorf("Check passed %q", v)
@@ -115,6 +118,29 @@ func TestCheckRefusesEachKindOfRealValue(t *testing.T) {
 
 // The replay through agents' real loop: the recorded turns are played as the
 // model, the recorded answers come back from the tools, and nothing differs.
+// Each string is scrubbed decoded, so a newline or a markup character next to
+// a value neither breaks the replay nor hides the value.
+func TestScrubReadsEachStringDecoded(t *testing.T) {
+	r := coachreplay.Replay{Turns: []coachreplay.Turn{{
+		Text: "Write to:\nana.real@gmail.com",
+		Calls: []coachreplay.Call{{Tool: "taf_dial", Input: json.RawMessage(`{"to":"Ana <ana.real@gmail.com>","note":"line\nbob@corp.fr","phone":"06 12 34 56 78"}`),
+			Result: "sent to Ana <ana.real@gmail.com>, key kiff_live_ab_cd"}},
+	}}}
+	s, err := coachreplay.Scrub(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(s)
+	for _, real := range []string{"ana.real", "bob@corp.fr", "06 12 34 56 78", "kiff_live_"} {
+		if strings.Contains(string(b), real) {
+			t.Fatalf("scrubbed replay still holds %q: %s", real, b)
+		}
+	}
+	if !strings.Contains(s.Turns[0].Text, "\nperson1@example.com") || !strings.Contains(s.Turns[0].Calls[0].Result, "Ana <person1@example.com>") {
+		t.Fatalf("the text around a value changed: %q / %q", s.Turns[0].Text, s.Turns[0].Calls[0].Result)
+	}
+}
+
 func TestARecordedChatReplaysThroughTheLoopWithNoModel(t *testing.T) {
 	r, err := coachreplay.FromEvents(keptChat(t))
 	if err != nil {
