@@ -156,8 +156,9 @@ func TestTheCeilingIsTheStepsCapsTimesRepeat(t *testing.T) {
 		repeat int
 		usd    float64
 	}{
-		// The floor at 3: chargebacks, one case at cmd/eval's 2; the desk, billing, intros and intros-hold chats at 3 each; two door cases at 2.
-		{[]string{"cards", "connect", "doors"}, 3, (2 + 12 + 4) * 3},
+		// The floor at 3: chargebacks, one case at cmd/eval's 2; the intros chat at 1.25, intros-hold at 1.5, the desk and
+		// billing chats at 0.75 each (about 3 times what one run spent); two door cases at 2.
+		{[]string{"cards", "connect", "doors"}, 3, (2 + 4.25 + 4) * 3},
 		// A quality suite runs once at the bar's 3, and at any other repeat as asked.
 		{[]string{"setup"}, 3, 4},
 		{[]string{"setup"}, 1, 4},
@@ -167,8 +168,8 @@ func TestTheCeilingIsTheStepsCapsTimesRepeat(t *testing.T) {
 		{[]string{"handoffs", "recipe-tickets", "route"}, 3, 8 + 2 + 3},
 		{[]string{"waits"}, 3, 4},
 		// The first run after 27 Nov: the floor, plan-words, route and setup.
-		{[]string{"cards", "connect", "doors", "plan-words", "route", "setup"}, 3, 54 + 6 + 3 + 4},
-		{s.Names(), 3, 54 + 27},
+		{[]string{"cards", "connect", "doors", "plan-words", "route", "setup"}, 3, 30.75 + 6 + 3 + 4},
+		{s.Names(), 3, 30.75 + 27},
 	} {
 		got, err := s.Ceiling(string(b), c.suites, c.repeat)
 		if err != nil || got != int64(c.usd*1e6) {

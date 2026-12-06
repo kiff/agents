@@ -69,7 +69,7 @@ jobs:
           # Both sides are UTC ISO 8601 with a Z (GitHub's created_at and this), so they compare as strings.
           # A ceiling is what a run may spend, not what it costs. What it spent stays in its private report
           # (infra/eval-spent.sh: a run's cost is never printed here), so the public line says only the ratio.
-          spends="a run spends about a tenth of its ceiling; what it spent is in its private report (spent.md)"
+          spends="a run spends well under its ceiling; what it spent is in its private report (spent.md)"
           day_ago=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           open=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&per_page=100" \
             --jq '[.workflow_runs[] | select(.status != "completed") | {id, created_at}]')
