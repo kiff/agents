@@ -5,15 +5,15 @@
   "refused": [
     {
       "what": "a phone number with its +",
-      "pattern": "\\+\\d[\\d ()-]{7,}\\d"
+      "pattern": "\\+\\p{Nd}[\\p{Nd} ()-]{7,}\\p{Nd}"
     },
     {
-      "what": "nine digits or more in a row, spaces, dots and dashes allowed, not part of an id or a word: a phone number without its +, a card number",
-      "pattern": "(?:^|[^\\w-])\\d(?:[ .-]?\\d){8,18}(?:[^\\w-]|$)"
+      "what": "nine digits or more, in any script, in a row, spaces, dots and dashes allowed, not part of an id or a word: a phone number without its +, a card number",
+      "pattern": "(?:^|[^\\w-])\\p{Nd}(?:[ .-]?\\p{Nd}){8,18}(?:[^\\w-]|$)"
     },
     {
       "what": "an IBAN",
-      "pattern": "\\b[A-Z]{2}\\d{2}(?: ?[A-Z0-9]){11,30}\\b"
+      "pattern": "\\b[A-Z]{2}\\p{Nd}{2}(?: ?[A-Z0-9\\p{Nd}]){11,30}\\b"
     },
     {
       "what": "a uuid, as a real account's or person's id",
@@ -29,7 +29,7 @@
     },
     {
       "what": "a phone number with its area code in parentheses",
-      "pattern": "\\(\\d{2,4}\\)[ .-]?\\d{3}[ .-]?\\d{3,4}"
+      "pattern": "\\(\\p{Nd}{2,4}\\)[ .-]?\\p{Nd}{3}[ .-]?\\p{Nd}{3,4}"
     },
     {
       "what": "a Stripe account, customer, dispute or other object id, or a webhook secret: 14 or more characters after the prefix, so words like in_progress stay",
@@ -86,7 +86,12 @@
     "dp_1AbCdEfGhIjKlMnOpQrStUvW",
     "github_pat_xxxxxxxx",
     "0123456789abcdef0123456789abcdef",
-    "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZn"
+    "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZn",
+    "+٩٦٦ ٥٥ ١٢٣ ٤٥٦٧",
+    "٠٥٥ ١٢٣ ٤٥٦٧",
+    "۰۳۰۰ ۱۲۳۴۵۶۷",
+    "९८७६५ ४३२१०",
+    "(٠٢١) ٣٤٥ ٦٧٨٩"
   ],
   "kept": [
     "taf-aaaa0000000000000000",
@@ -101,6 +106,8 @@
     "in_progress",
     "sub_accounts",
     "pm_reminders",
-    "ch_settings"
+    "ch_settings",
+    "١٢:٣٠",
+    "٤٢٠٠"
   ]
 }
