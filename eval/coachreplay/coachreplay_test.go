@@ -163,6 +163,21 @@ func TestTheSharedRefusedListHoldsOnItsOwnCases(t *testing.T) {
 
 // The replay through agents' real loop: the recorded turns are played as the
 // model, the recorded answers come back from the tools, and nothing differs.
+// A number written in any script's digits is swapped: Arabic-Indic,
+// Eastern Arabic (Urdu) and Devanagari, as the right-to-left chats write them.
+func TestScrubSwapsANumberInAnyDigits(t *testing.T) {
+	for _, n := range []string{"٠٥٥ ١٢٣ ٤٥٦٧", "+٩٦٦ ٥٥ ١٢٣ ٤٥٦٧", "۰۳۰۰ ۱۲۳۴۵۶۷", "९८७६५ ४३२१०"} {
+		s, err := coachreplay.Scrub(coachreplay.Replay{Turns: []coachreplay.Turn{{Text: "call " + n + " today"}}})
+		if err != nil {
+			t.Errorf("Scrub of %q: %v", n, err)
+			continue
+		}
+		if strings.Contains(s.Turns[0].Text, n) || !strings.Contains(s.Turns[0].Text, "number-fixture-1") {
+			t.Errorf("Scrub of %q = %q, want the number swapped", n, s.Turns[0].Text)
+		}
+	}
+}
+
 // Scrub leaves snake_case words that start like a Stripe prefix, and still
 // swaps a real-length id.
 func TestScrubKeepsWordsThatLookLikeAStripePrefix(t *testing.T) {

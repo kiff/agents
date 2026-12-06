@@ -78,7 +78,7 @@ var (
 	// A number a person could be reached or paid by: 9 digits or more, with
 	// spaces, dots or dashes between them, with or without a leading +, or
 	// with its area code in parentheses.
-	numberRe = regexp.MustCompile(`\([0-9]{2,4}\)[ .-]?[0-9]{3}[ .-]?[0-9]{3,4}|\+?[0-9](?:[ .-]?[0-9]){8,}`)
+	numberRe = regexp.MustCompile(`\(\p{Nd}{2,4}\)[ .-]?\p{Nd}{3}[ .-]?\p{Nd}{3,4}|\+?\p{Nd}(?:[ .-]?\p{Nd}){8,}`)
 
 	fixtureEmail = regexp.MustCompile(`@example\.(?:com|org|net)$`)
 )
