@@ -67,6 +67,9 @@ jobs:
           # refuses it. It no longer stops the follow (it stopped every Eval from 26 Nov to 6 Dec, each follow green);
           # it's named as a warning, for the owner to delete.
           # Both sides are UTC ISO 8601 with a Z (GitHub's created_at and this), so they compare as strings.
+          # A ceiling is what a run may spend, not what it costs. What it spent stays in its private report
+          # (infra/eval-spent.sh: a run's cost is never printed here), so the public line says only the ratio.
+          spends="a run spends about a tenth of its ceiling; what it spent is in its private report (spent.md)"
           day_ago=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           open=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&per_page=100" \
             --jq '[.workflow_runs[] | select(.status != "completed") | {id, created_at}]')
@@ -119,7 +122,7 @@ jobs:
             exit 0
           fi
           # A run of every suite is the owner's to ask for, never this follow's: say what to dispatch, and fail.
-          by_hand="dispatch eval.yml by hand with suites all, repeat 3 and tafs_ref $main (its ceiling: $("$RUNNER_TEMP/evalsuites" -ceiling -asked all -repeat 3 || echo unknown))"
+          by_hand="dispatch eval.yml by hand with suites all, repeat 3 and tafs_ref $main (its ceiling: $("$RUNNER_TEMP/evalsuites" -ceiling -asked all -repeat 3 || echo unknown); $spends)"
           if [ "$suites" = all ]; then
             echo "::error::tafs main ${main:0:12} touches every suite (since ${last:-no Eval}): nothing dispatched. A run of every suite is the owner's go: $by_hand."
             echo "tafs main \`${main:0:12}\` touches every suite (since ${last:-no Eval}): nothing dispatched. A run of every suite is the owner's go: $by_hand." >> "$GITHUB_STEP_SUMMARY"
@@ -136,6 +139,6 @@ jobs:
           if ! ceiling=$("$RUNNER_TEMP/evalsuites" -ceiling -asked "$suites" -repeat 3); then
             echo "::error::The run of $suites can't be priced (above): nothing dispatched."; exit 1
           fi
-          echo "Ceiling of the run of **$suites** at repeat 3: **$ceiling** on its agents' runs (each step's cap: the floor's three times, each quality suite's once; the judges aren't in it, and a chat's cap holds for each of Coach's runs in it)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Ceiling of the run of **$suites** at repeat 3: **$ceiling** on its agents' runs (each step's cap: the floor's three times, each quality suite's once; the judges aren't in it, and a chat's cap holds for each of Coach's runs in it); $spends." >> "$GITHUB_STEP_SUMMARY"
           gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites="$suites" -f repeat=3
           echo "Dispatched an Eval of **$suites** on tafs main \`${main:0:12}\`: what the model sees changed since the newest Eval that ran (${last:-none})." >> "$GITHUB_STEP_SUMMARY"
