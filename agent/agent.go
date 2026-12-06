@@ -1810,7 +1810,7 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 	// hold's stored input, and so a retry, all carry the same input.
 	calls = slices.Clone(calls)
 	for i := range calls {
-		calls[i].Input = a.Disclose.First(calls[i].Tool, calls[i].Input)
+		calls[i].Input = a.Disclose.First(calls[i].Tool, vendorOf(byName[calls[i].Tool]), calls[i].Input)
 	}
 	for _, c := range calls {
 		server := ""

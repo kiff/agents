@@ -87,7 +87,10 @@ of its eight kinds):
 - `disclose` (optional): `{line, lines?, in: [{tool, fields}]}`. The runtime
   puts `line` ("Written by an AI agent for the company.") in each call of a
   named tool, a tool KIFF names with a connection's part before or after it
-  too, so a message to someone outside the company says an AI agent wrote it,
+  too, and a gateway tool whose name at its vendor, as KIFF's gateway lists
+  it (`dev.kiff/vendor_tool`), is exactly a named tool, whatever its
+  connection is called (a door bot's `SLACKBOT_SEND_MESSAGE` under
+  `connector_…_k3f9` or a name Setup chose), so a message to someone outside the company says an AI agent wrote it,
   and for whom, whatever the model wrote (Eval 42193895936; AI Act Art.
   50(1)).
   - **It goes first, in each part:** at the top of each of `fields` (dotted

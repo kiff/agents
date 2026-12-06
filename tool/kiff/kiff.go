@@ -259,6 +259,10 @@ func (t *gatewayTool) Gateway() bool        { return true }
 // ResultSchema is the tool's outputSchema, as the gateway listed it.
 func (t *gatewayTool) ResultSchema() json.RawMessage { return t.result }
 
+// VendorTool is the tool's name at its vendor, as KIFF's gateway lists it
+// (MetaVendorTool); "" when it lists none (tool.VendorNamer).
+func (t *gatewayTool) VendorTool() string { return t.vendor }
+
 // Call calls the tool through the gateway and reads the gateway's state from
 // the result's _meta.
 func (t *gatewayTool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {

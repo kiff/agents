@@ -28,6 +28,9 @@ type skillRead struct {
 	took func(string)
 }
 
+// Unwrap is the skill tool it reads through (tool.Unwrapper).
+func (t skillRead) Unwrap() tool.Tool { return t.Tool }
+
 // Call reads as the skill tool does; a read that found the skill notes its
 // name. One that didn't (a name it doesn't have, a bad input) notes nothing.
 func (t skillRead) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {

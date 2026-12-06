@@ -75,6 +75,10 @@ func (t onceRefused) Call(ctx context.Context, input json.RawMessage) (tool.Resu
 	return t.Tool.Call(ctx, input)
 }
 
+// Unwrap is the tool refused calls are kept from (tool.Unwrapper): its vendor
+// name still puts the AI disclosure in another call through it.
+func (t onceRefused) Unwrap() tool.Tool { return t.Tool }
+
 // sameJSON reports whether a and b are the same JSON value, whatever their
 // spacing or key order.
 func sameJSON(a, b json.RawMessage) bool {

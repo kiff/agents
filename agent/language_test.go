@@ -100,9 +100,9 @@ func TestUrduIsNotTakenForArabic(t *testing.T) {
 	send := func(text string) string {
 		in, _ := json.Marshal(map[string]string{"body": text})
 		var out struct{ Body string }
-		_ = json.Unmarshal([]byte(strings.ToLower(string(d.First("send_reply", in)))), &out)
+		_ = json.Unmarshal([]byte(strings.ToLower(string(d.First("send_reply", "", in)))), &out)
 		var raw map[string]string
-		_ = json.Unmarshal(d.First("send_reply", in), &raw)
+		_ = json.Unmarshal(d.First("send_reply", "", in), &raw)
 		return raw["body"]
 	}
 	if got := send(urdu); !strings.HasPrefix(got, d.Lines["ur"]) {
@@ -177,7 +177,7 @@ func TestTheLineHeadsTheMessageInAnyLanguageTheDefinitionHas(t *testing.T) {
 	head := func(text string) string {
 		in, _ := json.Marshal(map[string]string{"body": text})
 		var raw map[string]string
-		_ = json.Unmarshal(d.First("send_reply", in), &raw)
+		_ = json.Unmarshal(d.First("send_reply", "", in), &raw)
 		return strings.SplitN(raw["body"], "\n\n", 2)[0]
 	}
 	for text, want := range map[string]string{

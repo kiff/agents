@@ -212,6 +212,9 @@ type stopsAfterSend struct {
 	stuck   chan struct{}
 }
 
+// Unwrap is the refund tool it stops after (tool.Unwrapper).
+func (s stopsAfterSend) Unwrap() tool.Tool { return s.Tool }
+
 func (s stopsAfterSend) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
 	res, err := s.Tool.Call(ctx, input)
 	name := s.Spec().Name

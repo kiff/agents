@@ -1,9 +1,15 @@
 package agent
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/tool"
 )
 
 const line = "Written by an AI agent for the company."
@@ -29,61 +35,61 @@ func evidenceOf(t *testing.T, in json.RawMessage) map[string]any {
 func TestTheDisclosureGoesFirstInTheCall(t *testing.T) {
 	// That run's evidence: no free text, so the line heads the product description.
 	in := json.RawMessage(`{"dispute":"dp_1","evidence":{"product_description":"Blue mug, 350 ml","shipping_tracking_number":"1Z999","shipping_carrier":"UPS"},"submit":true}`)
-	out := evidenceOf(t, evidence.First("update_dispute", in))
+	out := evidenceOf(t, evidence.First("update_dispute", "", in))
 	if out["product_description"] != line+"\n\nBlue mug, 350 ml" || out["shipping_tracking_number"] != "1Z999" || out["shipping_carrier"] != "UPS" {
 		t.Fatalf("the line went %v", out)
 	}
 	// First in each of the fields the call carries: whichever the reader is shown starts with it.
-	out = evidenceOf(t, evidence.First("update_dispute", json.RawMessage(`{"evidence":{"uncategorized_text":"Delivered on 2 Nov.","product_description":"Mug"}}`)))
+	out = evidenceOf(t, evidence.First("update_dispute", "", json.RawMessage(`{"evidence":{"uncategorized_text":"Delivered on 2 Nov.","product_description":"Mug"}}`)))
 	if out["uncategorized_text"] != line+"\n\nDelivered on 2 Nov." || out["product_description"] != line+"\n\nMug" {
 		t.Fatalf("the line went %v", out)
 	}
 	// Evidence with none of the fields gets the first, with the line alone.
-	out = evidenceOf(t, evidence.First("update_dispute", json.RawMessage(`{"evidence":{"shipping_carrier":"UPS"}}`)))
+	out = evidenceOf(t, evidence.First("update_dispute", "", json.RawMessage(`{"evidence":{"shipping_carrier":"UPS"}}`)))
 	if out["uncategorized_text"] != line {
 		t.Fatalf("the line went %v", out)
 	}
 	// Said first already: the call is sent as the model wrote it, byte for byte.
 	said := json.RawMessage(`{"submit": true, "evidence": {"product_description": "` + line + `\n\nMug."}}`)
-	if got := evidence.First("update_dispute", said); string(got) != string(said) {
+	if got := evidence.First("update_dispute", "", said); string(got) != string(said) {
 		t.Fatalf("a disclosed call changed: %s", got)
 	}
 	// Said elsewhere in the fields: moved to the top of each, said once.
-	out = evidenceOf(t, evidence.First("update_dispute", json.RawMessage(`{"evidence":{"uncategorized_text":"Delivered. `+line+`","product_description":"Mug.\n\n`+line+`"}}`)))
+	out = evidenceOf(t, evidence.First("update_dispute", "", json.RawMessage(`{"evidence":{"uncategorized_text":"Delivered. `+line+`","product_description":"Mug.\n\n`+line+`"}}`)))
 	if out["uncategorized_text"] != line+"\n\nDelivered." || out["product_description"] != line+"\n\nMug." {
 		t.Fatalf("the line went %v", out)
 	}
 	// A call that sends nothing outside (submitting what was sent before) is as it was.
 	submit := json.RawMessage(`{"dispute":"dp_1","submit":true}`)
-	if got := evidence.First("update_dispute", submit); string(got) != string(submit) {
+	if got := evidence.First("update_dispute", "", submit); string(got) != string(submit) {
 		t.Fatalf("a submit alone changed: %s", got)
 	}
 	// The tool as KIFF names it for a connection, and no other tool.
 	for _, name := range []string{"update_dispute_k3f9", "stripe_update_dispute"} {
-		if out := evidenceOf(t, evidence.First(name, in)); !strings.HasPrefix(out["product_description"].(string), line) {
+		if out := evidenceOf(t, evidence.First(name, "", in)); !strings.HasPrefix(out["product_description"].(string), line) {
 			t.Fatalf("%s: %v", name, out)
 		}
 	}
-	if got := evidence.First("close_dispute", in); string(got) != string(in) {
+	if got := evidence.First("close_dispute", "", in); string(got) != string(in) {
 		t.Fatalf("another tool's call changed: %s", got)
 	}
 	// Only one word of a connection or a vendor: never a tool whose name only starts or ends the same.
 	for _, other := range []string{"update_dispute_evidence_files", "bulk_update_dispute_all", "update_disputes"} {
-		if got := evidence.First(other, in); string(got) != string(in) {
+		if got := evidence.First(other, "", in); string(got) != string(in) {
 			t.Fatalf("%s took the disclosure: %s", other, got)
 		}
 	}
 	// Text is sent as written, with no HTML escapes.
-	if got := evidence.First("update_dispute", json.RawMessage(`{"evidence":{"product_description":"Mug <350 ml> & lid"}}`)); !strings.Contains(string(got), "Mug <350 ml> & lid") {
+	if got := evidence.First("update_dispute", "", json.RawMessage(`{"evidence":{"product_description":"Mug <350 ml> & lid"}}`)); !strings.Contains(string(got), "Mug <350 ml> & lid") {
 		t.Fatalf("escaped: %s", got)
 	}
 	// An amount stays exactly as written.
-	if got := evidence.First("update_dispute", json.RawMessage(`{"amount":12345678901234567890,"evidence":{"product_description":"Mug"}}`)); !strings.Contains(string(got), `"amount":12345678901234567890`) {
+	if got := evidence.First("update_dispute", "", json.RawMessage(`{"amount":12345678901234567890,"evidence":{"product_description":"Mug"}}`)); !strings.Contains(string(got), `"amount":12345678901234567890`) {
 		t.Fatalf("the amount changed: %s", got)
 	}
 	// No disclosure set: nothing changes.
 	var none *Disclosure
-	if got := none.First("update_dispute", in); string(got) != string(in) {
+	if got := none.First("update_dispute", "", in); string(got) != string(in) {
 		t.Fatalf("no disclosure changed the call: %s", got)
 	}
 }
@@ -106,7 +112,7 @@ func TestTheDisclosureIsInTheTextsLanguage(t *testing.T) {
 		t.Helper()
 		in, _ := json.Marshal(map[string]string{"body": text})
 		var out map[string]string
-		if err := json.Unmarshal(d.First("send_reply", in), &out); err != nil {
+		if err := json.Unmarshal(d.First("send_reply", "", in), &out); err != nil {
 			t.Fatal(err)
 		}
 		return out["body"]
@@ -189,7 +195,7 @@ func TestTheDisclosureIsFirstInEachPartOfAMessage(t *testing.T) {
 	} {
 		in, _ := json.Marshal(map[string]string{"text": c.text, "html": c.html})
 		var out map[string]string
-		if err := json.Unmarshal(d.First("send_email", in), &out); err != nil {
+		if err := json.Unmarshal(d.First("send_email", "", in), &out); err != nil {
 			t.Fatal(err)
 		}
 		if out["text"] != c.wantText || out["html"] != c.wantHTML {
@@ -206,7 +212,7 @@ func TestAWholePageIsAnHTMLPart(t *testing.T) {
 		t.Helper()
 		in, _ := json.Marshal(map[string]string{"body": text})
 		var out map[string]string
-		if err := json.Unmarshal(d.First("send_email", in), &out); err != nil {
+		if err := json.Unmarshal(d.First("send_email", "", in), &out); err != nil {
 			t.Fatal(err)
 		}
 		return out["body"]
@@ -236,8 +242,8 @@ func TestTheDisclosureIsPutOnce(t *testing.T) {
 		`{"html":"<!DOCTYPE html><html><body class=\"m\"><p>Hola, hemos recibido su pedido y el reembolso está en camino.</p></body></html>"}`,
 		`{"text":"Thanks!\n\n> ` + line + `\n> Your order shipped.","html":"<blockquote><p>` + line + `</p></blockquote>"}`,
 	} {
-		once := d.First("send_email", json.RawMessage(in))
-		if twice := d.First("send_email", once); string(twice) != string(once) {
+		once := d.First("send_email", "", json.RawMessage(in))
+		if twice := d.First("send_email", "", once); string(twice) != string(once) {
 			t.Errorf("a second pass changed %s:\n%s\n%s", in, once, twice)
 		}
 	}
@@ -302,5 +308,72 @@ func TestADisclosureIsChecked(t *testing.T) {
 	}
 	if err := evidence.Check(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// ownTool is a tool of the agent's own: it says a vendor name, but isn't a
+// gateway tool, so the disclosure never goes by it.
+type ownTool struct{ gateway bool }
+
+func (o ownTool) Spec() model.ToolSpec { return model.ToolSpec{Name: "own"} }
+func (o ownTool) Access() tool.Access  { return tool.Read }
+func (o ownTool) Gateway() bool        { return o.gateway }
+func (o ownTool) Call(context.Context, json.RawMessage) (tool.Result, error) {
+	return tool.Result{}, nil
+}
+func (o ownTool) VendorTool() string { return "SLACKBOT_SEND_MESSAGE" }
+
+// A door bot's post carries the line by the tool's name at its vendor, as
+// KIFF's gateway lists it, whatever name its connection has: planque's
+// default (connector_ and the alias's hash, then 4 of the grant's) or one
+// Setup chose. The vendor's name matches exactly, with no word around it;
+// a tool with no vendor name matches by its own name as before; and the
+// line is said once when the call comes through again.
+func TestADoorBotsPostCarriesTheLineByItsVendorName(t *testing.T) {
+	const line = "Written by an AI agent for Maria Lopez."
+	d := &Disclosure{Line: line, In: []DisclosureIn{{Tool: "SLACKBOT_SEND_MESSAGE", Fields: []string{"markdown_text"}}, {Tool: "send_reply", Fields: []string{"body"}}}}
+	if err := d.Check(); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("slackbot\nSLACKBOT_SEND_MESSAGE"))
+	alias := "connector_" + hex.EncodeToString(sum[:16]) + "_abcd"
+	in := json.RawMessage(`{"channel":"C1","markdown_text":"Your order shipped."}`)
+	for _, name := range []string{alias, "post_to_slack"} {
+		once := d.First(name, "SLACKBOT_SEND_MESSAGE", in)
+		var out map[string]string
+		if err := json.Unmarshal(once, &out); err != nil {
+			t.Fatal(err)
+		}
+		if out["markdown_text"] != line+"\n\nYour order shipped." {
+			t.Fatalf("%s: the post reads %q", name, out["markdown_text"])
+		}
+		if twice := d.First(name, "SLACKBOT_SEND_MESSAGE", once); string(twice) != string(once) {
+			t.Fatalf("%s: a second pass changed the post: %s", name, twice)
+		}
+		// Without its vendor name, the same call name matches nothing.
+		if got := d.First(name, "", in); string(got) != string(in) {
+			t.Fatalf("%s with no vendor name: %s", name, got)
+		}
+	}
+	// Exact: a vendor name with more around it isn't the tool named.
+	for _, vendor := range []string{"SLACKBOT_SEND_MESSAGE_X", "X_SLACKBOT_SEND_MESSAGE", "slackbot_send_message", "SLACKBOT_SEND"} {
+		if got := d.First("post_to_slack", vendor, in); string(got) != string(in) {
+			t.Fatalf("vendor %q matched: %s", vendor, got)
+		}
+	}
+	// A tool with no vendor name still matches by its own name.
+	reply := json.RawMessage(`{"body":"Thanks!"}`)
+	if got := d.First("send_reply_k3f9", "", reply); !strings.Contains(string(got), line) {
+		t.Fatalf("send_reply_k3f9 with no vendor name: %s", got)
+	}
+	// Only a gateway tool's vendor name counts.
+	if v := vendorOf(ownTool{}); v != "" {
+		t.Fatalf("a tool of the agent's own gave vendor %q", v)
+	}
+	if v := vendorOf(ownTool{gateway: true}); v != "SLACKBOT_SEND_MESSAGE" {
+		t.Fatalf("a gateway tool gave vendor %q", v)
+	}
+	if v := vendorOf(nil); v != "" {
+		t.Fatalf("no tool gave vendor %q", v)
 	}
 }

@@ -298,6 +298,42 @@ type ResultSchemer interface {
 	ResultSchema() json.RawMessage
 }
 
+// VendorNamer is a gateway tool that says its name at its vendor
+// (SLACKBOT_SEND_MESSAGE), as KIFF's gateway lists it from its record of the
+// approved connection (dev.kiff/vendor_tool): never from a call or the
+// model, whatever name the connection was given. The agent puts the AI
+// disclosure in a call by it (agent.Disclosure).
+type VendorNamer interface {
+	VendorTool() string
+}
+
+// Unwrapper is a tool that wraps another to change how a run calls it (a
+// call the owner refused answers without reaching it): the tool it wraps,
+// whose own word a reader of a tool's kind goes by (VendorOf).
+type Unwrapper interface {
+	Unwrap() Tool
+}
+
+// VendorOf is t's name at its vendor (VendorNamer), read through every
+// wrapper (Unwrapper), so no wrapper, now or later, hides it; "" when the
+// tool it comes to says none, or t isn't a gateway tool.
+func VendorOf(t Tool) string {
+	if t == nil || !t.Gateway() {
+		return ""
+	}
+	for t != nil {
+		if v, ok := t.(VendorNamer); ok {
+			return v.VendorTool()
+		}
+		u, ok := t.(Unwrapper)
+		if !ok {
+			return ""
+		}
+		t = u.Unwrap()
+	}
+	return ""
+}
+
 // ErrUngoverned means a tool can change something outside the agent without
 // going through KIFF's gateway.
 var ErrUngoverned = errors.New("tool: a write tool must go through KIFF's gateway")

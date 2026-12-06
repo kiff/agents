@@ -225,6 +225,13 @@ func TestListsAndCallsToolsThroughTheGateway(t *testing.T) {
 			if s := tools[1].(tool.ResultSchemer).ResultSchema(); len(s) != 0 {
 				t.Fatalf("a schema for a tool that lists none: %s", s)
 			}
+			// Its vendor name is KIFF's dev.kiff/vendor_tool, for the AI disclosure; none from any other key or type.
+			if v, ok := tools[0].(tool.VendorNamer); !ok || v.VendorTool() != "get_charge" {
+				t.Fatalf("the listed tool's vendor name: %v", tools[0])
+			}
+			if v := tools[1].(tool.VendorNamer).VendorTool(); v != "" {
+				t.Fatalf("a vendor name that isn't KIFF's string gave %q", v)
+			}
 			got, err := tools[0].Call(context.Background(), json.RawMessage(`{"charge":"ch_1"}`))
 			if err != nil || got.Text != `{"id":"ch_1"}` || got.IsError || got.Held() || got.Hold != nil || got.Invocation != "" {
 				t.Fatalf("read = %+v %v", got, err)
