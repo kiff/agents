@@ -74,3 +74,26 @@ func TestARunsStartIsRecordedStepByStep(t *testing.T) {
 		}
 	}
 }
+
+// A run executed again once it has ended (a redelivery, or the sweep picking it
+// up) is refused by its claim and logs no second end: each run's end is
+// counted once.
+func TestARunsEndIsLoggedOnce(t *testing.T) {
+	ctx := context.Background()
+	rn := newRunner(&replies{answer("Refunded order 42.")}, tool.Result{Text: "refunded re_1"})
+	var logged bytes.Buffer
+	rn.Log = slog.New(slog.NewJSONHandler(&logged, nil))
+	r, err := rn.Start(ctx, server.Start{Tenant: "t1", Agent: "rae", Trigger: run.ByOwner, Input: "Refund order 42."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rn.Execute(ctx, "t1", r.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rn.Execute(ctx, "t1", r.ID, nil); err == nil {
+		t.Fatal("executing an ended run again: no error")
+	}
+	if n := strings.Count(logged.String(), `"msg":"run ended"`); n != 1 {
+		t.Fatalf("%d run ended lines, want 1: %s", n, logged.String())
+	}
+}
