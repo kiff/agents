@@ -59,14 +59,18 @@ func TestARunsStartIsRecordedStepByStep(t *testing.T) {
 	if sum > u.Timing.StartMS+1 {
 		t.Fatalf("the steps add up to %d ms, the start took %d", sum, u.Timing.StartMS)
 	}
-	line := logged.String()
-	if strings.Count(line, "\n") != 1 || !strings.Contains(line, `"msg":"run started"`) || !strings.Contains(line, `"connect_ms":`) ||
-		!strings.Contains(line, `"tools_and_skills_ms":`) || !strings.Contains(line, `"start_ms":`) {
-		t.Fatalf("logged %q", line)
+	// Two lines: the start, then the end (logEnd), neither naming an id or the input.
+	lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"msg":"run started"`) || !strings.Contains(lines[0], `"connect_ms":`) ||
+		!strings.Contains(lines[0], `"tools_and_skills_ms":`) || !strings.Contains(lines[0], `"start_ms":`) ||
+		!strings.Contains(lines[1], `"msg":"run ended"`) || !strings.Contains(lines[1], `"status":"COMPLETED"`) {
+		t.Fatalf("logged %q", logged.String())
 	}
-	for _, private := range []string{r.ID, r.Session, "Refund order", `"t1"`, "rae"} {
-		if strings.Contains(line, private) {
-			t.Fatalf("the log line names %q: %s", private, line)
+	for _, line := range lines {
+		for _, private := range []string{r.ID, r.Session, "Refund order", "Refunded", `"t1"`, "rae"} {
+			if strings.Contains(line, private) {
+				t.Fatalf("the log line names %q: %s", private, line)
+			}
 		}
 	}
 }
