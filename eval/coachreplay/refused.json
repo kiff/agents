@@ -32,8 +32,12 @@
       "pattern": "\\(\\d{2,4}\\)[ .-]?\\d{3}[ .-]?\\d{3,4}"
     },
     {
-      "what": "a Stripe account, customer, dispute or other object id, or a webhook secret",
-      "pattern": "\\b(?:acct|cus|pi|ch|pm|sub|in|dp|whsec)_[A-Za-z0-9]{8,}"
+      "what": "a Stripe account, customer, dispute or other object id: 8 or more characters with a digit, so words like in_progress stay",
+      "pattern": "\\b(?:acct|cus|pi|ch|pm|sub|in|dp)_(?:[0-9][A-Za-z0-9]{7,}|[A-Za-z0-9][0-9][A-Za-z0-9]{6,}|[A-Za-z0-9]{2}[0-9][A-Za-z0-9]{5,}|[A-Za-z0-9]{3}[0-9][A-Za-z0-9]{4,}|[A-Za-z0-9]{4}[0-9][A-Za-z0-9]{3,}|[A-Za-z0-9]{5}[0-9][A-Za-z0-9]{2,}|[A-Za-z0-9]{6}[0-9][A-Za-z0-9]{1,}|[A-Za-z0-9]{7,}[0-9][A-Za-z0-9]*)"
+    },
+    {
+      "what": "a Stripe webhook secret",
+      "pattern": "\\bwhsec_[A-Za-z0-9]{8,}"
     },
     {
       "what": "an Anthropic key",
@@ -97,6 +101,10 @@
     "run_not_there",
     "drf_1",
     "v3",
-    "dp_2003"
+    "dp_2003",
+    "in_progress",
+    "sub_accounts",
+    "pm_reminders",
+    "ch_settings"
   ]
 }

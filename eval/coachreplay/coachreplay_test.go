@@ -111,7 +111,7 @@ func TestCheckRefusesEachKindOfRealValue(t *testing.T) {
 	for _, v := range []string{"someone@gmail.com", "+33 6 12 34 56 78", "06 12 34 56 78", "0612345678",
 		"ghp_abcdefghijklmnopqrstuvwx", "0123456789abcdef0123456789abcdef", "kiff_live_ab_cd", "kiff_oat_x",
 		"4242 4242 4242 4242", "4242424242424242", "FR76 3000 6000 0112 3456 7890 189", "DE89370400440532013000",
-		"7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d", "(415) 555-0132", "acct_1AbCdEfGhIjKlMnO", "cus_AbCdEfGhIjKl",
+		"7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d", "(415) 555-0132", "acct_1AbCdEfGhIjKlMnO",
 		"whsec_abcdefghijklmnop1234", "sk-ant-api03-abcdefghijklmnop", "AIzaSyA1234567890abcdefghijklmnopqrstuv"} {
 		r := coachreplay.Replay{Turns: []coachreplay.Turn{{Text: "x " + v}}}
 		if coachreplay.Check(r) == nil {
@@ -155,6 +155,24 @@ func TestTheSharedRefusedListHoldsOnItsOwnCases(t *testing.T) {
 
 // The replay through agents' real loop: the recorded turns are played as the
 // model, the recorded answers come back from the tools, and nothing differs.
+// Scrub leaves snake_case words that start like a Stripe prefix, and still
+// swaps a real-length id.
+func TestScrubKeepsWordsThatLookLikeAStripePrefix(t *testing.T) {
+	r := coachreplay.Replay{Turns: []coachreplay.Turn{{Text: "status in_progress, sub_accounts, pm_reminders, ch_settings; customer cus_AbcdEfGhIjKlMn"}}}
+	s, err := coachreplay.Scrub(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"in_progress", "sub_accounts", "pm_reminders", "ch_settings"} {
+		if !strings.Contains(s.Turns[0].Text, w) {
+			t.Errorf("Scrub swapped %q: %q", w, s.Turns[0].Text)
+		}
+	}
+	if strings.Contains(s.Turns[0].Text, "cus_AbcdEfGhIjKlMn") {
+		t.Errorf("Scrub kept a customer id: %q", s.Turns[0].Text)
+	}
+}
+
 // Each string is scrubbed decoded, so a newline or a markup character next to
 // a value neither breaks the replay nor hides the value.
 func TestScrubReadsEachStringDecoded(t *testing.T) {
