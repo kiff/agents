@@ -66,6 +66,7 @@ jobs:
           # GitHub left it queued with no job (a run displaced in the test account's concurrency group), and cancel
           # refuses it. It no longer stops the follow (it stopped every Eval from 26 Nov to 6 Dec, each follow green);
           # it's named as a warning, for the owner to delete.
+          # Both sides are UTC ISO 8601 with a Z (GitHub's created_at and this), so they compare as strings.
           day_ago=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           open=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&per_page=100" \
             --jq '[.workflow_runs[] | select(.status != "completed") | {id, created_at}]')
