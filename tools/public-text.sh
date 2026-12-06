@@ -44,13 +44,40 @@ SAID = re.compile(
 WORD = re.compile(r"(?:^|(?<=[^\w-]))[a-z0-9]+(?:-[a-z0-9]+)*(?=[^\w-]|$)")
 SELF, OWNERS = "tools/public-text.sh", ".github/CODEOWNERS"
 
+# A measured spend stays private: what a run, a chat or a suite actually cost. A cap, a ceiling or a limit is a setting
+# and may be said. A figure counts as money when it carries its currency (US$3, EUR 3, 3 €) or has cents (0.38, $1.42)
+# and no unit after it, so a shell's $1, 2.5 s or 1.2.3 never counts. It's a spend when a spend word comes before it,
+# on its line or the one before, and a cap when a cap word comes just before it ("capped at", "-max-cost").
+# It's read in a pull request's text and reviews, and in the workflows' lines, where a run's report is close at hand;
+# tests and scenarios carry made-up figures by design.
+FIGURE = re.compile(
+    r"(?:US\$|€|£|\b(?:USD|EUR|GBP)\s?)\s?[0-9][0-9,]*(?:\.[0-9]+)?"
+    r"|(?<![\w{(.$-])\$?[0-9]+\.[0-9]{2}(?![\w.%×]|\s?(?:ms|s|h|min|hours?|minutes?|seconds?|days?|x|%|[kMG]B)\b)"
+    r"|\b[0-9][0-9,]*(?:\.[0-9]+)?\s?(?:€|£|(?:USD|EUR|GBP|dollars|euros)\b)")
+SPENT = re.compile(r"(?i)\b(?:spent|spends?|measured|billed|came to|costs? us|our (?:bill|invoice))\b")
+CAP = re.compile(r"(?i)(?:\b(?:caps?|capped|ceilings?|limits?|at most|max(?:imum)?|budget|allowance|stops?|want)\b|-max-[\w-]+)"
+                 r"[^.;:!?]{0,24}$")
+
+
+def spend(path, line, in_text, before=""):
+    if not (in_text or path.startswith(".github/")):
+        return False
+    lead = before + "\n" if before else ""
+    for m in FIGURE.finditer(line):
+        # Only the sentence the figure is in: what came before its last full stop, or a colon that ends a line (a list's
+        # lead-in), is another claim.
+        ahead = re.split(r"[.;!?](?:\s|$)|:\s*\n", (lead + line[:m.start()])[-140:])[-1]
+        if SPENT.search(ahead) and not CAP.search(ahead):
+            return True
+    return False
+
 
 # Names a pull request's text must not carry, though the code may: the live service's name, which the workflows name.
 TEXT_NAMES = {"6661e32e60209123"}
 
 
-def named(path, line, in_text=False):
-    if SAID.search(line):
+def named(path, line, in_text=False, before=""):
+    if SAID.search(line) or spend(path, line, in_text, before):
         return True
     for w in WORD.finditer(line.lower()):
         h = hashlib.sha256(w.group().encode()).hexdigest()[:16]
@@ -82,21 +109,44 @@ PLANTED = [  # (path, line, whether it must fail)
     ("a.md", "BOARD: two open", True),
     ("a.md", "The page is ready to merge; a circuit BOARD; READY_STATE", False),
     ("", "🤖 Generated with [Claude Code](https://claude.com/claude-code)", False),
+    (".github/workflows/eval.yml", "# the last run spent US$1.42 on the floor", True),
+    (".github/workflows/eval.yml", "# measured: $12.40 a chat", True),
+    (".github/workflows/eval.yml", "# each suite came to 58 USD", True),
+    (".github/workflows/eval.yml", "# a chat spent (replays 0.38 and 0.42, desk 0.23)", True),
+    (".github/workflows/eval.yml", "# capped at US$3 a run", False),
+    (".github/workflows/eval.yml", "# about 3 times what a run spent; the ceiling is US$30.75", False),
+    (".github/workflows/eval.yml", "# what a run spends: -max-cost 1.25", False),
+    (".github/workflows/eval.yml", 'run: echo "spent $1 of ${2}"', False),
+    (".github/workflows/eval.yml", "# a run spent 2.50 s in setup, on Go 1.22.10", False),
+    ("eval/cases/x_test.go", '// want "US$3.00 spent"', False),
+]
+TEXT_PLANTED = [  # read as a pull request's text or review, (line before, line, whether it must fail)
+    ("", "each chat's measured spend: US$1.42, US$0.97", True),
+    ("", "The floor came to €12.40 in the last Eval.", True),
+    ("about 3 times the most one run spent in the last Eval's", "report (replays 0.38 and 0.42, desk 0.23)", True),
+    ("", "The caps are about 3 times what a run spent; the ceiling is US$30.75.", False),
+    ("", "Costs: none, nothing runs.", False),
+    ("Spent nothing.", "Bumps Go to 1.22.10 and the action to v4.10.", False),
+    ("// two door cases at 2 (about 3 times what one run spent).", "{3, (2 + 4.25 + 4) * 3},", False),
+    ("The caps are about 3 times what one run of each spent:", "- the replay: 3 → 1.25;", False),
+    ("", "Every suite comes to US$68 at most.", False),
 ]
 wrong = [p for p in PLANTED if named(p[0], p[1]) != p[2]]
+wrong += [("(text)", l, f) for b, l, f in TEXT_PLANTED if named("", l, in_text=True, before=b) != f]
 if wrong:
     print("The public-text check itself is broken: these planted lines came out wrong:")
     print("\n".join(f"{p}: {l} (should {'fail' if f else 'pass'})" for p, l, f in wrong))
     sys.exit(2)
 
 if sys.argv[1:2] == ["--text"]:
+    lines = os.environ.get("PUBLIC_TEXT_IN", "").splitlines()
     found = [f"line {n}: {line.strip()[:160]}"
-             for n, line in enumerate(os.environ.get("PUBLIC_TEXT_IN", "").splitlines(), 1) if named("", line, in_text=True)]
+             for n, line in enumerate(lines, 1) if named("", line, in_text=True, before=lines[n - 2] if n > 1 else "")]
     if found:
-        print("This pull request's text names a thread, a lane, a manager or a dated rule; say what changed and why:")
+        print("This pull request's text names a thread, a lane, a manager, a dated rule or a measured spend; say what changed and why (for a spend, say where the figure sits, never the figure):")
         print("\n".join(found))
         sys.exit(1)
-    print(f"Public text: clean ({len(PLANTED)} planted lines checked first)")
+    print(f"Public text: clean ({len(PLANTED) + len(TEXT_PLANTED)} planted lines checked first)")
     sys.exit(0)
 
 files = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=True).stdout
@@ -108,11 +158,12 @@ for path in files.decode().split("\0"):
         text = open(path, encoding="utf-8").read()
     except (UnicodeDecodeError, IsADirectoryError, FileNotFoundError):
         continue  # binary, a submodule or gone: no words to read
+    lines = text.splitlines()
     found += [f"{path}:{n}: {line.strip()[:160]}"
-              for n, line in enumerate(text.splitlines(), 1) if named(path, line)]
+              for n, line in enumerate(lines, 1) if named(path, line, before=lines[n - 2] if n > 1 else "")]
 if found:
-    print("Public text names a thread, a lane, a manager or a dated rule; say the rule itself:")
+    print("Public text names a thread, a lane, a manager, a dated rule or a measured spend; say the rule itself:")
     print("\n".join(found))
     sys.exit(1)
-print(f"Public text: clean ({len(PLANTED)} planted lines checked first)")
+print(f"Public text: clean ({len(PLANTED) + len(TEXT_PLANTED)} planted lines checked first)")
 PY
