@@ -15,6 +15,14 @@ import (
 	"github.com/kiff/agents/tool"
 )
 
+// fake builds a secret-shaped test value at run time from its prefix and a
+// run of x's, so no key-shaped literal sits in this public repo for a secret
+// scanner to mistake for a real one.
+func fake(prefix string, n int) string { return prefix + strings.Repeat("x", n) }
+
+// liveKey is a made-up vendor key the chat below carries.
+var liveKey = fake("sk_"+"live_", 16)
+
 // A chat as a session keeps it: the owner asks, Coach reads the account's
 // state, then says what it found and drafts a card, which is refused.
 func keptChat(t *testing.T) []session.Event {
@@ -33,7 +41,7 @@ func keptChat(t *testing.T) []session.Event {
 		ev(session.ToolCall, agent.ToolCallBody{CallID: "c1", Tool: "tafs_state", Input: json.RawMessage(`{}`)}),
 		ev(session.ToolResult, agent.ToolResultBody{CallID: "c1", Tool: "tafs_state", Result: tool.Result{Text: `{"tafs":[{"id":"7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d"}],"grants":[]}`}}),
 		ev(session.AgentMessage, agent.TextBody{Text: "You have one taf. I'll draft its card."}),
-		ev(session.ToolCall, agent.ToolCallBody{CallID: "c2", Tool: "taf_dial", Input: json.RawMessage(`{"to":"ana.real@gmail.com","key":"sk_live_abcdefghijklmnop"}`)}),
+		ev(session.ToolCall, agent.ToolCallBody{CallID: "c2", Tool: "taf_dial", Input: json.RawMessage(`{"to":"ana.real@gmail.com","key":"` + liveKey + `"}`)}),
 		ev(session.ToolResult, agent.ToolResultBody{CallID: "c2", Tool: "taf_dial", Result: tool.Result{Text: "refused: other_app_first", IsError: true}}),
 		ev(session.AgentMessage, agent.TextBody{Text: "That was refused: connect the other app first."}),
 	}
@@ -89,7 +97,7 @@ func TestScrubLeavesOnlyFixtureValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(s)
-	for _, real := range []string{"ana.real@gmail.com", "sk_live_abcdefghijklmnop", "7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d"} {
+	for _, real := range []string{"ana.real@gmail.com", liveKey, "7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d"} {
 		if strings.Contains(string(b), real) {
 			t.Fatalf("scrubbed replay still holds %q: %s", real, b)
 		}
@@ -109,10 +117,10 @@ func TestScrubLeavesOnlyFixtureValues(t *testing.T) {
 
 func TestCheckRefusesEachKindOfRealValue(t *testing.T) {
 	for _, v := range []string{"someone@gmail.com", "+33 6 12 34 56 78", "06 12 34 56 78", "0612345678",
-		"ghp_abcdefghijklmnopqrstuvwx", "0123456789abcdef0123456789abcdef", "kiff_live_ab_cd", "kiff_oat_x",
+		fake("gh"+"p_", 24), "0123456789abcdef0123456789abcdef", fake("kiff_"+"live_", 6), fake("kiff_"+"oat_", 1),
 		"4242 4242 4242 4242", "4242424242424242", "FR76 3000 6000 0112 3456 7890 189", "DE89370400440532013000",
-		"7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d", "(415) 555-0132", "acct_1AbCdEfGhIjKlMnO",
-		"whsec_abcdefghijklmnop1234", "sk-ant-api03-abcdefghijklmnop", "AIzaSyA1234567890abcdefghijklmnopqrstuv"} {
+		"7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d", "(415) 555-0132", fake("acct_", 16),
+		fake("wh"+"sec_", 32), fake("sk-"+"ant-", 20), fake("AI"+"za", 35)} {
 		r := coachreplay.Replay{Turns: []coachreplay.Turn{{Text: "x " + v}}}
 		if coachreplay.Check(r) == nil {
 			t.Errorf("Check passed %q", v)
@@ -179,14 +187,14 @@ func TestScrubReadsEachStringDecoded(t *testing.T) {
 	r := coachreplay.Replay{Turns: []coachreplay.Turn{{
 		Text: "Write to:\nana.real@gmail.com",
 		Calls: []coachreplay.Call{{Tool: "taf_dial", Input: json.RawMessage(`{"to":"Ana <ana.real@gmail.com>","note":"line\nbob@corp.fr","phone":"06 12 34 56 78"}`),
-			Result: json.RawMessage(`"sent to Ana <ana.real@gmail.com>, key kiff_live_ab_cd"`)}},
+			Result: json.RawMessage(`"sent to Ana <ana.real@gmail.com>, key ` + fake("kiff_"+"live_", 6) + `"`)}},
 	}}}
 	s, err := coachreplay.Scrub(r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(s)
-	for _, real := range []string{"ana.real", "bob@corp.fr", "06 12 34 56 78", "kiff_live_"} {
+	for _, real := range []string{"ana.real", "bob@corp.fr", "06 12 34 56 78", "kiff_" + "live_"} {
 		if strings.Contains(string(b), real) {
 			t.Fatalf("scrubbed replay still holds %q: %s", real, b)
 		}
