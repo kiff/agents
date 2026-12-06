@@ -1164,13 +1164,13 @@ func TestADeskRunSaysTheTafsOwnLineOnce(t *testing.T) {
 	}
 	// What the model wrote, the taf's own line, then the runtime's: said once.
 	in := json.RawMessage(`{"body":"Written by an AI agent on behalf of Shop.\n\nHello, we got your message."}`)
-	out := string(d.First("t1a2b3c4d_reply", in))
+	out := string(d.First("t1a2b3c4d_reply", "", in))
 	if strings.Count(out, "Written by an AI agent") != 1 || !strings.Contains(out, "Hello, we got your message.") {
 		t.Fatalf("the reply: %s", out)
 	}
 	// The line before the fix: two lines, as the Eval's replies had.
 	old := &agent.Disclosure{Line: "Written by an AI agent for the company.", In: desk.In}
-	if twice := string(old.First("t1a2b3c4d_reply", json.RawMessage(`{"body":"Written by an AI agent.\n\nHello."}`))); strings.Count(twice, "Written by an AI agent") != 2 {
+	if twice := string(old.First("t1a2b3c4d_reply", "", json.RawMessage(`{"body":"Written by an AI agent.\n\nHello."}`))); strings.Count(twice, "Written by an AI agent") != 2 {
 		t.Fatalf("the old desk line over the taf's: %s", twice)
 	}
 }

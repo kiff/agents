@@ -2247,6 +2247,37 @@ func (i *inputTool) Call(_ context.Context, in json.RawMessage) (tool.Result, er
 	return tool.Result{Text: "updated"}, nil
 }
 
+// botTool is a door bot's send tool through the gateway, under the name its
+// connection was given, with its name at its vendor as KIFF lists it.
+type botTool struct {
+	*inputTool
+	vendor string
+}
+
+func (b botTool) VendorTool() string { return b.vendor }
+
+// A run puts the disclosure in a door bot's post by the tool's vendor name,
+// whatever its connection is called: the default name planque gives it and
+// one Setup chose both send the line first, once.
+func TestADoorBotsPostIsDisclosedInARun(t *testing.T) {
+	const line = "Written by an AI agent for Maria Lopez."
+	byDefault := botTool{&inputTool{name: "connector_0123456789abcdef0123456789abcdef_abcd"}, "SLACKBOT_SEND_MESSAGE"}
+	chosen := botTool{&inputTool{name: "post_to_slack"}, "SLACKBOT_SEND_MESSAGE"}
+	wrote := `{"channel":"C1","markdown_text":"Your order shipped."}`
+	m := &script{replies: []model.Reply{use("c1", byDefault.name, wrote), use("c2", chosen.name, wrote), say("Posted.")}}
+	a := newAgent(m, byDefault, chosen)
+	a.Disclose = &agent.Disclosure{Line: line, In: []agent.DisclosureIn{{Tool: "SLACKBOT_SEND_MESSAGE", Fields: []string{"markdown_text"}}}}
+	_, r := start(t, session.KindRun)
+	if _, _, err := agent.Run(context.Background(), a, r, nil, "Tell the channel.", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []botTool{byDefault, chosen} {
+		if len(b.got) != 1 || !strings.Contains(b.got[0], `"markdown_text":"`+line+`\n\nYour order shipped."`) || strings.Count(b.got[0], line) != 1 {
+			t.Fatalf("%s got %q", b.name, b.got)
+		}
+	}
+}
+
 // The disclosure is in what a call sends and what its record keeps, first,
 // whatever the model wrote; the model's own turn goes back to it as it wrote
 // it (Eval 42193895936).

@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/kiff/agents/tool"
 )
 
 // Disclosure is the line every call that writes to someone outside the
@@ -97,8 +99,14 @@ func (d *Disclosure) Check() error {
 // none: a tool named as given, or with one word of KIFF's for a connection
 // after it or a vendor's before it ("update_dispute_k3f9",
 // "stripe_update_dispute"); never another tool whose name only starts the
-// same ("send_test_mode_off" for "send", #352).
-func (d *Disclosure) fields(tool string) []string {
+// same ("send_test_mode_off" for "send", #352). Failing that, a tool whose
+// name at its vendor is exactly as given: vendor is that name as KIFF's
+// gateway lists it from its record of the approved connection
+// (dev.kiff/vendor_tool), never a call's input or the model's words, so a
+// door bot's post (SLACKBOT_SEND_MESSAGE) carries the line whatever name its
+// connection was given ("connector_…_k3f9", "post_to_slack"). No word is
+// taken around a vendor's name; "" matches none.
+func (d *Disclosure) fields(tool, vendor string) []string {
 	if d == nil {
 		return nil
 	}
@@ -109,7 +117,28 @@ func (d *Disclosure) fields(tool string) []string {
 			return in.Fields
 		}
 	}
+	if vendor == "" {
+		return nil
+	}
+	for _, in := range d.In {
+		if vendor == in.Tool {
+			return in.Fields
+		}
+	}
 	return nil
+}
+
+// vendorOf is t's name at its vendor when KIFF's gateway lists one for it
+// (tool.VendorNamer), "" otherwise: only a gateway tool's, so no tool of the
+// agent's own can name itself into or out of the disclosure.
+func vendorOf(t tool.Tool) string {
+	if t == nil || !t.Gateway() {
+		return ""
+	}
+	if v, ok := t.(tool.VendorNamer); ok {
+		return v.VendorTool()
+	}
+	return ""
 }
 
 // word is one lowercase word of letters and digits, at most 16: a
@@ -154,9 +183,10 @@ func (f textField) html() bool {
 // fields together, so its parts say the same line. It is said once in each
 // field: one the model wrote anywhere in it, in any language, is taken out
 // first. Unchanged when that changes nothing, when the call carries none of
-// the fields nor the first's parent, and for any other tool.
-func (d *Disclosure) First(tool string, input json.RawMessage) json.RawMessage {
-	paths := d.fields(tool)
+// the fields nor the first's parent, and for any other tool. vendor is the
+// tool's name at its vendor as KIFF's gateway lists it (fields), "" for none.
+func (d *Disclosure) First(tool, vendor string, input json.RawMessage) json.RawMessage {
+	paths := d.fields(tool, vendor)
 	if len(paths) == 0 {
 		return input
 	}
