@@ -28,6 +28,9 @@ type skillRead struct {
 	took func(string)
 }
 
+// VendorTool is the wrapped tool's name at its vendor (tool.VendorNamer).
+func (t skillRead) VendorTool() string { return vendorTool(t.Tool) }
+
 // Call reads as the skill tool does; a read that found the skill notes its
 // name. One that didn't (a name it doesn't have, a bad input) notes nothing.
 func (t skillRead) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {

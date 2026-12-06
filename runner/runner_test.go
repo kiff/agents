@@ -2427,3 +2427,64 @@ func TestANewChatCarriesTheLastTurnsOfTheQuietOneItFollows(t *testing.T) {
 		t.Fatalf("a turn over the bound carried %q", got)
 	}
 }
+
+// botGateway is a door bot's send tool through KIFF's gateway, under its
+// connection's name, with its name at its vendor as KIFF lists it. It keeps
+// the input of each call it gets.
+type botGateway struct {
+	name, vendor string
+	result       tool.Result
+	got          []string
+}
+
+func (b *botGateway) Spec() model.ToolSpec {
+	return model.ToolSpec{Name: b.name, InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
+func (b *botGateway) Access() tool.Access { return tool.Write }
+func (b *botGateway) Gateway() bool       { return true }
+func (b *botGateway) VendorTool() string  { return b.vendor }
+func (b *botGateway) Call(_ context.Context, in json.RawMessage) (tool.Result, error) {
+	b.got = append(b.got, string(in))
+	return b.result, nil
+}
+
+// After the owner refuses a door bot's post, the run wraps the bot's tool so
+// the same post isn't asked again; another post through it still carries the
+// AI disclosure first, by the tool's vendor name through the wrapper.
+func TestARefusedBotPostLeavesTheNextOneDisclosed(t *testing.T) {
+	const line = "Written by an AI agent for Maria Lopez."
+	f := newFixture(t, use("c1", "post_to_slack", `{"channel":"C1","markdown_text":"Your order shipped."}`), say("Waiting for the owner."))
+	def := registrytest.Definition("t1", "rae")
+	def.Disclose = &agent.Disclosure{Line: line, In: []agent.DisclosureIn{{Tool: "SLACKBOT_SEND_MESSAGE", Fields: []string{"markdown_text"}}}}
+	if err := f.agents.Put(ctx, def); err != nil {
+		t.Fatal(err)
+	}
+	bot := &botGateway{name: "post_to_slack", vendor: "SLACKBOT_SEND_MESSAGE", result: tool.Result{Text: "KIFF holds this call for the owner", State: tool.StateHeld}}
+	f.extra = []tool.Tool{bot}
+	r := f.start(server.Start{Input: "tell the channel"})
+	if got, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Paused {
+		t.Fatalf("the held post: %+v %v", got.Status, err)
+	}
+	if _, err := run.Change(ctx, f.runs, f.get(r.ID), f.clock.now(), func(n *run.Run) error {
+		n.Requirements[0].Answered, n.Requirements[0].Answer = f.clock.now(), "refused"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Collect = func(context.Context, agent.Agent, []run.Requirement) ([]agent.ToolResultBody, error) {
+		return []agent.ToolResultBody{{CallID: "c1", Tool: "post_to_slack", Result: tool.Result{Text: "Refused by KIFF.", IsError: true, State: tool.StateRefused}}}, nil
+	}
+	bot.result = tool.Result{Text: "posted"}
+	f.model.add(use("c2", "post_to_slack", `{"channel":"C1","markdown_text":"Your order is on its way."}`), say("Posted."))
+	if _, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(bot.got) != 2 {
+		t.Fatalf("the bot got %d calls, want 2: %q", len(bot.got), bot.got)
+	}
+	for _, in := range bot.got {
+		if !strings.Contains(in, `"markdown_text":"`+line+`\n\n`) || strings.Count(in, line) != 1 {
+			t.Fatalf("a post went without the line first, once: %s", in)
+		}
+	}
+}
