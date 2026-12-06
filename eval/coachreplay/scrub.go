@@ -1,30 +1,86 @@
 package coachreplay
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"strings"
 )
 
-// The values a replay may not hold: an email address outside example.com, a
-// phone number, a card number, an IBAN, and anything shaped like a token, a
-// key or an account's id. Scrub swaps each for a fixture value in every
-// string of the replay, decoded; Check refuses a replay that still has one.
+// Refused is the list of shapes a replay may never hold (refused.json, the
+// same file as kiff/tafs contracts/coach-replay-refused.json): an address
+// outside the fixture domains, and each pattern. Check refuses a replay that
+// holds one; Scrub swaps each kind it knows for a fixture value that matches
+// none of them.
+//
+//go:embed refused.json
+var refusedJSON []byte
+
+// Refused is refused.json, read.
+type Refused struct {
+	Address        string `json:"address"`
+	AddressAllowed string `json:"address_allowed"`
+	Refused        []struct {
+		What    string `json:"what"`
+		Pattern string `json:"pattern"`
+	} `json:"refused"`
+	Caught []string `json:"caught"`
+	Kept   []string `json:"kept"`
+}
+
+type shape struct {
+	what string
+	re   *regexp.Regexp
+}
+
+var (
+	refused        Refused
+	shapes         []shape
+	addressRe      *regexp.Regexp
+	addressAllowed *regexp.Regexp
+)
+
+func init() {
+	if err := json.Unmarshal(refusedJSON, &refused); err != nil {
+		panic(fmt.Sprintf("coachreplay: refused.json: %v", err))
+	}
+	addressRe = regexp.MustCompile(refused.Address)
+	addressAllowed = regexp.MustCompile(refused.AddressAllowed)
+	for _, r := range refused.Refused {
+		shapes = append(shapes, shape{r.What, regexp.MustCompile(r.Pattern)})
+	}
+}
+
+// RefusedList is the shared list as this package reads it, for its self-test.
+func RefusedList() Refused { return refused }
+
+// Refuses says which refused shape s holds, or "" when none.
+func Refuses(s string) string {
+	for _, m := range addressRe.FindAllStringSubmatch(s, -1) {
+		if len(m) > 1 && !addressAllowed.MatchString(m[1]) {
+			return "an email address outside the fixture domains"
+		}
+	}
+	for _, sh := range shapes {
+		if sh.re.MatchString(s) {
+			return sh.what
+		}
+	}
+	return ""
+}
+
+// What Scrub swaps, each for a fixture value no refused shape matches.
 var (
 	emailRe = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	uuidRe  = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
-	// A token: KIFF's own key, session, OAuth and claim prefixes, a known
-	// vendor secret prefix, a JWT, or a long run of hex or base64.
-	tokenRe = regexp.MustCompile(`\b(?:kiff_(?:live|dev|oat|ort|claim)_[A-Za-z0-9_-]+|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|[0-9a-f]{32,}|[A-Za-z0-9+/]{40,}={0,2})`)
-	ibanRe  = regexp.MustCompile(`\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b`)
-	// A number a person could be reached or paid by: 9 or more digits, with
-	// spaces, dots or dashes between them, with or without a leading +.
-	numberRe = regexp.MustCompile(`\+?[0-9](?:[ .-]?[0-9]){8,}`)
+	tokenRe = regexp.MustCompile(`\b(?:kiff_(?:live|dev|oat|ort|claim)_[A-Za-z0-9_-]+|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}|(?:acct|cus)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]{10,})?|[0-9a-f]{32,}|[A-Za-z0-9+/]{40,}={0,2})|-----BEGIN [A-Z ]+-----`)
+	ibanRe  = regexp.MustCompile(`\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30}\b`)
+	// A number a person could be reached or paid by: 9 digits or more, with
+	// spaces, dots or dashes between them, with or without a leading +, or
+	// with its area code in parentheses.
+	numberRe = regexp.MustCompile(`\([0-9]{3}\)[ .-]?[0-9]{3}[ .-]?[0-9]{4}|\+?[0-9](?:[ .-]?[0-9]){8,}`)
 
-	fixtureEmail = regexp.MustCompile(`@example\.com$`)
-	fixturePhone = "+1555000"
-	fixtureUUID  = regexp.MustCompile(`^00000000-0000-4000-8000-0000000000[0-9]{2}$`)
+	fixtureEmail = regexp.MustCompile(`@example\.(?:com|org|net)$`)
 )
 
 // scrubber swaps each real value for a fixture, the same value always for
@@ -48,12 +104,7 @@ func (s *scrubber) swap(kind string, fixture func(n int) string) func(string) st
 
 func (s *scrubber) text(v string) string {
 	v = tokenRe.ReplaceAllStringFunc(v, s.swap("token", func(n int) string { return fmt.Sprintf("tok_fixture_%d", n) }))
-	v = uuidRe.ReplaceAllStringFunc(v, func(u string) string {
-		if fixtureUUID.MatchString(u) {
-			return u
-		}
-		return s.swap("uuid", func(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-0000000000%02d", n) })(u)
-	})
+	v = uuidRe.ReplaceAllStringFunc(v, s.swap("uuid", func(n int) string { return fmt.Sprintf("uuid-fixture-%d", n) }))
 	v = emailRe.ReplaceAllStringFunc(v, func(e string) string {
 		if fixtureEmail.MatchString(e) {
 			return e
@@ -61,28 +112,7 @@ func (s *scrubber) text(v string) string {
 		return s.swap("email", func(n int) string { return fmt.Sprintf("person%d@example.com", n) })(e)
 	})
 	v = ibanRe.ReplaceAllStringFunc(v, s.swap("iban", func(n int) string { return fmt.Sprintf("IBAN-FIXTURE-%d", n) }))
-	return outsideUUIDs(v, func(part string) string {
-		return numberRe.ReplaceAllStringFunc(part, func(p string) string {
-			if strings.HasPrefix(p, fixturePhone) {
-				return p
-			}
-			return s.swap("number", func(n int) string { return fmt.Sprintf("%s%04d", fixturePhone, n) })(p)
-		})
-	})
-}
-
-// outsideUUIDs applies f to the parts of v between its uuids, which are
-// already fixtures by then: a uuid's digits aren't a phone number.
-func outsideUUIDs(v string, f func(string) string) string {
-	var b strings.Builder
-	last := 0
-	for _, m := range uuidRe.FindAllStringIndex(v, -1) {
-		b.WriteString(f(v[last:m[0]]))
-		b.WriteString(v[m[0]:m[1]])
-		last = m[1]
-	}
-	b.WriteString(f(v[last:]))
-	return b.String()
+	return numberRe.ReplaceAllStringFunc(v, s.swap("number", func(n int) string { return fmt.Sprintf("number-fixture-%d", n) }))
 }
 
 // value scrubs every string in a decoded JSON value, keys included.
@@ -177,7 +207,7 @@ func (r Replay) strings() ([]string, error) {
 		walk(v)
 		return nil
 	}
-	out = append(out, r.About)
+	out = append(out, r.About, r.Source)
 	if err := raw(r.Recorded); err != nil {
 		return nil, err
 	}
@@ -199,36 +229,17 @@ func (r Replay) strings() ([]string, error) {
 	return out, nil
 }
 
-// Check refuses a replay that holds an email address outside example.com, a
-// phone or card number outside the fixture range, an IBAN, a uuid that isn't
-// a fixture, or a token-shaped string. A person still reads a recorded replay
-// before it is committed: Check is the net, not the read.
+// Check refuses a replay that holds any shape on the refused list. A person
+// still reads a recorded replay before it is committed: Check is the net, not
+// the read.
 func Check(r Replay) error {
 	all, err := r.strings()
 	if err != nil {
 		return err
 	}
 	for _, s := range all {
-		for _, e := range emailRe.FindAllString(s, -1) {
-			if !fixtureEmail.MatchString(e) {
-				return fmt.Errorf("a replay holds an email address outside example.com")
-			}
-		}
-		for _, u := range uuidRe.FindAllString(s, -1) {
-			if !fixtureUUID.MatchString(u) {
-				return fmt.Errorf("a replay holds a uuid that isn't a fixture")
-			}
-		}
-		if tokenRe.MatchString(s) {
-			return fmt.Errorf("a replay holds a token-shaped string")
-		}
-		if ibanRe.MatchString(s) {
-			return fmt.Errorf("a replay holds an IBAN")
-		}
-		for _, n := range numberRe.FindAllString(uuidRe.ReplaceAllString(s, " "), -1) {
-			if !strings.HasPrefix(n, fixturePhone) {
-				return fmt.Errorf("a replay holds a phone or card number")
-			}
+		if what := Refuses(s); what != "" {
+			return fmt.Errorf("a replay holds %s", what)
 		}
 	}
 	return nil

@@ -96,7 +96,7 @@ func TestScrubLeavesOnlyFixtureValues(t *testing.T) {
 	}
 	// The same value gets the same fixture everywhere (the state and its
 	// copy in the read's result), so the chat still reads as one.
-	if n := strings.Count(string(b), "00000000-0000-4000-8000-000000000001"); n != 2 {
+	if n := strings.Count(string(b), "uuid-fixture-1"); n != 2 {
 		t.Fatalf("the taf's fixture id appears %d times, want 2: %s", n, b)
 	}
 	if !strings.Contains(string(b), "person1@example.com") {
@@ -111,15 +111,45 @@ func TestCheckRefusesEachKindOfRealValue(t *testing.T) {
 	for _, v := range []string{"someone@gmail.com", "+33 6 12 34 56 78", "06 12 34 56 78", "0612345678",
 		"ghp_abcdefghijklmnopqrstuvwx", "0123456789abcdef0123456789abcdef", "kiff_live_ab_cd", "kiff_oat_x",
 		"4242 4242 4242 4242", "4242424242424242", "FR76 3000 6000 0112 3456 7890 189", "DE89370400440532013000",
-		"7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d"} {
+		"7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d", "(415) 555-0132", "acct_1AbCdEfGhIjKlMnO", "cus_AbCdEfGhIjKl",
+		"whsec_abcdefghijklmnop1234", "sk-ant-api03-abcdefghijklmnop", "AIzaSyA1234567890abcdefghijklmnopqrstuv"} {
 		r := coachreplay.Replay{Turns: []coachreplay.Turn{{Text: "x " + v}}}
 		if coachreplay.Check(r) == nil {
 			t.Errorf("Check passed %q", v)
 		}
 	}
-	ok := coachreplay.Replay{Turns: []coachreplay.Turn{{Text: "mail person2@example.com, call +15550000001"}}}
+	ok := coachreplay.Replay{Turns: []coachreplay.Turn{{Text: "mail person2@example.com, call number-fixture-1, id uuid-fixture-2, key tok_fixture_3"}}}
 	if err := coachreplay.Check(ok); err != nil {
 		t.Errorf("Check refused fixture values: %v", err)
+	}
+	if coachreplay.Check(coachreplay.Replay{Source: "recorded from ana.real@gmail.com"}) == nil {
+		t.Error("Check didn't read the replay's source")
+	}
+}
+
+// The shared list's own cases (refused.json, the same as the runtime's): each
+// caught value is refused, each kept one isn't, and Scrub turns every caught
+// value into one Check passes.
+func TestTheSharedRefusedListHoldsOnItsOwnCases(t *testing.T) {
+	l := coachreplay.RefusedList()
+	if len(l.Refused) == 0 || len(l.Caught) == 0 || len(l.Kept) == 0 {
+		t.Fatal("refused.json has no patterns or no cases")
+	}
+	for _, v := range l.Caught {
+		if coachreplay.Refuses(v) == "" {
+			t.Errorf("caught case %q isn't refused", v)
+		}
+		s, err := coachreplay.Scrub(coachreplay.Replay{Turns: []coachreplay.Turn{{Text: "x " + v + " y"}}})
+		if err != nil {
+			t.Errorf("Scrub of %q: %v", v, err)
+		} else if strings.Contains(s.Turns[0].Text, v) {
+			t.Errorf("Scrub left %q", v)
+		}
+	}
+	for _, v := range l.Kept {
+		if what := coachreplay.Refuses(v); what != "" {
+			t.Errorf("kept case %q is refused as %s", v, what)
+		}
 	}
 }
 
