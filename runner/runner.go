@@ -451,6 +451,30 @@ func (rn *Runner) notHalted(ctx context.Context, tenant, agent string, created t
 // another invocation claimed first is left alone: run.ErrConflict, or
 // run.ErrTransition once it has moved on.
 func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agent.Event)) (run.Run, error) {
+	r, err := rn.execute(ctx, tenant, id, emit)
+	// A run another invocation claimed, or one that had already ended, ended there: logged
+	// there, never twice.
+	if !errors.Is(err, run.ErrConflict) && !errors.Is(err, run.ErrTransition) {
+		rn.logEnd(r)
+	}
+	return r, err
+}
+
+// logEnd writes a run's end to Log, when set and the run is final: what
+// started it and how it ended, as codes only, beside "run started", and like it
+// with no id and none of the run's input, output or error words. Every run an
+// invocation executes ends here once, a scheduled one included, so how runs end
+// can be counted from the logs. code is run.ErrorCode's: one of the AI's
+// failures (unavailable, a daily limit), empty for any other error.
+func (rn *Runner) logEnd(r run.Run) {
+	if rn.Log == nil || !r.Status.Final() {
+		return
+	}
+	rn.Log.Info("run ended", "trigger", string(r.Trigger), "status", string(r.Status), "stop", r.Stop,
+		"code", run.ErrorCode(r.Error), "refused", r.Refusal != "")
+}
+
+func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agent.Event)) (run.Run, error) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		deadline = rn.now().Add(MaxRun)
