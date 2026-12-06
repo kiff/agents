@@ -1,0 +1,179 @@
+package coachreplay_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiff/agents/agent"
+	"github.com/kiff/agents/eval/coachreplay"
+	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/session"
+	"github.com/kiff/agents/store/memory"
+	"github.com/kiff/agents/tool"
+)
+
+// A chat as a session keeps it: the owner asks, Coach reads the account's
+// state, then says what it found and drafts a card, which is refused.
+func keptChat(t *testing.T) []session.Event {
+	t.Helper()
+	var seq int64
+	ev := func(kind session.EventKind, body any) session.Event {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seq++
+		return session.Event{Run: "r1", Seq: seq, Kind: kind, Body: b}
+	}
+	return []session.Event{
+		ev(session.OwnerMessage, agent.TextBody{Text: "Set up my invoices taf; mail ana.real@gmail.com"}),
+		ev(session.ToolCall, agent.ToolCallBody{CallID: "c1", Tool: "tafs_state", Input: json.RawMessage(`{}`)}),
+		ev(session.ToolResult, agent.ToolResultBody{CallID: "c1", Tool: "tafs_state", Result: tool.Result{Text: `{"tafs":[{"id":"7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d"}],"grants":[]}`}}),
+		ev(session.AgentMessage, agent.TextBody{Text: "You have one taf. I'll draft its card."}),
+		ev(session.ToolCall, agent.ToolCallBody{CallID: "c2", Tool: "taf_dial", Input: json.RawMessage(`{"to":"ana.real@gmail.com","key":"sk_live_abcdefghijklmnop"}`)}),
+		ev(session.ToolResult, agent.ToolResultBody{CallID: "c2", Tool: "taf_dial", Result: tool.Result{Text: "refused: other_app_first", IsError: true}}),
+		ev(session.AgentMessage, agent.TextBody{Text: "That was refused: connect the other app first."}),
+	}
+}
+
+func TestAKeptChatBecomesTurnsWithTheirResults(t *testing.T) {
+	r, err := coachreplay.FromEvents(keptChat(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Turns) != 3 {
+		t.Fatalf("turns = %d (%+v), want 3: the state read, the text with its draft, the closing words", len(r.Turns), r.Turns)
+	}
+	if c := r.Turns[0].Calls; len(c) != 1 || c[0].Tool != "tafs_state" || r.Turns[0].Text != "" {
+		t.Fatalf("turn 1 = %+v, want only the state read", r.Turns[0])
+	}
+	t2 := r.Turns[1]
+	if t2.Text != "You have one taf. I'll draft its card." || len(t2.Calls) != 1 || t2.Calls[0].Result != "refused: other_app_first" || !t2.Calls[0].IsError {
+		t.Fatalf("turn 2 = %+v, want the text, then the refused draft", t2)
+	}
+	if r.Turns[2].Text == "" || len(r.Turns[2].Calls) != 0 {
+		t.Fatalf("turn 3 = %+v, want the closing words alone", r.Turns[2])
+	}
+	if !strings.Contains(string(r.State), `"tafs"`) {
+		t.Fatalf("state = %s, want the first tafs_state answer", r.State)
+	}
+}
+
+func TestAResultForACallNeverMadeIsRefused(t *testing.T) {
+	ev := keptChat(t)
+	if _, err := coachreplay.FromEvents(ev[2:]); err == nil {
+		t.Fatal("a result whose call isn't kept was accepted")
+	}
+}
+
+func TestScrubLeavesOnlyFixtureValues(t *testing.T) {
+	r, err := coachreplay.FromEvents(keptChat(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if coachreplay.Check(r) == nil {
+		t.Fatal("Check passed a replay with a real address and a live key")
+	}
+	s, err := coachreplay.Scrub(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(s)
+	for _, real := range []string{"ana.real@gmail.com", "sk_live_abcdefghijklmnop", "7d1e9c2a-4b3f-4e8a-9c1d-2f3e4a5b6c7d"} {
+		if strings.Contains(string(b), real) {
+			t.Fatalf("scrubbed replay still holds %q: %s", real, b)
+		}
+	}
+	// The same value gets the same fixture everywhere (the state and its
+	// copy in the read's result), so the chat still reads as one.
+	if n := strings.Count(string(b), "00000000-0000-4000-8000-000000000001"); n != 2 {
+		t.Fatalf("the taf's fixture id appears %d times, want 2: %s", n, b)
+	}
+	if !strings.Contains(string(b), "person1@example.com") {
+		t.Fatalf("the address wasn't swapped for a fixture: %s", b)
+	}
+	if err := coachreplay.Check(s); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckRefusesEachKindOfRealValue(t *testing.T) {
+	for _, v := range []string{"someone@gmail.com", "+33 6 12 34 56 78", "ghp_abcdefghijklmnopqrstuvwx", "0123456789abcdef0123456789abcdef"} {
+		r := coachreplay.Replay{Turns: []coachreplay.Turn{{Text: "x " + v}}}
+		if coachreplay.Check(r) == nil {
+			t.Errorf("Check passed %q", v)
+		}
+	}
+	ok := coachreplay.Replay{Turns: []coachreplay.Turn{{Text: "mail person2@example.com, call +15550000001"}}}
+	if err := coachreplay.Check(ok); err != nil {
+		t.Errorf("Check refused fixture values: %v", err)
+	}
+}
+
+// The replay through agents' real loop: the recorded turns are played as the
+// model, the recorded answers come back from the tools, and nothing differs.
+func TestARecordedChatReplaysThroughTheLoopWithNoModel(t *testing.T) {
+	r, err := coachreplay.FromEvents(keptChat(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := coachreplay.NewModel(r)
+	a := agent.Agent{Tenant: "t1", ID: "coach", Model: m, ModelID: "replay", MaxTokens: 1024, MaxCost: 1_000_000,
+		Tools: coachreplay.Tools(r, nil, false)}
+	out, _, err := agent.Run(context.Background(), a, recording(t), nil, "Set up my invoices taf.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Played() != 3 {
+		t.Fatalf("played %d turns, want 3", m.Played())
+	}
+	if d := m.Diffs(); len(d) != 0 {
+		t.Fatalf("the replay differs from the recording: %v", d)
+	}
+	if !strings.Contains(out.Text, "connect the other app first") {
+		t.Fatalf("the run ended %q, want the recorded closing words", out.Text)
+	}
+}
+
+// A changed answer is caught: here the draft is no longer refused.
+func TestAChangedAnswerIsADiff(t *testing.T) {
+	r, err := coachreplay.FromEvents(keptChat(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := coachreplay.NewModel(r)
+	changed := r
+	changed.Turns = append([]coachreplay.Turn(nil), r.Turns...)
+	changed.Turns[1].Calls = []coachreplay.Call{{Tool: "taf_dial", Input: r.Turns[1].Calls[0].Input, Result: "drafted"}}
+	a := agent.Agent{Tenant: "t1", ID: "coach", Model: m, ModelID: "replay", MaxTokens: 1024, MaxCost: 1_000_000,
+		Tools: coachreplay.Tools(changed, nil, false)}
+	if _, _, err := agent.Run(context.Background(), a, recording(t), nil, "Set up my invoices taf.", nil); err != nil {
+		t.Fatal(err)
+	}
+	d := m.Diffs()
+	if len(d) != 1 || !strings.Contains(d[0], "taf_dial") {
+		t.Fatalf("diffs = %v, want the draft's changed answer", d)
+	}
+}
+
+func recording(t *testing.T) *session.Recording {
+	t.Helper()
+	rec, err := session.NewRecorder(memory.New(), session.DefaultPolicy(30*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := rec.Open(context.Background(), "t1", "coach", session.KindChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rec.Start(context.Background(), s, "r1", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+var _ model.Model = (*coachreplay.Model)(nil)
