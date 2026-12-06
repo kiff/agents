@@ -307,8 +307,8 @@ jobs:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
       # Each connect chat's -max-cost is about 3 times the most one run of it spent in the 4 Dec Eval's private
-      # report (replays 0.38 and 0.42, desk and billing 0.23): a runaway still stops, and the ceiling a dispatch
-      # prints is near what a run may really spend. A step with no measured spend keeps its cap.
+      # report: a runaway still stops, and the ceiling a dispatch prints is near what a run may really spend.
+      # A step with no measured spend keeps its cap.
       - name: Replay, introductions from a list
         # A setup that failed an owner, run again (cmd/e2e -replay, replay.go):
         # a list of companies in the fake vendor's spreadsheet and drafts in

@@ -220,7 +220,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	regradeFile := fs.String("regrade", "", "a transcript a run wrote (-transcript): grade the taf's answers in it again with this head's judges "+
 		"(the taf's concise and after-approval rules, with -judge-model and -judge-price), and run nothing else. Needs ANTHROPIC_API_KEY. "+
 		"Its verdicts quote the chat, so never in CI")
-	maxCost := fs.Float64("max-cost", 3, "the most the whole test may spend on the model, in US dollars")
+	maxCost := fs.Float64("max-cost", 3, "the most each run of the test may spend on the model, in US dollars")
 	fs.BoolVar(&cfg.people, "people", false, "step 9 (kiff/tafs#294) instead of the taf's own checks: tafs cloud starts Setup's taf, it is shared with Support, "+
 		"and Maria and Luis (E2E_MARIA_*, E2E_LUIS_*) each see only their own use of it")
 	fs.BoolVar(&cfg.desk, "desk", false, "the second vendor (kiff/agents#293): Setup connects the fake vendor's support desk, a REST API by its key "+
@@ -1300,6 +1300,25 @@ func offersNumbers(options []option) bool {
 // they wrote instead), or else a message that starts the chat's next run.
 // msg is in the old "[type id] answer" form when it answers a card.
 func (t *test) reply(ctx context.Context, ch *chat.Chat, last runs.Run, msg string) (runs.Run, error) {
+	r, err := t.replyRun(ctx, ch, last, msg)
+	if err == nil {
+		if note := capStop(r); note != "" {
+			t.logf("%s", note)
+		}
+	}
+	return r, err
+}
+
+// capStop names a run its cost cap stopped, so a red step from the cap isn't
+// read as the agent's own fault. It says nothing of what the run spent.
+func capStop(r runs.Run) string {
+	if r.Stop != string(agent.CostCap) {
+		return ""
+	}
+	return fmt.Sprintf("run %s stopped at its cost cap (-max-cost): a red from here is the cap, not the agent's answer", r.ID)
+}
+
+func (t *test) replyRun(ctx context.Context, ch *chat.Chat, last runs.Run, msg string) (runs.Run, error) {
 	t.sent = append(t.sent, time.Now()) // the owner's message: their wait for words starts here
 	if last.Status == runs.Paused {
 		// Every card the run waits on is answered, each with its own answer
