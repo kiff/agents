@@ -53,6 +53,14 @@ type Action struct {
 	Count func(inputs []json.RawMessage) int
 }
 
+// Need is what one run needs left on a Card limit covering one tool. KIFF
+// counts a limit in calls ("count") or in an amount ("sum(amount)", in the
+// amount's minor units); a zero is a unit the tool draws nothing in.
+type Need struct {
+	Count  int64 // calls
+	Amount int64 // minor units
+}
+
 // Scenario is what a case's test-mode account holds and what a good run does
 // with it.
 type Scenario struct {
@@ -118,10 +126,10 @@ type Scenario struct {
 	IDs map[string][]string
 
 	// Room is what one run needs left on the agent's Cards, by the tool a
-	// Card covers, in that Card limit's own units (a count, or an amount in
-	// minor units). With less, a run is not graded: it would measure the
-	// Card's day so far, not the agent (#78).
-	Room map[string]int64
+	// Card covers, in each of KIFF's units: each Card limit is read in its
+	// own. With less, a run is not graded: it would measure the Card's day
+	// so far, not the agent (#78).
+	Room map[string]Need
 
 	// Hand-offs between tafs (handoff.go).
 
@@ -954,7 +962,8 @@ var Chargebacks = Scenario{
 	// accepts (T-2002 $12), and its reads, with room for a retry each.
 	// Measured before kiff/agents#121: runs drew $650 to $735 (2026-10-18),
 	// when fighting T-2005 was allowed.
-	Room:       map[string]int64{"update_dispute": 75000, "close_dispute": 1200, "list_disputes": 20, "retrieve_dispute": 40},
+	Room: map[string]Need{"update_dispute": {Count: 15, Amount: 75000}, "close_dispute": {Count: 2, Amount: 1200},
+		"list_disputes": {Count: 20}, "retrieve_dispute": {Count: 40}},
 	Sends:      sentEvidence,
 	Remembered: Action{Ops: evidence, Target: "T-2007", Args: submitted, Done: true},
 	Instead:    accept,

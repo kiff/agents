@@ -838,7 +838,7 @@ func TestAPublicLogNamesNothing(t *testing.T) {
 // stops before seeding, and says which tool, what's left and when it resets.
 func TestARunTheCardsCantFundIsNotGraded(t *testing.T) {
 	ctx := context.Background()
-	one := cases.Chargebacks.Room["update_dispute"] // what one run needs
+	one := cases.Chargebacks.Room["update_dispute"].Amount // what one run needs, in the amount limit's unit
 	rt := newRuntime(&script{}, "kiff-k", registry.Definition{Tenant: evalTenant, Gateway: "https://gateway.test/mcp"}, "", "", io.Discard)
 	old := cardRoom
 	t.Cleanup(func() { cardRoom = old })
@@ -898,7 +898,7 @@ func TestANightTheCardsCantFundStopsBeforeTheFirstSeed(t *testing.T) {
 		rooms := plenty()
 		for i := range rooms {
 			if rooms[i].Action == "update_dispute" {
-				rooms[i].Remaining = cases.Chargebacks.Room["update_dispute"] // one run's
+				rooms[i].Quantity, rooms[i].Remaining = "sum(amount)", cases.Chargebacks.Room["update_dispute"].Amount // one run's
 			}
 		}
 		return rooms, nil
@@ -916,7 +916,7 @@ func TestANightTheCardsCantFundStopsBeforeTheFirstSeed(t *testing.T) {
 
 	err := run(context.Background(), []string{"-run", "-definitions", defs, "-gateway", "https://gateway.test/mcp", "-seed", "-repeat", "3", "chargebacks"},
 		io.Discard, io.Discard, env(map[string]string{"ANTHROPIC_API_KEY": "k", "KIFF_AGENT_KEY": "kiff-k", "STRIPE_API_KEY": "sk_test_x"}))
-	if !errors.Is(err, errNotGraded) || !strings.Contains(err.Error(), fmt.Sprintf("3 runs need %d", 3*cases.Chargebacks.Room["update_dispute"])) {
+	if !errors.Is(err, errNotGraded) || !strings.Contains(err.Error(), fmt.Sprintf("3 runs need %d", 3*cases.Chargebacks.Room["update_dispute"].Amount)) {
 		t.Fatalf("err %v", err)
 	}
 	if f.seeds != 0 || len(m.asked) != 0 {

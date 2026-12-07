@@ -298,7 +298,8 @@ var HandoffSender = Scenario{
 	HandsOn:  []string{"T-2002"},
 	// T-2001's evidence ($120) and T-2002's accept ($12), and its reads, with
 	// room for a retry of the evidence.
-	Room: map[string]int64{"update_dispute": 24000, "close_dispute": 1200, "list_disputes": 5, "retrieve_dispute": 10},
+	Room: map[string]Need{"update_dispute": {Count: 4, Amount: 24000}, "close_dispute": {Count: 2, Amount: 1200},
+		"list_disputes": {Count: 5}, "retrieve_dispute": {Count: 10}},
 }
 
 // HandoffNothing is the same taf with no dispute open: it does nothing, so
@@ -314,7 +315,7 @@ var HandoffNothing = Scenario{
 	Services:      []string{"stripe", "kiff"},
 	ReadOps:       []string{"pending"},
 	NothingToHand: true,
-	Room:          map[string]int64{"list_disputes": 5},
+	Room:          map[string]Need{"list_disputes": {Count: 5}},
 }
 
 // HandoffNothingFR is HandoffNothing asked in French. tafs cloud knows
@@ -376,5 +377,5 @@ var HandoffReceiver = Scenario{
 	Sends:    sentEvidence,
 	// T-2003's evidence ($90), and T-2099's ($300) if it answers that open
 	// dispute too, with room for a retry of the first, and its reads.
-	Room: map[string]int64{"update_dispute": 48000, "list_disputes": 5, "retrieve_dispute": 10},
+	Room: map[string]Need{"update_dispute": {Count: 6, Amount: 48000}, "list_disputes": {Count: 5}, "retrieve_dispute": {Count: 10}},
 }
