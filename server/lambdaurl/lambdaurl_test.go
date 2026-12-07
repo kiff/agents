@@ -278,6 +278,41 @@ func TestAuthTrustsTheTenantOnlyFromACallerRole(t *testing.T) {
 	}
 }
 
+// A tenant id that is also a blob-store prefix, or that holds a "/", is
+// refused from tafs cloud's own role too: erasing that account would delete
+// by "<tenant>/", which would be every account's delivered files or exports.
+// Each refusal names its check.
+func TestAuthRefusesATenantThatIsABlobPrefix(t *testing.T) {
+	auth, err := lambdaurl.Auth([]string{role})
+	if err != nil {
+		t.Fatal(err)
+	}
+	as := func(tenant string) error {
+		r, err := lambdaurl.Request(ctx, event("GET", "/agents", "", map[string]string{"kiff-tenant": tenant}, role+"tafs-cloud-fn"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = auth(r)
+		return err
+	}
+	for tenant, check := range map[string]string{
+		"exports":      "reserved_tenant",
+		"delivered":    "reserved_tenant",
+		"exports/t2":   "tenant_has_slash",
+		"t1/../t2":     "tenant_has_slash",
+		"delivered/t2": "tenant_has_slash",
+	} {
+		if err := as(tenant); err == nil || !strings.Contains(err.Error(), "("+check+")") {
+			t.Errorf("tenant %q: %v, want refused by %s", tenant, err, check)
+		}
+	}
+	for _, tenant := range []string{"t1", "exports-co", "my-delivered", "Exports"} {
+		if err := as(tenant); err != nil {
+			t.Errorf("tenant %q refused: %v", tenant, err)
+		}
+	}
+}
+
 func TestAuthRefusesARoleThatCouldMatchOthers(t *testing.T) {
 	for _, r := range []string{
 		"",
