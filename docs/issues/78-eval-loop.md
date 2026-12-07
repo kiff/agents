@@ -184,6 +184,21 @@ eval: chargebacks: not graded: update_dispute has 1000 of 1000000 left on its Ca
 Found on 2026-10-18: a day of by-hand runs used up the test agent's $10,000
 of evidence, and the runs after scored 0.44 for that alone.
 
+**A run the Card closes isn't graded either.** Since K4, a kind of call
+(irreversible, delete, money) is closed on a Card until its owner opens it;
+KIFF's draft opens what an owner's tools need, and a Card made by hand before
+K4 doesn't. When KIFF refuses a call the case expects with
+`blocked: mandate_category_closed`, the run measured the Card, not the agent:
+`eval -run` names the case and the tool, grades none of that case's runs, and
+ends red after writing the other cases' results.
+
+```
+eval: door-accept: not graded: KIFF refused close_dispute as closed on the agent's Card (mandate_category_closed), so run 1 measured the Card, not the agent; the Card has to open its class, as KIFF's draft opens it on an owner's
+```
+
+Found on 2026-12-07: door-accept and chargebacks scored "does the job" in 0
+of 3 runs each, every one a `close_dispute` the test agent's Card refused.
+
 **A hand-off between tafs, from each side** (`eval/cases/handoff.go`,
 kiff/tafs#760). A taf's result can go to another taf as its work: the taf
 ends its result with a section headed "Hand-off", and tafs cloud gives that
