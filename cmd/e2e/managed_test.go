@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -63,5 +64,47 @@ func TestTheOwnerDeclinesARealAppsManagedSignIn(t *testing.T) {
 	tt.cfg.stripeKey = "sk_test_x"
 	if w := tt.ownerWords(ctx, component{Type: "approval", ID: "c5", Grant: "g_sheets"}); w != "" {
 		t.Fatalf("a person's run declined it: %q", w)
+	}
+}
+
+// The intros-hold owner holds an app's first approval before anything else
+// (holdsFirst): ownerWords asks it first, so a managed app's approval that the
+// owner holds is held, not declined, and the next one is declined.
+func TestTheOwnersHoldComesBeforeTheDecline(t *testing.T) {
+	grants := `{"grants":[{"id":"g_sheets","status":"pending","request":{"kind":"provider","connector":{"provider":"composio","toolkit":"googlesheets","title":"Google Sheets"}}}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(grants))
+	}))
+	defer srv.Close()
+	const hold = "Not this one yet: connect the other app first."
+	tt := &test{tenant: "t1", out: &redacting{w: io.Discard, ci: true}, cfg: config{log: io.Discard, replay: &replay{hold: hold}},
+		phone: &phone{Planque: &client{Base: srv.URL, HTTP: srv.Client()}, Tenant: "t1"}}
+	ctx := context.Background()
+	if w := tt.ownerWords(ctx, component{Type: "approval", ID: "c1", Grant: "g_sheets"}); w != hold || len(tt.managedOffers) != 0 {
+		t.Fatalf("the first approval: %q, declined %v; want the hold's words", w, tt.managedOffers)
+	}
+	if w := tt.ownerWords(ctx, component{Type: "approval", ID: "c2", Grant: "g_sheets"}); !strings.Contains(w, "I don't use Google Sheets") {
+		t.Fatalf("once held, the managed sign-in is declined: %q", w)
+	}
+}
+
+// The declined sign-ins reach the public log: scenario prints managedLine to
+// the run's log, beside the drafts tafs cloud's check refused.
+func TestTheDeclinedSignInsAreInThePublicLog(t *testing.T) {
+	b, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.ReplaceAll(string(b), "\r\n", "\n")
+	_, body, ok := strings.Cut(s, "\nfunc (t *test) scenario(ctx context.Context, m model.Model) error {\n")
+	if !ok {
+		t.Fatal("main.go has no scenario")
+	}
+	body, _, _ = strings.Cut(body, "\n}\n")
+	refused := strings.Index(body, "fmt.Fprintln(t.cfg.log, refusalsLine(t.draftRefusals))")
+	managed := strings.Index(body, "fmt.Fprintln(t.cfg.log, managedLine(t.managedOffers))")
+	if refused < 0 || managed < 0 {
+		t.Fatalf("scenario doesn't print the declined sign-ins to the run's log beside the refused drafts (refused %d, managed %d)", refused, managed)
 	}
 }
