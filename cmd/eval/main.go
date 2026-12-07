@@ -168,7 +168,10 @@ var errNotGraded = errors.New("not graded")
 // than the case needs, a run would measure the Card's day so far, not the
 // agent. It checks runs of them at once, before the first: a night is funded
 // in full or doesn't start, so no graded run's results are lost to a later
-// one that couldn't run. Every limit covering an action must have the room.
+// one that couldn't run. Every limit covering an action must have the room,
+// read in its own unit: a count total in calls, an amount total in the
+// amount; a total in any other unit is not read as room, so the run isn't
+// graded (room_unit_unknown).
 func (rt *runtime) checkRoom(ctx context.Context, s cases.Scenario, runs int) error {
 	if len(s.Room) == 0 {
 		return nil
@@ -183,12 +186,22 @@ func (rt *runtime) checkRoom(ctx context.Context, s cases.Scenario, runs int) er
 	}
 	slices.Sort(actions)
 	for _, action := range actions {
-		need, found := s.Room[action]*int64(runs), false
+		found := false
 		for _, r := range rooms {
 			if r.Action != action {
 				continue
 			}
 			found = true
+			var need int64
+			switch r.Quantity {
+			case "count":
+				need = s.Room[action].Count * int64(runs)
+			case "sum(amount)":
+				need = s.Room[action].Amount * int64(runs)
+			default:
+				return fmt.Errorf("%s: %w (room_unit_unknown): %s's Card has a %s %s total, and the case says what a run needs only in calls and amount",
+					s.Name, errNotGraded, action, r.Quantity, r.Window)
+			}
 			if r.Remaining < need {
 				resets := ""
 				if !r.ResetsAt.IsZero() {
