@@ -196,17 +196,22 @@ func (s Suites) Asked(asked string) (string, error) {
 // suites reads it: how each of its steps ended, and the suites the changes
 // since it touch (For over kiff/tafs' definition sources from its
 // eval/tafs.ref to this run's, and over kiff/agents from its commit to this
-// one's).
+// one's). NotMeasured names its steps that ended as not measured
+// (infra/eval-verdict.sh's annotation): whatever such a step's conclusion
+// reads, it has no verdict, so the suite has nothing to carry from that run.
 type EarlierRun struct {
-	ID      int64             `json:"id"`
-	Steps   map[string]string `json:"steps"`
-	Touched []string          `json:"touched"`
+	ID          int64             `json:"id"`
+	Steps       map[string]string `json:"steps"`
+	Touched     []string          `json:"touched"`
+	NotMeasured []string          `json:"not_measured,omitempty"`
 }
 
 // Carry decides a run of some suites (measured) for the Upgrade gate: each
 // other suite counts when the newest earlier run that measured it passed
 // every one of its steps, and nothing since touched it. A suite that ran
-// there and failed stays red; a change since sends it back to be run. It
+// there and failed stays red, and so does one that wasn't measured there: a
+// step that measured nothing is never a pass, and an older pass doesn't stand
+// in for it. A change since sends it back to be run. It
 // returns the run each suite was carried from, and why the ones that
 // weren't fell short, so a run that counts names where each verdict came
 // from.
@@ -218,8 +223,12 @@ func (s Suites) Carry(measured []string, runs []EarlierRun) (from map[string]int
 		}
 		short[name] = "no earlier run on main measured it"
 		for _, r := range runs {
-			ran, passed := false, true
+			ran, passed, measured := false, true, true
 			for _, step := range s.Suites[name].Steps {
+				if slices.Contains(r.NotMeasured, step) {
+					ran, passed, measured = true, false, false
+					continue
+				}
 				switch r.Steps[step] {
 				case "", "skipped":
 				case "success":
@@ -234,6 +243,8 @@ func (s Suites) Carry(measured []string, runs []EarlierRun) (from map[string]int
 			switch {
 			case slices.Contains(r.Touched, All) || slices.Contains(r.Touched, name):
 				short[name] = fmt.Sprintf("changed since run %d measured it", r.ID)
+			case !measured:
+				short[name] = fmt.Sprintf("it wasn't measured in run %d", r.ID)
 			case !passed:
 				short[name] = fmt.Sprintf("it failed in run %d", r.ID)
 			default:

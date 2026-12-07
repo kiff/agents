@@ -3,7 +3,8 @@
 # step): the run counts when every suite it didn't measure passed in the
 # newest earlier run on main that measured it, and nothing since touched it
 # (cmd/evalsuites -carry, eval.Suites.Carry). So a red suite is rerun alone
-# and the rest of a full run's verdict stands, until a change touches it.
+# and the rest of a full run's verdict stands, until a change touches it. A
+# suite that wasn't measured (infra/eval-verdict.sh) has no verdict to carry.
 #
 #	infra/eval-carry.sh <suites as eval.yml's steps read them, ",connect,">
 #
@@ -65,7 +66,15 @@ while read -r id sha started; do
   # success, success over skipped.
   steps=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$id/jobs" --jq '[.jobs[].steps[] | {name, c: (.conclusion // "")}]
     | group_by(.name) | map({(.[0].name): ([.[].c] | if any(. != "success" and . != "skipped" and . != "") then (map(select(. != "success" and . != "skipped" and . != ""))[0]) elif any(. == "success") then "success" else "skipped" end)}) | add // {}')
-  earlier=$(jq -c --argjson id "$id" --argjson steps "$steps" --argjson touched "$touched" '. + [{id: $id, steps: $steps, touched: $touched}]' <<<"$earlier")
+  # Its steps that ended as not measured (infra/eval-verdict.sh's annotation: title "not measured", the step's
+  # name before the first ": "). Such a step has no verdict, whatever its conclusion reads, so its suite carries
+  # nothing from this run. An annotation that can't be read fails this script, and the run doesn't count.
+  not_measured=$(for job in $(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$id/jobs" --jq '.jobs[].id'); do
+    gh api "repos/${GITHUB_REPOSITORY}/check-runs/$job/annotations?per_page=100" --paginate \
+      --jq '.[] | select(.title == "not measured") | .message | split(": ")[0]'
+  done | jq -R . | jq -s .)
+  earlier=$(jq -c --argjson id "$id" --argjson steps "$steps" --argjson touched "$touched" --argjson nm "$not_measured" \
+    '. + [{id: $id, steps: $steps, touched: $touched, not_measured: $nm}]' <<<"$earlier")
 done <<<"$runs"
 
 echo "$earlier" | "$bin" -carry -asked "$list" | tee -a "$GITHUB_STEP_SUMMARY"

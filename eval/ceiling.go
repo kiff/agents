@@ -18,7 +18,9 @@ const (
 var (
 	stepName = regexp.MustCompile(`^\s*- name: (.+?)\s*$`)
 	maxCost  = regexp.MustCompile(`-max-cost (\d+(?:\.\d+)?)`)
-	report   = regexp.MustCompile(`-report \S+((?: [a-z0-9-]+)+)\s*$`)
+	// The cases end the command, before the `|| status=$?` a quality step keeps its exit status with
+	// (infra/eval-verdict.sh).
+	report = regexp.MustCompile(`-report \S+((?: [a-z0-9-]+)+)(?: \|\| status=\$\?)?\s*$`)
 )
 
 // Ceiling is what a run of these suites may spend on its agents' runs, in
