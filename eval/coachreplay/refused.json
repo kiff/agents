@@ -1,5 +1,5 @@
 {
-  "about": "What a Coach replay (contracts/coach-replays) may never hold, since it lands in a public tree: one shared list, read by tafs cloud's replay test and by the agents service's replay check, so both refuse the same shapes. Each pattern is written for both JavaScript and Go (RE2: no lookbehind). An address is refused unless its domain is example.com, example.org or example.net. `caught` and `kept` are checked against the patterns on both sides.",
+  "about": "What a Coach replay (contracts/coach-replays) may never hold, since it lands in a public tree: one shared list, read by tafs cloud's replay test and by the agents service's replay check, so both refuse the same shapes. Each pattern is written for both JavaScript and Go (RE2: no lookbehind). A reader in JavaScript compiles each with the u flag: without it, \\p{Nd} is the letters p{Nd} and no digit at all, so a phone number passes with no error (Go reads \\p{Nd} as any script's digit as it is). An address is refused unless its domain is example.com, example.org or example.net. `caught` and `kept` are checked against the patterns on both sides.",
   "address": "[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})",
   "address_allowed": "(^|\\.)example\\.(com|org|net)$",
   "refused": [
