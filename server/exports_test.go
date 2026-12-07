@@ -205,6 +205,33 @@ func TestAnExportGoesAfterADayAndWithItsTenant(t *testing.T) {
 	}
 }
 
+// Deleting the account (DELETE /tenant) takes its exports with it, records
+// and bytes, and leaves another account's.
+func TestDeletingAnAccountTakesItsExports(t *testing.T) {
+	f := newRunFixture(t)
+	svc, blobs := f.withExports()
+	decl, data := zipDeclared()
+	ids := map[string]string{}
+	for _, tenant := range []string{"t1", "t2"} {
+		code, body := f.do(tenant, "POST", "/exports?by=member:ana", decl)
+		f.want(201, code, body, tenant+"'s export")
+		ids[tenant] = body["export"].(map[string]any)["id"].(string)
+		_ = blobs.Put(context.Background(), "exports/"+tenant+"/"+ids[tenant], exports.MediaType, data)
+	}
+	if code, body := f.do("t1", "DELETE", "/tenant", nil); code != http.StatusNoContent {
+		t.Fatalf("erasing t1: %d %v", code, body)
+	}
+	if left, err := svc.Store.List(context.Background(), "t1"); err != nil || len(left) != 0 {
+		t.Errorf("t1's export records after its erasure: %+v, %v", left, err)
+	}
+	if keys := blobs.Keys(); len(keys) != 1 || keys[0] != "exports/t2/"+ids["t2"] {
+		t.Errorf("bytes after erasing t1: %v; want t2's alone", keys)
+	}
+	if code, body := f.do("t2", "GET", "/exports/"+ids["t2"]+"/download?by=member:ana", nil); code != 200 {
+		t.Errorf("t2's export after t1's erasure: %d %v", code, body)
+	}
+}
+
 func attachDeclared(m map[string]any) attach.Declared {
 	return attach.Declared{MediaType: m["media_type"].(string), Name: m["name"].(string), Size: int64(m["size"].(int)), SHA256: m["sha256"].(string)}
 }
