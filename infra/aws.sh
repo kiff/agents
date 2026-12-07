@@ -22,6 +22,9 @@
 #                        the week a record outlives it). The files tafs' runs
 #                        deliver are under delivered/: the sweep removes each
 #                        30 days on, and their own rule anything left at 31.
+#                        People's data exports are under exports/: the sweep
+#                        removes each a day on, and their own rule anything
+#                        left at 2.
 #
 # Secrets (made by a person or by tafs cloud, never by this script, except the
 # model key below):
@@ -264,7 +267,7 @@ aws s3api put-bucket-ownership-controls --bucket "$ATTACHMENTS" --ownership-cont
 aws s3api put-bucket-encryption --bucket "$ATTACHMENTS" --server-side-encryption-configuration \
   '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
 aws s3api put-bucket-lifecycle-configuration --bucket "$ATTACHMENTS" --lifecycle-configuration \
-  '{"Rules":[{"ID":"leftovers-38-days","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":38},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":1}},{"ID":"delivered-31-days","Status":"Enabled","Filter":{"Prefix":"delivered/"},"Expiration":{"Days":31}}]}'
+  '{"Rules":[{"ID":"leftovers-38-days","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":38},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":1}},{"ID":"delivered-31-days","Status":"Enabled","Filter":{"Prefix":"delivered/"},"Expiration":{"Days":31}},{"ID":"exports-2-days","Status":"Enabled","Filter":{"Prefix":"exports/"},"Expiration":{"Days":2}}]}'
 bucket_policy "$ATTACHMENTS" '{"Version":"2012-10-17","Statement":[{"Sid":"tls-only","Effect":"Deny","Principal":"*","Action":"s3:*",
  "Resource":["arn:aws:s3:::'"$ATTACHMENTS"'","arn:aws:s3:::'"$ATTACHMENTS"'/*"],"Condition":{"Bool":{"aws:SecureTransport":"false"}}}]}'
 

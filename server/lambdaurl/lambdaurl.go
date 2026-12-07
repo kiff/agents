@@ -21,12 +21,35 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 
+	"github.com/kiff/agents/exports"
+	"github.com/kiff/agents/files"
 	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/server"
 )
 
 // TenantHeader is the header a verified caller names the tenant in.
 const TenantHeader = "Kiff-Tenant"
+
+// reservedTenants are the tenant ids that are also a blob-store prefix of
+// their own. An account's attachments are under "<tenant>/", and removing an
+// account or an agent deletes by that prefix, so an account with one of these
+// ids would reach every account's delivered files or exports.
+var reservedTenants = []string{strings.TrimSuffix(files.Prefix, "/"), strings.TrimSuffix(exports.Prefix, "/")}
+
+// tenantKeyable refuses a tenant id that isn't one blob-store path part of
+// its own: one of reservedTenants, or one with a "/" that would reach into
+// another prefix. Each refusal says which check refused.
+func tenantKeyable(tenant string) error {
+	for _, r := range reservedTenants {
+		if tenant == r {
+			return fmt.Errorf("lambdaurl: tenant refused (reserved_tenant): %q is a blob-store prefix", r)
+		}
+	}
+	if strings.Contains(tenant, "/") {
+		return errors.New("lambdaurl: tenant refused (tenant_has_slash): a tenant id is one path part")
+	}
+	return nil
+}
 
 type callerKey struct{}
 
@@ -181,6 +204,9 @@ func Auth(roles []string) (func(*http.Request) (server.Caller, error), error) {
 		tenant := req.Header.Get(TenantHeader)
 		if tenant == "" {
 			return server.Caller{}, errors.New("lambdaurl: no tenant header")
+		}
+		if err := tenantKeyable(tenant); err != nil {
+			return server.Caller{}, err
 		}
 		return server.Caller{Tenant: tenant, Role: role}, nil
 	}, nil
