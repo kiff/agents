@@ -46,11 +46,30 @@ func TestANotMeasuredSuiteEndsItsStepRed(t *testing.T) {
 		if !ok || !strings.Contains(script, "not measured") && !strings.Contains(script, "infra/eval-verdict.sh not-measured") {
 			continue
 		}
-		saying++
-		for _, l := range strings.Split(script, "\n") {
-			if strings.TrimSpace(l) == "exit 0" {
-				t.Errorf("%q ends with exit 0 in a script that can say \"not measured\": that reads as a pass", name)
+		if strings.Contains(script, "infra/eval-verdict.sh not-measured") {
+			saying++
+		}
+		if regexp.MustCompile(`\bexit +0\b`).MatchString(script) {
+			t.Errorf("%q has an exit 0 in a script that can say \"not measured\": that reads as a pass", name)
+		}
+		// A not-measured branch is the verdict alone: anything before it, such as an echo and an exit, could end the
+		// step first. Each if-branch that names not-measured, from its then to its fi:
+		branches := regexp.MustCompile(`; then\n((?:            .*\n)*?)          fi\n`).FindAllStringSubmatch(script, -1)
+		says := 0
+		for _, m := range branches {
+			if !strings.Contains(m[1], "not-measured") && !strings.Contains(m[1], "not measured") {
+				continue
 			}
+			says++
+			body := strings.Split(strings.TrimSuffix(m[1], "\n"), "\n")
+			if len(body) != 1 || !strings.HasPrefix(strings.TrimSpace(body[0]), "infra/eval-verdict.sh not-measured ") {
+				t.Errorf("%q has a not-measured branch that does more than say so through infra/eval-verdict.sh:\n%s", name, m[1])
+			}
+		}
+		if says == 0 && strings.Contains(script, "infra/eval-verdict.sh not-measured") {
+			t.Errorf("%q can say \"not measured\" outside an if-branch this test reads", name)
+		}
+		for _, l := range strings.Split(script, "\n") {
 			if strings.Contains(l, "::notice::") && strings.Contains(l, "not measured") {
 				t.Errorf("%q says \"not measured\" as a notice, not through infra/eval-verdict.sh: %s", name, strings.TrimSpace(l))
 			}

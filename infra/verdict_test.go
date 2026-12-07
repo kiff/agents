@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -88,5 +89,35 @@ func TestNoSuiteStepNameHasAColon(t *testing.T) {
 	}
 	if n < 9 {
 		t.Fatalf("read %d steps from suites.json", n)
+	}
+}
+
+// eval-carry.sh finds a not-measured step by the annotation's title, so it
+// reads the title eval-verdict.sh writes. Each job's read can fail the carry
+// on its own: a command substitution doesn't inherit -e, and in a pipeline
+// only the loop's last read would count.
+func TestTheCarryReadsWhatTheVerdictWrites(t *testing.T) {
+	verdict, err := os.ReadFile("eval-verdict.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	carry, err := os.ReadFile("eval-carry.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrote := regexp.MustCompile(`::error title=([^:]+)::\$step: `).FindStringSubmatch(string(verdict))
+	read := regexp.MustCompile(`select\(\.title == "([^"]+)"\) \| \.message \| split\(": "\)\[0\]`).FindStringSubmatch(string(carry))
+	if wrote == nil || read == nil || wrote[1] != read[1] {
+		t.Fatalf("eval-verdict.sh writes the title %v, eval-carry.sh reads %v", wrote, read)
+	}
+	loop := regexp.MustCompile(`(?s)not_measured=\$\(for job in (\S+); do\n(.*?)\n  done \|`).FindStringSubmatch(string(carry))
+	if loop == nil {
+		t.Fatal("eval-carry.sh has no loop over the jobs' annotations")
+	}
+	if strings.Contains(loop[1], "$(") {
+		t.Errorf("the jobs are listed inside the loop's header, %s: a list that can't be read is an empty one", loop[1])
+	}
+	if !strings.HasSuffix(strings.TrimSpace(loop[2]), "|| exit 1") {
+		t.Errorf("a job's annotations that can't be read don't fail the carry:\n%s", loop[2])
 	}
 }

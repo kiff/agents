@@ -68,10 +68,12 @@ while read -r id sha started; do
     | group_by(.name) | map({(.[0].name): ([.[].c] | if any(. != "success" and . != "skipped" and . != "") then (map(select(. != "success" and . != "skipped" and . != ""))[0]) elif any(. == "success") then "success" else "skipped" end)}) | add // {}')
   # Its steps that ended as not measured (infra/eval-verdict.sh's annotation: title "not measured", the step's
   # name before the first ": "). Such a step has no verdict, whatever its conclusion reads, so its suite carries
-  # nothing from this run. An annotation that can't be read fails this script, and the run doesn't count.
-  not_measured=$(for job in $(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$id/jobs" --jq '.jobs[].id'); do
+  # nothing from this run. A job list or any job's annotations that can't be read fail this script, and the run
+  # doesn't count: a command substitution doesn't inherit -e, so each read exits on its own failure.
+  jobs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$id/jobs" --jq '.jobs[].id')
+  not_measured=$(for job in $jobs; do
     gh api "repos/${GITHUB_REPOSITORY}/check-runs/$job/annotations?per_page=100" --paginate \
-      --jq '.[] | select(.title == "not measured") | .message | split(": ")[0]'
+      --jq '.[] | select(.title == "not measured") | .message | split(": ")[0]' || exit 1
   done | jq -R . | jq -s .)
   earlier=$(jq -c --argjson id "$id" --argjson steps "$steps" --argjson touched "$touched" --argjson nm "$not_measured" \
     '. + [{id: $id, steps: $steps, touched: $touched, not_measured: $nm}]' <<<"$earlier")
