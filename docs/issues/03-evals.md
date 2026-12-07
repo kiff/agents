@@ -190,6 +190,7 @@ infra/eval-stripemcp.sh down
 | an interrupt stops the run at its next checkpoint, CANCELLED | `cmd/eval` `TestAnInterruptStopsTheRun` |
 | after an interrupt no later case starts; the graded ones are printed, the rest named | `TestAnInterruptStartsNoLaterCase` |
 | `-notes`: the case's note is in the agent's memory before the run; a case without one has none | `TestTheOwnersNoteIsInMemory` |
+| A run whose expected write KIFF refused as closed on the agent's Card (`blocked: mandate_category_closed`) measured the Card, not the agent: it isn't graded, nor are the case's runs after it, and the command ends red naming the case and the tool, never an item | `cmd/eval` `TestARunTheCardClosesIsNotGraded`, `eval/cases` `TestAnExpectedCallClosedOnTheCardIsNamed` |
 
 The case tests are the **smoke cases**. They run in the Go workflow on every
 PR.

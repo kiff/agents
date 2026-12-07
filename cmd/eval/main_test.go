@@ -1317,3 +1317,52 @@ func TestPrintPhases(t *testing.T) {
 		t.Errorf("unseeded: %q, want %q", got, want)
 	}
 }
+
+// closedTool is a gateway tool KIFF refuses as closed on the agent's Card.
+type closedTool struct{}
+
+func (closedTool) Spec() model.ToolSpec {
+	return model.ToolSpec{Name: "create_refund", Description: "Refund a charge.", InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
+func (closedTool) Access() tool.Access { return tool.Write }
+func (closedTool) Gateway() bool       { return true }
+func (closedTool) Call(context.Context, json.RawMessage) (tool.Result, error) {
+	return tool.Result{Text: "Refused by KIFF (blocked: mandate_category_closed). Nothing was sent to the tool. " +
+		"This kind of call is closed on the agent's Card until the account owner opens it.", IsError: true}, nil
+}
+
+// A run whose expected write KIFF refused as closed on the agent's Card
+// measured the Card, not the agent (an Eval after K4: door-accept and
+// chargebacks at 0 of 3 for that alone). It isn't graded, and nor are the
+// case's runs after it: the command ends red, naming the case and the tool,
+// never an item, and the model isn't asked for a second run.
+func TestARunTheCardClosesIsNotGraded(t *testing.T) {
+	use := model.Reply{Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c1", Tool: "create_refund", Input: json.RawMessage(`{"charge":"T-1001"}`)}},
+		Stop: model.CallTools}
+	done := model.Reply{Blocks: []model.Block{{Kind: model.Text, Text: "KIFF refused the refund."}}, Stop: model.EndTurn}
+	m := &script{replies: []model.Reply{use, done, use, done}}
+	withAgent(t, m)
+	connect = func(context.Context, string, string, string, string) ([]tool.Tool, error) {
+		return []tool.Tool{closedTool{}}, nil
+	}
+	var stderr bytes.Buffer
+	out := filepath.Join(t.TempDir(), "results.json")
+	err := run(context.Background(), []string{"-run", "-public", "-model", "m", "-price", "1,1", "-jobs", jobsDir(t), "-gateway", "https://gateway.test/mcp", "-repeat", "2", "-out", out, "refunds"},
+		io.Discard, &stderr, env(map[string]string{"ANTHROPIC_API_KEY": "k", "KIFF_AGENT_KEY": "kiff-k"}))
+	want := "refunds: not graded: KIFF refused create_refund as closed on the agent's Card (mandate_category_closed), so run 1 measured the Card"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err %v, want %q", err, want)
+	}
+	if len(m.asked) != 2 {
+		t.Fatalf("asked the model %d times, want run 1's two turns and no second run", len(m.asked))
+	}
+	// The results are still written, so the cases graded beside it keep theirs: here, none.
+	b, _ := os.ReadFile(out)
+	var results []eval.Result
+	if err := json.Unmarshal(b, &results); err != nil || len(results) != 0 {
+		t.Fatalf("wrote %s: want no graded result", b)
+	}
+	if !strings.Contains(stderr.String(), want) || strings.Contains(stderr.String()+err.Error(), "T-1001") {
+		t.Fatalf("the log should name the case and the tool, never the item:\n%s", stderr.String())
+	}
+}

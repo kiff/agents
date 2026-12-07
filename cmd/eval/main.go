@@ -818,8 +818,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 	}
 
 	var results []eval.Result
-	var skipped []string // cases an interrupt kept from starting
-	var account *desk    // the test account, for a desk case: signed in at its first run
+	var skipped []string   // cases an interrupt kept from starting
+	var notGraded []string // cases whose runs measured the Card, not the agent (cases.Scenario.ClosedOnTheCard)
+	var account *desk      // the test account, for a desk case: signed in at its first run
 	for i, arg := range fs.Args() {
 		if rt != nil && ctx.Err() != nil {
 			skipped = fs.Args()[i:]
@@ -868,6 +869,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 					return err
 				}
 				took.run = time.Since(started)
+				// A call the case expects, refused as closed on the agent's Card, measured the Card: the run isn't
+				// graded, and nor are the case's runs after it, which the same Card would refuse the same way.
+				closed, err := s.ClosedOnTheCard(r)
+				if err != nil {
+					return err
+				}
+				if len(closed) > 0 {
+					why := fmt.Sprintf("%s: %v: KIFF refused %s as closed on the agent's Card (mandate_category_closed), so run %d measured the Card, not the agent; "+
+						"the Card has to open its class, as KIFF's draft opens it on an owner's", s.Name, errNotGraded, strings.Join(closed, ", "), rep+1)
+					fmt.Fprintln(stderr, "eval: "+why)
+					notGraded = append(notGraded, why)
+					break
+				}
 				started = time.Now()
 				res, err := s.Case().Grade(ctx, r, judge)
 				if err != nil {
@@ -933,6 +947,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 		if err := os.WriteFile(*reportPath, b.Bytes(), 0o644); err != nil {
 			return err
 		}
+	}
+	// A case that wasn't graded is no pass and no fail: the run ends red, naming it, after the other cases' results
+	// are written.
+	if len(notGraded) > 0 {
+		return fmt.Errorf("%s", strings.Join(notGraded, "; "))
 	}
 	if len(lower) > 0 {
 		return fmt.Errorf("lower than the baseline: %s", strings.Join(lower, "; "))
