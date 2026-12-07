@@ -636,6 +636,46 @@ func TestEveryFieldTafsReadsPassesShow(t *testing.T) {
 	}
 }
 
+// A job at set times on its own (a reminder, a summary of what it reads) has no
+// work list to check: timed keeps its cron with no check, at most hourly, on a
+// new taf only (customer zero B9: a 9:00 reminder came out "works from its chat").
+func TestATimedTafKeepsItsCronWithNoCheck(t *testing.T) {
+	timed := func(extra string) string {
+		return `{"type":"result","id":"n","text":"t","taf":{"agent":"reminder","name":"Reminder","draft":"drf_01","kickoff":"Remind the owner.",` + extra + `}}`
+	}
+	for _, ok := range []string{
+		timed(`"timed":true,"cron":"0 9 * * 1-5"`),
+		timed(`"timed":true,"cron":"59 * * * *"`),
+		timed(`"timed":true,"cron":"30 7,19 * * *"`),
+	} {
+		c, err := show.Parse(json.RawMessage(ok))
+		if err != nil {
+			t.Errorf("%s: %v", ok, err)
+			continue
+		}
+		if c.Taf.Timed == nil || !*c.Taf.Timed || c.Taf.Check != nil {
+			t.Errorf("%s: timed %v, check %v", ok, c.Taf.Timed, c.Taf.Check)
+		}
+	}
+	for in, want := range map[string]string{
+		// Untimed, a cron still names its check.
+		timed(`"cron":"0 9 * * 1-5"`):                                                      "or set taf.timed",
+		timed(`"timed":true`):                                                              "at most hourly",
+		timed(`"timed":true,"cron":"*/15 * * * *"`):                                        "at most hourly",
+		timed(`"timed":true,"cron":"* 9 * * *"`):                                           "at most hourly",
+		timed(`"timed":true,"cron":"0,30 9 * * *"`):                                        "at most hourly",
+		timed(`"timed":true,"cron":"0-5 9 * * *"`):                                         "at most hourly",
+		timed(`"timed":true,"cron":"60 9 * * *"`):                                          "at most hourly",
+		timed(`"timed":true,"unscheduled":true`):                                           "an unscheduled one works from its chat",
+		timed(`"timed":true,"cron":"0 9 * * 1-5","check":{"tool":"t","cursor":"created"}`): "leave taf.check out",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","timed":true}}`: "taf.timed is for a new taf",
+	} {
+		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", in, err, want)
+		}
+	}
+}
+
 func fieldJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)
