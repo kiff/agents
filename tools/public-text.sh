@@ -51,17 +51,37 @@ SELF, OWNERS = "tools/public-text.sh", ".github/CODEOWNERS"
 # It's read in a pull request's text and reviews, and in the workflows' lines, where a run's report is close at hand;
 # tests and scenarios carry made-up figures by design.
 FIGURE = re.compile(
-    r"(?:US\$|€|£|\b(?:USD|EUR|GBP)\s?)\s?[0-9][0-9,]*(?:\.[0-9]+)?"
-    r"|(?<![\w{(.$-])\$?[0-9]+\.[0-9]{2}(?![\w.%×]|\s?(?:ms|s|h|min|hours?|minutes?|seconds?|days?|x|%|[kMG]B)\b)"
-    r"|\b[0-9][0-9,]*(?:\.[0-9]+)?\s?(?:€|£|(?:USD|EUR|GBP|dollars|euros)\b)")
-SPENT = re.compile(r"(?i)\b(?:spent|spends?|measured|billed|came to|costs? us|our (?:bill|invoice))\b")
-CAP = re.compile(r"(?i)(?:\b(?:caps?|capped|ceilings?|limits?|at most|max(?:imum)?|budget|allowance|stops?|want)\b|-max-[\w-]+)"
-                 r"[^.;:!?]{0,24}$")
+    r"(?P<cur>(?:US\$|€|£|\b(?:USD|EUR|GBP)\s?)\s?[0-9][0-9,]*(?:\.[0-9]+)?"
+    r"|\b[0-9][0-9,]*(?:\.[0-9]+)?\s?(?:€|£|(?:USD|EUR|GBP|dollars|euros)\b)"
+    r"|(?<![\w{(.$-])\$[0-9]+\.[0-9]{2}(?![\w.%×]))"
+    r"|(?<![\w{(.$-])[0-9]+\.[0-9]{2}(?![\w.%×]|\s?(?:ms|s|h|min|hours?|minutes?|seconds?|days?|x|%|[kMG]B)\b)")
+# Words that say money went out. A figure with its currency also counts after "measured"; a bare figure doesn't, since a
+# measured latency or score is a number too.
+# "Cost:" as a heading names a section, often of caps, so the word counts only as a verb.
+SPENT = re.compile(r"(?i)\b(?:spent|spends?|billed|came to|our (?:bill|invoice))\b|\bcosts?\b(?!\W{0,3}:)")
+MEASURED = re.compile(r"(?i)\bmeasured\b")
+CAP_WORD = r"(?:\b(?:caps?|capped|ceilings?|limits?|at most|max(?:imum)?|budget|allowance|stops?|want)\b|-max-[\w-]+)"
+CAP_BEFORE = re.compile(rf"(?i){CAP_WORD}[^.;:!?]{{0,24}}$")
+CAP_AFTER = re.compile(rf"(?i)^\W{{0,3}}{CAP_WORD}")
+# A rate is a price, not a spend: "US$2 per million tokens", "€9 a month".
+RATE = re.compile(r"(?i)^\s*(?:per\b|/|an? (?:month|year|week|day|hour|minute|million|seat|person)\b|each\b)")
+AFTER_WORD = re.compile(r"(?i)^[^.;!?\n]{0,24}?\b(?:spent|billed)\b")
 
 
 def spend(path, line, in_text, before=""):
     if not (in_text or path.startswith(".github/")):
         return False
+    lead = before + "\n" if before else ""
+    for m in FIGURE.finditer(line):
+        # Only the sentence the figure is in: what came before its last full stop, or a colon that ends a line (a list's
+        # lead-in), is another claim.
+        ahead = re.split(r"[.;!?](?:\s|$)|:\s*\n", (lead + line[:m.start()])[-140:])[-1]
+        after = line[m.end():]
+        if CAP_BEFORE.search(ahead) or CAP_AFTER.search(after) or RATE.search(after):
+            continue
+        if SPENT.search(ahead) or (m.group("cur") and MEASURED.search(ahead)) or AFTER_WORD.search(after):
+            return True
+    return False
     lead = before + "\n" if before else ""
     for m in FIGURE.finditer(line):
         # Only the sentence the figure is in: what came before its last full stop, or a colon that ends a line (a list's
@@ -130,6 +150,13 @@ TEXT_PLANTED = [  # read as a pull request's text or review, (line before, line,
     ("// two door cases at 2 (about 3 times what one run spent).", "{3, (2 + 4.25 + 4) * 3},", False),
     ("The caps are about 3 times what one run of each spent:", "- the replay: 3 → 1.25;", False),
     ("", "Every suite comes to US$68 at most.", False),
+    ("", "The run cost US$1.42.", True),
+    ("", "US$1.42 spent on the floor.", True),
+    ("", "Each run spent less than its US$4.25 cap.", False),
+    ("", "The measured p95 is 1.42 against 1.38 on main.", False),
+    ("", "The measured run: US$1.42.", True),
+    ("", "The model costs US$2.00 per million input tokens.", False),
+    ("", "- **Cost:** its three runs at US$3 raise the ceiling to US$77.", False),
 ]
 wrong = [p for p in PLANTED if named(p[0], p[1]) != p[2]]
 wrong += [("(text)", l, f) for b, l, f in TEXT_PLANTED if named("", l, in_text=True, before=b) != f]
