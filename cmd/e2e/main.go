@@ -604,6 +604,9 @@ type test struct {
 	// draftRefusals are tafs cloud's reason codes for the drafts its check
 	// refused this run (checkRoute), in order: each was handed back to Coach.
 	draftRefusals []string
+	// managedOffers is each real app's managed sign-in Coach offered and the
+	// owner declined (managedDeclined), in order: the public log counts them.
+	managedOffers []string
 	// splitUnchecked counts the draftless approvals tafs cloud's check didn't
 	// take yet (checkSplit): above 0, "one approval for the key and the Card"
 	// wasn't measured against tafs cloud's guard on those cards.
@@ -779,6 +782,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	// a draft not confirmed, said whatever came of the chat: one that stopped
 	// early counted none (Eval 13's Refunds: one refusal, and no line).
 	fmt.Fprintln(t.cfg.log, refusalsLine(t.draftRefusals))
+	fmt.Fprintln(t.cfg.log, managedLine(t.managedOffers))
 	fmt.Fprintf(t.cfg.log, "draftless approvals tafs cloud's check didn't take: %d\n", t.splitUnchecked)
 	fmt.Fprintln(t.cfg.log, unconfirmedLine(t.unconfirmedResults))
 	unshown, empty := 0, 0
@@ -1520,9 +1524,8 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 					t.said.chose = "test" // answerQuestions picks test for the mode, as on a confirm
 				}
 			case "approval", "sign_in":
-				if words := t.holdsFirst(ctx, c); words != "" {
-					// The owner holds this app's first approval and asks for the other's (intros-hold): their
-					// words answer the card, and it's approved when shown again. Not marked answered.
+				if words := t.ownerWords(ctx, c); words != "" {
+					// The owner answers this approval in words, not a tap (ownerWords). Not marked answered.
 					msg = words
 					t.cardAnswers[c.ID] = msg
 					continue

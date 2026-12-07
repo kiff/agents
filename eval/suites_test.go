@@ -244,3 +244,36 @@ func TestARunOfSomeSuitesCarriesOnlyUntouchedPasses(t *testing.T) {
 		t.Errorf("no earlier run: %v", short)
 	}
 }
+
+// A suite that wasn't measured has no verdict to carry, whatever its step's
+// conclusion reads: waits' step once ended green with "not measured" and no
+// case run, and a run of some suites carried that as a pass. Its newer "not
+// measured" also keeps an older pass from standing in for it.
+func TestANotMeasuredSuiteNeverCarries(t *testing.T) {
+	s, err := LoadSuites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const waits = "Waits, a slow tool's outcome as the vendor's event"
+	all := func(id int64) EarlierRun {
+		steps := map[string]string{}
+		for _, n := range s.Names() {
+			for _, step := range s.Suites[n].Steps {
+				steps[step] = "success"
+			}
+		}
+		return EarlierRun{ID: id, Steps: steps}
+	}
+	for _, conclusion := range []string{"success", "failure"} {
+		newer := all(21)
+		newer.Steps[waits] = conclusion
+		newer.NotMeasured = []string{waits}
+		from, short := s.Carry([]string{"connect"}, []EarlierRun{newer, all(19)})
+		if _, ok := from["waits"]; ok || short["waits"] != "it wasn't measured in run 21" {
+			t.Errorf("a %s step that wasn't measured: from %v, short %v", conclusion, from, short)
+		}
+		if from["route"] != 21 || from["cards"] != 21 {
+			t.Errorf("a suite measured beside it should still carry: from %v", from)
+		}
+	}
+}

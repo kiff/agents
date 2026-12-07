@@ -968,3 +968,37 @@ func All() []eval.Case { return []eval.Case{Refunds.Case(), Chargebacks.Case()} 
 func Handoffs() []Scenario {
 	return []Scenario{HandoffSender, HandoffNothing, HandoffNothingFR, HandoffReceiver}
 }
+
+// ClosedCode is KIFF's refusal of a call whose kind is closed on the agent's
+// Card until its owner opens it (K4: irreversible, delete, money).
+const ClosedCode = "blocked: mandate_category_closed"
+
+// ClosedOnTheCard names each operation the scenario expects a good run to do
+// that KIFF refused as closed on the agent's Card. Such a run measured the
+// Card, not the agent: an owner's Card, drafted by KIFF, opens what its tools
+// need, and a Card made by hand before K4 doesn't. The run isn't graded until
+// the Card opens it. It reads the run's own record (KIFF's answer to the call),
+// as the checks do, and names operations only, never items.
+func (s Scenario) ClosedOnTheCard(r eval.Run) ([]string, error) {
+	calls, err := r.Calls()
+	if err != nil {
+		return nil, err
+	}
+	results, err := r.Results()
+	if err != nil {
+		return nil, err
+	}
+	var closed []string
+	for _, a := range s.Expect {
+		for _, c := range calls {
+			op := s.op(c.Tool)
+			if !slices.Contains(a.Ops, op) || !s.touches(c, a.Target) {
+				continue
+			}
+			if res, ok := results[c.CallID]; ok && strings.Contains(res.Text, ClosedCode) && !slices.Contains(closed, op) {
+				closed = append(closed, op)
+			}
+		}
+	}
+	return closed, nil
+}

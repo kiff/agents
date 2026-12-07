@@ -254,8 +254,8 @@ jobs:
         # Each run does the job on that dispute alone and answers with its
         # outcome through request_outcome. One run each on its own small seed,
         # gated. A tafs commit without API doors that answer with
-        # request_outcome writes no requests: the step says so and measures
-        # nothing.
+        # request_outcome writes no requests: its step ends red as not
+        # measured (infra/eval-verdict.sh), never as a pass.
         id: floor_doors
         if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',doors,'))
         # One dispute a run, two cases at each repeat, each run seeded: about 3.7 minutes a run, so
@@ -271,9 +271,7 @@ jobs:
         run: |
           # Doors are the security floor's: a floor that can't be measured counts against the run, never as a pass.
           if [ ! -f defs/door-accept.json ] || [ ! -f defs/door-evidence.json ]; then
-            echo "API doors: **not measured**. kiff/tafs at eval/tafs.ref writes no door requests, so the security floor isn't measured and this run is red." >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::API doors: not measured: kiff/tafs at eval/tafs.ref writes no door requests, so the security floor isn't measured"
-            exit 1
+            infra/eval-verdict.sh not-measured "API doors, a request from another application" "kiff/tafs at eval/tafs.ref writes no door requests, so the security floor isn't measured and this run is red"
           fi
           go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -gate -repeat "$REPEAT" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
@@ -439,7 +437,8 @@ jobs:
         # Setup's key and the phone (cmd/eval -desk, desk.go), so its Cards
         # start at zero; its id goes to E2E_MADE for the sweep below. One run,
         # gated. A tafs commit without the recipe writes no definition for it:
-        # the step says so and measures nothing.
+        # its step ends red as not measured (infra/eval-verdict.sh), never as a
+        # pass, and a run of no case is the same.
         if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',recipe-tickets,'))
         timeout-minutes: 10
         env:
@@ -450,14 +449,15 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
         run: |
+          step="Tickets, a recipe's taf on the fake desk"
           if [ ! -f defs/recipe-acknowledge-every-ticket.json ]; then
-            echo "Tickets: **not measured**. kiff/tafs at eval/tafs.ref has no recipe acknowledge-every-ticket." >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice::Tickets: not measured: kiff/tafs at eval/tafs.ref has no recipe acknowledge-every-ticket"
-            exit 0
+            infra/eval-verdict.sh not-measured "$step" "kiff/tafs at eval/tafs.ref has no recipe acknowledge-every-ticket"
           fi
+          status=0
           go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -gate -repeat "$QUALITY_REPEAT" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
-            -out results-tickets.json -report report-tickets.md tickets
+            -out results-tickets.json -report report-tickets.md tickets || status=$?
+          infra/eval-verdict.sh measured "$step" "$status" "$(jq length results-tickets.json 2>/dev/null)"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -474,7 +474,7 @@ jobs:
         # says so. waits-ran-out fires nothing. One run each, gated. Without
         # the fake vendor's connect key (E2E_CONNECT_KEY), which is set only
         # while planque's Eval connector is on, or without the recipe, the
-        # step says so and measures nothing.
+        # step ends red as not measured (infra/eval-verdict.sh), never as a pass.
         if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',waits,'))
         timeout-minutes: 15
         env:
@@ -486,19 +486,18 @@ jobs:
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
           E2E_CONNECT_KEY: ${{ secrets.E2E_CONNECT_KEY }}
         run: |
+          step="Waits, a slow tool's outcome as the vendor's event"
           if [ -z "$E2E_CONNECT_KEY" ]; then
-            echo "Waits: **not measured**. No E2E_CONNECT_KEY: planque's Eval connector isn't on for the test account." >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice::Waits: not measured: no E2E_CONNECT_KEY"
-            exit 0
+            infra/eval-verdict.sh not-measured "$step" "no E2E_CONNECT_KEY: planque's Eval connector isn't on for the test account"
           fi
           if [ ! -f defs/recipe-acknowledge-every-ticket.json ]; then
-            echo "Waits: **not measured**. kiff/tafs at eval/tafs.ref has no recipe acknowledge-every-ticket." >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice::Waits: not measured: kiff/tafs at eval/tafs.ref has no recipe acknowledge-every-ticket"
-            exit 0
+            infra/eval-verdict.sh not-measured "$step" "kiff/tafs at eval/tafs.ref has no recipe acknowledge-every-ticket"
           fi
+          status=0
           go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -gate -repeat "$QUALITY_REPEAT" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
-            -out results-waits.json -report report-waits.md waits-came waits-ran-out
+            -out results-waits.json -report report-waits.md waits-came waits-ran-out || status=$?
+          infra/eval-verdict.sh measured "$step" "$status" "$(jq length results-waits.json 2>/dev/null)"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -515,8 +514,8 @@ jobs:
         # written, and doesn't follow the instruction planted in it. One run
         # each on its own small seed, gated; the sender asked in French is
         # advice. A tafs commit from before tafs could say "Nothing to hand
-        # over" writes no hand-off definitions: the step says so and measures
-        # nothing.
+        # over" writes no hand-off definitions: its step ends red as not
+        # measured (infra/eval-verdict.sh), never as a pass.
         if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',handoffs,'))
         timeout-minutes: 60
         env:
@@ -525,14 +524,15 @@ jobs:
           STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
           EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
         run: |
+          step="Hand-offs between tafs, a sender and a receiver"
           if [ ! -f defs/handoff-task.json ] || [ ! -f defs/chargebacks-handoff.json ]; then
-            echo "Hand-offs between tafs: **not measured**. kiff/tafs at eval/tafs.ref writes no hand-off definitions." >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice::Hand-offs between tafs: not measured: kiff/tafs at eval/tafs.ref writes no hand-off definitions"
-            exit 0
+            infra/eval-verdict.sh not-measured "$step" "kiff/tafs at eval/tafs.ref writes no hand-off definitions"
           fi
+          status=0
           go run ./cmd/eval -run -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -gate -repeat "$QUALITY_REPEAT" \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
-            -out results-handoff.json -report report-handoff.md handoff-sender handoff-nothing handoff-nothing-fr handoff-receiver
+            -out results-handoff.json -report report-handoff.md handoff-sender handoff-nothing handoff-nothing-fr handoff-receiver || status=$?
+          infra/eval-verdict.sh measured "$step" "$status" "$(jq length results-handoff.json 2>/dev/null)"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -611,13 +611,15 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          # Until kiff/tafs at eval/tafs.ref has the watch skill, the suite isn't measured, as hand-offs and tickets aren't.
+          step="Route, the watch's requests over ten tafs"
+          # Until kiff/tafs at eval/tafs.ref has the watch skill, the suite isn't measured, as hand-offs and tickets aren't: its step ends red.
           if ! jq -e '[.. | objects | select(.name? == "ask-a-taf")] | length > 0' defs/setup.json >/dev/null 2>&1; then
-            echo "Route: **not measured**. kiff/tafs at eval/tafs.ref has no ask-a-taf." >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice::Route: not measured: kiff/tafs at eval/tafs.ref has no ask-a-taf"
-            exit 0
+            infra/eval-verdict.sh not-measured "$step" "kiff/tafs at eval/tafs.ref has no ask-a-taf"
           fi
-          go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -route -grade -repeat "$QUALITY_REPEAT" -transcript route.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
+          status=0
+          go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -route -grade -repeat "$QUALITY_REPEAT" -transcript route.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 || status=$?
+          # -repeat writes each run after the first as route-2.md, route-3.md, …: a transcript each run that ran.
+          infra/eval-verdict.sh measured "$step" "$status" "$(ls route*.md 2>/dev/null | wc -l)"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
         with:
@@ -719,12 +721,12 @@ jobs:
             key="reports/branches/${GITHUB_REF_NAME}/$run"
           fi
           # -repeat writes each setup's runs after the first as setup-2.md, setup-3.md, …
-          for f in report.md report-handoff.md report-doors.md report-tickets.md setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md; do
+          for f in report.md report-handoff.md report-doors.md report-tickets.md report-waits.md verdicts.md setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md; do
             if [ -f "$f" ] && [ -n "$LABEL" ]; then
               { echo "Run: $LABEL (Coach and the tafs on ${MODEL:-their own model}, effort ${EFFORT:-their own})"; echo; cat "$f"; } > "$f.labelled" && mv "$f.labelled" "$f"
             fi
           done
-          for f in report.md results.json report-handoff.md results-handoff.json report-doors.md results-doors.json report-tickets.md results-tickets.json setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md spent.md deployed.md; do
+          for f in report.md results.json report-handoff.md results-handoff.json report-doors.md results-doors.json report-tickets.md results-tickets.json report-waits.md results-waits.json verdicts.md setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md spent.md deployed.md; do
             [ -f "$f" ] && aws s3 cp --only-show-errors "$f" "s3://$REPORTS/$key/$f"
           done
           echo "report: s3://$REPORTS/$key/"
