@@ -82,14 +82,6 @@ def spend(path, line, in_text, before=""):
         if SPENT.search(ahead) or (m.group("cur") and MEASURED.search(ahead)) or AFTER_WORD.search(after):
             return True
     return False
-    lead = before + "\n" if before else ""
-    for m in FIGURE.finditer(line):
-        # Only the sentence the figure is in: what came before its last full stop, or a colon that ends a line (a list's
-        # lead-in), is another claim.
-        ahead = re.split(r"[.;!?](?:\s|$)|:\s*\n", (lead + line[:m.start()])[-140:])[-1]
-        if SPENT.search(ahead) and not CAP.search(ahead):
-            return True
-    return False
 
 
 # Names a pull request's text must not carry, though the code may: the live service's name, which the workflows name.
