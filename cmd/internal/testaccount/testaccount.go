@@ -249,6 +249,12 @@ type Grant struct {
 		// couldn't narrow it to the taf's tools, so it asks for more.
 		Connector struct {
 			UsualAccess bool `json:"usual_access"`
+			// Provider is the managed connection's platform, and Toolkit and
+			// Title the app as it lists it ("Google Sheets"): set only on a
+			// managed app's grant, whose sign-in is the provider's own page.
+			Provider string `json:"provider"`
+			Toolkit  string `json:"toolkit"`
+			Title    string `json:"title"`
 		} `json:"connector"`
 	} `json:"request"`
 	// Events is the grant's record, such as "read list_accounts at …" when

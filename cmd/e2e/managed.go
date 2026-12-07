@@ -1,0 +1,65 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// ownerWords is what the owner says to an approval instead of tapping it, or
+// "" to tap it: the intros-hold owner holds an app's first approval and asks
+// for the other's (holdsFirst), and any owner declines a real app's managed
+// sign-in no one here can finish (managedDeclined). Coach hears the words.
+func (t *test) ownerWords(ctx context.Context, c component) string {
+	if words := t.holdsFirst(ctx, c); words != "" {
+		return words
+	}
+	return t.managedDeclined(ctx, c)
+}
+
+// evalConnector is planque's id for the Eval's own fake managed connector,
+// whose sign-in consents on its own, so a run finishes it like any other.
+const evalConnector = "evalconnect"
+
+// managedDeclined is the owner's answer to an approval whose sign-in is a
+// real app's managed connection (Google Sheets, Zendesk, Shopify through the
+// connection platform), or "". Its sign-in is the provider's own page, where a
+// person signs in to that app, and no one does in a run: the phone that
+// followed it stopped on that page (Eval 47828991686: 6 of 12 connect runs
+// broke there, every one on a managed sign-in, and none of the 5 by key). So
+// the owner says no, as an owner without that app would, and Coach goes on
+// another way: the run stays measured. With a person signing in (the Stripe
+// run's sign-in file), nothing is declined.
+func (t *test) managedDeclined(ctx context.Context, c component) string {
+	if t.cfg.stripeKey != "" || (c.Type != "approval" && c.Type != "sign_in") || c.Grant == "" {
+		return ""
+	}
+	g, err := t.phone.Grant(ctx, c.Grant)
+	if err != nil || g.Status == "connected" || g.Status == "listed" || g.SignedIn {
+		return ""
+	}
+	p := g.Request.Connector.Provider
+	if p == "" || p == evalConnector {
+		return ""
+	}
+	app := g.Request.Connector.Title
+	if app == "" {
+		app = g.Request.Connector.Toolkit
+	}
+	if app == "" {
+		app = "that app"
+	}
+	t.managedOffers = append(t.managedOffers, app)
+	t.logf("the owner declines grant %s's managed sign-in to %s: no one signs in to a real app in this run", c.Grant, app)
+	return fmt.Sprintf("I don't use %s, so I won't sign in to it. Is there another way to connect what you need?", app)
+}
+
+// managedLine is the public log's line for the managed sign-ins Coach offered
+// and the owner declined, with the apps in order (app names carry no data).
+func managedLine(apps []string) string {
+	line := fmt.Sprintf("setup managed sign-ins offered and declined: %d", len(apps))
+	if len(apps) > 0 {
+		line += " (" + strings.Join(apps, ", ") + ")"
+	}
+	return line
+}
