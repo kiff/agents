@@ -549,3 +549,59 @@ func TestKIFFsGuardTotalReachesKIFFAsWritten(t *testing.T) {
 		t.Errorf("the schema doesn't say where origin goes: %s", spec)
 	}
 }
+
+// A taf with no app keeps its own items in the person's Activity with tafs cloud's two item Cards (kiff/tafs#3057). It
+// has no planque grant, so kiff_draft refused them as a mistyped agent, and Coach confirmed a draft with no Card at all
+// (7 Dec, account B: "Coffee filter reminder", whose first run couldn't add its reminder). Item Cards alone go, as Cards
+// (never no_tools), with no_tools or without; anything else for an agent with no grant is refused as before.
+func TestATafWithNoAppDraftsItsItemCards(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		w.WriteHeader(201)
+		w.Write([]byte(`{"id":"drf_1","agent_id":"coffee-k3x9","status":"draft","version":"v1","claim_secret":"kiff_claim_s3cret"}`))
+	}))
+	defer srv.Close()
+	m := memory.NewDrafts()
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+	tl.CheckGrants(holds{granted: granted{known: true}, agents: map[string]bool{"refunds-k5j6m5qx": true}})
+	const write = `{"id":"items-write","on_exceed":"refuse","grants":[{"action":"tafs_create_item"},{"action":"tafs_update_item"}],"aggregates":[{"quantity":"count","limit":500,"window":"calendar_day"}]}`
+	const read = `{"id":"items-read","on_exceed":"refuse","grants":[{"action":"tafs_list_items"},{"action":"tafs_read_item"}],"aggregates":[{"quantity":"count","limit":2000,"window":"calendar_day"}]}`
+	submit := func(extra, cards string) tool.Result {
+		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"coffee-k3x9","label":"Coffee filter reminder"`+extra+`,"cards":[`+cards+`]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for _, extra := range []string{"", `,"no_tools":true`} {
+		bodies = nil
+		if r := submit(extra, write+","+read); r.IsError || !strings.Contains(r.Text, "drf_1") {
+			t.Fatalf("item Cards for a taf with no app (%q): %+v", extra, r)
+		}
+		if len(bodies) != 1 || bodies[0]["no_tools"] == true {
+			t.Fatalf("KIFF got %v, want one draft of Cards, never no_tools", bodies)
+		}
+		cards, _ := bodies[0]["cards"].([]any)
+		if len(cards) != 2 || cards[0].(map[string]any)["id"] != "items-write" || cards[1].(map[string]any)["id"] != "items-read" {
+			t.Fatalf("KIFF got cards %v, want the two item Cards", cards)
+		}
+	}
+	bodies = nil
+	for name, c := range map[string]struct{ extra, cards string }{
+		"an item Card beside another":        {"", write + `,{"id":"reads","grants":[{"action":"read_rows"}]}`},
+		"an item Card granting another tool": {"", `{"id":"items-write","grants":[{"action":"tafs_create_item"},{"action":"send_email"}]}`},
+		"another Card named as an item Card": {"", `{"id":"items-read","grants":[{"action":"read_rows"}]}`},
+		"an item Card with no grant":         {"", `{"id":"items-write","grants":[]}`},
+		"no_tools with an item Card beside":  {`,"no_tools":true`, read + `,{"id":"reads","grants":[{"action":"read_rows"}]}`},
+	} {
+		if r := submit(c.extra, c.cards); !r.IsError {
+			t.Errorf("%s: sent: %+v", name, r)
+		}
+	}
+	if len(bodies) != 0 {
+		t.Fatalf("KIFF got %d drafts, want none", len(bodies))
+	}
+}

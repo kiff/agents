@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -277,7 +278,10 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	}
 	// A taf with no app (a door-only taf): an agent with no Card at all, which the owner confirms as it is. Only for
 	// an agent planque holds no grant for, whose taf has no tool to cover: KIFF refuses it for an agent holding Cards.
-	if in.NoTools {
+	// A taf with no app may carry tafs cloud's two item Cards and nothing else (its own items in the person's Activity,
+	// kiff/tafs#3057): drafted as Cards, never as no_tools, which is a draft with no Card at all.
+	items := onlyItemCards(cards)
+	if in.NoTools && !items {
 		return t.submitNoTools(ctx, in.AgentID, in.Label, cards)
 	}
 	// Every tool the taf was given goes on a Card, the reads too: KIFF
@@ -296,7 +300,8 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// "row-counter" 6 s before "row-counter-szmoih7n", one Coach turn).
 		// When planque can't say, the draft goes as before.
 		if h, ok := t.granted.(holder); ok {
-			if held, err := h.AgentHolds(ctx, in.AgentID); err == nil && !held {
+			// A taf with no app has no grant: its item Cards alone go, checked exactly by tafs cloud at Approve.
+			if held, err := h.AgentHolds(ctx, in.AgentID); err == nil && !held && !items {
 				return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds no grant for agent %q, so it has no app to call. "+
 					"A taf's draft is for the agent its planque grant names (the grant's agent): submit it again under that id, unchanged otherwise.", in.AgentID), IsError: true}, nil
 			}
@@ -376,6 +381,34 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 	}
 	b, _ := json.Marshal(d)
 	return tool.Result{Text: string(b)}, nil
+}
+
+// itemCardActions are tafs cloud's two item Cards (draft-the-card), by id, with the actions each may grant: a taf's own
+// items in the person's Activity. Only their ids and actions are read here; tafs cloud signs them only exactly as it
+// gives them (its approval's itemCardsRefusal).
+var itemCardActions = map[string][]string{
+	"items-write": {"tafs_create_item", "tafs_update_item"},
+	"items-read":  {"tafs_list_items", "tafs_read_item"},
+}
+
+// onlyItemCards says whether a draft's Cards are item Cards and nothing else: each named as one, each grant one of its
+// own actions. A draft with no Card isn't one.
+func onlyItemCards(cards []contract.Card) bool {
+	if len(cards) == 0 {
+		return false
+	}
+	for _, c := range cards {
+		want, ok := itemCardActions[c.ID]
+		if !ok || len(c.Grants) == 0 {
+			return false
+		}
+		for _, g := range c.Grants {
+			if !slices.Contains(want, g.Action) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // maxKeptLabel is the longest label kept with a draft, in characters, as the
