@@ -24,6 +24,7 @@ import (
 
 	"github.com/kiff/agents/attach"
 	"github.com/kiff/agents/drafts"
+	"github.com/kiff/agents/exports"
 	"github.com/kiff/agents/files"
 	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/registry"
@@ -107,6 +108,10 @@ type Server struct {
 	// the account (package files). Nil: the file routes answer 503, and
 	// removing an agent or a tenant has none to remove.
 	Delivered *files.Service
+	// Exports are people's own data exports (package exports), kept 24
+	// hours for the person alone. Nil: the export routes answer 503, and
+	// erasing a tenant has none to remove.
+	Exports *exports.Service
 	// Access answers whether a member may use or oversee an agent (#221): a
 	// member reads their sessions with it, and writes into their runs, only
 	// if they may. Nil: nothing is checked. The runner checks runs.
@@ -243,6 +248,10 @@ func (s *Server) Handler() http.Handler {
 	route("GET /files/{file}", s.readFile)
 	route("GET /files/{file}/download", s.downloadFile)
 	route("DELETE /files/{file}", s.deleteFile)
+	route("POST /exports", s.createExport)
+	route("GET /exports/{export}", s.readExport)
+	route("GET /exports/{export}/download", s.downloadExport)
+	route("DELETE /exports/{export}", s.deleteExport)
 	route("PUT /agents/{id}/sessions/{session}/skills", s.addSessionSkills)
 	route("POST /sessions/{id}/archive", s.archiveSession(true))
 	route("POST /sessions/{id}/unarchive", s.archiveSession(false))
@@ -517,6 +526,12 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		status, code, msg = http.StatusNotFound, "not_found", "not found"
 	case errors.Is(err, files.ErrInvalid):
 		status, code, msg = http.StatusBadRequest, "invalid", strings.TrimPrefix(err.Error(), files.ErrInvalid.Error()+": ")
+	case errors.Is(err, exports.ErrNotFound):
+		status, code, msg = http.StatusNotFound, "not_found", "not found"
+	case errors.Is(err, exports.ErrNotReady):
+		status, code, msg = http.StatusConflict, "not_ready", "the export isn't uploaded yet"
+	case errors.Is(err, exports.ErrInvalid):
+		status, code, msg = http.StatusBadRequest, "invalid", strings.TrimPrefix(err.Error(), exports.ErrInvalid.Error()+": ")
 	}
 	if status >= 500 || status == http.StatusUnauthorized {
 		if s.Log != nil {
@@ -714,6 +729,11 @@ func (s *Server) eraseTenant(ctx context.Context, c Caller, _ *http.Request) (in
 	}
 	if s.Delivered != nil {
 		if err := s.Delivered.EraseTenant(ctx, c.Tenant); err != nil {
+			return 0, nil, err
+		}
+	}
+	if s.Exports != nil {
+		if err := s.Exports.EraseTenant(ctx, c.Tenant); err != nil {
 			return 0, nil, err
 		}
 	}

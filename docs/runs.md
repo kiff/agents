@@ -1062,6 +1062,8 @@ One table, `pk`/`sk`, TTL on `ttl`, on-demand. Key parts are length-prefixed
 | `WP` | `due\|tenant\|id` | PAUSED runs the sweep must look at |
 | `DF\|tenant` | `id` | a file a run delivered (`files.File`), TTL a week past its expiry |
 | `DFD` | `expires\|tenant\|id` | delivered files the sweep removes |
+| `EX\|tenant` | `id` | a person's data export (`exports.Export`), TTL a week past its expiry |
+| `EXD` | `expires\|tenant\|id` | data exports the sweep removes |
 
 An ended run carries a TTL on every item from its `expires`. Local tests:
 `DYNAMODB_ENDPOINT=http://localhost:8000 go test ./store/dynamodb/`.

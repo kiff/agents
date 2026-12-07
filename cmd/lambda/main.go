@@ -93,6 +93,7 @@ import (
 	"github.com/kiff/agents/attach"
 	"github.com/kiff/agents/drafts"
 	draftsapi "github.com/kiff/agents/drafts/kiffapi"
+	"github.com/kiff/agents/exports"
 	"github.com/kiff/agents/files"
 	tafkeys "github.com/kiff/agents/keys"
 	"github.com/kiff/agents/logsafe"
@@ -149,6 +150,9 @@ type function struct {
 	// delivered are the files tafs' runs deliver, which the sweep removes
 	// after 30 days; nil: none.
 	delivered *files.Service
+	// exports are people's own data exports, which the sweep removes after
+	// 24 hours; nil: none.
+	exports *exports.Service
 	// cont is how the sweep continues a resolved paused run; setup keeps it
 	// so its wiring can be read.
 	cont func(ctx context.Context, tenant, id string) error
@@ -514,6 +518,10 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		// table, their bytes in the same bucket under their own prefix.
 		delivered := &files.Service{Store: dynamodb.NewFiles(db, table), Blobs: blobs, Log: log}
 		f.api.Delivered, f.delivered = delivered, delivered
+		// People's own data exports (package exports): their records in the
+		// table, their bytes in the same bucket under their own prefix.
+		exported := &exports.Service{Store: dynamodb.NewExports(db, table), Blobs: blobs, Log: log}
+		f.api.Exports, f.exports = exported, exported
 		// AGENTS_FILES_SHOWN=on once the apps show delivered files (their Files switch):
 		// until then a run never tells anyone a file is in Files or in the chat.
 		shown := strings.TrimSpace(os.Getenv("AGENTS_FILES_SHOWN")) == "on"
