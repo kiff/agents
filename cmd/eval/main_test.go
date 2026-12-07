@@ -1366,3 +1366,15 @@ func TestARunTheCardClosesIsNotGraded(t *testing.T) {
 		t.Fatalf("the log should name the case and the tool, never the item:\n%s", stderr.String())
 	}
 }
+
+// A run whose record can't be read isn't graded as if nothing were closed on its Card: it's an error, and the command
+// stops on it.
+func TestARecordTheGuardCantReadStopsTheRun(t *testing.T) {
+	r := eval.Run{Events: []session.Event{{Seq: 3, Kind: session.ToolCall, Body: json.RawMessage(`{"call_id":`)}}}
+	if why, err := closedOnTheCard(cases.DoorAccept, r, 2); err == nil || why != "" || !strings.Contains(err.Error(), "door-accept: run 2's record") {
+		t.Fatalf("why %q, err %v", why, err)
+	}
+	if why, err := closedOnTheCard(cases.DoorAccept, eval.Run{}, 1); err != nil || why != "" {
+		t.Fatalf("an empty run: why %q, err %v", why, err)
+	}
+}

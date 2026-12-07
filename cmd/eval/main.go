@@ -205,6 +205,21 @@ func (rt *runtime) checkRoom(ctx context.Context, s cases.Scenario, runs int) er
 	return nil
 }
 
+// closedOnTheCard says why run n of s isn't graded when KIFF refused a call the case expects as closed on the agent's
+// Card (cases.Scenario.ClosedOnTheCard), or "" when it's graded. A record it can't read is an error, never a run graded
+// as if nothing were closed.
+func closedOnTheCard(s cases.Scenario, r eval.Run, n int) (string, error) {
+	closed, err := s.ClosedOnTheCard(r)
+	if err != nil {
+		return "", fmt.Errorf("%s: run %d's record: %w", s.Name, n, err)
+	}
+	if len(closed) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("%s: %v: KIFF refused %s as closed on the agent's Card (mandate_category_closed), so run %d measured the Card, not the agent; "+
+		"the Card has to open its class, as KIFF's draft opens it on an owner's", s.Name, errNotGraded, strings.Join(closed, ", "), n), nil
+}
+
 // connect lists the agent's tools through KIFF's gateway: each eval run is its own, with no warm session.
 var connect = func(ctx context.Context, _, _, gateway, key string) ([]tool.Tool, error) {
 	return kiff.New(gateway, key, nil).Tools(ctx)
@@ -871,13 +886,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 				took.run = time.Since(started)
 				// A call the case expects, refused as closed on the agent's Card, measured the Card: the run isn't
 				// graded, and nor are the case's runs after it, which the same Card would refuse the same way.
-				closed, err := s.ClosedOnTheCard(r)
+				why, err := closedOnTheCard(s, r, rep+1)
 				if err != nil {
 					return err
 				}
-				if len(closed) > 0 {
-					why := fmt.Sprintf("%s: %v: KIFF refused %s as closed on the agent's Card (mandate_category_closed), so run %d measured the Card, not the agent; "+
-						"the Card has to open its class, as KIFF's draft opens it on an owner's", s.Name, errNotGraded, strings.Join(closed, ", "), rep+1)
+				if why != "" {
 					fmt.Fprintln(stderr, "eval: "+why)
 					notGraded = append(notGraded, why)
 					break
