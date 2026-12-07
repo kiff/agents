@@ -205,6 +205,9 @@ func (rt *runtime) checkRoom(ctx context.Context, s cases.Scenario, runs int) er
 	return nil
 }
 
+// cardGuard is the run loop's closedOnTheCard, a seam its test replaces.
+var cardGuard = closedOnTheCard
+
 // closedOnTheCard says why run n of s isn't graded when KIFF refused a call the case expects as closed on the agent's
 // Card (cases.Scenario.ClosedOnTheCard), or "" when it's graded. A record it can't read is an error, never a run graded
 // as if nothing were closed.
@@ -886,7 +889,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 				took.run = time.Since(started)
 				// A call the case expects, refused as closed on the agent's Card, measured the Card: the run isn't
 				// graded, and nor are the case's runs after it, which the same Card would refuse the same way.
-				why, err := closedOnTheCard(s, r, rep+1)
+				why, err := cardGuard(s, r, rep+1)
 				if err != nil {
 					return err
 				}

@@ -1378,3 +1378,24 @@ func TestARecordTheGuardCantReadStopsTheRun(t *testing.T) {
 		t.Fatalf("an empty run: why %q, err %v", why, err)
 	}
 }
+
+// The run loop stops on the Card guard's error: a record the guard can't read never goes on to be graded as if
+// nothing were closed.
+func TestTheRunLoopStopsOnTheCardGuardsError(t *testing.T) {
+	m := &script{replies: agentTurns()}
+	withAgent(t, m)
+	old := cardGuard
+	t.Cleanup(func() { cardGuard = old })
+	cardGuard = func(s cases.Scenario, _ eval.Run, n int) (string, error) {
+		return "", fmt.Errorf("%s: run %d's record: unreadable", s.Name, n)
+	}
+	out := filepath.Join(t.TempDir(), "results.json")
+	err := run(context.Background(), []string{"-run", "-model", "m", "-price", "1,1", "-jobs", jobsDir(t), "-gateway", "https://gateway.test/mcp", "-out", out, "refunds"},
+		io.Discard, io.Discard, env(map[string]string{"ANTHROPIC_API_KEY": "k", "KIFF_AGENT_KEY": "kiff-k"}))
+	if err == nil || !strings.Contains(err.Error(), "refunds: run 1's record: unreadable") {
+		t.Fatalf("err %v, want the guard's error", err)
+	}
+	if _, statErr := os.Stat(out); statErr == nil {
+		t.Fatal("results were written for a run the guard couldn't read")
+	}
+}
