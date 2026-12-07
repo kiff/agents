@@ -153,8 +153,13 @@ func TestAnExportIsItsPersonsAlone(t *testing.T) {
 	}
 }
 
-// An export goes 24 hours after it was made, and with its tenant.
+// An export goes 24 hours after it was made, and with its tenant. tafs
+// Privacy says "kept for 24 hours, for you alone to download, and is then
+// deleted": a change to Kept changes the page, in every language, first.
 func TestAnExportGoesAfterADayAndWithItsTenant(t *testing.T) {
+	if exports.Kept != 24*time.Hour {
+		t.Fatalf("an export is kept %v; tafs Privacy says 24 hours", exports.Kept)
+	}
 	ctx := context.Background()
 	clock := now
 	blobs := memory.NewBlobs()
@@ -182,6 +187,11 @@ func TestAnExportGoesAfterADayAndWithItsTenant(t *testing.T) {
 	}
 	if keys := blobs.Keys(); len(keys) != 0 {
 		t.Errorf("bytes left after the sweep: %v", keys)
+	}
+	for _, tenant := range []string{"t1", "t2"} {
+		if left, err := svc.Store.List(ctx, tenant); err != nil || len(left) != 0 {
+			t.Errorf("%s's records left after the sweep: %+v, %v", tenant, left, err)
+		}
 	}
 
 	clock = now
