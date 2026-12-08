@@ -468,7 +468,37 @@ func cardClassReadBack(ctx context.Context, kiffc *testaccount.Client, card, act
 	if count.Limit > 0 && !counts {
 		fmt.Fprintln(out, "the count total asked isn't on it")
 	}
+	if err := otherCardsOf(ctx, kiffc, card, holder, out); err != nil {
+		return err
+	}
 	fmt.Fprintln(out, "nothing sent: only GET /v1/me and GET /v1/me/mandates")
+	return nil
+}
+
+// otherCardViewKeys are the keys of each other Card a read-back prints: its
+// terms and KIFF's lines for them, never its holder's whole id.
+var otherCardViewKeys = []string{"id", "active", "domain", "environment", "grants", "aggregates", "on_exceed", "hold_expiry_seconds", "lines"}
+
+// otherCardsOf prints every other Card held by the same agent, in force or
+// not, by its id, terms and KIFF's lines: which of them covers an action the
+// Eval saw KIFF hold (an Eval, 8 Dec: update_dispute) is then read in the
+// same dispatch, with no id to guess. A GET only, like the rest.
+func otherCardsOf(ctx context.Context, kiffc *testaccount.Client, card, holder string, out io.Writer) error {
+	m, err := kiffc.Do(ctx, http.MethodGet, "/v1/me/mandates", nil)
+	if err != nil || m.Err() != nil {
+		return fmt.Errorf("reading the account's Cards: %v %v", err, m.Err())
+	}
+	name := shortAgent(holder)
+	n := 0
+	for _, c := range asList(m.Body["mandates"]) {
+		if c["id"] == card || c["subject"] != holder {
+			continue
+		}
+		n++
+		shown, _ := json.MarshalIndent(only(c, otherCardViewKeys...), "", "  ")
+		fmt.Fprintf(out, "another Card held by taf %s:\n%s\n", name, strings.ReplaceAll(string(shown), holder, name))
+	}
+	fmt.Fprintf(out, "other Cards held by taf %s: %d\n", name, n)
 	return nil
 }
 

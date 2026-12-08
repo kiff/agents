@@ -584,6 +584,34 @@ func TestCardClassReadBackSendsNothing(t *testing.T) {
 	}
 }
 
+// A read-back also prints the holder's other Cards, by id and terms, so the
+// Card behind a hold the Eval saw is read in the same dispatch; a Card held
+// by another agent isn't printed.
+func TestCardClassReadBackShowsTheHoldersOtherCards(t *testing.T) {
+	k := newFakeKIFF(t, evalCardViewLive, otherCardView, strings.Replace(otherCardView, "chargebacks-eval-update-dispute-1", "someone-elses-card", 1))
+	k.cards[2]["subject"] = "agt_someoneElse000000000"
+	k.cards[1]["grants"].([]any)[0].(map[string]any)["per_action_max"] = []any{map[string]any{"quantity": "sum(amount)", "max": 5000}}
+	kiffc := k.server(t)
+	var out strings.Builder
+	if err := cardClassReadBack(context.Background(), kiffc, evalCard, evalAction, evalClass, evalCount, &out); err != nil {
+		t.Fatalf("read-back: %v\n%s", err, out.String())
+	}
+	if k.posts != 0 || k.previews != 0 || len(k.submits) != 0 {
+		t.Fatalf("the read-back sent %d POSTs", k.posts)
+	}
+	log := out.String()
+	for _, want := range []string{`"id": "chargebacks-eval-update-dispute-1"`, `"action": "update_dispute"`, `"max": 5000`, "other Cards held by taf ", ": 1\n"} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("the read-back's log lacks %q:\n%s", want, log)
+		}
+	}
+	for _, bad := range []string{"someone-elses-card", "agt_evalHolder0000000000", "agt_someoneElse000000000"} {
+		if strings.Contains(log, bad) {
+			t.Fatalf("the read-back's log shows %q:\n%s", bad, log)
+		}
+	}
+}
+
 // phoneKeyB64 is a phone key as E2E_PHONE_KEY carries it: base64 PKCS#8.
 func phoneKeyB64(t *testing.T) string {
 	t.Helper()
