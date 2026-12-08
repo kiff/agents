@@ -212,8 +212,8 @@ func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, cla
 	if err != nil {
 		return scrub(fmt.Errorf("the Card after the revision: %w", err))
 	}
-	if !reflect.DeepEqual(asJSON(now), asJSON(after)) {
-		for _, d := range jsonDiff("card", asJSON(after), asJSON(now)) {
+	if !reflect.DeepEqual(asJSON(withMeasures(now)), asJSON(withMeasures(after))) {
+		for _, d := range jsonDiff("card", asJSON(withMeasures(after)), asJSON(withMeasures(now))) {
 			fmt.Fprintln(out, strings.ReplaceAll(d, holder, name))
 		}
 		return fmt.Errorf("the Card in force after the revision isn't the one previewed: the keys above differ")
@@ -534,4 +534,25 @@ func jsonDiff(path string, want, got any) []string {
 		return []string{fmt.Sprintf("%s: previewed %s, in force %s", path, shown(want, true), shown(got, true))}
 	}
 	return nil
+}
+
+// withMeasures is card with each limit's measure as KIFF takes it: a limit
+// that names none counts attempts when it counts calls, and effects
+// otherwise (kiff/cloud mandate.Aggregate.EffectiveMeasure), and KIFF writes
+// that default into every new revision (resolvedMeasures). So a previewed
+// count total with no measure and the stored one with "attempts" are the
+// same term. Any other measure is compared as it is.
+func withMeasures(card map[string]any) map[string]any {
+	next := asJSON(card).(map[string]any)
+	for _, a := range asList(next["aggregates"]) {
+		if m, _ := a["measure"].(string); m != "" {
+			continue
+		}
+		if a["quantity"] == "count" {
+			a["measure"] = "attempts"
+		} else {
+			a["measure"] = "effects"
+		}
+	}
+	return next
 }
