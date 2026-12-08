@@ -18,24 +18,30 @@ import (
 )
 
 // evalCardView is the Eval account's close_dispute Card as KIFF's Card list
-// shows it (GET /v1/me/mandates, kiff/cloud handlers mandateView, grantsView
-// and aggregatesView), with the terms read from KIFF on 7 Dec: closes up to
-// 10,000 of the amount each and 1,000,000 a calendar day in effects, refused
-// over a limit, nothing opened. The holder's id is a stand-in.
+// shows it (GET /v1/me/mandates: kiff/cloud handlers list, mandateView,
+// grantsView, aggregatesView, withDraftID, withUnits, withTitles,
+// withInForceLines and counted), with the terms read from KIFF on 7 Dec:
+// closes up to 10,000 of the amount each and 1,000,000 a calendar day in
+// effects, refused over a limit, nothing opened. The holder's id, the draft
+// id and the words are stand-ins.
 const evalCardView = `{
   "id": "chargebacks-eval-close-dispute-2",
   "subject": "agt_evalHolder0000000000",
   "subjects": ["agt_evalHolder0000000000"],
   "domain": "gateway",
   "environment": "",
-  "grants": [{"action": "close_dispute", "entity_states": null,
-    "per_action_max": [{"quantity": "sum(amount)", "quantity_of": "amount", "max": 10000}]}],
+  "grants": [{"action": "close_dispute", "entity_states": null, "title": "Close a dispute",
+    "per_action_max": [{"quantity": "sum(amount)", "quantity_of": "amount", "max": 10000, "unit": "EUR", "scale": 2}]}],
   "aggregates": [{"quantity": "sum(amount)", "quantity_of": "amount", "limit": 1000000, "window": "calendar_day",
-    "measure": "effects", "room_grants": null}],
+    "measure": "effects", "room_grants": null, "unit": "EUR", "scale": 2}],
   "active": true,
   "location": "",
   "on_exceed": "refuse",
-  "hold_expiry_seconds": 86400
+  "hold_expiry_seconds": 86400,
+  "title": "Disputes",
+  "draft_id": "drf_eval0000",
+  "lines": ["Close a dispute: up to €100.00 each", "At most €10,000.00 a day"],
+  "counted": [{"tool": "close_dispute", "lines": ["counts the dispute's amount"]}]
 }`
 
 // otherCardView is a Card beside it that the revision never touches.

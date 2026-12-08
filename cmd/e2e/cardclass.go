@@ -58,16 +58,21 @@ var evalCount = countTotal{Limit: 20, Window: "calendar_day"}
 const cardClassMode = "device_key"
 
 // draftGrantKeys are the keys of a Card's grant that a draft body takes, as
-// KIFF's Card view shows them (kiff/cloud handlers grantsView); viewOnlyKeys
-// are the ones the view adds and a draft never carries. A key in neither
-// stops the revision: copying a Card it doesn't know would change it.
+// KIFF's Card view shows them (kiff/cloud handlers grantsView); the view*
+// lists are the keys the Card list adds and a draft never carries: the
+// view's own (mandateView, withDraftID), its words (withInForceLines' lines,
+// counted, a grant's tool title from withTitles), and each amount's unit
+// (withUnits). A Card's title is kept by KIFF across a revision that names
+// none. A key in neither stops the revision: copying a Card it doesn't know
+// would change it.
 var (
 	draftCardKeys      = []string{"id", "domain", "environment", "on_exceed", "valid_from", "valid_until", "location", "grants", "aggregates"}
 	draftGrantKeys     = []string{"action", "entity_states", "per_action_max", "resources", "next_steps", "opens", "purchase"}
 	draftAggregateKeys = []string{"quantity", "limit", "window", "per", "measure"}
-	viewCardKeys       = []string{"subject", "subjects", "active", "hold_expiry_seconds", "domain_id", "revoked_at", "created_at", "updated_at", "revision", "used", "usage"}
+	viewCardKeys       = []string{"subject", "subjects", "active", "hold_expiry_seconds", "domain_id", "revoked_at", "archived_at", "created_at", "updated_at", "revision", "used", "usage", "title", "draft_id", "lines", "counted", "limits"}
+	viewGrantKeys      = []string{"title"}
 	viewAggregateKeys  = []string{"quantity_of", "room_grants", "origin", "used", "remaining", "unit", "scale"}
-	viewPerActionKeys  = []string{"quantity_of"}
+	viewPerActionKeys  = []string{"quantity_of", "unit", "scale"}
 )
 
 var (
@@ -251,7 +256,7 @@ func draftOfCard(c map[string]any) (map[string]any, error) {
 	card := only(c, "id", "domain", "environment", "on_exceed", "valid_from", "valid_until", "location")
 	grants := []any{}
 	for _, g := range asList(c["grants"]) {
-		if k := unknownKey(g, draftGrantKeys, nil); k != "" {
+		if k := unknownKey(g, draftGrantKeys, viewGrantKeys); k != "" {
 			return nil, fmt.Errorf("a grant has %q, which this copy doesn't know", k)
 		}
 		gv := only(g, draftGrantKeys...)
