@@ -72,3 +72,60 @@ func TestARefusedTurnSaysItsCodesNeverTheAPIsWords(t *testing.T) {
 		t.Errorf("named %q from a body that isn't JSON", f)
 	}
 }
+
+// bedrockRefused is a turn Bedrock refused, as the SDK makes it: no
+// request-id header and no {"error":{…}} envelope, but Bedrock's own
+// x-amzn-requestid and x-amzn-errortype headers and a top-level message.
+func bedrockRefused(t *testing.T, status int, errType, body string) *sdk.Error {
+	t.Helper()
+	u, _ := url.Parse("https://bedrock-runtime.eu-west-1.amazonaws.com/model/x/invoke")
+	h := http.Header{}
+	h.Set("x-amzn-requestid", "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
+	if errType != "" {
+		h.Set("x-amzn-errortype", errType)
+	}
+	e := &sdk.Error{StatusCode: status, Request: &http.Request{Method: "POST", URL: u}, Response: &http.Response{StatusCode: status, Header: h}}
+	if err := json.Unmarshal([]byte(body), e); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// A turn Bedrock refused says its status, Bedrock's error type, its request
+// id and the field its message starts with, never its words.
+func TestATurnBedrockRefusedSaysItsCodesNeverItsWords(t *testing.T) {
+	logsafe.Describe(Parts)
+	cases := []struct {
+		errType, body string
+		want, not     []string
+	}{
+		{"ValidationException:http://internal.amazon.com/coral/com.amazon.bedrock/", `{"message":"messages.1.role: ` + words + `"}`,
+			[]string{"anthropic:400", "anthropic_type:ValidationException", "anthropic_request:0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", "anthropic_field:messages.1.role"}, nil},
+		// A message that doesn't start with a field gives none; no
+		// errortype header gives no type.
+		{"", `{"message":"` + words + `: and more"}`,
+			[]string{"anthropic:400", "anthropic_request:0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"}, []string{"anthropic_field:", "anthropic_type:"}},
+		// A header that isn't a plain name isn't said.
+		{"Validation Exception " + words, `{"message":"x"}`,
+			[]string{"anthropic:400"}, []string{"anthropic_type:"}},
+	}
+	for _, c := range cases {
+		why := logsafe.Why(fmt.Errorf("agent: the turn: %w", bedrockRefused(t, 400, c.errType, c.body)))
+		for _, w := range c.want {
+			if !strings.Contains(why, w) {
+				t.Errorf("%q doesn't say %s", why, w)
+			}
+		}
+		for _, w := range append(c.not, "Anna", "invoice", "Exemple", "amazon.com") {
+			if strings.Contains(why, w) {
+				t.Errorf("%q says %s", why, w)
+			}
+		}
+	}
+	// The Claude API's own type and request id win over any header.
+	e := refused(t, 400, `{"type":"error","error":{"type":"invalid_request_error","message":"tools: x"}}`)
+	e.Response.Header = http.Header{"X-Amzn-Errortype": {"ValidationException"}, "X-Amzn-Requestid": {"other"}}
+	if p := strings.Join(Parts(e), " "); !strings.Contains(p, "anthropic_type:invalid_request_error") || !strings.Contains(p, "anthropic_request:req_011CTestId") {
+		t.Errorf("%q", p)
+	}
+}
