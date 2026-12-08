@@ -169,7 +169,7 @@ func TestCardClassPreviewsThenSubmitsOneOpening(t *testing.T) {
 	ctx := context.Background()
 
 	var out strings.Builder
-	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "irreversible", closeOnly, "", &out); err != nil {
+	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "irreversible", closeOnly, "", "", &out); err != nil {
 		t.Fatalf("step 1: %v\n%s", err, out.String())
 	}
 	if k.previews != 1 || len(k.submits) != 0 {
@@ -187,7 +187,7 @@ func TestCardClassPreviewsThenSubmitsOneOpening(t *testing.T) {
 	digest := strings.TrimSpace(strings.SplitN(strings.SplitN(log, "openings_digest: ", 2)[1], "\n", 2)[0])
 
 	out.Reset()
-	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "irreversible", closeOnly, digest, &out); err != nil {
+	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "irreversible", closeOnly, digest, "cd1:contract", &out); err != nil {
 		t.Fatalf("step 2: %v\n%s", err, out.String())
 	}
 	if len(k.submits) != 1 {
@@ -228,11 +228,11 @@ func TestCardClassAddsACountTotalOnlyWhenAsked(t *testing.T) {
 	daily := countTotal{Limit: 10, Window: "calendar_day"}
 
 	var out strings.Builder
-	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "irreversible", daily, "", &out); err != nil {
+	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "irreversible", daily, "", "", &out); err != nil {
 		t.Fatalf("step 1: %v\n%s", err, out.String())
 	}
 	digest := strings.TrimSpace(strings.SplitN(strings.SplitN(out.String(), "openings_digest: ", 2)[1], "\n", 2)[0])
-	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "irreversible", daily, digest, &out); err != nil {
+	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "irreversible", daily, digest, "cd1:contract", &out); err != nil {
 		t.Fatalf("step 2: %v\n%s", err, out.String())
 	}
 	aggs := asList(asList(k.submits[0]["cards"])[0]["aggregates"])
@@ -241,10 +241,10 @@ func TestCardClassAddsACountTotalOnlyWhenAsked(t *testing.T) {
 	}
 	// Now it counts its calls: another count total is refused, and so is the opening again.
 	n := len(k.submits)
-	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "delete", daily, "", &out); err == nil || !strings.Contains(err.Error(), "already has a count total") {
+	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "delete", daily, "", "", &out); err == nil || !strings.Contains(err.Error(), "already has a count total") {
 		t.Fatalf("a second count total: %v", err)
 	}
-	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "irreversible", closeOnly, "", &out); err == nil || !strings.Contains(err.Error(), "already opens") {
+	if err := cardClass(ctx, kiffc, "chargebacks-eval-close-dispute-2", "close_dispute", "irreversible", closeOnly, "", "", &out); err == nil || !strings.Contains(err.Error(), "already opens") {
 		t.Fatalf("the opening again: %v", err)
 	}
 	if len(k.submits) != n {
@@ -273,6 +273,7 @@ func TestCardClassRefusesAndSendsNothing(t *testing.T) {
 		card      string
 		count     countTotal
 		digest    string
+		contract  string
 		says      string
 		previewed bool
 	}{
@@ -299,6 +300,7 @@ func TestCardClassRefusesAndSendsNothing(t *testing.T) {
 		{name: "a count without its window", count: countTotal{Limit: 10}, says: "go together"},
 		{name: "a count too large", count: countTotal{Limit: 5000, Window: "calendar_day"}, says: "go together"},
 		{name: "a digest not step 1's", digest: "od1:00000000", says: "isn't step 1's", previewed: true},
+		{name: "a digest without its contract", contract: "-", says: "takes both"},
 		{name: "a preview of two Cards", setup: func(k *fakeKIFF) {
 			k.preview = []any{map[string]any{"revises": card}, map[string]any{"revises": nil}}
 		}, says: "alone: 2 Cards", previewed: true},
@@ -322,7 +324,11 @@ func TestCardClassRefusesAndSendsNothing(t *testing.T) {
 				digest = "od1:whatever1"
 			}
 			var out strings.Builder
-			err := cardClass(ctx, kiffc, id, action, class, c.count, digest, &out)
+			contract := cmp.Or(c.contract, "cd1:contract")
+			if contract == "-" {
+				contract = ""
+			}
+			err := cardClass(ctx, kiffc, id, action, class, c.count, digest, contract, &out)
 			if err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Fatalf("want %q, got %v\n%s", c.says, err, out.String())
 			}
@@ -350,14 +356,64 @@ func TestCardClassRefusesAndSendsNothing(t *testing.T) {
 			c.setup(k)
 			kiffc := k.server(t)
 			var out strings.Builder
-			if err := cardClass(ctx, kiffc, card, action, class, closeOnly, "", &out); err != nil {
+			if err := cardClass(ctx, kiffc, card, action, class, closeOnly, "", "", &out); err != nil {
 				t.Fatal(err)
 			}
 			digest := strings.TrimSpace(strings.SplitN(strings.SplitN(out.String(), "openings_digest: ", 2)[1], "\n", 2)[0])
-			if err := cardClass(ctx, kiffc, card, action, class, closeOnly, digest, &out); err == nil || !strings.Contains(err.Error(), c.says) {
+			if err := cardClass(ctx, kiffc, card, action, class, closeOnly, digest, "cd1:contract", &out); err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Fatalf("want %q, got %v", c.says, err)
 			}
 		})
+	}
+}
+
+// Step 2 is bound to step 1's contract digest as well as its openings: a
+// Card whose terms changed between the two dispatches isn't submitted.
+func TestCardClassStepTwoTakesStepOnesContract(t *testing.T) {
+	ctx := context.Background()
+	k := newFakeKIFF(t, evalCardView)
+	kiffc := k.server(t)
+	var out strings.Builder
+	if err := cardClass(ctx, kiffc, evalCard, evalAction, evalClass, closeOnly, "", "", &out); err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.TrimSpace(strings.SplitN(strings.SplitN(out.String(), "openings_digest: ", 2)[1], "\n", 2)[0])
+	if !strings.Contains(out.String(), "contract_digest: cd1:contract") {
+		t.Fatalf("step 1 doesn't print the contract digest:\n%s", out.String())
+	}
+	err := cardClass(ctx, kiffc, evalCard, evalAction, evalClass, closeOnly, digest, "cd1:another", &out)
+	if err == nil || !strings.Contains(err.Error(), "contract digest isn't step 1's") || len(k.submits) != 0 {
+		t.Fatalf("a contract digest not step 1's: %v, %d submits", err, len(k.submits))
+	}
+}
+
+// -card-class revises only the Card, action and class the yes was asked
+// for, with no count total or the one named: anything else stops before the
+// session is read.
+func TestCardClassRevisesOnlyTheEvalCard(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		card, action, class string
+		count               countTotal
+	}{
+		"another Card":   {"chargebacks-eval-update-dispute-1", evalAction, evalClass, countTotal{}},
+		"another action": {evalCard, "refund_charge", evalClass, countTotal{}},
+		"another class":  {evalCard, evalAction, "delete", countTotal{}},
+		"another count":  {evalCard, evalAction, evalClass, countTotal{Limit: 21, Window: "calendar_day"}},
+		"another window": {evalCard, evalAction, evalClass, countTotal{Limit: 20, Window: "calendar_month"}},
+	} {
+		var out strings.Builder
+		err := runCardClass(ctx, "http://127.0.0.1:1", config{}, c.card, c.action, c.class, c.count, "", "", &out)
+		if err == nil || !strings.Contains(err.Error(), "revises only Card") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The named ones go on to the session, which this config hasn't got.
+	for _, count := range []countTotal{{}, evalCount} {
+		err := runCardClass(ctx, "http://127.0.0.1:1", config{}, evalCard, evalAction, evalClass, count, "", "", io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "are required") {
+			t.Errorf("the Eval Card, count %v: %v", count, err)
+		}
 	}
 }
 

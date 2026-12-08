@@ -27,16 +27,31 @@ import (
 //     stored nowhere, confirming nothing) how it reads: the Card as it is now
 //     and as it would be, its lines, and the openings digest. It submits
 //     nothing. A person reads that before step 2.
-//  2. With -digest, the openings digest step 1 printed, it builds and
-//     previews again, refuses unless the digest is the same, then submits
-//     the draft with that digest and the contract digest: KIFF takes exactly
-//     what was read, or nothing. It reads the Card back.
+//  2. With -digest and -contract, the openings and contract digests step 1
+//     printed, it builds and previews again, refuses unless both are the
+//     same, then submits the draft with them: KIFF takes exactly what was
+//     read, or nothing. It reads the Card back.
+//
+// It revises one Card only, the one the yes was asked for: evalCard, opening
+// evalClass on evalAction, with no count total or evalCount. Another needs a
+// change here, reviewed.
 //
 // The phone's device key signs every call, and a widening is confirmed only
 // by a signature KIFF counts as the approval (kiff/cloud card_widening.go
 // criticallySigned): on a device key alone, a session from before approval
 // modes, which /v1/me shows as approval_mode "device_key". Any other mode
 // stops step 1 before the preview.
+
+// The one revision -card-class makes: the Eval account's close_dispute Card,
+// opening its irreversible class, with a count total of 20 calls a day when
+// one is added.
+const (
+	evalCard   = "chargebacks-eval-close-dispute-2"
+	evalAction = "close_dispute"
+	evalClass  = "irreversible"
+)
+
+var evalCount = countTotal{Limit: 20, Window: "calendar_day"}
 
 // cardClassMode is what /v1/me says of a session whose device key confirms a
 // widening (kiff/cloud auth.ShownApprovalMode).
@@ -73,7 +88,11 @@ type countTotal struct {
 }
 
 // runCardClass is -card-class, as the owner's phone of the test account.
-func runCardClass(ctx context.Context, apiBase string, cfg config, card, action, class string, count countTotal, digest string, out io.Writer) error {
+func runCardClass(ctx context.Context, apiBase string, cfg config, card, action, class string, count countTotal, digest, contract string, out io.Writer) error {
+	if card != evalCard || action != evalAction || class != evalClass || (count != countTotal{} && count != evalCount) {
+		return fmt.Errorf("-card-class revises only Card %s, opening %q on %s, with no count total or %d calls a %s: nothing read or sent",
+			evalCard, evalClass, evalAction, evalCount.Limit, evalCount.Window)
+	}
 	if cfg.session == "" || cfg.phone == "" {
 		return errors.New("-card-class: E2E_KIFF_SESSION and E2E_PHONE_KEY are required")
 	}
@@ -87,11 +106,11 @@ func runCardClass(ctx context.Context, apiBase string, cfg config, card, action,
 		return fmt.Errorf("KIFF didn't take the phone's session: %v %v", err, me.Err())
 	}
 	tenant, _ := me.Body["tenant_id"].(string)
-	return cardClass(ctx, testaccount.KIFFSession(apiBase, cfg.session, tenant, pk, hc), card, action, class, count, digest, out)
+	return cardClass(ctx, testaccount.KIFFSession(apiBase, cfg.session, tenant, pk, hc), card, action, class, count, digest, contract, out)
 }
 
 // cardClass is runCardClass on a session already read.
-func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, class string, count countTotal, digest string, out io.Writer) error {
+func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, class string, count countTotal, digest, contract string, out io.Writer) error {
 	switch {
 	case !cardIDShape.MatchString(card):
 		return fmt.Errorf("-card-class: %q isn't a Card id", card)
@@ -101,12 +120,14 @@ func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, cla
 		return fmt.Errorf("-class: %q isn't a class", class)
 	case count.Limit < 0 || count.Limit > 1000 || (count.Limit > 0) != (count.Window != "") || (count.Window != "" && !windowShape.MatchString(count.Window)):
 		return errors.New("-count and -window go together: a count of 1 to 1000 calls in a window such as calendar_day")
-	case digest != "" && !openingsDigest.MatchString(digest):
-		return errors.New("-digest: give the openings digest step 1 printed")
+	case (digest == "") != (contract == ""):
+		return errors.New("step 2 takes both -digest and -contract, the openings and contract digests step 1 printed")
+	case digest != "" && (!openingsDigest.MatchString(digest) || !openingsDigest.MatchString(contract)):
+		return errors.New("-digest, -contract: give the openings and contract digests step 1 printed")
 	}
 	step := "step 1 (preview, nothing submitted)"
 	if digest != "" {
-		step = "step 2 (submit with step 1's digest)"
+		step = "step 2 (submit with step 1's digests)"
 	}
 	fmt.Fprintf(out, "== -card-class %s: %s, open %q on %s\n", card, step, class, action)
 	if count.Limit > 0 {
@@ -148,24 +169,25 @@ func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, cla
 		return scrub(fmt.Errorf("KIFF's preview: %v %v", err, p.Err()))
 	}
 	got, _ := p.Body["openings_digest"].(string)
-	contract, _ := p.Body["contract_digest"].(string)
+	gotContract, _ := p.Body["contract_digest"].(string)
 	if err := previewRevisesOnly(p.Body, card); err != nil {
 		return scrub(err)
 	}
 	shown, _ := json.MarshalIndent(map[string]any{"card_title": p.Body["card_title"], "cards": p.Body["cards"], "revision": p.Body["revision"]}, "", "  ")
 	fmt.Fprintf(out, "KIFF's preview of the revision, for taf %s:\n%s\n", name, strings.ReplaceAll(string(shown), holder, name))
-	fmt.Fprintf(out, "openings_digest: %s\ncontract_digest: %s\n", got, contract)
+	fmt.Fprintf(out, "openings_digest: %s\ncontract_digest: %s\n", got, gotContract)
 	if digest == "" {
-		fmt.Fprintln(out, "nothing submitted: step 2 is -digest with the openings_digest above, once this preview is read")
+		fmt.Fprintln(out, "nothing submitted: step 2 is -digest and -contract with the two digests above, once this preview is read")
 		return nil
 	}
 	if got == "" || got != digest {
 		return errors.New("the openings digest isn't step 1's: the Card or its openings changed since it was read; nothing submitted")
 	}
-	body["openings_digest"] = digest
-	if contract != "" {
-		body["contract_digest"] = contract
+	if gotContract == "" || gotContract != contract {
+		return errors.New("the contract digest isn't step 1's: the Card's terms changed since they were read; nothing submitted")
 	}
+	body["openings_digest"] = digest
+	body["contract_digest"] = contract
 	d, err := kiffc.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", body)
 	if err != nil || d.Err() != nil {
 		return scrub(fmt.Errorf("submitting the revision: %v %v", err, d.Err()))

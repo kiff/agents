@@ -249,10 +249,11 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"(archive.go), a one-off for a taf a run made but never recorded for the sweep. Never Setup's agent. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	cardClassID := fs.String("card-class", "", "only this, by hand (cardclass.go): revise the test account's one Card with this id, in force and held by one agent, "+
 		"to open -class on its -tool grant and change nothing else, as the owner's phone. Without -digest it previews and submits nothing; "+
-		"with -digest (the openings digest the preview printed) it submits exactly that. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
+		"with -digest and -contract (the two digests the preview printed) it submits exactly that. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	cardClassTool := fs.String("tool", "", "-card-class: the action whose grant opens the class, e.g. close_dispute")
 	cardClassClass := fs.String("class", "", "-card-class: the class to open, e.g. irreversible")
 	cardClassDigest := fs.String("digest", "", "-card-class: step 2, the openings digest step 1's preview printed")
+	cardClassContract := fs.String("contract", "", "-card-class: step 2, with -digest, the contract digest step 1's preview printed")
 	cardClassCount := fs.Int64("count", 0, "-card-class: also add a count total of this many calls (with -window), when the Card has none: "+
 		"KIFF asks the owner on each call of an opened irreversible class unless the Card also counts its calls")
 	cardClassWindow := fs.String("window", "", "-card-class -count: the count total's window, e.g. calendar_day")
@@ -453,7 +454,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		return runSweep(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, stdout)
 	}
 	if *cardClassID != "" {
-		return runCardClass(ctx, kiff.APIURL, cfg, *cardClassID, *cardClassTool, *cardClassClass, countTotal{Limit: *cardClassCount, Window: *cardClassWindow}, *cardClassDigest, stdout)
+		return runCardClass(ctx, kiff.APIURL, cfg, *cardClassID, *cardClassTool, *cardClassClass, countTotal{Limit: *cardClassCount, Window: *cardClassWindow}, *cardClassDigest, *cardClassContract, stdout)
 	}
 	if *archive != "" {
 		return runArchive(ctx, kiff.APIURL, cfg, *archive, stdout)
