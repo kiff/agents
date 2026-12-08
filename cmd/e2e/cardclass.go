@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -93,10 +94,13 @@ type countTotal struct {
 }
 
 // runCardClass is -card-class, as the owner's phone of the test account.
-func runCardClass(ctx context.Context, apiBase string, cfg config, card, action, class string, count countTotal, digest, contract string, out io.Writer) error {
+func runCardClass(ctx context.Context, apiBase string, cfg config, card, action, class string, count countTotal, digest, contract string, readBack bool, out io.Writer) error {
 	if card != evalCard || action != evalAction || class != evalClass || (count != countTotal{} && count != evalCount) {
 		return fmt.Errorf("-card-class revises only Card %s, opening %q on %s, with no count total or %d calls a %s: nothing read or sent",
 			evalCard, evalClass, evalAction, evalCount.Limit, evalCount.Window)
+	}
+	if readBack && (digest != "" || contract != "") {
+		return errors.New("-readback reads the Card only: it takes no -digest or -contract")
 	}
 	if cfg.session == "" || cfg.phone == "" {
 		return errors.New("-card-class: E2E_KIFF_SESSION and E2E_PHONE_KEY are required")
@@ -111,7 +115,11 @@ func runCardClass(ctx context.Context, apiBase string, cfg config, card, action,
 		return fmt.Errorf("KIFF didn't take the phone's session: %v %v", err, me.Err())
 	}
 	tenant, _ := me.Body["tenant_id"].(string)
-	return cardClass(ctx, testaccount.KIFFSession(apiBase, cfg.session, tenant, pk, hc), card, action, class, count, digest, contract, out)
+	kiffc := testaccount.KIFFSession(apiBase, cfg.session, tenant, pk, hc)
+	if readBack {
+		return cardClassReadBack(ctx, kiffc, card, action, class, count, out)
+	}
+	return cardClass(ctx, kiffc, card, action, class, count, digest, contract, out)
 }
 
 // cardClass is runCardClass on a session already read.
@@ -150,7 +158,7 @@ func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, cla
 		return fmt.Errorf("this session can't sign a widening (approval_mode %q, want %q): nothing previewed or submitted", mode, cardClassMode)
 	}
 
-	before, holder, err := cardInForce(ctx, kiffc, card)
+	before, holder, _, err := cardInForce(ctx, kiffc, card)
 	if err != nil {
 		return err
 	}
@@ -200,12 +208,15 @@ func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, cla
 	if d.Body["status"] != "confirmed" {
 		return fmt.Errorf("KIFF took the revision as %v, not confirmed: it waits, and nothing is in force", d.Body["status"])
 	}
-	now, _, err := cardInForce(ctx, kiffc, card)
+	now, _, _, err := cardInForce(ctx, kiffc, card)
 	if err != nil {
 		return scrub(fmt.Errorf("the Card after the revision: %w", err))
 	}
 	if !reflect.DeepEqual(asJSON(now), asJSON(after)) {
-		return fmt.Errorf("the Card in force after the revision isn't the one previewed")
+		for _, d := range jsonDiff("card", asJSON(after), asJSON(now)) {
+			fmt.Fprintln(out, strings.ReplaceAll(d, holder, name))
+		}
+		return fmt.Errorf("the Card in force after the revision isn't the one previewed: the keys above differ")
 	}
 	fmt.Fprintf(out, "confirmed: Card %s now opens %q on %s, and nothing else changed (read back)\n", card, class, action)
 	if count.Limit > 0 {
@@ -215,11 +226,11 @@ func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, cla
 }
 
 // cardInForce is the account's Card card, in force and held by one agent, as
-// a draft body takes it, and its holder.
-func cardInForce(ctx context.Context, kiffc *testaccount.Client, card string) (map[string]any, string, error) {
+// a draft body takes it, its holder, and the Card as KIFF's list shows it.
+func cardInForce(ctx context.Context, kiffc *testaccount.Client, card string) (map[string]any, string, map[string]any, error) {
 	m, err := kiffc.Do(ctx, http.MethodGet, "/v1/me/mandates", nil)
 	if err != nil || m.Err() != nil {
-		return nil, "", fmt.Errorf("reading the account's Cards: %v %v", err, m.Err())
+		return nil, "", nil, fmt.Errorf("reading the account's Cards: %v %v", err, m.Err())
 	}
 	var found []map[string]any
 	for _, c := range asList(m.Body["mandates"]) {
@@ -228,22 +239,22 @@ func cardInForce(ctx context.Context, kiffc *testaccount.Client, card string) (m
 		}
 	}
 	if len(found) != 1 {
-		return nil, "", fmt.Errorf("the account has %d Cards %s: want one", len(found), card)
+		return nil, "", nil, fmt.Errorf("the account has %d Cards %s: want one", len(found), card)
 	}
 	c := found[0]
 	holder, _ := c["subject"].(string)
 	if holders := asStrings(c["subjects"]); holder == "" || len(holders) > 1 || (len(holders) == 1 && holders[0] != holder) {
-		return nil, "", fmt.Errorf("Card %s isn't held by one agent", card)
+		return nil, "", nil, fmt.Errorf("Card %s isn't held by one agent", card)
 	}
 	if c["active"] != true {
-		return nil, "", fmt.Errorf("Card %s isn't in force", card)
+		return nil, "", nil, fmt.Errorf("Card %s isn't in force", card)
 	}
 	body, err := draftOfCard(c)
 	if err != nil {
-		return nil, "", fmt.Errorf("Card %s: %w", card, err)
+		return nil, "", nil, fmt.Errorf("Card %s: %w", card, err)
 	}
 	body["subject"] = holder
-	return body, holder, nil
+	return body, holder, c, nil
 }
 
 // draftOfCard is a Card as KIFF's view shows it, as a draft body takes it:
@@ -407,4 +418,120 @@ func asStrings(v any) []string {
 		}
 	}
 	return out
+}
+
+// cardViewReadBack are the keys of KIFF's Card view a read-back prints beside
+// the Card as a draft takes it: its words, its hold, and when and how it was
+// revised.
+var cardViewReadBack = []string{"lines", "hold_expiry_seconds", "revision", "valid_from", "valid_until", "created_at", "updated_at", "draft_id"}
+
+// cardClassReadBack is -card-class -readback: the Card in force, read and
+// printed, and nothing sent. It reads the Card as KIFF's list shows it and
+// prints it as a draft body takes it, with its words and hold beside it, so
+// a person can set it against step 1's preview. It never previews or
+// submits: its only calls are GET /v1/me and GET /v1/me/mandates.
+func cardClassReadBack(ctx context.Context, kiffc *testaccount.Client, card, action, class string, count countTotal, out io.Writer) error {
+	if !cardIDShape.MatchString(card) {
+		return fmt.Errorf("-card-class: %q isn't a Card id", card)
+	}
+	fmt.Fprintf(out, "== -card-class %s: read-back (nothing previewed or submitted)\n", card)
+	me, err := kiffc.Do(ctx, http.MethodGet, "/v1/me", nil)
+	if err != nil || me.Err() != nil {
+		return fmt.Errorf("reading the session: %v %v", err, me.Err())
+	}
+	mode, _ := me.Body["approval_mode"].(string)
+	fmt.Fprintf(out, "the session's approval_mode: %q\n", mode)
+	now, holder, view, err := cardInForce(ctx, kiffc, card)
+	if err != nil {
+		return err
+	}
+	name := shortAgent(holder)
+	shown, _ := json.MarshalIndent(now, "", "  ")
+	fmt.Fprintf(out, "the Card in force, as a draft body takes it, held by taf %s:\n%s\n", name, strings.ReplaceAll(string(shown), holder, name))
+	words, _ := json.MarshalIndent(only(view, cardViewReadBack...), "", "  ")
+	fmt.Fprintf(out, "beside it, as KIFF's list shows it:\n%s\n", strings.ReplaceAll(string(words), holder, name))
+	opens, counts := false, false
+	for _, g := range asList(now["grants"]) {
+		for _, o := range asList(g["opens"]) {
+			if g["action"] == action && o["class"] == class {
+				opens = true
+			}
+		}
+	}
+	for _, a := range asList(now["aggregates"]) {
+		if a["quantity"] == "count" && a["per"] == nil {
+			counts = true
+			fmt.Fprintf(out, "its count total: %v calls a %v\n", a["limit"], a["window"])
+		}
+	}
+	fmt.Fprintf(out, "opens %q on %s: %v; has a count total: %v\n", class, action, opens, counts)
+	if count.Limit > 0 && !counts {
+		fmt.Fprintln(out, "the count total asked isn't on it")
+	}
+	fmt.Fprintln(out, "nothing sent: only GET /v1/me and GET /v1/me/mandates")
+	return nil
+}
+
+// jsonDiff is where got differs from want, key by key, one line each: the
+// path, then both values as JSON ("absent" when a side lacks the key).
+func jsonDiff(path string, want, got any) []string {
+	shown := func(v any, ok bool) string {
+		if !ok {
+			return "absent"
+		}
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	wm, wIsMap := want.(map[string]any)
+	gm, gIsMap := got.(map[string]any)
+	if wIsMap && gIsMap {
+		keys := map[string]bool{}
+		for k := range wm {
+			keys[k] = true
+		}
+		for k := range gm {
+			keys[k] = true
+		}
+		var sorted []string
+		for k := range keys {
+			sorted = append(sorted, k)
+		}
+		sort.Strings(sorted)
+		var out []string
+		for _, k := range sorted {
+			wv, wok := wm[k]
+			gv, gok := gm[k]
+			if !wok || !gok {
+				out = append(out, fmt.Sprintf("%s.%s: previewed %s, in force %s", path, k, shown(wv, wok), shown(gv, gok)))
+				continue
+			}
+			out = append(out, jsonDiff(path+"."+k, wv, gv)...)
+		}
+		return out
+	}
+	wl, wIsList := want.([]any)
+	gl, gIsList := got.([]any)
+	if wIsList && gIsList {
+		var out []string
+		for i := 0; i < max(len(wl), len(gl)); i++ {
+			p := path + "[" + strconv.Itoa(i) + "]"
+			if i >= len(wl) || i >= len(gl) {
+				var wv, gv any
+				if i < len(wl) {
+					wv = wl[i]
+				}
+				if i < len(gl) {
+					gv = gl[i]
+				}
+				out = append(out, fmt.Sprintf("%s: previewed %s, in force %s", p, shown(wv, i < len(wl)), shown(gv, i < len(gl))))
+				continue
+			}
+			out = append(out, jsonDiff(p, wl[i], gl[i])...)
+		}
+		return out
+	}
+	if !reflect.DeepEqual(want, got) {
+		return []string{fmt.Sprintf("%s: previewed %s, in force %s", path, shown(want, true), shown(got, true))}
+	}
+	return nil
 }
