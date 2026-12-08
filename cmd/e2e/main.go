@@ -257,6 +257,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	cardClassCount := fs.Int64("count", 0, "-card-class: also add a count total of this many calls (with -window), when the Card has none: "+
 		"KIFF asks the owner on each call of an opened irreversible class unless the Card also counts its calls")
 	cardClassWindow := fs.String("window", "", "-card-class -count: the count total's window, e.g. calendar_day")
+	cardClassReadBack := fs.Bool("readback", false, "-card-class: read the Card in force and print it, its words and hold; nothing previewed or submitted")
 	sweepMode := fs.Bool("sweep", false, "only the teardown: archive the tafs -made names that are still there, as the owner's phone "+
 		"(sweep.go). Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	fs.StringVar(&cfg.signInFile, "stripe-signin", "/tmp/e2e-signin", "with E2E_STRIPE_KEY: the file a person writes the tafs:// link to after signing in at Stripe")
@@ -454,7 +455,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		return runSweep(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, stdout)
 	}
 	if *cardClassID != "" {
-		return runCardClass(ctx, kiff.APIURL, cfg, *cardClassID, *cardClassTool, *cardClassClass, countTotal{Limit: *cardClassCount, Window: *cardClassWindow}, *cardClassDigest, *cardClassContract, stdout)
+		return runCardClass(ctx, kiff.APIURL, cfg, *cardClassID, *cardClassTool, *cardClassClass, countTotal{Limit: *cardClassCount, Window: *cardClassWindow}, *cardClassDigest, *cardClassContract, *cardClassReadBack, stdout)
 	}
 	if *archive != "" {
 		return runArchive(ctx, kiff.APIURL, cfg, *archive, stdout)

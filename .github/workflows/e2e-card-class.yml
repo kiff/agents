@@ -11,6 +11,10 @@ name: E2E card class
 #   2. digest and contract = step 1's openings and contract digests, once a
 #      person has read step 1's preview: the same revision, submitted with
 #      both, so KIFF takes exactly what was read or nothing; then read back.
+#      A read back that isn't the preview prints each key that differs.
+#
+# With readback: only the Card in force, read and printed (GET /v1/me and
+# GET /v1/me/mandates), with its lines and hold. Nothing previewed or sent.
 #
 # It revises only the one Card, action and class pinned in cardclass.go.
 #
@@ -52,6 +56,11 @@ on:
         type: string
         required: false
         default: ""
+      readback:
+        description: "Only read the Card in force and print it; nothing previewed or submitted (no digest or contract)"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 # The test account's group: it never runs beside an Eval or E2E run.
@@ -67,7 +76,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Preview or submit the revision, as the owner's phone
+      - name: Preview, submit or read back the revision, as the owner's phone
         env:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
@@ -78,9 +87,11 @@ jobs:
           WINDOW: ${{ inputs.window }}
           DIGEST: ${{ inputs.digest }}
           CONTRACT: ${{ inputs.contract }}
+          READBACK: ${{ inputs.readback }}
         run: |
           for v in "$CARD" "$TOOL" "$CLASS" "$COUNT" "$WINDOW" "$DIGEST" "$CONTRACT"; do
             case "$v" in *[!A-Za-z0-9_.:+/=-]*) echo "an input has a character it can't have"; exit 1 ;; esac
           done
           go run ./cmd/e2e -card-class "$CARD" -tool "$TOOL" -class "$CLASS" \
-            -count "${COUNT:-0}" -window "$WINDOW" -digest "$DIGEST" -contract "$CONTRACT"
+            -count "${COUNT:-0}" -window "$WINDOW" -digest "$DIGEST" -contract "$CONTRACT" \
+            -readback="${READBACK:-false}"

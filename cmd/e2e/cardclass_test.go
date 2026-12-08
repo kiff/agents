@@ -72,6 +72,11 @@ type fakeKIFF struct {
 	status string
 	// keep leaves the Card list as it was after a submit.
 	keep bool
+	// confirmed, when set, changes the Card KIFF keeps at a confirm (a key
+	// KIFF fills in itself).
+	confirmed func(card map[string]any)
+	// posts counts every POST, whatever its path.
+	posts int
 }
 
 func newFakeKIFF(t *testing.T, views ...string) *fakeKIFF {
@@ -105,6 +110,9 @@ func (k *fakeKIFF) server(t *testing.T) *testaccount.Client {
 			b, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(b, &in)
 			return in
+		}
+		if r.Method == http.MethodPost {
+			k.posts++
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/me":
@@ -148,6 +156,9 @@ func (k *fakeKIFF) server(t *testing.T) *testaccount.Client {
 							if cur["id"] == c["id"] {
 								next := asJSON(c).(map[string]any)
 								next["subjects"], next["active"], next["hold_expiry_seconds"] = cur["subjects"], true, cur["hold_expiry_seconds"]
+								if k.confirmed != nil {
+									k.confirmed(next)
+								}
 								k.cards[i] = next
 							}
 						}
@@ -409,14 +420,14 @@ func TestCardClassRevisesOnlyTheEvalCard(t *testing.T) {
 		"another window": {evalCard, evalAction, evalClass, countTotal{Limit: 20, Window: "calendar_month"}},
 	} {
 		var out strings.Builder
-		err := runCardClass(ctx, "http://127.0.0.1:1", config{}, c.card, c.action, c.class, c.count, "", "", &out)
+		err := runCardClass(ctx, "http://127.0.0.1:1", config{}, c.card, c.action, c.class, c.count, "", "", false, &out)
 		if err == nil || !strings.Contains(err.Error(), "revises only Card") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// The named ones go on to the session, which this config hasn't got.
 	for _, count := range []countTotal{{}, evalCount} {
-		err := runCardClass(ctx, "http://127.0.0.1:1", config{}, evalCard, evalAction, evalClass, count, "", "", io.Discard)
+		err := runCardClass(ctx, "http://127.0.0.1:1", config{}, evalCard, evalAction, evalClass, count, "", "", false, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "are required") {
 			t.Errorf("the Eval Card, count %v: %v", count, err)
 		}
@@ -477,5 +488,113 @@ func TestOnlyOpeningAddedCatchesAnyOtherChange(t *testing.T) {
 	}
 	if onlyOpeningAdded(before, counted, "close_dispute", "irreversible", closeOnly) == nil {
 		t.Error("a count total no one asked for: not caught")
+	}
+}
+
+// evalCardViewLive is the Eval account's close_dispute Card as KIFF's Card
+// list showed it on 8 Dec, copied from step 1's log (the preview's
+// "current"): quantity_of as KIFF's object, USD, Europe/Paris, a 600-second
+// hold, domain_id. The holder's id is a stand-in.
+const evalCardViewLive = `{
+  "active": true,
+  "aggregates": [{"limit": 1000000, "measure": "effects", "quantity": "sum(amount)",
+    "quantity_of": {"kind": "sum", "parameter": "amount"}, "room_grants": null, "scale": 2, "unit": "USD", "window": "calendar_day"}],
+  "domain": "gateway",
+  "domain_id": "gateway",
+  "environment": "",
+  "grants": [{"action": "close_dispute", "entity_states": null,
+    "per_action_max": [{"max": 10000, "quantity": "sum(amount)", "quantity_of": {"kind": "sum", "parameter": "amount"}, "scale": 2, "unit": "USD"}],
+    "title": "Close dispute"}],
+  "hold_expiry_seconds": 600,
+  "id": "chargebacks-eval-close-dispute-2",
+  "lines": ["Close dispute: up to $100 each", "$10,000 in total a day"],
+  "location": "Europe/Paris",
+  "on_exceed": "refuse",
+  "subject": "agt_evalHolder0000000000",
+  "subjects": ["agt_evalHolder0000000000"]
+}`
+
+// When the Card KIFF keeps after a confirm isn't the one previewed, step 2
+// names each key that differs, both values beside it, and the holder only
+// by its first characters.
+func TestCardClassStepTwoNamesWhatDiffers(t *testing.T) {
+	k := newFakeKIFF(t, evalCardViewLive)
+	k.confirmed = func(card map[string]any) {
+		card["valid_from"] = "2026-12-08T02:27:00Z"
+		aggs, _ := card["aggregates"].([]any)
+		aggs[len(aggs)-1].(map[string]any)["measure"] = "calls"
+	}
+	kiffc := k.server(t)
+	ctx := context.Background()
+	var out strings.Builder
+	if err := cardClass(ctx, kiffc, evalCard, evalAction, evalClass, evalCount, "", "", &out); err != nil {
+		t.Fatalf("step 1: %v\n%s", err, out.String())
+	}
+	digest := strings.TrimSpace(strings.SplitN(strings.SplitN(out.String(), "openings_digest: ", 2)[1], "\n", 2)[0])
+	out.Reset()
+	err := cardClass(ctx, kiffc, evalCard, evalAction, evalClass, evalCount, digest, "cd1:contract", &out)
+	if err == nil || !strings.Contains(err.Error(), "isn't the one previewed") {
+		t.Fatalf("step 2: %v\n%s", err, out.String())
+	}
+	log := out.String()
+	for _, want := range []string{
+		`card.valid_from: previewed absent, in force "2026-12-08T02:27:00Z"`,
+		`card.aggregates[1].measure: previewed absent, in force "calls"`,
+	} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("step 2's log lacks %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "card.grants") || strings.Contains(log, "agt_evalHolder0000000000") {
+		t.Fatalf("step 2's diff names a key that's the same, or the holder's whole id:\n%s", log)
+	}
+}
+
+// -readback reads the Card in force and prints it, its words and hold, and
+// sends nothing: no preview, no submit, no POST at all.
+func TestCardClassReadBackSendsNothing(t *testing.T) {
+	k := newFakeKIFF(t, evalCardViewLive, otherCardView)
+	c := k.cards[0]
+	c["grants"].([]any)[0].(map[string]any)["opens"] = []any{map[string]any{"class": "irreversible"}}
+	c["aggregates"] = append(c["aggregates"].([]any), map[string]any{"quantity": "count", "quantity_of": map[string]any{"kind": "count"}, "limit": 20, "window": "calendar_day"})
+	c["lines"] = []any{"Close dispute: up to $100 each", "May do what can't be undone", "$10,000 in total a day", "20 calls a day"}
+	kiffc := k.server(t)
+	var out strings.Builder
+	if err := cardClassReadBack(context.Background(), kiffc, evalCard, evalAction, evalClass, evalCount, &out); err != nil {
+		t.Fatalf("read-back: %v\n%s", err, out.String())
+	}
+	if k.posts != 0 || k.previews != 0 || len(k.submits) != 0 {
+		t.Fatalf("the read-back sent %d POSTs", k.posts)
+	}
+	log := out.String()
+	for _, want := range []string{`"20 calls a day"`, `"hold_expiry_seconds": 600`, `"class": "irreversible"`, "its count total: 20 calls a calendar_day",
+		`opens "irreversible" on close_dispute: true; has a count total: true`, "nothing sent"} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("the read-back's log lacks %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "agt_evalHolder0000000000") {
+		t.Fatalf("the public log names the holder's whole id:\n%s", log)
+	}
+}
+
+// -readback takes no digest: it never submits.
+func TestCardClassReadBackTakesNoDigest(t *testing.T) {
+	err := runCardClass(context.Background(), "http://127.0.0.1:1", config{session: "s", phone: "p"}, evalCard, evalAction, evalClass, evalCount, "sha256:x", "y", true, io.Discard)
+	if err == nil {
+		t.Fatal("a read-back with a digest went on")
+	}
+}
+
+func TestJSONDiffNamesEachKey(t *testing.T) {
+	want := asJSON(map[string]any{"a": 1, "b": []any{1, 2}, "c": map[string]any{"d": "x"}})
+	got := asJSON(map[string]any{"a": 1, "b": []any{1, 3, 4}, "c": map[string]any{"d": "y", "e": true}})
+	d := strings.Join(jsonDiff("card", want, got), "\n")
+	wantLines := "card.b[1]: previewed 2, in force 3\ncard.b[2]: previewed absent, in force 4\ncard.c.d: previewed \"x\", in force \"y\"\ncard.c.e: previewed absent, in force true"
+	if d != wantLines {
+		t.Fatalf("jsonDiff:\n%s", d)
+	}
+	if jsonDiff("card", want, want) != nil {
+		t.Fatal("jsonDiff of the same values isn't empty")
 	}
 }
