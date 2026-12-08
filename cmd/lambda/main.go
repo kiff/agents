@@ -97,6 +97,7 @@ import (
 	"github.com/kiff/agents/files"
 	tafkeys "github.com/kiff/agents/keys"
 	"github.com/kiff/agents/logsafe"
+	"github.com/kiff/agents/logsafe/anthropiclog"
 	"github.com/kiff/agents/logsafe/awslog"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/model/anthropic"
@@ -125,6 +126,8 @@ import (
 func main() {
 	// An AWS call's error is logged by its service, operation and code.
 	logsafe.Describe(awslog.Parts)
+	// A turn the Claude API refused is logged by its status, type, request id and field.
+	logsafe.Describe(anthropiclog.Parts)
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	fn, err := setup(context.Background(), log)
 	if err != nil {
