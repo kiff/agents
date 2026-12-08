@@ -1,0 +1,78 @@
+name: E2E card class
+# A one-off on the test account's own Cards (cmd/e2e -card-class,
+# cardclass.go): one Card in force, revised under its own id to open one
+# class on one of its actions, with a count total beside it when asked, and
+# nothing else. It runs as the owner's phone of the test account, in two
+# dispatches:
+#
+#   1. digest empty: reads the session's approval mode, builds the revision,
+#      and prints KIFF's preview of it (stored nowhere, confirming nothing)
+#      with its openings digest. Nothing is submitted.
+#   2. digest = step 1's openings digest, once a person has read step 1's
+#      preview: the same revision, submitted with that digest, so KIFF takes
+#      exactly what was read or nothing; then read back.
+#
+# By hand only, and only after the person who answers for the account said
+# yes to what step 1 printed. The log is public, inputs included: the Card's
+# id and its terms are shown, never its holder's whole id.
+on:
+  workflow_dispatch:
+    inputs:
+      card:
+        description: "The Card's id, e.g. chargebacks-eval-close-dispute-2"
+        type: string
+        required: true
+      tool:
+        description: "The action whose grant opens the class, e.g. close_dispute"
+        type: string
+        required: true
+      class:
+        description: "The class to open, e.g. irreversible"
+        type: string
+        required: true
+      count:
+        description: "Optional: also add a count total of this many calls, when the Card has none (empty: none)"
+        type: string
+        required: false
+        default: ""
+      window:
+        description: "With count: the count total's window, e.g. calendar_day"
+        type: string
+        required: false
+        default: ""
+      digest:
+        description: "Step 2 only: the openings digest step 1 printed. Empty: step 1, preview only"
+        type: string
+        required: false
+        default: ""
+permissions:
+  contents: read
+# The test account's group: it never runs beside an Eval or E2E run.
+concurrency:
+  group: test-account-2
+  cancel-in-progress: false
+jobs:
+  card-class:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Preview or submit the revision, as the owner's phone
+        env:
+          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
+          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          CARD: ${{ inputs.card }}
+          TOOL: ${{ inputs.tool }}
+          CLASS: ${{ inputs.class }}
+          COUNT: ${{ inputs.count }}
+          WINDOW: ${{ inputs.window }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          for v in "$CARD" "$TOOL" "$CLASS" "$COUNT" "$WINDOW" "$DIGEST"; do
+            case "$v" in *[!A-Za-z0-9_.:+/=-]*) echo "an input has a character it can't have"; exit 1 ;; esac
+          done
+          go run ./cmd/e2e -card-class "$CARD" -tool "$TOOL" -class "$CLASS" \
+            -count "${COUNT:-0}" -window "$WINDOW" -digest "$DIGEST"

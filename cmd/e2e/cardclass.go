@@ -1,0 +1,383 @@
+package main
+
+import (
+	"github.com/kiff/agents/cmd/internal/testaccount"
+
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"reflect"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// -card-class is a one-off for the test account's own Cards: one Card in
+// force, revised under its own id to open one class on one of its actions
+// ({"class": "irreversible"} on close_dispute, say), and nothing else. It
+// runs as the owner's phone, in two dispatches:
+//
+//  1. Without -digest it reads the session's approval mode, builds the
+//     revision, and asks KIFF's preview (POST /v1/me/agent-drafts/preview,
+//     stored nowhere, confirming nothing) how it reads: the Card as it is now
+//     and as it would be, its lines, and the openings digest. It submits
+//     nothing. A person reads that before step 2.
+//  2. With -digest, the openings digest step 1 printed, it builds and
+//     previews again, refuses unless the digest is the same, then submits
+//     the draft with that digest and the contract digest: KIFF takes exactly
+//     what was read, or nothing. It reads the Card back.
+//
+// The phone's device key signs every call, and a widening is confirmed only
+// by a signature KIFF counts as the approval (kiff/cloud card_widening.go
+// criticallySigned): on a device key alone, a session from before approval
+// modes, which /v1/me shows as approval_mode "device_key". Any other mode
+// stops step 1 before the preview.
+
+// cardClassMode is what /v1/me says of a session whose device key confirms a
+// widening (kiff/cloud auth.ShownApprovalMode).
+const cardClassMode = "device_key"
+
+// draftGrantKeys are the keys of a Card's grant that a draft body takes, as
+// KIFF's Card view shows them (kiff/cloud handlers grantsView); viewOnlyKeys
+// are the ones the view adds and a draft never carries. A key in neither
+// stops the revision: copying a Card it doesn't know would change it.
+var (
+	draftCardKeys      = []string{"id", "domain", "environment", "on_exceed", "valid_from", "valid_until", "location", "grants", "aggregates"}
+	draftGrantKeys     = []string{"action", "entity_states", "per_action_max", "resources", "next_steps", "opens", "purchase"}
+	draftAggregateKeys = []string{"quantity", "limit", "window", "per", "measure"}
+	viewCardKeys       = []string{"subject", "subjects", "active", "hold_expiry_seconds", "domain_id", "revoked_at", "created_at", "updated_at", "revision", "used", "usage"}
+	viewAggregateKeys  = []string{"quantity_of", "room_grants", "origin", "used", "remaining", "unit", "scale"}
+	viewPerActionKeys  = []string{"quantity_of"}
+)
+
+var (
+	cardIDShape    = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{2,79}$`)
+	actionShape    = regexp.MustCompile(`^[a-z0-9_.:-]{1,80}$`)
+	classShape     = regexp.MustCompile(`^[a-z_]{1,40}$`)
+	openingsDigest = regexp.MustCompile(`^[A-Za-z0-9_:+/=-]{8,200}$`)
+	windowShape    = regexp.MustCompile(`^[a-z_]{1,40}$`)
+)
+
+// countTotal is a count total to add beside the opening: KIFF asks the owner
+// on each call of an opened irreversible class unless every covering Card
+// also holds a count total above 0 over all its calls (kiff/cloud
+// mandate.CountedOpening). A limit narrows a Card; it never widens it.
+type countTotal struct {
+	Limit  int64
+	Window string
+}
+
+// runCardClass is -card-class, as the owner's phone of the test account.
+func runCardClass(ctx context.Context, apiBase string, cfg config, card, action, class string, count countTotal, digest string, out io.Writer) error {
+	if cfg.session == "" || cfg.phone == "" {
+		return errors.New("-card-class: E2E_KIFF_SESSION and E2E_PHONE_KEY are required")
+	}
+	pk, err := testaccount.ParsePhone(cfg.phone)
+	if err != nil {
+		return err
+	}
+	hc := &http.Client{Timeout: 30 * time.Second}
+	me, err := testaccount.KIFFSession(apiBase, cfg.session, "", pk, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
+	if err != nil || me.Err() != nil {
+		return fmt.Errorf("KIFF didn't take the phone's session: %v %v", err, me.Err())
+	}
+	tenant, _ := me.Body["tenant_id"].(string)
+	return cardClass(ctx, testaccount.KIFFSession(apiBase, cfg.session, tenant, pk, hc), card, action, class, count, digest, out)
+}
+
+// cardClass is runCardClass on a session already read.
+func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, class string, count countTotal, digest string, out io.Writer) error {
+	switch {
+	case !cardIDShape.MatchString(card):
+		return fmt.Errorf("-card-class: %q isn't a Card id", card)
+	case !actionShape.MatchString(action):
+		return fmt.Errorf("-tool: %q isn't an action", action)
+	case !classShape.MatchString(class):
+		return fmt.Errorf("-class: %q isn't a class", class)
+	case count.Limit < 0 || count.Limit > 1000 || (count.Limit > 0) != (count.Window != "") || (count.Window != "" && !windowShape.MatchString(count.Window)):
+		return errors.New("-count and -window go together: a count of 1 to 1000 calls in a window such as calendar_day")
+	case digest != "" && !openingsDigest.MatchString(digest):
+		return errors.New("-digest: give the openings digest step 1 printed")
+	}
+	step := "step 1 (preview, nothing submitted)"
+	if digest != "" {
+		step = "step 2 (submit with step 1's digest)"
+	}
+	fmt.Fprintf(out, "== -card-class %s: %s, open %q on %s\n", card, step, class, action)
+	if count.Limit > 0 {
+		fmt.Fprintf(out, "and add a count total: %d calls a %s\n", count.Limit, count.Window)
+	}
+
+	// Only a session whose device key KIFF counts as the approval goes on.
+	me, err := kiffc.Do(ctx, http.MethodGet, "/v1/me", nil)
+	if err != nil || me.Err() != nil {
+		return fmt.Errorf("reading the session: %v %v", err, me.Err())
+	}
+	mode, _ := me.Body["approval_mode"].(string)
+	fmt.Fprintf(out, "the session's approval_mode: %q\n", mode)
+	if mode != cardClassMode {
+		return fmt.Errorf("this session can't sign a widening (approval_mode %q, want %q): nothing previewed or submitted", mode, cardClassMode)
+	}
+
+	before, holder, err := cardInForce(ctx, kiffc, card)
+	if err != nil {
+		return err
+	}
+	name := shortAgent(holder)
+	scrub := func(err error) error {
+		if err == nil {
+			return nil
+		}
+		return errors.New(strings.ReplaceAll(err.Error(), holder, name))
+	}
+	after, err := withOpening(before, action, class, count)
+	if err != nil {
+		return err
+	}
+	if err := onlyOpeningAdded(before, after, action, class, count); err != nil {
+		return err
+	}
+	body := map[string]any{"agent_id": holder, "label": "", "cards": []any{after}}
+	p, err := kiffc.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/preview", body)
+	if err != nil || p.Err() != nil {
+		return scrub(fmt.Errorf("KIFF's preview: %v %v", err, p.Err()))
+	}
+	got, _ := p.Body["openings_digest"].(string)
+	contract, _ := p.Body["contract_digest"].(string)
+	if err := previewRevisesOnly(p.Body, card); err != nil {
+		return scrub(err)
+	}
+	shown, _ := json.MarshalIndent(map[string]any{"card_title": p.Body["card_title"], "cards": p.Body["cards"], "revision": p.Body["revision"]}, "", "  ")
+	fmt.Fprintf(out, "KIFF's preview of the revision, for taf %s:\n%s\n", name, strings.ReplaceAll(string(shown), holder, name))
+	fmt.Fprintf(out, "openings_digest: %s\ncontract_digest: %s\n", got, contract)
+	if digest == "" {
+		fmt.Fprintln(out, "nothing submitted: step 2 is -digest with the openings_digest above, once this preview is read")
+		return nil
+	}
+	if got == "" || got != digest {
+		return errors.New("the openings digest isn't step 1's: the Card or its openings changed since it was read; nothing submitted")
+	}
+	body["openings_digest"] = digest
+	if contract != "" {
+		body["contract_digest"] = contract
+	}
+	d, err := kiffc.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", body)
+	if err != nil || d.Err() != nil {
+		return scrub(fmt.Errorf("submitting the revision: %v %v", err, d.Err()))
+	}
+	if d.Body["status"] != "confirmed" {
+		return fmt.Errorf("KIFF took the revision as %v, not confirmed: it waits, and nothing is in force", d.Body["status"])
+	}
+	now, _, err := cardInForce(ctx, kiffc, card)
+	if err != nil {
+		return scrub(fmt.Errorf("the Card after the revision: %w", err))
+	}
+	if !reflect.DeepEqual(asJSON(now), asJSON(after)) {
+		return fmt.Errorf("the Card in force after the revision isn't the one previewed")
+	}
+	fmt.Fprintf(out, "confirmed: Card %s now opens %q on %s, and nothing else changed (read back)\n", card, class, action)
+	if count.Limit > 0 {
+		fmt.Fprintf(out, "with its new count total: %d calls a %s\n", count.Limit, count.Window)
+	}
+	return nil
+}
+
+// cardInForce is the account's Card card, in force and held by one agent, as
+// a draft body takes it, and its holder.
+func cardInForce(ctx context.Context, kiffc *testaccount.Client, card string) (map[string]any, string, error) {
+	m, err := kiffc.Do(ctx, http.MethodGet, "/v1/me/mandates", nil)
+	if err != nil || m.Err() != nil {
+		return nil, "", fmt.Errorf("reading the account's Cards: %v %v", err, m.Err())
+	}
+	var found []map[string]any
+	for _, c := range asList(m.Body["mandates"]) {
+		if c["id"] == card {
+			found = append(found, c)
+		}
+	}
+	if len(found) != 1 {
+		return nil, "", fmt.Errorf("the account has %d Cards %s: want one", len(found), card)
+	}
+	c := found[0]
+	holder, _ := c["subject"].(string)
+	if holders := asStrings(c["subjects"]); holder == "" || len(holders) > 1 || (len(holders) == 1 && holders[0] != holder) {
+		return nil, "", fmt.Errorf("Card %s isn't held by one agent", card)
+	}
+	if c["active"] != true {
+		return nil, "", fmt.Errorf("Card %s isn't in force", card)
+	}
+	body, err := draftOfCard(c)
+	if err != nil {
+		return nil, "", fmt.Errorf("Card %s: %w", card, err)
+	}
+	body["subject"] = holder
+	return body, holder, nil
+}
+
+// draftOfCard is a Card as KIFF's view shows it, as a draft body takes it:
+// every key a draft carries, none the view adds. A key it knows neither way
+// is refused, so a Card is never copied short.
+func draftOfCard(c map[string]any) (map[string]any, error) {
+	if k := unknownKey(c, draftCardKeys, viewCardKeys); k != "" {
+		return nil, fmt.Errorf("its view has %q, which this copy doesn't know", k)
+	}
+	card := only(c, "id", "domain", "environment", "on_exceed", "valid_from", "valid_until", "location")
+	grants := []any{}
+	for _, g := range asList(c["grants"]) {
+		if k := unknownKey(g, draftGrantKeys, nil); k != "" {
+			return nil, fmt.Errorf("a grant has %q, which this copy doesn't know", k)
+		}
+		gv := only(g, draftGrantKeys...)
+		if caps := asList(g["per_action_max"]); len(caps) > 0 {
+			var out []any
+			for _, cap := range caps {
+				if k := unknownKey(cap, []string{"quantity", "max"}, viewPerActionKeys); k != "" {
+					return nil, fmt.Errorf("a per-action limit has %q, which this copy doesn't know", k)
+				}
+				out = append(out, only(cap, "quantity", "max"))
+			}
+			gv["per_action_max"] = out
+		}
+		grants = append(grants, gv)
+	}
+	aggs := []any{}
+	for _, a := range asList(c["aggregates"]) {
+		if k := unknownKey(a, draftAggregateKeys, viewAggregateKeys); k != "" {
+			return nil, fmt.Errorf("a limit has %q, which this copy doesn't know", k)
+		}
+		if a["origin"] != nil {
+			return nil, errors.New("a limit is KIFF's own safety ceiling: KIFF sets it, a draft doesn't carry it")
+		}
+		aggs = append(aggs, only(a, draftAggregateKeys...))
+	}
+	card["grants"], card["aggregates"] = grants, aggs
+	return card, nil
+}
+
+// unknownKey is a key of m in neither list, the first in order, or "".
+func unknownKey(m map[string]any, draft, view []string) string {
+	var keys []string
+	for k := range m {
+		if !slices.Contains(draft, k) && !slices.Contains(view, k) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	if len(keys) == 0 {
+		return ""
+	}
+	return keys[0]
+}
+
+// withOpening is card with {"class": class} added on its one grant for
+// action, and count's total added when it has one. No such grant, two of
+// them, the class already open there, or a count total already on the Card
+// sends nothing.
+func withOpening(card map[string]any, action, class string, count countTotal) (map[string]any, error) {
+	next := asJSON(card).(map[string]any)
+	n := 0
+	for _, g := range asList(next["grants"]) {
+		if g["action"] != action {
+			continue
+		}
+		n++
+		for _, o := range asList(g["opens"]) {
+			if o["class"] == class && o["argument"] == nil {
+				return nil, fmt.Errorf("Card %v already opens %q on %s: nothing to revise", card["id"], class, action)
+			}
+		}
+		opens, _ := g["opens"].([]any)
+		g["opens"] = append(opens, map[string]any{"class": class})
+	}
+	if n != 1 {
+		return nil, fmt.Errorf("Card %v has %d grants for %s: want one", card["id"], n, action)
+	}
+	if count.Limit > 0 {
+		for _, a := range asList(next["aggregates"]) {
+			if a["quantity"] == "count" && a["per"] == nil {
+				return nil, fmt.Errorf("Card %v already has a count total: nothing to add", card["id"])
+			}
+		}
+		aggs, _ := next["aggregates"].([]any)
+		next["aggregates"] = append(aggs, map[string]any{"quantity": "count", "limit": float64(count.Limit), "window": count.Window})
+	}
+	return next, nil
+}
+
+// onlyOpeningAdded checks that after is before with one opening added on
+// action's grant, and count's total when it has one, and nothing else: no
+// other opening, limit, resource, grant, window or holder.
+func onlyOpeningAdded(before, after map[string]any, action, class string, count countTotal) error {
+	back := asJSON(after).(map[string]any)
+	removed := 0
+	for _, g := range asList(back["grants"]) {
+		if g["action"] != action {
+			continue
+		}
+		opens, _ := g["opens"].([]any)
+		for i, o := range opens {
+			if om, _ := o.(map[string]any); len(om) == 1 && om["class"] == class {
+				opens = append(opens[:i], opens[i+1:]...)
+				removed++
+				break
+			}
+		}
+		if len(opens) == 0 {
+			delete(g, "opens")
+		} else {
+			g["opens"] = opens
+		}
+	}
+	if count.Limit > 0 {
+		aggs, _ := back["aggregates"].([]any)
+		want := asJSON(map[string]any{"quantity": "count", "limit": count.Limit, "window": count.Window})
+		if len(aggs) == 0 || !reflect.DeepEqual(aggs[len(aggs)-1], want) {
+			return errors.New("the revision's count total isn't the one asked: nothing previewed or submitted")
+		}
+		back["aggregates"] = aggs[:len(aggs)-1]
+	}
+	if removed != 1 || !reflect.DeepEqual(back, asJSON(before)) {
+		return errors.New("the revision changes more than the one opening: nothing previewed or submitted")
+	}
+	return nil
+}
+
+// previewRevisesOnly checks KIFF's preview is a revision of card alone: one
+// Card, revising card under its own id, retiring nothing.
+func previewRevisesOnly(p map[string]any, card string) error {
+	cards := asList(p["cards"])
+	if len(cards) != 1 || cards[0]["revises"] != card {
+		return fmt.Errorf("KIFF's preview isn't a revision of Card %s alone: %d Cards", card, len(cards))
+	}
+	if r := p["retires"]; r != nil {
+		if rs, _ := r.([]any); len(rs) > 0 {
+			return fmt.Errorf("KIFF's preview retires %d Cards", len(rs))
+		}
+	}
+	return nil
+}
+
+// asJSON is v through JSON: a deep copy, with numbers as JSON reads them.
+func asJSON(v any) any {
+	b, _ := json.Marshal(v)
+	var out any
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+// asStrings is a JSON array's strings.
+func asStrings(v any) []string {
+	items, _ := v.([]any)
+	var out []string
+	for _, it := range items {
+		if s, ok := it.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
