@@ -3,6 +3,11 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -75,8 +80,8 @@ type fakeKIFF struct {
 	// confirmed, when set, changes the Card KIFF keeps at a confirm (a key
 	// KIFF fills in itself).
 	confirmed func(card map[string]any)
-	// posts counts every POST, whatever its path.
-	posts int
+	// posts counts every POST, whatever its path; calls every request.
+	posts, calls int
 }
 
 func newFakeKIFF(t *testing.T, views ...string) *fakeKIFF {
@@ -111,6 +116,7 @@ func (k *fakeKIFF) server(t *testing.T) *testaccount.Client {
 			_ = json.Unmarshal(b, &in)
 			return in
 		}
+		k.calls++
 		if r.Method == http.MethodPost {
 			k.posts++
 		}
@@ -578,11 +584,52 @@ func TestCardClassReadBackSendsNothing(t *testing.T) {
 	}
 }
 
-// -readback takes no digest: it never submits.
+// phoneKeyB64 is a phone key as E2E_PHONE_KEY carries it: base64 PKCS#8.
+func phoneKeyB64(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(der)
+}
+
+// A dispatch with readback, through runCardClass as main calls it, reads the
+// Card and sends nothing: the flag isn't lost on the way to the read-back.
+func TestRunCardClassReadBackSendsNothing(t *testing.T) {
+	k := newFakeKIFF(t, evalCardViewLive)
+	base := k.server(t).Base
+	var out strings.Builder
+	cfg := config{session: "session", phone: phoneKeyB64(t)}
+	if err := runCardClass(context.Background(), base, cfg, evalCard, evalAction, evalClass, evalCount, "", "", true, &out); err != nil {
+		t.Fatalf("read-back: %v\n%s", err, out.String())
+	}
+	if k.posts != 0 || k.previews != 0 || len(k.submits) != 0 {
+		t.Fatalf("a read-back dispatch sent %d POSTs:\n%s", k.posts, out.String())
+	}
+	if !strings.Contains(out.String(), "read-back (nothing previewed or submitted)") || !strings.Contains(out.String(), "nothing sent") {
+		t.Fatalf("a read-back dispatch didn't read back:\n%s", out.String())
+	}
+}
+
+// A read-back with a digest or contract is refused before anything is read
+// or sent, with a key that parses and a KIFF that would answer.
 func TestCardClassReadBackTakesNoDigest(t *testing.T) {
-	err := runCardClass(context.Background(), "http://127.0.0.1:1", config{session: "s", phone: "p"}, evalCard, evalAction, evalClass, evalCount, "sha256:x", "y", true, io.Discard)
-	if err == nil {
-		t.Fatal("a read-back with a digest went on")
+	for name, dc := range map[string][2]string{"digest": {"sha256:abcdefgh", ""}, "contract": {"", "abcdefgh"}, "both": {"sha256:abcdefgh", "abcdefgh"}} {
+		k := newFakeKIFF(t, evalCardViewLive)
+		base := k.server(t).Base
+		cfg := config{session: "session", phone: phoneKeyB64(t)}
+		err := runCardClass(context.Background(), base, cfg, evalCard, evalAction, evalClass, evalCount, dc[0], dc[1], true, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "takes no -digest or -contract") {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if k.posts != 0 || k.calls != 0 {
+			t.Fatalf("%s: a refused read-back made %d calls", name, k.calls)
+		}
 	}
 }
 

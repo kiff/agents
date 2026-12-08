@@ -99,6 +99,9 @@ func runCardClass(ctx context.Context, apiBase string, cfg config, card, action,
 		return fmt.Errorf("-card-class revises only Card %s, opening %q on %s, with no count total or %d calls a %s: nothing read or sent",
 			evalCard, evalClass, evalAction, evalCount.Limit, evalCount.Window)
 	}
+	if readBack && (digest != "" || contract != "") {
+		return errors.New("-readback reads the Card only: it takes no -digest or -contract")
+	}
 	if cfg.session == "" || cfg.phone == "" {
 		return errors.New("-card-class: E2E_KIFF_SESSION and E2E_PHONE_KEY are required")
 	}
@@ -114,9 +117,6 @@ func runCardClass(ctx context.Context, apiBase string, cfg config, card, action,
 	tenant, _ := me.Body["tenant_id"].(string)
 	kiffc := testaccount.KIFFSession(apiBase, cfg.session, tenant, pk, hc)
 	if readBack {
-		if digest != "" || contract != "" {
-			return errors.New("-readback reads the Card only: it takes no -digest or -contract")
-		}
 		return cardClassReadBack(ctx, kiffc, card, action, class, count, out)
 	}
 	return cardClass(ctx, kiffc, card, action, class, count, digest, contract, out)
