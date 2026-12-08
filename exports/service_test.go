@@ -60,6 +60,7 @@ func TestAnExportIsKeptFromWhenItWasAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	first := e
 	if !e.Expires.Equal(asked.Add(exports.Kept)) {
 		t.Errorf("kept until %v; want 24 hours from when it was asked, %v", e.Expires, asked.Add(exports.Kept))
 	}
@@ -77,8 +78,12 @@ func TestAnExportIsKeptFromWhenItWasAsked(t *testing.T) {
 		"asked longer ago than a job":  at.Add(-exports.MaxAskedAge - time.Second),
 		"asked before the day it ends": at.Add(-exports.Kept),
 	} {
-		if _, _, err := svc.Create(ctx, "t1", "cy", exports.Declared{Size: 44, SHA256: sha, Asked: when}); !errors.Is(err, exports.ErrInvalid) {
+		// ana asks again: a refused declare keeps the download they have.
+		if _, _, err := svc.Create(ctx, "t1", "ana", exports.Declared{Size: 44, SHA256: sha, Asked: when}); !errors.Is(err, exports.ErrInvalid) {
 			t.Errorf("%s: %v; want ErrInvalid", name, err)
+		}
+		if got, err := svc.Get(ctx, "t1", "ana", first.ID); err != nil || got.ID != first.ID {
+			t.Errorf("%s: the earlier export is gone after a refused declare: %v", name, err)
 		}
 	}
 	if left, _ := svc.Store.List(ctx, "t1"); len(left) != 2 {
