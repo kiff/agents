@@ -235,3 +235,26 @@ func TestDeletingAnAccountTakesItsExports(t *testing.T) {
 func attachDeclared(m map[string]any) attach.Declared {
 	return attach.Declared{MediaType: m["media_type"].(string), Name: m["name"].(string), Size: int64(m["size"].(int)), SHA256: m["sha256"].(string)}
 }
+
+// tafs cloud's job declares its zip with the time the person tapped, as its
+// record keeps it (JavaScript's toISOString, in milliseconds): the export's
+// 24 hours run from then. A tap the job couldn't have come from is refused.
+func TestAnExportDeclaredWithTheTap(t *testing.T) {
+	f := newRunFixture(t)
+	f.withExports()
+	decl, _ := zipDeclared()
+	tap := now.Add(-12*time.Minute - 345*time.Millisecond).UTC()
+	body := map[string]any{"size": decl["size"], "sha256": decl["sha256"], "asked": tap.Format("2006-01-02T15:04:05.000Z")}
+	code, got := f.do("t1", "POST", "/exports?by=member:ana", body)
+	f.want(201, code, got, "an export declared with its tap")
+	ex := got["export"].(map[string]any)
+	if ex["expires"] != tap.Add(exports.Kept).Format(time.RFC3339Nano) {
+		t.Errorf("expires %v; want 24 hours from the tap, %v", ex["expires"], tap.Add(exports.Kept).Format(time.RFC3339Nano))
+	}
+	body["asked"] = now.Add(-2 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
+	code, got = f.do("t1", "POST", "/exports?by=member:ana", body)
+	f.want(400, code, got, "a tap two hours before")
+	body["asked"] = "yesterday"
+	code, got = f.do("t1", "POST", "/exports?by=member:ana", body)
+	f.want(400, code, got, "not a time")
+}

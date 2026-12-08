@@ -36,10 +36,12 @@ func (s *Service) log(msg string, args ...any) {
 	}
 }
 
-// Declared is what tafs cloud says it will upload.
+// Declared is what tafs cloud says it will upload, and when the person asked
+// for it: their tap, which the export's 24 hours run from. Zero is now.
 type Declared struct {
-	Size   int64  `json:"size"`
-	SHA256 string `json:"sha256"`
+	Size   int64     `json:"size"`
+	SHA256 string    `json:"sha256"`
+	Asked  time.Time `json:"asked,omitzero"`
 }
 
 var hexSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -60,6 +62,16 @@ func (s *Service) Create(ctx context.Context, tenant, subject string, d Declared
 	case !hexSHA256.MatchString(d.SHA256):
 		return Export{}, attach.Upload{}, fmt.Errorf("%w: sha256 must be 64 lowercase hex characters", ErrInvalid)
 	}
+	now := s.now()
+	asked := d.Asked
+	switch {
+	case asked.IsZero():
+		asked = now
+	case asked.After(now.Add(AskedSkew)):
+		return Export{}, attach.Upload{}, fmt.Errorf("%w: asked is in the future", ErrInvalid)
+	case asked.Before(now.Add(-MaxAskedAge)):
+		return Export{}, attach.Upload{}, fmt.Errorf("%w: asked is more than %v ago: ask again", ErrInvalid, MaxAskedAge)
+	}
 	all, err := s.Store.List(ctx, tenant)
 	if err != nil {
 		return Export{}, attach.Upload{}, err
@@ -72,8 +84,7 @@ func (s *Service) Create(ctx context.Context, tenant, subject string, d Declared
 			s.log("export replaced", "tenant", tenant, "export", old.ID)
 		}
 	}
-	now := s.now()
-	e := Export{ID: newID(), Tenant: tenant, Subject: subject, Size: d.Size, SHA256: d.SHA256, Created: now, Expires: now.Add(Kept)}
+	e := Export{ID: newID(), Tenant: tenant, Subject: subject, Size: d.Size, SHA256: d.SHA256, Created: now, Expires: asked.Add(Kept)}
 	if err := s.Store.Create(ctx, e); err != nil {
 		return Export{}, attach.Upload{}, err
 	}

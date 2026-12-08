@@ -38,8 +38,18 @@ const MediaType = "application/zip"
 // MaxSize is the most an export may weigh, in bytes.
 const MaxSize = 1 << 30
 
-// Kept is how long an export is kept, from its creation.
+// Kept is how long an export is kept, from when the person asked for it
+// (Declared.Asked), or from its creation when that isn't said.
 const Kept = 24 * time.Hour
+
+// MaxAskedAge is the longest between a person asking for an export and its
+// job declaring it: tafs cloud's job starts within 10 minutes of the tap and
+// runs at most 15. An export declared later than that is refused. AskedSkew is
+// how far the caller's clock may run ahead of this one.
+const (
+	MaxAskedAge = time.Hour
+	AskedSkew   = time.Minute
+)
 
 // UploadTTL is how long an upload URL works; ReadTTL, a download URL.
 const (
