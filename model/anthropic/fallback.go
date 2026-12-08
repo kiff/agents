@@ -49,13 +49,13 @@ func CreditRefused(err error) bool {
 // tools: "tools.3.custom.input_schema: …".
 var toolsField = regexp.MustCompile(`\btools\.\d+\.`)
 
-// ToolsRefused says whether err is the Claude API refusing a request for
-// one of the tools it offered: matched on its status (400), its error type
-// (invalid_request_error) and the field its words name (tools.N.…).
+// ToolsRefused says whether err is the provider refusing a request for one
+// of the tools it offered: matched on its status (400), its error type (the
+// Claude API's invalid_request_error, or Bedrock's ValidationException) and
+// the field its words name (tools.N.…).
 func ToolsRefused(err error) bool {
 	var apiErr *sdk.Error
-	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest &&
-		string(apiErr.Type()) == "invalid_request_error" && toolsField.MatchString(apiErr.Error())
+	return errors.As(err, &apiErr) && invalidRequest(apiErr) && toolsField.MatchString(apiErr.Error())
 }
 
 // ContextOverflow says whether err is the Claude API refusing a request that

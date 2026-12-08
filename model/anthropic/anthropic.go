@@ -65,7 +65,11 @@ func (m *Model) Turn(ctx context.Context, req model.Request, onText func(string)
 		// The API's own words stay in the error, for the logs and their alarm.
 		err = fmt.Errorf("%w: %w", model.ErrProviderBalance, err)
 	} else if err != nil && ToolsRefused(err) {
-		err = fmt.Errorf("%w: %w", model.ErrToolsRefused, err)
+		names := make([]string, len(req.Tools))
+		for i, t := range req.Tools {
+			names[i] = t.Name
+		}
+		err = fmt.Errorf("%w: %w", model.ErrToolsRefused, refusedTool(err, names))
 	} else if err != nil && ContextOverflow(err) {
 		err = fmt.Errorf("%w: %w", model.ErrContextOverflow, err)
 	}
@@ -298,10 +302,16 @@ func toParams(req model.Request) (sdk.MessageNewParams, error) {
 	for _, t := range req.Tools {
 		// The whole schema goes through: properties and required in their
 		// fields, every other root keyword ($defs, additionalProperties, …)
-		// as an extra field. "type" is always object.
+		// as an extra field. "type" is always object. A root oneOf, anyOf,
+		// allOf or not, which the API refuses the whole turn for, is taken
+		// out (rootValid) and what it required said in the description.
 		var schema map[string]any
 		if err := json.Unmarshal(t.InputSchema, &schema); err != nil {
 			return p, fmt.Errorf("anthropic: tool %s: input schema: %w", t.Name, err)
+		}
+		description := t.Description
+		if note := rootValid(schema); note != "" {
+			description = strings.TrimSpace(description + "\n\n" + note)
 		}
 		in := sdk.ToolInputSchemaParam{Properties: schema["properties"]}
 		if req, ok := schema["required"].([]any); ok {
@@ -321,8 +331,8 @@ func toParams(req model.Request) (sdk.MessageNewParams, error) {
 			in.ExtraFields[k] = v
 		}
 		tp := sdk.ToolParam{Name: t.Name, InputSchema: in}
-		if t.Description != "" {
-			tp.Description = sdk.String(t.Description)
+		if description != "" {
+			tp.Description = sdk.String(description)
 		}
 		if t.Defer {
 			tp.DeferLoading = sdk.Bool(true)

@@ -128,6 +128,8 @@ func main() {
 	logsafe.Describe(awslog.Parts)
 	// A turn the Claude API refused is logged by its status, type, request id and field.
 	logsafe.Describe(anthropiclog.Parts)
+	// A turn refused for one of its tools also says which tool, by name.
+	logsafe.Describe(anthropic.ToolParts)
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	fn, err := setup(context.Background(), log)
 	if err != nil {
