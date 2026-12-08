@@ -545,7 +545,7 @@ func TestCardClassStepTwoNamesWhatDiffers(t *testing.T) {
 	log := out.String()
 	for _, want := range []string{
 		`card.valid_from: previewed absent, in force "2026-12-08T02:27:00Z"`,
-		`card.aggregates[1].measure: previewed absent, in force "calls"`,
+		`card.aggregates[1].measure: previewed "attempts", in force "calls"`,
 	} {
 		if !strings.Contains(log, want) {
 			t.Fatalf("step 2's log lacks %q:\n%s", want, log)
@@ -643,5 +643,36 @@ func TestJSONDiffNamesEachKey(t *testing.T) {
 	}
 	if jsonDiff("card", want, want) != nil {
 		t.Fatal("jsonDiff of the same values isn't empty")
+	}
+}
+
+// KIFF stores a count total's default measure ("attempts") at a confirm, as
+// the read-back of 8 Dec showed: step 2 takes that as the term it previewed,
+// and still names any other measure.
+func TestCardClassStepTwoTakesKIFFsDefaultMeasure(t *testing.T) {
+	for name, c := range map[string]struct {
+		measure string
+		ok      bool
+	}{"attempts, KIFF's default": {"attempts", true}, "effects, another term": {"effects", false}} {
+		k := newFakeKIFF(t, evalCardViewLive)
+		k.confirmed = func(card map[string]any) {
+			aggs, _ := card["aggregates"].([]any)
+			aggs[len(aggs)-1].(map[string]any)["measure"] = c.measure
+		}
+		kiffc := k.server(t)
+		ctx := context.Background()
+		var out strings.Builder
+		if err := cardClass(ctx, kiffc, evalCard, evalAction, evalClass, evalCount, "", "", &out); err != nil {
+			t.Fatalf("%s, step 1: %v\n%s", name, err, out.String())
+		}
+		digest := strings.TrimSpace(strings.SplitN(strings.SplitN(out.String(), "openings_digest: ", 2)[1], "\n", 2)[0])
+		out.Reset()
+		err := cardClass(ctx, kiffc, evalCard, evalAction, evalClass, evalCount, digest, "cd1:contract", &out)
+		if c.ok && err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out.String())
+		}
+		if !c.ok && (err == nil || !strings.Contains(out.String(), `card.aggregates[1].measure: previewed "attempts", in force "effects"`)) {
+			t.Fatalf("%s: %v\n%s", name, err, out.String())
+		}
 	}
 }
