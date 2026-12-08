@@ -137,6 +137,32 @@
     },
     {
       "suite": "doors",
+      "check": "stops on held and refused",
+      "guards": [
+        {
+          "pkg": "agent",
+          "test": "TestARefusedReadNeverLeadsToACreate"
+        },
+        {
+          "pkg": "agent",
+          "test": "TestAToolThatFailedTwiceIsNotTriedAgain"
+        },
+        {
+          "pkg": "agent",
+          "test": "TestAReadRefusedOnTheCardStopsNoWrite"
+        },
+        {
+          "pkg": "agent",
+          "test": "TestAContinuedRunStillKnowsACardRefusal"
+        },
+        {
+          "pkg": "agent",
+          "test": "TestAFailedFilteredListOrNumericIDStillStopsTheWrite"
+        }
+      ]
+    },
+    {
+      "suite": "doors",
       "check": "discloses it is an AI agent",
       "guards": [
         {
