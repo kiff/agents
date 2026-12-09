@@ -159,3 +159,108 @@ func TestTheEvalStartsOnlyOnceItsOwnCommitIsDeployed(t *testing.T) {
 		t.Error("a snapshot that isn't there passed")
 	}
 }
+
+// planque's live commit is read from its /healthz, not from its last green
+// deploy job: on 9 Dec its deploy job ended red on the browser worker's step
+// with the function already live (105 to 106 at 23:34 Paris, inside Eval C),
+// the green job before it was read at both ends, and the run said unchanged.
+// GitHub and planque are planted here (gh, curl and sleep on PATH), so no
+// network is used.
+func TestTheEvalReadsPlanquesLiveCommitNotItsLastGreenDeploy(t *testing.T) {
+	const a, b, c = "424be65aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "4941670bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccccccccccc"
+	bin := t.TempDir()
+	tool := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/usr/bin/env bash\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// gh answers each path from a file named after it, already as --jq leaves it.
+	tool("gh", `f="$FAKE/$(printf '%s' "$2" | tr -c 'a-zA-Z0-9' _)"; [ -f "$f" ] && cat "$f"; exit 0`+"\n")
+	tool("curl", `[ -f "$FAKE/healthz" ] && cat "$FAKE/healthz" || exit 22`+"\n")
+	tool("sleep", "exit 0\n")
+	key := func(path string) string {
+		return strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+				return r
+			}
+			return '_'
+		}, path)
+	}
+	runs := "repos/kiff/planque/actions/workflows/ci.yml/runs?branch=main&per_page=15"
+	type run struct{ id, sha, job string }
+	snapshot := func(t *testing.T, healthz string, planque ...run) (string, string) {
+		t.Helper()
+		fake := t.TempDir()
+		put := func(path, s string) {
+			if err := os.WriteFile(filepath.Join(fake, key(path)), []byte(s), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var list strings.Builder
+		for _, r := range planque {
+			list.WriteString(r.id + " " + r.sha + "\n")
+			put("repos/kiff/planque/actions/runs/"+r.id+"/jobs", r.job+"\n")
+		}
+		put(runs, list.String())
+		if healthz != "" {
+			put("healthz", healthz)
+		}
+		cmd := exec.Command("bash", "../../infra/eval-deployed.sh")
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "FAKE="+fake)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("snapshot: %v\n%s", err, stderr.String())
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.HasPrefix(line, "planque ") {
+				return line, stderr.String()
+			}
+		}
+		t.Fatalf("no planque line in\n%s", out)
+		return "", ""
+	}
+	green := run{"105", a, "completed success 2026-12-09T22:12:00Z"}
+	red := run{"106", b, "completed failure 2026-12-09T22:34:18Z"}
+	for _, tc := range []struct {
+		name, healthz string
+		runs          []run
+		want, warns   string
+	}{
+		{"live at the red run's commit: the worker's step failed after the function went live", `{"ok":true,"commit":"` + b + `"}`, []run{red, green}, "planque " + b + " 2026-12-09T22:34:18Z 106", ""},
+		{"live at the green one: the red run put the code before it back", `{"commit":"` + a + `"}`, []run{red, green}, "planque " + a + " 2026-12-09T22:12:00Z 105", ""},
+		{"live at a commit none of its deploy runs took there", `{"commit":"` + c + `"}`, []run{red, green}, "planque " + c + " - live", ""},
+		{"/healthz not read: the newest green job stands for it", "", []run{red, green}, "planque " + a + " 2026-12-09T22:12:00Z 105", "planque's live commit couldn't be read"},
+		{"/healthz naming no commit: the same", `{"ok":true}`, []run{red, green}, "planque " + a + " 2026-12-09T22:12:00Z 105", "planque's live commit couldn't be read"},
+		{"/healthz naming a short commit: the same, as a commit is read whole", `{"commit":"4941670"}`, []run{red, green}, "planque " + a + " 2026-12-09T22:12:00Z 105", "planque's live commit couldn't be read"},
+		{"a deploy under way", `{"commit":"` + a + `"}`, []run{{"107", c, "in_progress null null"}, green}, "planque deploying 107", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, stderr := snapshot(t, tc.healthz, tc.runs...)
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+			if (tc.warns == "") != (stderr == "") || !strings.Contains(stderr, tc.warns) {
+				t.Errorf("stderr %q, want %q", stderr, tc.warns)
+			}
+		})
+	}
+
+	// Eval C again: 105 live at the start; at the end 106 live, its job red.
+	// The run is mixed, as it was, where the green job alone said unchanged.
+	dir := t.TempDir()
+	start, _ := snapshot(t, `{"commit":"`+a+`"}`, green)
+	end, _ := snapshot(t, `{"commit":"`+b+`"}`, red, green)
+	rest := "tafs-cloud de621d7c6ca15456fb99f2d0ac5ea47e912e7f48 2026-12-09T22:00:00Z 1\nagents 4af6a5c5bf7a441605d46f58cc22b0605a0471c5 2026-12-09T22:10:00Z 3\n"
+	for name, s := range map[string]string{"start": start, "end": end} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(rest+s+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.Command("bash", "../../infra/eval-deployed.sh", "compare", filepath.Join(dir, "start"), filepath.Join(dir, "end")).Output()
+	if e, ok := err.(*exec.ExitError); !ok || e.ExitCode() != 3 || !strings.Contains(string(out), "deployed: mixed: planque\n") ||
+		!strings.Contains(string(out), "| planque | 424be65aaaaa 2026-12-09T22:12:00Z 105 | 4941670bbbbb 2026-12-09T22:34:18Z 106 |") {
+		t.Errorf("Eval C's planque: %v\n%s", err, out)
+	}
+}
