@@ -1,5 +1,7 @@
 // Command kiffalerts receives KIFF's alerts on AWS Lambda: POST /kiff/alerts,
-// and nothing else, behind a function URL with no IAM auth (AuthType NONE),
+// and planque's signed answers to a hand-over, POST /planque/hands
+// (server/planquehand), and nothing else, behind a function URL with no IAM
+// auth (AuthType NONE),
 // since KIFF signs each alert with the alert target's own secret, not with
 // AWS. kiffalert.Handler checks that signature and records the owner's answer
 // on the run that paused on the hold. That is all it does: a run that waits
@@ -10,7 +12,10 @@
 // through the agents API, as a caller there (kiff/tafs#138).
 //
 // The function is apart from the agents function so that its open URL can
-// serve no other route: this command mounts only kiffalert.Handler.
+// serve no other route: this command mounts only kiffalert.Handler and, once
+// planque's public keys are pinned, planquehand.Handler. Neither executes
+// anything: each records an answer on a paused run, and names the run once it
+// waits for nothing more.
 //
 // Everything account-specific comes from the environment, never from code:
 //
@@ -19,6 +24,9 @@
 //	AGENTS_SECRETS_PREFIX  the agents' key prefix, which KIFF_ACCOUNTS_PREFIX must stay apart from
 //	AGENTS_ALERTS_KMS_KEY  optional: the KMS key the alert secrets are sealed with in the table
 //	                       (dynamodb.AlertSecrets), read there first, else from their old secret
+//	PLANQUE_HAND_KEYS      optional: planque's hand-over public keys, one or two SPKI DER base64url,
+//	                       comma-separated (planquehand.New). Unset, /planque/hands is 404: the route is off.
+//	                       Public halves only: nothing here can sign a note.
 //
 // Its role must hold no more than this:
 //
@@ -66,6 +74,7 @@ import (
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/server/kiffalert"
 	"github.com/kiff/agents/server/lambdaurl"
+	"github.com/kiff/agents/server/planquehand"
 	"github.com/kiff/agents/store/dynamodb"
 )
 
@@ -112,7 +121,33 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	if kk := strings.TrimSpace(os.Getenv("AGENTS_ALERTS_KMS_KEY")); kk != "" {
 		from = tableFirst{table: dynamodb.NewAlertSecrets(db, table, kms.NewFromConfig(cfg), kk), old: from}
 	}
-	return newFunction(from, dynamodb.NewRuns(db, table), log), nil
+	fn := newFunction(from, dynamodb.NewRuns(db, table), log)
+	if pinned := planquehand.Keys(os.Getenv("PLANQUE_HAND_KEYS")); len(pinned) > 0 {
+		hands, err := planquehand.New(pinned, dynamodb.NewRuns(db, table), log)
+		if err != nil {
+			return nil, err
+		}
+		fn = withHands(fn, hands)
+	}
+	return fn, nil
+}
+
+// withHands is f serving hands at /planque/hands too, beside the alerts.
+func withHands(f *function, hands http.Handler) *function {
+	return &function{http: routes{f.http.(only), only{path: "/planque/hands", h: hands}}}
+}
+
+// routes serves each request by the first route whose path it is exactly, and 404 for any other path.
+type routes []only
+
+func (rs routes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	for _, o := range rs {
+		if r.URL.Path == o.path {
+			o.h.ServeHTTP(w, r)
+			return
+		}
+	}
+	http.NotFound(w, r)
 }
 
 // apart refuses an accounts prefix that overlaps the agents' key prefix: an

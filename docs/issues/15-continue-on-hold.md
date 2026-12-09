@@ -220,6 +220,60 @@ post to holds no power to execute anything, and the sweep continues the run
 about a minute later (#13: [KIFF's alerts](13-server.md#kiffs-alerts)).
 `TestWithoutContinueTheSweepContinues` covers the handler without one.
 
+**A hand-over in the person's Chrome: `POST /planque/hands`.** planque's
+`browse_hand_result` answering `"waiting"` (its structured answer's `state`,
+for a hand-over id of `[A-Za-z0-9._-]`) pauses the run as a held call does,
+on the exception `planque:<hand>`, for at most `kiff.HandWait` (30 minutes,
+as long as planque keeps a hand-over open). Only that tool's answer, on a
+call that went, pauses so; never a trial's. KIFF never answers it: its
+alerts naming a `planque:` hold, the continue's ask, and the withdraw all
+leave it to planque. planque's note answers it, signed by planque's own KMS
+key (never its Chrome step key) and handed on by tafs cloud unchanged:
+
+```
+POST /planque/hands
+Planque-Signature: <ECDSA P-256 over "planque/hand_answered/v1" ‖ 0x00 ‖ body: raw r‖s, base64url, 86 characters>
+
+{"answer":"done","at":"2026-12-09T20:30:00Z","hand":"hnd_4kq7","run":"run_9f2c","tenant":"t1"}
+```
+
+`server/planquehand.Handler` checks the signature against the one or two
+pinned keys first, then the body (exactly these five fields, canonical,
+`answer` one of done, skipped and expired), then `at` within 5 minutes,
+and only then looks up the pause: the run paused on that hand-over in that
+tenant must be the run the note names. It records the answer as
+`planque:done`, `planque:skipped` or `planque:expired` (never words the
+runner reads as a refusal), once. A run left waiting for nothing more is
+named, `{"run":{"id","agent","tenant"}}`, for tafs cloud to continue through
+the API. Collected, done or skipped reads planque's answer again as the
+operation `<op>.answered`; expired, or no note within the half hour, tells
+the model the hand-over expired. A cancel records `planque:withdrawn`.
+
+| Answer | When |
+|---|---|
+| 200 `{"run":…}` | answered, and the run waits for nothing more |
+| 200, no body | answered and still waiting; answered already; the run went on; no pause 2 minutes after `at` |
+| 404 `no run has paused on this hold yet` | no pause yet, within 2 minutes of `at`: send it again |
+| 401 `{"error":"hand_signature"}`, `{"error":"hand_stale"}` | no pinned key signed it under the label; `at` over 5 minutes off |
+| 400 `{"error":"hand_shape"}` | not a note |
+| 409 `{"error":"hand_other_run"}` | another run is paused on the hand-over: final |
+| 413 `{"error":"hand_too_large"}` | over 2,048 bytes |
+
+`cmd/kiffalerts` serves it beside `/kiff/alerts` once `PLANQUE_HAND_KEYS`
+holds planque's public key(s); unset, the route is 404.
+
+| Rule | Guarded by |
+|---|---|
+| planque's own signature checks, byte for byte | `server/planquehand` `TestTheSharedVectorChecks` (made with planque's `stepkey.SignBody`) |
+| the signature is checked before any pause is looked up | `TestTheSignatureIsCheckedBeforeAnyPauseIsLookedUp` |
+| an unpinned key, another label, DER, padding, a non-canonical body, an unknown field, another answer, a stale or future `at`: refused, nothing recorded | `TestEveryRefusalRecordsNothing` |
+| another tenant's pause is not found; another run's is 409 | `TestANoteForAnotherTenantsPauseIsNotFound`, `TestANoteNamingAnotherRunIsRefused` |
+| a note answers once | `TestASecondAnswerChangesNothing` |
+| only browse_hand_result's waiting pauses, for 30 minutes | `tool/kiff` `TestAWaitingHandOverPausesTheRun`, `TestOnlyAWaitingHandOverPauses` |
+| collected as a new operation; expired is never read again | `TestADoneHandOverIsReadAgainAsANewOperation`, `TestAnExpiredHandOverIsNotReadAgain` |
+| KIFF never answers a hand-over | `server/kiffalert` `TestAKIFFAlertNeverAnswersAHandOver`, `server` `TestAContinueNeverTakesKIFFsAnswerForAHandOver`, `tool/kiff` `TestKIFFsAnswersNeverAnswerAHandOver`, `TestWithdrawingAHandOverAsksNoOne` |
+| the route is off with no key, and exact | `cmd/kiffalerts` `TestSetupNeedsItsConfiguration`, `TestOnlyTheAlertsAndTheHandsAreServed` |
+
 **The sweep continues a resolved run (#52).** A PAUSED run is due one
 minute (`run.ResolvedGrace`) after its last requirement is answered or
 expires. The sweep continues it then, in case no alert did: KIFF's expiry

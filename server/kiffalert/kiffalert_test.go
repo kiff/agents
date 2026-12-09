@@ -379,3 +379,31 @@ func TestAHandoffAnswerIsRecordedLikeAHold(t *testing.T) {
 		t.Fatalf("a handoff_answered without its hand-off: %d", w.Code)
 	}
 }
+
+// A KIFF alert never answers a hand-over in the person's Chrome: only
+// planque's signed note does (server/planquehand).
+func TestAKIFFAlertNeverAnswersAHandOver(t *testing.T) {
+	e := setup(t)
+	hand := run.HandException("hnd_1")
+	r, err := run.Change(ctx, e.runs, e.stored(t), e.now, func(n *run.Run) error {
+		n.Requirements = append(n.Requirements, run.Requirement{CallID: "c-hand", Tool: "browse_hand_result", Operation: "op-hand",
+			Exception: hand, Expires: e.now.Add(30 * time.Minute)})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.run = r
+	for _, outcome := range []string{kiffalert.HoldAnswered, kiffalert.HandoffAnswered} {
+		body := payload("kiff-acct-1", outcome, hand, "approved")
+		if outcome == kiffalert.HandoffAnswered {
+			body = strings.Replace(body, `"hold":`, `"handoff":`, 1)
+		}
+		if w := e.post(body, signed(body, e.now)); w.Code != http.StatusOK || w.Body.Len() != 0 {
+			t.Fatalf("%s naming a hand-over: %d %q", outcome, w.Code, w.Body)
+		}
+		if q := e.stored(t).Requirements[2]; !q.Answered.IsZero() {
+			t.Fatalf("%s answered the hand-over: %+v", outcome, q)
+		}
+	}
+}

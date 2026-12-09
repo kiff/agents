@@ -1017,6 +1017,41 @@ func Answer(ctx context.Context, runs Runs, tenant, exception, answer string, no
 	}
 }
 
+// ErrOtherRun means the hold an answer names is paused on in its tenant by
+// another run than the one the answer names: nothing is recorded.
+var ErrOtherRun = logsafe.Register(errors.New("run: the hold is another run's"), "run.other_run")
+
+// AnswerOn is Answer for an answerer that names the run as well as the hold
+// (planque's signed hand-over answers): the run paused on exception in tenant
+// must be id, else ErrOtherRun and nothing is recorded. The rest is Answer's:
+// a run that hasn't paused on it yet is ErrNotFound, and an answer recorded
+// already, or a run no longer paused, changes nothing.
+func AnswerOn(ctx context.Context, runs Runs, tenant, id, exception, answer string, now time.Time) (Run, error) {
+	if id == "" || exception == "" || answer == "" {
+		return Run{}, errors.New("run: an answer on a run names the run, its hold and the answer")
+	}
+	for try := 1; ; try++ {
+		r, err := runs.ByHold(ctx, tenant, exception)
+		if err != nil {
+			return r, err
+		}
+		if r.ID != id {
+			return Run{}, ErrOtherRun
+		}
+		i := slices.IndexFunc(r.Requirements, func(q Requirement) bool { return q.Exception == exception })
+		if i < 0 || !r.Requirements[i].Answered.IsZero() || r.Status != Paused {
+			return r, nil
+		}
+		next, err := Change(ctx, runs, r, now, func(n *Run) error {
+			n.Requirements[i].Answered, n.Requirements[i].Answer = now.UTC(), answer
+			return nil
+		})
+		if !errors.Is(err, ErrConflict) || try == SaveTries {
+			return next, err
+		}
+	}
+}
+
 // QueueLook is how often the sweep looks at a run waiting for another in
 // its thread (Run.After).
 const QueueLook = time.Minute

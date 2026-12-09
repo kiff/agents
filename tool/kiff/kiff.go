@@ -466,6 +466,16 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 		wait := *w
 		out.Wait = &wait
 	}
+	// A hand-over's answer the person hasn't given yet (planque's browse_hand_result, "waiting"): the run pauses on
+	// it, as on a held call, until planque's signed answer comes (server/planquehand) or HandWait ends. Only a call
+	// that went and answered; never a held, refused or failed one.
+	if t.vendor == HandResultTool && !res.IsError && (m.State == "" || m.State == tool.StateForwarded) {
+		if hand := waitingHand(res.Structured); hand != "" {
+			out.State = tool.StateHeld
+			out.Hold = &tool.Hold{Operation: str(atPath(input, OperationArg)), Exception: run.HandException(hand), Expires: time.Now().UTC().Add(HandWait)}
+			return out, m, nil
+		}
+	}
 	if m.State == tool.StateHeld {
 		// Only state says whether the call is held. The hold's fields are
 		// read best effort: one KIFF writes in another shape is left empty,

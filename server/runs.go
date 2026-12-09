@@ -760,8 +760,8 @@ func (s *Server) askKIFF(ctx context.Context, rn run.Run) (run.Run, error) {
 	asked := false
 	for _, q := range rn.Requirements {
 		a := answers[q.Exception]
-		if q.Exception == "" || a == "" || !q.Answered.IsZero() {
-			continue
+		if q.Exception == "" || a == "" || !q.Answered.IsZero() || q.Hand() {
+			continue // a hand-over's answer is planque's signed note's, never KIFF's
 		}
 		if _, err := run.Answer(ctx, s.Runs, rn.Tenant, q.Exception, a, s.now()); err != nil {
 			return run.Run{}, fmt.Errorf("recording KIFF's answer on held call %s: %w", q.CallID, err)

@@ -2,6 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -21,6 +26,7 @@ import (
 	"github.com/kiff/agents/registry/secretsmanager"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/server/kiffalert"
+	"github.com/kiff/agents/server/planquehand"
 	"github.com/kiff/agents/store/memory"
 )
 
@@ -151,7 +157,7 @@ func TestOtherEventsAreRefused(t *testing.T) {
 
 func TestSetupNeedsItsConfiguration(t *testing.T) {
 	required := []string{"AGENTS_TABLE", "KIFF_ACCOUNTS_PREFIX", "AGENTS_SECRETS_PREFIX"}
-	for _, k := range required {
+	for _, k := range append(required, "PLANQUE_HAND_KEYS") {
 		t.Setenv(k, "")
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -185,5 +191,68 @@ func TestSetupNeedsItsConfiguration(t *testing.T) {
 	}
 	if res, _ := f.handle(ctx, request(http.MethodPost, "/agents", "{}", nil)); res.StatusCode != http.StatusNotFound {
 		t.Errorf("POST /agents: %d, want 404", res.StatusCode)
+	}
+	// With no planque key pinned, the hand-over route is off.
+	if res, _ := f.handle(ctx, request(http.MethodPost, "/planque/hands", "{}", nil)); res.StatusCode != http.StatusNotFound {
+		t.Errorf("POST /planque/hands with no key pinned: %d, want 404", res.StatusCode)
+	}
+	// A key pinned: the route is on, and checks planque's signature first.
+	t.Setenv("PLANQUE_HAND_KEYS", handKey(t))
+	if f, err = setup(ctx, log); err != nil {
+		t.Fatalf("with a planque key: %v", err)
+	}
+	if res, _ := f.handle(ctx, request(http.MethodPost, "/planque/hands", "{}", nil)); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("POST /planque/hands, unsigned: %d, want 401", res.StatusCode)
+	}
+	if res, _ := f.handle(ctx, request(http.MethodPost, "/kiff/alerts", "not json", nil)); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("POST /kiff/alerts beside the hands: %d, want 400", res.StatusCode)
+	}
+	// A key that isn't one fails the setup, never turns the route off quietly.
+	for _, bad := range []string{"not-a-key", handKey(t) + "," + handKey(t) + "," + handKey(t)} {
+		t.Setenv("PLANQUE_HAND_KEYS", bad)
+		if _, err := setup(ctx, log); err == nil {
+			t.Errorf("set up with PLANQUE_HAND_KEYS %.20q…", bad)
+		}
+	}
+}
+
+// handKey is a new P-256 public key, SPKI DER base64url, as PLANQUE_HAND_KEYS holds one.
+func handKey(t *testing.T) string {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(der)
+}
+
+// With the hands on, the open URL serves the alerts and planque's notes, at
+// their exact paths, and nothing else.
+func TestOnlyTheAlertsAndTheHandsAreServed(t *testing.T) {
+	f, runs, r := newTest(t)
+	hands, err := planquehand.New([]string{handKey(t)}, runs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f = withHands(f, hands)
+	for _, p := range []string{"/", "/agents", "/planque", "/planque/hands/", "/planque/hands/x", "//planque/hands", "/PLANQUE/hands", "/kiff/alerts/", "/planque/hands/../../agents"} {
+		res, err := f.handle(ctx, request(http.MethodPost, p, "{}", nil))
+		if err != nil || res.StatusCode != http.StatusNotFound {
+			t.Errorf("POST %s: %d (%v), want 404", p, res.StatusCode, err)
+		}
+	}
+	if res, _ := f.handle(ctx, request(http.MethodPost, "/planque/hands", "{}", nil)); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("POST /planque/hands, unsigned: %d, want 401", res.StatusCode)
+	}
+	body, header := alert("kiff-acct-1", "approved")
+	if res, err := f.handle(ctx, request(http.MethodPost, "/kiff/alerts", body, header)); err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("an alert beside the hands: %d (%v)", res.StatusCode, err)
+	}
+	if got, _ := runs.Get(ctx, "t1", r.ID); got.Requirements[0].Answer != "approved" {
+		t.Fatalf("the alert wasn't recorded: %+v", got.Requirements[0])
 	}
 }

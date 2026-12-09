@@ -8,7 +8,11 @@
 #                        an AWS_IAM function URL in RESPONSE_STREAM mode; background
 #                        runs, schedule firings and the sweep. Async retries off.
 #   agents-kiffalerts    Lambda (cmd/kiffalerts): only POST /kiff/alerts, behind a
-#                        URL with no IAM auth (KIFF signs each alert), BUFFERED.
+#                        URL with no IAM auth (KIFF signs each alert), BUFFERED;
+#                        and POST /planque/hands (planque signs each note) once
+#                        PLANQUE_HAND_KEYS is set in the shell that runs this:
+#                        planque's hand-over public key(s), SPKI base64url, read
+#                        back from planque's KMS key. Unset, that route is 404.
 #   agents-lambda        the API function's role.
 #   agents-kiffalerts    the alerts function's role: only the run items an answer
 #                        touches, and the KIFF accounts' secrets.
@@ -418,7 +422,12 @@ ENV_FN=$(cat <<EOF
  "AGENTS_RUN_GRANTS":"$RUN_GRANTS","AGENTS_TOTALS":"$TOTALS","AGENTS_ATTACHMENTS_BUCKET":"$ATTACHMENTS"$BEDROCK_ENV}}
 EOF
 )
-ENV_ALERTS='{"Variables":{"AGENTS_TABLE":"'"$TABLE"'","KIFF_ACCOUNTS_PREFIX":"'"$ACCOUNTS_PREFIX"'","AGENTS_SECRETS_PREFIX":"'"$SECRETS_PREFIX"'","AGENTS_ALERTS_KMS_KEY":"'"$KEYS_KEY"'"}}'
+# planque's hand-over keys go into the function's JSON as they are: public halves, base64url and commas only.
+if [[ -n ${PLANQUE_HAND_KEYS:-} && ! $PLANQUE_HAND_KEYS =~ ^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)?$ ]]; then
+	echo "PLANQUE_HAND_KEYS: one or two SPKI keys, base64url, comma-separated" >&2
+	exit 1
+fi
+ENV_ALERTS='{"Variables":{"AGENTS_TABLE":"'"$TABLE"'","KIFF_ACCOUNTS_PREFIX":"'"$ACCOUNTS_PREFIX"'","AGENTS_SECRETS_PREFIX":"'"$SECRETS_PREFIX"'","AGENTS_ALERTS_KMS_KEY":"'"$KEYS_KEY"'","PLANQUE_HAND_KEYS":"'"${PLANQUE_HAND_KEYS:-}"'"}}'
 
 function_up() { # name, role, zip, timeout, memory, environment
   if ! aws lambda get-function --function-name "$1" >/dev/null 2>&1; then
