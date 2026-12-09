@@ -100,7 +100,9 @@ func Answerer(agents registry.Agents, secrets registry.Secrets, hc *http.Client)
 		}
 		var exceptions []string
 		for _, q := range r.Requirements {
-			exceptions = append(exceptions, q.Exception)
+			if !q.Hand() { // a hand-over's answer is planque's, signed, never KIFF's
+				exceptions = append(exceptions, q.Exception)
+			}
 		}
 		return New(d.Gateway, key, hc).Answers(ctx, exceptions)
 	}

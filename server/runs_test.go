@@ -2924,3 +2924,22 @@ func TestAWrittenAnswerIsFoundByItsDedupKey(t *testing.T) {
 		t.Fatalf("found %v", got)
 	}
 }
+
+// A continue never takes KIFF's word for a hand-over in the person's Chrome:
+// planque's signed note alone answers it (server/planquehand), so one KIFF
+// lists anyway is left unanswered, and the run keeps waiting.
+func TestAContinueNeverTakesKIFFsAnswerForAHandOver(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	hand := run.HandException("hnd_1")
+	f.server.Answers = func(context.Context, run.Run) (map[string]string, error) {
+		return map[string]string{hand: "approved"}, nil
+	}
+	f.restart()
+	r := f.heldOn(hand)
+	code, body := f.do("t1", "POST", "/agents/payouts/runs/"+r.ID+"/continue", map[string]any{"background": true})
+	f.want(409, code, body, "a hand-over still waiting for planque's note")
+	if got, _ := f.runs.Get(ctx, "t1", r.ID); got.Status != run.Paused || !got.Requirements[0].Answered.IsZero() || len(f.background) != 0 {
+		t.Fatalf("stored %+v, handed on %v: KIFF answered a hand-over", got.Requirements, f.background)
+	}
+}

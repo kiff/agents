@@ -166,6 +166,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK) // not ours to act on; don't have it sent again
 		return
 	}
+	if strings.HasPrefix(id, run.HandExceptionPrefix) {
+		// A hand-over in the person's Chrome is answered by planque's signed
+		// note alone (server/planquehand), never by a KIFF alert.
+		h.log().Info("kiffalert: an alert naming a hand-over", "tenant", tenant)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	rn, err := run.Answer(ctx, h.Runs, tenant, id, status, h.now())
 	switch {
 	case errors.Is(err, run.ErrNotFound) && h.recent(a.DecidedAt):
@@ -180,7 +187,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "try again", http.StatusServiceUnavailable)
 		return
 	}
-	if !ready(rn, h.now()) {
+	if !IsReady(rn, h.now()) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -199,7 +206,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// handed this alert on) may continue it now through the API, where it
 	// is a caller, rather than wait for the sweep (kiff/tafs#138). Only an
 	// alert signed with the account's secret gets this far.
-	writeJSON(w, Ready{Run: ReadyRun{ID: rn.ID, Agent: rn.Agent}})
+	writeJSON(w, ReadyOf(rn))
 }
 
 // Ready is the answer to an alert that left its run waiting for nothing
@@ -209,10 +216,17 @@ type Ready struct {
 	Run ReadyRun `json:"run"`
 }
 
-// ReadyRun names a run that may continue.
+// ReadyRun names a run that may continue: its tenant too, so the caller
+// continues it in the tenant the run is, never one it read elsewhere.
 type ReadyRun struct {
-	ID    string `json:"id"`
-	Agent string `json:"agent"`
+	ID     string `json:"id"`
+	Agent  string `json:"agent"`
+	Tenant string `json:"tenant"`
+}
+
+// ReadyOf is the answer naming r.
+func ReadyOf(r run.Run) Ready {
+	return Ready{Run: ReadyRun{ID: r.ID, Agent: r.Agent, Tenant: r.Tenant}}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -228,8 +242,8 @@ func (h *Handler) recent(decidedAt string) bool {
 	return err == nil && h.now().Sub(at) < PauseWindow
 }
 
-// ready reports whether r is paused and waits for nothing more.
-func ready(r run.Run, now time.Time) bool {
+// IsReady reports whether r is paused and waits for nothing more.
+func IsReady(r run.Run, now time.Time) bool {
 	if r.Status != run.Paused || len(r.Requirements) == 0 {
 		return false
 	}

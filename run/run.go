@@ -640,6 +640,17 @@ func (r Requirement) Lapsed(now time.Time) bool {
 	return r.Reply && r.Card() && r.Answered.IsZero() && !r.Expires.IsZero() && !now.Before(r.Expires)
 }
 
+// HandExceptionPrefix starts the exception of a call paused on a hand-over
+// in the person's own Chrome (planque's browse_hand): its answer comes signed
+// by planque (server/planquehand), never from KIFF. No KIFF hold's id starts so.
+const HandExceptionPrefix = "planque:"
+
+// HandException is the exception a run pauses on for planque's hand-over hand.
+func HandException(hand string) string { return HandExceptionPrefix + hand }
+
+// Hand reports whether the requirement waits for a hand-over's answer.
+func (r Requirement) Hand() bool { return strings.HasPrefix(r.Exception, HandExceptionPrefix) }
+
 // Card reports whether the requirement is a card's, not a held call's.
 func (r Requirement) Card() bool { return r.Kind == KindCard }
 

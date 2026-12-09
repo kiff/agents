@@ -47,6 +47,15 @@ func Collect(ctx context.Context, a agent.Agent, held []run.Requirement) ([]agen
 		if t == nil {
 			return nil, fmt.Errorf("kiff: call %s: the agent has no gateway tool %q", q.CallID, q.Tool)
 		}
+		// A hand-over in the person's Chrome: its answer, from planque, once planque's signed note came.
+		if q.Hand() {
+			body, err := collectHand(ctx, t, q)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, body)
+			continue
+		}
 		input, err := withOperation(q.Input, q.Operation)
 		if err != nil {
 			return nil, fmt.Errorf("kiff: call %s: %w", q.CallID, err)

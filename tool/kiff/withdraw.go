@@ -96,6 +96,11 @@ func Withdraw(ctx context.Context, hc *http.Client, apiURL, key, exception strin
 // back. A key that can't be read is an error, since the hold may be live.
 func Withdrawer(agents registry.Agents, secrets registry.Secrets, hc *http.Client, apiURL string) func(ctx context.Context, r run.Run, exception string) (string, error) {
 	return func(ctx context.Context, r run.Run, exception string) (string, error) {
+		// A hand-over in the person's Chrome isn't KIFF's to withdraw: the run stops waiting for it at once, and
+		// planque's hand-over closes on its own within its half hour. KIFF is never asked about it.
+		if strings.HasPrefix(exception, run.HandExceptionPrefix) {
+			return HandWithdrawn, nil
+		}
 		d, err := agents.Get(ctx, r.Tenant, r.Agent)
 		if err != nil {
 			return "", fmt.Errorf("kiff: withdraw: the run's agent: %v", err)
