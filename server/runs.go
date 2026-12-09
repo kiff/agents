@@ -26,6 +26,10 @@ import (
 // MaxInput bounds what a run is asked, in bytes.
 const MaxInput = 32_000
 
+// MaxSaid bounds the person's words as masked (run.Run.Said, run.Steering.Said), in bytes: twice MaxInput, since a
+// mask can be longer than what it hides.
+const MaxSaid = 2 * MaxInput
+
 // MaxAside bounds what the person had open with their message (run.Run.Aside), in bytes.
 const MaxAside = 24_000
 
@@ -108,6 +112,9 @@ type Start struct {
 	// Aside is what the person had open as they wrote Input (run.Run.Aside): only a person's own chat
 	// message carries one, at most MaxAside bytes.
 	Aside string
+	// Said is the requester's own words in Input as tafs cloud's masker leaves them (run.Run.Said): kept only
+	// when the requester is a member.
+	Said string
 	// AsideTools names the only tools a run with an Aside is offered (run.Run.AsideTools): required with
 	// one, and none at all is a turn that only answers.
 	AsideTools []string
@@ -555,6 +562,9 @@ type steerBody struct {
 	// the same key with another text is 409 dedup_key_conflict. A key is
 	// the run's: another run, or another tenant's, never sees it.
 	DedupKey string `json:"dedup_key,omitempty"`
+	// Said is Text as tafs cloud's masker leaves it (run.Steering.Said): kept only when the message and the
+	// run are both a member's, and ignored otherwise; at most MaxSaid bytes.
+	Said string `json:"said,omitempty"`
 }
 
 // steerRun gives a run that hasn't ended a message the owner wrote while it
@@ -574,6 +584,9 @@ func (s *Server) steerRun(ctx context.Context, c Caller, r *http.Request) (int, 
 	}
 	if len(body.DedupKey) > MaxEventKey {
 		return 0, nil, bad("dedup_key is 1 to %d bytes", MaxEventKey)
+	}
+	if len(body.Said) > MaxSaid {
+		return 0, nil, bad("said is at most %d bytes", MaxSaid)
 	}
 	q, err := requesterOf(body.Requester)
 	if err != nil {
@@ -612,7 +625,7 @@ func (s *Server) steerRun(ctx context.Context, c Caller, r *http.Request) (int, 
 			return 0, nil, err
 		}
 	}
-	next, _, err := run.SteerKeyed(ctx, s.Runs, c.Tenant, rn.ID, body.Text, body.DedupKey, q, s.now())
+	next, _, err := run.SteerSaid(ctx, s.Runs, c.Tenant, rn.ID, body.Text, body.Said, body.DedupKey, q, s.now())
 	switch {
 	case errors.Is(err, run.ErrDedupConflict):
 		return 0, nil, dedupConflict()
@@ -796,6 +809,10 @@ type startBody struct {
 	// run after its input, fenced as data; the page itself is never recorded (run.Run.Aside). Only a person's own chat
 	// message carries one, with an input, at most MaxAside bytes.
 	Aside string `json:"aside,omitempty"`
+	// Said is the person's own words in Input as tafs cloud's masker leaves them (run.Run.Said): only what
+	// they typed, masked, never what tafs cloud adds around it. Kept only on a member's run, and ignored on
+	// any other; at most MaxSaid bytes.
+	Said string `json:"said,omitempty"`
 	// AsideTools names the only tools the run is offered while it reads Aside, by the name the model sees:
 	// required with aside ([] is none), refused without one. The page can steer a call as any input can,
 	// so the sender says which tools a page may lead to, and a sender that forgets is refused rather than
@@ -1219,8 +1236,17 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(body.Said) > MaxSaid {
+		s.fail(w, r, bad("said is at most %d bytes", MaxSaid))
+		return
+	}
 	st := Start{Tenant: c.Tenant, Agent: id, Session: body.SessionID, Trigger: run.ByOwner, Input: body.Input, Requester: q, Grant: grant,
 		Attachments: body.Attachments, Aside: body.Aside, AsideTools: body.AsideTools, NoTools: body.NoTools, Source: body.Source, Skills: body.Skills, Only: body.Only, Outcomes: body.Outcomes, Follows: follows}
+	if q.Kind == run.ByMember {
+		// A door's, a manager's or another agent's run has no words that count as the person's: a said sent
+		// with one is ignored.
+		st.Said = body.Said
+	}
 	if len(st.Skills) > 0 {
 		// The session's skills are the definition's, by name and version:
 		// any other is refused here, before anything is stored.

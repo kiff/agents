@@ -277,8 +277,8 @@ func Change(ctx context.Context, runs Runs, r Run, now time.Time, change func(*R
 	}
 	if next.Status.Final() {
 		// A final run moves no more, so this is the change that ended it. What the person had open
-		// (Aside) is kept no longer than the run.
-		next.Paused, next.Ended, next.Aside, next.AsideTools = nil, now.UTC(), "", nil
+		// (Aside), and their words as masked (Said), are kept no longer than the run.
+		next.Paused, next.Ended, next.Aside, next.AsideTools, next.Said = nil, now.UTC(), "", nil, ""
 	}
 	next.Holds = HoldsOf(r, next)
 	next.ID, next.Tenant, next.Agent, next.Session, next.Created = r.ID, r.Tenant, r.Agent, r.Session, r.Created
@@ -505,6 +505,12 @@ func (r Run) SteeredWith(key string) (Steering, bool) {
 // The same key with another text is ErrDedupConflict. A key is the run's:
 // another run never sees it.
 func SteerKeyed(ctx context.Context, runs Runs, tenant, id, text, key string, q Requester, now time.Time) (next Run, repeat bool, err error) {
+	return SteerSaid(ctx, runs, tenant, id, text, "", key, q, now)
+}
+
+// SteerSaid is SteerKeyed with the message's words as tafs cloud's masker leaves them (Steering.Said): kept
+// only when both the run's requester and the message's are members, and dropped on any other.
+func SteerSaid(ctx context.Context, runs Runs, tenant, id, text, said, key string, q Requester, now time.Time) (next Run, repeat bool, err error) {
 	for try := 1; ; try++ {
 		r, err := runs.Get(ctx, tenant, id)
 		if err != nil {
@@ -517,13 +523,17 @@ func SteerKeyed(ctx context.Context, runs Runs, tenant, id, text, key string, q 
 			return r, true, nil
 		}
 		next, err := Change(ctx, runs, r, now, func(n *Run) error {
-			switch {
-			case n.Status.Final() || n.Cancel:
+			if n.Status.Final() || n.Cancel {
 				return fmt.Errorf("%w: the run has ended, or was asked to stop", ErrTransition)
-			case len(n.Steering) >= MaxSteering || steeringBytes(n.Steering)+len(text) > MaxSteeringBytes:
+			}
+			kept := ""
+			if q.Kind == ByMember && n.Requester.Kind == ByMember {
+				kept = said
+			}
+			if len(n.Steering) >= MaxSteering || steeringBytes(n.Steering)+len(text)+len(kept) > MaxSteeringBytes {
 				return ErrFull
 			}
-			n.Steering = append(n.Steering, Steering{Text: text, At: now.UTC(), Requester: q, Key: key})
+			n.Steering = append(n.Steering, Steering{Text: text, Said: kept, At: now.UTC(), Requester: q, Key: key})
 			return nil
 		})
 		if errors.Is(err, ErrConflict) && try < SaveTries {
@@ -559,7 +569,7 @@ func AddDone(have []Done, more ...Done) []Done {
 func steeringBytes(s []Steering) int {
 	n := 0
 	for _, m := range s {
-		n += len(m.Text)
+		n += len(m.Text) + len(m.Said)
 	}
 	return n
 }

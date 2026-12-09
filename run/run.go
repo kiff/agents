@@ -276,6 +276,11 @@ type Run struct {
 	// history holds it, and no API view shows it (the answer is recorded as any answer is). It is kept on the run only until it ends (run.Change drops it then), so a run
 	// that pauses on a hold still reads it when it goes on.
 	Aside string `json:"aside,omitempty"`
+	// Said is the requester's own words in Input, as tafs cloud's masker leaves them (its shared page-secrets
+	// masker, codes included): the only text a value the run types on a page may count as the person's own
+	// (agent.Agent.Said). Only a member's run keeps it, from tafs cloud's start, never from the app or the
+	// model; empty, nothing the person wrote counts. Kept until the run ends, as Aside is.
+	Said string `json:"said,omitempty"`
 	// AsideTools names the only tools the run is offered while it has an Aside (the sender's choice, since
 	// the page can steer a call as any input can). Dropped with Aside when the run ends.
 	AsideTools []string `json:"aside_tools,omitempty"`
@@ -618,6 +623,9 @@ func (r Requirement) Resolved(now time.Time) bool {
 type Steering struct {
 	Text string    `json:"text"`
 	At   time.Time `json:"at"`
+	// Said is Text as tafs cloud's masker leaves it (Run.Said), on a member's message to a member's run;
+	// empty on any other.
+	Said string `json:"said,omitempty"`
 	// Taken is set when the run took the message, at a checkpoint.
 	Taken bool `json:"taken,omitempty"`
 	// Requester is who wrote it, if the caller said (#219): their flood

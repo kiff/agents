@@ -432,3 +432,55 @@ func TestADailyLimitSaysWhenItResets(t *testing.T) {
 		t.Errorf("with no time at all: %v", got)
 	}
 }
+
+// A message's words as masked (Said) are kept only when both the message and the run are a member's: on a
+// door's run, or from a door's or the service's message, they're dropped, whatever was sent. The run's end and
+// Erase take them out, as they do its input and what the person had open.
+func TestSteerSaidKeepsAMembersWordsOnAMembersRunOnly(t *testing.T) {
+	ctx := context.Background()
+	runs := memory.NewRuns()
+	at := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	ana := run.Requester{Kind: run.ByMember, ID: "ana"}
+	door := run.Requester{Kind: run.ByDoor, ID: "d1"}
+	mine := run.New("t1", "books", "s1", run.ByOwner, "find dune", at)
+	mine.Requester = ana
+	theirs := run.New("t1", "books", "s2", run.ByOwner, "a stranger's mail", at)
+	theirs.Requester = door
+	for _, x := range []run.Run{mine, theirs} {
+		if err := runs.Create(ctx, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		id   string
+		by   run.Requester
+		want string
+	}{
+		{mine.ID, ana, "the paperback, code [masked]"},
+		{mine.ID, door, ""},
+		{mine.ID, run.Requester{}, ""},
+		{theirs.ID, ana, ""},
+		{theirs.ID, door, ""},
+	} {
+		got, _, err := run.SteerSaid(ctx, runs, "t1", c.id, "the paperback, code 482193", "the paperback, code [masked]", "", c.by, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last := got.Steering[len(got.Steering)-1]; last.Said != c.want {
+			t.Fatalf("%s's message to %s's run kept %q, want %q", c.by.Kind, got.Requester.Kind, last.Said, c.want)
+		}
+	}
+	mine, _ = runs.Get(ctx, "t1", mine.ID)
+	mine.Said = "find dune"
+	if e := mine.Erase(); e.Said != "" || e.Steering[0].Said != "" {
+		t.Fatalf("erased, the words as masked stay: %q, %q", e.Said, e.Steering[0].Said)
+	}
+	if _, err := run.Claim(ctx, runs, "t1", mine.ID, "i1", at.Add(time.Minute), at); err != nil {
+		t.Fatal(err)
+	}
+	mine, _ = runs.Get(ctx, "t1", mine.ID)
+	ended, err := run.Change(ctx, runs, mine, at, func(n *run.Run) error { n.Said, n.Status = "find dune", run.Completed; return nil })
+	if err != nil || ended.Said != "" {
+		t.Fatalf("ended, the run keeps its words as masked: %q, %v", ended.Said, err)
+	}
+}

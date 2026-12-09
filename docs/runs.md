@@ -88,7 +88,7 @@ A run KIFF holds a call of, as `Runs.Get` returns it (JSON):
 - `source`: set when a schedule or an event started the run (the schedule's ID).
 - `ended`: when the run moved to a final status, kept however it's written after.
 - `erased`: its person deleted the thread it ran in (`DELETE /sessions/{id}`). What was written in it is gone:
-  `input`, `aside`, the files sent with it, `output`, `error`, the text of what was written while it went, the
+  `input`, `said`, `aside`, the files sent with it, `output`, `error`, the text of what was written while it went, the
   calls' inputs and results, and its turns. What stays is the record that it ran and what it cost: ids, status,
   times, turns, tokens, cost and meter, the tools called with KIFF's ids for them, how each held call was answered,
   and `stop` and `refusal`, which are categories, never words. A thread whose run hasn't ended can't be deleted
@@ -503,6 +503,42 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   - Tests: `TestWhatThePersonHadOpenIsReadFencedAndKeptNowhere`, `TestALaterMessageDoesntReadAnEarlierPage`,
     `TestAPausedRunReadsThePageAgainAndEndsWithoutIt`, `TestOnlyAPersonsOwnMessageCarriesWhatTheyHadOpen`,
     `TestAPageTurnsAnswerIsReadAsDataByLaterTurns`, `TestASummaryKeepsAPageTurnsAnswerAsData`.
+
+- **Where a typed value came from** (`said`, and a browser act's mark). Each value a browser act types (planque's
+  `browse_act`, a `fill` step's `value`) goes to KIFF with the runtime's mark of where it came from, by the ref of
+  the field it fills, in the call's `_meta` as `dev.kiff/provenance` (`kiff.MetaProvenance`), beside the arguments,
+  never in them. The names are those of kiff/tafs `vectors/protect-categories.json`:
+  - `request`: the whole value is in the person's own words in this run, on token edges (case and runs of white
+    space aside; "dune" isn't in "dunes");
+  - `records`: otherwise, the whole value is in a tool result the run has in view;
+  - `unknown`: anything else: a value the model composed, translated, shortened or joined, an empty one, or a
+    sealed sign-in's.
+  
+  Two fills of one ref carry the stricter mark (`unknown`, then `records`, then `request`). KIFF reads a fill as
+  staying on the site only under an exact `request`; a call with no mark is `unknown`. A mark is decided by where the
+  value appears, never by what it says: no word list, no per-site rule (`agent.provenance`).
+  - **The person's own words are `said`, never the input.** tafs cloud sends, with a member's own chat message,
+    the words they typed as its shared masker leaves them (`POST /agents/{id}/runs` and `/steer` with `said`, at most
+    `server.MaxSaid` bytes), taken before anything tafs cloud adds to the input (Coach's lines, the reply's
+    language, skills, the page marker). A secret the masker hides (a code the person gave the taf) is then never
+    theirs, and neither is a value holding a mask's `[masked]` or `••••`.
+  - **Only a member's.** `said` is kept only on a member's run (`run.Run.Said`), and on a member's message to it
+    (`run.Steering.Said`, `run.SteerSaid`): a door's, a manager's, a schedule's, the service's or another agent's
+    run has no words that count, whatever is sent with it, so every value it types is `records` or `unknown`. The
+    runner gives the agent the run's `said` and those of the messages it has taken (`Agent.Said`), checking the
+    requesters again. Earlier runs in the chat, a message that answers a waiting card, and the taf's saved
+    instructions add none yet: their values are `unknown`, and ask.
+  - **The mark is the runtime's.** It's set where the disclosure is, before the call is recorded: the call's
+    record keeps it (`ToolCallBody.Provenance`), and every send of the call, a send made again after a busy
+    answer included, carries it. A `provenance` argument the model writes is taken out first, decoded.
+  - **Kept no longer than its words:** a run's `said` goes when the run ends, as `aside` does, and erasing the
+    thread takes it and each message's out.
+  - Tests: `TestATypedValuesMarkIsWhereItAppears`, `TestAValueMaskedInSaidIsNeverTheirs`,
+    `TestABrowserActsMarksAreByRefAndTheStricterWins`, `TestAModelWrittenProvenanceIsTakenOut`,
+    `TestABrowserActCarriesTheRuntimesMarkOfEachTypedValue`, `TestARunWithNoSaidMarksNothingRequest`,
+    `TestOnlyAMembersSaidMakesATypedValueTheirs`, `TestAStoredSaidOnAnotherRunIsNeverRead`,
+    `TestAStoredSaidOnAnotherWritersMessageIsNeverRead`, `TestOnlyAMembersMessageCarriesSaid`,
+    `TestSteerSaidKeepsAMembersWordsOnAMembersRunOnly`, `TestABrowserActsMarkGoesInTheCallsMeta`.
 
 Runnable: [`runner/example_test.go`](../runner/example_test.go).
 
