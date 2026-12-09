@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,7 +81,7 @@ func TestTheEvalRunsInSuitesAndOnlyAFullVerdictCountsForTheUpgrade(t *testing.T)
 	body := steps[last]
 	for _, want := range []string{
 		"if: always() && steps.suites.outputs.list != '' && steps.suites.outputs.list != ',all,'",
-		`if [ "$REPEAT" != 3 ]; then`,
+		`if [ "$REPEAT" != 1 ]; then`,
 		`if ! infra/eval-carry.sh "$LIST"; then`,
 		"exit 1",
 	} {
@@ -96,5 +97,78 @@ func TestTheEvalRunsInSuitesAndOnlyAFullVerdictCountsForTheUpgrade(t *testing.T)
 		if !strings.Contains(string(carry), want) {
 			t.Errorf("eval-carry.sh doesn't hold %s", want)
 		}
+	}
+}
+
+// A green case is carried, not run again: "The cases that carry a pass" reads
+// which (infra/eval-carry.sh -carried) before any case runs, and every case's
+// step skips when it's named there. Never with rerun_green, an override or
+// another repeat than the bar's, where every asked case runs.
+func TestEveryCaseSkipsWhenItCarriesAPass(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	steps := map[string]string{}
+	var order []string
+	for _, part := range strings.Split(s, "\n      - ")[1:] {
+		name, _, _ := strings.Cut(part, "\n")
+		name = strings.TrimPrefix(name, "name: ")
+		steps[name] = part
+		order = append(order, name)
+	}
+	const carry = "The cases that carry a pass"
+	body, ok := steps[carry]
+	if !ok {
+		t.Fatalf("no step %q", carry)
+	}
+	for _, want := range []string{
+		"id: carry",
+		"!inputs.rerun_green",
+		"inputs.model == '' && inputs.effort == ''",
+		"(inputs.repeat == '' || inputs.repeat == '1')",
+		`infra/eval-carry.sh -carried "$LIST"`,
+		`skip="||"`,
+		"title=carried",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("%q doesn't hold %q:\n%s", carry, want, body)
+		}
+	}
+	if !strings.Contains(s, "      rerun_green:\n") {
+		t.Error("no rerun_green input")
+	}
+	suites, err := eval.LoadSuites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.Index(order, carry)
+	n := 0
+	for _, name := range suites.Names() {
+		for _, step := range suites.Suites[name].Steps {
+			n++
+			i := slices.Index(order, step)
+			if i < 0 {
+				t.Fatalf("no step %q", step)
+			}
+			if i < at {
+				t.Errorf("%q runs before the carry is read", step)
+			}
+			skip := "!contains(steps.carry.outputs.skip, '|" + strings.ReplaceAll(step, "'", "''") + "|')"
+			var cond string
+			for _, l := range strings.Split(steps[step], "\n") {
+				if strings.HasPrefix(l, "        if: ") {
+					cond = l
+					break
+				}
+			}
+			if !strings.Contains(cond, skip) {
+				t.Errorf("%q doesn't skip when carried: %s", step, cond)
+			}
+		}
+	}
+	if n < 10 {
+		t.Fatalf("read only %d case steps", n)
 	}
 }

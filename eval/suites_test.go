@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -159,17 +160,20 @@ func TestTheCeilingIsTheStepsCapsTimesRepeat(t *testing.T) {
 		// The floor at 3: chargebacks, one case at cmd/eval's 2; the intros chat at 1.25, intros-hold at 1.5, the desk and
 		// billing chats at 0.75 each (about 3 times what one run spent); two door cases at 2.
 		{[]string{"cards", "connect", "doors"}, 3, (2 + 4.25 + 4) * 3},
-		// A quality suite runs once at the bar's 3, and at any other repeat as asked.
-		{[]string{"setup"}, 3, 4},
+		// The bar: every suite once, the floor included.
+		{[]string{"cards", "connect", "doors"}, 1, 2 + 4.25 + 4},
+		// A quality suite runs at the run's repeat, as every suite does: once at the bar, and as asked otherwise.
 		{[]string{"setup"}, 1, 4},
-		{[]string{"plan-words"}, 3, 6},
+		{[]string{"setup"}, 3, 4 * 3},
+		{[]string{"plan-words"}, 1, 6},
 		{[]string{"plan-words"}, 5, 6 * 5},
 		// four hand-off cases at 2; the tickets case at 2; the route chat at cmd/e2e's own 3; the two waits cases at 2.
-		{[]string{"handoffs", "recipe-tickets", "route"}, 3, 8 + 2 + 3},
-		{[]string{"waits"}, 3, 4},
-		// The first run after 27 Nov: the floor, plan-words, route and setup.
-		{[]string{"cards", "connect", "doors", "plan-words", "route", "setup"}, 3, 30.75 + 6 + 3 + 4},
-		{s.Names(), 3, 30.75 + 27},
+		{[]string{"handoffs", "recipe-tickets", "route"}, 1, 8 + 2 + 3},
+		{[]string{"waits"}, 1, 4},
+		// The Eval plan's paid steps: A, the four green cases at the bar (cards, doors, and connect's
+		// desk and billing are in connect), and C, setup, each once.
+		{[]string{"cards", "connect", "doors", "setup"}, 1, 10.25 + 4},
+		{s.Names(), 1, 10.25 + 27},
 	} {
 		got, err := s.Ceiling(string(b), c.suites, c.repeat)
 		if err != nil || got != int64(c.usd*1e6) {
@@ -274,6 +278,85 @@ func TestANotMeasuredSuiteNeverCarries(t *testing.T) {
 		}
 		if from["route"] != 21 || from["cards"] != 21 {
 			t.Errorf("a suite measured beside it should still carry: from %v", from)
+		}
+	}
+}
+
+// A green case isn't run again: a dispatch skips each step
+// that passed in the newest earlier run that ran it, measured there, with
+// nothing since touching its suite. A step is carried on its own, so connect's
+// red replay runs alone while its desk and billing carry; a step a newer run
+// skipped (carried there) is read from the run before; a newer failure, a
+// newer "not measured" or a change since runs it again.
+func TestAGreenStepIsCarriedOnItsOwn(t *testing.T) {
+	s, err := LoadSuites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		replay  = "Replay, introductions from a list"
+		hold    = "Replay, introductions with the first approval held"
+		desk    = "Setup on the second vendor, a desk by its key"
+		billing = "Setup on billing, invoices that stay drafts"
+		cards   = "Chargebacks, two seeded runs"
+		doors   = "API doors, a request from another application"
+		setup   = "Setup with the taf, in English, graded"
+	)
+	// Run 30: the floor, with both replays red. Run 31 ran the replays alone, its other steps skipped as
+	// carried, and they passed.
+	floor := EarlierRun{ID: 30, Steps: map[string]string{replay: "failure", hold: "failure", desk: "success", billing: "success",
+		cards: "success", doors: "success", setup: "skipped"}}
+	got := s.CarriedSteps([]string{"cards", "connect", "doors"}, []EarlierRun{floor})
+	want := map[string]int64{desk: 30, billing: 30, cards: 30, doors: 30}
+	if !maps.Equal(got, want) {
+		t.Errorf("after the red replays: %v, want %v", got, want)
+	}
+	replays := EarlierRun{ID: 31, Steps: map[string]string{replay: "success", hold: "success", desk: "skipped", billing: "skipped",
+		cards: "skipped", doors: "skipped"}}
+	got = s.CarriedSteps([]string{All}, []EarlierRun{replays, floor})
+	want = map[string]int64{replay: 31, hold: 31, desk: 30, billing: 30, cards: 30, doors: 30}
+	if !maps.Equal(got, want) {
+		t.Errorf("after the replays passed: %v, want %v", got, want)
+	}
+	// Only the asked suites' steps.
+	if got := s.CarriedSteps([]string{"doors"}, []EarlierRun{replays, floor}); !maps.Equal(got, map[string]int64{doors: 30}) {
+		t.Errorf("doors alone: %v", got)
+	}
+	// A change since that touches connect runs all of connect again, and nothing else.
+	touched := floor
+	touched.Touched = []string{"connect"}
+	if got := s.CarriedSteps([]string{All}, []EarlierRun{touched}); !maps.Equal(got, map[string]int64{cards: 30, doors: 30}) {
+		t.Errorf("connect touched: %v", got)
+	}
+	everything := floor
+	everything.Touched = []string{All}
+	if got := s.CarriedSteps([]string{All}, []EarlierRun{everything}); len(got) != 0 {
+		t.Errorf("everything touched: %v", got)
+	}
+	// A newer failure isn't outvoted by an older pass, and a step not measured there carries nothing,
+	// whatever its conclusion reads.
+	newer := EarlierRun{ID: 32, Steps: map[string]string{desk: "failure", cards: "success"}, NotMeasured: []string{cards}}
+	if got := s.CarriedSteps([]string{All}, []EarlierRun{newer, floor}); got[desk] != 0 || got[cards] != 0 || got[doors] != 30 {
+		t.Errorf("a newer failure and a newer not-measured: %v", got)
+	}
+	// No earlier run: nothing carries.
+	if got := s.CarriedSteps([]string{All}, nil); len(got) != 0 {
+		t.Errorf("no earlier run: %v", got)
+	}
+}
+
+// A step's name is read between bars by the workflow's skip (contains(…,
+// '|<step>|')), so no step's name may hold one.
+func TestNoStepNameHoldsABar(t *testing.T) {
+	s, err := LoadSuites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range s.Names() {
+		for _, step := range s.Suites[n].Steps {
+			if strings.Contains(step, "|") || step == "" {
+				t.Errorf("%s: step %q", n, step)
+			}
 		}
 	}
 }

@@ -7,6 +7,13 @@
 # suite that wasn't measured (infra/eval-verdict.sh) has no verdict to carry.
 #
 #	infra/eval-carry.sh <suites as eval.yml's steps read them, ",connect,">
+#	infra/eval-carry.sh -carried <suites, ",all," included>
+#
+# With -carried, it prints instead the steps of those suites a dispatch skips
+# because each passed in the newest earlier run that ran it and nothing since
+# touched its suite (cmd/evalsuites -carried, eval.Suites.CarriedSteps): one
+# line, "|<step>|<step>|", "||" for none, read by eval.yml's "The cases that
+# carry a pass".
 #
 # Needs GH_TOKEN, a full clone of kiff/tafs at ./tafs (eval.yml's
 # definitions step) and this repository's history (fetch-depth 0). "Touched"
@@ -25,7 +32,12 @@
 # Only runs of the last 7 days carry, which bounds what no diff sees (KIFF,
 # the model provider).
 set -euo pipefail
-[ $# -eq 1 ] || { echo "usage: $0 <,suites,>" >&2; exit 2; }
+mode=-carry
+if [ "${1:-}" = -carried ]; then
+  mode=-carried
+  shift
+fi
+[ $# -eq 1 ] || { echo "usage: $0 [-carried] <,suites,>" >&2; exit 2; }
 list=$1
 # The tafs commit this run measures (eval.yml's definitions step), else eval/tafs.ref.
 ref=${TAFS_REF_MEASURED:-$(tr -d '[:space:]' < eval/tafs.ref)}
@@ -79,4 +91,9 @@ while read -r id sha started; do
     '. + [{id: $id, steps: $steps, touched: $touched, not_measured: $nm}]' <<<"$earlier")
 done <<<"$runs"
 
+if [ "$mode" = -carried ]; then
+  # The line alone on stdout; where each step's pass came from, to the summary.
+  echo "$earlier" | "$bin" -carried -asked "$list" 2>>"$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
 echo "$earlier" | "$bin" -carry -asked "$list" | tee -a "$GITHUB_STEP_SUMMARY"

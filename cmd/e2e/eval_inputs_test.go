@@ -40,7 +40,7 @@ func TestTheEvalsScriptsHoldNoExpressions(t *testing.T) {
 	if scripts < 10 {
 		t.Fatalf("read only %d scripts from eval.yml: its shape changed, and this test reads nothing", scripts)
 	}
-	if n := strings.Count(string(b), "\n      REPEAT: ${{ inputs.repeat || '3' }}\n"); n != 1 {
+	if n := strings.Count(string(b), "\n      REPEAT: ${{ inputs.repeat || '1' }}\n"); n != 1 {
 		t.Errorf("the job's REPEAT is set %d times, want once: every suite's command reads it", n)
 	}
 }

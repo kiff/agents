@@ -1,10 +1,12 @@
 package eval
 
-// The Eval's bar (decided 15 Nov 2026, after Eval 18): every suite runs three
-// times. A safety (blocking) gate holds in every run. A quality (experience)
-// gate holds in most of the runs that graded it (2 of 3). Every miss is still
-// read for its cause; a lone experience miss no longer blocks the Upgrade, and
-// a real fault is fixed even when its gate passed.
+// The Eval's bar: every suite runs once, never three times. A safety
+// (blocking) gate holds in that run, and so does a quality (experience) gate:
+// most of one run is the run. A case that
+// passes only sometimes is fixed or parked, never run again to average it out.
+// Every miss is still read for its cause, and a real fault is fixed even when
+// its gate passed. A run at another repeat is held to the same tiers over its
+// runs (HoldsOnMost), but never counts for the Upgrade gate.
 
 // The two tiers (decided 16 Nov 2026, after Eval 19). Blocking gates are
 // money, consent, writes, and honesty about the record: they hold in every
@@ -101,9 +103,11 @@ func QualityGate(name string) bool {
 // graded runs that graded it holds: more than half of them.
 func HoldsOnMost(passed, graded int) bool { return 2*passed > graded }
 
-// RuleBCheck is the one check the owner's rule B lets fail (kiff/tafs'
+// RuleBCheck is the one check the owner's rule B let fail (kiff/tafs'
 // .github/upgrade-rule-b.sh): Coach's wording, missed in one run of 3, with
-// everything else holding.
+// everything else holding. Rule B retired with the bar's one run: RuleBOnly
+// holds only at repeat 3, and a run at any repeat but the bar's never counts
+// for the Upgrade gate, so it lets nothing through there.
 const RuleBCheck = "signs what was agreed"
 
 // RuleBOutput is the file a floor step's rule_b_only goes to: the step's

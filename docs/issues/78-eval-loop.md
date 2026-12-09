@@ -316,12 +316,23 @@ never dispatches a run of every suite itself: it fails, and names the dispatch
 to make by hand. A run of every suite is the owner's to ask for.
 
 **Spending.**
-- **Repeats:** at the bar's repeat of 3, the floor runs three times and each
-  quality suite once (`QUALITY_REPEAT`).
+- **Repeats:** the bar is one run of every suite, the floor included, never
+  three runs of the floor. A case that passes only sometimes is fixed or
+  parked, never run again to average it out, and rule B, one wording miss
+  allowed in three runs, retires with it. A
+  run at another repeat runs every suite at it and never counts for the
+  Upgrade gate.
+- **Green is carried:** a dispatch skips each case that passed in the newest
+  earlier run on main that ran it, measured there, with nothing since touching
+  its suite ("The cases that carry a pass", `infra/eval-carry.sh -carried`,
+  `eval.Suites.CarriedSteps`). Each one skipped is named in an annotation,
+  title `carried`, and the summary names the run it passed in. A case is
+  carried on its own, so a red replay runs alone while the rest of connect
+  carries. `rerun_green` runs them anyway.
 - **Ceiling first:** before a dispatch, the follow writes the ceiling
-  (`cmd/evalsuites -ceiling`, read from eval.yml's own caps). The first run
-  after 27 Nov comes to US$58 (the floor with plan-words, route and setup);
-  every suite comes to US$68. That's the agents' runs; the judges come on top.
+  (`cmd/evalsuites -ceiling`, read from eval.yml's own caps), at the bar's one
+  run: the floor and setup come to US$14.25, every suite to US$37.25. A
+  carried case is still in it, so the ceiling never runs short. That's the agents' runs; the judges come on top.
 - **After the run:** the private report carries `spent.md`, with each file's
   cost and its tokens, then each suite's cost beside its ceiling at the run's
   repeat, the floor's first.

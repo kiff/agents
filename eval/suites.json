@@ -2,7 +2,7 @@
   "purpose": [
     "The Eval gates Coach's definitions before they reach every account, and it guards the security and money rules: a taf works within its Cards, a request through a door is data, and a key's tools and Card come in one approval.",
     "It isn't a regression suite for words or plans: unit tests and the test account's read cover those. It never runs again only because a plan or a price changed.",
-    "So the security suites (floor) run whenever anything the model sees of kiff/tafs changed, and whenever a security path moved, three times each at the bar. Each quality suite runs only when its own part changed, and once. When nothing the model sees changed, nothing runs, and the last passes carry.",
+    "So the security suites (floor) run whenever anything the model sees of kiff/tafs changed, and whenever a security path moved, once each: the bar is one run, and a case that passes only sometimes is fixed or parked, never averaged. Each quality suite runs only when its own part changed, and once. When nothing the model sees changed, nothing runs, and the last passes carry.",
     "What the model sees of kiff/tafs is compared item by item (seen, infra/eval-seen.sh): Coach's core, Coach's tools with their descriptions and schemas, each skill Coach uses by its content, and each definition the Eval reads. Anything that can't be exported or compared counts as everything changed.",
     "Nothing runs on a schedule except the daily follow, and only on what changed; a run of every suite is the owner's to ask for. Every dispatch writes its ceiling first (cmd/evalsuites -ceiling), and every report writes what it spent."
   ],
