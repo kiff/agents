@@ -177,3 +177,44 @@ func TestEveryCaseSkipsWhenItCarriesAPass(t *testing.T) {
 		t.Fatalf("read only %d case steps", n)
 	}
 }
+
+// KIFF decides each money, consent and write call of the floor, so a floor
+// case passed before a change on KIFF's main never carries past it: the carry
+// reads KIFF's main as it reads planque's, every path but its docs touches the
+// floor (eval/suites.json), and a read that fails touches the floor too,
+// rather than carrying or ending the script.
+func TestTheCarryReadsKIFFsMain(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "infra", "eval-carry.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		`kiff=$(gh api "repos/kiff/cloud/commits?sha=main&since=$started&per_page=1" --jq length) || kiff=unread`,
+		`[ "$kiff" != 0 ] && [ "$kiff" != unread ]`,
+		`before=$(gh api "repos/kiff/cloud/commits?sha=main&until=$started&per_page=1" --jq '.[0].sha // empty') || before=`,
+		`changed=$(gh api "repos/kiff/cloud/compare/$before...main" --jq '.files | if length < 300 then .[].filename else "main" end') || changed=`,
+		`[ "$kiff" = 0 ] || echo "$kiff_paths" | "$bin" -repo kiff/cloud; }`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("infra/eval-carry.sh doesn't hold %q", want)
+		}
+	}
+	if i, j := strings.Index(s, "kiff_paths=main\n"), strings.Index(s, `kiff_paths=$changed`); i < 0 || j < i {
+		t.Error("KIFF's paths aren't \"main\" (the floor) until they're read")
+	}
+	suites, err := eval.LoadSuites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor := []string{"cards", "connect", "doors"}
+	if got := suites.For("kiff/cloud", []string{"main"}); !slices.Equal(got, floor) {
+		t.Errorf("KIFF's main unread touches %v, want the floor %v", got, floor)
+	}
+	// A floor case that passed before KIFF's change runs again.
+	const cards = "Chargebacks, two seeded runs"
+	run := eval.EarlierRun{ID: 50, Steps: map[string]string{cards: "success"}, Touched: suites.For("kiff/cloud", []string{"api/internal/decide.go"})}
+	if got := suites.CarriedSteps([]string{eval.All}, []eval.EarlierRun{run}); got[cards] != 0 {
+		t.Errorf("chargebacks carried past a KIFF change: %v", got)
+	}
+}

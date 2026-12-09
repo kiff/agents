@@ -58,6 +58,13 @@ func TestAChangeRunsTheSuitesItsPathsTouch(t *testing.T) {
 		// planque's docs and changelog: nothing deployed reads them.
 		{"kiff/planque", []string{"docs/scopes.md", "CHANGELOG.md"}, nil},
 		{"kiff/planque", []string{"CHANGELOG.md", "internal/gateway/proxy.go"}, []string{"connect", "plan-words", "recipe-tickets", "setup", "waits"}},
+		// KIFF decides each money, consent and write call of the floor: any change to what it runs touches the floor,
+		// and eval-carry.sh's stand-in when its paths can't be read is the floor too.
+		{"kiff/cloud", []string{"api/internal/decide/decide.go"}, []string{"cards", "connect", "doors"}},
+		{"kiff/cloud", []string{"gateway/internal/proxy.go"}, []string{"cards", "connect", "doors"}},
+		{"kiff/cloud", []string{"web/internal/pages/privacy.go"}, []string{"cards", "connect", "doors"}},
+		{"kiff/cloud", []string{"main"}, []string{"cards", "connect", "doors"}},
+		{"kiff/cloud", []string{"docs/email.md", "README.md", ".github/workflows/ci.yml"}, nil},
 		{"kiff/elsewhere", []string{"main.go"}, []string{All}},
 	} {
 		if got := s.For(c.repo, c.paths); !slices.Equal(got, c.want) {

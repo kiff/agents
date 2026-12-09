@@ -104,6 +104,17 @@
       {"prefix": "README.md", "suites": []},
       {"prefix": "AGENTS.md", "suites": []},
       {"prefix": "", "suites": ["connect", "plan-words", "recipe-tickets", "setup", "waits"]}
+    ],
+    "kiff/cloud": [
+      {"prefix": "docs/", "suites": []},
+      {"prefix": ".github/", "suites": []},
+      {"prefix": ".claude/", "suites": []},
+      {"prefix": "AGENTS.md", "suites": []},
+      {"prefix": "PRICING.md", "suites": []},
+      {"prefix": "README.md", "suites": []},
+      {"prefix": "SECURITY.md", "suites": []},
+      {"prefix": "LICENSE.md", "suites": []},
+      {"prefix": "", "suites": ["cards", "connect", "doors"]}
     ]
   }
 }
