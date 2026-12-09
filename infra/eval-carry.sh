@@ -92,8 +92,11 @@ while read -r id sha started; do
 done <<<"$runs"
 
 if [ "$mode" = -carried ]; then
-  # The line alone on stdout; where each step's pass came from, to the summary.
-  echo "$earlier" | "$bin" -carried -asked "$list" 2>>"$GITHUB_STEP_SUMMARY"
+  # The line alone on stdout; where each step's pass came from, one line a
+  # step, to the summary and to eval-carried.txt for eval.yml's annotations.
+  why=${RUNNER_TEMP:-/tmp}/eval-carried.txt
+  echo "$earlier" | "$bin" -carried -asked "$list" 2>"$why"
+  cat "$why" >>"$GITHUB_STEP_SUMMARY"
   exit 0
 fi
 echo "$earlier" | "$bin" -carry -asked "$list" | tee -a "$GITHUB_STEP_SUMMARY"

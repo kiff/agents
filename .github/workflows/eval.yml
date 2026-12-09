@@ -266,12 +266,12 @@ jobs:
           skip=$(infra/eval-carry.sh -carried "$LIST" | tail -1) || skip="||"
           case "$skip" in "|"*"|") ;; *) skip="||" ;; esac
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
-          IFS='|' read -r -a steps <<<"${skip:1}"
-          for step in "${steps[@]}"; do
-            if [ -n "$step" ]; then
-              echo "::notice title=carried::$step: passed in an earlier run on main, nothing since touched it (the summary names the run)"
-            fi
-          done
+          if [ "$skip" != "||" ]; then
+            # One line a carried case, "<case>: carried, passed in run <id> and unchanged since".
+            grep ': carried, passed in run ' "$RUNNER_TEMP/eval-carried.txt" | while IFS= read -r why; do
+              echo "::notice title=carried::$why"
+            done
+          fi
       - name: What's deployed, at the start
         # tafs cloud, planque and agents as deployed when the suites start
         # (infra/eval-deployed.sh: each one's newest successful deploy on

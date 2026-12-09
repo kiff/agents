@@ -131,10 +131,15 @@ func TestEveryCaseSkipsWhenItCarriesAPass(t *testing.T) {
 		`infra/eval-carry.sh -carried "$LIST"`,
 		`skip="||"`,
 		"title=carried",
+		// Each annotation is cmd/evalsuites' own line for the case, with the run it passed in.
+		`grep ': carried, passed in run ' "$RUNNER_TEMP/eval-carried.txt"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("%q doesn't hold %q:\n%s", carry, want, body)
 		}
+	}
+	if sh, err := os.ReadFile(filepath.Join("..", "..", "infra", "eval-carry.sh")); err != nil || !strings.Contains(string(sh), `why=${RUNNER_TEMP:-/tmp}/eval-carried.txt`) {
+		t.Errorf("infra/eval-carry.sh -carried doesn't write each case's run to eval-carried.txt (%v)", err)
 	}
 	if !strings.Contains(s, "      rerun_green:\n") {
 		t.Error("no rerun_green input")
