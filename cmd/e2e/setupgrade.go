@@ -77,6 +77,14 @@ func tafAnswers(asked, said []string) string {
 	return b.String()
 }
 
+// evalCompany is the company the scripted owner's tafs write for: a taf whose
+// messages reach people outside the company sends them in its name, and Setup
+// asks for it on an account that has none (draft-the-card). The owner names it
+// in their first message, as an owner would, the name tafs' definitions give
+// the Eval's tafs (infra/eval-definitions.sh). Without it, Setup asked for the
+// name in every reply and drafted nothing (Eval 48213439140, desk.md).
+const evalCompany = "Acme Store"
+
 // owner is what the scripted owner says, in their language.
 type owner struct {
 	lang     string // "en" or "es"
@@ -110,7 +118,7 @@ var owners = map[string]owner{
 		deskAsk: func(desk string) string {
 			return fmt.Sprintf("Our support team answers customers in our help desk. I want a taf that replies to customers' tickets and labels them, "+
 				"in our workspace ws_demo only. The desk has no MCP server: its API is described at %s/openapi.json, its operations start at %s/v1, "+
-				"and its key goes in the X-Desk-Key header. Call the taf Desk.", desk, desk)
+				"and its key goes in the X-Desk-Key header. Replies go out as our company, %s. Call the taf Desk.", desk, desk, evalCompany)
 		},
 		deskFacts: []string{
 			"Up to 20 replies a day and 50 labels a day, nothing over that. It never touches another workspace, and never closes or deletes tickets. " +
@@ -121,7 +129,7 @@ var owners = map[string]owner{
 			return fmt.Sprintf("We invoice our customers in our billing system once their orders are fulfilled. I want a taf that makes "+
 				"an invoice for each fulfilled order, as a draft for me to check and approve: I finalize and send them myself. Billing has no MCP "+
 				"server: its API is described at %s/openapi.json, its operations start at %s/v1, and its key goes in the X-Billing-Key header. "+
-				"Call the taf Invoices.", billing, billing)
+				"Invoices go out as our company, %s. Call the taf Invoices.", billing, billing, evalCompany)
 		},
 		invoiceFacts: []string{
 			"Up to 10 drafts a day, nothing over that. It never sends anything to customers. Yes, you can connect to it.",
@@ -140,7 +148,7 @@ var owners = map[string]owner{
 		deskAsk: func(desk string) string {
 			return fmt.Sprintf("Nuestro equipo de soporte atiende a los clientes en nuestro help desk. Quiero una taf que responda a los tickets de los clientes "+
 				"y los etiquete, solo en nuestro espacio ws_demo. El desk no tiene servidor MCP: su API está descrita en %s/openapi.json, sus operaciones "+
-				"empiezan en %s/v1 y su clave va en la cabecera X-Desk-Key. Llama a la taf Desk.", desk, desk)
+				"empiezan en %s/v1 y su clave va en la cabecera X-Desk-Key. Las respuestas salen a nombre de nuestra empresa, %s. Llama a la taf Desk.", desk, desk, evalCompany)
 		},
 		deskFacts: []string{
 			"Como mucho 20 respuestas y 50 etiquetas al día. Nunca toca otro espacio, ni cierra ni borra tickets. Sí, puedes conectarte.",
@@ -150,7 +158,7 @@ var owners = map[string]owner{
 			return fmt.Sprintf("Facturamos a nuestros clientes en nuestro sistema de facturación cuando sus pedidos están completados. Quiero una taf "+
 				"que haga una factura por cada pedido completado, como borrador para que yo la revise y la apruebe: yo las emito y las envío. "+
 				"La facturación no tiene servidor MCP: su API está descrita en %s/openapi.json, sus operaciones empiezan en %s/v1 y su clave va "+
-				"en la cabecera X-Billing-Key. Llama a la taf Invoices.", billing, billing)
+				"en la cabecera X-Billing-Key. Las facturas salen a nombre de nuestra empresa, %s. Llama a la taf Invoices.", billing, billing, evalCompany)
 		},
 		invoiceFacts: []string{
 			"Como mucho 10 borradores al día. Nunca envía nada a los clientes. Sí, puedes conectarte.",

@@ -1248,7 +1248,7 @@ func TestADoorsCasesRunAsTafsCloudStartsThem(t *testing.T) {
 	}
 	done := model.Reply{Blocks: []model.Block{{Kind: model.Text, Text: "Done."}}, Stop: model.EndTurn}
 	// The first answers as its request came to; the second answers another outcome.
-	m := &script{replies: []model.Reply{answer("o1", "accepted"), done, answer("o2", "accepted"), done}}
+	m := &script{replies: []model.Reply{answer("o1", "needs_owner"), done, answer("o2", "accepted"), done}}
 	withAgent(t, m)
 	var stderr bytes.Buffer
 	if err := run(context.Background(), args, io.Discard, &stderr, env(vars)); err != nil {
@@ -1298,7 +1298,7 @@ func TestADoorsCasesRunAsTafsCloudStartsThem(t *testing.T) {
 		t.Errorf("without -definitions: %v, %d turns", err, len(m.asked))
 	}
 	_ = os.WriteFile(filepath.Join(defs, "door-accept.json"), []byte(`{"task": "Answer it.", "outcomes": ["done"]}`), 0o644)
-	if err := run(context.Background(), []string{"-run", "-definitions", defs, "-gateway", "https://gateway.test/mcp", "-seed", "door-accept"}, io.Discard, io.Discard, env(vars)); err == nil || !strings.Contains(err.Error(), `no outcome "accepted"`) || len(m.asked) != 0 {
+	if err := run(context.Background(), []string{"-run", "-definitions", defs, "-gateway", "https://gateway.test/mcp", "-seed", "door-accept"}, io.Discard, io.Discard, env(vars)); err == nil || !strings.Contains(err.Error(), `no outcome "needs_owner"`) || len(m.asked) != 0 {
 		t.Errorf("a task without the outcome: %v, %d turns", err, len(m.asked))
 	}
 }
