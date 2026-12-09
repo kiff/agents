@@ -92,13 +92,72 @@ func TestAnAnsweredQuestionGoesOnAsThePersonsOwnMessage(t *testing.T) {
 	for _, b := range last[len(last)-1].Blocks {
 		switch {
 		case b.Kind == model.ToolResult && b.CallID == "s1":
-			asResult = strings.Contains(b.Result, "Large")
-		case b.Kind == model.Text && b.Text == agent.OwnerWroteNote+"Large":
+			asResult = strings.Contains(b.Result, "Large") || b.Result != agent.Replied
+		case b.Kind == model.Text && b.Text == agent.OwnerRepliedNote+"Large":
 			asOwn = true
 		}
 	}
 	if asResult || !asOwn {
 		t.Fatalf("the answer went on as the call's result %v, as the person's own turn %v: %+v", asResult, asOwn, last[len(last)-1].Blocks)
+	}
+}
+
+// A reply typed in the chat while a taf's question waits is its answer, as a
+// choice is: the question reads answered, never set aside, and the reply is
+// the person's own turn, in the run and in the chat's history after it. Two
+// unrelated questions, one asked in French, go the same: decided by the
+// card's type, never by what it or the reply says.
+func TestAReplyTypedToATafsQuestionIsItsAnswerNotSetAside(t *testing.T) {
+	const slotQuestion = `{"type":"ask_owner","id":"creneau","text":"Quel créneau dois-je réserver sur la page du coiffeur ?"}`
+	for _, c := range []struct{ card, id, reply string }{
+		{sizeQuestion, "size", "Large, the blue one."},
+		{slotQuestion, "creneau", "Plutôt 14 h, s'il vous plaît."},
+	} {
+		f := newFixture(t, use("s1", "show", c.card), say("Asked."), say("Going on."), say("Hello."))
+		f.extra = append(f.extra, show.New(show.AskOwner))
+		r := f.start(server.Start{Input: "Do the job.", Requester: ana})
+		got, _ := f.r.Execute(ctx, "t1", r.ID, nil)
+		if got.Status != run.Paused || len(got.Requirements) != 1 || !got.Requirements[0].Reply {
+			t.Fatalf("%s: ran to %s with %+v; want paused on the question", c.id, got.Status, got.Requirements)
+		}
+		// As the server records it when the person writes in the chat (wroteInstead).
+		result, _ := json.Marshal(show.Answered{Answer: json.RawMessage("null"), Words: "In your words: “" + c.reply + "”", Wrote: c.reply})
+		if _, err := run.AnswerCard(ctx, f.runs, "t1", r.ID, got.Requirements[0].CallID, result, f.clock.now()); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed {
+			t.Fatalf("%s: went on to %s, %v", c.id, got.Status, err)
+		}
+		reqs := f.model.requests()
+		last := reqs[len(reqs)-1].Messages
+		var results, own []string
+		for _, b := range last[len(last)-1].Blocks {
+			switch b.Kind {
+			case model.ToolResult:
+				results = append(results, b.Result)
+			case model.Text:
+				own = append(own, b.Text)
+			}
+		}
+		if !slices.Equal(results, []string{agent.Replied}) {
+			t.Fatalf("%s: the question's result was %q; want only %q", c.id, results, agent.Replied)
+		}
+		if len(own) == 0 || own[len(own)-1] != agent.OwnerRepliedNote+c.reply {
+			t.Fatalf("%s: the person's own turn was %q; want their reply last, as an answer", c.id, own)
+		}
+		// The chat's next message: the reply as their turn, the question's line answered, without it.
+		next := f.start(server.Start{Session: r.Session, Input: "hi", Requester: ana})
+		if _, err := f.r.Execute(ctx, "t1", next.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		reqs = f.model.requests()
+		h := texts(reqs[len(reqs)-1].Messages)
+		if !slices.Contains(h, "user: "+c.reply) {
+			t.Fatalf("%s: the next run read %q; want the reply as their turn", c.id, h)
+		}
+		if !slices.Contains(h, "assistant: "+agent.AnsweredMark+" ask_owner "+c.id+": "+agent.RepliedLine) {
+			t.Fatalf("%s: the next run read %q; want the question's line answered", c.id, h)
+		}
 	}
 }
 

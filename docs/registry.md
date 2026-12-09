@@ -137,6 +137,9 @@ of its eight kinds):
   what it needs (a word, a choice, a missing value): its text and up to four
   options. The run waits on it for 24 hours (`run.ReplyWait`) and goes on
   with the answer as the person's own message, never as the call's result.
+  A choice or a reply typed in its session is its answer: the call's result
+  says it was answered (`agent.Replied`), never set aside as a card written
+  over is, and the chat's history records it answered (`agent.RepliedLine`).
   Unanswered by then, the run stops, CANCELLED, saying it stopped waiting,
   and collects nothing it waited on beside it. It's never an approval.
 - `wording` (optional, with `show`): rules on what the agent's cards may say,

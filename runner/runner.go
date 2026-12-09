@@ -904,7 +904,12 @@ func CardResult(q run.Requirement) agent.ToolResultBody {
 	}
 	// The owner wrote instead of answering: set aside, with none of their
 	// words, which the run gives the model as their own turn (agent.OwnerWrote).
+	// A taf's question is answered by what they wrote or chose: said so, never
+	// set aside, and still with none of their words.
 	if agent.OwnerWrote(q) != "" {
+		if agent.IsReply(q) {
+			return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: agent.Replied}}
+		}
 		return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: agent.SetAside}}
 	}
 	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: string(q.Result)}}
