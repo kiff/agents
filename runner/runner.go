@@ -74,6 +74,10 @@ const (
 	// FailedNoAccess: the member who asked may no longer use the agent
 	// (#221), or the account couldn't say whether they may.
 	FailedNoAccess = "the person who asked may no longer use this agent, so the run stopped"
+	// FailedNoReply: the run waited on its question to the person
+	// (show.AskOwner) for run.ReplyWait, and no answer came, so it stopped
+	// waiting: never "done", and nothing it waited on was collected.
+	FailedNoReply = "no one answered its question within 24 hours, so it stopped waiting"
 	// FailedHalted: the agent, or its tenant, was halted before the run
 	// started or went on from a pause.
 	FailedHalted = "the agent is halted, so the run didn't go on"
@@ -577,6 +581,18 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		}
 	}
 
+	// A question to the person that lapsed with no answer (run.ReplyWait):
+	// the run stops at its first checkpoint, before any model turn, saying it
+	// stopped waiting. Like a halt, nothing it waited on is collected, so an
+	// approved hold isn't sent. A run someone cancelled meanwhile ends as
+	// cancelled, not as lapsed.
+	if paused && !r.Cancel && !x.halted && !x.noAccess && slices.ContainsFunc(r.Requirements, func(q run.Requirement) bool { return q.Lapsed(rn.now()) }) {
+		x.lapsed = true
+		if r, err = x.save(ctx, func(n *run.Run) error { n.Cancel = true; return nil }); err != nil {
+			return x.notRun(ctx, r, true, nil, "", err)
+		}
+	}
+
 	// Its tools know their run, and act for whoever asked: the memory tool
 	// reads and writes that person's notes (#219).
 	ctx = run.WithRef(ctx, run.Ref{Session: r.Session, Run: r.ID})
@@ -706,13 +722,15 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		held = notCollected(holds, NotCollected)
 	case x.noAccess:
 		held = notCollected(holds, NotCollectedNoAccess)
+	case x.lapsed:
+		held = notCollected(holds, NotCollectedNoReply)
 	default:
 		if held, err = rn.Collect(ctx, a, holds); err != nil {
 			return x.repause(ctx, recording, r, fmt.Errorf("collecting its held calls: %w", err))
 		}
 	}
 	for i := range held {
-		if x.halted || x.noAccess {
+		if x.halted || x.noAccess || x.lapsed {
 			break // never asked of KIFF: not an outcome to explain
 		}
 		for _, q := range holds {
@@ -724,14 +742,14 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	// A call the owner didn't approve is theirs to ask for again, never the
 	// run's: the identical call isn't sent again in this run.
 	// Kept on the run across its pauses, so a later pause doesn't forget it.
-	if !x.halted && !x.noAccess {
+	if !x.halted && !x.noAccess && !x.lapsed {
 		x.notAgain = unapproved(r.NotAgain, holds, held)
 		a.Tools = notAgain(a.Tools, x.notAgain)
 	}
 	for _, q := range cards {
 		held = append(held, CardResult(q))
 	}
-	resumed, err := rn.resumed(ctx, a, r, resumes, x.halted || x.noAccess)
+	resumed, err := rn.resumed(ctx, a, r, resumes, x.halted || x.noAccess || x.lapsed)
 	if err != nil {
 		return x.repause(ctx, recording, r, fmt.Errorf("collecting its crashed turn's calls: %w", err))
 	}
@@ -764,6 +782,11 @@ const NotCollected = "The agent was halted before this call was collected. It wa
 // NotCollectedNoAccess is a held call's result when the member who asked
 // may no longer use the agent (#221): it wasn't collected, so not sent.
 const NotCollectedNoAccess = "The person who asked may no longer use this agent, so this call wasn't collected. It was not sent."
+
+// NotCollectedNoReply is a held call's result when the run's question to
+// the person lapsed with no answer: the run stopped, so it wasn't collected,
+// and not sent.
+const NotCollectedNoReply = "No one answered the run's question within 24 hours, so it stopped, and this call wasn't collected. It was not sent."
 
 // notCollected is each requirement's result as text.
 func notCollected(reqs []run.Requirement, text string) []agent.ToolResultBody {
@@ -1085,6 +1108,10 @@ type execution struct {
 	// noAccess: the member who asked may no longer use the agent (#221), so
 	// the run stopped at a checkpoint, saying so.
 	noAccess bool
+	// lapsed: the run's question to the person stopped waiting with no
+	// answer (run.Requirement.Lapsed), so it stopped at its first
+	// checkpoint, collecting nothing, saying so.
+	lapsed bool
 	// firstSkill is the first skill this invocation saw the run take up
 	// (tookSkill), stored on the run with its next save (Run.FirstSkill).
 	skillMu    sync.Mutex
@@ -1430,6 +1457,8 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 				n.Error = FailedHalted
 			case x.noAccess:
 				n.Error = FailedNoAccess
+			case x.lapsed:
+				n.Error = FailedNoReply
 			}
 		default:
 			n.Status, n.Stop, n.Output, n.Refusal = run.Completed, string(out.Stop), out.Text, out.Refusal

@@ -862,3 +862,41 @@ func TestAGrantRefusalCarriesTheCoachRequestCode(t *testing.T) {
 		}
 	}
 }
+
+// A taf with ask_owner shows its question to the person, which waits for
+// their answer: text, and up to MaxOptions choices or none. Only a taf whose
+// definition names it has it, and its spec says so; one with ask_coach alone
+// is told nothing of it, and Coach never shows it.
+func TestATafsQuestionWaitsAndIsShownOnlyWhereNamed(t *testing.T) {
+	taf := show.New(show.AskOwner)
+	spec := taf.Spec()
+	if !strings.Contains(string(spec.InputSchema), `"enum":["ask_owner"]`) || !strings.Contains(spec.Description, "ask_owner") || strings.Contains(spec.Description, "ask_coach") {
+		t.Fatalf("a taf's spec with ask_owner: %s %s", spec.InputSchema, spec.Description)
+	}
+	for _, in := range []string{
+		`{"type":"ask_owner","id":"size","text":"Which size did you mean?","options":[{"value":"m","label":"Medium"},{"value":"l","label":"Large"}]}`,
+		`{"type":"ask_owner","id":"note","text":"What should the note say?"}`,
+	} {
+		r, err := taf.Call(context.Background(), json.RawMessage(in))
+		if err != nil || r.IsError || r.State != tool.StateAwaiting || !strings.Contains(string(r.Component), `"waits":"owner"`) {
+			t.Errorf("%s: %+v %v; want shown, waiting for the person", in, r, err)
+		}
+	}
+	five := `[{"value":"a","label":"A"},{"value":"b","label":"B"},{"value":"c","label":"C"},{"value":"d","label":"D"},{"value":"e","label":"E"}]`
+	for _, in := range []string{
+		`{"type":"ask_owner","id":"q","text":""}`,
+		`{"type":"ask_owner","id":"q","text":"Which?","options":` + five + `}`,
+		`{"type":"ask_owner","id":"q","text":"Which?","options":[{"value":"A B","label":"A"}]}`,
+		`{"type":"ask_coach","id":"k","text":"Reconnect"}`,
+	} {
+		if r, _ := taf.Call(context.Background(), json.RawMessage(in)); !r.IsError {
+			t.Errorf("a taf with ask_owner showed %s", in)
+		}
+	}
+	if d := show.New(show.AskCoach).Spec().Description; strings.Contains(d, "ask_owner") {
+		t.Errorf("a taf with ask_coach alone is told of ask_owner: %s", d)
+	}
+	if r, _ := show.New().Call(context.Background(), json.RawMessage(`{"type":"ask_owner","id":"q","text":"Which?"}`)); !r.IsError {
+		t.Error("Coach showed ask_owner")
+	}
+}

@@ -15,7 +15,7 @@ import (
 // never as text in the chat. The others are shown and the run goes on. The
 // owner answers each of them but a result, which the service that hands the
 // owner over answers with what came of it (AnsweredBy).
-var Answerable = []string{"confirm", "questions", "approval", "sign_in", "result", "drive"}
+var Answerable = []string{"confirm", "questions", "approval", "sign_in", "result", "drive", AskOwner}
 
 // ByService are the types a service answers in the owner's place, naming
 // itself (Answered.AnsweredBy); the owner answers the others.
@@ -79,6 +79,8 @@ func Answer(c Component, answer json.RawMessage) (Answered, error) {
 	switch c.Type {
 	case "questions":
 		return answerQuestions(c, answer)
+	case AskOwner:
+		return answerAskOwner(c, answer)
 	case "result":
 		return answerResult(c, answer)
 	}
@@ -256,4 +258,21 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// answerAskOwner is a taf's question answered by one of its options' values.
+// The choice goes on as the person's own message (Wrote), never as the
+// call's result, where it would read as data: what they chose, in the
+// card's words. Words they write instead come the same way (a message to the
+// session the run waits in).
+func answerAskOwner(c Component, answer json.RawMessage) (Answered, error) {
+	var s string
+	if err := json.Unmarshal(answer, &s); err != nil || len(c.Options) == 0 {
+		return Answered{}, errors.New("an ask_owner is answered with one of its options' values, or in the person's own words, as a message")
+	}
+	i := slices.IndexFunc(c.Options, func(o Option) bool { return o.Value == s })
+	if i < 0 {
+		return Answered{}, fmt.Errorf("%q isn't one of the card's options", s)
+	}
+	return Answered{Answer: json.RawMessage("null"), Words: c.Options[i].Label, Wrote: c.Options[i].Label}, nil
 }

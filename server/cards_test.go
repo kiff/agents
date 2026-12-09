@@ -176,3 +176,78 @@ func TestAResultIsAnsweredByTheServiceNeverAsTheOwner(t *testing.T) {
 	code, body = f.do("t1", "POST", result, map[string]any{"answer": map[string]any{"failed": "x"}, "answered_by": "tafs cloud"})
 	f.want(409, code, body, "a second answer")
 }
+
+const sizeQuestion = `{"type":"ask_owner","id":"size","text":"Which size did you mean?","options":[{"value":"m","label":"Medium"},{"value":"l","label":"Large"}]}`
+
+// waitingOnQuestion is waitingOnCard with a taf's question in place of the
+// confirm: ana's run, waiting in s-card for run.ReplyWait.
+func (f *runFixture) waitingOnQuestion() run.Run {
+	f.t.Helper()
+	r := f.waitingOnCard()
+	got, _ := f.runs.Get(ctx, "t1", r.ID)
+	next, err := run.Change(ctx, f.runs, got, now, func(n *run.Run) error {
+		n.Requirements = []run.Requirement{{CallID: "s1", Tool: "show", Input: json.RawMessage(sizeQuestion), Kind: run.KindCard, Reply: true, Expires: now.Add(run.ReplyWait)}}
+		return nil
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return next
+}
+
+// A taf's question is answered by the person the run acts for, from the chat
+// it waits in. From another session, theirs too, it's refused and nothing is
+// recorded; another person's answer is refused as before. Their choice is
+// recorded as their own words (wrote), never as data.
+func TestAQuestionIsAnsweredOnlyFromItsOwnChat(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	r := f.waitingOnQuestion()
+	path := "/agents/payouts/runs/" + r.ID + "/cards/size/answer"
+	as := func(id, session string, answer any) map[string]any {
+		return map[string]any{"answer": answer, "background": true, "session_id": session, "requester": map[string]any{"kind": "member", "id": id}}
+	}
+	code, body := f.do("t1", "POST", path, as("ana", "s-other", "l"))
+	f.want(409, code, body, "ana, from another chat")
+	code, body = f.do("t1", "POST", path, as("ana", "", "l"))
+	f.want(409, code, body, "ana, naming no chat")
+	code, body = f.do("t1", "POST", path, as("luis", "s-card", "l"))
+	f.want(404, code, body, "another person, from the run's chat")
+	if got, _ := f.runs.Get(ctx, "t1", r.ID); !got.Requirements[0].Answered.IsZero() {
+		t.Fatalf("a refused answer was recorded: %+v", got.Requirements[0])
+	}
+
+	code, body = f.do("t1", "POST", path, as("ana", "s-card", "l"))
+	f.want(202, code, body, "ana, from the run's chat")
+	got, _ := f.runs.Get(ctx, "t1", r.ID)
+	if q := got.Requirements[0]; q.Answered.IsZero() || string(q.Result) != `{"answer":null,"words":"Large","wrote":"Large"}` {
+		t.Fatalf("recorded %s", q.Result)
+	}
+}
+
+// Writing in another chat while a question waits answers nothing: the
+// question waits on, and the message starts its own run there.
+func TestWritingInAnotherChatDoesntAnswerAQuestion(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	r := f.waitingOnQuestion()
+	ana := run.Requester{Kind: run.ByMember, ID: "ana"}
+	if err := f.store.Create(ctx, session.Session{ID: "s-other", Tenant: "t1", Agent: "payouts", Kind: session.KindChat, Started: now, Updated: now, Owner: ana.Key()}); err != nil {
+		t.Fatal(err)
+	}
+	msg := func(session string) map[string]any {
+		return map[string]any{"input": "Large, please", "session_id": session, "background": true, "requester": map[string]any{"kind": "member", "id": "ana"}}
+	}
+	code, body := f.do("t1", "POST", "/agents/payouts/runs", msg("s-other"))
+	if code == 202 && body["id"] == r.ID {
+		t.Fatalf("a message in another chat answered the question: %v", body)
+	}
+	if got, _ := f.runs.Get(ctx, "t1", r.ID); !got.Requirements[0].Answered.IsZero() {
+		t.Fatalf("a message in another chat answered the question: %+v", got.Requirements[0])
+	}
+	code, body = f.do("t1", "POST", "/agents/payouts/runs", msg("s-card"))
+	f.want(202, code, body, "ana writes in the question's chat")
+	if body["id"] != r.ID {
+		t.Fatalf("ana's message started run %v; want the waiting run %s to go on", body["id"], r.ID)
+	}
+}

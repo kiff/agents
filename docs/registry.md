@@ -132,7 +132,13 @@ of its eight kinds):
   of Coach's set, from a taf's own: `ask_coach`, a line and an Ask Coach
   button that opens Coach on the taf with the owner's request written in.
   A taf shows it for a setting only Coach changes (a connection or its key,
-  its Card, tools or schedule). It waits for nothing.
+  its Card, tools or schedule). It waits for nothing. And `ask_owner`, the
+  taf's question for the person its run acts for, when only they can give
+  what it needs (a word, a choice, a missing value): its text and up to four
+  options. The run waits on it for 24 hours (`run.ReplyWait`) and goes on
+  with the answer as the person's own message, never as the call's result.
+  Unanswered by then, the run stops, CANCELLED, saying it stopped waiting,
+  and collects nothing it waited on beside it. It's never an approval.
 - `wording` (optional, with `show`): rules on what the agent's cards may say,
   as data: `[{patterns, unless_next?, fix}]`. Each pattern is RE2, matched
   without case on whole words, an edge being anything but a letter or a digit

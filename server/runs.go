@@ -1374,11 +1374,14 @@ func (s *Server) goOn(w http.ResponseWriter, r *http.Request, c Caller, rn run.R
 // takes: the answer, in the card's type's shape (show.Answer), who answers,
 // and whether the run goes on in the background. Who answers is the person
 // whose run it is (Requester), or, for a card a service answers
-// (show.ByService), that service by name (AnsweredBy), never both.
+// (show.ByService), that service by name (AnsweredBy), never both. A taf's
+// question (show.AskOwner) also names the session the answer is sent from
+// (SessionID): only the run's own, where it waits.
 type answerBody struct {
 	Answer     json.RawMessage `json:"answer"`
 	Requester  *run.Requester  `json:"requester,omitempty"`
 	AnsweredBy string          `json:"answered_by,omitempty"`
+	SessionID  string          `json:"session_id,omitempty"`
 	Background bool            `json:"background,omitempty"`
 }
 
@@ -1463,6 +1466,13 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.fail(w, r, bad("a %s is answered by the person whose run it is (requester), not by a service", shown.Type))
 		}
+		return
+	}
+	// A taf's question is answered from the chat it waits in, by the person
+	// the run acts for: an answer from another session, theirs too, isn't
+	// one, and nothing is recorded.
+	if shown.Type == show.AskOwner && body.SessionID != rn.Session {
+		s.fail(w, r, conflict("other_session", "this question waits in another chat: it's answered there"))
 		return
 	}
 	answered, err := show.Answer(shown, body.Answer)

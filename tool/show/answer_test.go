@@ -202,3 +202,24 @@ func TestACardCarriesNoLeakedTag(t *testing.T) {
 		t.Fatalf("a label that was only a tag passed: %s", res.Component)
 	}
 }
+
+// A taf's question is answered by one of its options, which goes on as the
+// person's own words (Wrote), never as data the run reads as a result. One
+// with no options takes only the person's own words, as a message: no
+// answer here. Anything else is refused.
+func TestAQuestionsAnswerIsThePersonsOwnWords(t *testing.T) {
+	c := card(t, `{"type":"ask_owner","id":"size","text":"Which size?","options":[{"value":"m","label":"Medium"},{"value":"l","label":"Large"}]}`)
+	got, err := show.Answer(c, json.RawMessage(`"l"`))
+	if err != nil || got.Wrote != "Large" || got.Words != "Large" || string(got.Answer) != "null" {
+		t.Fatalf("answered %+v, %v; want Large in the person's own words", got, err)
+	}
+	for _, a := range []string{`"xl"`, `{"value":"l"}`, `"Large"`} {
+		if _, err := show.Answer(c, json.RawMessage(a)); err == nil {
+			t.Errorf("answered with %s", a)
+		}
+	}
+	open := card(t, `{"type":"ask_owner","id":"note","text":"What should the note say?"}`)
+	if _, err := show.Answer(open, json.RawMessage(`"anything"`)); err == nil {
+		t.Error("a question with no options took an answer: its answer is a message")
+	}
+}
