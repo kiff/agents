@@ -645,7 +645,7 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	for _, h := range held {
 		if q, ok := requirement(r, h.CallID); ok {
 			if text := OwnerWrote(q); text != "" {
-				results = append(results, model.Block{Kind: model.Text, Text: OwnerWroteNote + Unforged(text)})
+				results = append(results, model.Block{Kind: model.Text, Text: WroteNote(q) + Unforged(text)})
 			}
 		}
 	}

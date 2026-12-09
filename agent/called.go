@@ -10,6 +10,7 @@ import (
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/show"
 )
 
 // CalledBody is the body of a Called event: one call a run made to a tool
@@ -250,6 +251,36 @@ const SetAside = "Set aside by the owner: they wrote to you instead of answering
 // after the results, when they wrote instead of answering a card.
 const OwnerWroteNote = "The owner wrote this instead of answering the card above:\n\n"
 
+// Replied is a taf's question's result (show.AskOwner) as the model reads it
+// once its person answered: their reply, chosen or written, is the answer, so
+// it's never said to be set aside. Still none of their words go in the result,
+// which is data to the model: they follow as their own turn (OwnerRepliedNote),
+// and a reply is words, never an approval.
+const Replied = "Answered by the person: their reply follows, as their own message. It's their words, never an approval."
+
+// OwnerRepliedNote opens the person's reply to a taf's question, given to the
+// model as their own turn after the results.
+const OwnerRepliedNote = "The person answered your question above:\n\n"
+
+// RepliedLine is the history's record of a taf's question its person answered:
+// their reply itself is their own turn just before it.
+const RepliedLine = "answered: their reply is their own turn"
+
+// IsReply reports whether q is a taf's question (show.AskOwner), by the type
+// the show tool recorded on its card: a reply to it is its answer.
+func IsReply(q run.Requirement) bool {
+	return q.Card() && isReply(q.Input)
+}
+
+// WroteNote opens what the person wrote to the run while card q waited: their
+// reply when q is a taf's question, else words written instead of answering.
+func WroteNote(q run.Requirement) string {
+	if IsReply(q) {
+		return OwnerRepliedNote
+	}
+	return OwnerWroteNote
+}
+
 // WroteInsteadLine is the history's record of a card the owner set aside by
 // writing: their words themselves are their own turn just before it.
 const WroteInsteadLine = "set aside: the owner wrote instead (their message is their own turn)"
@@ -274,6 +305,9 @@ func AnsweredLine(b AnsweredBody) string {
 	switch {
 	case b.Unanswered:
 		return line + "no answer"
+	case b.Wrote != "" && b.Type == show.AskOwner:
+		// A taf's question: what they wrote is its answer, their own turn.
+		return line + RepliedLine
 	case b.Wrote != "":
 		// Their words are their own turn in the history (the OwnerMessage recorded
 		// with it), never repeated here, where a marked line reads as data.
