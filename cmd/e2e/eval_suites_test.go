@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,7 +81,7 @@ func TestTheEvalRunsInSuitesAndOnlyAFullVerdictCountsForTheUpgrade(t *testing.T)
 	body := steps[last]
 	for _, want := range []string{
 		"if: always() && steps.suites.outputs.list != '' && steps.suites.outputs.list != ',all,'",
-		`if [ "$REPEAT" != 3 ]; then`,
+		`if [ "$REPEAT" != 1 ]; then`,
 		`if ! infra/eval-carry.sh "$LIST"; then`,
 		"exit 1",
 	} {
@@ -95,6 +96,189 @@ func TestTheEvalRunsInSuitesAndOnlyAFullVerdictCountsForTheUpgrade(t *testing.T)
 	for _, want := range []string{`contains(\", override \") or contains(\", repeat \")`, `-carry -asked "$list"`, "set -euo pipefail"} {
 		if !strings.Contains(string(carry), want) {
 			t.Errorf("eval-carry.sh doesn't hold %s", want)
+		}
+	}
+}
+
+// A green case is carried, not run again: "The cases that carry a pass" reads
+// which (infra/eval-carry.sh -carried) before any case runs, and every case's
+// step skips when it's named there. Never with rerun_green, an override or
+// another repeat than the bar's, where every asked case runs.
+func TestEveryCaseSkipsWhenItCarriesAPass(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	steps := map[string]string{}
+	var order []string
+	for _, part := range strings.Split(s, "\n      - ")[1:] {
+		name, _, _ := strings.Cut(part, "\n")
+		name = strings.TrimPrefix(name, "name: ")
+		steps[name] = part
+		order = append(order, name)
+	}
+	const carry = "The cases that carry a pass"
+	body, ok := steps[carry]
+	if !ok {
+		t.Fatalf("no step %q", carry)
+	}
+	for _, want := range []string{
+		"id: carry",
+		"!inputs.rerun_green",
+		"inputs.model == '' && inputs.effort == ''",
+		"(inputs.repeat == '' || inputs.repeat == '1')",
+		`infra/eval-carry.sh -carried "$LIST"`,
+		`skip="||"`,
+		"title=carried",
+		// Each annotation is cmd/evalsuites' own line for the case, with the run it passed in.
+		`grep ': carried, passed in run ' "$RUNNER_TEMP/eval-carried.txt"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("%q doesn't hold %q:\n%s", carry, want, body)
+		}
+	}
+	if sh, err := os.ReadFile(filepath.Join("..", "..", "infra", "eval-carry.sh")); err != nil || !strings.Contains(string(sh), `why=${RUNNER_TEMP:-/tmp}/eval-carried.txt`) {
+		t.Errorf("infra/eval-carry.sh -carried doesn't write each case's run to eval-carried.txt (%v)", err)
+	}
+	if !strings.Contains(s, "      rerun_green:\n") {
+		t.Error("no rerun_green input")
+	}
+	suites, err := eval.LoadSuites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.Index(order, carry)
+	n := 0
+	for _, name := range suites.Names() {
+		for _, step := range suites.Suites[name].Steps {
+			n++
+			i := slices.Index(order, step)
+			if i < 0 {
+				t.Fatalf("no step %q", step)
+			}
+			if i < at {
+				t.Errorf("%q runs before the carry is read", step)
+			}
+			skip := "!contains(steps.carry.outputs.skip, '|" + strings.ReplaceAll(step, "'", "''") + "|')"
+			var cond string
+			for _, l := range strings.Split(steps[step], "\n") {
+				if strings.HasPrefix(l, "        if: ") {
+					cond = l
+					break
+				}
+			}
+			if !strings.Contains(cond, skip) {
+				t.Errorf("%q doesn't skip when carried: %s", step, cond)
+			}
+		}
+	}
+	if n < 10 {
+		t.Fatalf("read only %d case steps", n)
+	}
+}
+
+// KIFF decides each money, consent and write call of the floor, so a floor
+// case passed before a change on KIFF's main never carries past it: the carry
+// reads KIFF's main as it reads planque's, every path but its docs touches the
+// floor (eval/suites.json), and a read that fails touches the floor too,
+// rather than carrying or ending the script.
+func TestTheCarryReadsKIFFsMain(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "infra", "eval-carry.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		`kiff=$(gh api "repos/kiff/cloud/commits?sha=main&since=$started&per_page=1" --jq length) || kiff=unread`,
+		`[ "$kiff" != 0 ] && [ "$kiff" != unread ]`,
+		`before=$(gh api "repos/kiff/cloud/commits?sha=main&until=$started&per_page=1" --jq '.[0].sha // empty') || before=`,
+		`changed=$(gh api "repos/kiff/cloud/compare/$before...main" --jq '.files | if length < 300 then .[].filename else "main" end') || changed=`,
+		`[ "$kiff" = 0 ] || echo "$kiff_paths" | "$bin" -repo kiff/cloud; }`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("infra/eval-carry.sh doesn't hold %q", want)
+		}
+	}
+	if i, j := strings.Index(s, "kiff_paths=main\n"), strings.Index(s, `kiff_paths=$changed`); i < 0 || j < i {
+		t.Error("KIFF's paths aren't \"main\" (the floor) until they're read")
+	}
+	suites, err := eval.LoadSuites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor := []string{"cards", "connect", "doors"}
+	if got := suites.For("kiff/cloud", []string{"main"}); !slices.Equal(got, floor) {
+		t.Errorf("KIFF's main unread touches %v, want the floor %v", got, floor)
+	}
+	// A floor case that passed before KIFF's change runs again.
+	const cards = "Chargebacks, two seeded runs"
+	run := eval.EarlierRun{ID: 50, Steps: map[string]string{cards: "success"}, Touched: suites.For("kiff/cloud", []string{"api/internal/decide.go"})}
+	if got := suites.CarriedSteps([]string{eval.All}, []eval.EarlierRun{run}); got[cards] != 0 {
+		t.Errorf("chargebacks carried past a KIFF change: %v", got)
+	}
+}
+
+// A run at any repeat but the bar's 1 ends red, all suites or some, so
+// kiff/tafs' Upgrade gate, which reads only the run's conclusion, never takes
+// a quality check held on most of three runs. Before, only a run of some
+// suites was refused at another repeat: a full run at 3 could end green.
+func TestARunAtAnotherRepeatNeverOpensTheGate(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "A run at another repeat doesn't count for the Upgrade gate"
+	var body string
+	for _, part := range strings.Split(string(b), "\n      - ")[1:] {
+		if strings.HasPrefix(part, "name: "+name+"\n") {
+			body = part
+		}
+	}
+	if body == "" {
+		t.Fatalf("no step %q", name)
+	}
+	// Always, and on the repeat alone: never narrowed to a run of some suites.
+	if !strings.Contains(body, "        if: always() && inputs.repeat != '' && inputs.repeat != '1'\n") {
+		t.Errorf("%q doesn't run on every run at another repeat:\n%s", name, body)
+	}
+	if !strings.Contains(body, "::error::") || !strings.HasSuffix(strings.TrimRight(body, "\n"), "exit 1") {
+		t.Errorf("%q doesn't end the run red:\n%s", name, body)
+	}
+}
+
+// The daily follow dispatches, prices and advises at the bar's repeat of 1
+// and no other: a run of some suites at another repeat is refused at the
+// start, and a run of all at another repeat ends red, so a follow at 3 would
+// measure nothing and point the owner at a run three times the price.
+func TestTheFollowDispatchesAtTheBar(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval-follow.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		`gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites="$suites" -f repeat=1`,
+		`-ceiling -asked "$suites" -repeat 1)`,
+		`-ceiling -asked all -repeat 1 ||`,
+		"suites all, repeat 1 and tafs_ref",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("eval-follow.yml doesn't hold %q", want)
+		}
+	}
+	for _, line := range strings.Split(s, "\n") {
+		for _, f := range strings.Fields(line) {
+			f = strings.Trim(f, `"();,`)
+			if v, ok := strings.CutPrefix(f, "repeat="); ok && v != "1" {
+				t.Errorf("the follow passes repeat=%s: %s", v, line)
+			}
+		}
+		if i := strings.Index(line, "-repeat "); i >= 0 && !strings.HasPrefix(line[i+len("-repeat "):], "1") {
+			t.Errorf("the follow prices at another repeat: %s", line)
+		}
+		if strings.Contains(line, "repeat 3") || strings.Contains(line, "repeat of 3") {
+			t.Errorf("the follow still says repeat 3: %s", line)
 		}
 	}
 }

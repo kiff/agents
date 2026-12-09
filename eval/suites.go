@@ -256,3 +256,35 @@ func (s Suites) Carry(measured []string, runs []EarlierRun) (from map[string]int
 	}
 	return from, short
 }
+
+// CarriedSteps are the steps of the asked suites a dispatch skips, because
+// they are green already (a pass isn't run again until something it depends
+// on changes): each passed in the newest earlier run that
+// ran it, measured there, and nothing since touched its suite. A step is
+// carried on its own, so a suite whose other step is red runs that step alone.
+// A step that newest run skipped is read from the run before (a step carried
+// there was skipped too), and one that run didn't measure, failed or that a
+// change since touched is run again. asked is the suites as Asked gives them,
+// All for every suite. It returns the run each carried step passed in.
+func (s Suites) CarriedSteps(asked []string, runs []EarlierRun) map[string]int64 {
+	carried := map[string]int64{}
+	for _, name := range s.Names() {
+		if !slices.Contains(asked, All) && !slices.Contains(asked, name) {
+			continue
+		}
+		for _, step := range s.Suites[name].Steps {
+			for _, r := range runs {
+				measured := !slices.Contains(r.NotMeasured, step)
+				end := r.Steps[step]
+				if measured && (end == "" || end == "skipped") {
+					continue // not run there: an older run decides
+				}
+				if measured && end == "success" && !slices.Contains(r.Touched, All) && !slices.Contains(r.Touched, name) {
+					carried[step] = r.ID
+				}
+				break
+			}
+		}
+	}
+	return carried
+}

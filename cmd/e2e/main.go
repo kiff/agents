@@ -243,6 +243,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	fs.StringVar(&cfg.made, "made", env("E2E_MADE"), "a file each taf this run makes is added to (default $E2E_MADE), for -sweep after it; empty: none")
 	disconnect := fs.String("disconnect", "", "only this: disconnect the test account's one grant whose id starts with this (grt_ and at least 4 more), as the owner's phone "+
 		"(disconnect.go), a one-off for a grant an earlier run left. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
+	describe := fs.String("describe", "", "only this, and free: what live planque's describe lists for one of the fake vendor's apps (sheets, desk, mail or billing), "+
+		"asked as the test account's setup agent; it holds when that is exactly the operations planque reviewed for the app. Needs E2E_KIFF_SESSION, E2E_PHONE_KEY, E2E_SETUP_KEY and E2E_VENDOR")
 	finishedGrants := fs.Bool("finished-grants", false, "only this: delete the test account's finished grants (disconnected or failed) with their own records, as the owner's phone "+
 		"(finished.go), counted before and after; planque keeps one that still holds a secret. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	archive := fs.String("archive", "", "only this: archive the test account's one taf whose id starts with this (agt_ and at least 4 more), as the owner's phone "+
@@ -478,6 +480,10 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	} else if u, err := url.Parse(cfg.vendor); err == nil && u.Host != "" {
 		stdout.hide(strings.TrimRight(cfg.vendor, "/"), "<the vendor>/mcp")
 		stdout.hide(u.Host, "<the vendor>")
+	}
+	if *describe != "" {
+		// After the vendor's address is hidden: planque's refusal can name the description it couldn't read.
+		return runDescribe(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, *describe, stdout)
 	}
 	if cfg.invoices {
 		switch {
@@ -1900,6 +1906,7 @@ func (t *test) latest(ctx context.Context, sessionID, runID string) ([]component
 	var shown []component
 	text := ""
 	var ran []session.Event
+	actions := map[string]string{} // each planque call's action, by its call
 	for _, e := range events {
 		if e.Run != runID {
 			continue
@@ -1917,19 +1924,16 @@ func (t *test) latest(ctx context.Context, sessionID, runID string) ([]component
 			if json.Unmarshal(e.Body, &b) == nil {
 				text = b.Text
 			}
-		case session.ToolCall:
-			// What Setup asked planque for, by hand only (logf): the grant's tools.
-			var b agent.ToolCallBody
-			if json.Unmarshal(e.Body, &b) == nil && b.Tool == "planque" && strings.Contains(string(b.Input), `"tools"`) {
-				t.logf("  setup → planque: %s", oneLine(string(b.Input)))
+		case session.ToolCall, session.ToolResult:
+			// What Setup asked planque for and what it was told, to the
+			// transcript (logf): every call by its action, a request's tools
+			// in full, describe's operations by name, and every refusal.
+			for _, line := range planqueLines(e, actions) {
+				t.logf("  %s", line)
 			}
-		case session.ToolResult:
 			var b agent.ToolResultBody
-			if json.Unmarshal(e.Body, &b) == nil && b.IsError {
-				t.logf("  %s refused: %s", b.Tool, oneLine(b.Text))
-				if apiReadsCapped(b) {
-					return nil, "", errAPIReadsCapped
-				}
+			if e.Kind == session.ToolResult && json.Unmarshal(e.Body, &b) == nil && apiReadsCapped(b) {
+				return nil, "", errAPIReadsCapped
 			}
 		}
 	}

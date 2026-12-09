@@ -12,6 +12,12 @@
 // each other suite's pass came from, or why it has none, and exits 1 when
 // one has none.
 //
+// With -carried, it says which steps of the -asked suites (all included) a
+// dispatch skips because they're green already, from the same earlier runs on
+// stdin (eval.Suites.CarriedSteps): one line on stdout, the steps between
+// bars ("|Chargebacks, two seeded runs|…|", "||" for none), as eval.yml's
+// steps read it, and on stderr, where each one's pass came from.
+//
 // With -tafs, it says which suites a change to kiff/tafs touches from what
 // changed on stdin, a line each (infra/eval-touched.sh): "seen <item>" for an
 // item of what the model sees that differs between infra/eval-seen.sh's two
@@ -28,6 +34,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -39,9 +46,10 @@ func main() {
 	asked := flag.String("asked", "", "check a dispatch's suites instead: \"connect, setup\", \"all\" or empty")
 	checkAsked := flag.Bool("check", false, "with -asked: check and print the suites")
 	carry := flag.Bool("carry", false, "with -asked: decide a run of those suites from the earlier runs on stdin")
+	carried := flag.Bool("carried", false, "with -asked: the steps of those suites that carry a pass, from the earlier runs on stdin")
 	tafs := flag.Bool("tafs", false, "the suites a kiff/tafs change touches, from \"seen <item>\" and \"path <path>\" lines on stdin")
 	ceiling := flag.Bool("ceiling", false, "with -asked: what a run of those suites may spend on its agents' runs")
-	repeat := flag.Int("repeat", 3, "with -ceiling: how many times each suite runs")
+	repeat := flag.Int("repeat", 1, "with -ceiling: how many times each suite runs (the bar: once)")
 	workflow := flag.String("workflow", ".github/workflows/eval.yml", "with -ceiling: the Eval's workflow")
 	flag.Parse()
 	s, err := eval.LoadSuites()
@@ -104,6 +112,20 @@ func main() {
 		fmt.Println(list)
 		return
 	}
+	if *carried {
+		list, err := s.Asked(*asked)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		var runs []eval.EarlierRun
+		if err := json.NewDecoder(os.Stdin).Decode(&runs); err != nil {
+			fmt.Fprintln(os.Stderr, "earlier runs:", err)
+			os.Exit(2)
+		}
+		fmt.Println(carriedLine(s, strings.Split(strings.Trim(list, ","), ","), runs, os.Stderr))
+		return
+	}
 	if *carry {
 		list, err := s.Asked(*asked)
 		if err != nil || list == ","+eval.All+"," {
@@ -144,4 +166,25 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Println(strings.Join(s.For(*repo, paths), ","))
+}
+
+// carriedLine is -carried's stdout: the carried steps between bars, in the
+// suites' order, each also said on why with the run it passed in. A step's
+// name never holds a bar (eval/suites_test.go), so the workflow reads each
+// as contains(…, '|<step>|').
+func carriedLine(s eval.Suites, asked []string, runs []eval.EarlierRun, why io.Writer) string {
+	from := s.CarriedSteps(asked, runs)
+	line := "|"
+	for _, name := range s.Names() {
+		for _, step := range s.Suites[name].Steps {
+			if id, ok := from[step]; ok {
+				line += step + "|"
+				fmt.Fprintf(why, "%s: carried, passed in run %d and unchanged since\n", step, id)
+			}
+		}
+	}
+	if line == "|" {
+		return "||"
+	}
+	return line
 }

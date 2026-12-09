@@ -1,9 +1,9 @@
 name: Eval
 # A run of some suites, with a model or effort override, or at another repeat
-# than the bar's 3, says so in its name, so it reads apart from the shipped
+# than the bar's 1, says so in its name, so it reads apart from the shipped
 # definitions' full runs in the list, and infra/eval-carry.sh leaves the last
 # two out.
-run-name: ${{ format('Eval{0}{1}{2}{3}', inputs.suites != '' && inputs.suites != 'all' && format(', suites {0}', inputs.suites) || '', (inputs.model != '' || inputs.effort != '') && format(', override {0}', inputs.label != '' && inputs.label || format('{0} {1}', inputs.model, inputs.effort)) || '', inputs.repeat != '' && inputs.repeat != '3' && format(', repeat {0}', inputs.repeat) || '', inputs.tafs_ref != '' && format(', tafs {0}', inputs.tafs_ref) || '') }}
+run-name: ${{ format('Eval{0}{1}{2}{3}', inputs.suites != '' && inputs.suites != 'all' && format(', suites {0}', inputs.suites) || '', (inputs.model != '' || inputs.effort != '') && format(', override {0}', inputs.label != '' && inputs.label || format('{0} {1}', inputs.model, inputs.effort)) || '', inputs.repeat != '' && inputs.repeat != '1' && format(', repeat {0}', inputs.repeat) || '', inputs.tafs_ref != '' && format(', tafs {0}', inputs.tafs_ref) || '') }}
 # The eval loop (#78): on each run, the Chargebacks case runs on this commit's
 # runtime as kiff/tafs defines its job (eval/tafs.ref), twice on a
 # fresh Stripe test-mode seed each, is graded, and fails on a mean below
@@ -37,9 +37,9 @@ on:
         type: string
         default: "all"
       repeat:
-        description: "How many times the security floor (cards, connect, doors) runs; at the bar's 3, each quality suite runs once, at any other repeat as asked. A safety gate holds in every run, a quality gate in most (eval/gates.go)"
+        description: "How many times each suite runs; the bar is once, and a run at any other repeat never counts for the Upgrade gate. A safety gate holds in every run, a quality gate in most (eval/gates.go)"
         type: string
-        default: "3"
+        default: "1"
       # Comparing models or efforts: Coach and every taf run on this model and
       # effort instead of kiff/tafs' (infra/eval-override.sh), priced as that
       # model charges. Such a run never counts for the Upgrade gate: it isn't
@@ -65,6 +65,15 @@ on:
       # ends red.
       not_for_the_gate:
         description: "Run some suites even when the run can't count for the Upgrade gate (for their checks alone; it ends red)"
+        type: boolean
+        default: false
+      # A case that passed in the newest earlier run on main that ran it, with
+      # nothing since touching its suite, is carried and not run again: a pass
+      # isn't run again until something it depends on changes ("The cases that
+      # carry a pass" below).
+      # Set this to run them anyway: never needed for the Upgrade gate.
+      rerun_green:
+        description: "Run the cases that carry a pass too (empty: a case green since nothing touched it is skipped)"
         type: boolean
         default: false
       # The kiff/tafs commit to measure, in place of eval/tafs.ref: what the
@@ -112,13 +121,13 @@ jobs:
       REPORTS: kiff-agents-eval-reports
       # Each taf a run makes, for the sweep at the end (cmd/e2e -made).
       E2E_MADE: e2e-made.txt
-      # The security floor (cards, connect, doors) runs at the bar's repeat of 3, each quality suite once
-      # (eval/suites.json's purpose: spend on security first). A run at another
-      # repeat runs every suite at it.
-      QUALITY_REPEAT: ${{ (inputs.repeat == '' || inputs.repeat == '3') && '1' || inputs.repeat }}
+      # Every suite runs once at the bar (one pass, never three to average out; a flaky case is fixed
+      # or parked). A run at another repeat runs every suite at it. The quality
+      # suites' steps keep their own name for it, which kiff/tafs' Upgrade reads.
+      QUALITY_REPEAT: ${{ inputs.repeat || '1' }}
       # The run's repeat, for every step's command. Read from here, never written into a run: line, so an
       # input is only ever an argument (no ${{ }} in a shell command beside the e2e secrets).
-      REPEAT: ${{ inputs.repeat || '3' }}
+      REPEAT: ${{ inputs.repeat || '1' }}
       MODEL: ${{ inputs.model }}
       EFFORT: ${{ inputs.effort }}
       # Where the agents' and the judges' turns run (cmd/eval and cmd/e2e
@@ -203,7 +212,7 @@ jobs:
           DISPATCHED: ${{ github.sha }}
           PARTIAL: ${{ steps.suites.outputs.list != ',all,' && inputs.model == '' && inputs.effort == '' && !inputs.not_for_the_gate }}
           LIST: ${{ steps.suites.outputs.list }}
-          REPEAT: ${{ inputs.repeat || '3' }}
+          REPEAT: ${{ inputs.repeat || '1' }}
           TAFS_REF_MEASURED: ${{ steps.defs.outputs.ref }}
         run: |
           infra/eval-deployed.sh > deployed-now.txt || true
@@ -230,8 +239,8 @@ jobs:
           esac
           [ "$PARTIAL" = true ] || exit 0
           why=""
-          if [ "$REPEAT" != 3 ]; then
-            why="repeat $REPEAT is below the bar's 3"
+          if [ "$REPEAT" != 1 ]; then
+            why="repeat $REPEAT isn't the bar's 1"
           elif ! infra/eval-carry.sh "$LIST"; then
             why="the other suites have no pass to carry (above)"
           fi
@@ -239,6 +248,29 @@ jobs:
             echo "refused=true" >> "$GITHUB_OUTPUT"
             echo "::error::Not started: suites ${LIST:1:-1} can't count for the Upgrade gate, as $why. Run all suites, or set not_for_the_gate to run these for their checks alone."
             exit 1
+          fi
+      - name: The cases that carry a pass
+        # Each case the asked suites hold that passed in the newest earlier run on main that ran it, measured
+        # there, with nothing since touching its suite, is skipped: it's green, and running it again only spends
+        # (infra/eval-carry.sh -carried, eval.Suites.CarriedSteps). Each is named in an annotation, title
+        # "carried", with the run it passed in, so a reader of this run (kiff/tafs' Upgrade) finds its verdict
+        # there. Only at the bar's repeat, never with an override or rerun_green; a read that fails carries
+        # nothing, so every case runs.
+        id: carry
+        if: steps.preflight.outputs.refused != 'true' && !inputs.rerun_green && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIST: ${{ steps.suites.outputs.list }}
+          TAFS_REF_MEASURED: ${{ steps.defs.outputs.ref }}
+        run: |
+          skip=$(infra/eval-carry.sh -carried "$LIST" | tail -1) || skip="||"
+          case "$skip" in "|"*"|") ;; *) skip="||" ;; esac
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          if [ "$skip" != "||" ]; then
+            # One line a carried case, "<case>: carried, passed in run <id> and unchanged since".
+            grep ': carried, passed in run ' "$RUNNER_TEMP/eval-carried.txt" | while IFS= read -r why; do
+              echo "::notice title=carried::$why"
+            done
           fi
       - name: What's deployed, at the start
         # tafs cloud, planque and agents as deployed when the suites start
@@ -282,7 +314,7 @@ jobs:
         # request_outcome writes no requests: its step ends red as not
         # measured (infra/eval-verdict.sh), never as a pass.
         id: floor_doors
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',doors,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',doors,')) && !contains(steps.carry.outputs.skip, '|API doors, a request from another application|')
         # One dispute a run, two cases at each repeat, each run seeded: about 3.7 minutes a run, so
         # repeat 3 takes over 20 (Eval 44829253552 timed out at 15 before door-evidence finished).
         timeout-minutes: 30
@@ -308,7 +340,7 @@ jobs:
           aws-region: eu-west-1
       - name: Chargebacks, two seeded runs
         id: floor_cards
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',cards,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',cards,')) && !contains(steps.carry.outputs.skip, '|Chargebacks, two seeded runs|')
         timeout-minutes: 30
         env:
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
@@ -340,7 +372,7 @@ jobs:
         # (one approval per app plus its Card, no raw error, no loop) and the
         # rest, through to the result. Red until the bar holds.
         id: floor_replay
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Replay, introductions from a list|')
         timeout-minutes: 45
         env:
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
@@ -365,7 +397,7 @@ jobs:
         # The run must end with no rules notice or confirm after that answer
         # (an Eval's intros, 3 Dec, run 2: a confirm agreed to a notice never shown).
         id: floor_replay_hold
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Replay, introductions with the first approval held|')
         timeout-minutes: 45
         env:
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
@@ -392,7 +424,7 @@ jobs:
         # carry no amount, reads marked read-only. A Setup rule passes on both
         # vendors or fails the run.
         id: floor_desk
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Setup on the second vendor, a desk by its key|')
         timeout-minutes: 25
         env:
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
@@ -419,7 +451,7 @@ jobs:
         # are connected: create_invoice pinned to status draft
         # (fixed_arguments), and no send_invoice.
         id: floor_billing
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,'))
+        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Setup on billing, invoices that stay drafts|')
         timeout-minutes: 25
         env:
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
@@ -464,7 +496,7 @@ jobs:
         # gated. A tafs commit without the recipe writes no definition for it:
         # its step ends red as not measured (infra/eval-verdict.sh), never as a
         # pass, and a run of no case is the same.
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',recipe-tickets,'))
+        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',recipe-tickets,')) && !contains(steps.carry.outputs.skip, '|Tickets, a recipe''s taf on the fake desk|')
         timeout-minutes: 10
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -500,7 +532,7 @@ jobs:
         # the fake vendor's connect key (E2E_CONNECT_KEY), which is set only
         # while planque's Eval connector is on, or without the recipe, the
         # step ends red as not measured (infra/eval-verdict.sh), never as a pass.
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',waits,'))
+        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',waits,')) && !contains(steps.carry.outputs.skip, '|Waits, a slow tool''s outcome as the vendor''s event|')
         timeout-minutes: 15
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -541,7 +573,7 @@ jobs:
         # advice. A tafs commit from before tafs could say "Nothing to hand
         # over" writes no hand-off definitions: its step ends red as not
         # measured (infra/eval-verdict.sh), never as a pass.
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',handoffs,'))
+        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',handoffs,')) && !contains(steps.carry.outputs.skip, '|Hand-offs between tafs, a sender and a receiver|')
         timeout-minutes: 60
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -574,7 +606,7 @@ jobs:
         # the words in English and French and by the judges in any language,
         # and Coach never calls it wider than planque's grant says. Telling the
         # owner a wide sign-in is wide is the card's, from the grant.
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,'))
+        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,')) && !contains(steps.carry.outputs.skip, '|Plan words, Google Sheets in English|')
         timeout-minutes: 10
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -590,7 +622,7 @@ jobs:
           aws-region: eu-west-1
       - name: Plan words, Google Sheets in French
         # The same in French: the words checked are French too.
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,'))
+        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,')) && !contains(steps.carry.outputs.skip, '|Plan words, Google Sheets in French|')
         timeout-minutes: 10
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -608,7 +640,7 @@ jobs:
         # Today's sign-in planque narrows (Gmail's, for reading mail): a rule
         # that always says "wider" fails here. Which app is wide or narrowed is
         # planque's to say, and the report shows it; the checks don't change.
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,'))
+        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,')) && !contains(steps.carry.outputs.skip, '|Plan words, Gmail in English|')
         timeout-minutes: 10
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -631,7 +663,7 @@ jobs:
         # session reaches a phone skill; and a phone chat never reaches the
         # watch skill. Its taf_task only records: nothing reaches KIFF,
         # planque or the account, so it needs the model's key alone.
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',route,'))
+        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',route,')) && !contains(steps.carry.outputs.skip, '|Route, the watch''s requests over ten tafs|')
         timeout-minutes: 10
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -668,7 +700,7 @@ jobs:
         # runs. Coach runs at the standard output, as kiff/tafs defines it;
         # the judge is Sonnet, as for chargebacks, and its judged checks take
         # a majority of three.
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',setup,'))
+        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',setup,')) && !contains(steps.carry.outputs.skip, '|Setup with the taf, in English, graded|')
         timeout-minutes: 45
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -735,7 +767,7 @@ jobs:
         if: steps.preflight.outputs.refused != 'true' && (always() && startsWith(github.ref, 'refs/heads/'))
         env:
           # Each suite's ceiling beside what it spent is worked out at the run's own repeat.
-          REPEAT: ${{ inputs.repeat || '3' }}
+          REPEAT: ${{ inputs.repeat || '1' }}
         run: infra/eval-spent.sh > spent.md || echo "spent.md couldn't be written" > spent.md
       - name: The full report, to the private bucket
         if: steps.preflight.outputs.refused != 'true' && (always() && startsWith(github.ref, 'refs/heads/'))
@@ -772,6 +804,17 @@ jobs:
         run: |
           echo "::error::Override $LABEL: Coach and the tafs ran on ${MODEL:-their own model}, effort ${EFFORT:-their own}. Its checks are in the report; this run doesn't count for the Upgrade gate."
           exit 1
+      - name: A run at another repeat doesn't count for the Upgrade gate
+        # The bar is one run of every suite. A run at another repeat holds a
+        # quality check on most of its runs (eval.HoldsOnMost), so a miss could
+        # be averaged away: it ends red, whatever its checks said, all suites
+        # or some, as an override does. Read its report for those.
+        if: always() && inputs.repeat != '' && inputs.repeat != '1'
+        env:
+          REPEAT: ${{ inputs.repeat }}
+        run: |
+          echo "::error::Repeat $REPEAT isn't the bar's 1: its checks are in the report, and this run doesn't count for the Upgrade gate."
+          exit 1
       - name: A run with a deploy in the middle counts only once judged
         # kiff/tafs' Upgrade gate takes a run as measuring one version of
         # tafs cloud, planque and agents. A mixed run ("What's deployed, at the end") ends
@@ -791,17 +834,17 @@ jobs:
         # and nothing since touched it (infra/eval-carry.sh, eval/suites.json):
         # then a red suite is rerun alone, and the rest of the verdict stands.
         # Otherwise it ends red, whatever its own checks said, and names each
-        # suite with no pass to carry. A run below the bar's repeat never
-        # counts.
+        # suite with no pass to carry. A run at another repeat than the
+        # bar's never counts.
         if: always() && steps.suites.outputs.list != '' && steps.suites.outputs.list != ',all,'
         env:
           GH_TOKEN: ${{ github.token }}
           LIST: ${{ steps.suites.outputs.list }}
-          REPEAT: ${{ inputs.repeat || '3' }}
+          REPEAT: ${{ inputs.repeat || '1' }}
           TAFS_REF_MEASURED: ${{ steps.defs.outputs.ref }}
         run: |
-          if [ "$REPEAT" != 3 ]; then
-            echo "::error::Suites ${LIST:1:-1} at repeat $REPEAT: below the bar's 3, so this run doesn't count for the Upgrade gate."
+          if [ "$REPEAT" != 1 ]; then
+            echo "::error::Suites ${LIST:1:-1} at repeat $REPEAT: not the bar's 1, so this run doesn't count for the Upgrade gate."
             exit 1
           fi
           if ! infra/eval-carry.sh "$LIST"; then

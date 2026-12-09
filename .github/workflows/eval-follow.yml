@@ -17,8 +17,8 @@ name: Eval follows tafs
 # suite only when its own part changed. Nothing
 # changed that the model sees: nothing runs, and the last passes carry.
 #
-# Only the touched suites run, once (one dispatch, at the bar's repeat of 3,
-# below which no run counts for the gate), and the suites it doesn't touch
+# Only the touched suites run, once (one dispatch, at the bar's repeat of 1,
+# the only one a run counts for the gate at), and the suites it doesn't touch
 # carry their last pass (infra/eval-carry.sh), so the gate still reads a whole
 # Eval. A run of every suite is the owner's to ask for, never this follow's:
 # when a change touches every suite (or what it touched can't be read, which
@@ -122,7 +122,7 @@ jobs:
             exit 0
           fi
           # A run of every suite is the owner's to ask for, never this follow's: say what to dispatch, and fail.
-          by_hand="dispatch eval.yml by hand with suites all, repeat 3 and tafs_ref $main (its ceiling: $("$RUNNER_TEMP/evalsuites" -ceiling -asked all -repeat 3 || echo unknown); $spends)"
+          by_hand="dispatch eval.yml by hand with suites all, repeat 1 and tafs_ref $main (its ceiling: $("$RUNNER_TEMP/evalsuites" -ceiling -asked all -repeat 1 || echo unknown); $spends)"
           if [ "$suites" = all ]; then
             echo "::error::tafs main ${main:0:12} touches every suite (since ${last:-no Eval}): nothing dispatched. A run of every suite is the owner's go: $by_hand."
             echo "tafs main \`${main:0:12}\` touches every suite (since ${last:-no Eval}): nothing dispatched. A run of every suite is the owner's go: $by_hand." >> "$GITHUB_STEP_SUMMARY"
@@ -136,9 +136,9 @@ jobs:
             exit 1
           fi
           # The ceiling first: what the dispatched run's agents may spend. A run that can't be priced isn't dispatched.
-          if ! ceiling=$("$RUNNER_TEMP/evalsuites" -ceiling -asked "$suites" -repeat 3); then
+          if ! ceiling=$("$RUNNER_TEMP/evalsuites" -ceiling -asked "$suites" -repeat 1); then
             echo "::error::The run of $suites can't be priced (above): nothing dispatched."; exit 1
           fi
-          echo "Ceiling of the run of **$suites** at repeat 3: **$ceiling** on its agents' runs (each step's cap: the floor's three times, each quality suite's once; the judges aren't in it, and a chat's cap holds for each of Coach's runs in it); $spends." >> "$GITHUB_STEP_SUMMARY"
-          gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites="$suites" -f repeat=3
+          echo "Ceiling of the run of **$suites** at repeat 1: **$ceiling** on its agents' runs (each step's cap, once; the judges aren't in it, and a chat's cap holds for each of Coach's runs in it); $spends." >> "$GITHUB_STEP_SUMMARY"
+          gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites="$suites" -f repeat=1
           echo "Dispatched an Eval of **$suites** on tafs main \`${main:0:12}\`: what the model sees changed since the newest Eval that ran (${last:-none})." >> "$GITHUB_STEP_SUMMARY"
