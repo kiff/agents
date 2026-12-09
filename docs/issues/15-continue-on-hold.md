@@ -246,8 +246,10 @@ tenant must be the run the note names. It records the answer as
 runner reads as a refusal), once. A run left waiting for nothing more is
 named, `{"run":{"id","agent","tenant"}}`, for tafs cloud to continue through
 the API. Collected, done or skipped reads planque's answer again as the
-operation `<op>.answered`; expired, or no note within the half hour, tells
-the model the hand-over expired. A cancel records `planque:withdrawn`.
+operation `<op>.answered`, and so does a half hour with no note (one lost
+on its way: planque keeps the person's answer, or says expired); planque's
+note saying expired tells the model the hand-over expired, unread. A cancel
+records `planque:withdrawn`.
 
 | Answer | When |
 |---|---|
@@ -270,7 +272,7 @@ holds planque's public key(s); unset, the route is 404.
 | another tenant's pause is not found; another run's is 409 | `TestANoteForAnotherTenantsPauseIsNotFound`, `TestANoteNamingAnotherRunIsRefused` |
 | a note answers once | `TestASecondAnswerChangesNothing` |
 | only browse_hand_result's waiting pauses, for 30 minutes | `tool/kiff` `TestAWaitingHandOverPausesTheRun`, `TestOnlyAWaitingHandOverPauses` |
-| collected as a new operation; expired is never read again | `TestADoneHandOverIsReadAgainAsANewOperation`, `TestAnExpiredHandOverIsNotReadAgain` |
+| collected as a new operation, and read once at the half hour with no note; expired is never read again | `TestADoneHandOverIsReadAgainAsANewOperation`, `TestAHandOverWithNoNoteIsReadOnceAtItsEnd`, `TestAnExpiredHandOverIsNotReadAgain` |
 | KIFF never answers a hand-over | `server/kiffalert` `TestAKIFFAlertNeverAnswersAHandOver`, `server` `TestAContinueNeverTakesKIFFsAnswerForAHandOver`, `tool/kiff` `TestKIFFsAnswersNeverAnswerAHandOver`, `TestWithdrawingAHandOverAsksNoOne` |
 | the route is off with no key, and exact | `cmd/kiffalerts` `TestSetupNeedsItsConfiguration`, `TestOnlyTheAlertsAndTheHandsAreServed` |
 

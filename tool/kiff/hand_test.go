@@ -178,15 +178,27 @@ func TestADoneHandOverIsReadAgainAsANewOperation(t *testing.T) {
 	}
 }
 
-// Expired (planque's note, or HandWait passed with no answer), withdrawn, or anything else: the model is told the
-// hand-over expired, and planque isn't asked.
+// HandWait passed with no note (one lost on its way): planque is read once, and has the person's answer, or says
+// it expired.
+func TestAHandOverWithNoNoteIsReadOnceAtItsEnd(t *testing.T) {
+	g, a := handTools(t)
+	q := handReq("")
+	q.Answered, q.Expires = time.Time{}, time.Now().Add(-time.Second)
+	got, err := kiff.Collect(context.Background(), a, []run.Requirement{q})
+	if err != nil || len(got) != 1 || got[0].Text != "The person did the step." || got[0].Held() {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if len(g.calls) != 1 || g.calls[0]["kiff_operation_id"] != "op-h1.answered" {
+		t.Fatalf("read with %v", g.calls)
+	}
+}
+
+// Expired by planque's note, withdrawn, or anything else: the model is told the hand-over expired, and planque
+// isn't asked.
 func TestAnExpiredHandOverIsNotReadAgain(t *testing.T) {
-	for _, answer := range []string{"planque:expired", "", kiff.HandWithdrawn, "approved", "refused"} {
+	for _, answer := range []string{"planque:expired", kiff.HandWithdrawn, "approved", "refused", "expired"} {
 		g, a := handTools(t)
 		q := handReq(answer)
-		if answer == "" {
-			q.Answered, q.Expires = time.Time{}, time.Now().Add(-time.Second)
-		}
 		got, err := kiff.Collect(context.Background(), a, []run.Requirement{q})
 		if err != nil || len(got) != 1 || got[0].Text != kiff.HandExpired || got[0].IsError || len(g.calls) != 0 {
 			t.Fatalf("%q: %+v, %v, %d calls", answer, got, err, len(g.calls))
