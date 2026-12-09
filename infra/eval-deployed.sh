@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# What tafs cloud, planque and agents run live, for an Eval's report: each
-# one's newest deploy job on main that succeeded, read from GitHub's API (the
-# three repositories are public, so the run's own token reads them). A deploy
-# that fails puts the code before it back, so the newest success is what runs.
+# What tafs cloud, planque and agents run live, for an Eval's report, read from
+# GitHub's API (the three repositories are public, so the run's own token reads
+# them). A service whose live answer names its commit (planque's /healthz) is
+# read there first: its line is that commit's deploy, whatever the job ended
+# as. planque's deploy job can end red on a later step (the browser worker's)
+# with its function already live, and an Eval on 9 Dec read the green job
+# before it, so a deploy in the middle of the run went unseen. The others, or
+# a live answer that can't be read, are each one's newest deploy job on main
+# that succeeded: a deploy that fails puts the code before it back, so the
+# newest success is what runs.
 # eval.yml takes it at the start and at the end: a deploy between the two
 # makes the run mixed, which counts for kiff/tafs' Upgrade gate only once
 # judged (its rule-B check). The log and the report carry commits and times
@@ -10,7 +16,8 @@
 #
 #	infra/eval-deployed.sh                   one line per service:
 #	    <service> <commit> <finished, UTC> <run id>, and "<service> deploying <run id>"
-#	    while a newer deploy of it is under way
+#	    while a newer deploy of it is under way; "<service> <commit> - live" when
+#	    it's live at a commit none of its last 15 deploy runs took there
 #	infra/eval-deployed.sh compare START END the report's block on stdout;
 #	    exit 0 when nothing changed, 3 when the run is mixed (or a side is
 #	    missing, which proves nothing)
@@ -23,10 +30,10 @@
 # Needs GH_TOKEN for the first form.
 set -euo pipefail
 
-# service repository workflow deploy-job
-SERVICES="tafs-cloud kiff/tafs runtime.yml deploy
-planque kiff/planque ci.yml deploy
-agents kiff/agents deploy.yml deploy"
+# service repository workflow deploy-job live-commit-URL ("-": none)
+SERVICES="tafs-cloud kiff/tafs runtime.yml deploy -
+planque kiff/planque ci.yml deploy https://planque.kiff.dev/healthz
+agents kiff/agents deploy.yml deploy -"
 
 api() { # api <path> [gh api's flags]: three tries, GitHub's API answers a 502 now and then
 	local i
@@ -37,9 +44,26 @@ api() { # api <path> [gh api's flags]: three tries, GitHub's API answers a 502 n
 	return 1
 }
 
+live() { # live <url>: the commit the service's live answer names, three tries; empty when it can't be read
+	local i got
+	for i in 1 2 3; do
+		got=$(curl -sf --max-time 20 "$1" </dev/null | jq -r '.commit // empty' 2>/dev/null || true)
+		if [[ "$got" =~ ^[0-9a-f]{40}$ ]]; then
+			echo "$got"
+			return 0
+		fi
+		[ "$i" = 3 ] || sleep $((i * 5))
+	done
+}
+
 snapshot() {
-	local service repo workflow job runs id jobs line found
-	while read -r service repo workflow job; do
+	local service repo workflow job url runs id jobs found now
+	while read -r service repo workflow job url; do
+		now=""
+		if [ "$url" != - ]; then
+			now=$(live "$url")
+			[ -n "$now" ] || echo "eval-deployed: $service's live commit couldn't be read at $url: its newest successful deploy stands for it" >&2
+		fi
 		runs=$(api "repos/$repo/actions/workflows/$workflow/runs?branch=main&per_page=15" \
 			--jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch" or .event == "workflow_run") | "\(.id) \(.head_sha)"')
 		found=""
@@ -53,13 +77,19 @@ snapshot() {
 				echo "$service deploying $id"
 				continue
 			fi
-			if [ "$conclusion" = success ]; then
+			# Live, the commit that answers is the one deployed, red job or green; without it, the newest success.
+			if { [ -n "$now" ] && [ "$sha" = "$now" ]; } || { [ -z "$now" ] && [ "$conclusion" = success ]; }; then
 				echo "$service $sha $at $id"
 				found=1
 				break
 			fi
 		done <<<"$runs"
-		[ -n "$found" ] || echo "$service unknown"
+		if [ -z "$found" ] && [ -n "$now" ]; then
+			# Live at a commit none of its last deploy runs took there (deployed by hand): still what it runs.
+			echo "$service $now - live"
+		elif [ -z "$found" ]; then
+			echo "$service unknown"
+		fi
 	done <<<"$SERVICES"
 }
 
@@ -72,7 +102,7 @@ compare() { # compare <start> <end>
 	local start=$1 end=$2 mixed="" service a b
 	echo "## Deployed"
 	echo
-	echo "Each service's newest successful deploy on main, from GitHub's API, at the run's start and end."
+	echo "What each service ran at the run's start and end: the commit its live answer names (planque's /healthz), else its newest successful deploy on main, from GitHub's API."
 	echo
 	echo "| service | at the start | at the end |"
 	echo "|---|---|---|"
