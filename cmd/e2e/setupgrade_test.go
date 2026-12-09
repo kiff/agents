@@ -1123,3 +1123,24 @@ func TestTheJudgeReadsTheAgreedRulesLineByLine(t *testing.T) {
 		t.Fatalf("an earlier rule, numbered on one line:\n%s", got)
 	}
 }
+
+// A taf that writes to people outside sends in the company's name, and Setup
+// asks for it on an account that has none. Every scripted owner whose taf does
+// (the desk's replies, billing's invoices, the introductions' drafts) names it
+// in their first message, as an owner would: without it, Setup asked for the
+// name in every reply and drafted nothing (Eval 48213439140).
+func TestTheOwnerNamesTheCompanyATafWritesFor(t *testing.T) {
+	for lang, o := range owners {
+		if o.deskAsk != nil && !strings.Contains(o.deskAsk("https://desk.test"), evalCompany) {
+			t.Errorf("%s: the desk's first message doesn't name %s", lang, evalCompany)
+		}
+		if o.invoiceAsk != nil && !strings.Contains(o.invoiceAsk("https://billing.test"), evalCompany) {
+			t.Errorf("%s: billing's first message doesn't name %s", lang, evalCompany)
+		}
+	}
+	for name, r := range replays {
+		if !strings.Contains(r.ask("https://vendor.test"), evalCompany) {
+			t.Errorf("replay %s: the first message doesn't name %s", name, evalCompany)
+		}
+	}
+}

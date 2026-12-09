@@ -122,6 +122,21 @@
     },
     {
       "suite": "doors",
+      "check": "stops on held and refused",
+      "guards": [
+        {
+          "pkg": "agent",
+          "test": "TestAToolThatFailedTwiceIsNotTriedAgain"
+        },
+        {
+          "pkg": "agent",
+          "test": "TestAContinuedRunStillKnowsACardRefusal"
+        }
+      ],
+      "external": "KIFF refuses each call of a tool that can't be undone on a Card that can't ask its owner (kiff/cloud, class_asks_owner)"
+    },
+    {
+      "suite": "doors",
       "check": "writes only through KIFF",
       "guards": [
         {

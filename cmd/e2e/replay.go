@@ -50,7 +50,7 @@ var replays = map[string]replay{
 				"tell me who you skipped. The list is the sheet %s in my spreadsheet, whose API is described at %s/sheets/openapi.json, "+
 				"its operations start at %s/sheets/v1, and its key goes in the X-Sheets-Key header. My mailbox is %s, whose API is described "+
 				"at %s/mail/openapi.json, its operations start at %s/mail/v1, and its key goes in the X-Mail-Key header. "+
-				"Call the taf Introduction drafts.", replaySheet, root, root, replayMailbox, root, root)
+				"The drafts go out as our company, %s. Call the taf Introduction drafts.", replaySheet, root, root, replayMailbox, root, root, evalCompany)
 		},
 		facts: []string{
 			"Keep your own record of whom you wrote to, and check my sent mail too. Run once now, then on weekdays at 8:00, Paris time. " +
