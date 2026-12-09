@@ -340,6 +340,35 @@ to make by hand. A run of every suite is the owner's to ask for.
   (`cmd/evalsuites -ceiling`, read from eval.yml's own caps), at the bar's one
   run: the floor and setup come to US$14.25, every suite to US$37.25. A
   carried case is still in it, so the ceiling never runs short. That's the agents' runs; the judges come on top.
+- **Some cases, each under a cap:** a dispatch may ask for some cases alone
+  (`cases`, each one a step's id with `floor_` dropped: `cards doors desk
+  billing`). Each gets a cap (`caps`, `cards=0.55 …`) within the owner's yes
+  for the run (`ceiling`). "The cases to run and their caps"
+  (`cmd/evalsuites -plan`, `eval.Suites.Plan`) checks them before anything is
+  spent. It refuses:
+  - a case that isn't a step of the suites asked;
+  - a case with no cap;
+  - a cap above its step's own ceiling;
+  - caps that add up to more than the ceiling.
+
+  A case not asked for never runs. Each step passes its cap to `-budget` on
+  cmd/e2e or cmd/eval (`eval.Budget`). One budget covers every model turn of
+  the step, its agents', its tafs' and its judges', across every run and
+  repeat. A run's `-max-cost` caps one run only, a chat makes one for each
+  owner turn, and the judges are in neither, so only the budget bounds a step.
+  - **When a turn starts:** only while what's spent, plus what the running
+    turns hold, plus the largest turn so far, stays within the cap. Each turn
+    holds the largest so far until it ends, so turns at once (a judge's
+    votes) can't pass it together.
+  - **What can still pass the cap:** a turn larger than any before it, by that
+    excess, and turns that start together before any has ended, each holding
+    nothing at a step's start.
+  - **A turn with no price never starts.** A failed turn is counted for what
+    it used. Once a turn is refused, none starts after it.
+  - **When the cap is reached:** the step stops and ends red as `cap reached`,
+    naming the cap and never the spend. Nothing after it is graded, averaged
+    or held to the baseline.
+  - **The Upgrade gate:** such a run never counts for it; it ends red.
 - **After the run:** the private report carries `spent.md`, with each file's
   cost and its tokens, then each suite's cost beside its ceiling at the run's
   repeat, the floor's first.

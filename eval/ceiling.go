@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -69,24 +70,34 @@ func (s Suites) Ceiling(workflow string, suites []string, repeat int) (int64, er
 			if !ok {
 				return 0, fmt.Errorf("suite %s: no command for its step %q in the workflow", suite, step)
 			}
-			usd, runs := e2eMaxCostUSD, 1
-			if strings.HasPrefix(cmd, "go run ./cmd/eval ") {
-				usd = evalMaxCostUSD
-				m := report.FindStringSubmatch(cmd)
-				if m == nil {
-					return 0, fmt.Errorf("suite %s: step %q names no cases after -report", suite, step)
-				}
-				runs = len(strings.Fields(m[1]))
+			c, err := stepCeiling(cmd, quality)
+			if err != nil {
+				return 0, fmt.Errorf("suite %s: step %q %w", suite, step, err)
 			}
-			if m := maxCost.FindStringSubmatch(cmd); m != nil {
-				usd, _ = strconv.ParseFloat(m[1], 64)
-			}
-			times := repeat
-			if strings.Contains(cmd, "$QUALITY_REPEAT") {
-				times = quality
-			}
-			micro += int64(math.Round(usd*1e6)) * int64(runs) * int64(times)
+			micro += c
 		}
 	}
 	return micro, nil
+}
+
+// errNoCases is a cmd/eval step whose command names no cases after -report.
+var errNoCases = errors.New("names no cases after -report")
+
+// stepCeiling is what one step's command may spend on its agents' runs at
+// repeat: its -max-cost (cmd/e2e's own 3, cmd/eval's 2, when it sets none),
+// for each case of a cmd/eval run, times repeat.
+func stepCeiling(cmd string, repeat int) (int64, error) {
+	usd, runs := e2eMaxCostUSD, 1
+	if strings.HasPrefix(cmd, "go run ./cmd/eval ") {
+		usd = evalMaxCostUSD
+		m := report.FindStringSubmatch(cmd)
+		if m == nil {
+			return 0, errNoCases
+		}
+		runs = len(strings.Fields(m[1]))
+	}
+	if m := maxCost.FindStringSubmatch(cmd); m != nil {
+		usd, _ = strconv.ParseFloat(m[1], 64)
+	}
+	return int64(math.Round(usd*1e6)) * int64(runs) * int64(repeat), nil
 }
