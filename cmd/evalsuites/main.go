@@ -28,6 +28,13 @@
 // agents' runs at -repeat, from -workflow's steps (eval.Suites.Ceiling), as
 // "US$12.00"; a step it can't price is an error.
 //
+// With -capped, it prints a run of the -asked suites at -repeat as a plan
+// the owner can say yes to (eval.Suites.Capped), one a line: cases (every
+// case step of the suites), caps (each at its step's ceiling) and ceiling
+// (their sum, "12.5"), as eval.yml's cases, caps and ceiling inputs take
+// them. Under such a plan every model turn, the judges' included, draws on
+// its case's cap, so the ceiling is the most the run can spend.
+//
 // With -plan, it checks a run of some -cases, each under its cap in -caps,
 // within the owner's -plan-ceiling, against -workflow at -repeat
 // (eval.Suites.Plan), and prints the plan step's outputs, one a line: run
@@ -42,6 +49,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/kiff/agents/eval"
@@ -61,6 +69,7 @@ func main() {
 	cases := flag.String("cases", "", "with -plan: the cases asked for, \"cards doors\"; empty: every step of the suites")
 	caps := flag.String("caps", "", "with -plan: each case's cap in US dollars, \"cards=0.55 doors=0.55\"")
 	planCeiling := flag.String("plan-ceiling", "", "with -plan: what the owner said yes to for the run, in US dollars")
+	capped := flag.Bool("capped", false, "with -asked: the run of those suites as a plan, each case at its step's ceiling (eval.Suites.Capped)")
 	flag.Parse()
 	s, err := eval.LoadSuites()
 	if err != nil {
@@ -79,6 +88,29 @@ func main() {
 			os.Exit(2)
 		}
 		fmt.Println(strings.Join(p.Outputs(), "\n"))
+		return
+	}
+	if *capped {
+		list, err := s.Asked(*asked)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		names := strings.Split(strings.Trim(list, ","), ",")
+		if list == ","+eval.All+"," {
+			names = s.Names()
+		}
+		b, err := os.ReadFile(*workflow)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		cs, cp, micro, err := s.Capped(string(b), names, *repeat)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Printf("cases=%s\ncaps=%s\nceiling=%s\n", cs, cp, strconv.FormatFloat(float64(micro)/1e6, 'f', -1, 64))
 		return
 	}
 	if *ceiling {

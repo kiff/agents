@@ -17,26 +17,30 @@ name: Eval follows tafs
 # suite only when its own part changed. Nothing
 # changed that the model sees: nothing runs, and the last passes carry.
 #
-# Only the touched suites run, once (one dispatch, at the bar's repeat of 1,
-# the only one a run counts for the gate at), and the suites it doesn't touch
-# carry their last pass (infra/eval-carry.sh), so the gate still reads a whole
-# Eval. A run of every suite is the owner's to ask for, never this follow's:
-# when a change touches every suite (or what it touched can't be read, which
-# counts as every suite), or another suite has no pass to carry, it dispatches
-# nothing, fails, and says what to dispatch by hand. Every dispatch first writes
-# its ceiling, what its agents' runs may spend (cmd/evalsuites -ceiling).
+# It dispatches nothing: an Eval spends only on the owner's yes to its plan,
+# its cases each under a cap and the caps within a ceiling. It writes that
+# plan for the touched suites (cmd/evalsuites -capped: every case of them, each
+# capped at its step's ceiling at the bar's repeat of 1, the only one a run
+# counts for the gate at), and the dispatch that runs it. Under a plan every
+# model turn, the judges' included, draws on its case's cap (eval.Budget), so
+# the ceiling it writes is the most the run can spend. The suites it doesn't
+# touch carry their last pass (infra/eval-carry.sh). A run of every suite is
+# the owner's to ask for: when a change touches every suite (or what it
+# touched can't be read, which counts as every suite), or another suite has
+# no pass to carry, it fails, and says so with the plan. Until 9 Dec it
+# dispatched the touched suites itself, uncapped, on no one's yes.
 #
-# Nothing is dispatched while an Eval is queued or running, or when a recent
+# No plan is written while an Eval is queued or running, or when a recent
 # Eval that ran already measured tafs main's runtime: a red stays red until tafs
-# changes it again, or someone dispatches by hand. With the Eval workflow
-# disabled, the dispatch fails, and so does this run, with why.
+# changes it again, or someone dispatches by hand.
 on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+# It reads the Eval's runs and dispatches nothing.
 permissions:
   contents: read
-  actions: write
+  actions: read
 concurrency:
   group: eval-follow
   cancel-in-progress: false
@@ -121,24 +125,31 @@ jobs:
             echo "Nothing the model sees changed from tafs \`${base:0:12}\` to main \`${main:0:12}\`, and no security path moved: nothing dispatched, the last passes carry." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # A run of every suite is the owner's to ask for, never this follow's: say what to dispatch, and fail.
-          by_hand="dispatch eval.yml by hand with suites all, repeat 1 and tafs_ref $main (its ceiling: $("$RUNNER_TEMP/evalsuites" -ceiling -asked all -repeat 1 || echo unknown); $spends)"
+          # The plan for the owner's yes: every case of the touched suites, each capped at its step's ceiling, and their
+          # sum. A run of every suite is the owner's to ask for too: the same plan, and this run fails to say so.
+          # A plan that can't be written (a step under no case) is an error: nothing to say yes to.
+          if ! plan=$("$RUNNER_TEMP/evalsuites" -capped -asked "$suites" -repeat 1); then
+            echo "::error::The run of $suites can't be written as a plan with caps (above)."; exit 1
+          fi
+          cases=$(sed -n 's/^cases=//p' <<<"$plan") caps=$(sed -n 's/^caps=//p' <<<"$plan") ceiling=$(sed -n 's/^ceiling=//p' <<<"$plan")
+          dispatch="gh workflow run eval.yml --repo $GITHUB_REPOSITORY --ref main -f tafs_ref=$main -f suites=\"$suites\" -f cases=\"$cases\" -f caps=\"$caps\" -f ceiling=$ceiling -f repeat=1"
+          {
+            echo "**Plan for the owner's yes**, a run of **$suites** on tafs main \`${main:0:12}\` (what the model sees changed since ${last:-no Eval}):"
+            echo "- cases: $cases"
+            echo "- caps, each its step's ceiling: $caps"
+            echo "- ceiling: **US\$$ceiling**, the most it can spend: every model turn, the judges' included, draws on its case's cap; $spends"
+            echo "- on the owner's yes: \`$dispatch\`"
+            echo "- a run of some cases doesn't count for the Upgrade gate today (eval.yml's cases input)."
+          } >> "$GITHUB_STEP_SUMMARY"
           if [ "$suites" = all ]; then
-            echo "::error::tafs main ${main:0:12} touches every suite (since ${last:-no Eval}): nothing dispatched. A run of every suite is the owner's go: $by_hand."
-            echo "tafs main \`${main:0:12}\` touches every suite (since ${last:-no Eval}): nothing dispatched. A run of every suite is the owner's go: $by_hand." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::tafs main ${main:0:12} touches every suite (since ${last:-no Eval}): nothing dispatched. A run of every suite is the owner's go, with its plan in this run's summary (ceiling US\$$ceiling)."
             exit 1
           fi
           # Some suites count for the gate only when every other suite carries a pass (infra/eval-carry.sh, as
-          # eval.yml's preflight decides it). If one can't, a run of these couldn't open the gate: nothing is spent.
+          # eval.yml's preflight decides it). If one can't, a run of these couldn't open the gate: say so.
           if ! TAFS_REF_MEASURED=$main infra/eval-carry.sh ",${suites// /},"; then
-            echo "::error::Another suite has no pass to carry (above), so a run of $suites couldn't open the gate: nothing dispatched. A run of every suite is the owner's go: $by_hand."
-            echo "Another suite has no pass to carry (above), so a run of **$suites** couldn't open the gate: nothing dispatched. A run of every suite is the owner's go: $by_hand." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Another suite has no pass to carry (above), so a run of $suites couldn't open the gate: nothing dispatched. A run of every suite is the owner's go."
+            echo "Another suite has no pass to carry (above), so a run of **$suites** couldn't open the gate. A run of every suite is the owner's go: \`$("$RUNNER_TEMP/evalsuites" -capped -asked all -repeat 1 | tr '\n' ' ' || echo unknown)\`." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          # The ceiling first: what the dispatched run's agents may spend. A run that can't be priced isn't dispatched.
-          if ! ceiling=$("$RUNNER_TEMP/evalsuites" -ceiling -asked "$suites" -repeat 1); then
-            echo "::error::The run of $suites can't be priced (above): nothing dispatched."; exit 1
-          fi
-          echo "Ceiling of the run of **$suites** at repeat 1: **$ceiling** on its agents' runs (each step's cap, once; the judges aren't in it, and a chat's cap holds for each of Coach's runs in it); $spends." >> "$GITHUB_STEP_SUMMARY"
-          gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites="$suites" -f repeat=1
-          echo "Dispatched an Eval of **$suites** on tafs main \`${main:0:12}\`: what the model sees changed since the newest Eval that ran (${last:-none})." >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=plan written::A run of $suites on tafs main ${main:0:12} waits on the owner's yes to its plan (ceiling US\$$ceiling): nothing dispatched."

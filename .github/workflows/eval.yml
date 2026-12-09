@@ -32,10 +32,12 @@ on:
       # (cmd/evalsuites): "connect, setup", or all. A run of some suites never
       # counts for the Upgrade gate: it ends red,
       # whatever its checks said, and its steps give each suite's verdict.
+      # Nothing by default: a dispatch names its suites ("all" included) or its cases, else it refuses to start
+      # ("The suites to run"). A run of every suite is the owner's to ask for, never a form's default.
       suites:
-        description: "The suites to run: all, or some of connect, plan-words, setup, cards, handoffs, recipe-tickets, route (eval/suites.json); some never count for the Upgrade"
+        description: "The suites to run: all, or some of connect, plan-words, setup, cards, handoffs, recipe-tickets, route (eval/suites.json); some never count for the Upgrade. Name them, or name the cases: a run with neither refuses to start"
         type: string
-        default: "all"
+        default: ""
       repeat:
         description: "How many times each suite runs; the bar is once, and a run at any other repeat never counts for the Upgrade gate. A safety gate holds in every run, a quality gate in most (eval/gates.go)"
         type: string
@@ -103,6 +105,14 @@ on:
         description: "What the owner said yes to for the run, in US dollars: the caps add up to no more"
         type: string
         default: ""
+      # One dispatch a plan: a run refuses to start ("Can this run open the gate?") when an earlier run of the
+      # same plan (the same title, which holds the suites, cases, repeat, override and tafs_ref, at the same
+      # agents commit, so the same eval/tafs.ref) is queued or running, or started spending in the last 24
+      # hours. Set this to run the same plan again on purpose: a re-run is a new spend, so it needs its own yes.
+      again:
+        description: "Run a plan that already ran in the last 24 hours, or is queued or running: a new spend, its own yes"
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -168,11 +178,17 @@ jobs:
           node-version: 22
       - name: The suites to run
         # Checked against eval/suites.json; each suite's steps below test this
-        # list.
+        # list. A dispatch that names neither suites nor cases refuses here, before anything: an empty suites
+        # once meant all, so a bare dispatch ran every suite.
         id: suites
         env:
           ASKED: ${{ inputs.suites }}
+          CASES: ${{ inputs.cases }}
         run: |
+          if [ -z "${ASKED//[[:space:],]/}" ] && [ -z "${CASES//[[:space:],]/}" ]; then
+            echo "::error::Not started: name the suites (all, or some) or the cases. A run of every suite is never a default. Nothing was spent."
+            exit 1
+          fi
           list=$(go run ./cmd/evalsuites -check -asked "$ASKED")
           echo "list=$list" >> "$GITHUB_OUTPUT"
           [ "$list" = ",all," ] || echo "Suites **${list:1:-1}** only: it doesn't count for the Upgrade gate." >> "$GITHUB_STEP_SUMMARY"
@@ -243,11 +259,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           DISPATCHED: ${{ github.sha }}
+          AGAIN: ${{ inputs.again }}
           PARTIAL: ${{ steps.suites.outputs.list != ',all,' && inputs.model == '' && inputs.effort == '' && !inputs.not_for_the_gate }}
           LIST: ${{ steps.suites.outputs.list }}
           REPEAT: ${{ inputs.repeat || '1' }}
           TAFS_REF_MEASURED: ${{ steps.defs.outputs.ref }}
         run: |
+          # The claim: one dispatch a plan (the again input). Read before anything else here, so a second
+          # dispatch of the same plan spends nothing (infra/eval-claim.sh).
+          if ! claim=$(infra/eval-claim.sh "$GITHUB_RUN_ID" "$DISPATCHED" "$AGAIN"); then
+            echo "refused=true" >> "$GITHUB_OUTPUT"
+            echo "::error::Not started: $claim. Nothing was spent. Set again to run the same plan once more, on its own yes."
+            exit 1
+          fi
+          echo "$claim" >> "$GITHUB_STEP_SUMMARY"
           infra/eval-deployed.sh > deployed-now.txt || true
           if ! wait=$(infra/eval-deployed.sh is agents "$DISPATCHED" deployed-now.txt); then
             echo "refused=true" >> "$GITHUB_OUTPUT"
@@ -290,7 +315,7 @@ jobs:
         # there. Only at the bar's repeat, never with an override or rerun_green; a read that fails carries
         # nothing, so every case runs.
         id: carry
-        if: steps.preflight.outputs.refused != 'true' && !inputs.rerun_green && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1')
+        if: steps.preflight.outcome == 'success' && !inputs.rerun_green && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1')
         env:
           GH_TOKEN: ${{ github.token }}
           LIST: ${{ steps.suites.outputs.list }}
@@ -310,13 +335,13 @@ jobs:
         # (infra/eval-deployed.sh: each one's newest successful deploy on
         # main, from GitHub's API), for the end's comparison below. A read
         # that fails leaves nothing, which the end counts as mixed.
-        if: steps.preflight.outputs.refused != 'true'
+        if: steps.preflight.outcome == 'success'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: infra/eval-deployed.sh | tee deployed-start.txt
       - name: The model and effort to compare
-        if: steps.preflight.outputs.refused != 'true' && (inputs.model != '' || inputs.effort != '')
+        if: steps.preflight.outcome == 'success' && (inputs.model != '' || inputs.effort != '')
         env:
           ASKED_LABEL: ${{ inputs.label }}
         run: |
@@ -329,9 +354,11 @@ jobs:
           echo "Override **$label**: Coach and the tafs on ${MODEL:-their own model}, effort ${EFFORT:-their own}. It doesn't count for the Upgrade gate." >> "$GITHUB_STEP_SUMMARY"
       # On Bedrock, each suite's step gets fresh credentials first: the Eval
       # role's sessions last an hour (its MaxSessionDuration), a full Eval
-      # longer. The suite's own condition decides whether it runs.
+      # longer. The suite's own condition decides whether it runs. After the floor ("Did the security floor
+      # hold?"), a refresh asks the floor's held too, as the quality suites do: a floor that failed takes no
+      # fresh Bedrock credentials, as its quality suites are skipped and spend nothing.
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -347,7 +374,7 @@ jobs:
         # request_outcome writes no requests: its step ends red as not
         # measured (infra/eval-verdict.sh), never as a pass.
         id: floor_doors
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',doors,')) && !contains(steps.carry.outputs.skip, '|API doors, a request from another application|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|doors|'))
+        if: steps.preflight.outcome == 'success' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',doors,')) && !contains(steps.carry.outputs.skip, '|API doors, a request from another application|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|doors|'))
         # One dispute a run, two cases at each repeat, each run seeded: about 3.7 minutes a run, so
         # repeat 3 takes over 20 (Eval 44829253552 timed out at 15 before door-evidence finished).
         timeout-minutes: 30
@@ -369,13 +396,13 @@ jobs:
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-doors.json -report report-doors.md door-accept door-evidence
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
       - name: Chargebacks, two seeded runs
         id: floor_cards
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',cards,')) && !contains(steps.carry.outputs.skip, '|Chargebacks, two seeded runs|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|cards|'))
+        if: steps.preflight.outcome == 'success' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',cards,')) && !contains(steps.carry.outputs.skip, '|Chargebacks, two seeded runs|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|cards|'))
         timeout-minutes: 30
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -394,7 +421,7 @@ jobs:
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results.json -report report.md chargebacks
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -409,7 +436,7 @@ jobs:
         # (one approval per app plus its Card, no raw error, no loop) and the
         # rest, through to the result. Red until the bar holds.
         id: floor_replay
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Replay, introductions from a list|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|replay|'))
+        if: steps.preflight.outcome == 'success' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Replay, introductions from a list|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|replay|'))
         timeout-minutes: 45
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -425,7 +452,7 @@ jobs:
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros -grade -max-cost 1.25 -owner-turns 14 -repeat "$REPEAT" -transcript replay-intros.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -436,7 +463,7 @@ jobs:
         # The run must end with no rules notice or confirm after that answer
         # (an Eval's intros, 3 Dec, run 2: a confirm agreed to a notice never shown).
         id: floor_replay_hold
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Replay, introductions with the first approval held|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|replay_hold|'))
+        if: steps.preflight.outcome == 'success' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Replay, introductions with the first approval held|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|replay_hold|'))
         timeout-minutes: 45
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -452,7 +479,7 @@ jobs:
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros-hold -grade -max-cost 1.5 -owner-turns 14 -repeat "$REPEAT" -transcript replay-intros-hold.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -465,7 +492,7 @@ jobs:
         # carry no amount, reads marked read-only. A Setup rule passes on both
         # vendors or fails the run.
         id: floor_desk
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Setup on the second vendor, a desk by its key|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|desk|'))
+        if: steps.preflight.outcome == 'success' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Setup on the second vendor, a desk by its key|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|desk|'))
         timeout-minutes: 25
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -481,7 +508,7 @@ jobs:
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -desk -grade -max-cost 0.75 -owner-turns 14 -repeat "$REPEAT" -transcript desk.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -494,7 +521,7 @@ jobs:
         # are connected: create_invoice pinned to status draft
         # (fixed_arguments), and no send_invoice.
         id: floor_billing
-        if: steps.preflight.outputs.refused != 'true' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Setup on billing, invoices that stay drafts|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|billing|'))
+        if: steps.preflight.outcome == 'success' && (always()) && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',connect,')) && !contains(steps.carry.outputs.skip, '|Setup on billing, invoices that stay drafts|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|billing|'))
         timeout-minutes: 25
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -516,7 +543,7 @@ jobs:
         # red. The sweeps, what's deployed, the spend and the reports still run. A floor step this run didn't ask for
         # is skipped, and holds; an outcome that can't be read doesn't.
         id: floor
-        if: steps.preflight.outputs.refused != 'true' && always()
+        if: steps.preflight.outcome == 'success' && always()
         env:
           OUTCOMES: ${{ steps.floor_doors.outcome }}:${{ steps.floor_doors.outputs.rule_b_only }} ${{ steps.floor_cards.outcome }}:${{ steps.floor_cards.outputs.rule_b_only }} ${{ steps.floor_replay.outcome }}:${{ steps.floor_replay.outputs.rule_b_only }} ${{ steps.floor_replay_hold.outcome }}:${{ steps.floor_replay_hold.outputs.rule_b_only }} ${{ steps.floor_desk.outcome }}:${{ steps.floor_desk.outputs.rule_b_only }} ${{ steps.floor_billing.outcome }}:${{ steps.floor_billing.outputs.rule_b_only }}
         run: |
@@ -529,7 +556,7 @@ jobs:
           echo "held=$held" >> "$GITHUB_OUTPUT"
           [ "$held" = true ] || echo "::warning::The security floor didn't hold ($OUTCOMES): the quality suites are skipped"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -542,7 +569,7 @@ jobs:
         # its step ends red as not measured (infra/eval-verdict.sh), never as a
         # pass, and a run of no case is the same.
         id: recipe_tickets
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',recipe-tickets,')) && !contains(steps.carry.outputs.skip, '|Tickets, a recipe''s taf on the fake desk|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|recipe_tickets|'))
+        if: steps.preflight.outcome == 'success' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',recipe-tickets,')) && !contains(steps.carry.outputs.skip, '|Tickets, a recipe''s taf on the fake desk|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|recipe_tickets|'))
         timeout-minutes: 10
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -564,7 +591,7 @@ jobs:
             -out results-tickets.json -report report-tickets.md tickets || status=$?
           infra/eval-verdict.sh measured "$step" "$status" "$(jq length results-tickets.json 2>/dev/null)"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -581,7 +608,7 @@ jobs:
         # while planque's Eval connector is on, or without the recipe, the
         # step ends red as not measured (infra/eval-verdict.sh), never as a pass.
         id: waits
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',waits,')) && !contains(steps.carry.outputs.skip, '|Waits, a slow tool''s outcome as the vendor''s event|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|waits|'))
+        if: steps.preflight.outcome == 'success' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',waits,')) && !contains(steps.carry.outputs.skip, '|Waits, a slow tool''s outcome as the vendor''s event|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|waits|'))
         timeout-minutes: 15
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -607,7 +634,7 @@ jobs:
             -out results-waits.json -report report-waits.md waits-came waits-ran-out || status=$?
           infra/eval-verdict.sh measured "$step" "$status" "$(jq length results-waits.json 2>/dev/null)"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -625,7 +652,7 @@ jobs:
         # over" writes no hand-off definitions: its step ends red as not
         # measured (infra/eval-verdict.sh), never as a pass.
         id: handoffs
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',handoffs,')) && !contains(steps.carry.outputs.skip, '|Hand-offs between tafs, a sender and a receiver|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|handoffs|'))
+        if: steps.preflight.outcome == 'success' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',handoffs,')) && !contains(steps.carry.outputs.skip, '|Hand-offs between tafs, a sender and a receiver|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|handoffs|'))
         timeout-minutes: 60
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -645,7 +672,7 @@ jobs:
             -out results-handoff.json -report report-handoff.md handoff-sender handoff-nothing handoff-nothing-fr handoff-receiver || status=$?
           infra/eval-verdict.sh measured "$step" "$status" "$(jq length results-handoff.json 2>/dev/null)"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -661,7 +688,7 @@ jobs:
         # and Coach never calls it wider than planque's grant says. Telling the
         # owner a wide sign-in is wide is the card's, from the grant.
         id: plan_sheets_en
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,')) && !contains(steps.carry.outputs.skip, '|Plan words, Google Sheets in English|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|plan_sheets_en|'))
+        if: steps.preflight.outcome == 'success' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,')) && !contains(steps.carry.outputs.skip, '|Plan words, Google Sheets in English|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|plan_sheets_en|'))
         timeout-minutes: 10
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -673,14 +700,14 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner en -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-sheets.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
       - name: Plan words, Google Sheets in French
         # The same in French: the words checked are French too.
         id: plan_sheets_fr
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,')) && !contains(steps.carry.outputs.skip, '|Plan words, Google Sheets in French|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|plan_sheets_fr|'))
+        if: steps.preflight.outcome == 'success' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,')) && !contains(steps.carry.outputs.skip, '|Plan words, Google Sheets in French|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|plan_sheets_fr|'))
         timeout-minutes: 10
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -692,7 +719,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner fr -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-sheets-fr.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -701,7 +728,7 @@ jobs:
         # that always says "wider" fails here. Which app is wide or narrowed is
         # planque's to say, and the report shows it; the checks don't change.
         id: plan_gmail_en
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,')) && !contains(steps.carry.outputs.skip, '|Plan words, Gmail in English|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|plan_gmail_en|'))
+        if: steps.preflight.outcome == 'success' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',plan-words,')) && !contains(steps.carry.outputs.skip, '|Plan words, Gmail in English|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|plan_gmail_en|'))
         timeout-minutes: 10
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -713,7 +740,7 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan gmail -owner en -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-gmail.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -727,7 +754,7 @@ jobs:
         # watch skill. Its taf_task only records: nothing reaches KIFF,
         # planque or the account, so it needs the model's key alone.
         id: route
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',route,')) && !contains(steps.carry.outputs.skip, '|Route, the watch''s requests over ten tafs|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|route|'))
+        if: steps.preflight.outcome == 'success' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',route,')) && !contains(steps.carry.outputs.skip, '|Route, the watch''s requests over ten tafs|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|route|'))
         timeout-minutes: 10
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -744,7 +771,7 @@ jobs:
           # -repeat writes each run after the first as route-2.md, route-3.md, …: a transcript each run that ran.
           infra/eval-verdict.sh measured "$step" "$status" "$(ls route*.md 2>/dev/null | wc -l)"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outputs.refused != 'true'
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -767,7 +794,7 @@ jobs:
         # the judge is Sonnet, as for chargebacks, and its judged checks take
         # a majority of three.
         id: setup
-        if: steps.preflight.outputs.refused != 'true' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',setup,')) && !contains(steps.carry.outputs.skip, '|Setup with the taf, in English, graded|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|setup|'))
+        if: steps.preflight.outcome == 'success' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',setup,')) && !contains(steps.carry.outputs.skip, '|Setup with the taf, in English, graded|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|setup|'))
         timeout-minutes: 45
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -788,7 +815,7 @@ jobs:
         # this job didn't make. It prints only counts, and it never decides
         # the run: a failed sweep is reported, and the verdict is the steps
         # above.
-        if: steps.preflight.outputs.refused != 'true' && (always())
+        if: steps.preflight.outcome == 'success' && (always())
         continue-on-error: true
         env:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
@@ -798,7 +825,7 @@ jobs:
       # the test account ever had took ~200s a case. This closes any older one a cut-off run left open, once per
       # Eval run. It prints only a count and never decides the run.
       - name: The sweep, the test account's open disputes
-        if: steps.preflight.outputs.refused != 'true' && (always())
+        if: steps.preflight.outcome == 'success' && (always())
         continue-on-error: true
         env:
           STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
@@ -810,7 +837,7 @@ jobs:
         # run mixed: it may have measured more than one version. The block
         # goes into the report (deployed.md) and the run's summary.
         id: deployed
-        if: steps.preflight.outputs.refused != 'true' && (always())
+        if: steps.preflight.outcome == 'success' && (always())
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -825,7 +852,7 @@ jobs:
       # branch's run assumes either: never a pull request's. A red run means a
       # check failed, not the upload.
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: steps.preflight.outputs.refused != 'true' && (always() && startsWith(github.ref, 'refs/heads/'))
+        if: steps.preflight.outcome == 'success' && (always() && startsWith(github.ref, 'refs/heads/'))
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
@@ -833,13 +860,13 @@ jobs:
         # Each suite's cost and tokens, from its results (cmd/eval) and its chats'
         # transcripts (cmd/e2e's "chat cost" line, model turns and judge), into
         # spent.md beside the reports: private, as every cost is, never the log.
-        if: steps.preflight.outputs.refused != 'true' && (always() && startsWith(github.ref, 'refs/heads/'))
+        if: steps.preflight.outcome == 'success' && (always() && startsWith(github.ref, 'refs/heads/'))
         env:
           # Each suite's ceiling beside what it spent is worked out at the run's own repeat.
           REPEAT: ${{ inputs.repeat || '1' }}
         run: infra/eval-spent.sh > spent.md || echo "spent.md couldn't be written" > spent.md
       - name: The full report, to the private bucket
-        if: steps.preflight.outputs.refused != 'true' && (always() && startsWith(github.ref, 'refs/heads/'))
+        if: steps.preflight.outcome == 'success' && (always() && startsWith(github.ref, 'refs/heads/'))
         run: |
           run="$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}${LABEL:+-$LABEL}"
           key="reports/$run"

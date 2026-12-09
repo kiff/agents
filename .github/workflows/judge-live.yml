@@ -10,7 +10,11 @@ name: Judge, live
 # and the Eval, the judge's turns run on Claude in Amazon Bedrock, and only
 # from main, by hand, through the Eval role: a pull request's run, or a
 # branch's, runs nothing and says so in a notice, "live runs on main
-# (Bedrock)", where it would have spent on the Claude API.
+# (Bedrock)", where it would have spent on the Claude API. The notice is a job
+# of its own, and the live job is then skipped, never run green: a check named
+# live that passed ran the judge (or, on a fork's pull request, said it had no
+# key and its cases skipped). Until 9 Dec, the notice was a step of
+# the live job, which ended green with no judge run.
 on:
   pull_request:
     paths:
@@ -22,7 +26,20 @@ on:
 permissions:
   contents: read
 jobs:
+  # Where live doesn't run: this job says so, and live is skipped.
+  elsewhere:
+    name: live runs on main (Bedrock)
+    if: vars.EVAL_MODEL_SOURCE == 'bedrock' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: live runs on main (Bedrock)
+        run: |
+          echo "::notice title=live runs on main (Bedrock)::Not run here: while EVAL_MODEL_SOURCE is bedrock, the record's judge runs on Bedrock, by hand from main (Actions > Judge, live > Run workflow on main)."
+          echo "**live runs on main (Bedrock):** not run on this ${GITHUB_EVENT_NAME//_/ }. Dispatch *Judge, live* on main." >> "$GITHUB_STEP_SUMMARY"
   live:
+    # The judge runs, or the job is skipped (above): never a green live that ran nothing.
+    if: vars.EVAL_MODEL_SOURCE != 'bedrock' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Only this job may ask GitHub for an OIDC token, for the Eval role on Bedrock.
@@ -30,21 +47,13 @@ jobs:
       contents: read
       id-token: write
     env:
-      # bedrock: on main with the variable set; elsewhere with it set, nothing
-      # runs (elsewhere); without it, the Claude API, as before.
-      WHERE: ${{ vars.EVAL_MODEL_SOURCE != 'bedrock' && 'anthropic' || github.ref == 'refs/heads/main' && 'bedrock' || 'elsewhere' }}
+      # bedrock: on main with the variable set; without it, the Claude API, as before.
+      WHERE: ${{ vars.EVAL_MODEL_SOURCE != 'bedrock' && 'anthropic' || 'bedrock' }}
     steps:
-      - name: live runs on main (Bedrock)
-        if: env.WHERE == 'elsewhere'
-        run: |
-          echo "::notice title=live runs on main (Bedrock)::Not run here: while EVAL_MODEL_SOURCE is bedrock, the record's judge runs on Bedrock, by hand from main (Actions > Judge, live > Run workflow on main)."
-          echo "**live runs on main (Bedrock):** not run on this ${GITHUB_EVENT_NAME//_/ }. Dispatch *Judge, live* on main." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.WHERE != 'elsewhere'
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: env.WHERE != 'elsewhere'
         with:
           go-version-file: go.mod
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
@@ -53,7 +62,6 @@ jobs:
           role-to-assume: ${{ secrets.AWS_EVAL_ROLE }}
           aws-region: eu-west-1
       - name: The record's judge keeps a limit to its tool and kind
-        if: env.WHERE != 'elsewhere'
         env:
           E2E_REGRADE: "1"
           ANTHROPIC_API_KEY: ${{ env.WHERE == 'anthropic' && secrets.ANTHROPIC_API_KEY || '' }}
