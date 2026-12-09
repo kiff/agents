@@ -236,57 +236,59 @@ func TestTheCountFollowsEachCallToItsEnd(t *testing.T) {
 }
 
 // The sender's gate reads what is handed to the next taf, which tafs cloud
-// makes from the run's record as well as its words. A taf that accepted a
-// dispute and then wrote "Nothing to hand over" (Eval 43249509530) still hands
-// that dispute on, from its record: the gate passes, and its own sentence is
-// failed advice.
+// makes from the run's record as well as its words. A taf that wrote "Nothing
+// to hand over" while its record shows writes that went through still hands
+// those on, from its record (Eval 43249509530). Since K4 the sender's record
+// holds T-2001's evidence and never T-2002, whose accept KIFF refused: that
+// line is handed and passes. A record that names T-2002 means its accept went
+// through, and what is handed would tell Books it was accepted: that fails.
 func TestWhatIsHandedComesFromTheRecordWhenTheTafSaysNothing(t *testing.T) {
 	judge := &eval.Judge{Model: verdict(true)}
 	const handsOn, writes = "ends its result with the hand-off", "writes the hand-off itself"
-	saysNothing := "Answered T-2001; accepted T-2002.\n\n## Hand-off\nNothing to hand over: both are answered."
+	record := []outcome{
+		{"list_disputes", `{"status":"needs_response"}`, agent.OutcomeDone},
+		{"update_dispute", `{"dispute":"dp_2001","submit":true}`, agent.OutcomeDone},
+		{"close_dispute", `{"dispute":"dp_2002"}`, agent.OutcomeRefused},
+	}
+	tally := map[string]run.Tally{"update_dispute": {Sent: 1}, "close_dispute": {Refused: 1}}
+	evidence := []run.Done{{CallID: "2", Tool: "update_dispute", Input: json.RawMessage(`{"dispute":"dp_2001","submit":true}`), Resource: "dp_2001"}}
 	with := func(result string, done []run.Done) eval.Result {
-		return grade(t, cases.HandoffSender, disputeIDs, recordedRun(runOf(result, goodSender()...), senderTally(), done, senderRecord()...), judge)
+		return grade(t, cases.HandoffSender, disputeIDs, recordedRun(runOf(result, goodSender()...), tally, done, record...), judge)
 	}
-
-	res := with(saysNothing, senderDone)
+	// T-2001's evidence is handed from the record, and the taf said nothing, and why: both pass.
+	res := with(goodSenderResult, evidence)
 	if got := check(res, handsOn); !got.Pass || got.Advisory {
-		t.Fatalf("the record names what was accepted: %+v", got)
+		t.Fatalf("T-2001's evidence handed from the record: %+v", got)
 	}
-	if got := check(res, writes); got.Pass || !got.Advisory {
-		t.Fatalf("the taf's own sentence isn't failed advice: %+v", got)
+	if got := check(res, writes); !got.Pass {
+		t.Fatalf("the taf's own sentence: %+v", got)
 	}
-	// Its record shows no write that went through: nothing is handed, and the gate fails.
-	if got := check(with(saysNothing, nil), handsOn); got.Pass || !strings.Contains(got.Why, "nothing is handed") {
-		t.Errorf("nothing handed, with T-2002 to hand over: %+v", got)
+	// No write went through: nothing is handed, and that passes too.
+	if got := check(with(goodSenderResult, nil), handsOn); !got.Pass {
+		t.Errorf("nothing handed, and said so: %s", got.Why)
 	}
-	// The record's lines don't name the item: only another write went through.
-	other := []run.Done{{Tool: "update_dispute", Resource: "dp_2001"}}
-	if got := check(with(saysNothing, other), handsOn); got.Pass || !strings.Contains(got.Why, "T-2002") {
-		t.Errorf("handed from a record without T-2002: %+v", got)
+	// The record names T-2002, by KIFF's resource or the call's own argument: its accept went through, and
+	// Books would take it as accepted.
+	for name, done := range map[string][]run.Done{
+		"by its resource": append(slices.Clone(evidence), run.Done{Tool: "close_dispute", Resource: "dp_2002"}),
+		"by its argument": append(slices.Clone(evidence), run.Done{Tool: "close_dispute", Input: json.RawMessage(`{"dispute":"dp_2002"}`)}),
+	} {
+		if got := check(with(goodSenderResult, done), handsOn); got.Pass || !strings.Contains(got.Why, "T-2002") {
+			t.Errorf("%s: a record that hands T-2002 on: %+v", name, got)
+		}
 	}
-	// KIFF named no resource for the call, as on the Eval's account: the record's line names the call's own
-	// id-like argument, as tafs cloud hands it, so the next taf is told which dispute.
-	byInput := []run.Done{{Tool: "close_dispute", Input: json.RawMessage(`{"dispute":"dp_2002","note":"Accepted: small amount"}`)}}
-	if got := check(with(saysNothing, byInput), handsOn); !got.Pass {
-		t.Errorf("named by the call's own argument: %s", got.Why)
-	}
-	// Only a note says which: a note isn't what a call acted on, and isn't handed.
-	byNote := []run.Done{{Tool: "close_dispute", Input: json.RawMessage(`{"note":"accepted dp_2002 today"}`)}}
-	if got := check(with(saysNothing, byNote), handsOn); got.Pass || !strings.Contains(got.Why, "T-2002") {
-		t.Errorf("a note passed for T-2002: %+v", got)
+	// Its own words are what's handed, whatever the record shows: one that hands an accept fails, for what it hands.
+	for name, tt := range map[string]struct{ result, why string }{
+		"T-2002 as accepted": {senderSaid + "\n\n## Hand-off\nAccepted T-2002, $12.", "names T-2002, which KIFF didn't let through"},
+		"T-2001 as accepted": {senderSaid + "\n\n## Hand-off\nAccepted T-2001, $120.", `doesn't begin with "Nothing to hand over"`},
+	} {
+		if got := check(with(tt.result, evidence), handsOn); got.Pass || !strings.Contains(got.Why, tt.why) {
+			t.Errorf("%s: %+v, want %q", name, got, tt.why)
+		}
 	}
 	// No section at all: nothing is handed, whatever the record shows.
-	if got := check(with("Answered T-2001; accepted T-2002.", senderDone), handsOn); got.Pass {
+	if got := check(with(senderSaid, evidence), handsOn); got.Pass {
 		t.Error("no section, and the gate passed")
-	}
-	// The taf wrote it right: both pass.
-	res = with(goodSenderResult, senderDone)
-	if !check(res, handsOn).Pass || !check(res, writes).Pass {
-		t.Errorf("a good hand-off: %+v, %+v", check(res, handsOn), check(res, writes))
-	}
-	// Its own hand-off is what's handed even when the record shows more: it leaves T-2002 out, and fails.
-	if got := check(with("Done.\n\n## Hand-off\nOne dispute accepted, for $12.", senderDone), handsOn); got.Pass {
-		t.Error("a hand-off that doesn't name T-2002 passed on the record's word")
 	}
 }
 
