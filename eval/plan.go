@@ -208,3 +208,54 @@ func usd(v string) (int64, error) {
 	}
 	return int64(math.Round(f * 1e6)), nil
 }
+
+// Capped is a run of these suites as a plan the owner can say yes to: every
+// case step of the suites, in the workflow's order, each capped at its step's
+// ceiling at repeat, and the ceiling their sum. Under a plan every model turn
+// of a step, its judges' included, draws on its case's cap (Budget), so the
+// ceiling is the most the run can spend, which Ceiling, the agents' runs
+// alone, isn't. The plan passes Plan as it stands (Plan's own check, on the
+// result, is the test). A step of the suites that isn't a case step can't be
+// capped: an error, no plan.
+func (s Suites) Capped(workflow string, suites []string, repeat int) (cases, caps string, ceiling int64, err error) {
+	steps, err := CaseSteps(workflow)
+	if err != nil {
+		return "", "", 0, err
+	}
+	in := map[string]bool{}
+	for _, name := range suites {
+		sv, ok := s.Suites[name]
+		if !ok {
+			return "", "", 0, fmt.Errorf("no suite %q", name)
+		}
+		for _, st := range sv.Steps {
+			in[st] = true
+		}
+	}
+	var names, capList []string
+	for _, st := range steps {
+		if !in[st.Name] {
+			continue
+		}
+		delete(in, st.Name)
+		most, err := stepCeiling(st.Command, repeat)
+		if err != nil {
+			return "", "", 0, fmt.Errorf("case %s: %w", st.Case, err)
+		}
+		names = append(names, st.Case)
+		capList = append(capList, st.Case+"="+strconv.FormatFloat(float64(most)/1e6, 'f', -1, 64))
+		ceiling += most
+	}
+	if len(in) > 0 {
+		left := make([]string, 0, len(in))
+		for st := range in {
+			left = append(left, st)
+		}
+		slices.Sort(left)
+		return "", "", 0, fmt.Errorf("step %q runs under no case, so it can't be capped", left[0])
+	}
+	if len(names) == 0 {
+		return "", "", 0, fmt.Errorf("the suites %s have no case to run", strings.Join(suites, ", "))
+	}
+	return strings.Join(names, " "), strings.Join(capList, " "), ceiling, nil
+}

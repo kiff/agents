@@ -38,11 +38,13 @@ func TestTheFloorRunsFirstAndAFailureSkipsTheQualitySuites(t *testing.T) {
 	if !ok {
 		t.Fatalf("eval.yml has no %q step", check)
 	}
-	if !strings.Contains(held, "id: floor\n") || !strings.Contains(held, "if: steps.preflight.outputs.refused != 'true' && always()") ||
+	if !strings.Contains(held, "id: floor\n") || !strings.Contains(held, "if: steps.preflight.outcome == 'success' && always()") ||
 		!strings.Contains(held, `echo "held=$held" >> "$GITHUB_OUTPUT"`) || !strings.Contains(held, "success:*|skipped:*|failure:true) ;; *) held=false") {
 		t.Fatalf("%q doesn't decide held from the floor's outcomes:\n%s", check, held)
 	}
-	outcomes := regexp.MustCompile(`steps\.([a-z_]+)\.outcome`).FindAllStringSubmatch(held, -1)
+	// The floor's outcomes, as its env reads them (its if reads the preflight's too, which isn't the floor's).
+	outcomesLine := regexp.MustCompile(`(?m)^          OUTCOMES: .*$`).FindString(held)
+	outcomes := regexp.MustCompile(`steps\.([a-z_]+)\.outcome`).FindAllStringSubmatch(outcomesLine, -1)
 	read := map[string]bool{}
 	for _, m := range outcomes {
 		read[m[1]] = true
@@ -93,6 +95,22 @@ func TestTheFloorRunsFirstAndAFailureSkipsTheQualitySuites(t *testing.T) {
 	}
 	if n != len(read) || !strings.Contains(held, "[ $# = "+strconv.Itoa(n)+" ] || held=false") {
 		t.Errorf("%q reads %d outcomes, and the floor has %d steps", check, len(read), n)
+	}
+	// A floor that failed takes no fresh Bedrock credentials either: each refresh after the check asks held, as the
+	// quality suites do, and each before it doesn't, as the floor's own steps run whatever the one before did.
+	refreshes := 0
+	for i, part := range strings.Split(s, "\n      - ")[1:] {
+		if !strings.HasPrefix(part, "uses: aws-actions/configure-aws-credentials@") || !strings.Contains(part, "env.AGENTS_MODEL_SOURCE == 'bedrock'") {
+			continue
+		}
+		refreshes++
+		asks := strings.Contains(part, "if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'\n")
+		if after := i > at[check]; after != asks {
+			t.Errorf("the Bedrock refresh at step %d (the check is step %d) asks the floor's held: %v:\n%s", i, at[check], asks, part)
+		}
+	}
+	if refreshes < 2 {
+		t.Errorf("only %d Bedrock refreshes found", refreshes)
 	}
 	const gate = "A floor failure skips the quality suites"
 	body, ok := steps[gate]

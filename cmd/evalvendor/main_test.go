@@ -365,10 +365,12 @@ func TestTheEvalChecksTheVendorBeforeItSpends(t *testing.T) {
 		}
 	}
 	// Every step after it that spends (a model's turns, a suite) runs only if
-	// the preflight didn't refuse.
+	// the preflight held: its outcome, never its refused output, which a
+	// preflight that was skipped (a tafs_ref that isn't a commit stops the
+	// step before it) or that failed before writing it leaves empty.
 	for i, s := range steps[pre+1:] {
 		if (strings.Contains(s, "go run ./cmd/e2e") || strings.Contains(s, "go run ./cmd/eval ") || strings.Contains(s, "ANTHROPIC_API_KEY")) &&
-			!strings.Contains(s, "steps.preflight.outputs.refused != 'true'") {
+			!strings.Contains(s, "steps.preflight.outcome == 'success'") {
 			t.Errorf("step %q spends whatever the preflight said", names[pre+1+i])
 		}
 	}

@@ -34,8 +34,10 @@ func TestTheEvalRunsInSuitesAndOnlyAFullVerdictCountsForTheUpgrade(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(s, "      suites:\n") || !strings.Contains(s, `default: "all"`) {
-		t.Fatal("eval.yml has no suites input defaulting to all")
+	// A dispatch names its suites, all included: nothing by default, and a dispatch with neither suites nor
+	// cases refuses to start (TestADispatchNamesItsSuitesOrItsCases).
+	if !strings.Contains(s, "      suites:\n") || strings.Contains(s, `default: "all"`) {
+		t.Fatal("eval.yml has no suites input, or one that defaults to all")
 	}
 	// Its name says so, as it does an override or another repeat, which
 	// eval-carry.sh leaves out of the earlier runs.
@@ -247,24 +249,36 @@ func TestARunAtAnotherRepeatNeverOpensTheGate(t *testing.T) {
 	}
 }
 
-// The daily follow dispatches, prices and advises at the bar's repeat of 1
-// and no other: a run of some suites at another repeat is refused at the
-// start, and a run of all at another repeat ends red, so a follow at 3 would
-// measure nothing and point the owner at a run three times the price.
-func TestTheFollowDispatchesAtTheBar(t *testing.T) {
+// The daily follow plans and prices at the bar's repeat of 1 and no other: a
+// run of some suites at another repeat is refused at the start, and a run of
+// all at another repeat ends red, so a follow at 3 would measure nothing and
+// point the owner at a run three times the price. It dispatches nothing: it
+// writes the plan, each case under a cap, for the owner's yes.
+func TestTheFollowPlansAtTheBarAndDispatchesNothing(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval-follow.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(b)
 	for _, want := range []string{
-		`gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites="$suites" -f repeat=1`,
-		`-ceiling -asked "$suites" -repeat 1)`,
-		`-ceiling -asked all -repeat 1 ||`,
-		"suites all, repeat 1 and tafs_ref",
+		`dispatch="gh workflow run eval.yml --repo $GITHUB_REPOSITORY --ref main -f tafs_ref=$main -f suites=\"$suites\" -f cases=\"$cases\" -f caps=\"$caps\" -f ceiling=$ceiling -f repeat=1"`,
+		`plan=$("$RUNNER_TEMP/evalsuites" -capped -asked "$suites" -repeat 1)`,
+		`-capped -asked all -repeat 1 |`,
+		"the judges' included, draws on its case's cap",
+		"  actions: read\n",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("eval-follow.yml doesn't hold %q", want)
+		}
+	}
+	// Nothing it runs dispatches: the gh workflow run is only written, in the plan, and the token can't dispatch.
+	if strings.Contains(s, "actions: write") {
+		t.Error("the follow's token may dispatch (actions: write)")
+	}
+	for _, line := range strings.Split(s, "\n") {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "gh workflow") || strings.Contains(l, "/dispatches") || strings.Contains(l, "&& gh workflow") || strings.Contains(l, "; gh workflow") {
+			t.Errorf("the follow dispatches: %s", l)
 		}
 	}
 	for _, line := range strings.Split(s, "\n") {
