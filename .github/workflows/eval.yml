@@ -21,10 +21,11 @@ run-name: ${{ format('Eval{0}{1}{2}{3}{4}', inputs.suites != '' && inputs.suites
 # written by a role that may only put reports there (infra/aws.sh). The log
 # names only the report's key.
 #
-# By hand, and by the daily follow (eval-follow.yml) when what the model sees of
-# kiff/tafs changed: never on a schedule of its own. A run of every suite is the
-# owner's to ask for (eval/suites.json's purpose). It doesn't gate pull requests:
-# it spends money and depends on live services.
+# By hand only, on the owner's yes to its plan: never on a schedule, and never
+# by another workflow. The daily follow (eval-follow.yml) writes the plan when
+# what the model sees of kiff/tafs changed, and dispatches nothing. A run of
+# every suite is the owner's to ask for (eval/suites.json's purpose). It
+# doesn't gate pull requests: it spends money and depends on live services.
 on:
   workflow_dispatch:
     inputs:
@@ -79,7 +80,7 @@ on:
         type: boolean
         default: false
       # The kiff/tafs commit to measure, in place of eval/tafs.ref: what the
-      # daily follow (eval-follow.yml) dispatches when tafs main's definition
+      # daily follow's plan (eval-follow.yml) names when tafs main's definition
       # sources moved past what the last Eval measured. The run's title then
       # ends ", tafs <sha>": kiff/tafs' Upgrade gate reads the commit a run
       # measured from there (else eval/tafs.ref at the run's commit), and so do

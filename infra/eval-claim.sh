@@ -4,8 +4,8 @@
 # tafs_ref, eval.yml's run-name) at its agents commit (so the same
 # eval/tafs.ref). The run is refused when an earlier run of the same plan is
 # queued or running, or started spending (its "Can this run open the gate?"
-# held) in the last 24 hours. Two dispatches of one plan once ran twice and
-# both were charged. A run not completed a day after it was made never will
+# held) in the last 24 hours: without the claim, a second dispatch of a plan
+# runs it again, and spends again. A run not completed a day after it was made never will
 # (eval-follow.yml says why), so it doesn't hold the plan.
 #
 #	infra/eval-claim.sh RUN_ID COMMIT AGAIN

@@ -186,4 +186,12 @@ func TestARunOfSomeSuitesIsWrittenAsAPlanWithCaps(t *testing.T) {
 	if _, _, _, err := s.Capped(broken, []string{"connect"}, 1); err == nil {
 		t.Error("a step with no case id was planned")
 	}
+	// A suite's step that runs no model turn CaseSteps knows (here, desk's chat without -setup) has no case to cap.
+	noCase := strings.Replace(w, "-setup defs/setup.json -desk ", "-desk ", 1)
+	if noCase == w {
+		t.Fatal("desk's command changed: update this test")
+	}
+	if _, _, _, err := s.Capped(noCase, []string{"connect"}, 1); err == nil || !strings.Contains(err.Error(), "runs under no case") {
+		t.Errorf("a suite's step under no case was planned: %v", err)
+	}
 }
