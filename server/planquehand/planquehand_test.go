@@ -30,7 +30,7 @@ var (
 
 // The shared vector: planque's own stepkey.SignBody made sig over body with
 // the test key whose private half is sha256("planque hand_answered test
-// vector, not a real key"), in no account (qa-kiff's (f)).
+// vector, not a real key"), in no account.
 const (
 	vectorSPKI = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBNzCZc0R6NX53aF2_I5TP5M5gH3j7cVHBcNfB7Z2H218oszSqOzC-_HQ-OKr60bFTKjL5nt49bh7k3E-PZW4sg"
 	vectorBody = `{"answer":"done","at":"2026-12-09T20:30:00Z","hand":"hnd_4kq7","run":"run_9f2c","tenant":"t1"}`
