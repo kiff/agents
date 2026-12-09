@@ -29,7 +29,10 @@ var ErrCapReached = errors.New("cap reached")
 // run together). Each turn that starts holds the largest turn so far until
 // it ends, when its real cost is counted instead. A turn larger than any
 // before it can pass Cap by that excess: a turn's cost is known once it has
-// run. A turn whose request carries no price can't be counted, so it never
+// run. So can turns that start together before any turn has ended: each
+// holds the largest so far, 0 at a step's start, so N of them at once there
+// can pass Cap by N turns (no step starts with turns at once today: a
+// judge's votes come after the agent's turns). A turn whose request carries no price can't be counted, so it never
 // starts.
 type Budget struct {
 	Cap int64

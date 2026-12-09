@@ -164,3 +164,63 @@ func TestTurnsAtOnceEachHoldTheirRoom(t *testing.T) {
 		t.Errorf("held %d after every turn ended, want 0", b.held)
 	}
 }
+
+// failing answers its turn with what it used and an error, as a stream cut
+// off mid-way does: the provider bills what the turn used.
+type failing struct{ cost int64 }
+
+func (f failing) Turn(context.Context, model.Request, func(string)) (model.Reply, error) {
+	return model.Reply{Usage: model.Usage{InputTokens: f.cost}}, errors.New("the stream was cut off")
+}
+
+// A turn that failed still costs what it used: it's counted, and once it
+// fills the cap the next turn is refused.
+func TestAFailedTurnIsCountedToo(t *testing.T) {
+	b, _ := NewBudget(1)
+	req := model.Request{Price: budgetPrice}
+	if _, err := b.Model(failing{cost: 1_000_000}).Turn(context.Background(), req, nil); err == nil || errors.Is(err, ErrCapReached) {
+		t.Fatalf("the failing turn: %v, want its own error", err)
+	}
+	if b.Spent() != 1_000_000 {
+		t.Fatalf("spent %d, want the failed turn's 1,000,000", b.Spent())
+	}
+	inner := &priced{costs: []int64{1}}
+	if _, err := b.Model(inner).Turn(context.Background(), req, nil); !errors.Is(err, ErrCapReached) {
+		t.Fatalf("the turn after: %v, want cap reached", err)
+	}
+	if inner.turns != 0 {
+		t.Error("the turn after a failed one that filled the cap reached the model")
+	}
+}
+
+// Once the budget refused a turn, it refuses every turn after it, even one
+// with room: the step has stopped, as "cap reached".
+func TestARefusalStopsTheStepForGood(t *testing.T) {
+	b, _ := NewBudget(1)
+	if _, err := b.Model(&priced{costs: []int64{1}}).Turn(context.Background(), model.Request{}, nil); !errors.Is(err, ErrCapReached) {
+		t.Fatalf("an unpriced turn: %v, want refused", err)
+	}
+	inner := &priced{costs: []int64{1}}
+	if _, err := b.Model(inner).Turn(context.Background(), model.Request{Price: budgetPrice}, nil); !errors.Is(err, ErrCapReached) {
+		t.Fatalf("a priced turn after the refusal, with all the room left: %v, want refused", err)
+	}
+	if inner.turns != 0 {
+		t.Error("a turn after the refusal reached the model")
+	}
+}
+
+// A step that spent its whole cap starts no turn, even when every turn so far
+// cost nothing, so the largest is 0.
+func TestASpentCapStartsNothing(t *testing.T) {
+	b, _ := NewBudget(1)
+	b.mu.Lock()
+	b.spent = 1_000_000
+	b.mu.Unlock()
+	inner := &priced{costs: []int64{0}}
+	if _, err := b.Model(inner).Turn(context.Background(), model.Request{Price: budgetPrice}, nil); !errors.Is(err, ErrCapReached) {
+		t.Fatalf("a turn at the cap: %v, want refused", err)
+	}
+	if inner.turns != 0 {
+		t.Error("a turn at the cap reached the model")
+	}
+}

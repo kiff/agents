@@ -356,9 +356,15 @@ to make by hand. A run of every suite is the owner's to ask for.
   the step, its agents', its tafs' and its judges', across every run and
   repeat. A run's `-max-cost` caps one run only, a chat makes one for each
   owner turn, and the judges are in neither, so only the budget bounds a step.
-  - **When a turn starts:** only while what's spent, plus the largest turn so
-    far, stays within the cap. A turn larger than any before it can pass the
-    cap by that excess. A turn with no price never starts.
+  - **When a turn starts:** only while what's spent, plus what the running
+    turns hold, plus the largest turn so far, stays within the cap. Each turn
+    holds the largest so far until it ends, so turns at once (a judge's
+    votes) can't pass it together.
+  - **What can still pass the cap:** a turn larger than any before it, by that
+    excess, and turns that start together before any has ended, each holding
+    nothing at a step's start.
+  - **A turn with no price never starts.** A failed turn is counted for what
+    it used. Once a turn is refused, none starts after it.
   - **When the cap is reached:** the step stops and ends red as `cap reached`,
     naming the cap and never the spend. Nothing after it is graded, averaged
     or held to the baseline.
