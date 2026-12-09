@@ -122,7 +122,7 @@ func RuleBOutput(getenv func(string) string) string {
 }
 
 // RuleBOnly reports whether a suite run repeat times failed only as the
-// owner's rule B allows: at the bar's repeat of 3, with exactly one miss,
+// owner's rule B allowed: at repeat 3, with exactly one miss,
 // RuleBCheck's, in one run, and nothing else failed or broken. misses is
 // RunMisses: every graded check that failed, once per run, whatever the bar
 // or a known miss lets through, as kiff/tafs' upgrade-rule-b.sh reads them. A

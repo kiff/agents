@@ -246,3 +246,39 @@ func TestARunAtAnotherRepeatNeverOpensTheGate(t *testing.T) {
 		t.Errorf("%q doesn't end the run red:\n%s", name, body)
 	}
 }
+
+// The daily follow dispatches, prices and advises at the bar's repeat of 1
+// and no other: a run of some suites at another repeat is refused at the
+// start, and a run of all at another repeat ends red, so a follow at 3 would
+// measure nothing and point the owner at a run three times the price.
+func TestTheFollowDispatchesAtTheBar(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval-follow.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		`gh workflow run eval.yml --repo "$GITHUB_REPOSITORY" --ref main -f tafs_ref="$main" -f suites="$suites" -f repeat=1`,
+		`-ceiling -asked "$suites" -repeat 1)`,
+		`-ceiling -asked all -repeat 1 ||`,
+		"suites all, repeat 1 and tafs_ref",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("eval-follow.yml doesn't hold %q", want)
+		}
+	}
+	for _, line := range strings.Split(s, "\n") {
+		for _, f := range strings.Fields(line) {
+			f = strings.Trim(f, `"();,`)
+			if v, ok := strings.CutPrefix(f, "repeat="); ok && v != "1" {
+				t.Errorf("the follow passes repeat=%s: %s", v, line)
+			}
+		}
+		if i := strings.Index(line, "-repeat "); i >= 0 && !strings.HasPrefix(line[i+len("-repeat "):], "1") {
+			t.Errorf("the follow prices at another repeat: %s", line)
+		}
+		if strings.Contains(line, "repeat 3") || strings.Contains(line, "repeat of 3") {
+			t.Errorf("the follow still says repeat 3: %s", line)
+		}
+	}
+}
