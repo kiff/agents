@@ -901,10 +901,11 @@ func maySend(r ToolResultBody) bool {
 	return !r.NotMade && r.MaySend()
 }
 
-// doneOf is r, a call that acted and went through, with its input, as the run
+// doneOf is r, a call that acted and went through, with its input and the
+// status the app's answer gives what it acted on (run.StatusOf), as the run
 // keeps it.
 func doneOf(r ToolResultBody, input json.RawMessage) run.Done {
-	return run.Done{CallID: r.CallID, Tool: r.Tool, Input: input, Resource: r.Resource, Invocation: r.Invocation}
+	return run.Done{CallID: r.CallID, Tool: r.Tool, Input: input, Resource: r.Resource, Invocation: r.Invocation, Status: run.StatusOf(r.Text)}
 }
 
 // requirement is the requirement of r's call id.
