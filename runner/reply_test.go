@@ -158,3 +158,25 @@ func TestACancelledRunWithAQuestionEndsCancelled(t *testing.T) {
 		t.Fatalf("a cancelled run with a question ended %s (%q), %v; want CANCELLED, not stopped waiting", got.Status, got.Error, err)
 	}
 }
+
+// Decided by the card's type alone, never its words: two unrelated
+// questions, one in English with choices and one in Spanish with none,
+// wait the same day and stop the run the same way when they lapse.
+func TestTwoUnrelatedQuestionsWaitAndLapseTheSame(t *testing.T) {
+	for _, q := range []string{
+		sizeQuestion,
+		`{"type":"ask_owner","id":"nota","text":"¿Qué debe decir la nota del pedido?"}`,
+	} {
+		f := newFixture(t, use("s1", "show", q), say("…"), say("unused"))
+		f.extra = append(f.extra, show.New(show.AskOwner))
+		r := f.start(server.Start{Input: "Go on.", Requester: ana})
+		got, _ := f.r.Execute(ctx, "t1", r.ID, nil)
+		if len(got.Requirements) != 1 || !got.Requirements[0].Reply || !got.Requirements[0].Expires.Equal(f.clock.now().Add(run.ReplyWait)) {
+			t.Fatalf("%s waits on %+v", q, got.Requirements)
+		}
+		f.clock.add(run.ReplyWait + time.Second)
+		if got, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Cancelled || got.Error != runner.FailedNoReply {
+			t.Fatalf("%s lapsed to %s (%q), %v", q, got.Status, got.Error, err)
+		}
+	}
+}
