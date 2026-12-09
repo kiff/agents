@@ -120,22 +120,67 @@ func checkedFrom(body map[string]any) (draftChecked, error) {
 	if !said && str("outcome") != "read_again" {
 		return draftChecked{}, errors.New("tafs cloud's check didn't say checked_on_read: it needs kiff/tafs#1095 deployed")
 	}
+	checked, err := outcomeFrom(body)
+	checked.CheckedOnRead = onRead
+	return checked, err
+}
+
+// outcomeFrom reads a check's outcome, the same on both check routes: ok with
+// the version checked, a refusal with Approve's answer and code, or a read
+// again, which fails the step with its code.
+func outcomeFrom(body map[string]any) (draftChecked, error) {
+	str := func(k string) string { s, _ := body[k].(string); return s }
 	switch str("outcome") {
 	case "ok":
 		if str("version") == "" {
 			return draftChecked{}, errors.New("tafs cloud's check said ok with no version")
 		}
-		return draftChecked{OK: true, Version: str("version"), CheckedOnRead: onRead}, nil
+		return draftChecked{OK: true, Version: str("version")}, nil
 	case "answered":
 		if !strings.HasPrefix(str("answer"), "failed: ") && !strings.HasPrefix(str("answer"), "already approved") {
 			return draftChecked{}, fmt.Errorf("tafs cloud's check answered %q, not a refusal", str("answer"))
 		}
 		redraft, _ := body["redraft"].(bool)
-		return draftChecked{Answer: str("answer"), Code: str("code"), Redraft: redraft, CheckedOnRead: onRead}, nil
+		return draftChecked{Answer: str("answer"), Code: str("code"), Redraft: redraft}, nil
 	case "read_again":
 		return draftChecked{}, fmt.Errorf("tafs cloud's check said to read the draft again (%s)", str("code"))
 	}
 	return draftChecked{}, fmt.Errorf("tafs cloud's check answered outcome %q", str("outcome"))
+}
+
+// noAppCheckRoute is tafs cloud's check of a taf with no app's draft (an
+// approval with a draft and no grant): Approve's own checks on it (kiff/tafs
+// approval.ts checkNoApp, decideNoApp's), with nothing signed.
+const noAppCheckRoute = "POST /v1/connect/drafts/{draft}/check"
+
+// checkNoAppDraft asks tafs cloud whether Approve would sign a taf with no
+// app's draft, at version. The approval card it checks is the one the chat
+// shows for that draft (checkConversation), which must carry no grant; an
+// empty conversation is refused as another card's draft would be. planque's
+// grants are read with the phone's own signed read: a taf whose agent has a
+// connection is never approved with no app.
+func (t *test) checkNoAppDraft(ctx context.Context, draft, version string) (draftChecked, error) {
+	proof, err := t.phone.GrantsProof(ctx)
+	if err != nil {
+		return draftChecked{}, err
+	}
+	conversation, err := t.checkConversation(ctx)
+	if err != nil {
+		return draftChecked{}, err
+	}
+	if conversation == nil {
+		conversation = []session.Event{}
+	}
+	cloud := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: bearerAuth(t.cfg.session)}
+	a, err := cloud.DoWith(ctx, http.MethodPost, "/v1/connect/drafts/"+url.PathEscape(draft)+"/check",
+		map[string]any{"shown_draft": version, "conversation": conversation}, http.Header{"Planque-Device-Signature": {proof}})
+	if err != nil {
+		return draftChecked{}, fmt.Errorf("tafs cloud's check of the draft with no app: %w", err)
+	}
+	if err := a.Err(); err != nil {
+		return draftChecked{}, fmt.Errorf("tafs cloud's check of the draft with no app: %w", err)
+	}
+	return outcomeFrom(a.Body)
 }
 
 // grantOf is the grant of this run that agent's Card covers: a version's

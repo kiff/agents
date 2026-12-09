@@ -108,3 +108,52 @@ func TestTheDeclinedSignInsAreInThePublicLog(t *testing.T) {
 		t.Fatalf("scenario doesn't print the declined sign-ins to the run's log beside the refused drafts (refused %d, managed %d)", refused, managed)
 	}
 }
+
+// Connect, Eval part 1: the same pending grant was declined again at every
+// turn (a run's cards carry on across the owner's turns), so the public log
+// counted turns, not offers. A declined card is answered by its grant now;
+// a new grant for the same app is a new offer, still declined and counted.
+func TestADeclinedSignInIsAnsweredByItsGrantAndANewOfferIsStillShown(t *testing.T) {
+	grants := `{"grants":[
+		{"id":"g_sheets","status":"pending","request":{"kind":"provider","connector":{"provider":"composio","toolkit":"googlesheets","title":"Google Sheets"}}},
+		{"id":"g_sheets_2","status":"pending","request":{"kind":"provider","connector":{"provider":"composio","toolkit":"googlesheets","title":"Google Sheets"}}}
+	]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(grants))
+	}))
+	defer srv.Close()
+	tt := &test{tenant: "t1", out: &redacting{w: io.Discard, ci: true}, cfg: config{log: io.Discard},
+		phone: &phone{Planque: &client{Base: srv.URL, HTTP: srv.Client()}, Tenant: "t1"}}
+	ctx := context.Background()
+	first := component{Type: "approval", ID: "c1", Grant: "g_sheets"}
+	if tt.declinedAlready(first) {
+		t.Fatal("declined before the owner said anything")
+	}
+	if w := tt.ownerWords(ctx, first); !strings.Contains(w, "I don't use Google Sheets") {
+		t.Fatalf("the owner's answer: %q", w)
+	}
+	// Shown again next turn, by the same id or another card for the same grant: answered already.
+	for _, again := range []component{first, {Type: "sign_in", ID: "c9", Grant: "g_sheets"}} {
+		if !tt.declinedAlready(again) {
+			t.Fatalf("%+v not answered by its grant", again)
+		}
+	}
+	// A new grant for the same app is a new offer: not answered, declined again, counted again.
+	second := component{Type: "approval", ID: "c2", Grant: "g_sheets_2"}
+	if tt.declinedAlready(second) {
+		t.Fatal("a new grant was taken for the declined one")
+	}
+	if w := tt.ownerWords(ctx, second); !strings.Contains(w, "I don't use Google Sheets") {
+		t.Fatalf("the owner's answer to the new offer: %q", w)
+	}
+	if len(tt.managedOffers) != 2 || !tt.declinedAlready(second) {
+		t.Fatalf("offers %v", tt.managedOffers)
+	}
+	// A card that isn't an approval or a sign-in, or carries no grant, is never taken for one.
+	for _, c := range []component{{Type: "result", ID: "r1", Grant: "g_sheets"}, {Type: "approval", ID: "c3"}} {
+		if tt.declinedAlready(c) {
+			t.Fatalf("%+v taken as declined", c)
+		}
+	}
+}

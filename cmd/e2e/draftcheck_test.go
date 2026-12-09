@@ -38,6 +38,9 @@ type fakeCloud struct {
 	confirm map[string]string // KIFF's confirm body
 	proofOK bool
 	status  int // the check route's status, 200 when 0
+	// confirmStatus is KIFF's status for a confirm, 200 when 0: 409 when the
+	// draft moved past the version confirmed.
+	confirmStatus int
 
 	// onRead is what tafs cloud answers as checked_on_read, by grant, where
 	// the answer doesn't say it: the cards that sign the Card.
@@ -86,6 +89,11 @@ func (f *fakeCloud) servers(t *testing.T) (cloud, planque, kiff *httptest.Server
 		_ = json.NewDecoder(r.Body).Decode(&f.confirm)
 		if r.Method == http.MethodGet {
 			_, _ = w.Write([]byte(`{"version":"v3","agent_id":"refunds-x","status":"draft"}`))
+			return
+		}
+		if f.confirmStatus != 0 {
+			w.WriteHeader(f.confirmStatus)
+			_, _ = w.Write([]byte(`{"error":"the draft changed since that version"}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"status":"confirmed","agent_id":"refunds-x"}`))
@@ -697,5 +705,98 @@ func TestTheReplayOwnerTapsTheCardsApprovalBeforeTheHeldApps(t *testing.T) {
 	tt.heldReached = false
 	if got := ids(tt.heldOrder([]component{mail, sheet})); !slices.Equal(got, []string{"approve-mail", "approve-sheet"}) || !tt.heldReached {
 		t.Fatalf("the Card's first: %v, reached %v", got, tt.heldReached)
+	}
+}
+
+// Connect, Eval part 1: after the owner declined an app's sign-in, Coach set
+// the taf up with no app and showed its approval with the draft alone, and the
+// harness stopped on it ("an approval with no grant"). Now tafs cloud's no-app
+// check runs Approve's own checks on that draft first: a refusal goes back to
+// Coach unconfirmed, and a pass is confirmed in KIFF at the version checked.
+func TestANoAppApprovalIsCheckedThenConfirmedAtTheVersionChecked(t *testing.T) {
+	refused := map[string]any{"outcome": "answered", "code": "no_app_has_grant",
+		"answer": "failed: planque holds a connection for this taf's agent, so it's a taf with an app: show its approval with that connection (grant)."}
+	tt, f := checkWorld(t, refused)
+	tt.cfg.transcript = &strings.Builder{}
+	ctx := context.Background()
+	var approved string
+	reread, answer, err := tt.approve(ctx, component{Type: "approval", ID: "a1", Draft: "drf_door"}, &approved)
+	if err != nil || reread || answer != refused["answer"] {
+		t.Fatalf("reread %v, answer %q, err %v", reread, answer, err)
+	}
+	// Checked at the version KIFF shows, on the no-app route, with the phone's proof and the
+	// chat's conversation (none here: an empty one, which tafs cloud refuses as another card's draft).
+	if strings.Join(f.calls, "\n") != "kiff GET /v1/me/agent-drafts/drf_door\ncloud POST /v1/connect/drafts/drf_door/check" || !f.proofOK ||
+		f.asked["shown_draft"] != "v3" || f.asked["conversation"] == nil {
+		t.Fatalf("calls %v, proof %v, asked %v", f.calls, f.proofOK, f.asked)
+	}
+	if len(tt.draftIDs) != 0 || strings.Join(tt.draftRefusals, ",") != "no_app_has_grant" || approved != "" {
+		t.Fatalf("confirmed %v, refusals %v, approved grant %q", tt.draftIDs, tt.draftRefusals, approved)
+	}
+	// Passed: confirmed in KIFF at the version the check passed, and only that one.
+	f.answer, f.calls = map[string]any{"outcome": "ok", "version": "v3"}, nil
+	if _, answer, err := tt.approve(ctx, component{Type: "approval", ID: "a2", Draft: "drf_door"}, &approved); err != nil || answer != "" {
+		t.Fatalf("answer %q, err %v", answer, err)
+	}
+	if strings.Join(f.calls, "\n") != "kiff GET /v1/me/agent-drafts/drf_door\ncloud POST /v1/connect/drafts/drf_door/check\nkiff POST /v1/me/agent-drafts/drf_door/confirm" ||
+		f.confirm["version"] != "v3" || !slices.Contains(tt.draftIDs, "drf_door") || !slices.Contains(tt.tafAgents, "refunds-x") {
+		t.Fatalf("calls %v, confirm %v, confirmed %v, tafs %v", f.calls, f.confirm, tt.draftIDs, tt.tafAgents)
+	}
+	// The same card read again as the run goes on: nothing asked, checked or confirmed.
+	f.calls = nil
+	if reread, _, err := tt.approve(ctx, component{Type: "approval", ID: "a2", Draft: "drf_door"}, &approved); err != nil || !reread || len(f.calls) != 0 {
+		t.Fatalf("reread %v, calls %v, err %v", reread, f.calls, err)
+	}
+}
+
+// The confirm is bound to the version checked: a draft that moved between the
+// check and the confirm is refused by KIFF, and the step fails, unconfirmed.
+func TestANoAppDraftThatMovedAfterItsCheckIsNeverConfirmed(t *testing.T) {
+	tt, f := checkWorld(t, map[string]any{"outcome": "ok", "version": "v3"})
+	tt.cfg.transcript = &strings.Builder{}
+	f.confirmStatus = http.StatusConflict
+	var approved string
+	_, _, err := tt.approve(context.Background(), component{Type: "approval", ID: "a1", Draft: "drf_door"}, &approved)
+	if err == nil || !strings.Contains(err.Error(), "confirming the draft") || len(tt.draftIDs) != 0 || f.confirm["version"] != "v3" {
+		t.Fatalf("err %v, confirmed %v, confirm %v", err, tt.draftIDs, f.confirm)
+	}
+}
+
+// Only an approval with a draft goes the no-app way: one with neither a grant
+// nor a draft, or a sign-in with no grant, still stops the run, and nothing is
+// asked of tafs cloud or KIFF.
+func TestAnApprovalWithNeitherGrantNorDraftStillStops(t *testing.T) {
+	tt, f := checkWorld(t, map[string]any{"outcome": "ok", "version": "v3"})
+	var approved string
+	for _, c := range []component{{Type: "approval", ID: "a1"}, {Type: "sign_in", ID: "s1", Draft: "drf_door"}} {
+		if _, _, err := tt.approve(context.Background(), c, &approved); err == nil || !strings.Contains(err.Error(), "with no grant") {
+			t.Fatalf("%+v: %v", c, err)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("calls %v", f.calls)
+	}
+}
+
+// The no-app check's answers as the harness reads them: as the grant's route
+// reads them, but tafs cloud doesn't say checked_on_read there.
+func TestTheNoAppChecksAnswersAreRead(t *testing.T) {
+	for _, c := range []struct {
+		body map[string]any
+		ok   bool
+		err  bool
+	}{
+		{map[string]any{"outcome": "ok", "version": "v3"}, true, false},
+		{map[string]any{"outcome": "ok"}, false, true},
+		{map[string]any{"outcome": "answered", "answer": "failed: this approval names a draft that isn't its card's own", "code": "other_draft"}, false, false},
+		{map[string]any{"outcome": "answered", "answer": "already approved: the taf is set up with no app", "code": "already_approved"}, false, false},
+		{map[string]any{"outcome": "answered", "answer": "approved"}, false, true},
+		{map[string]any{"outcome": "read_again", "code": "out_of_date"}, false, true},
+		{map[string]any{"outcome": "sign"}, false, true},
+	} {
+		got, err := outcomeFrom(c.body)
+		if (err != nil) != c.err || got.OK != c.ok {
+			t.Errorf("%v: %+v, %v", c.body, got, err)
+		}
 	}
 }
