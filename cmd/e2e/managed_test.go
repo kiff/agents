@@ -133,10 +133,14 @@ func TestADeclinedSignInIsAnsweredByItsGrantAndANewOfferIsStillShown(t *testing.
 	if w := tt.ownerWords(ctx, first); !strings.Contains(w, "I don't use Google Sheets") {
 		t.Fatalf("the owner's answer: %q", w)
 	}
-	// Shown again next turn, by the same id or another card for the same grant: answered already.
+	// Shown again next turn, by the same id or another card for the same grant: answered
+	// already, as the card loop asks it, with no owner's words and no second offer counted.
 	for _, again := range []component{first, {Type: "sign_in", ID: "c9", Grant: "g_sheets"}} {
 		if !tt.declinedAlready(again) {
 			t.Fatalf("%+v not answered by its grant", again)
+		}
+		if declined, words := tt.answeredByOwner(ctx, again); !declined || words != "" || len(tt.managedOffers) != 1 {
+			t.Fatalf("%+v: declined %v, words %q, offers %v", again, declined, words, tt.managedOffers)
 		}
 	}
 	// A new grant for the same app is a new offer: not answered, declined again, counted again.
@@ -144,8 +148,8 @@ func TestADeclinedSignInIsAnsweredByItsGrantAndANewOfferIsStillShown(t *testing.
 	if tt.declinedAlready(second) {
 		t.Fatal("a new grant was taken for the declined one")
 	}
-	if w := tt.ownerWords(ctx, second); !strings.Contains(w, "I don't use Google Sheets") {
-		t.Fatalf("the owner's answer to the new offer: %q", w)
+	if declined, w := tt.answeredByOwner(ctx, second); declined || !strings.Contains(w, "I don't use Google Sheets") {
+		t.Fatalf("the owner's answer to the new offer: declined %v, %q", declined, w)
 	}
 	if len(tt.managedOffers) != 2 || !tt.declinedAlready(second) {
 		t.Fatalf("offers %v", tt.managedOffers)

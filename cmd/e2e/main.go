@@ -1543,12 +1543,13 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 					t.said.chose = "test" // answerQuestions picks test for the mode, as on a confirm
 				}
 			case "approval", "sign_in":
-				if t.declinedAlready(c) {
-					// Its managed sign-in declined already: answered by its grant.
+				declined, words := t.answeredByOwner(ctx, c)
+				if declined {
+					// Its managed sign-in declined already: answered by its grant, with no new turn.
 					answered[key] = "declined"
 					continue
 				}
-				if words := t.ownerWords(ctx, c); words != "" {
+				if words != "" {
 					// The owner answers this approval in words, not a tap (ownerWords). Not marked answered.
 					msg = words
 					t.cardAnswers[c.ID] = msg

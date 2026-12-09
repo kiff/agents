@@ -733,13 +733,14 @@ func TestANoAppApprovalIsCheckedThenConfirmedAtTheVersionChecked(t *testing.T) {
 	if len(tt.draftIDs) != 0 || strings.Join(tt.draftRefusals, ",") != "no_app_has_grant" || approved != "" {
 		t.Fatalf("confirmed %v, refusals %v, approved grant %q", tt.draftIDs, tt.draftRefusals, approved)
 	}
-	// Passed: confirmed in KIFF at the version the check passed, and only that one.
-	f.answer, f.calls = map[string]any{"outcome": "ok", "version": "v3"}, nil
+	// Passed: confirmed in KIFF at the version the check passed, and only that one. The
+	// check answers v4 while KIFF showed v3, so the confirm is seen to carry the check's.
+	f.answer, f.calls = map[string]any{"outcome": "ok", "version": "v4"}, nil
 	if _, answer, err := tt.approve(ctx, component{Type: "approval", ID: "a2", Draft: "drf_door"}, &approved); err != nil || answer != "" {
 		t.Fatalf("answer %q, err %v", answer, err)
 	}
 	if strings.Join(f.calls, "\n") != "kiff GET /v1/me/agent-drafts/drf_door\ncloud POST /v1/connect/drafts/drf_door/check\nkiff POST /v1/me/agent-drafts/drf_door/confirm" ||
-		f.confirm["version"] != "v3" || !slices.Contains(tt.draftIDs, "drf_door") || !slices.Contains(tt.tafAgents, "refunds-x") {
+		f.confirm["version"] != "v4" || !slices.Contains(tt.draftIDs, "drf_door") || !slices.Contains(tt.tafAgents, "refunds-x") {
 		t.Fatalf("calls %v, confirm %v, confirmed %v, tafs %v", f.calls, f.confirm, tt.draftIDs, tt.tafAgents)
 	}
 	// The same card read again as the run goes on: nothing asked, checked or confirmed.

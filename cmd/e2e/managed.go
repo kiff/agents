@@ -75,3 +75,14 @@ func managedLine(apps []string) string {
 	}
 	return line
 }
+
+// answeredByOwner is how the owner answers an approval or sign-in before any
+// tap, as the card loop asks it: declined, with no words and no new turn, when
+// its grant's managed sign-in was declined already; else the owner's words for
+// it (ownerWords), or none, and the card goes on to be approved.
+func (t *test) answeredByOwner(ctx context.Context, c component) (declined bool, words string) {
+	if t.declinedAlready(c) {
+		return true, ""
+	}
+	return false, t.ownerWords(ctx, c)
+}
