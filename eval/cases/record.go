@@ -185,21 +185,32 @@ func recordLines(done []run.Done) []string {
 		if len(lines) == 50 {
 			break
 		}
-		if on := cleanLine(d.Resource, 120); on != "" {
-			lines = append(lines, "- "+tool+" on "+on)
-			continue
-		}
-		var ids []string
-		for _, a := range idArgs(d.Input) {
-			ids = append(ids, cleanLine(a[0], 40)+": "+cleanLine(a[1], 60))
-		}
 		line := "- " + tool
-		if len(ids) > 0 {
-			line += " (" + strings.Join(ids, ", ") + ")"
+		if on := cleanLine(d.Resource, 120); on != "" {
+			line += " on " + on
+		} else {
+			var ids []string
+			for _, a := range idArgs(d.Input) {
+				ids = append(ids, cleanLine(a[0], 40)+": "+cleanLine(a[1], 60))
+			}
+			if len(ids) > 0 {
+				line += " (" + strings.Join(ids, ", ") + ")"
+			}
 		}
-		lines = append(lines, line)
+		lines = append(lines, line+statusWords(d.Status))
 	}
 	return lines
+}
+
+// statusWords is what a line adds for the status the app's own answer gave
+// (run.Done.Status), "" when it gave none: a token only, kept as agents keeps
+// it (run.StatusOf), so the app's free text never reaches the next taf's task.
+// tafs' statusWords, word for word.
+func statusWords(status string) string {
+	if !run.IsStatus(status) {
+		return ""
+	}
+	return " · the app's status: " + status
 }
 
 var controls = regexp.MustCompile(`[\x00-\x1f\x7f]+`)

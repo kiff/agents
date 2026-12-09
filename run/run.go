@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 
@@ -456,6 +457,37 @@ type Done struct {
 	// id), and Invocation KIFF's key for the call in its Record.
 	Resource   string `json:"resource,omitempty"`
 	Invocation string `json:"invocation,omitempty"`
+	// Status is where the thing the call acted on stands, as the app's own
+	// answer says it: its top-level "status" field (StatusOf). Empty when the
+	// answer has none, or one that isn't a short token.
+	Status string `json:"status,omitempty"`
+}
+
+// statusToken is the shape a status is kept in: a short lower-case token, as
+// apps name a state (under_review, needs_response, won, draft). Anything else
+// (words, a sentence, an instruction) isn't kept: the status is handed to
+// another taf, and an app's free text must never reach its task.
+var statusToken = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+
+// IsStatus reports whether s has a status's shape (statusToken), as StatusOf
+// keeps one: what reads Done.Status back checks it again before it uses it.
+func IsStatus(s string) bool { return statusToken.MatchString(s) }
+
+// StatusOf is the status an app's answer gives the thing a call acted on: its
+// answer read as one JSON object, and that object's top-level "status" string,
+// kept only as a short token. The same for every app and every provider: no
+// word list and no per-app rule. "" when the answer isn't a JSON object, has
+// no such field, or its value isn't a token.
+func StatusOf(answer string) string {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal([]byte(answer), &obj) != nil {
+		return ""
+	}
+	var status string
+	if json.Unmarshal(obj["status"], &status) != nil || !IsStatus(status) {
+		return ""
+	}
+	return status
 }
 
 // Requirement is one call KIFF holds for the owner: the call itself, KIFF's

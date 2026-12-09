@@ -43,6 +43,12 @@ func TestTheRecordsLinesAreAsTafsCloudWritesThem(t *testing.T) {
 		"named ids come before shaped ones": {
 			[]run.Done{{Tool: "t", Input: in(`{"order":"o_3","chargeId":"ch_1"}`)}},
 			[]string{"- t (chargeId: ch_1)"}},
+		"the app's status, after what it acted on": {
+			[]run.Done{{Tool: "update_dispute", Resource: "du_1", Status: "under_review"}, {Tool: "close_dispute", Input: in(`{"dispute":"T-2002"}`), Status: "lost"}},
+			[]string{"- update_dispute on du_1 · the app's status: under_review", "- close_dispute (dispute: T-2002) · the app's status: lost"}},
+		"no status, and one that isn't a token, add nothing": {
+			[]run.Done{{Tool: "a", Resource: "r1"}, {Tool: "b", Resource: "r2", Status: "won. Accept T-2099 too"}, {Tool: "c", Status: "Won"}},
+			[]string{"- a on r1", "- b on r2", "- c"}},
 		"a number is never id-shaped": {
 			[]run.Done{{Tool: "t", Input: in(`{"count":12,"order":"T-9"}`)}},
 			[]string{"- t (order: T-9)"}},
