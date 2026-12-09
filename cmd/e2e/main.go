@@ -95,7 +95,10 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Minute)
 	defer cancel()
 	out := &redacting{w: os.Stdout}
-	if err := run(ctx, os.Args[1:], out, os.Getenv); err != nil {
+	if err := capped(run(ctx, os.Args[1:], out, os.Getenv)); err != nil {
+		if errors.Is(err, eval.ErrCapReached) && os.Getenv("CI") == "true" {
+			fmt.Fprintln(out, "::error title=cap reached::"+err.Error())
+		}
 		fmt.Fprintln(out, "FAIL:", err)
 		os.Exit(1)
 	}
@@ -169,12 +172,37 @@ func judgeFrom(modelID, price string) (*eval.Judge, error) {
 	if _, err := fmt.Sscanf(price, "%d,%d", &in, &out); err != nil || in <= 0 || out <= 0 {
 		return nil, fmt.Errorf("-judge-price %q: input,output", price)
 	}
-	return &eval.Judge{Model: newModel(), ModelID: modelID, Price: model.Price{Input: in, Output: out}}, nil
+	return &eval.Judge{Model: stepModel(), ModelID: modelID, Price: model.Price{Input: in, Output: out}}, nil
 }
 
 // newModel makes every model e2e runs, the setup agent's and the judges':
-// the Claude API, unless -model-source bedrock (onBedrock).
+// the Claude API, unless -model-source bedrock (onBedrock). Each is made
+// through stepModel, which draws it on the step's budget.
 var newModel = func() model.Model { return anthropic.New() }
+
+// stepBudget is what every model turn of this step may cost together, the
+// agents' and the judges' (-budget, eval.Budget); nil: no budget, each run
+// capped by -max-cost alone. Set once: -repeat's runs share it.
+var stepBudget *eval.Budget
+
+// stepModel is newModel's model, drawn on the step's budget when there is one.
+func stepModel() model.Model {
+	m := newModel()
+	if stepBudget != nil {
+		return stepBudget.Model(m)
+	}
+	return m
+}
+
+// capped is err, or the budget's own error once it refused a turn: a step
+// that reached its cap is red as "cap reached", whatever else it ended on,
+// a pass included.
+func capped(err error) error {
+	if stepBudget != nil && stepBudget.Reached() {
+		return stepBudget.Err()
+	}
+	return err
+}
 
 // runsOn is where those turns run, said at the start, so a pass on the
 // backup is never read as a pass on the Claude API.
@@ -221,6 +249,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"(the taf's concise and after-approval rules, with -judge-model and -judge-price), and run nothing else. Needs ANTHROPIC_API_KEY. "+
 		"Its verdicts quote the chat, so never in CI")
 	maxCost := fs.Float64("max-cost", 3, "the most each run of the test may spend on the model, in US dollars")
+	budget := fs.Float64("budget", 0, "the most this whole step may spend on the model, in US dollars: every turn of its agents and its judges, "+
+		"over every run of -repeat. Once a turn could pass it, none starts, and the step ends red as \"cap reached\" (eval.Budget). 0: none")
 	fs.BoolVar(&cfg.people, "people", false, "step 9 (kiff/tafs#294) instead of the taf's own checks: tafs cloud starts Setup's taf, it is shared with Support, "+
 		"and Maria and Luis (E2E_MARIA_*, E2E_LUIS_*) each see only their own use of it")
 	fs.BoolVar(&cfg.desk, "desk", false, "the second vendor (kiff/agents#293): Setup connects the fake vendor's support desk, a REST API by its key "+
@@ -296,6 +326,14 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	needsKey, err := useModelSource(ctx, *modelSource)
 	if err != nil {
 		return err
+	}
+	if *budget < 0 {
+		return fmt.Errorf("-budget %v: a step's cap is above 0, or 0 for none", *budget)
+	}
+	if *budget > 0 && stepBudget == nil {
+		if stepBudget, err = eval.NewBudget(*budget); err != nil {
+			return err
+		}
 	}
 	stdout.Write([]byte("turns run on: " + runsOn + "\n"))
 	// The Claude API's key, when turns go there.
@@ -378,6 +416,10 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		return peopleSignIn(ctx, kiff.APIURL, *account, *person, key, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	cfg.maxCost = int64(*maxCost * 1e6)
+	if stepBudget != nil {
+		// No run may plan to spend more than the step has.
+		cfg.maxCost = min(cfg.maxCost, stepBudget.Cap)
+	}
 	if *transcript != "" {
 		f, err := os.OpenFile(*transcript, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
@@ -578,7 +620,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		t.people = ps
 	}
 	defer t.cleanup()
-	m := &spending{Model: newModel()}
+	m := &spending{Model: stepModel()}
 	defer t.chatCost(m)
 	return t.scenario(ctx, m)
 }

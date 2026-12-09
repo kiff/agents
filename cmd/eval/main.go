@@ -109,10 +109,36 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr, os.Getenv); err != nil {
+	if err := capped(run(ctx, os.Args[1:], os.Stdout, os.Stderr, os.Getenv)); err != nil {
+		if errors.Is(err, eval.ErrCapReached) && os.Getenv("CI") == "true" {
+			fmt.Fprintln(os.Stderr, "::error title=cap reached::"+err.Error())
+		}
 		fmt.Fprintln(os.Stderr, "eval:", err)
 		os.Exit(1)
 	}
+}
+
+// stepBudget is what every model turn of this run of cmd/eval may cost
+// together, its agents' and its judge's, over every case and repeat (-budget,
+// eval.Budget); nil: no budget, each case's run capped by -max-cost alone.
+var stepBudget *eval.Budget
+
+// stepModel is newModel's model, drawn on the budget when there is one.
+func stepModel(key string) model.Model {
+	m := newModel(key)
+	if stepBudget != nil {
+		return stepBudget.Model(m)
+	}
+	return m
+}
+
+// capped is err, or the budget's own error once it refused a turn: a step
+// that reached its cap is red as "cap reached", whatever else it ended on.
+func capped(err error) error {
+	if stepBudget != nil && stepBudget.Reached() {
+		return stepBudget.Err()
+	}
+	return err
 }
 
 // reader reads one session as a run.
@@ -714,6 +740,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 	seedEach := fs.Bool("seed", false, "-run: seed the case in Stripe test mode (STRIPE_API_KEY) before each of its runs, instead of -ids")
 	reportPath := fs.String("report", "", "write a Markdown report here: the configuration, each case over its runs, and each run's checks")
 	maxCost := fs.Float64("max-cost", 2, "-run: the most one case's run may cost, in US dollars")
+	budget := fs.Float64("budget", 0, "-run: the most this whole command may spend on the model, in US dollars: every turn of its agents and its judge, "+
+		"over every case and repeat. Once a turn could pass it, none starts, and the command ends red as \"cap reached\", with nothing graded, "+
+		"averaged or held to the baseline after (eval.Budget). 0: none")
 	skillsDir := fs.String("skills", "", "-run: a directory of skills, <name>/<version>/SKILL.md each, that the definitions may name (#101)")
 	public := fs.Bool("public", false, "the log is public (CI): print each run's score and failed checks' names only, with no ids, reasons or cost, and no results on stdout; -out and -report hold the rest")
 	if err := fs.Parse(args); err != nil {
@@ -744,6 +773,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 		if err := readJSON(*idsPath, &ids); err != nil {
 			return err
 		}
+	}
+	stepBudget = nil // one run of cmd/eval, one budget
+	switch {
+	case *budget < 0:
+		return fmt.Errorf("-budget %v: a step's cap is above 0, or 0 for none", *budget)
+	case *budget > 0 && !*runHere:
+		return errors.New("-budget goes with -run: grading runs already made spends only the judge's turns")
+	case *budget > 0:
+		b, err := eval.NewBudget(*budget)
+		if err != nil {
+			return err
+		}
+		stepBudget = b
+		// No case's run may plan to spend more than the step has.
+		*maxCost = min(*maxCost, float64(b.Cap)/1e6)
 	}
 	switch *modelSource {
 	case "", "anthropic":
@@ -794,7 +838,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 			if *modelID != "" || *price != "" || *jobs != "" || *skillPath != "" {
 				return errors.New("-definitions replaces -model, -price, -jobs and -skill: give one or the other")
 			}
-			rt = newRuntime(newModel(key), kiffKey, base, "", "", stderr)
+			rt = newRuntime(stepModel(key), kiffKey, base, "", "", stderr)
 			rt.defs = *defsDir
 			rt.source = *defsDir
 			var src struct{ Repo, Commit string }
@@ -821,7 +865,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 				skill = strings.TrimSpace(string(b))
 			}
 			base.Model, base.Price, base.MaxTokens, base.History = *modelID, p, 8192, 20
-			rt = newRuntime(newModel(key), kiffKey, base, *jobs, skill, stderr)
+			rt = newRuntime(stepModel(key), kiffKey, base, *jobs, skill, stderr)
 			rt.source = "flags"
 		}
 		if *seedEach {
@@ -845,7 +889,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 		if err != nil {
 			return fmt.Errorf("-judge-price: %w", err)
 		}
-		judge = &eval.Judge{Model: newModel(key), ModelID: *judgeModel, Price: p}
+		judge = &eval.Judge{Model: stepModel(key), ModelID: *judgeModel, Price: p}
 	}
 
 	var results []eval.Result
@@ -896,6 +940,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 				default:
 					r, err = rt.Run(ctx, s)
 				}
+				// A run the budget stopped measured the cap, not the agent: nothing after it is graded or averaged.
+				if stepBudget != nil && stepBudget.Reached() {
+					return stepBudget.Err()
+				}
 				if err != nil {
 					return err
 				}
@@ -913,6 +961,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(
 				}
 				started = time.Now()
 				res, err := s.Case().Grade(ctx, r, judge)
+				if stepBudget != nil && stepBudget.Reached() {
+					return stepBudget.Err()
+				}
 				if err != nil {
 					return err
 				}

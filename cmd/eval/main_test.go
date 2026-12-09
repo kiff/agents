@@ -147,6 +147,8 @@ func TestRunRefusesBadArguments(t *testing.T) {
 		{[]string{"billpay=s"}, map[string]string{"ANTHROPIC_API_KEY": "k"}, "want case=session"},
 		{[]string{"refunds"}, map[string]string{"ANTHROPIC_API_KEY": "k"}, "want case=session"},
 		{[]string{"-judge-model", "j", "refunds=s"}, map[string]string{"ANTHROPIC_API_KEY": "k"}, "-judge-price"},
+		{[]string{"-budget", "1", "refunds=s"}, map[string]string{"ANTHROPIC_API_KEY": "k"}, "-budget goes with -run"},
+		{[]string{"-budget", "-1", "refunds=s"}, map[string]string{"ANTHROPIC_API_KEY": "k"}, "above 0"},
 	} {
 		err := run(context.Background(), tt.args, &bytes.Buffer{}, &bytes.Buffer{}, env(tt.env))
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -261,6 +263,34 @@ func TestRunACaseOnThisRuntime(t *testing.T) {
 	// The input is the message's last block, after the run's date line.
 	if blocks := first.Messages[0].Blocks; blocks[len(blocks)-1].Text != cases.Refunds.Input {
 		t.Errorf("the run's input %q, want the case's", blocks[len(blocks)-1].Text)
+	}
+}
+
+// With -budget, every turn of the command draws on one budget: once a turn
+// could pass it, none starts, and the command ends as "cap reached" with
+// nothing written, graded or averaged after the run it stopped.
+func TestABudgetStopsTheCaseAndAveragesNothing(t *testing.T) {
+	m := &script{replies: append(agentTurns(), agentTurns()...)}
+	withAgent(t, m)
+	t.Cleanup(func() { stepBudget = nil })
+	var stdout, stderr bytes.Buffer
+	// Each run's first turn costs US$5 (1M input tokens at 5,000,000 a million), its second nothing: the first run
+	// spends 5, the second's first turn starts at 5+5 <= 11 and its second may not (10+5 > 11).
+	err := run(context.Background(), []string{"-run", "-model", "claude-opus-5-5", "-price", "5000000,25000000", "-jobs", jobsDir(t),
+		"-gateway", "https://gateway.test/mcp", "-repeat", "2", "-max-cost", "20", "-budget", "11", "refunds"}, &stdout, &stderr,
+		env(map[string]string{"ANTHROPIC_API_KEY": "k", "KIFF_AGENT_KEY": "kiff-k"}))
+	if !errors.Is(err, eval.ErrCapReached) || !strings.Contains(err.Error(), "US$11.00") {
+		t.Fatalf("err %v, want cap reached at US$11.00\n%s", err, stderr.String())
+	}
+	if len(m.asked) != 3 {
+		t.Errorf("the model ran %d turns, want 3: the refused one never reaches it", len(m.asked))
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("a capped run wrote results: %s", stdout.String())
+	}
+	// Whatever the command ended on, once the budget refused a turn the step is red as the cap.
+	if err := capped(nil); !errors.Is(err, eval.ErrCapReached) {
+		t.Errorf("capped(nil) = %v: a step that reached its cap is red whatever it ended on", err)
 	}
 }
 

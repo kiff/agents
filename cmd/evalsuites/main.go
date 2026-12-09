@@ -27,6 +27,12 @@
 // With -ceiling, it prints what a run of the -asked suites may spend on its
 // agents' runs at -repeat, from -workflow's steps (eval.Suites.Ceiling), as
 // "US$12.00"; a step it can't price is an error.
+//
+// With -plan, it checks a run of some -cases, each under its cap in -caps,
+// within the owner's -plan-ceiling, against -workflow at -repeat
+// (eval.Suites.Plan), and prints the plan step's outputs, one a line: run
+// (the cases between bars, "|cards|doors|") and budget_<case>. A plan it
+// refuses prints nothing on stdout and exits 2, before anything is spent.
 package main
 
 import (
@@ -50,12 +56,30 @@ func main() {
 	tafs := flag.Bool("tafs", false, "the suites a kiff/tafs change touches, from \"seen <item>\" and \"path <path>\" lines on stdin")
 	ceiling := flag.Bool("ceiling", false, "with -asked: what a run of those suites may spend on its agents' runs")
 	repeat := flag.Int("repeat", 1, "with -ceiling: how many times each suite runs (the bar: once)")
-	workflow := flag.String("workflow", ".github/workflows/eval.yml", "with -ceiling: the Eval's workflow")
+	workflow := flag.String("workflow", ".github/workflows/eval.yml", "with -ceiling or -plan: the Eval's workflow")
+	plan := flag.Bool("plan", false, "with -asked: check a run of some cases and print the plan step's outputs (eval.Suites.Plan)")
+	cases := flag.String("cases", "", "with -plan: the cases asked for, \"cards doors\"; empty: every step of the suites")
+	caps := flag.String("caps", "", "with -plan: each case's cap in US dollars, \"cards=0.55 doors=0.55\"")
+	planCeiling := flag.String("plan-ceiling", "", "with -plan: what the owner said yes to for the run, in US dollars")
 	flag.Parse()
 	s, err := eval.LoadSuites()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if *plan {
+		b, err := os.ReadFile(*workflow)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		p, err := s.Plan(string(b), *asked, *cases, *caps, *planCeiling, *repeat)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "::error::Not started: "+err.Error()+". Nothing was spent.")
+			os.Exit(2)
+		}
+		fmt.Println(strings.Join(p.Outputs(), "\n"))
+		return
 	}
 	if *ceiling {
 		list, err := s.Asked(*asked)

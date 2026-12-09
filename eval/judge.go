@@ -55,6 +55,8 @@ func (j *Judge) askOnce(ctx context.Context, rule, text string) (Grade, error) {
 		Messages:  []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: prompt}}}},
 		MaxTokens: judgeMaxTokens,
 		Effort:    "low",
+		// The judge's price goes with its turn, so a step's budget counts it (Budget).
+		Price: j.Price,
 	}, nil)
 	if err != nil {
 		return Grade{}, err
