@@ -53,6 +53,7 @@ func TestASecondDispatchOfOnePlanRefusesToStart(t *testing.T) {
 		runs   []run
 		again  string
 		noSelf bool
+		noList bool
 		exit   int
 		want   string
 	}{
@@ -72,6 +73,7 @@ func TestASecondDispatchOfOnePlanRefusesToStart(t *testing.T) {
 		{name: "again, on purpose", runs: []run{{400, title, "completed", "2026-12-09T19:00:00Z", "success"}}, again: "true", exit: 0, want: "on purpose (again)"},
 		{name: "an earlier run's jobs can't be read", runs: []run{{400, title, "completed", "2026-12-09T19:00:00Z", ""}}, exit: 5, want: "couldn't read run 400"},
 		{name: "this run can't be read", noSelf: true, exit: 5, want: "couldn't read this run (500)"},
+		{name: "the earlier runs can't be read", noList: true, exit: 5, want: "couldn't read the earlier runs of \"Eval, cases desk\""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -98,7 +100,9 @@ func TestASecondDispatchOfOnePlanRefusesToStart(t *testing.T) {
 					write(filepath.Join(data, fmt.Sprintf("jobs_%d.json", r.id)), jobs(r.gate), 0o644)
 				}
 			}
-			write(filepath.Join(data, "runs.json"), `{"workflow_runs":[`+strings.Join(list, ",")+`]}`, 0o644)
+			if !c.noList {
+				write(filepath.Join(data, "runs.json"), `{"workflow_runs":[`+strings.Join(list, ",")+`]}`, 0o644)
+			}
 			again := c.again
 			if again == "" {
 				again = "false"

@@ -195,3 +195,45 @@ func TestARunOfSomeSuitesIsWrittenAsAPlanWithCaps(t *testing.T) {
 		t.Errorf("a suite's step under no case was planned: %v", err)
 	}
 }
+
+// Every step that runs whatever the steps before it did (always()) and can
+// spend asks the preflight's outcome, never its refused output, which a
+// skipped or errored preflight leaves empty: the steps a later change adds
+// included. A step that can spend runs a model (cmd/e2e, cmd/eval), takes AWS
+// credentials (an action), or reads a secret other than the run's own token.
+// The rest, such as the end steps that say why a run is red, may run on a
+// refused run, and do.
+func TestEveryAlwaysStepThatCanSpendAsksThePreflightHeld(t *testing.T) {
+	w := evalWorkflow(t)
+	pre := strings.Index(w, "      - name: Can this run open the gate?\n")
+	if pre < 0 {
+		t.Fatal("no preflight")
+	}
+	spends := func(part string) bool {
+		if strings.Contains(part, "go run ./cmd/e2e") || strings.Contains(part, "go run ./cmd/eval ") || strings.HasPrefix(part, "uses: ") {
+			return true
+		}
+		rest := strings.ReplaceAll(part, "${{ github.token }}", "")
+		return strings.Contains(rest, "secrets.")
+	}
+	n := 0
+	for _, part := range strings.Split(w[pre:], "\n      - ")[1:] {
+		var ifLine string
+		for _, l := range strings.Split(part, "\n") {
+			if strings.HasPrefix(l, "        if: ") {
+				ifLine = l
+			}
+		}
+		if !strings.Contains(ifLine, "always()") || !spends(part) {
+			continue
+		}
+		n++
+		name, _, _ := strings.Cut(part, "\n")
+		if !strings.Contains(ifLine, "steps.preflight.outcome == 'success'") || strings.Contains(ifLine, "steps.preflight.outputs.refused") {
+			t.Errorf("%s: can spend whatever the preflight did: %s", name, strings.TrimSpace(ifLine))
+		}
+	}
+	if n < 20 {
+		t.Errorf("only %d always() steps that can spend found after the preflight", n)
+	}
+}
