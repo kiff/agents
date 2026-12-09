@@ -328,6 +328,9 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	r.Source = s.Source
 	r.Plan = plan
 	r.Aside = s.Aside
+	if s.Requester.Kind == run.ByMember {
+		r.Said = s.Said
+	}
 	r.AsideTools = slices.Clone(s.AsideTools)
 	r.NoTools = s.NoTools
 	r.Outcomes = s.Outcomes
@@ -624,6 +627,8 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	a.RecordTotals = rn.RecordTotals
 	a.Cancel = x.cancelled
 	a.Steer = x.steered
+	x.said = saidOf(r)
+	a.Said = func() []string { return slices.Clone(x.said) }
 	a.Checkpoint = x.checkpoint
 	a.Now = rn.now // a card waits run.CardWait from the runner's clock
 	a.Attachments = r.Attachments
@@ -1099,6 +1104,9 @@ type execution struct {
 	// the check once the agent answered. One read for both.
 	seen    run.Run
 	hasSeen bool
+	// said are the person's own words, as tafs cloud's masker left them, that the run has read so far: its
+	// input's and those of the messages it took while it went (agent.Agent.Said).
+	said []string
 	// unread are the messages taken at the last checkpoint that no model
 	// turn has read yet. A run that fails before one does gives them back
 	// (stop), so the caller sends them on.
@@ -1193,14 +1201,17 @@ func (x *execution) steered(ctx context.Context) ([]string, error) {
 	if len(r.Untaken()) == 0 {
 		return nil, nil
 	}
-	var took []string
+	var took, said []string
 	var at []int
 	_, err := x.save(ctx, func(n *run.Run) error {
-		took, at = nil, nil // the change may be applied again, to the run as stored
+		took, said, at = nil, nil, nil // the change may be applied again, to the run as stored
 		for i := range n.Steering {
 			if !n.Steering[i].Taken {
 				n.Steering[i].Taken = true
 				took, at = append(took, n.Steering[i].Text), append(at, i)
+				if w := steeredSaid(*n, n.Steering[i]); w != "" {
+					said = append(said, w)
+				}
 			}
 		}
 		return nil
@@ -1208,6 +1219,7 @@ func (x *execution) steered(ctx context.Context) ([]string, error) {
 	switch {
 	case err == nil:
 		x.unread = append(x.unread, at...)
+		x.said = append(x.said, said...)
 		return took, nil
 	case errors.Is(err, run.ErrLeaseLost), errors.Is(err, run.ErrNotFound):
 		return nil, err
@@ -1608,4 +1620,32 @@ func sourceOf(r run.Run) string {
 		return model.SourceAnthropic
 	}
 	return r.ModelSource
+}
+
+// saidOf is the person's own words in r that its model has read, as tafs cloud's masker left them: its
+// input's, and those of the messages it has taken while it went. Only a member's run has any, and only
+// a member's message to it adds any (run.SteerSaid keeps no other): a door's, a schedule's, a manager's or
+// another agent's run has none, whatever was sent with it.
+func saidOf(r run.Run) []string {
+	if r.Requester.Kind != run.ByMember {
+		return nil
+	}
+	var out []string
+	if r.Said != "" {
+		out = append(out, r.Said)
+	}
+	for _, m := range r.Steering {
+		if w := steeredSaid(r, m); m.Taken && w != "" {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// steeredSaid is m's words as masked, when m is a member's message to a member's run, and "" otherwise.
+func steeredSaid(r run.Run, m run.Steering) string {
+	if r.Requester.Kind != run.ByMember || m.Requester.Kind != run.ByMember {
+		return ""
+	}
+	return m.Said
 }

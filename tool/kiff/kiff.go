@@ -369,7 +369,13 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 		// Structured is read only for a run paused in the owner's Chrome (pause.go).
 		Structured json.RawMessage `json:"structuredContent"`
 	}
-	if err := t.c.call(ctx, "tools/call", map[string]any{"name": t.spec.Name, "arguments": input}, &res); err != nil {
+	params := map[string]any{"name": t.spec.Name, "arguments": input}
+	if marks := tool.ProvenanceFrom(ctx); len(marks) > 0 {
+		// Where each value a browser act types came from, as the runtime marked it: in the call's _meta, beside
+		// the arguments, so neither the model nor the site writes or reads it.
+		params["_meta"] = map[string]any{MetaProvenance: marks}
+	}
+	if err := t.c.call(ctx, "tools/call", params, &res); err != nil {
 		return tool.Result{}, meta{}, err
 	}
 	var text []string
@@ -515,6 +521,11 @@ func str(raw json.RawMessage) string {
 	}
 	return s
 }
+
+// MetaProvenance is the call's _meta key for where each value a browser act types came from, by the ref of the
+// field it fills: "request", "records" or "unknown" (tool.WithProvenance). KIFF reads a fill as staying on the
+// site only under an exact "request"; a call without it is unknown.
+const MetaProvenance = "dev.kiff/provenance"
 
 // MetaKey is the result _meta key where the gateway says what happened to a
 // call it wrote the result of.
