@@ -50,8 +50,20 @@ func (t *test) managedDeclined(ctx context.Context, c component) string {
 		app = "that app"
 	}
 	t.managedOffers = append(t.managedOffers, app)
+	if t.declined == nil {
+		t.declined = map[string]bool{}
+	}
+	t.declined[c.Grant] = true
 	t.logf("the owner declines grant %s's managed sign-in to %s: no one signs in to a real app in this run", c.Grant, app)
 	return fmt.Sprintf("I don't use %s, so I won't sign in to it. Is there another way to connect what you need?", app)
+}
+
+// declinedAlready is whether c is an approval or sign-in whose grant's managed
+// sign-in the owner declined already (managedDeclined): the card was answered
+// by its grant, so shown again as the run goes on it's neither declined nor
+// counted again. A new grant, even for the same app, is a new offer.
+func (t *test) declinedAlready(c component) bool {
+	return (c.Type == "approval" || c.Type == "sign_in") && c.Grant != "" && t.declined[c.Grant]
 }
 
 // managedLine is the public log's line for the managed sign-ins Coach offered
@@ -62,4 +74,15 @@ func managedLine(apps []string) string {
 		line += " (" + strings.Join(apps, ", ") + ")"
 	}
 	return line
+}
+
+// answeredByOwner is how the owner answers an approval or sign-in before any
+// tap, as the card loop asks it: declined, with no words and no new turn, when
+// its grant's managed sign-in was declined already; else the owner's words for
+// it (ownerWords), or none, and the card goes on to be approved.
+func (t *test) answeredByOwner(ctx context.Context, c component) (declined bool, words string) {
+	if t.declinedAlready(c) {
+		return true, ""
+	}
+	return false, t.ownerWords(ctx, c)
 }

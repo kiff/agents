@@ -621,6 +621,11 @@ type test struct {
 	// managedOffers is each real app's managed sign-in Coach offered and the
 	// owner declined (managedDeclined), in order: the public log counts them.
 	managedOffers []string
+	// declined are the grants whose managed sign-in the owner declined
+	// (managedDeclined): the card is answered by its grant, so shown again as
+	// the run goes on it is neither declined nor counted again. A new grant,
+	// even for the same app, is a new offer.
+	declined map[string]bool
 	// splitUnchecked counts the draftless approvals tafs cloud's check didn't
 	// take yet (checkSplit): above 0, "one approval for the key and the Card"
 	// wasn't measured against tafs cloud's guard on those cards.
@@ -1538,7 +1543,13 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 					t.said.chose = "test" // answerQuestions picks test for the mode, as on a confirm
 				}
 			case "approval", "sign_in":
-				if words := t.ownerWords(ctx, c); words != "" {
+				declined, words := t.answeredByOwner(ctx, c)
+				if declined {
+					// Its managed sign-in declined already: answered by its grant, with no new turn.
+					answered[key] = "declined"
+					continue
+				}
+				if words != "" {
 					// The owner answers this approval in words, not a tap (ownerWords). Not marked answered.
 					msg = words
 					t.cardAnswers[c.ID] = msg
@@ -1637,7 +1648,12 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 // hands Coach that answer, as an owner's app does.
 func (t *test) approve(ctx context.Context, c component, approved *string) (reread bool, refused string, err error) {
 	if c.Grant == "" {
-		return false, "", fmt.Errorf("an %s with no grant", c.Type)
+		if c.Type != "approval" || c.Draft == "" {
+			return false, "", fmt.Errorf("an %s with no grant", c.Type)
+		}
+		// A taf with no app's approval: its draft alone, checked by tafs cloud as Approve
+		// checks it (noAppCheckRoute), then confirmed at the version checked.
+		return t.approveNoApp(ctx, c)
 	}
 	t.out.hide(c.Grant, "<a grant>")
 	t.out.hide(c.Draft, "<a draft>")
@@ -1750,11 +1766,55 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 		return false, checked.Answer, nil
 	}
 	t.logf("draft passed tafs cloud's check (%s), then confirmed in KIFF", checkRoute)
-	d, err := t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+c.Draft+"/confirm", map[string]string{"version": checked.Version})
-	if err != nil || d.Err() != nil {
-		return false, "", fmt.Errorf("confirming the draft %s: %v %v", c.Draft, err, d.Err())
+	return false, "", t.confirmDraft(ctx, c.Draft, checked.Version)
+}
+
+// approveNoApp is the owner's answer to a taf with no app's approval, a card
+// with its draft and no grant (Coach shows it when the taf works from its chat
+// with nothing connected, as after the owner declined an app's sign-in). The
+// draft is confirmed only after tafs cloud's check of it passes, and only at
+// the version checked: KIFF refuses the confirm if the draft moved since.
+// refused is the check's answer when it doesn't pass, which Coach hears.
+func (t *test) approveNoApp(ctx context.Context, c component) (reread bool, refused string, err error) {
+	t.out.hide(c.Draft, "<a draft>")
+	if t.cardsRead[c.ID] {
+		t.logf("card %s read again, already answered: nothing asked", c.ID)
+		return true, "", nil
 	}
-	t.draftIDs = append(t.draftIDs, c.Draft)
+	if t.cardsRead == nil {
+		t.cardsRead = map[string]bool{}
+	}
+	t.cardsRead[c.ID] = true
+	if slices.Contains(t.draftIDs, c.Draft) {
+		// A draft this run confirmed already: confirmed once, as the app does.
+		return false, "", nil
+	}
+	version, err := t.draftVersion(ctx, c.Draft)
+	if err != nil {
+		return false, "", err
+	}
+	checked, err := t.checkNoAppDraft(ctx, c.Draft, version)
+	if err != nil {
+		return false, "", err
+	}
+	if !checked.OK {
+		t.draftRefusals = append(t.draftRefusals, checked.Code)
+		t.logf("draft with no app refused by tafs cloud's check (%s, %s): Coach hears its answer", noAppCheckRoute, checked.Code)
+		return false, checked.Answer, nil
+	}
+	t.logf("draft with no app passed tafs cloud's check (%s), then confirmed in KIFF", noAppCheckRoute)
+	return false, "", t.confirmDraft(ctx, c.Draft, checked.Version)
+}
+
+// confirmDraft confirms draft in KIFF at version, the one tafs cloud's check
+// passed, and keeps what it made for the run's end: the taf's agent, for the
+// sweep, and its Cards.
+func (t *test) confirmDraft(ctx context.Context, draft, version string) error {
+	d, err := t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+draft+"/confirm", map[string]string{"version": version})
+	if err != nil || d.Err() != nil {
+		return fmt.Errorf("confirming the draft %s: %v %v", draft, err, d.Err())
+	}
+	t.draftIDs = append(t.draftIDs, draft)
 	if a, ok := d.Body["agent_id"].(string); ok && a != "" && !slices.Contains(t.tafAgents, a) {
 		t.tafAgents = append(t.tafAgents, a)
 		if err := testaccount.RecordMade(t.cfg.made, a); err != nil {
@@ -1769,8 +1829,8 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 			}
 		}
 	}
-	t.logf("draft %s confirmed in KIFF: Cards %v", c.Draft, t.cardIDs)
-	return false, "", nil
+	t.logf("draft %s confirmed in KIFF: Cards %v", draft, t.cardIDs)
+	return nil
 }
 
 // connectedGrants are the pins and tools of every grant this run approved
