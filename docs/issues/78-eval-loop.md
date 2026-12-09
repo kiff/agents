@@ -325,10 +325,17 @@ to make by hand. A run of every suite is the owner's to ask for.
 - **Green is carried:** a dispatch skips each case that passed in the newest
   earlier run on main that ran it, measured there, with nothing since touching
   its suite ("The cases that carry a pass", `infra/eval-carry.sh -carried`,
-  `eval.Suites.CarriedSteps`). Each one skipped is named in an annotation,
-  title `carried`, and the summary names the run it passed in. A case is
-  carried on its own, so a red replay runs alone while the rest of connect
-  carries. `rerun_green` runs them anyway.
+  `eval.Suites.CarriedSteps`). "Touching" reads kiff/tafs, kiff/agents,
+  planque's main and KIFF's main (kiff/cloud): KIFF decides the floor's money,
+  consent and write calls, so any change there but its docs, or a read of it
+  that fails, runs the floor again. Each one skipped is named in an
+  annotation, title `carried`, with the run it passed in, and the summary says
+  the same. A case is carried on its own, so a red replay runs alone while the
+  rest of connect carries. `rerun_green` runs them anyway.
+- **What describe lists:** the Eval describe workflow (`cmd/e2e -describe`),
+  by hand and free, reads what live planque's describe lists for one fake
+  app, as the setup agent, and holds when it is exactly the operations planque
+  reviewed for it.
 - **Ceiling first:** before a dispatch, the follow writes the ceiling
   (`cmd/evalsuites -ceiling`, read from eval.yml's own caps), at the bar's one
   run: the floor and setup come to US$14.25, every suite to US$37.25. A
