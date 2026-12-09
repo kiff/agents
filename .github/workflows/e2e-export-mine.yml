@@ -1,0 +1,25 @@
+name: E2E export mine
+# By hand: read what Download my data gives the test account's owner at KIFF (GET /v1/me/export/mine) and check it holds
+# their own answers and devices only, with no key or signature. Free: one GET, nothing sent. The log prints counts only.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+# The test account's group: it never runs beside an Eval or E2E run.
+concurrency:
+  group: test-account-2
+  cancel-in-progress: false
+jobs:
+  export-mine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Read the export, as the owner's phone
+        env:
+          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
+          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+        run: go run ./cmd/e2e -export-mine

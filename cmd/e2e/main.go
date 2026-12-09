@@ -303,6 +303,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"KIFF asks the owner on each call of an opened irreversible class unless the Card also counts its calls")
 	cardClassWindow := fs.String("window", "", "-card-class -count: the count total's window, e.g. calendar_day")
 	cardClassReadBack := fs.Bool("readback", false, "-card-class: read the Card in force and print it, its words and hold; nothing previewed or submitted")
+	exportMineRead := fs.Bool("export-mine", false, "only this, and free: read what Download my data gives the test account's owner at KIFF "+
+		"(GET /v1/me/export/mine, exportmine.go) and check it holds their own answers and devices only, with no key or signature; "+
+		"counts printed, nothing sent. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	sweepMode := fs.Bool("sweep", false, "only the teardown: archive the tafs -made names that are still there, as the owner's phone "+
 		"(sweep.go). Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	fs.StringVar(&cfg.signInFile, "stripe-signin", "/tmp/e2e-signin", "with E2E_STRIPE_KEY: the file a person writes the tafs:// link to after signing in at Stripe")
@@ -506,6 +509,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	cfg.session, cfg.setupKey = env("E2E_KIFF_SESSION"), env("E2E_SETUP_KEY")
 	if *sweepMode {
 		return runSweep(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, stdout)
+	}
+	if *exportMineRead {
+		return runExportMine(ctx, kiff.APIURL, cfg, stdout)
 	}
 	if *cardClassID != "" {
 		return runCardClass(ctx, kiff.APIURL, cfg, *cardClassID, *cardClassTool, *cardClassClass, countTotal{Limit: *cardClassCount, Window: *cardClassWindow}, *cardClassDigest, *cardClassContract, *cardClassReadBack, stdout)
