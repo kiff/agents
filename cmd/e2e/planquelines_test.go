@@ -46,6 +46,8 @@ func TestATranscriptPlacesEachNameSetupAskedPlanqueFor(t *testing.T) {
 		plResult(t, "c3", "planque", `{"id":"grt_1","state":"pending"}`, false),
 		plCall(t, "c4", "kiff", `{"action":"draft"}`),
 		plResult(t, "c4", "kiff", `{"ok":true}`, false),
+		plCall(t, "c5", "drafts", `{"action":"submit"}`),
+		plResult(t, "c5", "drafts", "the draft names a tool the grant doesn't hold", true),
 	}
 	actions := map[string]string{}
 	var lines []string
@@ -59,23 +61,25 @@ func TestATranscriptPlacesEachNameSetupAskedPlanqueFor(t *testing.T) {
 		"setup → planque request tools: " + `[{"tool":"listRows","title":"Read rows"},{"tool":"updateRow","title":"Mark a row"}]`,
 		"planque refused request: planque answered 400: updateRow has no reviewed row",
 		"setup → planque request tools: " + `[{"tool":"listRows","title":"Read rows"}]`,
+		// Another tool's refusal, as the transcript always kept it.
+		"drafts refused: the draft names a tool the grant doesn't hold",
 	}
 	for _, w := range want {
 		if !strings.Contains(all, w) {
 			t.Errorf("no line with %q in:\n%s", w, all)
 		}
 	}
-	// Seven lines: describe's call and answer, two lines for each request, and the refusal. A request that
-	// went through, and another tool's call or answer, leave none.
-	if len(lines) != 7 {
+	// Eight lines: describe's call and answer, two lines for each request, planque's refusal and the other
+	// tool's. A request that went through, and another tool's call or its answer that went through, leave none.
+	if len(lines) != 8 {
 		t.Fatalf("%d lines:\n%s", len(lines), all)
 	}
 	// describe's answer is kept by name only: never an operation's title or arguments.
 	if strings.Contains(all, `"in":"path"`) || strings.Contains(all, "A sheet") {
 		t.Fatalf("describe's details kept:\n%s", all)
 	}
-	if strings.Contains(all, "kiff") {
-		t.Fatalf("another tool's call kept:\n%s", all)
+	if strings.Contains(all, "kiff") || strings.Contains(all, "submit") {
+		t.Fatalf("another tool's call, or its answer that went through, kept:\n%s", all)
 	}
 }
 

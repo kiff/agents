@@ -21,7 +21,8 @@ import (
 //     that names tools, the tools in full on a line of their own.
 //   - describe's answer: the operations it listed, by name, and what it says
 //     it held back. Never their arguments or titles.
-//   - Every refusal, as before.
+//   - Every refusal: planque's by the action it refused, any other tool's as
+//     before ("<tool> refused: …").
 //
 // actions keeps each call's action by its call, so its answer can be read as
 // that action's.
@@ -49,7 +50,14 @@ func planqueLines(e session.Event, actions map[string]string) []string {
 		return lines
 	case session.ToolResult:
 		var b agent.ToolResultBody
-		if json.Unmarshal(e.Body, &b) != nil || b.Tool != "planque" {
+		if json.Unmarshal(e.Body, &b) != nil {
+			return nil
+		}
+		if b.Tool != "planque" {
+			// Another tool's refusal, as the transcript always kept it.
+			if b.IsError {
+				return []string{b.Tool + " refused: " + oneLine(b.Text)}
+			}
 			return nil
 		}
 		action := actions[b.CallID]
@@ -59,38 +67,59 @@ func planqueLines(e session.Event, actions map[string]string) []string {
 		if action != "describe" {
 			return nil
 		}
-		var ans struct {
-			Operations []struct {
-				Name string `json:"name"`
-			} `json:"operations"`
-			Total   *int   `json:"total"`
-			Matched *int   `json:"matched"`
-			Held    string `json:"held"`
-			More    string `json:"more"`
-		}
-		if json.Unmarshal([]byte(b.Text), &ans) != nil {
-			return []string{"planque describe answered something that isn't its listing"}
-		}
-		names := make([]string, 0, len(ans.Operations))
-		for _, o := range ans.Operations {
-			names = append(names, o.Name)
-		}
-		line := "planque describe listed " + strconv.Itoa(len(names)) + ": " + strings.Join(names, ", ")
-		if ans.Total != nil {
-			line += "; total " + strconv.Itoa(*ans.Total)
-		}
-		if ans.Matched != nil {
-			line += "; matched " + strconv.Itoa(*ans.Matched)
-		}
-		if ans.Held != "" {
-			line += "; held: " + oneLine(ans.Held)
-		}
-		if ans.More != "" {
-			line += "; " + oneLine(ans.More)
-		}
-		return []string{line}
+		return []string{describeLine(b.Text)}
 	}
 	return nil
+}
+
+// describeAnswer is what a read keeps of describe's answer: never the
+// operations' arguments or titles, nor the description's servers.
+type describeAnswer struct {
+	Operations []struct {
+		Name string `json:"name"`
+	} `json:"operations"`
+	Total   *int   `json:"total"`
+	Matched *int   `json:"matched"`
+	Held    string `json:"held"`
+	More    string `json:"more"`
+}
+
+// describedNames are the operations describe's answer listed, by name; none
+// for an answer that isn't its listing.
+func describedNames(text string) []string {
+	var ans describeAnswer
+	if json.Unmarshal([]byte(text), &ans) != nil {
+		return nil
+	}
+	names := make([]string, 0, len(ans.Operations))
+	for _, o := range ans.Operations {
+		names = append(names, o.Name)
+	}
+	return names
+}
+
+// describeLine is describe's answer on one line: the operations it listed by
+// name, its total and what it matched, and what it says it held back.
+func describeLine(text string) string {
+	var ans describeAnswer
+	if json.Unmarshal([]byte(text), &ans) != nil {
+		return "planque describe answered something that isn't its listing"
+	}
+	names := describedNames(text)
+	line := "planque describe listed " + strconv.Itoa(len(names)) + ": " + strings.Join(names, ", ")
+	if ans.Total != nil {
+		line += "; total " + strconv.Itoa(*ans.Total)
+	}
+	if ans.Matched != nil {
+		line += "; matched " + strconv.Itoa(*ans.Matched)
+	}
+	if ans.Held != "" {
+		line += "; held: " + oneLine(ans.Held)
+	}
+	if ans.More != "" {
+		line += "; " + oneLine(ans.More)
+	}
+	return line
 }
 
 // compactJSON is raw on one line, whole: a request's tools are what a read
