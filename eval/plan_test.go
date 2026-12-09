@@ -143,7 +143,8 @@ func TestEveryCaseStepRunsOnlyWhenAskedAndUnderItsCap(t *testing.T) {
 				ifLine = l
 			}
 		}
-		if gate := "(inputs.cases == '' || contains(steps.plan.outputs.run, '|" + st.Case + "|'))"; !strings.HasSuffix(ifLine, " && "+gate) {
+		// Only after a plan that held: a refused one (caps with no cases, say) runs nothing, not every step uncapped.
+		if gate := "steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|" + st.Case + "|'))"; !strings.HasSuffix(ifLine, " && "+gate) {
 			t.Errorf("%s: its if doesn't end with %s: %s", st.Case, gate, ifLine)
 		}
 		if env := "          BUDGET: ${{ steps.plan.outputs.budget_" + st.Case + " }}\n"; !strings.Contains(b, env) {

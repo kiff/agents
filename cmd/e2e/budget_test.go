@@ -30,7 +30,7 @@ func TestTheJudgeAndTheAgentShareTheStepsBudget(t *testing.T) {
 	stepBudget = b
 	t.Cleanup(func() { newModel, stepBudget = old, nil })
 
-	agent := &spending{Model: stepModel()}
+	agent := chatModel() // the model run gives the chat's agents and tafs
 	j, err := judgeFrom("judge", "2000000,10000000")
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +51,22 @@ func TestTheJudgeAndTheAgentShareTheStepsBudget(t *testing.T) {
 	}
 	if err := capped(nil); !errors.Is(err, eval.ErrCapReached) {
 		t.Errorf("capped(nil) = %v, want cap reached", err)
+	}
+}
+
+// Each run of the chat plans within the step's budget: -max-cost drops to it.
+func TestARunsCapNeverPassesTheStepsBudget(t *testing.T) {
+	if got := runCap(3_000_000); got != 3_000_000 {
+		t.Errorf("no budget: %d, want -max-cost's 3,000,000", got)
+	}
+	b, _ := eval.NewBudget(0.55)
+	stepBudget = b
+	t.Cleanup(func() { stepBudget = nil })
+	if got := runCap(3_000_000); got != 550_000 {
+		t.Errorf("a budget of 0.55: %d, want 550,000", got)
+	}
+	if got := runCap(400_000); got != 400_000 {
+		t.Errorf("-max-cost under the budget: %d, want 400,000", got)
 	}
 }
 

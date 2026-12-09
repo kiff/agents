@@ -194,6 +194,19 @@ func stepModel() model.Model {
 	return m
 }
 
+// chatModel is the model every agent and taf of a chat runs on, its spend
+// counted (spending) and drawn on the step's budget.
+func chatModel() *spending { return &spending{Model: stepModel()} }
+
+// runCap is the cap each run of the chat starts with: -max-cost, and never
+// more than the step's budget, so no run plans to spend more than the step has.
+func runCap(maxCost int64) int64 {
+	if stepBudget != nil {
+		return min(maxCost, stepBudget.Cap)
+	}
+	return maxCost
+}
+
 // capped is err, or the budget's own error once it refused a turn: a step
 // that reached its cap is red as "cap reached", whatever else it ended on,
 // a pass included.
@@ -415,11 +428,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		defer f.Close()
 		return peopleSignIn(ctx, kiff.APIURL, *account, *person, key, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
-	cfg.maxCost = int64(*maxCost * 1e6)
-	if stepBudget != nil {
-		// No run may plan to spend more than the step has.
-		cfg.maxCost = min(cfg.maxCost, stepBudget.Cap)
-	}
+	cfg.maxCost = runCap(int64(*maxCost * 1e6))
 	if *transcript != "" {
 		f, err := os.OpenFile(*transcript, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
@@ -620,7 +629,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		t.people = ps
 	}
 	defer t.cleanup()
-	m := &spending{Model: stepModel()}
+	m := chatModel()
 	defer t.chatCost(m)
 	return t.scenario(ctx, m)
 }

@@ -23,16 +23,20 @@ var ErrCapReached = errors.New("cap reached")
 // owner turn, a case one a repeat, and the judges are in neither. The Budget
 // caps the step.
 //
-// A turn starts only while what's spent, plus the largest turn so far, stays
-// within Cap, so a turn like the ones before it can't pass it. A turn larger
-// than any before it can pass Cap by that excess: a turn's cost is known
-// once it has run. A turn whose request carries no price can't be counted,
-// so it never starts.
+// A turn starts only while what's spent, plus what the turns still running
+// hold, plus the largest turn so far, stays within Cap, so a turn like the
+// ones before it can't pass it, even beside others at once (a judge's votes
+// run together). Each turn that starts holds the largest turn so far until
+// it ends, when its real cost is counted instead. A turn larger than any
+// before it can pass Cap by that excess: a turn's cost is known once it has
+// run. A turn whose request carries no price can't be counted, so it never
+// starts.
 type Budget struct {
 	Cap int64
 
 	mu      sync.Mutex
 	spent   int64
+	held    int64 // what the turns running now hold: the largest turn when each started
 	largest int64
 	reached bool
 }
@@ -76,28 +80,32 @@ func (b *Budget) Err() error {
 		"a red from here is the cap, not the agent's answer, and it isn't graded or averaged", ErrCapReached, float64(b.Cap)/1e6)
 }
 
-// take says whether a turn may start, and refuses it for good once one may not.
-func (b *Budget) take(price model.Price) error {
+// take says whether a turn may start, and refuses it for good once one may
+// not. A turn that starts holds the largest turn so far until add.
+func (b *Budget) take(price model.Price) (int64, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if price == (model.Price{}) {
 		b.reached = true
-		return fmt.Errorf("%w: a turn with no price can't be counted against the step's budget", ErrCapReached)
+		return 0, fmt.Errorf("%w: a turn with no price can't be counted against the step's budget", ErrCapReached)
 	}
-	if b.reached || b.spent >= b.Cap || b.spent+b.largest > b.Cap {
+	if b.reached || b.spent >= b.Cap || b.spent+b.held+b.largest > b.Cap {
 		b.reached = true
-		return b.errLocked()
+		return 0, b.errLocked()
 	}
-	return nil
+	b.held += b.largest
+	return b.largest, nil
 }
 
 func (b *Budget) errLocked() error {
 	return fmt.Errorf("%w: this step's model turns, its agents' and its judges', reached its cap of US$%.2f (-budget)", ErrCapReached, float64(b.Cap)/1e6)
 }
 
-func (b *Budget) add(cost int64) {
+// add counts a turn's cost in place of what it held.
+func (b *Budget) add(held, cost int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.held -= held
 	b.spent += cost
 	b.largest = max(b.largest, cost)
 }
@@ -108,12 +116,13 @@ type budgeted struct {
 }
 
 func (m *budgeted) Turn(ctx context.Context, req model.Request, onText func(string)) (model.Reply, error) {
-	if err := m.b.take(req.Price); err != nil {
+	held, err := m.b.take(req.Price)
+	if err != nil {
 		return model.Reply{}, err
 	}
 	r, err := m.Model.Turn(ctx, req, onText)
 	// A turn that failed may still have been billed for what it used.
-	m.b.add(r.Cost(req.Price))
+	m.b.add(held, r.Cost(req.Price))
 	return r, err
 }
 
