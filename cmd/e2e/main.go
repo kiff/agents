@@ -1900,6 +1900,7 @@ func (t *test) latest(ctx context.Context, sessionID, runID string) ([]component
 	var shown []component
 	text := ""
 	var ran []session.Event
+	actions := map[string]string{} // each planque call's action, by its call
 	for _, e := range events {
 		if e.Run != runID {
 			continue
@@ -1917,19 +1918,16 @@ func (t *test) latest(ctx context.Context, sessionID, runID string) ([]component
 			if json.Unmarshal(e.Body, &b) == nil {
 				text = b.Text
 			}
-		case session.ToolCall:
-			// What Setup asked planque for, by hand only (logf): the grant's tools.
-			var b agent.ToolCallBody
-			if json.Unmarshal(e.Body, &b) == nil && b.Tool == "planque" && strings.Contains(string(b.Input), `"tools"`) {
-				t.logf("  setup → planque: %s", oneLine(string(b.Input)))
+		case session.ToolCall, session.ToolResult:
+			// What Setup asked planque for and what it was told, to the
+			// transcript (logf): every call by its action, a request's tools
+			// in full, describe's operations by name, and every refusal.
+			for _, line := range planqueLines(e, actions) {
+				t.logf("  %s", line)
 			}
-		case session.ToolResult:
 			var b agent.ToolResultBody
-			if json.Unmarshal(e.Body, &b) == nil && b.IsError {
-				t.logf("  %s refused: %s", b.Tool, oneLine(b.Text))
-				if apiReadsCapped(b) {
-					return nil, "", errAPIReadsCapped
-				}
+			if e.Kind == session.ToolResult && json.Unmarshal(e.Body, &b) == nil && apiReadsCapped(b) {
+				return nil, "", errAPIReadsCapped
 			}
 		}
 	}
