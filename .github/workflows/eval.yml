@@ -158,6 +158,7 @@ jobs:
           # tafs cloud's flags that change a definition (tafdef.ts), as set on the live tafs-cloud: so the
           # Eval measures what the Upgrade, which runs there, writes. Set the variable when the flag changes.
           TAFS_YOUR_STEP: ${{ vars.TAFS_YOUR_STEP }}
+          TAFS_NOTE_CLAIMS: ${{ vars.TAFS_NOTE_CLAIMS }}
           TAFS_REF: ${{ inputs.tafs_ref }}
         run: |
           ref=${TAFS_REF:-$(tr -d '[:space:]' < eval/tafs.ref)}
@@ -173,7 +174,7 @@ jobs:
           [ -n "$TAFS_REF" ] && from="tafs_ref" || from="eval/tafs.ref"
           echo "Measures kiff/tafs at \`${ref:0:12}\` (from $from)." >> "$GITHUB_STEP_SUMMARY"
           infra/eval-definitions.sh tafs defs
-          echo "Definitions built with TAFS_YOUR_STEP=${TAFS_YOUR_STEP:-off}." >> "$GITHUB_STEP_SUMMARY"
+          echo "Definitions built with TAFS_YOUR_STEP=${TAFS_YOUR_STEP:-off}, TAFS_NOTE_CLAIMS=${TAFS_NOTE_CLAIMS:-off}." >> "$GITHUB_STEP_SUMMARY"
       - name: Can this run open the gate?
         # A run of some suites counts for the Upgrade gate only at the bar's
         # repeat, and only when every other suite has a pass to carry
