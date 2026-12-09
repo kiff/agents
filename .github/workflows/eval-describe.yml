@@ -1,0 +1,42 @@
+name: Eval describe
+# Free, by hand: what live planque's describe lists for one of the Eval's fake
+# apps, asked as the test account's setup agent the way Coach asks it
+# (cmd/e2e -describe, describe.go). It holds when the operations listed are
+# exactly the ones planque reviewed for the app, so a key request can name
+# every one Coach was shown. No model runs and nothing is granted: describe
+# keeps nothing, and the read counts as one of the account's API reads for the
+# day. The log says the operations' names, the total and what planque held
+# back, never the vendor's address.
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "The fake app to describe"
+        type: choice
+        options: [sheets, desk, mail, billing]
+        default: sheets
+permissions:
+  contents: read
+# The test account's group: it never runs beside an Eval or E2E run.
+concurrency:
+  group: test-account-2
+  cancel-in-progress: false
+jobs:
+  describe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: What planque's describe lists, as the setup agent
+        env:
+          APP: ${{ inputs.app }}
+          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
+          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
+          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
+        run: go run ./cmd/e2e -describe "$APP"
