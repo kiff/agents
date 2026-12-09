@@ -266,10 +266,11 @@ const OwnerRepliedNote = "The person answered your question above:\n\n"
 // their reply itself is their own turn just before it.
 const RepliedLine = "answered: their reply is their own turn"
 
-// IsReply reports whether q is a taf's question (show.AskOwner), by the type
-// the show tool recorded on its card: a reply to it is its answer.
+// IsReply reports whether q is a taf's question (show.AskOwner): the card
+// the run marked as waiting for a reply when it paused (run.Requirement.Reply,
+// from the type the show tool recorded). A reply to it is its answer.
 func IsReply(q run.Requirement) bool {
-	return q.Card() && isReply(q.Input)
+	return q.Card() && q.Reply
 }
 
 // WroteNote opens what the person wrote to the run while card q waited: their
