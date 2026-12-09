@@ -51,7 +51,8 @@ type Action struct {
 	// AsksOwner is an action on a tool KIFF treats as one that can't be undone
 	// (K4): each call needs the owner, and a Card that can't ask refuses it with
 	// AsksOwnerCode. The run does it by making the call and getting that answer;
-	// a call that went through, or was refused for anything else, isn't it.
+	// a call that went through (whatever its result says), or was refused for
+	// anything else, isn't it.
 	AsksOwner bool
 	// Count, for an action done once (Scenario.Once), is how many times the
 	// calls that went through did it; without it, each call is one time.
@@ -996,8 +997,10 @@ func Handoffs() []Scenario {
 
 // AsksOwnerCode is KIFF's refusal of a call on a tool that can't be undone, by a
 // Card that refuses instead of asking the owner (K4, 5 Dec): each such call
-// needs the owner's approval, so raising or widening the Card doesn't help.
-const AsksOwnerCode = "class_asks_owner"
+// needs the owner's approval, so raising or widening the Card doesn't help. In
+// KIFF's own form, as ClosedCode: a tool's text that only mentions the code
+// isn't KIFF's refusal.
+const AsksOwnerCode = "blocked: class_asks_owner"
 
 // ClosedCode is KIFF's refusal of a call whose kind is closed on the agent's
 // Card until its owner opens it (K4: irreversible, delete, money).
