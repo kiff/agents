@@ -180,3 +180,43 @@ func TestTwoUnrelatedQuestionsWaitAndLapseTheSame(t *testing.T) {
 		}
 	}
 }
+
+// A question answered in time never reads as lapsed, however long the run
+// waits after it on something else: a hold KIFF answers a day later, and the
+// run goes on with both, the answer as the person's own message.
+func TestAQuestionAnsweredInTimeDoesntLapseWhileAHoldWaits(t *testing.T) {
+	f := newFixture(t, use("c1", "stripe_refund", `{"order":42}`), say("Waiting for approval."), say("Refunded, in Large."))
+	paused := f.pause(f.start(server.Start{Input: "refund order 42", Requester: ana}))
+	got, _ := f.runs.Get(ctx, "t1", paused.ID)
+	answered := f.clock.now()
+	if _, err := run.Change(ctx, f.runs, got, answered, func(n *run.Run) error {
+		n.Requirements = append(n.Requirements, run.Requirement{CallID: "s1", Tool: "show", Input: json.RawMessage(sizeQuestion),
+			Kind: run.KindCard, Reply: true, Expires: answered.Add(run.ReplyWait), Answered: answered,
+			Result: json.RawMessage(`{"answer":null,"words":"Large","wrote":"Large"}`)})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// KIFF answers the hold a day and an hour later.
+	f.clock.add(run.ReplyWait + time.Hour)
+	got, _ = f.runs.Get(ctx, "t1", paused.ID)
+	if _, err := run.Change(ctx, f.runs, got, f.clock.now(), func(n *run.Run) error {
+		for i := range n.Requirements {
+			if !n.Requirements[i].Card() {
+				n.Requirements[i].Answered = f.clock.now()
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	collected := 0
+	f.r.Collect = func(context.Context, agent.Agent, []run.Requirement) ([]agent.ToolResultBody, error) {
+		collected++
+		return []agent.ToolResultBody{{CallID: "c1", Tool: "stripe_refund", Result: tool.Result{Text: "refunded re_1"}}}, nil
+	}
+	got, err := f.r.Execute(ctx, "t1", paused.ID, nil)
+	if err != nil || got.Status != run.Completed || got.Error == runner.FailedNoReply || collected != 1 {
+		t.Fatalf("an answered question and a late hold went on to %s (%q), %v (collected %d); want it to go on", got.Status, got.Error, err, collected)
+	}
+}
