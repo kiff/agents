@@ -38,3 +38,18 @@ func OutcomesFrom(ctx context.Context) Outcomes {
 	}
 	return func(string) string { return "" }
 }
+
+type provenanceKey struct{}
+
+// WithProvenance marks ctx with where each value a browser act types came from, by the ref of the field it
+// fills ("request", "records" or "unknown"; agent.FromRequest): set by the agent's loop from the run's own
+// record, never by the model. KIFF's gateway tool sends it beside the call's arguments (kiff.MetaProvenance).
+func WithProvenance(ctx context.Context, marks map[string]string) context.Context {
+	return context.WithValue(ctx, provenanceKey{}, marks)
+}
+
+// ProvenanceFrom is the marks ctx carries (WithProvenance), or nil.
+func ProvenanceFrom(ctx context.Context) map[string]string {
+	m, _ := ctx.Value(provenanceKey{}).(map[string]string)
+	return m
+}

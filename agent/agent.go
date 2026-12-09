@@ -157,6 +157,11 @@ type Agent struct {
 	// recorded as an owner message, streamed as Steered, and added to what the
 	// model reads next, never inside a tool's result.
 	Steer func(ctx context.Context) ([]string, error)
+	// Said, when set, is the person's own words the run has read so far, as tafs cloud's masker left them:
+	// its input's, and those of the messages it took while it went, on a member's run only (run.Run.Said).
+	// A value a browser act types counts as theirs (FromRequest) only when it's whole in one of these. Nil,
+	// or a run with none, has no words that count: every typed value is records or unknown.
+	Said func() []string
 	// Checkpoint, when set, stores a turn whose calls act, as the run's last
 	// safe step: before the calls go out, and again with their results once
 	// they're in (unless a call was held: the pause stores it then). Before
@@ -272,6 +277,10 @@ type ToolCallBody struct {
 	// eval grades as a write, rather than guessing from the tool's name.
 	// Absent for the agent's own tools and in records made before it.
 	Acts *bool `json:"acts,omitempty"`
+	// Provenance is where each value a browser act types came from, by the
+	// ref of the field it fills (FromRequest, FromRecords, FromUnknown), as
+	// the call went to KIFF. Absent on every other call.
+	Provenance map[string]string `json:"provenance,omitempty"`
 }
 
 // GatewayServer is the server a call through KIFF's gateway is recorded
@@ -1095,7 +1104,7 @@ func (a Agent) loopFrom(ctx context.Context, rec *session.Recording, msgs []mode
 		}
 		// The tools see what the run has done so far: stored before this went, and since.
 		done := append(slices.Clip(run.DoneFrom(ctx)), out.Done...)
-		results, err := a.callTools(run.WithDone(ctx, done), rec, byName, calls, stops, emit)
+		results, err := a.callTools(run.WithDone(ctx, done), rec, byName, calls, msgs, stops, emit)
 		if err != nil {
 			// Their results never came back: each call that acts may have gone out.
 			for _, c := range calls {
@@ -1811,20 +1820,37 @@ func (a Agent) shown(text string, emit func(Event)) {
 
 // callTools records the calls in order, runs them in parallel, and records
 // their results in the order of the calls.
-func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map[string]tool.Tool, calls []model.Block, stops *stop, emit func(Event)) ([]ToolResultBody, error) {
+func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map[string]tool.Tool, calls []model.Block, msgs []model.Message, stops *stop, emit func(Event)) ([]ToolResultBody, error) {
 	// The disclosure goes in before anything sees the call: its record, KIFF, a
-	// hold's stored input, and so a retry, all carry the same input.
+	// hold's stored input, and so a retry, all carry the same input. So does
+	// a browser act's mark of where each typed value came from: the runtime's,
+	// from the run's own record, never the model's (a provenance argument it
+	// wrote is taken out first).
 	calls = slices.Clone(calls)
+	marks := make([]map[string]string, len(calls))
+	var said, seen []string
+	looked := false
 	for i := range calls {
 		calls[i].Input = a.Disclose.First(calls[i].Tool, vendorOf(byName[calls[i].Tool]), calls[i].Input)
+		if !browserAct(byName[calls[i].Tool], calls[i].Tool) {
+			continue
+		}
+		if !looked {
+			if a.Said != nil {
+				said = a.Said()
+			}
+			seen, looked = seenIn(msgs), true
+		}
+		calls[i].Input = withoutProvenanceArg(calls[i].Input)
+		marks[i] = provenance(calls[i].Input, said, seen)
 	}
-	for _, c := range calls {
+	for i, c := range calls {
 		server := ""
 		t, ok := byName[c.Tool]
 		if ok && t.Gateway() {
 			server = GatewayServer
 		}
-		body := ToolCallBody{CallID: c.CallID, Tool: c.Tool, Server: server, Input: c.Input}
+		body := ToolCallBody{CallID: c.CallID, Tool: c.Tool, Server: server, Input: c.Input, Provenance: marks[i]}
 		if ok && t.Access() != tool.Own {
 			a := acts(t, c.Input)
 			body.Acts = &a
@@ -1860,7 +1886,11 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 		}
 		// A page on a site waits a person's pace after the last one (pages.go).
 		stops.pages.pace(c.Tool, c.Input, time.Now, time.Sleep)
-		results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: call(ctx, byName[c.Tool], c, a.maxToolResult())}
+		cctx := ctx
+		if marks[i] != nil {
+			cctx = tool.WithProvenance(ctx, marks[i])
+		}
+		results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: call(cctx, byName[c.Tool], c, a.maxToolResult())}
 		results[i].took, results[i].batch = time.Since(began), len(calls)
 		if byName[c.Tool] != nil && byName[c.Tool].Gateway() {
 			// Counted at once, so the next call on its lane, in this same

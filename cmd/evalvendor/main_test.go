@@ -1,0 +1,375 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The test binary runs main itself when asked (the no-leak tests read all it
+// writes, stderr and a panic included): with EVALVENDOR_TEST_KEYS, the four
+// keys a test made in place of planque's, and EVALVENDOR_TEST_PANIC, a client
+// that panics with the address it was asked for.
+func TestMain(m *testing.M) {
+	if os.Getenv("EVALVENDOR_MAIN") == "1" {
+		if keys := os.Getenv("EVALVENDOR_TEST_KEYS"); keys != "" {
+			for i, k := range strings.Split(keys, ",") {
+				apps[i].key = k
+			}
+		}
+		if os.Getenv("EVALVENDOR_TEST_PANIC") == "1" {
+			client.Transport = panicky{}
+		}
+		os.Args = append([]string{os.Args[0]}, strings.Fields(os.Getenv("EVALVENDOR_ARGS"))...)
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+type panicky struct{}
+
+func (panicky) RoundTrip(r *http.Request) (*http.Response, error) { panic(r.URL.String()) }
+
+// serverKey is planque's: the same vectors as kiff/planque's
+// TestServerKeyIsSameServers at 1f16422, the fixed key included.
+func TestServerKeyIsPlanques(t *testing.T) {
+	const a = "https://fakevendor.example/billing/v1"
+	for _, same := range []string{"HTTPS://FakeVendor.Example/billing/v1", a + "/", "https://fakevendor.example:443/billing/v1", " " + a,
+		"http://fakevendor.example:80/billing/v1|http://fakevendor.example/billing/v1"} {
+		x, y, ok := strings.Cut(same, "|")
+		if !ok {
+			x, y = same, a
+		}
+		if serverKey(x) == "" || serverKey(x) != serverKey(y) {
+			t.Errorf("%s: a different key from %s", x, y)
+		}
+	}
+	for _, other := range []string{"https://fakevendor.example/Billing/v1", "https://fakevendor.example:8443/billing/v1", "http://fakevendor.example/billing/v1",
+		"https://fakevendor.example/billing/v1?x=1", "https://fakevendor.example.evil/billing/v1", "https://fakevendor.example/billing"} {
+		if serverKey(other) == serverKey(a) {
+			t.Errorf("%s: the same key", other)
+		}
+	}
+	for _, none := range []string{"", "fakevendor.example/billing/v1", "https://user@fakevendor.example/billing/v1", "::"} {
+		if k := serverKey(none); k != "" {
+			t.Errorf("%q: key %s", none, k)
+		}
+	}
+	if k := serverKey(a); k != "13552d6e2549e0eeb776e9ae6dbd97661e952be2a347c850e85fb0e12e32799b" {
+		t.Errorf("serverKey(%s) = %s", a, k)
+	}
+}
+
+// The root is cmd/e2e's: the MCP server's address without /mcp.
+func TestVendorRootIsE2Es(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://v.example/mcp": "https://v.example", "https://v.example/mcp/": "https://v.example",
+		"https://v.example": "https://v.example", " https://v.example/x/mcp ": "https://v.example/x", "": "",
+	} {
+		if got := vendorRoot(in); got != want {
+			t.Errorf("vendorRoot(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The keys are planque#731's four, in this order.
+func TestTheKeysArePlanques(t *testing.T) {
+	want := []app{
+		{"sheets", "b0f2698ddce0fdd8e6e4fbcff094e6ac014ba1f41dde1d7decb6a1575a6f9226"},
+		{"desk", "bbe53a4ac097da6b46f615bf49e654ce0222c3d0d2126e3b2c367d2c7b56f99c"},
+		{"mail", "97cd8fb922d8fc01e6a6cd600728637ec68fce7243d000e5ae73abc61d3a4dba"},
+		{"billing", "f457cee12f442e5ef4fdb7f6ba75c962df07b5c188df6b3700ab589c1fa0f3a5"},
+	}
+	if len(apps) != len(want) {
+		t.Fatalf("%d apps", len(apps))
+	}
+	for i := range want {
+		if apps[i] != want[i] {
+			t.Errorf("app %d is %v, want %v", i, apps[i], want[i])
+		}
+	}
+}
+
+// vendor is a fake vendor whose four descriptions name base/<app>/v1, or
+// what describe says for an app.
+func vendor(t *testing.T, describe func(app string, w http.ResponseWriter, r *http.Request) bool) *httptest.Server {
+	t.Helper()
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		app, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/"), "/openapi.json")
+		if !ok || r.Method != http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		if describe != nil && describe(app, w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"openapi": "3.0.3", "servers": [{"url": "` + srv.URL + "/" + app + `/v1"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// keysOf are the four apps' keys on base, and planque's file holding them.
+func keysOf(base string) ([]app, string) {
+	var as []app
+	var file strings.Builder
+	for _, a := range apps {
+		k := serverKey(base + "/" + a.name + "/v1")
+		as = append(as, app{a.name, k})
+		file.WriteString("\teval" + a.name + "Key = \"" + k + "\"\n")
+	}
+	return as, file.String()
+}
+
+func lines(out string) map[string]string {
+	got := map[string]string{}
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		name, verdict, _ := strings.Cut(l, ": ")
+		got[name] = verdict
+	}
+	return got
+}
+
+// An app is equal only when live planque has its key and both addresses have
+// it; anything else, read or not, is not equal.
+func TestEqualOnlyWhenEveryAddressHasTheKey(t *testing.T) {
+	srv := vendor(t, nil)
+	keys, live := keysOf(srv.URL)
+	other := vendor(t, func(app string, w http.ResponseWriter, r *http.Request) bool {
+		if app != "mail" {
+			return false
+		}
+		_, _ = w.Write([]byte(`{"servers": [{"url": "https://elsewhere.example/mail/v1"}]}`))
+		return true
+	})
+	otherKeys, otherLive := keysOf(other.URL)
+	broken := vendor(t, func(app string, w http.ResponseWriter, r *http.Request) bool {
+		switch app {
+		case "desk":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "sheets":
+			// A redirect to the same, right description: followed, it
+			// would read as equal.
+			if r.URL.RawQuery != "" {
+				return false
+			}
+			w.Header().Set("Location", "/sheets/openapi.json?moved=1")
+			w.WriteHeader(http.StatusFound)
+		case "billing":
+			_, _ = w.Write([]byte(`{"servers": []}`))
+		default:
+			return false
+		}
+		return true
+	})
+	brokenKeys, brokenLive := keysOf(broken.URL)
+	all := func(v string) map[string]string {
+		return map[string]string{"sheets": v, "desk": v, "mail": v, "billing": v}
+	}
+	for _, c := range []struct {
+		name, vendor, live string
+		keys               []app
+		want               map[string]string
+	}{
+		{"every address has its key", srv.URL + "/mcp", live, keys, all("equal")},
+		{"no /mcp, the same root", srv.URL, live, keys, all("equal")},
+		{"another host for the same server", strings.Replace(srv.URL, "127.0.0.1", "localhost", 1) + "/mcp", live, keys, all("not equal")},
+		{"another scheme", strings.Replace(srv.URL, "http://", "https://", 1) + "/mcp", live, keys, all("not equal")},
+		{"a path under the root", srv.URL + "/x/mcp", live, keys, all("not equal")},
+		{"a user in the address", strings.Replace(srv.URL, "http://", "http://u@", 1) + "/mcp", live, keys, all("not equal")},
+		{"no vendor", "", live, keys, all("not equal")},
+		{"an address that can't be read", "http://[::1", live, keys, all("not equal")},
+		{"live planque without the keys", srv.URL + "/mcp", "", keys, all("not equal")},
+		{"live planque without billing's", srv.URL + "/mcp", strings.Replace(live, keys[3].key, "0", 1), keys,
+			map[string]string{"sheets": "equal", "desk": "equal", "mail": "equal", "billing": "not equal"}},
+		{"mail's description names another server", other.URL + "/mcp", otherLive, otherKeys,
+			map[string]string{"sheets": "equal", "desk": "equal", "mail": "not equal", "billing": "equal"}},
+		{"a 500, a redirect, no server", broken.URL + "/mcp", brokenLive, brokenKeys,
+			map[string]string{"sheets": "not equal", "desk": "not equal", "mail": "equal", "billing": "not equal"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var out bytes.Buffer
+			code := run(c.vendor, c.live, c.keys, client, &out)
+			got := lines(out.String())
+			for app, want := range c.want {
+				if got[app] != want {
+					t.Errorf("%s: %q, want %q", app, got[app], want)
+				}
+			}
+			wantCode := 0
+			for _, v := range c.want {
+				if v != "equal" {
+					wantCode = 1
+				}
+			}
+			if code != wantCode {
+				t.Errorf("exit %d, want %d", code, wantCode)
+			}
+		})
+	}
+}
+
+var oneLinePerApp = regexp.MustCompile(`\A(sheets: (equal|not equal)\ndesk: (equal|not equal)\nmail: (equal|not equal)\nbilling: (equal|not equal)\n|evalvendor: stopped\n)\z`)
+
+// Whatever happens, the command writes the four lines and nothing else, on
+// stdout and stderr together: never the vendor's address, its host, its port
+// or a key it made, not on a mismatch, an error or a panic.
+func TestItPrintsOneLinePerAppAndNothingElse(t *testing.T) {
+	srv := vendor(t, nil)
+	broken := vendor(t, func(app string, w http.ResponseWriter, r *http.Request) bool {
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	})
+	moved := vendor(t, func(app string, w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("Location", "https://elsewhere.example/"+app)
+		w.WriteHeader(http.StatusFound)
+		return true
+	})
+	// A connection dropped mid-answer: Go's error names the address.
+	dropped := vendor(t, func(app string, w http.ResponseWriter, r *http.Request) bool {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			conn.Close()
+		}
+		return true
+	})
+	dir := t.TempDir()
+	// Each case's keys are made from its own vendor's address, so its
+	// description is read, and its errors are met.
+	for _, c := range []struct {
+		name, vendor, keysFrom string
+		noPlanque, panics      bool
+		code                   int
+	}{
+		{"equal", srv.URL + "/mcp", srv.URL, false, false, 0},
+		{"not equal", strings.Replace(srv.URL, "127.0.0.1", "localhost", 1) + "/mcp", srv.URL, false, false, 1},
+		{"a 500", broken.URL + "/mcp", broken.URL, false, false, 1},
+		{"a redirect", moved.URL + "/mcp", moved.URL, false, false, 1},
+		{"a dropped connection", dropped.URL + "/mcp", dropped.URL, false, false, 1},
+		{"an address that can't be read", "http://[::1%zz/mcp", "http://[::1%zz", false, false, 1},
+		{"nothing listening", "http://127.0.0.1:1/mcp", "http://127.0.0.1:1", false, false, 1},
+		{"no planque file", srv.URL + "/mcp", srv.URL, true, false, 1},
+		{"a panic with the address in it", srv.URL + "/mcp", srv.URL, false, true, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			keys, live := keysOf(c.keysFrom)
+			var made []string
+			for _, k := range keys {
+				made = append(made, k.key)
+			}
+			livePath := filepath.Join(dir, "eval_apps.go")
+			if c.noPlanque {
+				livePath = filepath.Join(dir, "none.go")
+			} else if err := os.WriteFile(livePath, []byte(live), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(os.Args[0])
+			cmd.Env = append(os.Environ(), "EVALVENDOR_MAIN=1", "E2E_VENDOR="+c.vendor, "EVALVENDOR_ARGS=-planque "+livePath,
+				"EVALVENDOR_TEST_KEYS="+strings.Join(made, ","))
+			if c.panics {
+				cmd.Env = append(cmd.Env, "EVALVENDOR_TEST_PANIC=1")
+			}
+			out, err := cmd.CombinedOutput()
+			code := 0
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				code = exit.ExitCode()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if code != c.code {
+				t.Errorf("exit %d, want %d", code, c.code)
+			}
+			if !oneLinePerApp.Match(out) {
+				t.Errorf("it wrote more than one line per app: %d bytes", len(out))
+			}
+			if c.panics && string(out) != "evalvendor: stopped\n" {
+				t.Errorf("a panic didn't stop with the fixed words")
+			}
+			for _, secret := range append([]string{c.vendor, vendorRoot(c.vendor), "127.0.0.1", "localhost", "elsewhere", "::1"}, made...) {
+				if secret != "" && bytes.Contains(out, []byte(secret)) {
+					t.Errorf("it wrote something derived from the vendor's address")
+				}
+			}
+		})
+	}
+}
+
+// The Eval runs the check in its preflight, before its first step that calls
+// a model, whenever the connect suite runs: a "not equal" refuses the run,
+// and every later step that spends checks that refusal. E2E_VENDOR is in the
+// preflight's env alone, never the job's, and nothing there echoes it or puts
+// it on a command line.
+func TestTheEvalChecksTheVendorBeforeItSpends(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, body, ok := strings.Cut(string(b), "\n    steps:\n")
+	if !ok {
+		t.Fatal("no steps")
+	}
+	if strings.Contains(head, "E2E_VENDOR") {
+		t.Error("E2E_VENDOR is in the job's env, not the preflight's alone")
+	}
+	var names, steps []string
+	for _, part := range strings.Split(body, "\n      - ")[1:] {
+		name, _, _ := strings.Cut(part, "\n")
+		names, steps = append(names, strings.TrimPrefix(name, "name: ")), append(steps, part)
+	}
+	pre := slices.Index(names, "Can this run open the gate?")
+	if pre < 0 {
+		t.Fatal("no preflight")
+	}
+	p := steps[pre]
+	_, run, _ := strings.Cut(p, "\n        run: |\n")
+	if !strings.Contains(p, "\n          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}\n") {
+		t.Error("the preflight doesn't take E2E_VENDOR from its env")
+	}
+	// The check, for the connect suite, refuses the run and stops on "not
+	// equal", before the partial run's own checks (which exit early).
+	check := strings.Index(run, "go run ./cmd/evalvendor -planque planque-eval-apps.go")
+	partial := strings.Index(run, `[ "$PARTIAL" = true ] || exit 0`)
+	if check < 0 || partial < 0 || check > partial {
+		t.Fatal("the preflight doesn't run cmd/evalvendor before a partial run's early exit")
+	}
+	if !strings.Contains(run[:check], "*,all,* | *,connect,*)") {
+		t.Error("the check doesn't run for the connect suite and all")
+	}
+	if !strings.HasSuffix(run[:check], "if ! ") {
+		t.Error("the check's result isn't tested")
+	}
+	stop := run[check:partial]
+	refused, exit, fi := strings.Index(stop, `echo "refused=true" >> "$GITHUB_OUTPUT"`), strings.Index(stop, "exit 1"), strings.Index(stop, "fi\n")
+	if refused < 0 || exit < 0 || fi < 0 || refused > fi || exit > fi {
+		t.Error("a \"not equal\" doesn't refuse the run and stop it")
+	}
+	// Live planque's file, at the deploy the preflight just read.
+	if !strings.Contains(run, `contents/internal/planque/eval_apps.go?ref=$live`) || !strings.Contains(run, "deployed-now.txt") {
+		t.Error("the keys aren't read at live planque's commit")
+	}
+	for _, leak := range []string{"set -x", "$E2E_VENDOR", "${E2E_VENDOR", "xtrace", "printenv", "env |"} {
+		if strings.Contains(run, leak) {
+			t.Errorf("the preflight's script holds %q", leak)
+		}
+	}
+	// Every step after it that spends (a model's turns, a suite) runs only if
+	// the preflight didn't refuse.
+	for i, s := range steps[pre+1:] {
+		if (strings.Contains(s, "go run ./cmd/e2e") || strings.Contains(s, "go run ./cmd/eval ") || strings.Contains(s, "ANTHROPIC_API_KEY")) &&
+			!strings.Contains(s, "steps.preflight.outputs.refused != 'true'") {
+			t.Errorf("step %q spends whatever the preflight said", names[pre+1+i])
+		}
+	}
+}

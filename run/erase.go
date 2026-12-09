@@ -1,6 +1,6 @@
 package run
 
-// Erase is r with what was written in it taken out, for a chat its person deleted: what they asked (Input, Aside, the
+// Erase is r with what was written in it taken out, for a chat its person deleted: what they asked (Input, Said, Aside, the
 // files they sent), what they wrote while it went (Steering), what it answered (Output, Error), the calls' inputs and
 // results (Requirements, NotAgain, Done) and its turns (Paused, Acting). What stays is the record that it ran and what
 // it cost: its ids, status, times, turns and tokens, cost and meter, the tools it called and KIFF's ids for them
@@ -8,13 +8,13 @@ package run
 func (r Run) Erase() Run {
 	e := r
 	e.Erased = true
-	e.Input, e.Aside, e.Output, e.Error = "", "", "", ""
+	e.Input, e.Aside, e.Said, e.Output, e.Error = "", "", "", "", ""
 	e.Attachments, e.AsideTools = nil, nil
 	e.Paused, e.Acting = nil, nil
 	e.Steering = nil
 	for i := range r.Steering {
 		st := r.Steering[i]
-		st.Text, st.Key = "", ""
+		st.Text, st.Said, st.Key = "", "", ""
 		e.Steering = append(e.Steering, st)
 	}
 	e.Requirements = nil
