@@ -804,6 +804,17 @@ jobs:
         run: |
           echo "::error::Override $LABEL: Coach and the tafs ran on ${MODEL:-their own model}, effort ${EFFORT:-their own}. Its checks are in the report; this run doesn't count for the Upgrade gate."
           exit 1
+      - name: A run at another repeat doesn't count for the Upgrade gate
+        # The bar is one run of every suite. A run at another repeat holds a
+        # quality check on most of its runs (eval.HoldsOnMost), so a miss could
+        # be averaged away: it ends red, whatever its checks said, all suites
+        # or some, as an override does. Read its report for those.
+        if: always() && inputs.repeat != '' && inputs.repeat != '1'
+        env:
+          REPEAT: ${{ inputs.repeat }}
+        run: |
+          echo "::error::Repeat $REPEAT isn't the bar's 1: its checks are in the report, and this run doesn't count for the Upgrade gate."
+          exit 1
       - name: A run with a deploy in the middle counts only once judged
         # kiff/tafs' Upgrade gate takes a run as measuring one version of
         # tafs cloud, planque and agents. A mixed run ("What's deployed, at the end") ends

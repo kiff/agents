@@ -218,3 +218,31 @@ func TestTheCarryReadsKIFFsMain(t *testing.T) {
 		t.Errorf("chargebacks carried past a KIFF change: %v", got)
 	}
 }
+
+// A run at any repeat but the bar's 1 ends red, all suites or some, so
+// kiff/tafs' Upgrade gate, which reads only the run's conclusion, never takes
+// a quality check held on most of three runs. Before, only a run of some
+// suites was refused at another repeat: a full run at 3 could end green.
+func TestARunAtAnotherRepeatNeverOpensTheGate(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "A run at another repeat doesn't count for the Upgrade gate"
+	var body string
+	for _, part := range strings.Split(string(b), "\n      - ")[1:] {
+		if strings.HasPrefix(part, "name: "+name+"\n") {
+			body = part
+		}
+	}
+	if body == "" {
+		t.Fatalf("no step %q", name)
+	}
+	// Always, and on the repeat alone: never narrowed to a run of some suites.
+	if !strings.Contains(body, "        if: always() && inputs.repeat != '' && inputs.repeat != '1'\n") {
+		t.Errorf("%q doesn't run on every run at another repeat:\n%s", name, body)
+	}
+	if !strings.Contains(body, "::error::") || !strings.HasSuffix(strings.TrimRight(body, "\n"), "exit 1") {
+		t.Errorf("%q doesn't end the run red:\n%s", name, body)
+	}
+}
