@@ -1,0 +1,160 @@
+package runner_test
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiff/agents/agent"
+	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/run"
+	"github.com/kiff/agents/runner"
+	"github.com/kiff/agents/server"
+	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/show"
+)
+
+const sizeQuestion = `{"type":"ask_owner","id":"size","text":"Which size did you mean?","options":[{"value":"m","label":"Medium"},{"value":"l","label":"Large"}]}`
+
+// A taf's question to the person waits for their answer a day
+// (run.ReplyWait), not a card's week. Unanswered by then, the run stops,
+// saying it stopped waiting: no model turn goes on without the answer, as a
+// card's does (runner.NoAnswer).
+func TestATafsQuestionWaitsADayThenStopsTheRun(t *testing.T) {
+	f := newFixture(t, use("s1", "show", sizeQuestion), say("Which size did you mean?"), say("I'll guess Medium."))
+	f.extra = append(f.extra, show.New(show.AskOwner))
+	r := f.start(server.Start{Input: "Order the jacket.", Requester: ana})
+	got, err := f.r.Execute(ctx, "t1", r.ID, nil)
+	if err != nil || got.Status != run.Paused || len(got.Requirements) != 1 {
+		t.Fatalf("ran to %s with %+v, %v; want paused on the question", got.Status, got.Requirements, err)
+	}
+	q := got.Requirements[0]
+	if !q.Card() || !q.Reply || !q.Expires.Equal(f.clock.now().Add(run.ReplyWait)) {
+		t.Fatalf("waits on %+v; want a question for run.ReplyWait", q)
+	}
+	turns := len(f.model.requests())
+
+	f.clock.add(run.ReplyWait - time.Second)
+	if _, err := f.r.Execute(ctx, "t1", r.ID, nil); err == nil {
+		t.Fatal("a question still waiting was continued")
+	}
+	f.clock.add(2 * time.Second)
+	got, err = f.r.Execute(ctx, "t1", r.ID, nil)
+	if err != nil || got.Status != run.Cancelled || got.Error != runner.FailedNoReply {
+		t.Fatalf("a lapsed question ended the run %s (%q), %v; want CANCELLED, stopped waiting", got.Status, got.Error, err)
+	}
+	if n := len(f.model.requests()); n != turns {
+		t.Fatalf("%d model turns after the question lapsed; want none", n-turns)
+	}
+}
+
+// A card that isn't a question keeps its week and goes on without an answer,
+// as before: only a question stops the run when it lapses.
+func TestACardThatIsntAQuestionStillGoesOnUnanswered(t *testing.T) {
+	f := newFixture(t, use("s1", "show", whichCard), say("Pick one on the card."), say("I'll ask again later."))
+	f.extra = append(f.extra, show.New())
+	r := f.start(server.Start{Input: "Connect my Stripe."})
+	got, _ := f.r.Execute(ctx, "t1", r.ID, nil)
+	if q := got.Requirements[0]; q.Reply || !q.Expires.Equal(f.clock.now().Add(run.CardWait)) {
+		t.Fatalf("a confirm waits on %+v; want a card for run.CardWait", q)
+	}
+	f.clock.add(run.CardWait + time.Second)
+	if got, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed {
+		t.Fatalf("went on to %s, %v", got.Status, err)
+	}
+}
+
+// The person's answer goes on as their own message, never as the call's
+// result, where it would read as data: the choice's words, in their turn.
+func TestAnAnsweredQuestionGoesOnAsThePersonsOwnMessage(t *testing.T) {
+	f := newFixture(t, use("s1", "show", sizeQuestion), say("Which size did you mean?"), say("Ordering Large."))
+	f.extra = append(f.extra, show.New(show.AskOwner))
+	r := f.start(server.Start{Input: "Order the jacket.", Requester: ana})
+	got, _ := f.r.Execute(ctx, "t1", r.ID, nil)
+	c, _ := show.Parse(json.RawMessage(sizeQuestion))
+	answered, err := show.Answer(c, json.RawMessage(`"l"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, _ := json.Marshal(answered)
+	if _, err := run.AnswerCard(ctx, f.runs, "t1", r.ID, got.Requirements[0].CallID, result, f.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed {
+		t.Fatalf("went on to %s, %v", got.Status, err)
+	}
+	reqs := f.model.requests()
+	last := reqs[len(reqs)-1].Messages
+	var asResult, asOwn bool
+	for _, b := range last[len(last)-1].Blocks {
+		switch {
+		case b.Kind == model.ToolResult && b.CallID == "s1":
+			asResult = strings.Contains(b.Result, "Large")
+		case b.Kind == model.Text && b.Text == agent.OwnerWroteNote+"Large":
+			asOwn = true
+		}
+	}
+	if asResult || !asOwn {
+		t.Fatalf("the answer went on as the call's result %v, as the person's own turn %v: %+v", asResult, asOwn, last[len(last)-1].Blocks)
+	}
+}
+
+// A lapsed question collects nothing the run waited on beside it: an
+// approved hold isn't sent, and says why.
+func TestALapsedQuestionCollectsNoHold(t *testing.T) {
+	f := newFixture(t, use("c1", "stripe_refund", `{"order":42}`), say("Waiting for approval."), say("After."))
+	paused := f.pause(f.start(server.Start{Input: "refund order 42", Requester: ana}))
+	f.answer(paused)
+	got, _ := f.runs.Get(ctx, "t1", paused.ID)
+	if _, err := run.Change(ctx, f.runs, got, f.clock.now(), func(n *run.Run) error {
+		n.Requirements = append(n.Requirements, run.Requirement{CallID: "s1", Tool: "show", Input: json.RawMessage(sizeQuestion),
+			Kind: run.KindCard, Reply: true, Expires: f.clock.now().Add(run.ReplyWait)})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.add(run.ReplyWait + time.Second)
+	collected := 0
+	f.r.Collect = func(context.Context, agent.Agent, []run.Requirement) ([]agent.ToolResultBody, error) {
+		collected++
+		return []agent.ToolResultBody{{CallID: "c1", Tool: "stripe_refund", Result: tool.Result{Text: "refunded re_1"}}}, nil
+	}
+	var results []string
+	got, err := f.r.Execute(ctx, "t1", paused.ID, func(e agent.Event) {
+		if e.Kind == agent.CallResult && e.Result != nil {
+			results = append(results, e.Result.Text)
+		}
+	})
+	if err != nil || got.Status != run.Cancelled || got.Error != runner.FailedNoReply || collected != 0 {
+		t.Fatalf("a lapsed question beside an approved hold = %s (%q), %v (collected %d)", got.Status, got.Error, err, collected)
+	}
+	if !slices.Contains(results, runner.NotCollectedNoReply) {
+		t.Errorf("held call results = %q", results)
+	}
+}
+
+// A run the person cancelled while its question waited ends as cancelled,
+// never as one that stopped waiting: the cancel ends the question's wait
+// now, as it does any card's.
+func TestACancelledRunWithAQuestionEndsCancelled(t *testing.T) {
+	f := newFixture(t, use("s1", "show", sizeQuestion), say("Which size did you mean?"), say("unused"))
+	f.extra = append(f.extra, show.New(show.AskOwner))
+	r := f.start(server.Start{Input: "Order the jacket.", Requester: ana})
+	got, _ := f.r.Execute(ctx, "t1", r.ID, nil)
+	at := f.clock.now()
+	if _, err := run.Change(ctx, f.runs, got, at, func(n *run.Run) error {
+		n.Cancel = true
+		n.Requirements[0].Expires = at
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.add(time.Second)
+	got, err := f.r.Execute(ctx, "t1", r.ID, nil)
+	if err != nil || got.Status != run.Cancelled || got.Error == runner.FailedNoReply {
+		t.Fatalf("a cancelled run with a question ended %s (%q), %v; want CANCELLED, not stopped waiting", got.Status, got.Error, err)
+	}
+}

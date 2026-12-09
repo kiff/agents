@@ -1356,7 +1356,8 @@ func (a Agent) pause(ctx context.Context, rec *session.Recording, msgs []model.M
 		}
 		if r.State == tool.StateAwaiting {
 			// A card: the owner answers it through the API, and it stops
-			// waiting after CardWait.
+			// waiting after CardWait; a taf's question after ReplyWait, and
+			// then the run stops (run.Requirement.Lapsed).
 			for _, b := range turn.Reply.Blocks {
 				if b.Kind == model.ToolUse && b.CallID == r.CallID {
 					// A loop card stands in for a read: the card is what waits.
@@ -1364,8 +1365,12 @@ func (a Agent) pause(ctx context.Context, rec *session.Recording, msgs []model.M
 					if isLoopCard(r.Component) {
 						input = r.Component
 					}
+					wait, reply := run.CardWait, isReply(r.Component)
+					if reply {
+						wait = run.ReplyWait
+					}
 					out.Requirements = append(out.Requirements, run.Requirement{CallID: r.CallID, Tool: r.Tool, Input: input,
-						Kind: run.KindCard, Expires: a.clock().Add(run.CardWait).UTC()})
+						Kind: run.KindCard, Expires: a.clock().Add(wait).UTC(), Reply: reply})
 				}
 			}
 			cards = true

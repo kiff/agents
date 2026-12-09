@@ -497,6 +497,11 @@ type Requirement struct {
 	// that answered this card, if it gave one: the same key sent again is
 	// that answer, never a second message.
 	Key string `json:"key,omitempty"`
+	// Reply marks a card that is a taf's question (show.AskOwner): it waits
+	// ReplyWait, not CardWait, and once that lapses with no answer the run
+	// stops, saying it stopped waiting, rather than going on without one
+	// (Lapsed).
+	Reply bool `json:"reply,omitempty"`
 	// Wait is what an event's requirement (KindEvent) waits for: the grant
 	// and event the outcome comes on, and the key that event carries. The
 	// event is matched to the run by (tenant, grant, event, key) and
@@ -586,6 +591,17 @@ func OperationOf(run, callID string, input json.RawMessage) string {
 // CardWait is how long a card waits for the owner's answer before the run
 // goes on without it, so a card nobody answers never keeps its chat open.
 const CardWait = 7 * 24 * time.Hour
+
+// ReplyWait is how long a taf's question waits for the person's answer: the
+// owner's 24 hours (study 2). Then the run stops.
+const ReplyWait = 24 * time.Hour
+
+// Lapsed reports whether r is a taf's question that stopped waiting with no
+// answer as of now: the run it paused stops there, and nothing it waited on
+// is collected.
+func (r Requirement) Lapsed(now time.Time) bool {
+	return r.Reply && r.Card() && r.Answered.IsZero() && !r.Expires.IsZero() && !now.Before(r.Expires)
+}
 
 // Card reports whether the requirement is a card's, not a held call's.
 func (r Requirement) Card() bool { return r.Kind == KindCard }
