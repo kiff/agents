@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ func TestTheRunsReadPrintsCodesAndCountsOnly(t *testing.T) {
 	now := time.Date(2026, 12, 10, 23, 0, 0, 0, time.UTC)
 	recent, old := now.Add(-2*time.Hour).Format(time.RFC3339), now.Add(-100*time.Hour).Format(time.RFC3339)
 	secret := []string{"agt_secretTafOne", "agt_secretTafTwo", "ses_runA", "ses_runB", "ses_runC", "ses_old",
-		"Lamp order for Maria", "the page said hunter2", "https://shop.example/private?token=abc", "Card 4242"}
+		"Lamp order for Maria", "the page said hunter2", "SECRET", "4242", "https://shop.example/private?token=abc", "Card 4242"}
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer sess" {
 			w.WriteHeader(401)
@@ -23,11 +24,19 @@ func TestTheRunsReadPrintsCodesAndCountsOnly(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v1/tafs":
-			w.Write([]byte(`{"tafs":[{"id":"agt_secretTafOne","name":"Lamp order for Maria","status":"ready"},{"id":"agt_secretTafTwo","name":"x","status":"paused"}]}`))
+			w.Write([]byte(`{"tafs":[{"id":"agt_secretTafOne","name":"Lamp order for Maria","status":"active"},{"id":"agt_secretTafTwo","name":"x","status":"paused"},{"id":"agt_secretTafThree","name":"y","status":"SECRET-STATE hunter2"}]}`))
 		case "/v1/tafs/agt_secretTafOne":
 			w.Write([]byte(`{"taf":{"id":"agt_secretTafOne","browse":{"way":"cloud","reason":"asked"}}}`))
 		case "/v1/tafs/agt_secretTafTwo":
 			w.Write([]byte(`{"taf":{"id":"agt_secretTafTwo"}}`))
+		case "/v1/tafs/agt_secretTafThree":
+			w.Write([]byte(`{"taf":{"id":"agt_secretTafThree","browse":{"way":"SECRET-WAY card 4242"}}}`))
+		case "/v1/tafs/agt_secretTafThree/runs":
+			var runs []string
+			for i := 0; i < 20; i++ {
+				runs = append(runs, `{"session":"ses_full`+strconv.Itoa(i)+`","at":"`+recent+`","error":null}`)
+			}
+			w.Write([]byte(`{"runs":[` + strings.Join(runs, ",") + `]}`))
 		case "/v1/tafs/agt_secretTafOne/runs":
 			w.Write([]byte(`{"runs":[{"session":"ses_runA","at":"` + recent + `","error":"the run reached its time limit"},` +
 				`{"session":"ses_runB","at":"` + recent + `","error":"Lamp order for Maria"},{"session":"ses_old","at":"` + old + `","error":"old"}]}`))
@@ -37,6 +46,8 @@ func TestTheRunsReadPrintsCodesAndCountsOnly(t *testing.T) {
 			w.Write([]byte(`{"session":"x","report":{"status":"terminated","text":"the page said hunter2"}}`))
 		case "/v1/tafs/agt_secretTafOne/runs/ses_runB":
 			w.Write([]byte(`{"session":"x","report":{"status":"idle","text":"Lamp order for Maria"}}`))
+		case "/v1/tafs/agt_secretTafThree/runs/ses_full0":
+			w.Write([]byte(`{"session":"x","report":{"status":"SECRET-END card 4242"}}`))
 		default:
 			w.WriteHeader(404)
 		}
@@ -56,9 +67,10 @@ func TestTheRunsReadPrintsCodesAndCountsOnly(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"tafs 2 (states: paused 1, ready 1)",
-		"runs in the last 72 h: 3 (ended: terminated 2, idle 1; reports not read: 0)",
-		"by the taf's browser way: cloud 2, none 1",
+		"tafs 3 (states: active 1, other 1, paused 1)",
+		"runs in the last 72 h: 23 (ended: terminated 2, idle 1, other 1; reports not read: 19)",
+		"its most; their count is a floor): 1",
+		"by the taf's browser way: other 20, cloud 2, none 1",
 		"failed_time 1",
 		"other 2",
 		"no step a run stopped at and no browser it used",

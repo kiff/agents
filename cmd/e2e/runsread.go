@@ -34,6 +34,26 @@ import (
 // runsReadWindow is how far back a run counts.
 const runsReadWindow = 72 * time.Hour
 
+// tafStates and reportStatuses are the values tafs cloud sends for a taf's
+// status (contracts/tafs.json, tafs-paused.json; a halted taf) and a run
+// report's (its report(): idle, terminated, running): closed lists, matched
+// whole. Any other is counted as "other", never printed.
+var (
+	tafStates      = map[string]bool{"active": true, "paused": true, "halted": true}
+	reportStatuses = map[string]bool{"idle": true, "terminated": true, "running": true}
+)
+
+// closed is v when list holds it, "none" when it's empty, else "other".
+func closed(list map[string]bool, v string) string {
+	switch {
+	case v == "":
+		return "none"
+	case list[v]:
+		return v
+	}
+	return "other"
+}
+
 // runErrors are kiff/agents' own run errors (runner.Failed*, run's), by the
 // name each is printed under: a closed list, matched whole.
 var runErrors = map[string]string{
@@ -62,6 +82,7 @@ type runsReadTally struct {
 	tafs      int
 	states    map[string]int
 	runs      int
+	full      int
 	ways      map[string]int
 	ends      map[string]int
 	causes    map[string]int
@@ -105,6 +126,7 @@ func (t *runsReadTally) print(out io.Writer) {
 	}
 	fmt.Fprintf(out, "runs-read: tafs %d (states: %s)\n", t.tafs, line(t.states))
 	fmt.Fprintf(out, "runs-read: runs in the last %d h: %d (ended: %s; reports not read: %d)\n", int(runsReadWindow.Hours()), t.runs, line(t.ends), t.unreadRun)
+	fmt.Fprintf(out, "runs-read: tafs whose runs answer was full (20, its most; their count is a floor): %d\n", t.full)
 	fmt.Fprintf(out, "runs-read: runs by the taf's browser way: %s\n", line(t.ways))
 	fmt.Fprintf(out, "runs-read: causes: %s\n", line(t.causes))
 	if len(t.wordsLen) > 0 {
@@ -165,7 +187,7 @@ func readRuns(ctx context.Context, cloud *client, now time.Time) (*runsReadTally
 			continue
 		}
 		t.tafs++
-		t.states[cmp.Or(taf.Status, "no status")]++
+		t.states[closed(tafStates, taf.Status)]++
 		way := "not read"
 		if d, err := cloud.Do(ctx, http.MethodGet, "/v1/tafs/"+url.PathEscape(taf.ID), nil); err == nil && d.Err() == nil {
 			var one struct {
@@ -206,6 +228,9 @@ func readRuns(ctx context.Context, cloud *client, now time.Time) (*runsReadTally
 			t.ends["runs not read"]++
 			continue
 		}
+		if len(runs.Runs) >= 20 {
+			t.full++
+		}
 		for _, run := range runs.Runs {
 			if run.At.Before(since) || run.Session == "" {
 				continue
@@ -229,7 +254,7 @@ func readRuns(ctx context.Context, cloud *client, now time.Time) (*runsReadTally
 				t.unreadRun++
 				continue
 			}
-			t.ends[cmp.Or(report.Report.Status, "no status")]++
+			t.ends[closed(reportStatuses, report.Report.Status)]++
 		}
 	}
 	return t, nil
