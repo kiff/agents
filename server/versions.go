@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/registry"
@@ -312,6 +313,10 @@ type trialBody struct {
 	Requester *run.Requester `json:"requester,omitempty"`
 	// Notify announces the trial when it ends, as for a run (kiff/tafs#206).
 	Notify *run.Notify `json:"notify,omitempty"`
+	// RunGrant is the account's grant for a member's trial, as for a run:
+	// the requester is the person KIFF signed it for (Server.granted), on
+	// both trial routes (a trial, and a message in the trial's chat).
+	RunGrant string `json:"run_grant,omitempty"`
 }
 
 // startTrial starts a trial of version n in the background and answers at
@@ -347,7 +352,21 @@ func (s *Server) startTrial(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	// The person who tries it owns the run, as one who opens a trial's chat
+	// does: who may read it is theirs, never no one's. A member's trial
+	// takes the account's run grant as a member's run does, so one the
+	// account didn't grant is refused alike (RequireGrant).
+	q, err := requesterOf(body.Requester)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	id := r.PathValue("id")
+	grant := strings.TrimSpace(body.RunGrant)
+	if q, err = s.granted(ctx, c.Tenant, id, q, grant); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	vs, err := s.Agents.Versions(ctx, c.Tenant, id)
 	if err != nil {
 		s.fail(w, r, err)
@@ -369,7 +388,7 @@ func (s *Server) startTrial(w http.ResponseWriter, r *http.Request) {
 	if on && sw.N == n && sw.Draft != "" {
 		draft = sw.Draft
 	}
-	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: id, Trigger: run.ByTrial, Input: body.Input, Version: n, Draft: draft, Notify: notify})
+	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: id, Trigger: run.ByTrial, Input: body.Input, Requester: q, Grant: grant, Version: n, Draft: draft, Notify: notify})
 	if err != nil {
 		s.fail(w, r, err)
 		return

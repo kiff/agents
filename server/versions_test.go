@@ -382,3 +382,94 @@ func TestASwitchsDraftIsReplacedInPlace(t *testing.T) {
 		t.Fatalf("trial while switching runs under %v, want drf_new", d)
 	}
 }
+
+// A trial started by a person is theirs, as a trial's chat is: its run
+// carries who asked, so who may read it follows them. Without one it was
+// no one's, and a read that checks the run's owner refused it for everyone.
+func TestATrialIsItsRequesters(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	code, body := f.do("t1", "POST", "/agents/payouts/versions", map[string]any{"definition": agentBody("payouts"), "draft": "drf_2"})
+	f.want(200, code, body, "put version")
+	ana := map[string]any{"kind": "member", "id": "ana"}
+	code, body = f.do("t1", "POST", "/agents/payouts/versions/2/trial", map[string]any{"input": "Refund charge ch_1 for 300 cents.", "requester": ana})
+	f.want(202, code, body, "ana's trial")
+	rn := body["run"].(map[string]any)
+	if got, _ := json.Marshal(rn["requester"]); string(got) != `{"id":"ana","kind":"member"}` {
+		t.Fatalf("trial's requester = %s, want ana", got)
+	}
+	stored, err := f.runs.Get(ctx, "t1", rn["id"].(string))
+	if err != nil || stored.Requester != (run.Requester{Kind: "member", ID: "ana"}) {
+		t.Fatalf("stored trial = %+v, %v; want ana's", stored.Requester, err)
+	}
+	// A requester that isn't one is refused, and nothing starts.
+	before := len(f.background)
+	code, body = f.do("t1", "POST", "/agents/payouts/versions/2/trial", map[string]any{"input": "go", "requester": map[string]any{"kind": "stranger"}})
+	f.want(400, code, body, "a trial with a requester that isn't one")
+	if len(f.background) != before {
+		t.Fatal("a refused trial started")
+	}
+	// None named is the service's, as before.
+	code, body = f.do("t1", "POST", "/agents/payouts/versions/2/trial", map[string]any{"input": "go"})
+	f.want(202, code, body, "a trial naming no one")
+	if r := body["run"].(map[string]any)["requester"]; r != nil {
+		t.Fatalf("trial naming no one = requester %v", r)
+	}
+}
+
+// A member's trial takes the account's run grant as a member's run does, on
+// both trial routes: a trial of a version, and a message in the trial's
+// chat. Required, a member with no grant is refused; a grant for someone
+// else is refused; a grant alone makes its person the requester; an
+// agent's trial (Coach's) needs none.
+func TestATrialTakesTheRunGrantAsARunDoes(t *testing.T) {
+	ana := map[string]any{"kind": "member", "id": "ana"}
+	routes := []struct {
+		name string
+		open func(f *runFixture)
+		path string
+	}{
+		{"a trial of a version", func(f *runFixture) {}, "/agents/payouts/versions/2/trial"},
+		{"a message in the trial's chat", func(f *runFixture) {
+			code, body := f.do("t1", "PUT", "/agents/payouts/trial", map[string]any{"n": 2, "draft": "drf_t2", "requester": ana})
+			f.want(200, code, body, "ana opens the trial")
+		}, "/agents/payouts/trial/messages"},
+	}
+	for _, rt := range routes {
+		t.Run(rt.name, func(t *testing.T) {
+			f := newRunFixture(t)
+			f.putAgent("t1", "payouts")
+			f.putVersionTwo()
+			rt.open(f)
+			f.server.ResolveGrant = func(_ context.Context, tenant, agent, grant string) (string, error) {
+				if tenant == "t1" && agent == "payouts" && grant == "krg_ana" {
+					return "ana", nil
+				}
+				return "", errors.New("KIFF answered 403")
+			}
+			f.server.RequireGrant = true
+			code, body := f.do("t1", "POST", rt.path, map[string]any{"input": "go", "requester": ana})
+			f.want(403, code, body, "a member with no grant")
+			if body["error"] != "no_access" {
+				t.Errorf("a member with no grant = %v, want no_access", body)
+			}
+			code, body = f.do("t1", "POST", rt.path, map[string]any{"input": "go", "requester": map[string]any{"kind": "member", "id": "luis"}, "run_grant": "krg_ana"})
+			f.want(400, code, body, "luis with ana's grant")
+			code, body = f.do("t1", "POST", rt.path, map[string]any{"input": "go", "run_grant": "krg_ana"})
+			f.want(202, code, body, "ana's grant alone")
+			rn, _ := body["run"].(map[string]any)
+			if got, _ := json.Marshal(rn["requester"]); string(got) != `{"id":"ana","kind":"member"}` {
+				t.Fatalf("requester with ana's grant = %s, want ana", got)
+			}
+			if stored, err := f.runs.Get(ctx, "t1", rn["id"].(string)); err != nil || stored.Grant != "krg_ana" {
+				t.Fatalf("stored grant = %q, %v", stored.Grant, err)
+			}
+			code, body = f.do("t1", "POST", rt.path, map[string]any{"input": "go", "run_grant": "krg_forged"})
+			f.want(403, code, body, "a forged grant")
+			if rt.path == "/agents/payouts/versions/2/trial" {
+				code, body = f.do("t1", "POST", rt.path, map[string]any{"input": "go", "requester": map[string]any{"kind": "agent", "id": "agent_coach"}})
+				f.want(202, code, body, "Coach's trial, an agent's")
+			}
+		})
+	}
+}
