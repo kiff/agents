@@ -484,9 +484,10 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     (a miss, a cap, a reply cut short), it asks KIFF to hold each one for the
     owner (`KIFF-Hold: owner`, `run.WithHold`), and every one after a call
     that waits is held too, so none goes before the owner's answer. KIFF
-    still refuses one its Card refuses (a Card set to "it stops" included):
-    that one is recorded refused, not sent. Placing a hold is no call a cap
-    refuses.
+    holds it on any Card that allows the tool, one set to "it stops"
+    included, so it comes back to the owner with its reason. KIFF refuses it
+    only when the Card refuses the tool: that one is recorded refused, not
+    sent. Placing a hold is no call a cap refuses.
   - A held one pauses the run (`run.Turn.Settling`). When the owner answers,
     the run records what came of each (approved and sent once; declined, or
     its hold expired: not sent) and ends with what it answered, with no model

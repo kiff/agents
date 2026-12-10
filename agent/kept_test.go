@@ -19,7 +19,8 @@ import (
 
 // classedTool is a gateway tool KIFF lists with a class (tool.Classed): it
 // answers with result, or, asked for a hold (run.HoldFrom), as KIFF does:
-// held for the owner, or refused when the Card refuses (refusesHold).
+// held for the owner, whatever the Card says when KIFF asks (it stops, or
+// it comes home), or refused when the Card refuses the tool (refusesHold).
 type classedTool struct {
 	name        string
 	class       string
@@ -168,9 +169,11 @@ func TestAKeptPostGoesAtTheEndOfACleanRun(t *testing.T) {
 }
 
 // A post made before the refund that was refused is kept, then held for the
-// owner at the run's end, whatever came before it: never sent first. The
-// run pauses on it, and when the owner answers, ends as it answered, with no
-// model turn more.
+// owner at the run's end, whatever came before it: never sent first. KIFF
+// holds it on any Card that allows the tool, a Card set to "it stops"
+// included, so it comes back to the owner with its words. The run pauses on
+// it, and when the owner answers, ends as it answered, with no model turn
+// more.
 func TestAPostBeforeARefusedCallIsHeldAtTheEnd(t *testing.T) {
 	for name, answer := range map[string]struct {
 		res     tool.Result
@@ -197,6 +200,14 @@ func TestAPostBeforeARefusedCallIsHeldAtTheEnd(t *testing.T) {
 			}
 			if len(out.Requirements) != 1 || out.Requirements[0].CallID != "c1"+agent.KeptSuffix || out.Requirements[0].Exception != "exc_chat_post_k3f9" {
 				t.Fatalf("waits for %+v", out.Requirements)
+			}
+			// What the owner answers is the post as the model wrote it, word for word.
+			if q := out.Requirements[0]; q.Tool != "chat_post_k3f9" || string(q.Input) != `{"text":"Done!"}` {
+				t.Fatalf("the owner is asked about %s %s", q.Tool, q.Input)
+			}
+			// Asked once, and only asked: nothing went before the owner's answer.
+			if out.Sent != 0 || len(out.Done) != 0 {
+				t.Fatalf("before the answer: sent %d, done %+v", out.Sent, out.Done)
 			}
 			if len(m.reqs) != 3 {
 				t.Fatalf("%d model turns: no turn says what a run at its end waits for", len(m.reqs))
@@ -322,8 +333,10 @@ func TestARunCutShortStillPlacesItsHolds(t *testing.T) {
 	}
 }
 
-// Under a Card set to "it stops", KIFF refuses the held post: it's recorded
-// refused, not sent, and the run's count says so, so the door's reply waits.
+// A Card that refuses the tool refuses its held post too (KIFF-Hold never
+// widens a Card): it's recorded refused, not sent, and the run's count says
+// so, so the door's reply waits. A Card that allows the tool holds it, even
+// one set to "it stops" (TestAPostBeforeARefusedCallIsHeldAtTheEnd).
 func TestAKeptPostRefusedOnItsHoldIsNotSent(t *testing.T) {
 	p := post()
 	p.refusesHold = true
