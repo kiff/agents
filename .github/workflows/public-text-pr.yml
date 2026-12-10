@@ -11,6 +11,14 @@ on:
   pull_request_review:
     types: [submitted, edited]
 
+# A pull request's runs that move or open its head (opened, a push, reopened) are one group: the newest
+# cancels the one before, which checked a head that's gone. An edit of the text is a run of its own and
+# cancels nothing, so a run at the same head is never left cancelled; nor is a review's, so every review's
+# text is checked.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && format('text-pr-{0}', github.event.pull_request.number) || format('text-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}
+
 permissions:
   contents: read
   # To read the pull request and the review as they read now, never write.
