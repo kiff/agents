@@ -9,10 +9,10 @@ import (
 // The pull request workflows that build or spend queue only each pull request's
 // newest head: a push cancels the runs of the head it replaces. A push to main
 // and a run by hand are each a group of their own, so nothing cancels main's
-// checks. (The public-text check runs once per review, each on its own text, so
-// it is left out: cancelling one would leave a review's text unchecked.)
+// checks. The public-text check's review runs are each a group of their own the
+// same way, so every review's text is checked.
 func TestPullRequestWorkflowsCancelOnlyAnOlderHead(t *testing.T) {
-	for _, f := range []string{"../.github/workflows/go.yml", "../.github/workflows/judge-live.yml"} {
+	for _, f := range []string{"../.github/workflows/go.yml", "../.github/workflows/judge-live.yml", "../.github/workflows/public-text-pr.yml"} {
 		raw, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

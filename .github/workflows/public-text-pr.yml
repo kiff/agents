@@ -11,6 +11,13 @@ on:
   pull_request_review:
     types: [submitted, edited]
 
+# A pull request's own runs (opened, edited, a push) are one group: the newest checks the text as it reads
+# now, so it cancels the one before. A review's run is a group of its own and is never cancelled, so every
+# review's text is checked.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('text-pr-{0}', github.event.pull_request.number) || format('text-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
   # To read the pull request and the review as they read now, never write.
