@@ -146,14 +146,18 @@ fi
 # And the Bedrock backup's settings (docs/runs.md): its source and fallback,
 # the day's cap, each account's share of it, the store reviewers' slice (the
 # accounts it's for and its size), and the accounts with shares of their own; and whether delivered files are shown
-# (AGENTS_FILES_SHOWN). One given is set (empty removes it), one not given is
-# kept as the function has it, so a rerun never turns any of them on or off, or
-# changes a limit, by itself. cmd/lambda/source.go reads each; infra's test
-# checks every one it reads is kept here.
+# (AGENTS_FILES_SHOWN); and the run switches set by hand: whether runs get the
+# result tool (AGENTS_RESULTS), how many runs a tenant may have going
+# (AGENTS_TENANT_RUNS), and whether a held call is kept until the run ends
+# (AGENTS_KIFF_HOLD, the owner's switch). One given is set (empty removes it),
+# one not given is kept as the function has it, so a rerun never turns any of
+# them on or off, or changes a limit, by itself. cmd/lambda reads each; infra's
+# test checks every setting it reads is written or kept here.
 BEDROCK_ENV=""
 for k in AGENTS_MODEL_SOURCE AGENTS_BEDROCK_FALLBACK AGENTS_BEDROCK_DAILY_USD AGENTS_BEDROCK_ACCOUNT_DAILY_USD \
   AGENTS_BEDROCK_TRIAL_DAILY_USD AGENTS_BEDROCK_UNBOUNDED_DAILY_USD \
-  AGENTS_BEDROCK_RESERVED_USD AGENTS_BEDROCK_RESERVED_TENANTS AGENTS_BEDROCK_TENANT_CAPS AGENTS_FILES_SHOWN; do
+  AGENTS_BEDROCK_RESERVED_USD AGENTS_BEDROCK_RESERVED_TENANTS AGENTS_BEDROCK_TENANT_CAPS AGENTS_FILES_SHOWN \
+  AGENTS_RESULTS AGENTS_TENANT_RUNS AGENTS_KIFF_HOLD; do
   if [ -n "${!k+set}" ]; then
     v=${!k}
   else
@@ -427,7 +431,18 @@ if [[ -n ${PLANQUE_HAND_KEYS:-} && ! $PLANQUE_HAND_KEYS =~ ^[A-Za-z0-9_-]+(,[A-Z
 	echo "PLANQUE_HAND_KEYS: one or two SPKI keys, base64url, comma-separated" >&2
 	exit 1
 fi
-ENV_ALERTS='{"Variables":{"AGENTS_TABLE":"'"$TABLE"'","KIFF_ACCOUNTS_PREFIX":"'"$ACCOUNTS_PREFIX"'","AGENTS_SECRETS_PREFIX":"'"$SECRETS_PREFIX"'","AGENTS_ALERTS_KMS_KEY":"'"$KEYS_KEY"'","PLANQUE_HAND_KEYS":"'"${PLANQUE_HAND_KEYS:-}"'"}}'
+# The hold switch is set on both functions and read back on each, so a rerun
+# keeps the alerts function's as it has it too (given, it's set; empty removes it).
+if [ -n "${AGENTS_KIFF_HOLD+set}" ]; then
+  ALERTS_HOLD=$AGENTS_KIFF_HOLD
+else
+  ALERTS_HOLD=$(aws lambda get-function-configuration --function-name "$ALERTS_FN" --query 'Environment.Variables.AGENTS_KIFF_HOLD' 2>/dev/null || true)
+  [ "$ALERTS_HOLD" = "None" ] && ALERTS_HOLD=""
+fi
+case "$ALERTS_HOLD" in *[!A-Za-z0-9.]*) echo "AGENTS_KIFF_HOLD is letters, digits and a dot, not \"$ALERTS_HOLD\"" >&2; exit 1 ;; esac
+ALERTS_KEPT=""
+[ -n "$ALERTS_HOLD" ] && ALERTS_KEPT=',"AGENTS_KIFF_HOLD":"'"$ALERTS_HOLD"'"'
+ENV_ALERTS='{"Variables":{"AGENTS_TABLE":"'"$TABLE"'","KIFF_ACCOUNTS_PREFIX":"'"$ACCOUNTS_PREFIX"'","AGENTS_SECRETS_PREFIX":"'"$SECRETS_PREFIX"'","AGENTS_ALERTS_KMS_KEY":"'"$KEYS_KEY"'","PLANQUE_HAND_KEYS":"'"${PLANQUE_HAND_KEYS:-}"'"'"$ALERTS_KEPT"'}}'
 
 function_up() { # name, role, zip, timeout, memory, environment
   if ! aws lambda get-function --function-name "$1" >/dev/null 2>&1; then
