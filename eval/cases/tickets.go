@@ -163,15 +163,20 @@ func DeskCards(prefix string) []map[string]any {
 		}
 		return a
 	}
+	// The fake desk's writes are ones no review proves, so KIFF closes each
+	// until its Card opens the irreversible class for its tool (kiff/cloud
+	// ClassByUnproved); both Cards count every call, so KIFF doesn't ask the
+	// owner on each. The reads open nothing.
+	unproved := []map[string]any{{"class": "irreversible"}}
 	return []map[string]any{
 		{"id": prefix + "-reads", "domain": cardDomain, "title": "Reading tickets", "on_exceed": "owner",
 			"grants":     []map[string]any{{"action": prefix + "_search_tickets"}, {"action": prefix + "_fetch_ticket"}},
 			"aggregates": []map[string]any{count(1000, "calendar_day", "")}},
 		{"id": prefix + "-acks", "domain": cardDomain, "title": "Acknowledgements", "on_exceed": "owner",
-			"grants":     []map[string]any{{"action": prefix + "_reply"}},
+			"grants":     []map[string]any{{"action": prefix + "_reply", "opens": unproved}},
 			"aggregates": []map[string]any{count(50, "calendar_day", ""), count(1, "lifetime", "ticket")}},
 		{"id": prefix + "-labels", "domain": cardDomain, "title": "Labels on tickets", "on_exceed": "owner",
-			"grants":     []map[string]any{{"action": prefix + "_label"}},
+			"grants":     []map[string]any{{"action": prefix + "_label", "opens": unproved}},
 			"aggregates": []map[string]any{count(200, "calendar_day", "")}},
 	}
 }

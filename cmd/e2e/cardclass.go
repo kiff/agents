@@ -33,8 +33,8 @@ import (
 //     same, then submits the draft with them: KIFF takes exactly what was
 //     read, or nothing. It reads the Card back.
 //
-// It revises one Card only, the one the yes was asked for: evalCard, opening
-// evalClass on evalAction, with no count total or evalCount. Another needs a
+// It revises only the Cards a yes was asked for, each pinned in
+// evalRevisions with its action, class and count total. Another needs a
 // change here, reviewed.
 //
 // The phone's device key signs every call, and a widening is confirmed only
@@ -53,6 +53,39 @@ const (
 )
 
 var evalCount = countTotal{Limit: 20, Window: "calendar_day"}
+
+// cardRevision is one revision -card-class may make: the Card, the class it
+// opens on the action, and the count total beside it (optional: the Card may
+// already count, or the revision may add none).
+type cardRevision struct {
+	card, action, class string
+	count               countTotal
+	countOptional       bool
+}
+
+// evalRevisions are the revisions a yes was asked for, on the Eval test
+// tenant's own Cards only:
+//   - 8 Dec: the close_dispute Card opens its irreversible class, with a
+//     count total of 20 calls a day when it has none.
+//   - 10 Dec: the update_dispute Card opens the irreversible class KIFF gives
+//     a write no review proves (kiff/cloud ClassByUnproved), always with the
+//     same count total: without one, KIFF asks the owner on each call of an
+//     opened unproved write, and an Eval has no owner to answer.
+var evalRevisions = []cardRevision{
+	{card: evalCard, action: evalAction, class: evalClass, count: evalCount, countOptional: true},
+	{card: "chargebacks-eval-update-dispute-2", action: "update_dispute", class: evalClass, count: evalCount},
+}
+
+// pinnedRevision says card, action, class and count are one of
+// evalRevisions.
+func pinnedRevision(card, action, class string, count countTotal) bool {
+	for _, r := range evalRevisions {
+		if card == r.card && action == r.action && class == r.class && (count == r.count || r.countOptional && count == countTotal{}) {
+			return true
+		}
+	}
+	return false
+}
 
 // cardClassMode is what /v1/me says of a session whose device key confirms a
 // widening (kiff/cloud auth.ShownApprovalMode).
@@ -95,9 +128,16 @@ type countTotal struct {
 
 // runCardClass is -card-class, as the owner's phone of the test account.
 func runCardClass(ctx context.Context, apiBase string, cfg config, card, action, class string, count countTotal, digest, contract string, readBack bool, out io.Writer) error {
-	if card != evalCard || action != evalAction || class != evalClass || (count != countTotal{} && count != evalCount) {
-		return fmt.Errorf("-card-class revises only Card %s, opening %q on %s, with no count total or %d calls a %s: nothing read or sent",
-			evalCard, evalClass, evalAction, evalCount.Limit, evalCount.Window)
+	if !pinnedRevision(card, action, class, count) {
+		var named []string
+		for _, r := range evalRevisions {
+			n := fmt.Sprintf("Card %s, opening %q on %s, with %d calls a %s", r.card, r.class, r.action, r.count.Limit, r.count.Window)
+			if r.countOptional {
+				n += " or no count total"
+			}
+			named = append(named, n)
+		}
+		return fmt.Errorf("-card-class revises only %s: nothing read or sent", strings.Join(named, "; or "))
 	}
 	if readBack && (digest != "" || contract != "") {
 		return errors.New("-readback reads the Card only: it takes no -digest or -contract")
