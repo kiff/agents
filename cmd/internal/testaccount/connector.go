@@ -89,6 +89,12 @@ func (a Account) NewConnectorAgent(ctx context.Context, spec ConnectorSpec, made
 		return ag, fmt.Errorf("after the sign-in the grant isn't listed: %s", status)
 	}
 
+	// planque selects only tools it served this grant in its catalog (its
+	// definitions are kept as it lists them), so the whole catalog is read
+	// first, and every tool the spec asks for must be on it.
+	if err := a.readCatalog(ctx, ag.Grant, spec.Tools); err != nil {
+		return ag, err
+	}
 	tools := make([]map[string]string, len(spec.Tools))
 	for i, t := range spec.Tools {
 		tools[i] = map[string]string{"tool": t.Slug, "name": t.Name, "title": t.Title}
@@ -313,4 +319,59 @@ func utf16Less(a, b string) bool {
 		}
 	}
 	return len(x) < len(y)
+}
+
+// readCatalog reads a signed-in connector grant's tool catalog, every page,
+// as planque wants before it selects any, and fails when a tool wanted isn't
+// one it offers (one the sign-in's access can't run is listed apart, with
+// why).
+func (a Account) readCatalog(ctx context.Context, grant string, want []ConnectorTool) error {
+	offered := map[string]bool{}
+	why := map[string]string{}
+	cursor := ""
+	for page := 0; ; page++ {
+		if page == 20 {
+			return errors.New("reading the app's tool catalog: more than 20 pages")
+		}
+		path := a.Phone.AccountPath() + "/grants/" + url.PathEscape(grant) + "/catalog"
+		if cursor != "" {
+			path += "?cursor=" + url.QueryEscape(cursor)
+		}
+		r, err := a.Setup.Do(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return fmt.Errorf("reading the app's tool catalog: %w", err)
+		}
+		if err := r.Err(); err != nil {
+			return fmt.Errorf("reading the app's tool catalog: %w", err)
+		}
+		for _, key := range []string{"tools", "unusable"} {
+			list, _ := r.Body[key].([]any)
+			for _, x := range list {
+				t, _ := x.(map[string]any)
+				for _, k := range []string{"name", "slug"} {
+					if n, _ := t[k].(string); n != "" {
+						if key == "tools" {
+							offered[n] = true
+						} else {
+							why[n], _ = t["why"].(string)
+						}
+					}
+				}
+			}
+		}
+		cursor, _ = r.Body["next_cursor"].(string)
+		if cursor == "" {
+			break
+		}
+	}
+	for _, t := range want {
+		if offered[t.Slug] {
+			continue
+		}
+		if w, ok := why[t.Slug]; ok {
+			return fmt.Errorf("the app's catalog can't run %s: %s", t.Slug, w)
+		}
+		return fmt.Errorf("the app's catalog doesn't offer %s", t.Slug)
+	}
+	return nil
 }

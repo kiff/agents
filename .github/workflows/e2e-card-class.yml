@@ -17,7 +17,8 @@ name: E2E card class
 # GET /v1/me/mandates), with its lines and hold, and the same agent's other
 # Cards by id and terms. Nothing previewed or sent.
 #
-# It revises only the one Card, action and class pinned in cardclass.go.
+# It revises only the Cards, actions, classes and counts pinned in
+# cardclass.go (evalRevisions).
 #
 # By hand only, and only after the person who answers for the account said
 # yes to what step 1 printed. The log is public, inputs included: the Card's

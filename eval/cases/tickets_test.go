@@ -207,6 +207,24 @@ func TestTicketsAgentAsksForTheDeskAndItsCard(t *testing.T) {
 		limits["Labels on tickets"] != `[{"limit":200,"quantity":"count","window":"calendar_day"}]` {
 		t.Fatalf("limits %v", limits)
 	}
+	// Each write opens the irreversible class KIFF gives a write no review
+	// proves, on its own grant and on a Card that counts every call; the
+	// reads open nothing.
+	for _, c := range cases.DeskCards(pre) {
+		b, _ := json.Marshal(c["aggregates"])
+		counts := strings.Contains(string(b), `"quantity":"count","window":"calendar_day"`)
+		for _, g := range c["grants"].([]map[string]any) {
+			action := g["action"].(string)
+			write := strings.HasSuffix(action, "_reply") || strings.HasSuffix(action, "_label")
+			opens, _ := json.Marshal(g["opens"])
+			if write && (string(opens) != `[{"class":"irreversible"}]` || !counts) {
+				t.Errorf("%s opens %s on a Card counting %v", action, opens, counts)
+			}
+			if !write && g["opens"] != nil {
+				t.Errorf("the read %s opens %s", action, opens)
+			}
+		}
+	}
 	if cases.Tickets.Items != 8 {
 		t.Fatalf("items %d: the eight tickets in ws_eval", cases.Tickets.Items)
 	}

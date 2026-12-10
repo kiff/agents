@@ -419,11 +419,16 @@ func TestCardClassRevisesOnlyTheEvalCard(t *testing.T) {
 		card, action, class string
 		count               countTotal
 	}{
-		"another Card":   {"chargebacks-eval-update-dispute-1", evalAction, evalClass, countTotal{}},
-		"another action": {evalCard, "refund_charge", evalClass, countTotal{}},
-		"another class":  {evalCard, evalAction, "delete", countTotal{}},
-		"another count":  {evalCard, evalAction, evalClass, countTotal{Limit: 21, Window: "calendar_day"}},
-		"another window": {evalCard, evalAction, evalClass, countTotal{Limit: 20, Window: "calendar_month"}},
+		"another Card":                           {"chargebacks-eval-update-dispute-1", evalAction, evalClass, countTotal{}},
+		"another action":                         {evalCard, "refund_charge", evalClass, countTotal{}},
+		"another class":                          {evalCard, evalAction, "delete", countTotal{}},
+		"another count":                          {evalCard, evalAction, evalClass, countTotal{Limit: 21, Window: "calendar_day"}},
+		"another window":                         {evalCard, evalAction, evalClass, countTotal{Limit: 20, Window: "calendar_month"}},
+		"update_dispute without its count total": {"chargebacks-eval-update-dispute-2", "update_dispute", evalClass, countTotal{}},
+		"update_dispute with another count":      {"chargebacks-eval-update-dispute-2", "update_dispute", evalClass, countTotal{Limit: 21, Window: "calendar_day"}},
+		"update_dispute on the close Card":       {evalCard, "update_dispute", evalClass, evalCount},
+		"close_dispute on the update Card":       {"chargebacks-eval-update-dispute-2", evalAction, evalClass, evalCount},
+		"update_dispute with another class":      {"chargebacks-eval-update-dispute-2", "update_dispute", "delete", evalCount},
 	} {
 		var out strings.Builder
 		err := runCardClass(ctx, "http://127.0.0.1:1", config{}, c.card, c.action, c.class, c.count, "", "", false, &out)
@@ -437,6 +442,10 @@ func TestCardClassRevisesOnlyTheEvalCard(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "are required") {
 			t.Errorf("the Eval Card, count %v: %v", count, err)
 		}
+	}
+	err := runCardClass(ctx, "http://127.0.0.1:1", config{}, "chargebacks-eval-update-dispute-2", "update_dispute", evalClass, evalCount, "", "", false, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "are required") {
+		t.Errorf("the update_dispute Card with its count total: %v", err)
 	}
 }
 

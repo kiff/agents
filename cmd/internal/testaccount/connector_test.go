@@ -70,6 +70,8 @@ type fakeConnectorAccount struct {
 	profile  json.RawMessage
 	words    string
 	digest   string
+	// read is the catalog's pages read since the sign-in.
+	read int
 }
 
 func (f *fakeConnectorAccount) account(t *testing.T) Account {
@@ -98,7 +100,24 @@ func (f *fakeConnectorAccount) account(t *testing.T) Account {
 			http.Redirect(w, r, "tafs://planque/signed-in?confirm=c0de", http.StatusFound)
 		case r.Method == "POST" && r.URL.Path == "/v1/accounts/tnt/grants/grt_c/confirm" && signed && strings.Contains(string(b), "c0de"):
 			_, _ = w.Write([]byte(`{"status":"listed"}`))
+		case r.Method == "GET" && r.URL.Path == "/v1/accounts/tnt/grants/grt_c/catalog" && setup:
+			// Two pages: the wanted tool is on the second, as planque keeps
+			// each tool's definition only as it lists it.
+			if r.URL.Query().Get("cursor") == "" {
+				f.read = 1
+				_, _ = w.Write([]byte(`{"tools":[{"name":"EVALDESK_LIST_TICKETS","slug":"EVALDESK_LIST_TICKETS"}],"unusable":[],"next_cursor":"p2"}`))
+				return
+			}
+			if r.URL.Query().Get("cursor") == "p2" && f.read == 1 {
+				f.read = 2
+			}
+			_, _ = w.Write([]byte(`{"tools":[{"name":"EVALDESK_SEND_REPLY_LATER","slug":"EVALDESK_SEND_REPLY_LATER"}],"unusable":[{"name":"EVALDESK_CLOSE","why":"the sign-in didn't grant close"}],"next_cursor":""}`))
 		case r.Method == "POST" && r.URL.Path == "/v1/accounts/tnt/grants/grt_c/tools" && setup:
+			if f.read != 2 {
+				w.WriteHeader(400)
+				_, _ = w.Write([]byte(`{"error":"read the app's tool catalog before selecting this action"}`))
+				return
+			}
 			_ = json.Unmarshal(b, &f.tools)
 			f.digest = "d2"
 		case r.Method == "GET" && r.URL.Path == "/v1/accounts/tnt/grants" && signed:
@@ -189,7 +208,8 @@ func TestAConnectorAgentIsMadeAsTheOwnerConnectsAnApp(t *testing.T) {
 		t.Fatalf("trigger %v", f.trigger)
 	}
 	order := []string{"planque POST /v1/accounts/tnt/catalog/connector:evalconnect:evaldesk/grants", "planque POST /v1/accounts/tnt/grants/grt_c/approve",
-		"planque GET /vendor/link", "planque POST /v1/accounts/tnt/grants/grt_c/confirm", "planque POST /v1/accounts/tnt/grants/grt_c/tools",
+		"planque GET /vendor/link", "planque POST /v1/accounts/tnt/grants/grt_c/confirm",
+		"planque GET /v1/accounts/tnt/grants/grt_c/catalog", "planque GET /v1/accounts/tnt/grants/grt_c/catalog", "planque POST /v1/accounts/tnt/grants/grt_c/tools",
 		"planque GET /v1/accounts/tnt/grants", "kiff POST /v1/profiles/words", "planque POST /v1/accounts/tnt/grants/grt_c/approve",
 		"planque GET /v1/accounts/tnt/grants", "planque POST /v1/accounts/tnt/grants/grt_c/triggers", "kiff POST /v1/me/agent-drafts", "kiff POST /v1/agent-drafts/drf_1/claim"}
 	if !slices.Equal(f.calls, order) {
@@ -211,5 +231,30 @@ func TestAConnectorAgentStopsOnWordsThatDontHold(t *testing.T) {
 	}
 	if !slices.Contains(f.calls, "planque DELETE /v1/accounts/tnt/grants/grt_c") || !slices.Contains(f.calls, "kiff POST /v1/me/agents/eval-waits-1a2b/archive") {
 		t.Fatalf("not taken back: %v", f.calls)
+	}
+}
+
+// A tool the app's catalog doesn't offer, or lists as one its sign-in can't
+// run, stops the agent before any tool is selected, with planque's why, and
+// what came before is taken back.
+func TestAConnectorAgentStopsOnAToolItsCatalogDoesntOffer(t *testing.T) {
+	for _, c := range []struct{ slug, want string }{
+		{"EVALDESK_CLOSE", "can't run EVALDESK_CLOSE: the sign-in didn't grant close"},
+		{"EVALDESK_REFUND", "doesn't offer EVALDESK_REFUND"},
+	} {
+		f := &fakeConnectorAccount{profile: connectorSpec.Profile, words: `{"v":"kiff.words.v2","lines":[]}`}
+		a := f.account(t)
+		a.Phone.SignIn = func(context.Context, string) (string, error) { return "c0de", nil }
+		spec := connectorSpec
+		spec.Tools = []ConnectorTool{{Slug: c.slug, Name: "x", Title: "X"}}
+		if _, err := a.NewConnectorAgent(context.Background(), spec, nil); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%s: %v", c.slug, err)
+		}
+		if f.tools != nil || slices.Contains(f.calls, "planque POST /v1/accounts/tnt/grants/grt_c/tools") {
+			t.Fatalf("%s: tools selected: %v", c.slug, f.calls)
+		}
+		if !slices.Contains(f.calls, "planque DELETE /v1/accounts/tnt/grants/grt_c") {
+			t.Fatalf("%s: not taken back: %v", c.slug, f.calls)
+		}
 	}
 }
