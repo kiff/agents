@@ -382,3 +382,37 @@ func TestASwitchsDraftIsReplacedInPlace(t *testing.T) {
 		t.Fatalf("trial while switching runs under %v, want drf_new", d)
 	}
 }
+
+// A trial started by a person is theirs, as a trial's chat is: its run
+// carries who asked, so who may read it follows them. Without one it was
+// no one's, and a read that checks the run's owner refused it for everyone.
+func TestATrialIsItsRequesters(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	code, body := f.do("t1", "POST", "/agents/payouts/versions", map[string]any{"definition": agentBody("payouts"), "draft": "drf_2"})
+	f.want(200, code, body, "put version")
+	ana := map[string]any{"kind": "member", "id": "ana"}
+	code, body = f.do("t1", "POST", "/agents/payouts/versions/2/trial", map[string]any{"input": "Refund charge ch_1 for 300 cents.", "requester": ana})
+	f.want(202, code, body, "ana's trial")
+	rn := body["run"].(map[string]any)
+	if got, _ := json.Marshal(rn["requester"]); string(got) != `{"id":"ana","kind":"member"}` {
+		t.Fatalf("trial's requester = %s, want ana", got)
+	}
+	stored, err := f.runs.Get(ctx, "t1", rn["id"].(string))
+	if err != nil || stored.Requester != (run.Requester{Kind: "member", ID: "ana"}) {
+		t.Fatalf("stored trial = %+v, %v; want ana's", stored.Requester, err)
+	}
+	// A requester that isn't one is refused, and nothing starts.
+	before := len(f.background)
+	code, body = f.do("t1", "POST", "/agents/payouts/versions/2/trial", map[string]any{"input": "go", "requester": map[string]any{"kind": "stranger"}})
+	f.want(400, code, body, "a trial with a requester that isn't one")
+	if len(f.background) != before {
+		t.Fatal("a refused trial started")
+	}
+	// None named is the service's, as before.
+	code, body = f.do("t1", "POST", "/agents/payouts/versions/2/trial", map[string]any{"input": "go"})
+	f.want(202, code, body, "a trial naming no one")
+	if r := body["run"].(map[string]any)["requester"]; r != nil {
+		t.Fatalf("trial naming no one = requester %v", r)
+	}
+}

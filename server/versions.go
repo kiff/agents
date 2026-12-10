@@ -347,6 +347,13 @@ func (s *Server) startTrial(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	// The person who tries it owns the run, as one who opens a trial's chat
+	// does: who may read it is theirs, never no one's.
+	q, err := requesterOf(body.Requester)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	id := r.PathValue("id")
 	vs, err := s.Agents.Versions(ctx, c.Tenant, id)
 	if err != nil {
@@ -369,7 +376,7 @@ func (s *Server) startTrial(w http.ResponseWriter, r *http.Request) {
 	if on && sw.N == n && sw.Draft != "" {
 		draft = sw.Draft
 	}
-	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: id, Trigger: run.ByTrial, Input: body.Input, Version: n, Draft: draft, Notify: notify})
+	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: id, Trigger: run.ByTrial, Input: body.Input, Requester: q, Version: n, Draft: draft, Notify: notify})
 	if err != nil {
 		s.fail(w, r, err)
 		return
