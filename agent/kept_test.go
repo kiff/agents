@@ -133,9 +133,17 @@ func TestAKeptPostGoesAtTheEndOfACleanRun(t *testing.T) {
 	refund := money(sent)
 	m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"On it."}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("Refunded.")}}
 	store, r := start(t, session.KindRun)
-	out, _, err := agent.Run(door(), keeping(m, p, refund), r, nil, "Refund ch_1.", nil)
+	var streamed []agent.Event
+	out, _, err := agent.Run(door(), keeping(m, p, refund), r, nil, "Refund ch_1.", func(e agent.Event) {
+		if e.Kind == agent.CallResult {
+			streamed = append(streamed, e)
+		}
+	})
 	if err != nil || out.Stop != agent.Answered {
 		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	if len(streamed) != 3 || !streamed[0].Kept || !streamed[0].NotMade || streamed[1].Kept || streamed[2].Kept || streamed[2].CallID != "c1"+agent.KeptSuffix {
+		t.Fatalf("streamed %+v", streamed)
 	}
 	if got := m.reqs[1].Messages[len(m.reqs[1].Messages)-1].Blocks[0].Result; got != agent.KeptText {
 		t.Fatalf("the model read %q for the kept post", got)

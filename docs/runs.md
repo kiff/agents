@@ -466,7 +466,8 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   a bot told a writer "done" while the refund it spoke of was refused. With
   the setting on, such a run keeps each call that can't be undone until it
   ends (`agent.keeps`), and the model reads that it wasn't sent
-  (`agent.KeptText`). What's kept is decided by what the call does, as KIFF
+  (`agent.KeptText`). Its result event, recorded and streamed, says `kept`
+  beside `not_made`, so a caller shows it as kept, not as refused back. What's kept is decided by what the call does, as KIFF
   classes it, never by a list of apps: a gateway tool KIFF lists
   (`_meta["dev.kiff/class"]`, from its record of the approved connection
   tool) as `irreversible` or `delete`, or with no class or one this runtime

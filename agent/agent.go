@@ -377,6 +377,9 @@ type Event struct {
 	// NotMade: a CallResult for a call refused back unmade (OneAtATime), so the
 	// app's work block shows it as not made while the run goes on.
 	NotMade bool `json:"not_made,omitempty"`
+	// Kept: a CallResult for a call kept until the run ends (keeps), not
+	// made yet, so the app shows it as kept, not as refused back.
+	Kept bool `json:"kept,omitempty"`
 	// Component is what Shown shows: the component as the show tool checked it.
 	Component json.RawMessage `json:"component,omitempty"`
 	// TafResult is what Resulted keeps: the run's result as the result tool
@@ -2018,7 +2021,7 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 				return nil, err
 			}
 		}
-		emit(Event{Kind: CallResult, CallID: r.CallID, Tool: r.Tool, Result: &r.Result, NotMade: r.NotMade})
+		emit(Event{Kind: CallResult, CallID: r.CallID, Tool: r.Tool, Result: &r.Result, NotMade: r.NotMade, Kept: r.Kept})
 		if len(r.Component) > 0 && !r.IsError && shows(byName[r.Tool]) {
 			if err := rec.Record(session.Component, r.Component); err != nil {
 				return nil, err
