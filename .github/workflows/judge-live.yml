@@ -23,6 +23,12 @@ on:
       - cmd/e2e/asrecorded_test.go
       - .github/workflows/judge-live.yml
   workflow_dispatch:
+# A pull request's runs are one group: a new push cancels the runs of the head it replaces, so the
+# queue holds only each pull request's newest head. Every other run (a push to main, a run by hand)
+# is a group of its own and is never cancelled, so main's checks always finish.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('judge-pr-{0}', github.event.pull_request.number) || format('judge-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:

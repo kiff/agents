@@ -13,6 +13,12 @@ on:
         type: choice
         options: [main]
         default: main
+# A pull request's runs are one group: a new push cancels the runs of the head it replaces, so the
+# queue holds only each pull request's newest head. Every other run (a push to main, a run by hand)
+# is a group of its own and is never cancelled, so main's checks always finish.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('go-pr-{0}', github.event.pull_request.number) || format('go-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
