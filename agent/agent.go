@@ -450,6 +450,10 @@ type Outcome struct {
 	// this part of the run (maySend): those that went through, and those
 	// whose outcome isn't known. The caller adds them to the run's.
 	Sent int `json:"sent,omitempty"`
+	// Withheld are the run's kept calls that weren't sent in this part of
+	// it (keeps): refused on their hold, declined, expired, or not sent
+	// because the run stopped first. The caller adds them to the run's.
+	Withheld []run.Done `json:"withheld,omitempty"`
 
 	// standard: a fast agent's turn ran at standard speed, so the rest of
 	// the run does too.
@@ -693,7 +697,13 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	out := Outcome{Cost: r.Cost + a.Spent, Turns: r.Turns, Tokens: r.Tokens, since: r.Turns, Done: done, Refused: refused, Declined: declined, Sent: sent, tally: count, kept: slices.Clone(r.Paused.Kept)}
 	if r.Paused.Settling {
 		// Paused on its kept calls at its end (makeKept): it ends as it
-		// answered, with what came of them recorded and counted above.
+		// answered, with what came of them recorded and counted above. One
+		// the owner declined, or whose hold expired, wasn't sent.
+		for _, h := range held {
+			if !wentThrough(h) && !maySend(h) {
+				out.Withheld = append(out.Withheld, run.Done{CallID: h.CallID, Tool: h.Tool, Input: requirementInput(r, h.CallID)})
+			}
+		}
 		prior := append(append([]model.Message(nil), history...), model.Message{Role: model.User, Blocks: asked})
 		out, msgs := settled(r, append(prior, pairedServer(r.Paused.Before)...), out)
 		return out, msgs, nil

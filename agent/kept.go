@@ -26,11 +26,13 @@ import (
 
 // KeptText is what the model reads for a kept call: it wasn't made, so it
 // can't be said to have been.
-const KeptText = "Kept, not sent yet: this call can't be undone, so it goes when the run ends, and only if every call of the run went through; if one didn't, it waits for the owner's approval instead. Don't say it was sent, posted or done."
+const KeptText = "Kept, not sent yet: it goes when the run ends, and only if every call of the run went through; if one didn't, it waits for the owner's approval instead. Don't say it was sent, posted or done."
 
 // The outcomes a kept call's Called events name: kept as the run goes, and,
 // when the run stopped before its end (an error, or the owner stopped it),
 // not sent. A kept call made at the end has its own outcome as any call does.
+// Like every Called outcome, they're read by the runtime's models and a
+// caller's code, never shown to a person as written.
 const (
 	OutcomeKept   = "kept until the run ends: sent then if every call went through, held for the owner otherwise"
 	OutcomeUnsent = "kept until the run ends, which it never reached: not sent"
@@ -42,27 +44,38 @@ const KeptSuffix = "_end"
 
 // keeps is whether a call is kept until the run ends: KeepSends is on, no
 // person is behind the run (attended), it isn't a trial (which sends nothing),
-// and the call acts through KIFF's gateway with a class that can't be undone
+// and the call goes through KIFF's gateway with a class that can't be undone
 // (irreversible or delete, as KIFF lists it from its record: tool.ClassOf),
-// or with no class listed, which fails closed. A tool the disclosure goes in
-// (Agent.Disclose) is kept whatever its class, so a review that calls a post
-// undoable never lets it out early. Money isn't kept: KIFF holds each money
-// call for its owner already, and the run reads what came of it. Nor is a
-// write KIFF reviewed as undoable: the run reads its result (a ticket's id)
-// before it posts it.
+// or a class this runtime doesn't know, which fails closed. KIFF's class
+// stands over the tool's read-only hint, which KIFF's class doesn't follow:
+// a send listed read-only is still kept. A tool the disclosure goes in
+// (Agent.Disclose) is kept whatever its class or hint, so a review that calls
+// a post undoable never lets it out early. With no class listed, a call that
+// acts is kept, and one the hint says reads isn't. Money isn't kept: KIFF
+// holds each money call for its owner already, and the run reads what came
+// of it. Nor is a write KIFF reviewed as undoable: the run reads its result
+// (a ticket's id) before it posts it. A call the runtime's own tool says only
+// reads (tool.Reader) is never kept.
 func (a Agent) keeps(ctx context.Context, t tool.Tool, name string, input json.RawMessage) bool {
-	if !a.KeepSends || attended(ctx) || !acts(t, input) || !t.Gateway() {
+	if !a.KeepSends || attended(ctx) || t == nil || !t.Gateway() || t.Access() == tool.Own {
 		return false
 	}
 	if _, trial := run.TrialFrom(ctx); trial {
+		return false
+	}
+	if r, ok := t.(tool.Reader); ok && r.Reads(input) {
 		return false
 	}
 	if a.Disclose.fields(name, vendorOf(t)) != nil {
 		return true
 	}
 	switch tool.ClassOf(t) {
+	case "irreversible", "delete":
+		return true
 	case "read", "write", "money":
 		return false
+	case "":
+		return acts(t, input)
 	}
 	return true
 }
@@ -93,6 +106,7 @@ func (a Agent) settle(ctx context.Context, rec *session.Recording, msgs []model.
 		errs := []error{err}
 		for _, c := range kept {
 			errs = append(errs, recordCalled(rec, a.tool(c.Tool), c.Tool, c.Input, OutcomeUnsent, ""))
+			out.Withheld = append(out.Withheld, run.Done{CallID: c.CallID, Tool: c.Tool, Input: c.Input})
 		}
 		return out, msgs, errors.Join(errs...)
 	}
@@ -142,6 +156,9 @@ func (a Agent) makeKept(ctx context.Context, rec *session.Recording, msgs []mode
 		}
 		if r.State == tool.StateRefused {
 			out.Refused++
+		}
+		if !r.Waits() && !wentThrough(r) && !maySend(r) {
+			out.Withheld = append(out.Withheld, run.Done{CallID: r.CallID, Tool: r.Tool, Input: c.Input})
 		}
 		waiting = waiting || r.Waits()
 	}

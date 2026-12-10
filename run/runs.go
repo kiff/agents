@@ -328,6 +328,11 @@ func (r Run) clone() Run {
 		d.Input = bytes.Clone(d.Input)
 		c.Done = append(c.Done, d)
 	}
+	c.Withheld = nil
+	for _, d := range r.Withheld {
+		d.Input = bytes.Clone(d.Input)
+		c.Withheld = append(c.Withheld, d)
+	}
 	c.Steering = slices.Clone(r.Steering)
 	c.Tally = maps.Clone(r.Tally)
 	c.Requirements = nil

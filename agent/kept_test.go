@@ -26,6 +26,7 @@ type classedTool struct {
 	vendor      string
 	result      tool.Result
 	refusesHold bool
+	readOnly    bool // listed with readOnlyHint
 	mu          sync.Mutex
 	calls       []json.RawMessage
 	holds       []bool
@@ -35,10 +36,15 @@ type classedTool struct {
 func (c *classedTool) Spec() model.ToolSpec {
 	return model.ToolSpec{Name: c.name, InputSchema: json.RawMessage(`{"type":"object"}`)}
 }
-func (c *classedTool) Access() tool.Access { return tool.Write }
-func (c *classedTool) Gateway() bool       { return true }
-func (c *classedTool) KIFFClass() string   { return c.class }
-func (c *classedTool) VendorTool() string  { return c.vendor }
+func (c *classedTool) Access() tool.Access {
+	if c.readOnly {
+		return tool.Read
+	}
+	return tool.Write
+}
+func (c *classedTool) Gateway() bool      { return true }
+func (c *classedTool) KIFFClass() string  { return c.class }
+func (c *classedTool) VendorTool() string { return c.vendor }
 func (c *classedTool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -152,7 +158,7 @@ func TestAKeptPostGoesAtTheEndOfACleanRun(t *testing.T) {
 	if len(holds) != 1 || holds[0] || ids[0] != "c1"+agent.KeptSuffix {
 		t.Fatalf("post made %v as %v", holds, ids)
 	}
-	if out.Count()["chat_post_k3f9"].Sent != 1 || out.Sent != 2 || len(out.Done) != 2 {
+	if out.Count()["chat_post_k3f9"].Sent != 1 || out.Sent != 2 || len(out.Done) != 2 || len(out.Withheld) != 0 {
 		t.Fatalf("count %+v, sent %d, done %d", out.Count(), out.Sent, len(out.Done))
 	}
 	want := []string{"chat_post_k3f9: " + agent.OutcomeKept, "stripe_refund: " + agent.OutcomeDone, "chat_post_k3f9: " + agent.OutcomeDone}
@@ -211,6 +217,15 @@ func TestAPostBeforeARefusedCallIsHeldAtTheEnd(t *testing.T) {
 			}
 			if len(m.reqs) != 3 {
 				t.Fatalf("a run continued from its end took a model turn")
+			}
+			// Nothing the run does after the owner's answer makes the post again.
+			if holds, _ := p.made(); len(holds) != 1 {
+				t.Fatalf("post made %d times", len(holds))
+			}
+			// One that wasn't sent is withheld, as made, for the owner to see.
+			if name == "approved" && len(done.Withheld) != 0 ||
+				name != "approved" && (len(done.Withheld) != 1 || done.Withheld[0].CallID != "c1"+agent.KeptSuffix || string(done.Withheld[0].Input) != `{"text":"Done!"}`) {
+				t.Fatalf("withheld %+v", done.Withheld)
 			}
 			got := recorded(t, store, r2)
 			if last := got[len(got)-1]; last != "chat_post_k3f9: "+answer.outcome {
@@ -319,8 +334,8 @@ func TestAKeptPostRefusedOnItsHoldIsNotSent(t *testing.T) {
 	if err != nil || out.Stop != agent.Answered {
 		t.Fatalf("outcome %+v, %v", out, err)
 	}
-	if out.Count()["chat_post_k3f9"].Refused != 1 || out.Sent != 0 {
-		t.Fatalf("count %+v, sent %d", out.Count(), out.Sent)
+	if out.Count()["chat_post_k3f9"].Refused != 1 || out.Sent != 0 || len(out.Withheld) != 1 || string(out.Withheld[0].Input) != `{"text":"Done!"}` {
+		t.Fatalf("count %+v, sent %d, withheld %+v", out.Count(), out.Sent, out.Withheld)
 	}
 	got := recorded(t, store, r)
 	if got[len(got)-1] != "chat_post_k3f9: "+agent.OutcomeRefused {
@@ -357,18 +372,23 @@ func TestWhatIsKeptIsKIFFsClassOfTheCall(t *testing.T) {
 		name, class, vendor string
 		disclosed           bool
 		kept                bool
+		readOnly            bool
 	}{
-		{"irreversible", "irreversible", "", false, true},
-		{"delete", "delete", "", false, true},
-		{"no class listed", "", "", false, true},
-		{"an unknown class", "sideways", "", false, true},
-		{"a third app's send on no list", "irreversible", "PIGEONBOT_SEND_NOTE", false, true},
-		{"a disclosure tool reviewed as undoable", "write", "SLACKBOT_SEND_MESSAGE", true, true},
-		{"money", "money", "", false, false},
-		{"write", "write", "", false, false},
+		{"irreversible", "irreversible", "", false, true, false},
+		{"irreversible, listed read-only", "irreversible", "", false, true, true},
+		{"delete, listed read-only", "delete", "", false, true, true},
+		{"a disclosure tool listed read-only", "", "SLACKBOT_SEND_MESSAGE", true, true, true},
+		{"no class, listed read-only", "", "", false, false, true},
+		{"delete", "delete", "", false, true, false},
+		{"no class listed", "", "", false, true, false},
+		{"an unknown class", "sideways", "", false, true, false},
+		{"a third app's send on no list", "irreversible", "PIGEONBOT_SEND_NOTE", false, true, false},
+		{"a disclosure tool reviewed as undoable", "write", "SLACKBOT_SEND_MESSAGE", true, true, false},
+		{"money", "money", "", false, false, false},
+		{"write", "write", "", false, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			tl := &classedTool{name: "app_act_k3f9", class: c.class, vendor: c.vendor, result: tool.Result{Text: `{"ok":true}`}}
+			tl := &classedTool{name: "app_act_k3f9", class: c.class, vendor: c.vendor, readOnly: c.readOnly, result: tool.Result{Text: `{"ok":true}`}}
 			m := &script{replies: []model.Reply{use("c1", "app_act_k3f9", `{"text":"x"}`), say("Done.")}}
 			a := keeping(m, tl)
 			if c.disclosed {
@@ -424,7 +444,7 @@ func TestAStoppedRunSendsNoKeptCall(t *testing.T) {
 	a.Cancel = func(context.Context) (bool, error) { cancels++; return cancels > 1, nil }
 	store, r := start(t, session.KindRun)
 	out, _, err := agent.Run(door(), a, r, nil, "Go.", nil)
-	if err != nil || out.Stop != agent.Cancelled {
+	if err != nil || out.Stop != agent.Cancelled || len(out.Withheld) != 1 || out.Withheld[0].CallID != "c1" {
 		t.Fatalf("outcome %+v, %v", out, err)
 	}
 	if _, ids := p.made(); len(ids) != 0 {
@@ -458,7 +478,7 @@ func TestACallNotSentReadsAsRefused(t *testing.T) {
 	m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"x"}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("Refused.")}}
 	store, r := start(t, session.KindRun)
 	out, _, err := agent.Run(door(), keeping(m, p, refund), r, nil, "Go.", nil)
-	if err != nil || out.Stop != agent.Answered || out.Sent != 0 {
+	if err != nil || out.Stop != agent.Answered || out.Sent != 0 || len(out.Withheld) != 1 {
 		t.Fatalf("outcome %+v, %v", out, err)
 	}
 	got := recorded(t, store, r)

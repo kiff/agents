@@ -470,9 +470,11 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   beside `not_made`, so a caller shows it as kept, not as refused back. What's kept is decided by what the call does, as KIFF
   classes it, never by a list of apps: a gateway tool KIFF lists
   (`_meta["dev.kiff/class"]`, from its record of the approved connection
-  tool) as `irreversible` or `delete`, or with no class or one this runtime
-  doesn't know, which fails closed; and any tool the disclosure goes in,
-  whatever its class. Money isn't kept (KIFF holds each money call for its
+  tool) as `irreversible` or `delete`, or with a class this runtime doesn't
+  know, which fails closed; and any tool the disclosure goes in, whatever its
+  class. KIFF's class stands over the tool's read-only hint, which it doesn't
+  follow: a send listed read-only is still kept. With no class listed, a call
+  that acts is kept, and one the hint says reads isn't. Money isn't kept (KIFF holds each money call for its
   owner already), nor a write KIFF reviewed as undoable (the run reads its
   result, a ticket's id, before it posts it). A run its person watches, and a
   trial, keep nothing.
@@ -493,14 +495,20 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     (`run.Turn.Kept`), so a run that pauses or carries on after a crash still
     makes or holds them. One that its owner stopped, or that ended on an
     error, sends none: each gets a `Called` line saying so
-    (`agent.OutcomeUnsent`).
+    (`agent.OutcomeUnsent`). Like every `Called` outcome, it's read by the
+    runtime's models and a caller's code, never shown to a person as written.
+  - **What wasn't sent** stays on the run, as made (`withheld`, the API's
+    run view, capped as `done` is and served where it is): each kept call
+    refused on its hold, declined, expired, or not sent because the run
+    stopped first. A caller shows the owner what waited and didn't go.
   - A call that asks for a hold goes only to a gateway that declares
     `dev.kiff/hold` in its initialize answer. To any other it isn't sent
     (`kiff.ErrNoHolds`, a `tool.ErrNotSent`), and is recorded refused, not
     sent, never failed or of unknown outcome.
   - At 10,000 users: it keeps at most a run's own calls, in the run's own
-    record and paused turn, and makes no call or read more than the run
-    would have; the holds it places are KIFF's, one per kept call.
+    record and paused turn, plus the ones not sent on the run (`withheld`,
+    capped as `done` is), and makes no call or read more than the run would
+    have; the holds it places are KIFF's, one per kept call.
 - **Dates.** Each run reads today's date just before its input, in UTC:
   "Today is Friday 6 November 2026 (2026-11-06), 10:15 UTC."
   (`runner.Today`). It's never recorded, so a later run reads only its own.

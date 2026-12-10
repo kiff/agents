@@ -391,6 +391,11 @@ type Run struct {
 	// calls' own results said, never the model. A run that fails after one
 	// says what it did from these.
 	Done []Done `json:"done,omitempty"`
+	// Withheld are the run's calls it kept until it ended that weren't sent
+	// (agent.keeps): refused on their hold, declined, expired, or not sent
+	// because the run stopped first, as made, capped as Done is. A caller
+	// shows the owner what waited and didn't go.
+	Withheld []Done `json:"withheld,omitempty"`
 	// Sent counts the run's calls that act which may have reached the
 	// vendor, over all its parts: those in Done, and those whose outcome
 	// isn't known (KIFF sent one and lost the answer, or its result never

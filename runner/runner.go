@@ -1426,6 +1426,7 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 			ranOn(n, out.Source, out.Region)
 			n.Retries, n.Retry = 0, time.Time{} // a new pause: the sweep's backoff starts again
 			n.Done, n.Sent = run.AddDone(n.Done, out.Done...), n.Sent+out.Sent
+			n.Withheld = run.AddDone(n.Withheld, out.Withheld...)
 			if out.RequestOutcome != "" {
 				n.Outcome = out.RequestOutcome // kept at a pause too, so a run that goes on later still has it
 			}
@@ -1452,6 +1453,7 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 		n.Cost, n.Turns, n.Tokens, n.Requirements, n.Expires = out.Cost, out.Turns, out.Tokens, nil, expires(keep, now)
 		ranOn(n, out.Source, out.Region)
 		n.Done, n.Sent = run.AddDone(n.Done, out.Done...), n.Sent+out.Sent
+		n.Withheld = run.AddDone(n.Withheld, out.Withheld...)
 		if out.RequestOutcome != "" {
 			n.Outcome = out.RequestOutcome // kept at a pause too, so a run that goes on later still has it
 		}
