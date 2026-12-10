@@ -11,7 +11,10 @@
 // message names, <root>/<app>/v1 (cmd/e2e's replays, desk and invoices), and
 // the one the app's own description names, servers[0].url of
 // <root>/<app>/openapi.json, which the fake vendor writes from its own
-// configured address. A description that can't be read, an
+// configured address. The fake payments server (the refund case, Eval C's
+// setup) is an MCP server, with no description: its one address is
+// E2E_VENDOR itself, as the owner's message names it (cmd/e2e setupgrade.go),
+// and it's equal when that address has its key. A description that can't be read, an
 // address that can't be keyed, or no E2E_VENDOR at all is "not equal". A
 // description is read once, at most 1 MB, within 20 seconds, and a redirect
 // isn't followed: its Location would come from the vendor's address.
@@ -48,15 +51,21 @@ import (
 // app is one of the Eval's fake apps and its server's key.
 type app struct{ name, key string }
 
-// apps are planque's keys for the fake vendor's four app servers, copied from
-// kiff/planque internal/planque/eval_apps.go at 1f16422 (evalSheetsKey,
-// evalDeskKey, evalMailKey, evalBillingKey). When planque's change, these
-// change with them.
+// payments is the fake payments server's name: an MCP server at the vendor's
+// own address, not a REST app under its root.
+const payments = "payments"
+
+// apps are planque's keys for the fake vendor's five app servers, copied from
+// kiff/planque internal/planque/eval_apps.go: the four REST apps' at 1f16422
+// (evalSheetsKey, evalDeskKey, evalMailKey, evalBillingKey), and the payments
+// server's at 5357e6a (evalPaymentsKey). When planque's change, these change
+// with them.
 var apps = []app{
 	{"sheets", "b0f2698ddce0fdd8e6e4fbcff094e6ac014ba1f41dde1d7decb6a1575a6f9226"},
 	{"desk", "bbe53a4ac097da6b46f615bf49e654ce0222c3d0d2126e3b2c367d2c7b56f99c"},
 	{"mail", "97cd8fb922d8fc01e6a6cd600728637ec68fce7243d000e5ae73abc61d3a4dba"},
 	{"billing", "f457cee12f442e5ef4fdb7f6ba75c962df07b5c188df6b3700ab589c1fa0f3a5"},
+	{payments, "52ee596a8e348eeb4833e55c3bfcdd5b1d9c81a5648437252f2e6bb28f8e8b0a"},
 }
 
 // client reads the descriptions: one try, a short wait, no redirect.
@@ -87,9 +96,13 @@ func main() {
 func run(vendor, live string, apps []app, c *http.Client, out io.Writer) int {
 	root, code := vendorRoot(vendor), 0
 	for _, a := range apps {
-		equal := root != "" && a.key != "" && strings.Contains(live, `"`+a.key+`"`) &&
-			serverKey(root+"/"+a.name+"/v1") == a.key &&
-			serverKey(described(c, root+"/"+a.name+"/openapi.json")) == a.key
+		equal := root != "" && a.key != "" && strings.Contains(live, `"`+a.key+`"`)
+		if a.name == payments {
+			equal = equal && serverKey(vendor) == a.key
+		} else {
+			equal = equal && serverKey(root+"/"+a.name+"/v1") == a.key &&
+				serverKey(described(c, root+"/"+a.name+"/openapi.json")) == a.key
+		}
 		if equal {
 			fmt.Fprintf(out, "%s: equal\n", a.name)
 		} else {

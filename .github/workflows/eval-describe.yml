@@ -7,16 +7,25 @@ name: Eval describe
 # keeps nothing, and the read counts as one of the account's API reads for the
 # day. The log says the operations' names, the total and what planque held
 # back, never the vendor's address.
+#
+# keys: whether each of the fake vendor's five apps, the payments server
+# included, has the server key live planque's reviewed rows are pinned to
+# (cmd/evalvendor, as the Eval's preflight runs it): planque's
+# internal/planque/eval_apps.go at the commit infra/eval-deployed.sh reads
+# live. One line per app, "equal" or "not equal", never the address. Nothing
+# is asked of planque or the vendor's MCP server, and nothing is granted.
 on:
   workflow_dispatch:
     inputs:
       app:
-        description: "The fake app to describe"
+        description: "The fake app to describe, or keys: every app's key against live planque's rows"
         type: choice
-        options: [sheets, desk, mail, billing]
+        options: [sheets, desk, mail, billing, keys]
         default: sheets
 permissions:
   contents: read
+  # infra/eval-deployed.sh reads the deploy runs (keys).
+  actions: read
 # The test account's group: it never runs beside an Eval or E2E run.
 concurrency:
   group: test-account-2
@@ -33,6 +42,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: What planque's describe lists, as the setup agent
+        if: ${{ inputs.app != 'keys' }}
         env:
           APP: ${{ inputs.app }}
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
@@ -40,3 +50,20 @@ jobs:
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
         run: go run ./cmd/e2e -describe "$APP"
+      - name: Each fake app's key against live planque's reviewed rows
+        if: ${{ inputs.app == 'keys' }}
+        # E2E_VENDOR is in this step's env alone, and nothing here echoes it
+        # or puts it on a command line (as in eval.yml's preflight).
+        env:
+          GH_TOKEN: ${{ github.token }}
+          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
+        run: |
+          set -o pipefail
+          infra/eval-deployed.sh > deployed-now.txt || true
+          live=$(awk '$1 == "planque" && length($2) == 40 && $2 ~ /^[0-9a-f]+$/ { print $2; exit }' deployed-now.txt)
+          : > planque-eval-apps.go
+          if [ -n "$live" ]; then
+            gh api "repos/kiff/planque/contents/internal/planque/eval_apps.go?ref=$live" -H "Accept: application/vnd.github.raw" > planque-eval-apps.go || : > planque-eval-apps.go
+          fi
+          echo "Live planque: \`${live:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
+          go run ./cmd/evalvendor -planque planque-eval-apps.go | tee -a "$GITHUB_STEP_SUMMARY"
