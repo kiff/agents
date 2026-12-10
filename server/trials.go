@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kiff/agents/registry"
@@ -159,6 +160,13 @@ func (s *Server) trialMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	// A member's message takes the account's run grant, as a member's run
+	// does: one the account didn't grant is refused alike (RequireGrant).
+	grant := strings.TrimSpace(body.RunGrant)
+	if q, err = s.granted(ctx, c.Tenant, id, q, grant); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	t, ok, err := s.Agents.Trial(ctx, c.Tenant, id)
 	if err != nil {
 		s.fail(w, r, err)
@@ -182,7 +190,7 @@ func (s *Server) trialMessage(w http.ResponseWriter, r *http.Request) {
 	t.Used = now
 	// In the trial's own chat, chosen when it opened: if the trial ends now,
 	// its chat is gone and the run can't start in it.
-	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: id, Session: t.Session, Trigger: run.ByTrial, Input: body.Input, Requester: q, Version: t.N, Draft: t.Draft})
+	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: id, Session: t.Session, Trigger: run.ByTrial, Input: body.Input, Requester: q, Grant: grant, Version: t.N, Draft: t.Draft})
 	if err != nil {
 		s.fail(w, r, err)
 		return
