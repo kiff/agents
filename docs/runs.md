@@ -89,7 +89,7 @@ A run KIFF holds a call of, as `Runs.Get` returns it (JSON):
 - `ended`: when the run moved to a final status, kept however it's written after.
 - `erased`: its person deleted the thread it ran in (`DELETE /sessions/{id}`). What was written in it is gone:
   `input`, `said`, `aside`, the files sent with it, `output`, `error`, the text of what was written while it went, the
-  calls' inputs and results, and its turns. What stays is the record that it ran and what it cost: ids, status,
+  calls' inputs and results (`withheld`'s included), and its turns. What stays is the record that it ran and what it cost: ids, status,
   times, turns, tokens, cost and meter, the tools called with KIFF's ids for them, how each held call was answered,
   and `stop` and `refusal`, which are categories, never words. A thread whose run hasn't ended can't be deleted
   (409 `run_going`).

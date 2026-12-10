@@ -686,6 +686,7 @@ func TestARunShowsWhatItDid(t *testing.T) {
 		n.Done = []run.Done{{CallID: "c1", Tool: "stripe_refund", Input: json.RawMessage(`{"charge":"ch_1"}`), Resource: "ch_1"}}
 		n.Sent = 2
 		n.Tally = map[string]run.Tally{"stripe_refund": {Sent: 1, Unknown: 1}, "shop_get_order": {Refused: 2}}
+		n.Withheld = []run.Done{{CallID: "p1_end", Tool: "slack_post", Input: json.RawMessage(`{"text":"Refund sent."}`)}}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -695,6 +696,11 @@ func TestARunShowsWhatItDid(t *testing.T) {
 	done, _ := body["done"].([]any)
 	if len(done) != 1 || fmt.Sprint(done[0]) != "map[call_id:c1 input:map[charge:ch_1] resource:ch_1 tool:stripe_refund]" {
 		t.Fatalf("done %v", body["done"])
+	}
+	// The kept call it didn't send, as made, beside what it did: the caller shows the owner what didn't go.
+	withheld, _ := body["withheld"].([]any)
+	if len(withheld) != 1 || fmt.Sprint(withheld[0]) != "map[call_id:p1_end input:map[text:Refund sent.] tool:slack_post]" {
+		t.Fatalf("withheld %v", body["withheld"])
 	}
 	if body["sent"] != float64(2) {
 		t.Fatalf("sent %v", body["sent"])
@@ -716,8 +722,10 @@ func TestARunThatSentNothingSaysZero(t *testing.T) {
 	if v, ok := body["sent"]; !ok || v != float64(0) {
 		t.Fatalf("sent %v (present %v)", v, ok)
 	}
-	if _, ok := body["done"]; ok {
-		t.Fatalf("done %v", body["done"])
+	for _, k := range []string{"done", "withheld"} {
+		if _, ok := body[k]; ok {
+			t.Fatalf("%s %v", k, body[k])
+		}
 	}
 }
 
