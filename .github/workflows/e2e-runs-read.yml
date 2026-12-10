@@ -1,0 +1,32 @@
+name: E2E runs read
+# A one-off on the test account (cmd/e2e -runs-read, runsread.go): its own
+# tafs and their runs of the last 72 hours, read through tafs cloud's API as
+# the owner's phone, with the calls the apps make. No service key, no table,
+# no other account. It prints codes and counts only: the tafs by state, the
+# runs by how they ended and by their taf's browser way, and each error by
+# its name in kiff/agents' closed list ("other" for any it doesn't know,
+# never printed). The log is public: no id, name, text or error's words.
+#
+# By hand only.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+# The test account's group: it never runs beside an Eval or E2E run.
+concurrency:
+  group: test-account-2
+  cancel-in-progress: false
+jobs:
+  runs-read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Read the test account's runs, as the owner's phone
+        env:
+          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
+          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+        run: go run ./cmd/e2e -runs-read
