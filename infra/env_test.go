@@ -1,7 +1,9 @@
 package infra
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -128,4 +130,120 @@ func names(env string) []string {
 		out = append(out, m[1])
 	}
 	return out
+}
+
+// The hold switch kept by a rerun, run rather than read: aws.sh's own aws(), kept(), keep loop
+// and alerts environment, with a stub aws on AWS_BIN that answers each function's settings.
+// A function with no file is one that doesn't exist yet; one with a .fail file fails its read.
+func TestARerunKeepsTheHoldOnBothFunctionsAsEachHasIt(t *testing.T) {
+	script, err := os.ReadFile("aws.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := string(script)
+	var parts []string
+	for _, re := range []string{
+		`\naws\(\) \{[^\n]*\}\n`,
+		`(?s)\nkept\(\) \{.*?\n\}\n`,
+		`(?s)\nBEDROCK_ENV=""\n.*?\ndone\n`,
+		`(?s)\n# The hold switch is set on both functions.*?\nENV_ALERTS='[^\n]*'\n`,
+	} {
+		m := regexp.MustCompile(re).FindString(sh)
+		if m == "" {
+			t.Fatalf("aws.sh has no part matching %s", re)
+		}
+		parts = append(parts, m)
+	}
+	stub := filepath.Join(t.TempDir(), "aws")
+	if err := os.WriteFile(stub, []byte(`#!/usr/bin/env bash
+# aws --region R --output text lambda get-function-configuration --function-name F --query Environment.Variables.K
+fn=; key=
+while [ $# -gt 0 ]; do
+  case $1 in --function-name) fn=$2; shift ;; --query) key=${2#Environment.Variables.}; shift ;; esac
+  shift
+done
+[ -e "$STUB/$fn.fail" ] && { echo "An error occurred (ThrottlingException) when calling the GetFunctionConfiguration operation: Rate exceeded" >&2; exit 255; }
+[ -e "$STUB/$fn" ] || { echo "An error occurred (ResourceNotFoundException) when calling the GetFunctionConfiguration operation: Function not found" >&2; exit 254; }
+v=$(grep "^$key=" "$STUB/$fn" | cut -d= -f2-)
+[ -n "$v" ] && echo "$v" || echo None
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(t *testing.T, given *string, agents, alerts string) (map[string]string, map[string]string, error) {
+		t.Helper()
+		dir := t.TempDir()
+		for fn, v := range map[string]string{"agents": agents, "agents-kiffalerts": alerts} {
+			switch v {
+			case "absent": // no such function yet
+			case "fail":
+				os.WriteFile(filepath.Join(dir, fn), nil, 0o644)
+				os.WriteFile(filepath.Join(dir, fn+".fail"), nil, 0o644)
+			case "none":
+				os.WriteFile(filepath.Join(dir, fn), nil, 0o644)
+			default:
+				os.WriteFile(filepath.Join(dir, fn), []byte("AGENTS_KIFF_HOLD="+v+"\n"), 0o644)
+			}
+		}
+		body := "set -euo pipefail\nREGION=eu-west-1 FN=agents ALERTS_FN=agents-kiffalerts TABLE=t ACCOUNTS_PREFIX=a SECRETS_PREFIX=s KEYS_KEY=k\n" +
+			strings.Join(parts, "") + "\nprintf '%s\\n%s\\n' \"{\\\"Variables\\\":{\\\"AGENTS_TABLE\\\":\\\"t\\\"$BEDROCK_ENV}}\" \"$ENV_ALERTS\"\n"
+		cmd := exec.Command("bash", "-c", body)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "AWS_BIN=" + stub, "STUB=" + dir}
+		if given != nil {
+			cmd.Env = append(cmd.Env, "AGENTS_KIFF_HOLD="+*given)
+		}
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, nil, err
+		}
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("want two environments, got %q", out)
+		}
+		var envs [2]struct{ Variables map[string]string }
+		for i, l := range lines {
+			if err := json.Unmarshal([]byte(l), &envs[i]); err != nil {
+				t.Fatalf("environment %d isn't JSON: %v: %s", i, err, l)
+			}
+		}
+		return envs[0].Variables, envs[1].Variables, nil
+	}
+	on, empty, spaced := "on", "", "o n"
+	for _, c := range []struct {
+		name                   string
+		given                  *string
+		agents, alerts         string
+		wantAgents, wantAlerts string // "" is absent
+		fails                  bool
+	}{
+		{name: "given on: on for both", given: &on, agents: "none", alerts: "none", wantAgents: "on", wantAlerts: "on"},
+		{name: "both have it on: kept on both", agents: "on", alerts: "on", wantAgents: "on", wantAlerts: "on"},
+		{name: "only the agents function has it: the alerts function stays without", agents: "on", alerts: "none", wantAgents: "on"},
+		{name: "only the alerts function has it: the agents function stays without", agents: "none", alerts: "on", wantAlerts: "on"},
+		{name: "neither has it: absent, never None", agents: "none", alerts: "none"},
+		{name: "given empty: removed from both", given: &empty, agents: "on", alerts: "on"},
+		{name: "a first run, no functions yet: absent", agents: "absent", alerts: "absent"},
+		{name: "given with a space: stops", given: &spaced, agents: "on", alerts: "on", fails: true},
+		{name: "kept with a space on the alerts function: stops", agents: "on", alerts: "o n", fails: true},
+		{name: "the agents function's read fails: stops", agents: "fail", alerts: "on", fails: true},
+		{name: "the alerts function's read fails: stops", agents: "on", alerts: "fail", fails: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			agents, alerts, err := run(t, c.given, c.agents, c.alerts)
+			if c.fails {
+				if err == nil {
+					t.Fatalf("the run went on: agents %v, alerts %v", agents, alerts)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the run stopped: %v", err)
+			}
+			if got := agents["AGENTS_KIFF_HOLD"]; got != c.wantAgents {
+				t.Errorf("agents function: AGENTS_KIFF_HOLD %q, want %q", got, c.wantAgents)
+			}
+			if got := alerts["AGENTS_KIFF_HOLD"]; got != c.wantAlerts {
+				t.Errorf("alerts function: AGENTS_KIFF_HOLD %q, want %q", got, c.wantAlerts)
+			}
+		})
+	}
 }

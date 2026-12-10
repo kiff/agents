@@ -114,6 +114,25 @@ ATTACHMENTS=${AGENTS_ATTACHMENTS_BUCKET:-kiff-agents-attachments}
 AWS_BIN=$(type -P aws)
 aws() { "$AWS_BIN" --region "$REGION" --output text "$@"; }
 say() { echo "• $*" >&2; }
+# A setting as a function has it: empty when it has none, or when the function
+# doesn't exist yet (a first run). Any other failed read stops the run, so a
+# rerun never drops a setting, the owner's hold switch among them, because one
+# read failed.
+kept() { # function, setting
+  local out err
+  err=$(mktemp)
+  if out=$(aws lambda get-function-configuration --function-name "$1" --query "Environment.Variables.$2" 2>"$err"); then
+    rm -f "$err"
+    [ "$out" = "None" ] && out=""
+    printf '%s' "$out"
+  elif grep -q ResourceNotFoundException "$err"; then
+    rm -f "$err"
+  else
+    rm -f "$err"
+    echo "couldn't read $2 from $1: stopping, so this run doesn't drop it" >&2
+    return 1
+  fi
+}
 
 # An existing function keeps the model key's secret it already reads: a rerun
 # without AGENTS_MODEL_KEY_SECRET must never point it at another secret.
@@ -161,8 +180,7 @@ for k in AGENTS_MODEL_SOURCE AGENTS_BEDROCK_FALLBACK AGENTS_BEDROCK_DAILY_USD AG
   if [ -n "${!k+set}" ]; then
     v=${!k}
   else
-    v=$(aws lambda get-function-configuration --function-name "$FN" --query "Environment.Variables.$k" 2>/dev/null || true)
-    [ "$v" = "None" ] && v=""
+    v=$(kept "$FN" "$k")
   fi
   if [ -n "$v" ]; then
     if [ "$k" = AGENTS_BEDROCK_RESERVED_TENANTS ]; then
@@ -436,8 +454,7 @@ fi
 if [ -n "${AGENTS_KIFF_HOLD+set}" ]; then
   ALERTS_HOLD=$AGENTS_KIFF_HOLD
 else
-  ALERTS_HOLD=$(aws lambda get-function-configuration --function-name "$ALERTS_FN" --query 'Environment.Variables.AGENTS_KIFF_HOLD' 2>/dev/null || true)
-  [ "$ALERTS_HOLD" = "None" ] && ALERTS_HOLD=""
+  ALERTS_HOLD=$(kept "$ALERTS_FN" AGENTS_KIFF_HOLD)
 fi
 case "$ALERTS_HOLD" in *[!A-Za-z0-9.]*) echo "AGENTS_KIFF_HOLD is letters, digits and a dot, not \"$ALERTS_HOLD\"" >&2; exit 1 ;; esac
 ALERTS_KEPT=""
