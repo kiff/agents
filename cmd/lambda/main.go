@@ -314,7 +314,9 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	}
 	// Record totals (runner.Runner.RecordTotals) only with AGENTS_TOTALS=record: off until the
 	// callers show a run's count beside its words, so live agents change only then.
-	rn := &runner.Runner{Runs: runs, Sessions: store, RecordTotals: strings.TrimSpace(os.Getenv("AGENTS_TOTALS")) == "record", Builder: &registry.Builder{
+	// Kept sends (runner.Runner.KeepSends) only with AGENTS_KIFF_HOLD=on: off until KIFF holds a call
+	// when asked, and a live hold is read back.
+	rn := &runner.Runner{Runs: runs, Sessions: store, RecordTotals: strings.TrimSpace(os.Getenv("AGENTS_TOTALS")) == "record", KeepSends: strings.TrimSpace(os.Getenv("AGENTS_KIFF_HOLD")) == "on", Builder: &registry.Builder{
 		Agents: agents, Secrets: keys, Skills: skills,
 		Model: sourced(llm, sc, cfg, use, func(msg string, err error) { log.Warn(msg, logsafe.Attr(err)) }), Gateways: gateways,
 		// A chat's next message reuses its agent's gateway session for up to two

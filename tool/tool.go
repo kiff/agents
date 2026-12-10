@@ -334,6 +334,40 @@ func VendorOf(t Tool) string {
 	return ""
 }
 
+// Classed is a gateway tool that says its class as KIFF classes it
+// (dev.kiff/class: read, write, irreversible, delete or money, the class of
+// its worst call), from KIFF's record of the approved connection tool,
+// never from the tool server or the model. A run with no person behind it
+// keeps a call of a class that can't be undone until it ends (agent.keeps).
+type Classed interface {
+	KIFFClass() string
+}
+
+// ClassOf is t's class as KIFF lists it (Classed), read through every
+// wrapper (Unwrapper); "" when the tool it comes to lists none, or t isn't
+// a gateway tool.
+func ClassOf(t Tool) string {
+	if t == nil || !t.Gateway() {
+		return ""
+	}
+	for t != nil {
+		if c, ok := t.(Classed); ok {
+			return c.KIFFClass()
+		}
+		u, ok := t.(Unwrapper)
+		if !ok {
+			return ""
+		}
+		t = u.Unwrap()
+	}
+	return ""
+}
+
+// ErrNotSent means a call was not sent, and no vendor saw it: an adapter's
+// error says so with errors.Is, and the run records the call as refused,
+// not sent (agent.call), never as failed or of unknown outcome.
+var ErrNotSent = errors.New("tool: the call was not sent")
+
 // ErrUngoverned means a tool can change something outside the agent without
 // going through KIFF's gateway.
 var ErrUngoverned = errors.New("tool: a write tool must go through KIFF's gateway")

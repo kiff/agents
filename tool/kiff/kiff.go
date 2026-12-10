@@ -83,7 +83,11 @@ type Client struct {
 	// it (TrialCapability). A trial's call goes to a gateway that said so,
 	// or nowhere: one that didn't would send it.
 	trials bool
-	next   atomic.Int64
+	// holds is whether the gateway said it holds a call for the owner when
+	// asked (HoldCapability). A call that asks for a hold goes to a gateway
+	// that said so, or nowhere: one that didn't would send it.
+	holds bool
+	next  atomic.Int64
 
 	smu     sync.Mutex
 	session string // Mcp-Session-Id, once the gateway gives one
@@ -156,9 +160,10 @@ func (c *Client) Tools(ctx context.Context) ([]tool.Tool, error) {
 				access = tool.Read
 			}
 			schema, session := withoutSessionArg(schema)
-			var vendor string
+			var vendor, class string
 			_ = json.Unmarshal(t.Meta[MetaVendorTool], &vendor) // a name that isn't a string is none
-			out = append(out, &gatewayTool{c: c, access: access, session: session, result: t.OutputSchema, vendor: vendor,
+			_ = json.Unmarshal(t.Meta[MetaClass], &class)       // so is a class
+			out = append(out, &gatewayTool{c: c, access: access, session: session, result: t.OutputSchema, vendor: vendor, class: class,
 				spec: model.ToolSpec{Name: t.Name, Description: t.Description, InputSchema: schema}})
 		}
 		if page.NextCursor == "" {
@@ -190,7 +195,16 @@ type gatewayTool struct {
 	// vendor is the tool's own name at its vendor, as the gateway lists it
 	// from KIFF's record (MetaVendorTool); "" when it lists none.
 	vendor string
+	// class is the tool's class as the gateway lists it from KIFF's record
+	// (MetaClass); "" when it lists none.
+	class string
 }
+
+// MetaClass is the _meta key KIFF's gateway lists a tool's class under:
+// read, write, irreversible, delete or money, the class of its worst call,
+// as KIFF classes it from its record of the approved connection tool, never
+// the tool server's.
+const MetaClass = "dev.kiff/class"
 
 // MetaVendorTool is the _meta key KIFF's gateway lists a tool's vendor name
 // under: the tool's own name at its vendor, from KIFF's record of the approved
@@ -262,6 +276,9 @@ func (t *gatewayTool) ResultSchema() json.RawMessage { return t.result }
 // VendorTool is the tool's name at its vendor, as KIFF's gateway lists it
 // (MetaVendorTool); "" when it lists none (tool.VendorNamer).
 func (t *gatewayTool) VendorTool() string { return t.vendor }
+
+// KIFFClass is the tool's class as the gateway lists it (MetaClass).
+func (t *gatewayTool) KIFFClass() string { return t.class }
 
 // Call calls the tool through the gateway and reads the gateway's state from
 // the result's _meta.
@@ -622,6 +639,8 @@ func (c *Client) init(ctx context.Context) error {
 	}
 	var trials bool
 	c.trials = json.Unmarshal(res.Capabilities.Experimental[TrialCapability], &trials) == nil && trials
+	var holds bool
+	c.holds = json.Unmarshal(res.Capabilities.Experimental[HoldCapability], &holds) == nil && holds
 	if err := c.read(ctx, "notifications/initialized", nil, false, nil); err != nil {
 		return err
 	}
@@ -635,6 +654,9 @@ func (c *Client) call(ctx context.Context, method string, params any, out any) e
 	}
 	if _, trial := run.TrialFrom(ctx); trial && method == "tools/call" && !c.trials {
 		return ErrNoTrials
+	}
+	if run.HoldFrom(ctx) && method == "tools/call" && !c.holds {
+		return ErrNoHolds
 	}
 	return c.post(ctx, method, params, true, out)
 }
@@ -686,6 +708,25 @@ const TrialCapability = "dev.kiff/trial"
 // trials: it was not sent, since that gateway would send it for real.
 var ErrNoTrials = errors.New("kiff: this gateway doesn't run trials yet; the call was not sent")
 
+// HoldCapability is the experimental capability a gateway that holds a call
+// for the owner when asked (HoldHeader) declares in its initialize answer,
+// as true.
+const HoldCapability = "dev.kiff/hold"
+
+// ErrNoHolds is a call that asks for a hold, to a gateway that hasn't said
+// it holds one when asked: it was not sent, since that gateway would send it.
+var ErrNoHolds = fmt.Errorf("kiff: this gateway doesn't hold a call for the owner when asked yet: %w", tool.ErrNotSent)
+
+// HoldHeader asks KIFF to hold a call for the owner, whatever the Card
+// allows: KIFF still refuses one the Card refuses. Its value is HoldOwner.
+// Set from the run's hold mark only (run.HoldFrom), never from anything the
+// model wrote.
+const HoldHeader = "KIFF-Hold"
+
+// HoldOwner is HoldHeader's value: the owner answers, as KIFF's managers for
+// the agent; who answers is never the header's to say.
+const HoldOwner = "owner"
+
 // Error is a JSON-RPC error the gateway answered with.
 type Error struct {
 	Method  string
@@ -731,6 +772,9 @@ func (c *Client) post(ctx context.Context, method string, params any, withID boo
 	}
 	if g := run.GrantFrom(ctx); g != "" {
 		req.Header.Set(RunGrantHeader, g)
+	}
+	if run.HoldFrom(ctx) {
+		req.Header.Set(HoldHeader, HoldOwner)
 	}
 	if ref, ok := run.RefFrom(ctx); ok && ref.Run != "" {
 		req.Header.Set(RunHeader, ref.Run)

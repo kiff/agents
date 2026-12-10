@@ -118,6 +118,7 @@ func TestOperatorsReadARun(t *testing.T) {
 		n.Steering = []run.Steering{{Text: "only the €20 one"}}
 		n.Requester = run.Requester{Kind: run.ByMember, ID: "ana"}
 		n.Done = []run.Done{{CallID: "c1", Tool: "stripe_refund", Input: json.RawMessage(`{"customer":"ana@example.com"}`)}}
+		n.Withheld = []run.Done{{CallID: "p1_end", Tool: "slack_post", Input: json.RawMessage(`{"text":"ana@example.com, your refund went"}`)}}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -126,7 +127,7 @@ func TestOperatorsReadARun(t *testing.T) {
 	if code != 200 || body["tenant"] != "t1" || body["status"] != string(run.Paused) || fmt.Sprint(body["held"]) != "[stripe_refund]" {
 		t.Fatalf("run: %d %v", code, body)
 	}
-	for _, k := range []string{"paused", "claim", "lease", "version", "input", "output", "error", "stop", "refusal", "steering", "requester", "requirements", "session", "done"} {
+	for _, k := range []string{"paused", "claim", "lease", "version", "input", "output", "error", "stop", "refusal", "steering", "requester", "requirements", "session", "done", "withheld"} {
 		if _, ok := body[k]; ok {
 			t.Errorf("shows %q", k)
 		}

@@ -104,6 +104,12 @@ type Runner struct {
 	// caller shows the run's count (run.Run.Tally). Off, the model reads the
 	// count and the rule it always did. AGENTS_TOTALS=record turns it on.
 	RecordTotals bool
+	// KeepSends keeps, in every run with no person behind it, each call that
+	// can't be undone until the run ends, and holds it for the owner when one
+	// of the run's calls didn't go through (agent.Agent.KeepSends). It needs
+	// a gateway that holds a call when asked (kiff.HoldCapability): with any
+	// other, such a call isn't sent. AGENTS_KIFF_HOLD=on turns it on.
+	KeepSends bool
 	// Heartbeat is how often a going run renews its lease (run.Renew):
 	// zero, DefaultHeartbeat. A test sets it short.
 	Heartbeat time.Duration
@@ -625,6 +631,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	a.Plan = r.Plan
 	a.Tools = x.watchSkillReads(a.Tools)
 	a.RecordTotals = rn.RecordTotals
+	a.KeepSends = rn.KeepSends
 	a.Cancel = x.cancelled
 	a.Steer = x.steered
 	x.said = saidOf(r)
@@ -1419,6 +1426,7 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 			ranOn(n, out.Source, out.Region)
 			n.Retries, n.Retry = 0, time.Time{} // a new pause: the sweep's backoff starts again
 			n.Done, n.Sent = run.AddDone(n.Done, out.Done...), n.Sent+out.Sent
+			n.Withheld = run.AddDone(n.Withheld, out.Withheld...)
 			if out.RequestOutcome != "" {
 				n.Outcome = out.RequestOutcome // kept at a pause too, so a run that goes on later still has it
 			}
@@ -1445,6 +1453,7 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 		n.Cost, n.Turns, n.Tokens, n.Requirements, n.Expires = out.Cost, out.Turns, out.Tokens, nil, expires(keep, now)
 		ranOn(n, out.Source, out.Region)
 		n.Done, n.Sent = run.AddDone(n.Done, out.Done...), n.Sent+out.Sent
+		n.Withheld = run.AddDone(n.Withheld, out.Withheld...)
 		if out.RequestOutcome != "" {
 			n.Outcome = out.RequestOutcome // kept at a pause too, so a run that goes on later still has it
 		}

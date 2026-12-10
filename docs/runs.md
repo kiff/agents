@@ -89,7 +89,7 @@ A run KIFF holds a call of, as `Runs.Get` returns it (JSON):
 - `ended`: when the run moved to a final status, kept however it's written after.
 - `erased`: its person deleted the thread it ran in (`DELETE /sessions/{id}`). What was written in it is gone:
   `input`, `said`, `aside`, the files sent with it, `output`, `error`, the text of what was written while it went, the
-  calls' inputs and results, and its turns. What stays is the record that it ran and what it cost: ids, status,
+  calls' inputs and results (`withheld`'s included), and its turns. What stays is the record that it ran and what it cost: ids, status,
   times, turns, tokens, cost and meter, the tools called with KIFF's ids for them, how each held call was answered,
   and `stop` and `refusal`, which are categories, never words. A thread whose run hasn't ended can't be deleted
   (409 `run_going`).
@@ -460,6 +460,55 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   the run keeps the whole count (`run.Run.Tally`, the API's `tally`). It's
   never recorded as an event: the `Called` lines are the record, and the count is what
   they add up to (`TestARunsActsAreCountedAfterTheirResults`).
+- **Calls kept until the run ends** (`AGENTS_KIFF_HOLD=on`,
+  `runner.Runner.KeepSends`; off unless set). A run with no person behind it
+  (a door's, a schedule's) can post before it knows how its other calls went:
+  a bot told a writer "done" while the refund it spoke of was refused. With
+  the setting on, such a run keeps each call that can't be undone until it
+  ends (`agent.keeps`), and the model reads that it wasn't sent
+  (`agent.KeptText`). Its result event, recorded and streamed, says `kept`
+  beside `not_made`, so a caller shows it as kept, not as refused back. What's kept is decided by what the call does, as KIFF
+  classes it, never by a list of apps: a gateway tool KIFF lists
+  (`_meta["dev.kiff/class"]`, from its record of the approved connection
+  tool) as `irreversible` or `delete`, or with a class this runtime doesn't
+  know, which fails closed; and any tool the disclosure goes in, whatever its
+  class. KIFF's class stands over the tool's read-only hint, which it doesn't
+  follow: a send listed read-only is still kept. With no class listed, a call
+  that acts is kept, and one the hint says reads isn't. Money isn't kept (KIFF holds each money call for its
+  owner already), nor a write KIFF reviewed as undoable (the run reads its
+  result, a ticket's id, before it posts it). A run its person watches, and a
+  trial, keep nothing.
+  - **At its end** (`agent.settle`): when the run answered and its count has
+    no call held, refused, failed or of unknown outcome, it makes the kept
+    calls, in order, each as a call of its own (`<call id>_end`). Otherwise
+    (a miss, a cap, a reply cut short), it asks KIFF to hold each one for the
+    owner (`KIFF-Hold: owner`, `run.WithHold`), and every one after a call
+    that waits is held too, so none goes before the owner's answer. KIFF
+    still refuses one its Card refuses (a Card set to "it stops" included):
+    that one is recorded refused, not sent. Placing a hold is no call a cap
+    refuses.
+  - A held one pauses the run (`run.Turn.Settling`). When the owner answers,
+    the run records what came of each (approved and sent once; declined, or
+    its hold expired: not sent) and ends with what it answered, with no model
+    turn more.
+  - Kept calls go with a paused turn, and an acting turn's checkpoint
+    (`run.Turn.Kept`), so a run that pauses or carries on after a crash still
+    makes or holds them. One that its owner stopped, or that ended on an
+    error, sends none: each gets a `Called` line saying so
+    (`agent.OutcomeUnsent`). Like every `Called` outcome, it's read by the
+    runtime's models and a caller's code, never shown to a person as written.
+  - **What wasn't sent** stays on the run, as made (`withheld`, the API's
+    run view, capped as `done` is and served where it is): each kept call
+    refused on its hold, declined, expired, or not sent because the run
+    stopped first. A caller shows the owner what waited and didn't go.
+  - A call that asks for a hold goes only to a gateway that declares
+    `dev.kiff/hold` in its initialize answer. To any other it isn't sent
+    (`kiff.ErrNoHolds`, a `tool.ErrNotSent`), and is recorded refused, not
+    sent, never failed or of unknown outcome.
+  - At 10,000 users: it keeps at most a run's own calls, in the run's own
+    record and paused turn, plus the ones not sent on the run (`withheld`,
+    capped as `done` is), and makes no call or read more than the run would
+    have; the holds it places are KIFF's, one per kept call.
 - **Dates.** Each run reads today's date just before its input, in UTC:
   "Today is Friday 6 November 2026 (2026-11-06), 10:15 UTC."
   (`runner.Today`). It's never recorded, so a later run reads only its own.

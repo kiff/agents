@@ -391,6 +391,11 @@ type Run struct {
 	// calls' own results said, never the model. A run that fails after one
 	// says what it did from these.
 	Done []Done `json:"done,omitempty"`
+	// Withheld are the run's calls it kept until it ended that weren't sent
+	// (agent.keeps): refused on their hold, declined, expired, or not sent
+	// because the run stopped first, as made, capped as Done is. A caller
+	// shows the owner what waited and didn't go.
+	Withheld []Done `json:"withheld,omitempty"`
 	// Sent counts the run's calls that act which may have reached the
 	// vendor, over all its parts: those in Done, and those whose outcome
 	// isn't known (KIFF sent one and lost the answer, or its result never
@@ -723,6 +728,16 @@ type Turn struct {
 	// hasn't acted, and for a turn stored before it was kept: that
 	// continuation counts from there.
 	Tally map[string]Tally `json:"tally,omitempty"`
+	// Kept are the run's calls kept until it ends (agent.keeps), as the
+	// model wrote them with the disclosure in: none was made yet. Kept with
+	// the turn, so a run that pauses, or carries on after a crash, still
+	// makes or holds them when it ends. Empty for a run that kept none.
+	Kept []model.Block `json:"kept,omitempty"`
+	// Settling says the run paused at its end, on its kept calls held for
+	// the owner (agent.settle): Reply is its last answer and those calls as
+	// made. A continued run records what came of them and ends, with no
+	// model turn more.
+	Settling bool `json:"settling,omitempty"`
 }
 
 // Tally counts a run's calls of one tool that act, by what came of each:

@@ -39,6 +39,7 @@ func TestDeletingAThreadErasesItsRuns(t *testing.T) {
 		r.Requirements = []run.Requirement{{CallID: "c1", Tool: "refund", Input: words, Operation: "op1", Exception: "ex1", Answer: "approved", Result: words}}
 		r.NotAgain = []run.Call{{Tool: "refund", Input: words}}
 		r.Done = []run.Done{{CallID: "c1", Tool: "refund", Input: words, Invocation: "inv1"}}
+		r.Withheld = []run.Done{{CallID: "p1_end", Tool: "slack_post", Input: words}}
 		if err := f.runs.Create(ctx, r); err != nil {
 			t.Fatal(err)
 		}
@@ -70,11 +71,11 @@ func TestDeletingAThreadErasesItsRuns(t *testing.T) {
 	}
 	// A call's input reads back as JSON null once it's gone: nothing of it is kept.
 	empty := func(raw json.RawMessage) bool { return len(raw) == 0 || string(raw) == "null" }
-	if r.Steering[0].Text != "" || !empty(r.Requirements[0].Input) || !empty(r.Requirements[0].Result) || !empty(r.NotAgain[0].Input) || !empty(r.Done[0].Input) {
+	if r.Steering[0].Text != "" || !empty(r.Requirements[0].Input) || !empty(r.Requirements[0].Result) || !empty(r.NotAgain[0].Input) || !empty(r.Done[0].Input) || !empty(r.Withheld[0].Input) {
 		t.Errorf("the run keeps a call's or a message's words: %+v", r)
 	}
 	if r.Status != run.Completed || r.Cost != 1234 || r.Turns != 3 || r.Tokens.Input != 900 || r.Requirements[0].Exception != "ex1" ||
-		r.Requirements[0].Answer != "approved" || r.Done[0].Invocation != "inv1" || r.Session != anas.ID {
+		r.Requirements[0].Answer != "approved" || r.Done[0].Invocation != "inv1" || r.Withheld[0].CallID != "p1_end" || r.Session != anas.ID {
 		t.Errorf("the run's record didn't stay: %+v", r)
 	}
 	if r, _ := f.runs.Get(ctx, "t1", kept.ID); r.Erased || r.Input == "" || r.Output == "" {

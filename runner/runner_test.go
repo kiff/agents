@@ -942,6 +942,64 @@ func TestARunKeepsWhatItDidAcrossAPause(t *testing.T) {
 	}
 }
 
+// classedTool is a gateway tool with KIFF's class (tool.Classed). Its calls
+// answer results in order, the last one after that.
+type classedTool struct {
+	name    string
+	class   string
+	results []tool.Result
+	calls   int
+}
+
+func (c *classedTool) Spec() model.ToolSpec {
+	return model.ToolSpec{Name: c.name, InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
+func (c *classedTool) Access() tool.Access { return tool.Write }
+func (c *classedTool) Gateway() bool       { return true }
+func (c *classedTool) KIFFClass() string   { return c.class }
+func (c *classedTool) Call(context.Context, json.RawMessage) (tool.Result, error) {
+	r := c.results[min(c.calls, len(c.results)-1)]
+	c.calls++
+	return r, nil
+}
+
+// A run keeps, as its own, the calls it kept until it ended and didn't send
+// (Withheld), each with its id and input, for the owner to see what didn't
+// go: one refused when it ended is kept at the pause on the next one's hold,
+// and the one the owner then declined is added when the run ends.
+func TestARunKeepsTheKeptCallsThatWerentSent(t *testing.T) {
+	refused := tool.Result{Text: "Refused by the Card.", IsError: true, State: tool.StateRefused}
+	f := newFixture(t, use("c0", "stripe_pay", `{"order":42}`), use("p1", "slack_post", `{"text":"one"}`), use("p2", "slack_post", `{"text":"two"}`),
+		say("The payment was refused."))
+	f.extra = []tool.Tool{
+		&classedTool{name: "stripe_pay", class: "money", results: []tool.Result{refused}},
+		// The first kept post's hold is refused (a Card set to stop), the second's is placed.
+		&classedTool{name: "slack_post", class: "irreversible", results: []tool.Result{refused, {Text: "KIFF holds this call for the owner", State: tool.StateHeld}}},
+	}
+	f.r.KeepSends = true
+	r := f.start(server.Start{Input: "pay order 42 and tell the channel"})
+	one := run.Done{CallID: "p1" + agent.KeptSuffix, Tool: "slack_post", Input: json.RawMessage(`{"text":"one"}`)}
+	paused, err := f.r.Execute(ctx, "t1", r.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paused.Status != run.Paused || !reflect.DeepEqual(f.get(r.ID).Withheld, []run.Done{one}) {
+		t.Fatalf("paused %s with withheld %+v, want %+v", paused.Status, f.get(r.ID).Withheld, []run.Done{one})
+	}
+	f.answer(r)
+	f.r.Collect = func(context.Context, agent.Agent, []run.Requirement) ([]agent.ToolResultBody, error) {
+		return []agent.ToolResultBody{{CallID: "p2" + agent.KeptSuffix, Tool: "slack_post", Result: tool.Result{Text: "The owner declined.", IsError: true, State: tool.StateRefused}}}, nil
+	}
+	got, err := f.r.Execute(ctx, "t1", r.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []run.Done{one, {CallID: "p2" + agent.KeptSuffix, Tool: "slack_post", Input: json.RawMessage(`{"text":"two"}`)}}
+	if got.Status != run.Completed || !reflect.DeepEqual(f.get(r.ID).Withheld, want) {
+		t.Fatalf("ended %s with withheld %+v, want %+v", got.Status, f.get(r.ID).Withheld, want)
+	}
+}
+
 // A run keeps how many of its calls that act may have reached the vendor
 // (Sent), across its pause and when it fails: a write KIFF sent whose answer
 // was lost counts, though it isn't one that went through (Done). A run that
