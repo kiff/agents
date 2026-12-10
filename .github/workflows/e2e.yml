@@ -40,10 +40,13 @@ concurrency:
 jobs:
   e2e:
     runs-on: ubuntu-latest
-    # Until Bedrock's turns are paid for by credits, a run on Bedrock is by
-    # hand only: a scheduled one is skipped, and its run's conclusion is
-    # "skipped", never a pass. Take this out once they are.
-    if: github.event_name != 'schedule' || vars.EVAL_MODEL_SOURCE != 'bedrock'
+    # A night spends on the model whatever its source, so a scheduled run goes
+    # only when the repository variable E2E_NIGHTLY is "on", which the owner's
+    # Eval plan sets when it names the nightly run. Otherwise it's skipped,
+    # and its run's conclusion is "skipped", never a pass. By hand, it runs as
+    # before. (Until 10 Dec it skipped only on Bedrock, so a night on the
+    # Claude API ran unplanned once the source moved.)
+    if: github.event_name != 'schedule' || vars.E2E_NIGHTLY == 'on'
     # Only this job may ask GitHub for an OIDC token, to assume the AWS role
     # its Bedrock turns and its report use.
     permissions:
