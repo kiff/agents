@@ -20,7 +20,8 @@ import (
 // classedTool is a gateway tool KIFF lists with a class (tool.Classed): it
 // answers with result, or, asked for a hold (run.HoldFrom), as KIFF does:
 // held for the owner, whatever the Card says when KIFF asks (it stops, or
-// it comes home), or refused when the Card refuses the tool (refusesHold).
+// it comes home), or refused when the Card refuses the tool, or the call
+// breaks another of its limits on a Card set to "it stops" (refusesHold).
 type classedTool struct {
 	name        string
 	class       string
@@ -170,8 +171,8 @@ func TestAKeptPostGoesAtTheEndOfACleanRun(t *testing.T) {
 
 // A post made before the refund that was refused is kept, then held for the
 // owner at the run's end, whatever came before it: never sent first. KIFF
-// holds it on any Card that allows the tool, a Card set to "it stops"
-// included, so it comes back to the owner with its words. The run pauses on
+// holds it on a Card set to "it stops" too, unless it breaks another of
+// the Card's limits, so it comes back to the owner with its words. The run pauses on
 // it, and when the owner answers, ends as it answered, with no model turn
 // more.
 func TestAPostBeforeARefusedCallIsHeldAtTheEnd(t *testing.T) {
@@ -333,10 +334,11 @@ func TestARunCutShortStillPlacesItsHolds(t *testing.T) {
 	}
 }
 
-// A Card that refuses the tool refuses its held post too (KIFF-Hold never
-// widens a Card): it's recorded refused, not sent, and the run's count says
-// so, so the door's reply waits. A Card that allows the tool holds it, even
-// one set to "it stops" (TestAPostBeforeARefusedCallIsHeldAtTheEnd).
+// A Card that refuses the tool refuses its held post too, and so does one
+// set to "it stops" when the post breaks another of its limits (KIFF-Hold
+// never widens a Card): it's recorded refused, not sent, and the run's count
+// says so, so the door's reply waits. Otherwise a Card set to "it stops"
+// holds it (TestAPostBeforeARefusedCallIsHeldAtTheEnd).
 func TestAKeptPostRefusedOnItsHoldIsNotSent(t *testing.T) {
 	p := post()
 	p.refusesHold = true
