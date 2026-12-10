@@ -1,0 +1,495 @@
+package agent_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kiff/agents/agent"
+	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/run"
+	"github.com/kiff/agents/session"
+	"github.com/kiff/agents/store/memory"
+	"github.com/kiff/agents/tool"
+)
+
+// classedTool is a gateway tool KIFF lists with a class (tool.Classed): it
+// answers with result, or, asked for a hold (run.HoldFrom), as KIFF does:
+// held for the owner, or refused when the Card refuses (refusesHold).
+type classedTool struct {
+	name        string
+	class       string
+	vendor      string
+	result      tool.Result
+	refusesHold bool
+	mu          sync.Mutex
+	calls       []json.RawMessage
+	holds       []bool
+	ids         []string
+}
+
+func (c *classedTool) Spec() model.ToolSpec {
+	return model.ToolSpec{Name: c.name, InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
+func (c *classedTool) Access() tool.Access { return tool.Write }
+func (c *classedTool) Gateway() bool       { return true }
+func (c *classedTool) KIFFClass() string   { return c.class }
+func (c *classedTool) VendorTool() string  { return c.vendor }
+func (c *classedTool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls = append(c.calls, input)
+	c.holds = append(c.holds, run.HoldFrom(ctx))
+	c.ids = append(c.ids, tool.CallFrom(ctx))
+	if run.HoldFrom(ctx) {
+		if c.refusesHold {
+			return tool.Result{Text: "refused by the Card", IsError: true, State: tool.StateRefused}, nil
+		}
+		return tool.Result{Text: "Held for the owner.", IsError: true, State: tool.StateHeld,
+			Hold: &tool.Hold{Operation: "op-" + c.name, Exception: "exc_" + c.name, Expires: holdExpires}}, nil
+	}
+	return c.result, nil
+}
+
+func (c *classedTool) made() ([]bool, []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]bool(nil), c.holds...), append([]string(nil), c.ids...)
+}
+
+// door is a run with no person behind it: a door's.
+func door() context.Context {
+	return run.WithRequester(context.Background(), run.Requester{Kind: run.ByDoor, ID: "door_bot_1"})
+}
+
+// money is a refund KIFF classes money: never kept, since KIFF holds each
+// money call for its owner already, and the run reads what came of it.
+func money(r tool.Result) *classedTool {
+	return &classedTool{name: "stripe_refund", class: "money", result: r}
+}
+
+func post() *classedTool {
+	return &classedTool{name: "chat_post_k3f9", class: "irreversible", result: tool.Result{Text: `{"ok":true}`}}
+}
+
+// startDoor is start, with the recorder, so a paused run can be resumed.
+func startDoor(t *testing.T) (*memory.Store, *session.Recorder, *session.Recording) {
+	t.Helper()
+	store := memory.New()
+	rec, err := session.NewRecorder(store, session.DefaultPolicy(30*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := rec.Open(door(), "t1", "rae", session.KindRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rec.Start(door(), s, "r1", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, rec, r
+}
+
+func keeping(m model.Model, tools ...tool.Tool) agent.Agent {
+	a := newAgent(m, tools...)
+	a.KeepSends = true
+	return a
+}
+
+// recorded is the session's Called events' outcomes, in order.
+func recorded(t *testing.T, store *memory.Store, r *session.Recording) []string {
+	t.Helper()
+	if err := r.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, events, err := store.Read(context.Background(), "t1", r.Session().ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range events {
+		if e.Kind != session.Called {
+			continue
+		}
+		var c agent.CalledBody
+		if err := json.Unmarshal(e.Body, &c); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, c.Tool+": "+c.Outcome)
+	}
+	return out
+}
+
+// A door run whose calls all went through posts at its end: the post is
+// kept as it goes (the model reads that it wasn't sent), and made once
+// the run answered, with no hold asked.
+func TestAKeptPostGoesAtTheEndOfACleanRun(t *testing.T) {
+	p := post()
+	refund := money(sent)
+	m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"On it."}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("Refunded.")}}
+	store, r := start(t, session.KindRun)
+	out, _, err := agent.Run(door(), keeping(m, p, refund), r, nil, "Refund ch_1.", nil)
+	if err != nil || out.Stop != agent.Answered {
+		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	if got := m.reqs[1].Messages[len(m.reqs[1].Messages)-1].Blocks[0].Result; got != agent.KeptText {
+		t.Fatalf("the model read %q for the kept post", got)
+	}
+	holds, ids := p.made()
+	if len(holds) != 1 || holds[0] || ids[0] != "c1"+agent.KeptSuffix {
+		t.Fatalf("post made %v as %v", holds, ids)
+	}
+	if out.Count()["chat_post_k3f9"].Sent != 1 || out.Sent != 2 || len(out.Done) != 2 {
+		t.Fatalf("count %+v, sent %d, done %d", out.Count(), out.Sent, len(out.Done))
+	}
+	want := []string{"chat_post_k3f9: " + agent.OutcomeKept, "stripe_refund: " + agent.OutcomeDone, "chat_post_k3f9: " + agent.OutcomeDone}
+	if got := recorded(t, store, r); !equal(got, want) {
+		t.Fatalf("recorded %q", got)
+	}
+}
+
+// A post made before the refund that was refused is kept, then held for the
+// owner at the run's end, whatever came before it: never sent first. The
+// run pauses on it, and when the owner answers, ends as it answered, with no
+// model turn more.
+func TestAPostBeforeARefusedCallIsHeldAtTheEnd(t *testing.T) {
+	for name, answer := range map[string]struct {
+		res     tool.Result
+		answer  string
+		outcome string
+	}{
+		"approved": {tool.Result{Text: `{"ok":true}`, State: "allowed"}, "approved", agent.OutcomeApproved},
+		"declined": {tool.Result{Text: "refused by the owner", IsError: true, State: tool.StateRefused}, "refused", agent.OutcomeDeclined},
+		"expired":  {tool.Result{Text: "not answered before the hold expired", IsError: true, State: tool.StateRefused}, "expired", "held by KIFF, expired, not sent"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := post()
+			refund := money(refused)
+			m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"Done!"}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("The refund was refused.")}}
+			a := keeping(m, p, refund)
+			store, rec, r := startDoor(t)
+			out, _, err := agent.Run(door(), a, r, nil, "Refund ch_1.", nil)
+			if err != nil || out.Stop != agent.Paused || out.Turn == nil || !out.Turn.Settling {
+				t.Fatalf("outcome %+v, %v", out, err)
+			}
+			holds, _ := p.made()
+			if len(holds) != 1 || !holds[0] {
+				t.Fatalf("post made with holds %v", holds)
+			}
+			if len(out.Requirements) != 1 || out.Requirements[0].CallID != "c1"+agent.KeptSuffix || out.Requirements[0].Exception != "exc_chat_post_k3f9" {
+				t.Fatalf("waits for %+v", out.Requirements)
+			}
+			if len(m.reqs) != 3 {
+				t.Fatalf("%d model turns: no turn says what a run at its end waits for", len(m.reqs))
+			}
+			if err := r.Pause(door()); err != nil {
+				t.Fatal(err)
+			}
+			stored := run.Run{ID: "r1", Tenant: "t1", Agent: "rae", Session: r.Session().ID, Status: run.Running, Input: "Refund ch_1.",
+				Cost: out.Cost, Turns: out.Turns, Requirements: out.Requirements, Paused: out.Turn}
+			stored.Requirements[0].Answer = answer.answer
+			r2, err := rec.Resume(door(), r.Session(), "r1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			done, _, err := agent.Continue(door(), a, r2, nil, stored, []agent.ToolResultBody{{CallID: "c1" + agent.KeptSuffix, Tool: "chat_post_k3f9", Result: answer.res}}, nil)
+			if err != nil || done.Stop != agent.Answered || done.Text != "The refund was refused." {
+				t.Fatalf("continued %+v, %v", done, err)
+			}
+			if len(m.reqs) != 3 {
+				t.Fatalf("a run continued from its end took a model turn")
+			}
+			got := recorded(t, store, r2)
+			if last := got[len(got)-1]; last != "chat_post_k3f9: "+answer.outcome {
+				t.Fatalf("recorded %q", got)
+			}
+		})
+	}
+}
+
+// Every kind of miss in the run's count holds the kept post: held, refused,
+// failed, and of unknown outcome. A held call pauses the run first: the
+// post stays kept across the pause (run.Turn.Kept), and is held at the end
+// once the owner declined the refund, or made once they approved it.
+func TestEveryMissHoldsTheKeptPost(t *testing.T) {
+	for name, res := range map[string]tool.Result{
+		"refused": refused,
+		"failed":  failed,
+		"unknown": {Text: "sent, no answer", State: "unknown"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := post()
+			refund := money(res)
+			m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"Done!"}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("Here's where it stands.")}}
+			_, r := start(t, session.KindRun)
+			out, _, err := agent.Run(door(), keeping(m, p, refund), r, nil, "Refund ch_1.", nil)
+			if err != nil || out.Stop != agent.Paused || !out.Turn.Settling {
+				t.Fatalf("outcome %+v, %v", out, err)
+			}
+			if holds, _ := p.made(); len(holds) != 1 || !holds[0] {
+				t.Fatalf("post made with holds %v", holds)
+			}
+		})
+	}
+	for name, c := range map[string]struct {
+		res      tool.Result
+		answer   string
+		wantHold bool
+	}{
+		"held, then approved": {tool.Result{Text: "refunded re_1", State: "allowed"}, "approved", false},
+		"held, then declined": {tool.Result{Text: "refused by the owner", IsError: true, State: tool.StateRefused}, "refused", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := post()
+			refund := money(held)
+			m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"Done!"}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("Waiting for you."), say("Here's where it stands.")}}
+			a := keeping(m, p, refund)
+			_, rec, r := startDoor(t)
+			out, _, err := agent.Run(door(), a, r, nil, "Refund ch_1.", nil)
+			if err != nil || out.Stop != agent.Paused || out.Turn.Settling || len(out.Turn.Kept) != 1 || out.Turn.Kept[0].CallID != "c1" {
+				t.Fatalf("outcome %+v, %v", out, err)
+			}
+			if holds, _ := p.made(); len(holds) != 0 {
+				t.Fatalf("post made before the run's end: %v", holds)
+			}
+			if err := r.Pause(door()); err != nil {
+				t.Fatal(err)
+			}
+			stored := run.Run{ID: "r1", Tenant: "t1", Agent: "rae", Session: r.Session().ID, Status: run.Running, Input: "Refund ch_1.",
+				Cost: out.Cost, Turns: out.Turns, Requirements: out.Requirements, Paused: out.Turn}
+			stored.Requirements[0].Answer = c.answer
+			r2, err := rec.Resume(door(), r.Session(), "r1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			done, _, err := agent.Continue(door(), a, r2, nil, stored, []agent.ToolResultBody{{CallID: "c2", Tool: "stripe_refund", Result: c.res}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			holds, _ := p.made()
+			if len(holds) != 1 || holds[0] != c.wantHold {
+				t.Fatalf("post made with holds %v, outcome %+v", holds, done)
+			}
+			if c.wantHold != (done.Stop == agent.Paused) {
+				t.Fatalf("stopped %s", done.Stop)
+			}
+		})
+	}
+}
+
+// A run cut short at its turn limit places its kept posts' holds all the
+// same: placing a hold is no call a cap refuses.
+func TestARunCutShortStillPlacesItsHolds(t *testing.T) {
+	p := post()
+	m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"Done!"}`), say("Closing.")}}
+	a := keeping(m, p)
+	a.MaxTurns = 1
+	_, r := start(t, session.KindRun)
+	out, _, err := agent.Run(door(), a, r, nil, "Answer.", nil)
+	if err != nil || out.Stop != agent.Paused || !out.Turn.Settling {
+		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	if holds, _ := p.made(); len(holds) != 1 || !holds[0] {
+		t.Fatalf("post made with holds %v", holds)
+	}
+}
+
+// Under a Card set to "it stops", KIFF refuses the held post: it's recorded
+// refused, not sent, and the run's count says so, so the door's reply waits.
+func TestAKeptPostRefusedOnItsHoldIsNotSent(t *testing.T) {
+	p := post()
+	p.refusesHold = true
+	refund := money(refused)
+	m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"Done!"}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("Refused.")}}
+	store, r := start(t, session.KindRun)
+	out, _, err := agent.Run(door(), keeping(m, p, refund), r, nil, "Refund ch_1.", nil)
+	if err != nil || out.Stop != agent.Answered {
+		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	if out.Count()["chat_post_k3f9"].Refused != 1 || out.Sent != 0 {
+		t.Fatalf("count %+v, sent %d", out.Count(), out.Sent)
+	}
+	got := recorded(t, store, r)
+	if got[len(got)-1] != "chat_post_k3f9: "+agent.OutcomeRefused {
+		t.Fatalf("recorded %q", got)
+	}
+}
+
+// Kept posts go in the order the model made them; once one waits for the
+// owner, every one after it is held too, so none goes before the answer.
+func TestKeptPostsAfterAHeldOneAreHeldToo(t *testing.T) {
+	first := &classedTool{name: "chat_post_k3f9", class: "irreversible", result: held}
+	second := &classedTool{name: "mail_send_k3f9", class: "irreversible", result: tool.Result{Text: `{"ok":true}`}}
+	m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"a"}`), use("c2", "mail_send_k3f9", `{"text":"b"}`), say("Done.")}}
+	_, r := start(t, session.KindRun)
+	out, _, err := agent.Run(door(), keeping(m, first, second), r, nil, "Answer.", nil)
+	if err != nil || out.Stop != agent.Paused || len(out.Requirements) != 2 {
+		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	if h, _ := first.made(); len(h) != 1 || h[0] {
+		t.Fatalf("first made with holds %v", h)
+	}
+	if h, _ := second.made(); len(h) != 1 || !h[0] {
+		t.Fatalf("second made with holds %v", h)
+	}
+}
+
+// What's kept is decided by what the call does, as KIFF classes it, never
+// by a list of apps: a call that can't be undone, a delete, and one KIFF
+// lists no class for are kept; money and a write reviewed as undoable are
+// made as they come. A third app's send no list names is kept, and a
+// disclosure tool is kept even when a review calls it undoable.
+func TestWhatIsKeptIsKIFFsClassOfTheCall(t *testing.T) {
+	for _, c := range []struct {
+		name, class, vendor string
+		disclosed           bool
+		kept                bool
+	}{
+		{"irreversible", "irreversible", "", false, true},
+		{"delete", "delete", "", false, true},
+		{"no class listed", "", "", false, true},
+		{"an unknown class", "sideways", "", false, true},
+		{"a third app's send on no list", "irreversible", "PIGEONBOT_SEND_NOTE", false, true},
+		{"a disclosure tool reviewed as undoable", "write", "SLACKBOT_SEND_MESSAGE", true, true},
+		{"money", "money", "", false, false},
+		{"write", "write", "", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tl := &classedTool{name: "app_act_k3f9", class: c.class, vendor: c.vendor, result: tool.Result{Text: `{"ok":true}`}}
+			m := &script{replies: []model.Reply{use("c1", "app_act_k3f9", `{"text":"x"}`), say("Done.")}}
+			a := keeping(m, tl)
+			if c.disclosed {
+				a.Disclose = &agent.Disclosure{Line: "Written by an AI agent.", In: []agent.DisclosureIn{{Tool: c.vendor, Fields: []string{"text"}}}}
+			}
+			_, r := start(t, session.KindRun)
+			if _, _, err := agent.Run(door(), a, r, nil, "Go.", nil); err != nil {
+				t.Fatal(err)
+			}
+			kept := m.reqs[1].Messages[len(m.reqs[1].Messages)-1].Blocks[0].Result == agent.KeptText
+			_, ids := tl.made()
+			if kept != c.kept || len(ids) != 1 || (ids[0] == "c1"+agent.KeptSuffix) != c.kept {
+				t.Fatalf("kept %v, made as %v", kept, ids)
+			}
+		})
+	}
+}
+
+// Nothing is kept with the switch off, in a run its person watches, or in
+// a trial, which sends nothing.
+func TestNothingIsKeptOffOrWatchedOrInATrial(t *testing.T) {
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		keep bool
+	}{
+		"switch off":          {door(), false},
+		"a member's run":      {member(), true},
+		"a trial of a door's": {run.WithTrial(door(), run.Trial{Run: "r1"}), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := post()
+			m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"x"}`), say("Done.")}}
+			a := newAgent(m, p)
+			a.KeepSends = c.keep
+			_, r := start(t, session.KindRun)
+			if _, _, err := agent.Run(c.ctx, a, r, nil, "Go.", nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, ids := p.made(); len(ids) != 1 || ids[0] != "c1" {
+				t.Fatalf("made as %v", ids)
+			}
+		})
+	}
+}
+
+// A run its owner stopped, or one that ended on an error, sends none of its
+// kept calls, and its record says so: never silent.
+func TestAStoppedRunSendsNoKeptCall(t *testing.T) {
+	p := post()
+	m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"x"}`), say("never reached")}}
+	a := keeping(m, p)
+	cancels := 0
+	a.Cancel = func(context.Context) (bool, error) { cancels++; return cancels > 1, nil }
+	store, r := start(t, session.KindRun)
+	out, _, err := agent.Run(door(), a, r, nil, "Go.", nil)
+	if err != nil || out.Stop != agent.Cancelled {
+		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	if _, ids := p.made(); len(ids) != 0 {
+		t.Fatalf("made %v", ids)
+	}
+	got := recorded(t, store, r)
+	if got[len(got)-1] != "chat_post_k3f9: "+agent.OutcomeUnsent {
+		t.Fatalf("recorded %q", got)
+	}
+
+	p2 := post()
+	m2 := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"x"}`)}} // then the model fails
+	store2, r2 := start(t, session.KindRun)
+	if _, _, err := agent.Run(door(), keeping(m2, p2), r2, nil, "Go.", nil); err == nil {
+		t.Fatal("no error")
+	}
+	if _, ids := p2.made(); len(ids) != 0 {
+		t.Fatalf("made %v", ids)
+	}
+	got = recorded(t, store2, r2)
+	if got[len(got)-1] != "chat_post_k3f9: "+agent.OutcomeUnsent {
+		t.Fatalf("recorded %q", got)
+	}
+}
+
+// A call to a gateway that can't hold one when asked isn't sent: it's
+// recorded refused, not sent, never failed or of unknown outcome.
+func TestACallNotSentReadsAsRefused(t *testing.T) {
+	p := &notSent{}
+	refund := money(refused)
+	m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"x"}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("Refused.")}}
+	store, r := start(t, session.KindRun)
+	out, _, err := agent.Run(door(), keeping(m, p, refund), r, nil, "Go.", nil)
+	if err != nil || out.Stop != agent.Answered || out.Sent != 0 {
+		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	got := recorded(t, store, r)
+	if got[len(got)-1] != "chat_post_k3f9: "+agent.OutcomeRefused {
+		t.Fatalf("recorded %q", got)
+	}
+}
+
+// notSent is a gateway tool whose adapter didn't send a held call (as
+// kiff.ErrNoHolds says).
+type notSent struct{}
+
+func (notSent) Spec() model.ToolSpec {
+	return model.ToolSpec{Name: "chat_post_k3f9", InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
+func (notSent) Access() tool.Access { return tool.Write }
+func (notSent) Gateway() bool       { return true }
+func (notSent) KIFFClass() string   { return "irreversible" }
+func (notSent) Call(ctx context.Context, _ json.RawMessage) (tool.Result, error) {
+	if run.HoldFrom(ctx) {
+		return tool.Result{}, fmt.Errorf("no holds here: %w", tool.ErrNotSent)
+	}
+	return tool.Result{Text: "sent"}, nil
+}
+
+// The kept call is made at the end as the model wrote it, its disclosure
+// in once: the input KIFF holds, and the owner's yes covers, is that one.
+func TestAKeptCallIsMadeAsKeptWithItsDisclosureOnce(t *testing.T) {
+	p := &classedTool{name: "chat_post_k3f9", class: "irreversible", vendor: "SLACKBOT_SEND_MESSAGE", result: tool.Result{Text: `{"ok":true}`}}
+	m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"Hello."}`), say("Done.")}}
+	a := keeping(m, p)
+	a.Disclose = &agent.Disclosure{Line: "Written by an AI agent.", In: []agent.DisclosureIn{{Tool: "SLACKBOT_SEND_MESSAGE", Fields: []string{"text"}}}}
+	_, r := start(t, session.KindRun)
+	if _, _, err := agent.Run(door(), a, r, nil, "Go.", nil); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.calls) != 1 || strings.Count(string(p.calls[0]), "Written by an AI agent.") != 1 || !strings.Contains(string(p.calls[0]), "Hello.") {
+		t.Fatalf("made with %s", p.calls)
+	}
+}

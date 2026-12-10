@@ -92,6 +92,8 @@ const RecordNote = "What this run did, from its record, call by call, in order. 
 // says the owner did what they didn't.
 func outcome(r ToolResultBody, answer string) string {
 	switch {
+	case r.Kept:
+		return OutcomeKept
 	case r.NotMade && stoppedText(r.Text):
 		return OutcomeStopped
 	case r.NotMade:

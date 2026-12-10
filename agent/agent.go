@@ -79,6 +79,12 @@ type Agent struct {
 	// caller shows the run's count beside its words. The runner sets it from
 	// its setting (AGENTS_TOTALS=record).
 	RecordTotals bool
+	// KeepSends keeps, in a run with no person behind it, each call that
+	// can't be undone until the run ends, and holds it for the owner when
+	// one of the run's calls didn't go through (keeps, settle). The runner
+	// sets it from its setting (AGENTS_KIFF_HOLD=on): off, every call is
+	// made as it comes, as before.
+	KeepSends bool
 	// MaxCost is the most a run may cost, in millionths of a US dollar. A run
 	// that reaches it stops before its next model turn.
 	MaxCost int64
@@ -297,6 +303,11 @@ type ToolResultBody struct {
 	// beside a read (OneAtATime). Nothing reached KIFF or the vendor, so
 	// the app shows it as not made, not as a failed call.
 	NotMade bool `json:"not_made,omitempty"`
+	// Kept: the call was kept until the run ends, not made (keeps): it is
+	// made then, or held for the owner, as a call of its own.
+	Kept bool `json:"kept,omitempty"`
+	// kept is the call as kept, its disclosure in: only on a Kept result.
+	kept *model.Block
 	// took is how long the call took, and batch how many calls ran beside
 	// it in the same turn, itself included: recorded on the next turn's
 	// Usage (session.ToolTiming), not with the result, which a run drops.
@@ -444,6 +455,9 @@ type Outcome struct {
 	// left out (run.Turn.Tally): what the count after a turn's results
 	// starts from.
 	tally tally
+	// kept are the run's calls kept until it ends, in order (keeps,
+	// run.Turn.Kept).
+	kept []model.Block
 }
 
 // ModelFailed is the Error event a failed model turn records.
@@ -673,7 +687,14 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 		a.resolved[h.CallID] = outcome(h, requirementAnswer(r, h.CallID))
 	}
 	refused, declined := refusals(r, held)
-	out := Outcome{Cost: r.Cost + a.Spent, Turns: r.Turns, Tokens: r.Tokens, since: r.Turns, Done: done, Refused: refused, Declined: declined, Sent: sent, tally: count}
+	out := Outcome{Cost: r.Cost + a.Spent, Turns: r.Turns, Tokens: r.Tokens, since: r.Turns, Done: done, Refused: refused, Declined: declined, Sent: sent, tally: count, kept: slices.Clone(r.Paused.Kept)}
+	if r.Paused.Settling {
+		// Paused on its kept calls at its end (makeKept): it ends as it
+		// answered, with what came of them recorded and counted above.
+		prior := append(append([]model.Message(nil), history...), model.Message{Role: model.User, Blocks: asked})
+		out, msgs := settled(r, append(prior, pairedServer(r.Paused.Before)...), out)
+		return out, msgs, nil
+	}
 	if stopReading {
 		// The owner chose to stop reading, or didn't answer: one turn with
 		// no tool use, from what was read.
@@ -682,7 +703,8 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 			specs = append(specs, t.Spec())
 		}
 		out.Stop = Answered
-		return a.closeAtCap(ctx, rec, msgs, specs, out, emit, LoopNudge)
+		out, msgs, err := a.closeAtCap(ctx, rec, msgs, specs, out, emit, LoopNudge)
+		return a.settle(ctx, rec, msgs, out, emit, err)
 	}
 	return a.loop(ctx, rec, msgs, out, emit)
 }
@@ -971,6 +993,16 @@ func (a Agent) loopFrom(ctx context.Context, rec *session.Recording, msgs []mode
 	if emit == nil {
 		emit = func(Event) {}
 	}
+	out, msgs, err := a.turns(ctx, rec, msgs, out, emit, checked)
+	return a.settle(ctx, rec, msgs, out, emit, err)
+}
+
+// turns is loopFrom's turns, up to the run's end or pause, before its kept
+// calls are settled (settle).
+func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.Message, out Outcome, emit func(Event), checked bool) (Outcome, []model.Message, error) {
+	if emit == nil {
+		emit = func(Event) {}
+	}
 	if out.Source == "" { // a run that went on keeps where it started
 		out.Source = a.Source
 	}
@@ -1097,7 +1129,7 @@ func (a Agent) loopFrom(ctx context.Context, rec *session.Recording, msgs []mode
 
 		var acting *run.Turn
 		if a.Checkpoint != nil && slices.ContainsFunc(calls, func(c model.Block) bool { return acts(byName[c.Tool], c.Input) }) {
-			acting = &run.Turn{Reply: msgs[len(msgs)-1], Before: before(msgs, a.history), Preface: slices.Clone(a.Preface), Tally: out.tally}
+			acting = &run.Turn{Reply: msgs[len(msgs)-1], Before: before(msgs, a.history), Preface: slices.Clone(a.Preface), Tally: out.tally, Kept: slices.Clone(out.kept)}
 			if err := a.Checkpoint(ctx, *acting, out.Source, out.Region); err != nil {
 				return out, msgs, fmt.Errorf("agent: storing the turn before it acts: %w", err)
 			}
@@ -1117,6 +1149,11 @@ func (a Agent) loopFrom(ctx context.Context, rec *session.Recording, msgs []mode
 		inputs := make([]json.RawMessage, len(calls))
 		for i, c := range calls {
 			inputs[i] = c.Input
+		}
+		for _, r := range results {
+			if r.kept != nil {
+				out.kept = append(out.kept, *r.kept)
+			}
 		}
 		stopReading := false
 		if i, ok := listed.see(byName, results, inputs); ok {
@@ -1183,13 +1220,13 @@ func (a Agent) loopFrom(ctx context.Context, rec *session.Recording, msgs []mode
 			waited[i] = session.ToolTiming{Tool: r.Tool, MS: r.took.Milliseconds(), ResultBytes: len(r.Text), Batch: r.batch, IsError: r.IsError, NotMade: r.NotMade, InputHash: session.InputHash(calls[i].Input)}
 		}
 		if held {
-			return a.pause(ctx, rec, msgs, out, run.Turn{Reply: msgs[len(msgs)-1], Tally: out.tally}, results, count, specs, emit)
+			return a.pause(ctx, rec, msgs, out, run.Turn{Reply: msgs[len(msgs)-1], Tally: out.tally, Kept: slices.Clone(out.kept)}, results, count, specs, emit)
 		}
 		if acting != nil {
 			// A passing failure here leaves the turn stored as it was before it
 			// acted, which a crash still carries on from (its calls give back
 			// their first outcomes): the run goes on. A lost lease ends it.
-			acting.Results, acting.Tally = blocks, out.tally
+			acting.Results, acting.Tally, acting.Kept = blocks, out.tally, slices.Clone(out.kept)
 			if err := a.Checkpoint(ctx, *acting, out.Source, out.Region); errors.Is(err, run.ErrLeaseLost) {
 				return out, msgs, fmt.Errorf("agent: storing what the turn did: %w", err)
 			}
@@ -1343,8 +1380,49 @@ func (a Agent) pause(ctx context.Context, rec *session.Recording, msgs []model.M
 	turn.Results = nil
 	turn.Before = before(msgs, a.history)
 	turn.Preface = slices.Clone(a.Preface)
-	blocks := make([]model.Block, len(results))
-	cards, waits := false, false
+	blocks, cards, waits := a.waitsOn(&turn, results, &out)
+	out.Stop, out.Turn = Paused, &turn
+	if count != "" {
+		// The count, the held calls as held: the turn that says what the
+		// run waits for reads it. Continue counts them again, as they ended.
+		blocks = append(blocks, model.Block{Kind: model.Text, Text: count})
+	}
+	msgs = append(msgs, model.Message{Role: model.User, Blocks: blocks})
+	if a.capped(out) != "" {
+		return out, msgs, nil
+	}
+	// The turn that says what it waits for is told so; the results the run
+	// keeps, and Continue sends, stay as they are.
+	asked := slices.Clone(msgs)
+	note := PauseNote
+	switch {
+	case cards:
+		note = CardPauseNote
+	case waits:
+		note = WaitPauseNote
+	}
+	asked[len(asked)-1].Blocks = append(slices.Clone(blocks), model.Block{Kind: model.Text, Text: note})
+	reply, err := a.turn(ctx, rec, asked, specs, true, nil, &out, emit)
+	if err != nil {
+		return out, msgs, err
+	}
+	msgs = append(msgs, model.Message{Role: model.Assistant, Blocks: reply.Blocks})
+	// No turn is left to reword it: said as written, a miss on the record.
+	_, said, err := a.worded(rec, out.Text, a.doneIn(msgs), false)
+	if err != nil {
+		return out, msgs, err
+	}
+	out.Text = said
+	a.shown(out.Text, emit)
+	return out, msgs, a.say(rec, out.Text, true)
+}
+
+// waitsOn puts what a paused run waits for on out (Requirements), one for
+// each of results that waits, and the results it doesn't wait for on turn
+// (Results): the blocks of all of them, in order, and whether any is a card
+// or a vendor's event.
+func (a Agent) waitsOn(turn *run.Turn, results []ToolResultBody, out *Outcome) (blocks []model.Block, cards, waits bool) {
+	blocks = make([]model.Block, len(results))
 	for i, r := range results {
 		blocks[i] = resultBlock(r)
 		if !r.Waits() {
@@ -1398,40 +1476,7 @@ func (a Agent) pause(ctx context.Context, rec *session.Recording, msgs []model.M
 		}
 		out.Requirements = append(out.Requirements, q)
 	}
-	out.Stop, out.Turn = Paused, &turn
-	if count != "" {
-		// The count, the held calls as held: the turn that says what the
-		// run waits for reads it. Continue counts them again, as they ended.
-		blocks = append(blocks, model.Block{Kind: model.Text, Text: count})
-	}
-	msgs = append(msgs, model.Message{Role: model.User, Blocks: blocks})
-	if a.capped(out) != "" {
-		return out, msgs, nil
-	}
-	// The turn that says what it waits for is told so; the results the run
-	// keeps, and Continue sends, stay as they are.
-	asked := slices.Clone(msgs)
-	note := PauseNote
-	switch {
-	case cards:
-		note = CardPauseNote
-	case waits:
-		note = WaitPauseNote
-	}
-	asked[len(asked)-1].Blocks = append(slices.Clone(blocks), model.Block{Kind: model.Text, Text: note})
-	reply, err := a.turn(ctx, rec, asked, specs, true, nil, &out, emit)
-	if err != nil {
-		return out, msgs, err
-	}
-	msgs = append(msgs, model.Message{Role: model.Assistant, Blocks: reply.Blocks})
-	// No turn is left to reword it: said as written, a miss on the record.
-	_, said, err := a.worded(rec, out.Text, a.doneIn(msgs), false)
-	if err != nil {
-		return out, msgs, err
-	}
-	out.Text = said
-	a.shown(out.Text, emit)
-	return out, msgs, a.say(rec, out.Text, true)
+	return blocks, cards, waits
 }
 
 // BeforeResultMax is the most of one earlier result a paused run keeps for
@@ -1878,21 +1923,32 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			results[i].batch = len(calls)
 			return
 		}
-		// After a refused call, the run doesn't work around it: unmade, with words to stop on.
-		if why := stops.check(byName[c.Tool], c.Tool, c.Input); why != "" {
-			results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: why, IsError: true}, NotMade: true}
-			results[i].batch = len(calls)
-			return
+		// The run's end makes its kept calls (settle): no stop applies,
+		// since a stop is what holds them, and none is kept again.
+		if stops != nil {
+			// After a refused call, the run doesn't work around it: unmade, with words to stop on.
+			if why := stops.check(byName[c.Tool], c.Tool, c.Input); why != "" {
+				results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: why, IsError: true}, NotMade: true}
+				results[i].batch = len(calls)
+				return
+			}
+			// A call that can't be undone waits for the run's end (keeps).
+			if a.keeps(ctx, byName[c.Tool], c.Tool, c.Input) {
+				kept := c
+				results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: KeptText}, NotMade: true, Kept: true, kept: &kept}
+				results[i].batch = len(calls)
+				return
+			}
+			// A page on a site waits a person's pace after the last one (pages.go).
+			stops.pages.pace(c.Tool, c.Input, time.Now, time.Sleep)
 		}
-		// A page on a site waits a person's pace after the last one (pages.go).
-		stops.pages.pace(c.Tool, c.Input, time.Now, time.Sleep)
 		cctx := ctx
 		if marks[i] != nil {
 			cctx = tool.WithProvenance(ctx, marks[i])
 		}
 		results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: call(cctx, byName[c.Tool], c, a.maxToolResult())}
 		results[i].took, results[i].batch = time.Since(began), len(calls)
-		if byName[c.Tool] != nil && byName[c.Tool].Gateway() {
+		if stops != nil && byName[c.Tool] != nil && byName[c.Tool].Gateway() {
 			// Counted at once, so the next call on its lane, in this same
 			// turn, is paced and counted after it. A resumed run counts
 			// from its own messages (stopIn).
@@ -2036,6 +2092,9 @@ func call(ctx context.Context, t tool.Tool, c model.Block, max int) tool.Result 
 		return tool.Result{Text: fmt.Sprintf("there is no tool named %q", c.Tool), IsError: true}
 	}
 	r, err := t.Call(tool.WithCall(ctx, c.CallID), c.Input)
+	if errors.Is(err, tool.ErrNotSent) {
+		return tool.Result{Text: "not sent: " + err.Error(), IsError: true, State: tool.StateRefused}
+	}
 	if err != nil {
 		return tool.Result{Text: "the call failed, and whether it took effect is unknown: " + err.Error(), IsError: true}
 	}

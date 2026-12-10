@@ -26,3 +26,21 @@ func TrialFrom(ctx context.Context) (Trial, bool) {
 	t, ok := ctx.Value(trialKey{}).(Trial)
 	return t, ok
 }
+
+// holdKey keys a hold's mark on a context.
+type holdKey struct{}
+
+// WithHold marks ctx so its calls ask KIFF to hold them for the owner
+// (KIFF-Hold), whatever the Card allows: a run's kept calls, made at its end
+// after one of its calls didn't go through (agent.keeps). Set by the
+// runtime only, never from anything the model wrote. It only narrows: a call
+// the Card refuses stays refused.
+func WithHold(ctx context.Context) context.Context {
+	return context.WithValue(ctx, holdKey{}, true)
+}
+
+// HoldFrom is whether ctx is marked to ask KIFF for a hold.
+func HoldFrom(ctx context.Context) bool {
+	h, _ := ctx.Value(holdKey{}).(bool)
+	return h
+}
