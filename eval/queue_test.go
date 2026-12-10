@@ -12,7 +12,12 @@ import (
 // checks. The public-text check's review runs are each a group of their own the
 // same way, so every review's text is checked.
 func TestPullRequestWorkflowsCancelOnlyAnOlderHead(t *testing.T) {
-	for _, f := range []string{"../.github/workflows/go.yml", "../.github/workflows/judge-live.yml", "../.github/workflows/public-text-pr.yml"} {
+	// The text check runs on edits too: an edit keeps the head, so it cancels nothing and is never cancelled.
+	for f, pr := range map[string]string{
+		"../.github/workflows/go.yml":             "github.event_name == 'pull_request'",
+		"../.github/workflows/judge-live.yml":     "github.event_name == 'pull_request'",
+		"../.github/workflows/public-text-pr.yml": "github.event_name == 'pull_request' && github.event.action != 'edited'",
+	} {
 		raw, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -36,10 +41,10 @@ func TestPullRequestWorkflowsCancelOnlyAnOlderHead(t *testing.T) {
 				}
 			}
 		}
-		if cancel != "${{ github.event_name == 'pull_request' }}" {
-			t.Fatalf("%s: cancel-in-progress must be for a pull request's runs only, got %q", f, cancel)
+		if cancel != "${{ "+pr+" }}" {
+			t.Fatalf("%s: cancel-in-progress must be for a pull request's head-moving runs only (%s), got %q", f, pr, cancel)
 		}
-		for _, want := range []string{"github.event_name == 'pull_request'", "github.event.pull_request.number", "github.run_id"} {
+		for _, want := range []string{pr + " && format(", "github.event.pull_request.number", "github.run_id"} {
 			if !strings.Contains(group, want) {
 				t.Fatalf("%s: the group must key a pull request's runs on its number and every other run on its own run id: %q has no %s", f, group, want)
 			}
