@@ -247,11 +247,12 @@ jobs:
         # successful deploy is the commit it was dispatched on, none under way
         # (infra/eval-deployed.sh is): an Eval, 4 Dec, started four minutes
         # before its own commit's deploy landed, and ran mixed.
-        # A run with the connect suite starts only once each of the fake
-        # vendor's four apps has the server key that live planque's reviewed
-        # rows are pinned to (cmd/evalvendor): else its tools are held at
-        # connect, and the suite fails at no fault of Coach's (Eval
-        # 48281469175, 9 Dec). The check prints one line per app, "equal" or
+        # A run with the connect or setup suite starts only once each of the
+        # fake vendor's five apps has the server key that live planque's
+        # reviewed rows are pinned to (cmd/evalvendor): else its tools are held
+        # at connect, and the suite fails at no fault of Coach's (Eval
+        # 48281469175, 9 Dec; Eval C's setup, whose payments server had no
+        # row before planque#741). The check prints one line per app, "equal" or
         # "not equal", never the vendor's address or anything made from it:
         # E2E_VENDOR is in this step's env alone, never the job's, and nothing
         # here echoes it or puts it on a command line.
@@ -282,7 +283,7 @@ jobs:
           fi
           echo "$wait" >> "$GITHUB_STEP_SUMMARY"
           case "$LIST" in
-            *,all,* | *,connect,*)
+            *,all,* | *,connect,* | *,setup,*)
               live=$(awk '$1 == "planque" && length($2) == 40 && $2 ~ /^[0-9a-f]+$/ { print $2; exit }' deployed-now.txt)
               : > planque-eval-apps.go
               if [ -n "$live" ]; then
@@ -293,7 +294,7 @@ jobs:
                 echo "::error::Not started: the fake vendor's apps above that are not equal have no reviewed row on live planque (\`${live:0:12}\`), so connect would hold their tools. Nothing was spent."
                 exit 1
               fi
-              echo "The fake vendor's four apps have the keys live planque (\`${live:0:12}\`) reviews." >> "$GITHUB_STEP_SUMMARY"
+              echo "The fake vendor's five apps have the keys live planque (\`${live:0:12}\`) reviews." >> "$GITHUB_STEP_SUMMARY"
               ;;
           esac
           [ "$PARTIAL" = true ] || exit 0

@@ -81,13 +81,14 @@ func TestVendorRootIsE2Es(t *testing.T) {
 	}
 }
 
-// The keys are planque#731's four, in this order.
+// The keys are planque#731's four and planque#741's payments key, in this order.
 func TestTheKeysArePlanques(t *testing.T) {
 	want := []app{
 		{"sheets", "b0f2698ddce0fdd8e6e4fbcff094e6ac014ba1f41dde1d7decb6a1575a6f9226"},
 		{"desk", "bbe53a4ac097da6b46f615bf49e654ce0222c3d0d2126e3b2c367d2c7b56f99c"},
 		{"mail", "97cd8fb922d8fc01e6a6cd600728637ec68fce7243d000e5ae73abc61d3a4dba"},
 		{"billing", "f457cee12f442e5ef4fdb7f6ba75c962df07b5c188df6b3700ab589c1fa0f3a5"},
+		{"payments", "52ee596a8e348eeb4833e55c3bfcdd5b1d9c81a5648437252f2e6bb28f8e8b0a"},
 	}
 	if len(apps) != len(want) {
 		t.Fatalf("%d apps", len(apps))
@@ -120,12 +121,16 @@ func vendor(t *testing.T, describe func(app string, w http.ResponseWriter, r *ht
 	return srv
 }
 
-// keysOf are the four apps' keys on base, and planque's file holding them.
+// keysOf are the five apps' keys on base, and planque's file holding them:
+// the payments server's is base/mcp's, the MCP server's own address.
 func keysOf(base string) ([]app, string) {
 	var as []app
 	var file strings.Builder
 	for _, a := range apps {
 		k := serverKey(base + "/" + a.name + "/v1")
+		if a.name == payments {
+			k = serverKey(base + "/mcp")
+		}
 		as = append(as, app{a.name, k})
 		file.WriteString("\teval" + a.name + "Key = \"" + k + "\"\n")
 	}
@@ -175,7 +180,12 @@ func TestEqualOnlyWhenEveryAddressHasTheKey(t *testing.T) {
 	})
 	brokenKeys, brokenLive := keysOf(broken.URL)
 	all := func(v string) map[string]string {
-		return map[string]string{"sheets": v, "desk": v, "mail": v, "billing": v}
+		return map[string]string{"sheets": v, "desk": v, "mail": v, "billing": v, "payments": v}
+	}
+	but := func(v, app, w string) map[string]string {
+		m := all(v)
+		m[app] = w
+		return m
 	}
 	for _, c := range []struct {
 		name, vendor, live string
@@ -183,7 +193,10 @@ func TestEqualOnlyWhenEveryAddressHasTheKey(t *testing.T) {
 		want               map[string]string
 	}{
 		{"every address has its key", srv.URL + "/mcp", live, keys, all("equal")},
-		{"no /mcp, the same root", srv.URL, live, keys, all("equal")},
+		// The REST apps are found under the root; the payments server is
+		// the address Coach is given, and this one has no row.
+		{"no /mcp, the same root", srv.URL, live, keys, but("equal", "payments", "not equal")},
+		{"the payments server with a trailing slash", srv.URL + "/mcp/", live, keys, all("equal")},
 		{"another host for the same server", strings.Replace(srv.URL, "127.0.0.1", "localhost", 1) + "/mcp", live, keys, all("not equal")},
 		{"another scheme", strings.Replace(srv.URL, "http://", "https://", 1) + "/mcp", live, keys, all("not equal")},
 		{"a path under the root", srv.URL + "/x/mcp", live, keys, all("not equal")},
@@ -192,11 +205,14 @@ func TestEqualOnlyWhenEveryAddressHasTheKey(t *testing.T) {
 		{"an address that can't be read", "http://[::1", live, keys, all("not equal")},
 		{"live planque without the keys", srv.URL + "/mcp", "", keys, all("not equal")},
 		{"live planque without billing's", srv.URL + "/mcp", strings.Replace(live, keys[3].key, "0", 1), keys,
-			map[string]string{"sheets": "equal", "desk": "equal", "mail": "equal", "billing": "not equal"}},
+			but("equal", "billing", "not equal")},
+		// Live planque before planque#741: Eval C's setup, 9 Dec.
+		{"live planque without the payments server's", srv.URL + "/mcp", strings.Replace(live, keys[4].key, "0", 1), keys,
+			but("equal", "payments", "not equal")},
 		{"mail's description names another server", other.URL + "/mcp", otherLive, otherKeys,
-			map[string]string{"sheets": "equal", "desk": "equal", "mail": "not equal", "billing": "equal"}},
+			but("equal", "mail", "not equal")},
 		{"a 500, a redirect, no server", broken.URL + "/mcp", brokenLive, brokenKeys,
-			map[string]string{"sheets": "not equal", "desk": "not equal", "mail": "equal", "billing": "not equal"}},
+			map[string]string{"sheets": "not equal", "desk": "not equal", "mail": "equal", "billing": "not equal", "payments": "equal"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -220,9 +236,9 @@ func TestEqualOnlyWhenEveryAddressHasTheKey(t *testing.T) {
 	}
 }
 
-var oneLinePerApp = regexp.MustCompile(`\A(sheets: (equal|not equal)\ndesk: (equal|not equal)\nmail: (equal|not equal)\nbilling: (equal|not equal)\n|evalvendor: stopped\n)\z`)
+var oneLinePerApp = regexp.MustCompile(`\A(sheets: (equal|not equal)\ndesk: (equal|not equal)\nmail: (equal|not equal)\nbilling: (equal|not equal)\npayments: (equal|not equal)\n|evalvendor: stopped\n)\z`)
 
-// Whatever happens, the command writes the four lines and nothing else, on
+// Whatever happens, the command writes the five lines and nothing else, on
 // stdout and stderr together: never the vendor's address, its host, its port
 // or a key it made, not on a mismatch, an error or a panic.
 func TestItPrintsOneLinePerAppAndNothingElse(t *testing.T) {
@@ -307,7 +323,8 @@ func TestItPrintsOneLinePerAppAndNothingElse(t *testing.T) {
 }
 
 // The Eval runs the check in its preflight, before its first step that calls
-// a model, whenever the connect suite runs: a "not equal" refuses the run,
+// a model, whenever the connect or the setup suite runs (the setup's refund
+// case connects the payments server): a "not equal" refuses the run,
 // and every later step that spends checks that refusal. E2E_VENDOR is in the
 // preflight's env alone, never the job's, and nothing there echoes it or puts
 // it on a command line.
@@ -344,8 +361,8 @@ func TestTheEvalChecksTheVendorBeforeItSpends(t *testing.T) {
 	if check < 0 || partial < 0 || check > partial {
 		t.Fatal("the preflight doesn't run cmd/evalvendor before a partial run's early exit")
 	}
-	if !strings.Contains(run[:check], "*,all,* | *,connect,*)") {
-		t.Error("the check doesn't run for the connect suite and all")
+	if !strings.Contains(run[:check], "*,all,* | *,connect,* | *,setup,*)") {
+		t.Error("the check doesn't run for the connect and setup suites and all")
 	}
 	if !strings.HasSuffix(run[:check], "if ! ") {
 		t.Error("the check's result isn't tested")
@@ -373,5 +390,44 @@ func TestTheEvalChecksTheVendorBeforeItSpends(t *testing.T) {
 			!strings.Contains(s, "steps.preflight.outcome == 'success'") {
 			t.Errorf("step %q spends whatever the preflight said", names[pre+1+i])
 		}
+	}
+}
+
+// The free keys run (eval-describe.yml, app keys) runs the same check against
+// live planque's rows, with E2E_VENDOR in its step's env alone, and fails
+// when the check does.
+func TestTheFreeKeysRunChecksLivePlanque(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval-describe.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, "options: [sheets, desk, mail, billing, keys]") {
+		t.Error("keys isn't an app the run takes")
+	}
+	_, step, ok := strings.Cut(s, "      - name: Each fake app's key against live planque's reviewed rows\n")
+	if !ok {
+		t.Fatal("no keys step")
+	}
+	for _, want := range []string{
+		"if: ${{ inputs.app == 'keys' }}",
+		"\n          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}\n",
+		"set -o pipefail\n",
+		"infra/eval-deployed.sh > deployed-now.txt",
+		`contents/internal/planque/eval_apps.go?ref=$live`,
+		"go run ./cmd/evalvendor -planque planque-eval-apps.go",
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("the keys step doesn't hold %q", want)
+		}
+	}
+	_, run, _ := strings.Cut(step, "\n        run: |\n")
+	for _, leak := range []string{"set -x", "$E2E_VENDOR", "${E2E_VENDOR", "xtrace", "printenv", "env |"} {
+		if strings.Contains(run, leak) {
+			t.Errorf("the keys step's script holds %q", leak)
+		}
+	}
+	if !strings.Contains(s, "if: ${{ inputs.app != 'keys' }}") {
+		t.Error("describe runs for keys too")
 	}
 }
