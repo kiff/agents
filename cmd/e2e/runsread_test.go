@@ -108,27 +108,33 @@ func TestARefusedRunsReadSaysOnlyItsStatus(t *testing.T) {
 	}
 }
 
-// The read starts only on the phone's session KIFF takes: without one, or
-// with one KIFF refuses, it says so in a fixed line and reads no taf.
+// The read starts only on a session KIFF takes: without one, or with one KIFF
+// refuses, it says so in a fixed line and reads no taf. It needs no phone key
+// and sends no device signature: its calls are GETs.
 func TestTheRunsReadNeedsThePhonesSession(t *testing.T) {
 	var out strings.Builder
-	if err := runRunsRead(context.Background(), "http://127.0.0.1:1", "http://127.0.0.1:1", config{}, time.Now(), &out); err == nil || !strings.Contains(err.Error(), "E2E_KIFF_SESSION and E2E_PHONE_KEY are required") {
+	if err := runRunsRead(context.Background(), "http://127.0.0.1:1", "http://127.0.0.1:1", config{}, time.Now(), &out); err == nil || !strings.Contains(err.Error(), "E2E_KIFF_SESSION is required") {
 		t.Fatalf("no session: %v", err)
 	}
 	cloudAsked := false
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { cloudAsked = true }))
 	defer cloud.Close()
+	signed := false
 	kiff := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		signed = signed || r.Header.Get("KIFF-Device-Signature") != ""
 		w.WriteHeader(401)
 		w.Write([]byte(`{"error":"agt_secretTafOne session refused"}`))
 	}))
 	defer kiff.Close()
-	cfg := config{session: "sess", phone: phoneKeyB64(t)}
+	cfg := config{session: "sess"}
 	err := runRunsRead(context.Background(), kiff.URL, cloud.URL, cfg, time.Now(), &out)
 	if err == nil || err.Error() != "runs-read: KIFF didn't take the phone's session" {
 		t.Fatalf("a refused session: %v", err)
 	}
 	if cloudAsked || out.Len() != 0 {
 		t.Fatalf("read tafs cloud (%v) or printed %q on a refused session", cloudAsked, out.String())
+	}
+	if signed {
+		t.Fatal("the read sent a device signature: it holds no phone key")
 	}
 }

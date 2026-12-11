@@ -136,17 +136,16 @@ func (t *runsReadTally) print(out io.Writer) {
 	fmt.Fprintln(out, "runs-read: the runs API names no step a run stopped at and no browser it used")
 }
 
-// runRunsRead is -runs-read, as the owner's phone of the test account.
+// runRunsRead is -runs-read, on the account's session alone. It makes only
+// GETs, which KIFF never asks a device to sign (testaccount.SignedPath), so it
+// takes no phone key: a key in reach of this read would be a device that can
+// sign that account's approvals.
 func runRunsRead(ctx context.Context, apiBase, cloudBase string, cfg config, now time.Time, out io.Writer) error {
-	if cfg.session == "" || cfg.phone == "" {
-		return errors.New("-runs-read: E2E_KIFF_SESSION and E2E_PHONE_KEY are required")
-	}
-	pk, err := testaccount.ParsePhone(cfg.phone)
-	if err != nil {
-		return err
+	if cfg.session == "" {
+		return errors.New("-runs-read: E2E_KIFF_SESSION is required")
 	}
 	hc := &http.Client{Timeout: 30 * time.Second}
-	me, err := testaccount.KIFFSession(apiBase, cfg.session, "", pk, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
+	me, err := testaccount.KIFFSession(apiBase, cfg.session, "", nil, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
 	if err != nil || me.Err() != nil {
 		return errors.New("runs-read: KIFF didn't take the phone's session")
 	}
