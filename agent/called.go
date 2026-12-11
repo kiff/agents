@@ -80,6 +80,23 @@ const RecordNote = "What this run did, from its record, call by call, in order. 
 	"Neither gets a word in your answer: it was made before the owner answered. " +
 	"Never say a step was skipped, or an item went unchecked, that this record or the conversation shows was made."
 
+// EventNote is the record's note for a run whose latest pause only waited for
+// an app's own event (a slow tool's confirmation) and goes on now that it came
+// or its wait ran out. It keeps RecordNote's lines but the one that says the
+// look-ups "were made before the owner answered": told that after the desk's
+// delivery event, a taf said "Your approval was needed before the reply went
+// out" of a reply KIFF allowed with no hold (Eval 48778695211, waits-came). It
+// speaks only of this wait: a run's requirements are its latest pause's, so
+// an earlier hold the owner approved in the same run stays theirs to mention.
+const EventNote = "What this run did, from its record, call by call, in order. " +
+	"It's for you, not the owner, who never sees runs or records: tell them what was done, in your rules' words, and never what a run or a record holds. " +
+	"Say what was done from this record, not from what earlier messages said would be done. " +
+	"A line that says \"looked up\" is this run reading that item before it asked for anything: it is the look-up your rules ask for, made. " +
+	"So is a read of the same item earlier in this conversation, made in an earlier message. " +
+	"Neither gets a word in your answer. " +
+	"Never say a step was skipped, or an item went unchecked, that this record or the conversation shows was made. " +
+	"This last pause waited only for the app's own confirmation, and what came of it is in the result above: nobody was asked anything for this wait, so never say this wait needed or got anyone's approval."
+
 // outcome is what came of a call, from its result. answer is KIFF's answer
 // to its hold, when it was held and has been answered. The result decides:
 // a hold KIFF answered with another word than approved can still have been
@@ -405,7 +422,21 @@ func (a Agent) recordNote(r run.Run, held []ToolResultBody) string {
 	if len(lines) == 0 {
 		return ""
 	}
+	if eventsOnly(r.Requirements) {
+		return EventNote + "\n" + strings.Join(lines, "\n")
+	}
 	return RecordNote + "\n" + strings.Join(lines, "\n")
+}
+
+// eventsOnly is whether everything a run's latest pause waited on was an app's
+// event: no card, no hold, nothing the owner answered in it. None at all isn't.
+func eventsOnly(qs []run.Requirement) bool {
+	for _, q := range qs {
+		if !q.Event() {
+			return false
+		}
+	}
+	return len(qs) > 0
 }
 
 // copied is msgs, copied, so appending to it never writes into the run's.
