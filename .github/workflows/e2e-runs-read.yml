@@ -1,15 +1,16 @@
 name: E2E runs read
 # A one-off on one test account (cmd/e2e -runs-read, runsread.go): its own
-# tafs and their runs of the last 72 hours, read through tafs cloud's API as
-# the owner's phone, with the calls the apps make. No service key, no table,
+# tafs and their runs of the last 72 hours, read through tafs cloud's API on
+# the account's session alone, with the GETs the apps make. No phone key (a
+# read signs nothing), no service key, no table,
 # no other account. It prints codes and counts only: the tafs by state, the
 # runs by how they ended and by their taf's browser way, and each error by
 # its name in kiff/agents' closed list ("other" for any it doesn't know,
 # never printed). The log is public: no id, name, text or error's words.
 #
-# account names whose phone reads: test, the Eval and E2E test account, or
+# account names whose session reads: test, the Eval and E2E test account, or
 # customer0, the round's own test account. Each has its own step, and each
-# step has only its own account's two secrets (runsread_workflow_test.go).
+# step has only its own account's session (runsread_workflow_test.go).
 #
 # By hand only.
 on:
@@ -42,11 +43,9 @@ jobs:
         if: inputs.account == 'test'
         env:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
         run: go run ./cmd/e2e -runs-read
       - name: Read customer0's runs, as the owner's phone
         if: inputs.account == 'customer0'
         env:
           E2E_KIFF_SESSION: ${{ secrets.E2E_CUSTOMER0_KIFF_SESSION }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_CUSTOMER0_PHONE_KEY }}
         run: go run ./cmd/e2e -runs-read
