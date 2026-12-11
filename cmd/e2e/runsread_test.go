@@ -61,6 +61,19 @@ func TestTheRunsReadPrintsCodesAndCountsOnly(t *testing.T) {
 	var out strings.Builder
 	tally.print(&out)
 	got := out.String()
+	// The whole output, line for line: any added fragment of a status, a way
+	// or an error, however short, fails here, whatever it spells.
+	want := `runs-read: tafs 3 (states: active 1, other 1, paused 1)
+runs-read: runs in the last 72 h: 23 (ended: terminated 2, idle 1, other 1; reports not read: 19)
+runs-read: tafs whose runs answer was full (20, its most; their count is a floor): 1
+runs-read: runs by the taf's browser way: other 20, cloud 2, none 1
+runs-read: causes: other 2, failed_time 1
+runs-read: "other" errors (not printed), lengths: [20 36]
+runs-read: the runs API names no step a run stopped at and no browser it used
+`
+	if got != want {
+		t.Errorf("the read printed:\n%s\nwant exactly:\n%s", got, want)
+	}
 	for _, s := range secret {
 		if strings.Contains(got, s) {
 			t.Errorf("the read printed %q:\n%s", s, got)
@@ -92,5 +105,30 @@ func TestARefusedRunsReadSaysOnlyItsStatus(t *testing.T) {
 	_, err := readRuns(context.Background(), c, time.Now())
 	if err == nil || err.Error() != "runs-read: the tafs: 403" {
 		t.Fatalf("%v", err)
+	}
+}
+
+// The read starts only on the phone's session KIFF takes: without one, or
+// with one KIFF refuses, it says so in a fixed line and reads no taf.
+func TestTheRunsReadNeedsThePhonesSession(t *testing.T) {
+	var out strings.Builder
+	if err := runRunsRead(context.Background(), "http://127.0.0.1:1", "http://127.0.0.1:1", config{}, time.Now(), &out); err == nil || !strings.Contains(err.Error(), "E2E_KIFF_SESSION and E2E_PHONE_KEY are required") {
+		t.Fatalf("no session: %v", err)
+	}
+	cloudAsked := false
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { cloudAsked = true }))
+	defer cloud.Close()
+	kiff := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(401)
+		w.Write([]byte(`{"error":"agt_secretTafOne session refused"}`))
+	}))
+	defer kiff.Close()
+	cfg := config{session: "sess", phone: phoneKeyB64(t)}
+	err := runRunsRead(context.Background(), kiff.URL, cloud.URL, cfg, time.Now(), &out)
+	if err == nil || err.Error() != "runs-read: KIFF didn't take the phone's session" {
+		t.Fatalf("a refused session: %v", err)
+	}
+	if cloudAsked || out.Len() != 0 {
+		t.Fatalf("read tafs cloud (%v) or printed %q on a refused session", cloudAsked, out.String())
 	}
 }
