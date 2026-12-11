@@ -74,11 +74,16 @@ func TestTheEvalRunsInSuitesAndOnlyAFullVerdictCountsForTheUpgrade(t *testing.T)
 			t.Errorf("%q runs a case but is in no suite", name)
 		}
 	}
-	// A run of some suites is decided last, after every other step: red
-	// below the bar's repeat or when another suite has no pass to carry.
-	last := order[len(order)-1]
+	// A run of some suites is decided last of the steps that decide a run, after every other: red
+	// below the bar's repeat or when another suite has no pass to carry. Only "Counts for the Upgrade gate"
+	// comes after it, which decides nothing: it runs when every step before it held
+	// (TestOnlyAFullRunAtTheBarCountsForTheUpgradeGate).
+	if len(order) < 2 || !strings.HasPrefix(order[len(order)-1], "Counts for the Upgrade gate, tafs ") {
+		t.Fatalf("the last step is %q, not the Counts step", order[len(order)-1])
+	}
+	last := order[len(order)-2]
 	if last != "A run of some suites counts only on earlier passes" {
-		t.Fatalf("the last step is %q", last)
+		t.Fatalf("the step before the Counts step is %q", last)
 	}
 	body := steps[last]
 	for _, want := range []string{

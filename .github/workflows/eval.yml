@@ -958,3 +958,19 @@ jobs:
             echo "::error::Suites ${LIST:1:-1} only, and the others have no pass to carry (above): this run doesn't count for the Upgrade gate."
             exit 1
           fi
+      - name: Counts for the Upgrade gate, tafs ${{ steps.defs.outputs.ref }}
+        # The one step that says this run can open kiff/tafs' Upgrade gate, with the tafs commit it measured in its
+        # name, so the gate reads both from the run's own jobs, never from its title (made from dispatch inputs). Last,
+        # and only on success(): every step before it held (the suites, the floor, a deploy in the middle, a run of some
+        # suites on earlier passes). And only at the bar: a full run, or a run of some suites whose other suites carry a
+        # pass (the step before), with no cases, no override, repeat 1, and not not_for_the_gate. Anything else leaves it
+        # skipped, and a run without it never counts.
+        if: success() && inputs.cases == '' && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1') && !inputs.not_for_the_gate && steps.deployed.outputs.mixed != 'true'
+        env:
+          TAFS_REF_MEASURED: ${{ steps.defs.outputs.ref }}
+        run: |
+          if ! [[ "$TAFS_REF_MEASURED" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::No full kiff/tafs commit measured (\"$TAFS_REF_MEASURED\"), so this run can't count for the Upgrade gate."
+            exit 1
+          fi
+          echo "Counts for the Upgrade gate: a full run at the bar, every step held, measuring kiff/tafs@$TAFS_REF_MEASURED." >> "$GITHUB_STEP_SUMMARY"
