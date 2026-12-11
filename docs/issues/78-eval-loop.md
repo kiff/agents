@@ -369,6 +369,13 @@ to make by hand. A run of every suite is the owner's to ask for.
     naming the cap and never the spend. Nothing after it is graded, averaged
     or held to the baseline.
   - **The Upgrade gate:** such a run never counts for it; it ends red.
+- **What counts for the Upgrade gate:** a run counts only when its last
+  step, "Counts for the Upgrade gate, tafs <sha>", ran. It runs only when every
+  step before it held and the run is a full one at the bar: no cases, no
+  override, repeat 1, not `not_for_the_gate`, no deploy in the middle. Its name
+  carries the tafs commit the run measured, a full sha or the step ends red.
+  kiff/tafs' gate reads both from the run's jobs, never from its title, which
+  is made from dispatch inputs. A run without that step never counts.
 - **After the run:** the private report carries `spent.md`, with each file's
   cost and its tokens, then each suite's cost beside its ceiling at the run's
   repeat, the floor's first.
