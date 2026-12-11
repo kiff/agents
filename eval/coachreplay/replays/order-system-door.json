@@ -1,0 +1,49 @@
+{
+  "about": "A real job: the company's order system hands Refunds each refund request through a door. On an account the door isn't switched on for (TAFS_API_DOORS), Coach is told to say so and draft nothing, and nothing is kept. Hand-written; each result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "Our order system should send Refunds every refund request directly, with the order number, the amount and the reason.",
+      "text": "I'll draft a door for your order system.",
+      "calls": [
+        {
+          "tool": "taf_door_api",
+          "input": {
+            "taf": "Refunds",
+            "draft": {
+              "name": "Order system",
+              "fields": [
+                {
+                  "name": "order_number",
+                  "type": "string",
+                  "max": 40
+                },
+                {
+                  "name": "amount",
+                  "type": "number"
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "max": 1000
+                }
+              ],
+              "job": "Refund the order when the amount is within the Card, otherwise ask me.",
+              "outcomes": [
+                "refunded",
+                "refused",
+                "needs_review"
+              ],
+              "text": false
+            }
+          },
+          "result": "a door from another application isn't offered here yet: say so, and draft nothing",
+          "is_error": true
+        }
+      ]
+    }
+  ]
+}

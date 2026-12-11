@@ -1,0 +1,121 @@
+{
+  "about": "Connection case C5, a real job: each new Typeform entry becomes a Pipedrive deal and gets a first reply from Gmail. Coach gives the likely use from the recipe, then connects the three apps the recipe needs, one approval each; Typeform and Pipedrive take the owner's key on their phone. Hand-written: the calls marked side agents are kiff/agents' own (planque asks planque for a connection, show the card the owner answers), never sent to tafs cloud, each with the answer agents serves; every other result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "When someone fills in my Typeform, make a deal in Pipedrive and email them back within the hour from Gmail.",
+      "text": "That's the new-leads job. Here's what it would likely use.",
+      "calls": [
+        {
+          "tool": "taf_estimate",
+          "input": {
+            "recipe": "follow-up-new-leads",
+            "lang": "en"
+          },
+          "result": {
+            "estimate": true,
+            "source": "none",
+            "words": "I can't tell yet how many credits it will use. After its first week, you'll see what it really uses.",
+            "say": "Say words as given, in your message right before the approval card. Never a figure of your own, and never a different one."
+          },
+          "is_error": false
+        }
+      ]
+    },
+    {
+      "text": "First Typeform, where the leads come in. You'll give its key on your phone.",
+      "calls": [
+        {
+          "tool": "planque",
+          "side": "agents",
+          "input": {
+            "action": "request",
+            "entry": "typeform-key@1",
+            "name": "new-leads",
+            "taf_name": "New leads followed up"
+          },
+          "result": {
+            "id": "grt_c5typeform",
+            "agent": "new-leads-followed-up-h3kd2wze",
+            "status": "pending"
+          }
+        },
+        {
+          "tool": "show",
+          "side": "agents",
+          "input": {
+            "type": "approval",
+            "id": "connect-typeform",
+            "grant": "grt_c5typeform"
+          },
+          "result": "approved"
+        }
+      ]
+    },
+    {
+      "text": "Now Pipedrive, for the deals. Its key goes in on your phone too.",
+      "calls": [
+        {
+          "tool": "planque",
+          "side": "agents",
+          "input": {
+            "action": "request",
+            "entry": "pipedrive-key@1",
+            "agent": "new-leads-followed-up-h3kd2wze"
+          },
+          "result": {
+            "id": "grt_c5pipedrive",
+            "agent": "new-leads-followed-up-h3kd2wze",
+            "status": "pending"
+          }
+        },
+        {
+          "tool": "show",
+          "side": "agents",
+          "input": {
+            "type": "approval",
+            "id": "connect-pipedrive",
+            "grant": "grt_c5pipedrive"
+          },
+          "result": "approved"
+        }
+      ]
+    },
+    {
+      "text": "And Gmail, for the first reply.",
+      "calls": [
+        {
+          "tool": "planque",
+          "side": "agents",
+          "input": {
+            "action": "request",
+            "entry": "connector:composio:gmail",
+            "agent": "new-leads-followed-up-h3kd2wze"
+          },
+          "result": {
+            "id": "grt_c5gmail",
+            "agent": "new-leads-followed-up-h3kd2wze",
+            "status": "pending"
+          }
+        },
+        {
+          "tool": "show",
+          "side": "agents",
+          "input": {
+            "type": "approval",
+            "id": "connect-gmail",
+            "grant": "grt_c5gmail"
+          },
+          "result": "approved"
+        }
+      ]
+    },
+    {
+      "text": "Typeform, Pipedrive and Gmail are connected. Next I'll pick what it may do in each, and you'll approve that once.",
+      "calls": []
+    }
+  ]
+}

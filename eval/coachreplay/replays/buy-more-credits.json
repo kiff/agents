@@ -1,0 +1,20 @@
+{
+  "about": "A real ask to buy more, in a chat with no person's permit (a replay has none): Coach can't read what's on sale, so it buys nothing and names no price. Hand-written; each result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "I'm running out, buy me more credits.",
+      "calls": [
+        {
+          "tool": "taf_offering",
+          "input": {},
+          "result": "The plans and packs can't be read right now. Say you can't read the plans right now, and that Plan & usage shows them. Never a figure of your own or one you remember.",
+          "is_error": true
+        }
+      ]
+    }
+  ]
+}

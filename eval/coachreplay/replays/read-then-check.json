@@ -1,0 +1,108 @@
+{
+  "about": "A Coach chat's tool calls as tafs cloud answered them, replayed with no model by runtime/test/coach-replay.test.ts. Hand-written as the first seed until a recorded chat replaces it. Each call's result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "What are my tafs doing?",
+      "text": "I'll read your tafs.",
+      "calls": [
+        {
+          "tool": "tafs_state",
+          "input": {},
+          "result": {
+            "now": {
+              "zone": "UTC",
+              "offset": "+00:00",
+              "at": "2026-10-16T12:00:00+00:00"
+            },
+            "tafs": [
+              {
+                "id": "taf-aaaa0000000000000000",
+                "name": "Refunds",
+                "job": "refunds",
+                "kiff_agent": "agent_rae",
+                "results": [
+                  "door_reply"
+                ],
+                "schedule": {
+                  "cron": "*/30 * * * *",
+                  "time_zone": "UTC",
+                  "on": true,
+                  "next": "2026-10-16T12:30:00.000Z"
+                },
+                "live_version": 1,
+                "versions": [
+                  {
+                    "n": 1,
+                    "note": "As it was set up",
+                    "live": true,
+                    "created": "2026-10-15T09:00:00.000Z"
+                  },
+                  {
+                    "n": 2,
+                    "note": "Asks before refunds over 50",
+                    "live": false,
+                    "created": "2026-10-16T09:00:00.000Z"
+                  }
+                ],
+                "open_runs": []
+              }
+            ],
+            "cards": "Each taf's Cards aren't here: read them with kiff_card {agent: its kiff_agent}.",
+            "reading": "A taf with schedule.on true is working on its schedule: say its next run. open_runs lists only what runs this minute; last_run is its latest run, ended or not, which taf_run reads. A taf with no_door has no door, so nothing it does is a reply through one. doors is each taf's doors as they stand now: a Slack door listed is made, so never say it waits for approval; say its says line, and its fix when there is one. shared_with names the account's other tafs listening on the same channel (others counts those you can't see): each message there wakes each of them, and each run is paid for.",
+            "buying": {
+              "kept": false,
+              "ask": "Before drafting a taf that buys, ask for the buying profile: who orders are in the name of, the email shops write to, where they're delivered, what invoices say and where the shop's documents go. Whoever manages billing sets it in Settings → Buying; you never type it."
+            }
+          },
+          "is_error": false
+        }
+      ]
+    },
+    {
+      "owner": "Why didn't Refunds run this morning?",
+      "text": "I'll check Refunds' runs.",
+      "calls": [
+        {
+          "tool": "taf_check",
+          "input": {
+            "taf": "taf-aaaa0000000000000000"
+          },
+          "result": {
+            "taf": "Refunds",
+            "runs_read": 0,
+            "not_done": [],
+            "reading": "The taf has no runs you may read yet: nothing to check."
+          },
+          "is_error": false
+        },
+        {
+          "tool": "taf_run",
+          "input": {
+            "taf": "taf-aaaa0000000000000000",
+            "run": "run_not_there"
+          },
+          "result": "not found",
+          "is_error": true
+        }
+      ]
+    },
+    {
+      "owner": "And the one called Payroll?",
+      "text": "Let me look for Payroll.",
+      "calls": [
+        {
+          "tool": "taf_check",
+          "input": {
+            "taf": "taf-ffff0000000000000000"
+          },
+          "result": "there is no taf \"taf-ffff0000000000000000\" on this account: tafs_state lists them",
+          "is_error": true
+        }
+      ]
+    }
+  ]
+}

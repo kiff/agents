@@ -1,0 +1,60 @@
+{
+  "about": "Connection case C4, a real job with no recipe: tell the owner once a day when a product's price on one shop drops under 50 euros. Coach asks for the hosted browser on that one site, reading only, with one approval. Hand-written: the calls marked side agents are kiff/agents' own (planque asks planque for a connection, show the card the owner answers), never sent to tafs cloud, each with the answer agents serves; every other result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "Tell me when the bike on shop.example drops under 50 euros.",
+      "text": "I'll set it up to read that page once a day. It only needs the shop's site, read in a browser. Here's the one site it may open, and only to read.",
+      "calls": [
+        {
+          "tool": "planque",
+          "side": "agents",
+          "input": {
+            "action": "request",
+            "entry": "browser@1",
+            "name": "price-watch",
+            "taf_name": "Price watch",
+            "browser": {
+              "sites": [
+                "shop.example"
+              ]
+            },
+            "tools": [
+              {
+                "tool": "browse_open",
+                "title": "Open a page"
+              },
+              {
+                "tool": "browse_read",
+                "title": "Read a page"
+              }
+            ]
+          },
+          "result": {
+            "id": "grt_c4web",
+            "agent": "price-watch-p2xc7lqe",
+            "status": "pending",
+            "way": "hosted"
+          }
+        },
+        {
+          "tool": "show",
+          "side": "agents",
+          "input": {
+            "type": "approval",
+            "id": "connect-shop",
+            "grant": "grt_c4web"
+          },
+          "result": "approved"
+        }
+      ]
+    },
+    {
+      "text": "It can open and read shop.example, and nothing else. Next I'll draft its Card: reading only, and one message a day.",
+      "calls": []
+    }
+  ]
+}

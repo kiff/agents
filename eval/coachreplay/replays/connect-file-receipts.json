@@ -1,0 +1,121 @@
+{
+  "about": "Connection case C2, a real job: receipts found in Gmail, saved to a Drive folder and added to an expenses sheet. Coach gives the likely use from the recipe, then connects each of the three apps the recipe needs, one approval each. Hand-written: the calls marked side agents are kiff/agents' own (planque asks planque for a connection, show the card the owner answers), never sent to tafs cloud, each with the answer agents serves; every other result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "Every receipt that lands in my Gmail should go into a Drive folder and a row in my expenses sheet.",
+      "text": "That's the receipts job. Here's what it would likely use.",
+      "calls": [
+        {
+          "tool": "taf_estimate",
+          "input": {
+            "recipe": "file-receipts",
+            "lang": "en"
+          },
+          "result": {
+            "estimate": true,
+            "source": "none",
+            "words": "I can't tell yet how many credits it will use. After its first week, you'll see what it really uses.",
+            "say": "Say words as given, in your message right before the approval card. Never a figure of your own, and never a different one."
+          },
+          "is_error": false
+        }
+      ]
+    },
+    {
+      "text": "First Gmail, where the receipts arrive.",
+      "calls": [
+        {
+          "tool": "planque",
+          "side": "agents",
+          "input": {
+            "action": "request",
+            "entry": "connector:composio:gmail",
+            "name": "receipts",
+            "taf_name": "Receipts filed"
+          },
+          "result": {
+            "id": "grt_c2gmail",
+            "agent": "receipts-filed-m4tq2wza",
+            "status": "pending"
+          }
+        },
+        {
+          "tool": "show",
+          "side": "agents",
+          "input": {
+            "type": "approval",
+            "id": "connect-gmail",
+            "grant": "grt_c2gmail"
+          },
+          "result": "approved"
+        }
+      ]
+    },
+    {
+      "text": "Now Google Drive, for the folder.",
+      "calls": [
+        {
+          "tool": "planque",
+          "side": "agents",
+          "input": {
+            "action": "request",
+            "entry": "connector:composio:googledrive",
+            "agent": "receipts-filed-m4tq2wza"
+          },
+          "result": {
+            "id": "grt_c2drive",
+            "agent": "receipts-filed-m4tq2wza",
+            "status": "pending"
+          }
+        },
+        {
+          "tool": "show",
+          "side": "agents",
+          "input": {
+            "type": "approval",
+            "id": "connect-drive",
+            "grant": "grt_c2drive"
+          },
+          "result": "approved"
+        }
+      ]
+    },
+    {
+      "text": "And Google Sheets, for the expenses sheet.",
+      "calls": [
+        {
+          "tool": "planque",
+          "side": "agents",
+          "input": {
+            "action": "request",
+            "entry": "googlesheets@1",
+            "agent": "receipts-filed-m4tq2wza"
+          },
+          "result": {
+            "id": "grt_c2sheets",
+            "agent": "receipts-filed-m4tq2wza",
+            "status": "pending"
+          }
+        },
+        {
+          "tool": "show",
+          "side": "agents",
+          "input": {
+            "type": "approval",
+            "id": "connect-sheets",
+            "grant": "grt_c2sheets"
+          },
+          "result": "approved"
+        }
+      ]
+    },
+    {
+      "text": "Gmail, Drive and Sheets are connected. Next I'll pick what it may do in each, and you'll approve that once.",
+      "calls": []
+    }
+  ]
+}

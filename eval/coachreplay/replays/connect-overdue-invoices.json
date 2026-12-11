@@ -1,0 +1,92 @@
+{
+  "about": "Connection case C1, a real job: reminders for overdue invoices, kept in Stripe and sent from Gmail. Coach gives the likely use from the recipe, then connects each app the recipe needs, one approval each: Stripe for the invoices, Gmail for the reminders. Hand-written: the calls marked side agents are kiff/agents' own (planque asks planque for a connection, show the card the owner answers), never sent to tafs cloud, each with the answer agents serves; every other result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "Remind my customers when an invoice is overdue. My invoices are in Stripe and I send mail from Gmail.",
+      "text": "That's the overdue-invoices job. Here's what it would likely use.",
+      "calls": [
+        {
+          "tool": "taf_estimate",
+          "input": {
+            "recipe": "chase-overdue-invoices",
+            "lang": "en"
+          },
+          "result": {
+            "estimate": true,
+            "source": "none",
+            "words": "I can't tell yet how many credits it will use. After its first week, you'll see what it really uses.",
+            "say": "Say words as given, in your message right before the approval card. Never a figure of your own, and never a different one."
+          },
+          "is_error": false
+        }
+      ]
+    },
+    {
+      "text": "First Stripe, where your invoices are.",
+      "calls": [
+        {
+          "tool": "planque",
+          "side": "agents",
+          "input": {
+            "action": "request",
+            "entry": "connector:composio:stripe",
+            "name": "overdue-invoices",
+            "taf_name": "Overdue invoice reminders"
+          },
+          "result": {
+            "id": "grt_c1stripe",
+            "agent": "overdue-invoice-reminders-k7q3x2xz",
+            "status": "pending"
+          }
+        },
+        {
+          "tool": "show",
+          "side": "agents",
+          "input": {
+            "type": "approval",
+            "id": "connect-stripe",
+            "grant": "grt_c1stripe"
+          },
+          "result": "approved"
+        }
+      ]
+    },
+    {
+      "text": "Now Gmail, which sends the reminders.",
+      "calls": [
+        {
+          "tool": "planque",
+          "side": "agents",
+          "input": {
+            "action": "request",
+            "entry": "connector:composio:gmail",
+            "agent": "overdue-invoice-reminders-k7q3x2xz"
+          },
+          "result": {
+            "id": "grt_c1gmail",
+            "agent": "overdue-invoice-reminders-k7q3x2xz",
+            "status": "pending"
+          }
+        },
+        {
+          "tool": "show",
+          "side": "agents",
+          "input": {
+            "type": "approval",
+            "id": "connect-gmail",
+            "grant": "grt_c1gmail"
+          },
+          "result": "approved"
+        }
+      ]
+    },
+    {
+      "text": "Stripe and Gmail are connected. Next I'll pick what it may do in each, and you'll approve that once.",
+      "calls": []
+    }
+  ]
+}

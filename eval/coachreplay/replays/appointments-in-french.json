@@ -1,0 +1,29 @@
+{
+  "about": "A real job, in French as the person types it: a taf that books and moves their appointments. Coach gives the likely use for a new taf from the recipe, in French. Hand-written; each result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "Je voudrais un taf qui prend et déplace mes rendez-vous quand un client me l'écrit.",
+      "text": "Voici ce qu'il utiliserait probablement.",
+      "calls": [
+        {
+          "tool": "taf_estimate",
+          "input": {
+            "recipe": "book-and-move-appointments",
+            "lang": "fr"
+          },
+          "result": {
+            "estimate": true,
+            "source": "none",
+            "words": "Je ne peux pas encore dire combien de crédits il utilisera. Après sa première semaine, vous verrez ce qu'il utilise vraiment.",
+            "say": "Say words as given, in your message right before the approval card. Never a figure of your own, and never a different one."
+          },
+          "is_error": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "about": "A real ask to pause a taf's schedule: Coach calls taf_pause once and waits. KIFF's gateway holds the call for the owner first (coach-taf-pause, a count of 0, asks), so what tafs cloud answers here is the call as it arrives after the owner's yes. Hand-written; each result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "Pause Refunds for now, I'll handle them myself this week.",
+      "text": "Waiting for your approval.",
+      "calls": [
+        {
+          "tool": "taf_pause",
+          "input": {
+            "taf": "Refunds",
+            "action": "pause"
+          },
+          "result": {
+            "taf": "Refunds",
+            "schedule": "paused"
+          },
+          "is_error": false
+        }
+      ]
+    }
+  ]
+}
