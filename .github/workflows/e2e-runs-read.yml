@@ -1,5 +1,5 @@
 name: E2E runs read
-# A one-off on the test account (cmd/e2e -runs-read, runsread.go): its own
+# A one-off on one test account (cmd/e2e -runs-read, runsread.go): its own
 # tafs and their runs of the last 72 hours, read through tafs cloud's API as
 # the owner's phone, with the calls the apps make. No service key, no table,
 # no other account. It prints codes and counts only: the tafs by state, the
@@ -7,14 +7,27 @@ name: E2E runs read
 # its name in kiff/agents' closed list ("other" for any it doesn't know,
 # never printed). The log is public: no id, name, text or error's words.
 #
+# account names whose phone reads: test, the Eval and E2E test account, or
+# customer0, the round's own test account. Each has its own step, and each
+# step has only its own account's two secrets (runsread_workflow_test.go).
+#
 # By hand only.
 on:
   workflow_dispatch:
+    inputs:
+      account:
+        description: "The test account whose runs are read: test or customer0"
+        type: choice
+        options:
+          - test
+          - customer0
+        default: test
 permissions:
   contents: read
 # The test account's group: it never runs beside an Eval or E2E run.
+# customer0 has a group of its own.
 concurrency:
-  group: test-account-2
+  group: ${{ inputs.account == 'customer0' && 'customer0' || 'test-account-2' }}
   cancel-in-progress: false
 jobs:
   runs-read:
@@ -26,7 +39,14 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Read the test account's runs, as the owner's phone
+        if: inputs.account == 'test'
         env:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+        run: go run ./cmd/e2e -runs-read
+      - name: Read customer0's runs, as the owner's phone
+        if: inputs.account == 'customer0'
+        env:
+          E2E_KIFF_SESSION: ${{ secrets.E2E_CUSTOMER0_KIFF_SESSION }}
+          E2E_PHONE_KEY: ${{ secrets.E2E_CUSTOMER0_PHONE_KEY }}
         run: go run ./cmd/e2e -runs-read
