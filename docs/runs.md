@@ -463,11 +463,14 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
 - **What a continued run is told of its record:** after its calls' results, a note
   (`agent.RecordNote`) says to report what was done from the record, and that
   the look-ups before a hold were made before the owner answered. A run that
-  paused only to wait for an app's own event (a slow tool's confirmation),
-  with no card and no hold, gets `agent.EventNote` instead: nobody was asked,
-  and it never says the owner approved, was asked or that their approval was
-  needed. A taf once told its owner "Your approval was needed before the reply
-  went out" of a reply KIFF allowed with no hold.
+  paused last only to wait for an app's own event (a slow tool's
+  confirmation), with no card and no hold in that pause, gets `agent.EventNote`
+  instead. It has the same lines but the owner's, and it says nobody was asked
+  anything for this wait, so never to say this wait needed or got anyone's
+  approval. It speaks only of the wait: a run's requirements are its latest
+  pause's, so an earlier hold the owner approved in the same run stays theirs
+  to mention. A taf once told its owner "Your approval was needed before the
+  reply went out" of a reply KIFF allowed with no hold.
 - **Calls kept until the run ends** (`AGENTS_KIFF_HOLD=on`,
   `runner.Runner.KeepSends`; off unless set). A run with no person behind it
   (a door's, a schedule's) can post before it knows how its other calls went:
