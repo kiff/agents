@@ -111,7 +111,10 @@ func WaitsProfile(prefix string) json.RawMessage {
 }
 
 // WaitsCards are the agent's Card over the app: reads, and one reply a
-// ticket, up to 10 a day.
+// ticket, up to 10 a day. The reply is a drafted profile's send, which no
+// review proves, so KIFF closes it until its Card opens the irreversible
+// class for its tool (kiff/cloud ClassByUnproved); the Card opens it itself,
+// with its counts, so KIFF fills no opening of its own at the draft.
 func WaitsCards(prefix string) []map[string]any {
 	count := func(limit int64, window, per string) map[string]any {
 		a := map[string]any{"quantity": "count", "limit": limit, "window": window}
@@ -125,7 +128,7 @@ func WaitsCards(prefix string) []map[string]any {
 			"grants":     []map[string]any{{"action": prefix + "_fetch_ticket"}},
 			"aggregates": []map[string]any{count(100, "calendar_day", "")}},
 		{"id": prefix + "-replies", "domain": cardDomain, "title": "Replies", "on_exceed": "owner",
-			"grants":     []map[string]any{{"action": prefix + "_reply_later"}},
+			"grants":     []map[string]any{{"action": prefix + "_reply_later", "opens": []map[string]any{{"class": "irreversible"}}}},
 			"aggregates": []map[string]any{count(10, "calendar_day", ""), count(1, "lifetime", "ticket")}},
 	}
 }
