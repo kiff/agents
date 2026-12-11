@@ -87,6 +87,10 @@ func (p *ownPlanque) Access() tool.Access  { return planque.New("", "", "", nil)
 func (p *ownPlanque) Gateway() bool        { return false }
 func (p *ownPlanque) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
 	p.mu.Lock()
+	if p.next >= len(p.recorded) {
+		p.mu.Unlock()
+		return tool.Result{Text: "no recorded planque call left", IsError: true}, nil
+	}
 	c := p.recorded[p.next]
 	p.next++
 	p.mu.Unlock()
@@ -139,6 +143,10 @@ func (s *checkedCard) Access() tool.Access  { return show.New().Access() }
 func (s *checkedCard) Gateway() bool        { return false }
 func (s *checkedCard) Call(_ context.Context, input json.RawMessage) (tool.Result, error) {
 	s.mu.Lock()
+	if s.next >= len(s.recorded) {
+		s.mu.Unlock()
+		return tool.Result{Text: "no recorded show card left", IsError: true}, nil
+	}
 	c := s.recorded[s.next]
 	s.next++
 	s.mu.Unlock()
