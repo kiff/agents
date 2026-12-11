@@ -1,0 +1,133 @@
+{
+  "about": "A real job, as a person types it: Refunds should ask before any refund over 50 euros. Coach reads the taf, gives the estimate, tries version 2 sending nothing, and asks to install it, which KIFF holds for the person. Hand-written; each result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "Can Refunds ask me first before it refunds more than 50 euros?",
+      "text": "I'll look at Refunds as it is now.",
+      "calls": [
+        {
+          "tool": "tafs_state",
+          "input": {},
+          "result": {
+            "now": {
+              "zone": "UTC",
+              "offset": "+00:00",
+              "at": "2026-10-16T12:00:00+00:00"
+            },
+            "tafs": [
+              {
+                "id": "taf-aaaa0000000000000000",
+                "name": "Refunds",
+                "job": "refunds",
+                "kiff_agent": "agent_rae",
+                "results": [
+                  "door_reply"
+                ],
+                "schedule": {
+                  "cron": "*/30 * * * *",
+                  "time_zone": "UTC",
+                  "on": true,
+                  "next": "2026-10-16T12:30:00.000Z"
+                },
+                "live_version": 1,
+                "versions": [
+                  {
+                    "n": 1,
+                    "note": "As it was set up",
+                    "live": true,
+                    "created": "2026-10-15T09:00:00.000Z"
+                  },
+                  {
+                    "n": 2,
+                    "note": "Asks before refunds over 50",
+                    "live": false,
+                    "created": "2026-10-16T09:00:00.000Z"
+                  }
+                ],
+                "open_runs": []
+              }
+            ],
+            "cards": "Each taf's Cards aren't here: read them with kiff_card {agent: its kiff_agent}.",
+            "reading": "A taf with schedule.on true is working on its schedule: say its next run. open_runs lists only what runs this minute; last_run is its latest run, ended or not, which taf_run reads. A taf with no_door has no door, so nothing it does is a reply through one. doors is each taf's doors as they stand now: a Slack door listed is made, so never say it waits for approval; say its says line, and its fix when there is one. shared_with names the account's other tafs listening on the same channel (others counts those you can't see): each message there wakes each of them, and each run is paid for.",
+            "buying": {
+              "kept": false,
+              "ask": "Before drafting a taf that buys, ask for the buying profile: who orders are in the name of, the email shops write to, where they're delivered, what invoices say and where the shop's documents go. Whoever manages billing sets it in Settings → Buying; you never type it."
+            }
+          },
+          "is_error": false
+        },
+        {
+          "tool": "taf_check",
+          "input": {
+            "taf": "Refunds"
+          },
+          "result": {
+            "taf": "Refunds",
+            "runs_read": 0,
+            "not_done": [],
+            "reading": "The taf has no runs you may read yet: nothing to check."
+          },
+          "is_error": false
+        }
+      ]
+    },
+    {
+      "text": "Version 2 already asks before refunds over 50. Here's what it would likely use, then a trial that sends nothing.",
+      "calls": [
+        {
+          "tool": "taf_estimate",
+          "input": {
+            "taf": "Refunds",
+            "lang": "en"
+          },
+          "result": {
+            "estimate": true,
+            "source": "none",
+            "words": "I can't tell yet how many credits it will use. After its first week, you'll see what it really uses.",
+            "say": "Say words as given, in your message right before the approval card. Never a figure of your own, and never a different one."
+          },
+          "is_error": false
+        },
+        {
+          "tool": "version_try",
+          "input": {
+            "taf": "Refunds",
+            "n": 2,
+            "input": "A customer asks for an 80 euro refund on order 1042."
+          },
+          "result": {
+            "taf": "Refunds",
+            "trial": "run2",
+            "status": "PENDING",
+            "result": "comes back to you when the trial ends: don't poll"
+          },
+          "is_error": false
+        }
+      ]
+    },
+    {
+      "owner": "Looks right, put it live.",
+      "text": "Waiting for your approval.",
+      "calls": [
+        {
+          "tool": "version_install",
+          "input": {
+            "taf": "Refunds",
+            "n": 2
+          },
+          "result": {
+            "taf": "Refunds",
+            "version": 2,
+            "installed": false,
+            "say": "Open Refunds in tafs to finish installing version 2."
+          },
+          "is_error": false
+        }
+      ]
+    }
+  ]
+}

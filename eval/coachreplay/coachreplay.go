@@ -53,6 +53,10 @@ type Call struct {
 	Input   json.RawMessage `json:"input"`
 	Result  json.RawMessage `json:"result"`
 	IsError bool            `json:"is_error,omitempty"`
+	// Side is "agents" on a call to one of agents' own tools (planque, show):
+	// the tafs runtime's replay doesn't send it to tafs cloud, and agents'
+	// replay of the shared files runs it here (replays_test.go).
+	Side string `json:"side,omitempty"`
 }
 
 // Text is the result as the tool's text: a string as it is, any other JSON

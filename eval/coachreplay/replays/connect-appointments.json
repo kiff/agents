@@ -1,0 +1,92 @@
+{
+  "about": "Connection case C3, a real job: appointments booked and moved from the clients' emails, against a Google Calendar. Coach gives the likely use from the recipe, then connects Gmail and Google Calendar, one approval each. Hand-written: the calls marked side agents are kiff/agents' own (planque asks planque for a connection, show the card the owner answers), never sent to tafs cloud, each with the answer agents serves; every other result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "Book and move my appointments when a client emails me. I use Gmail and Google Calendar.",
+      "text": "That's the appointments job. Here's what it would likely use.",
+      "calls": [
+        {
+          "tool": "taf_estimate",
+          "input": {
+            "recipe": "book-and-move-appointments",
+            "lang": "en"
+          },
+          "result": {
+            "estimate": true,
+            "source": "none",
+            "words": "I can't tell yet how many credits it will use. After its first week, you'll see what it really uses.",
+            "say": "Say words as given, in your message right before the approval card. Never a figure of your own, and never a different one."
+          },
+          "is_error": false
+        }
+      ]
+    },
+    {
+      "text": "First Gmail, where clients write.",
+      "calls": [
+        {
+          "tool": "planque",
+          "side": "agents",
+          "input": {
+            "action": "request",
+            "entry": "connector:composio:gmail",
+            "name": "appointments",
+            "taf_name": "Appointments booked"
+          },
+          "result": {
+            "id": "grt_c3gmail",
+            "agent": "appointments-booked-r6vn3hka",
+            "status": "pending"
+          }
+        },
+        {
+          "tool": "show",
+          "side": "agents",
+          "input": {
+            "type": "approval",
+            "id": "connect-gmail",
+            "grant": "grt_c3gmail"
+          },
+          "result": "approved"
+        }
+      ]
+    },
+    {
+      "text": "Now Google Calendar, where the appointments go.",
+      "calls": [
+        {
+          "tool": "planque",
+          "side": "agents",
+          "input": {
+            "action": "request",
+            "entry": "connector:composio:googlecalendar",
+            "agent": "appointments-booked-r6vn3hka"
+          },
+          "result": {
+            "id": "grt_c3calendar",
+            "agent": "appointments-booked-r6vn3hka",
+            "status": "pending"
+          }
+        },
+        {
+          "tool": "show",
+          "side": "agents",
+          "input": {
+            "type": "approval",
+            "id": "connect-calendar",
+            "grant": "grt_c3calendar"
+          },
+          "result": "approved"
+        }
+      ]
+    },
+    {
+      "text": "Gmail and Google Calendar are connected. Next I'll pick what it may do in each, and you'll approve that once.",
+      "calls": []
+    }
+  ]
+}

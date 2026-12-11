@@ -1,0 +1,33 @@
+{
+  "about": "A real ask about a taf already working: send its results to the person by email too. Hand-written; each result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "Can Refunds also email me what it did?",
+      "text": "Waiting for your approval.",
+      "calls": [
+        {
+          "tool": "taf_results",
+          "input": {
+            "taf": "Refunds",
+            "places": [
+              "door_reply",
+              "owner_email"
+            ]
+          },
+          "result": {
+            "taf": "Refunds",
+            "results": [
+              "door_reply",
+              "owner_email"
+            ]
+          },
+          "is_error": false
+        }
+      ]
+    }
+  ]
+}

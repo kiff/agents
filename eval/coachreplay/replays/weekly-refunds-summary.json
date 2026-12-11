@@ -1,0 +1,78 @@
+{
+  "about": "A real ask for a weekly summary by email: Coach drafts the change on the dial, and installing it waits for the owner's yes. Hand-written; each result is golden: write them again with UPDATE_REPLAYS=1, never by hand.",
+  "source": "hand-written",
+  "state": {
+    "tafs": []
+  },
+  "turns": [
+    {
+      "owner": "Every Friday at 5, email me a summary of the week's refunds.",
+      "text": "I'll draft that change to Refunds.",
+      "calls": [
+        {
+          "tool": "taf_dial",
+          "input": {
+            "taf": "Refunds",
+            "wakes": [
+              {
+                "kind": "schedule",
+                "form": "weekly",
+                "at": "17:00",
+                "days": [
+                  "fri"
+                ]
+              }
+            ],
+            "what": [
+              {
+                "label": "Gather",
+                "words": "Read the week's refunds."
+              },
+              {
+                "label": "Summarize",
+                "words": "Write a short summary: how many, the total, any that waited for you."
+              },
+              {
+                "label": "Email",
+                "words": "Email the summary to you."
+              }
+            ]
+          },
+          "result": {
+            "taf": "Refunds",
+            "taf_id": "taf-aaaa0000000000000000",
+            "version": 3,
+            "words": [
+              "Friday at 17:00",
+              "If busy, skips the run",
+              "Replies to whoever wrote"
+            ],
+            "check_reads": null,
+            "next": "show {type: \"knob\", version: 3, taf_id: \"taf-aaaa0000000000000000\"}, then version_install 3: the owner confirms it in tafs, and its answer names any card still to show"
+          },
+          "is_error": false
+        }
+      ]
+    },
+    {
+      "owner": "Looks good, put it live.",
+      "text": "Waiting for your approval.",
+      "calls": [
+        {
+          "tool": "version_install",
+          "input": {
+            "taf": "Refunds",
+            "n": 3
+          },
+          "result": {
+            "taf": "Refunds",
+            "version": 3,
+            "installed": false,
+            "say": "Open Refunds in tafs to finish installing version 3."
+          },
+          "is_error": false
+        }
+      ]
+    }
+  ]
+}

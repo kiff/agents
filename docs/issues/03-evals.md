@@ -195,6 +195,7 @@ infra/eval-stripemcp.sh down
 | A suite that wasn't measured in a run has nothing to carry from it, whatever its step's conclusion reads, and an older pass doesn't stand in for it (`eval.Suites.Carry`, `infra/eval-carry.sh` reads the "not measured" annotations) | `TestANotMeasuredSuiteNeverCarries`, `infra` `TestNoSuiteStepNameHasAColon` |
 | Every report and result a suite writes is uploaded to the private report, with the verdicts | `cmd/e2e` `TestEveryReportAndResultIsUploaded` |
 | A run whose expected write KIFF refused as closed on the agent's Card (`blocked: mandate_category_closed`) measured the Card, not the agent: it isn't graded, nor are the case's runs after it, and the command ends red naming the case and the tool, never an item | `cmd/eval` `TestARunTheCardClosesIsNotGraded`, `eval/cases` `TestAnExpectedCallClosedOnTheCardIsNamed` |
+| The shared Coach replays (`eval/coachreplay/replays/`, kiff/tafs' `contracts/coach-replays` byte for byte at `replays.ref`, checked in the Go workflow) play through the loop with no model: tafs cloud's calls answer as recorded; each `planque` call goes to agents' own `planque` tool against a planque answering the recorded grant, so a request agents would refuse, or an answer it would give otherwise, is a diff; each `show` card must pass `show.Parse`; only `planque` and `show` carry `"side": "agents"` | `eval/coachreplay` `TestEachSharedReplayPlaysWithAgentsOwnSide`, `TestOnlyAgentsOwnCallsAreMarkedAgents` |
 
 The case tests are the **smoke cases**. They run in the Go workflow on every
 PR.
