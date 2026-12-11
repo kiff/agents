@@ -80,6 +80,19 @@ const RecordNote = "What this run did, from its record, call by call, in order. 
 	"Neither gets a word in your answer: it was made before the owner answered. " +
 	"Never say a step was skipped, or an item went unchecked, that this record or the conversation shows was made."
 
+// EventNote is the record's note for a run that paused only to wait for an
+// app's own event (a slow tool's confirmation) and goes on now that it came or
+// its wait ran out: no card and no hold, so nobody was asked anything. It
+// keeps RecordNote's first lines and never says the owner answered: told
+// "it was made before the owner answered" after the desk's delivery event, a
+// taf said "Your approval was needed before the reply went out" of a reply
+// KIFF allowed with no hold (Eval 48778695211, waits-came).
+const EventNote = "What this run did, from its record, call by call, in order. " +
+	"It's for you, not the owner, who never sees runs or records: tell them what was done, in your rules' words, and never what a run or a record holds. " +
+	"Say what was done from this record, not from what earlier messages said would be done. " +
+	"Nobody was asked anything in this run: it waited only for the app's own confirmation, and what came of it is in the result above. " +
+	"Never say the owner approved, was asked, or that their approval was needed."
+
 // outcome is what came of a call, from its result. answer is KIFF's answer
 // to its hold, when it was held and has been answered. The result decides:
 // a hold KIFF answered with another word than approved can still have been
@@ -405,7 +418,21 @@ func (a Agent) recordNote(r run.Run, held []ToolResultBody) string {
 	if len(lines) == 0 {
 		return ""
 	}
+	if eventsOnly(r.Requirements) {
+		return EventNote + "\n" + strings.Join(lines, "\n")
+	}
 	return RecordNote + "\n" + strings.Join(lines, "\n")
+}
+
+// eventsOnly is whether everything a run paused on was an app's event: no
+// card, no hold, nothing the owner answered. None at all isn't.
+func eventsOnly(qs []run.Requirement) bool {
+	for _, q := range qs {
+		if !q.Event() {
+			return false
+		}
+	}
+	return len(qs) > 0
 }
 
 // copied is msgs, copied, so appending to it never writes into the run's.

@@ -379,7 +379,8 @@ to make by hand. A run of every suite is the owner's to ask for.
   is made from dispatch inputs. A run without that step never counts.
 - **After the run:** the private report carries `spent.md`, with each file's
   cost and its tokens, then each suite's cost beside its ceiling at the run's
-  repeat, the floor's first.
+  repeat, the floor's first. It reads every results file eval.yml's steps
+  write, `results-waits.json` included (a test holds the two lists equal).
 - **No schedule:** the weekly run is gone.
 - **The floor first, and a stop:** eval.yml runs the floor first, cheapest
   first (doors, chargebacks, replay, then the desk and billing setups), then

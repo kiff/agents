@@ -3,6 +3,8 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,6 +109,87 @@ func TestACallTheVendorConfirmsLaterIsntDoneUntilItsConfirmationComes(t *testing
 			}
 			if came && done != 1 || !came && done != 0 {
 				t.Fatalf("came %v: the run counts the call as gone through %d times", came, done)
+			}
+			// Nobody was asked: the continued run is told so, and never that the owner answered (Eval 48778695211).
+			said := continuedNotes(m.reqs[len(m.reqs)-1])
+			if len(said) != 1 || !strings.HasPrefix(said[0], agent.EventNote) {
+				t.Fatalf("the continued run's note: %q, want the event note", said)
+			}
+			for _, owner := range []string{"before the owner answered", "approved by the owner", "who approved it"} {
+				if strings.Contains(said[0], owner) {
+					t.Errorf("an event-only resume is told %q", owner)
+				}
+			}
+		})
+	}
+}
+
+// continuedNotes are the record notes in a continued run's last user message.
+func continuedNotes(req model.Request) []string {
+	var out []string
+	for _, msg := range req.Messages {
+		for _, b := range msg.Blocks {
+			if b.Kind == model.Text && (strings.HasPrefix(b.Text, agent.RecordNote) || strings.HasPrefix(b.Text, agent.EventNote)) {
+				out = append(out, b.Text)
+			}
+		}
+	}
+	return out
+}
+
+// Invariant: a run that paused for a hold or a card keeps the owner's note, even when it also waited for an event
+// Category: honesty
+// Attack: the event note on a run the owner did answer would drop "made before the owner answered" from a held run
+// Refused: the note is the event note only when every requirement was an event; one card or hold keeps RecordNote
+func TestOnlyARunThatWaitedForEventsAloneIsToldNobodyWasAsked(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		kinds []string
+		event bool
+	}{
+		{"events alone", []string{run.KindEvent, run.KindEvent}, true},
+		{"a hold beside an event", []string{run.KindEvent, ""}, false},
+		{"a card", []string{run.KindCard}, false},
+		{"a hold", []string{""}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reply := &seqTool{name: "desk_reply", access: tool.Write, results: []tool.Result{{Text: `{"id":"reply_1"}`}}}
+			m := &script{replies: []model.Reply{uses("c1", "desk_reply"), say("Over.")}}
+			store := memory.New()
+			rec, err := session.NewRecorder(store, session.DefaultPolicy(30*24*time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := newAgent(m, reply)
+			ctx := member()
+			s, err := rec.Open(ctx, "t1", "rae", session.KindRun)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reqs []run.Requirement
+			var results []agent.ToolResultBody
+			paused := model.Message{Role: model.Assistant}
+			for i, k := range c.kinds {
+				id := fmt.Sprintf("c%d", i+1)
+				reqs = append(reqs, run.Requirement{Kind: k, CallID: id, Tool: "desk_reply", Answered: time.Now(), Answer: map[bool]string{true: "", false: "approved"}[k == run.KindEvent]})
+				paused.Blocks = append(paused.Blocks, model.Block{Kind: model.ToolUse, CallID: id, Tool: "desk_reply", Input: json.RawMessage(`{}`)})
+				results = append(results, agent.ToolResultBody{CallID: id, Tool: "desk_reply", Result: tool.Result{Text: "sent"}})
+			}
+			stored := run.Run{ID: "r1", Tenant: "t1", Agent: "rae", Session: s.ID, Status: run.Running, Input: "Answer the ticket.", Requirements: reqs,
+				Paused: &run.Turn{Reply: paused}}
+			r, err := rec.Start(ctx, s, "r1", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := agent.Continue(ctx, a, r, nil, stored, results, nil); err != nil {
+				t.Fatal(err)
+			}
+			said := continuedNotes(m.reqs[len(m.reqs)-1])
+			if len(said) != 1 {
+				t.Fatalf("notes: %q", said)
+			}
+			if got := strings.HasPrefix(said[0], agent.EventNote); got != c.event {
+				t.Errorf("told the event note: %v, want %v (%q)", got, c.event, said[0])
 			}
 		})
 	}
