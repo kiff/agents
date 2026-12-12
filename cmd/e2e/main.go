@@ -250,6 +250,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	fs := flag.NewFlagSet("e2e", flag.ContinueOnError)
 	stdout.ci = env("CI") == "true"
 	cfg := config{log: stdout}
+	// Read first: -describe returns long before the rest of the setup.
+	cfg.accountMarked = env("E2E_ACCOUNT_MARKED") == "1"
 	fs.StringVar(&cfg.setupDef, "setup", "", "the setup agent's definition (JSON, from kiff/tafs' setupdef.ts); empty: the built-in one")
 	fs.StringVar(&cfg.tafDef, "taf", "", "the taf's definition (JSON, a job of kiff/tafs' tafdef.ts, such as refunds.json): its instructions and effort; its answers in the chat are then checked for concision. Empty: a short built-in one")
 	fs.StringVar(&cfg.skillsDir, "skills", "", "a directory of skills, <name>/<version>/SKILL.md each, that -setup and -taf may name (kiff/tafs#218); empty: none")
@@ -607,7 +609,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		cfg.route = true
 	}
 	cfg.planque = env("E2E_PLANQUE")
-	cfg.accountMarked = env("E2E_ACCOUNT_MARKED") == "1"
 	if cfg.planque == "" {
 		cfg.planque = "https://planque.kiff.dev"
 	}

@@ -185,3 +185,22 @@ func TestDescribeAppsAreTheFakeVendorsFour(t *testing.T) {
 		t.Errorf("apps %v", names)
 	}
 }
+
+// The workflow's E2E_ACCOUNT_MARKED reaches -describe through run, which
+// returns for -describe before most of its setup: the read-back says which
+// it holds to before anything else, on and off.
+func TestDescribeReadsTheMarkFromTheEnvironment(t *testing.T) {
+	for _, c := range []struct{ marked, want string }{{"1", "on"}, {"", "off"}, {"0", "off"}} {
+		var out bytes.Buffer
+		env := func(k string) string {
+			if k == "E2E_ACCOUNT_MARKED" {
+				return c.marked
+			}
+			return ""
+		}
+		_ = run(context.Background(), []string{"-describe", "sheets"}, &redacting{w: &out}, env)
+		if want := "sheets: KIFF's mark on the test account: " + c.want; !strings.Contains(out.String(), want) {
+			t.Errorf("E2E_ACCOUNT_MARKED=%q: the log doesn't say %q:\n%s", c.marked, want, out.String())
+		}
+	}
+}
