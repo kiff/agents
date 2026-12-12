@@ -605,3 +605,74 @@ func TestATafWithNoAppDraftsItsItemCards(t *testing.T) {
 		t.Fatalf("KIFF got %d drafts, want none", len(bodies))
 	}
 }
+
+// lists is a fake planque that also lists the agent's grants in every state.
+type lists struct {
+	granted
+	all []tool.GrantTools
+	err error
+}
+
+func (l lists) AgentGrantTools(context.Context, string) ([]tool.GrantTools, error) {
+	return l.all, l.err
+}
+
+// 12 Dec, the owner's live Chrome session: the setup agent drafted three times
+// before the Chrome connection was approved, once naming the vendor's bare
+// browse_act, and KIFF refused each as an action not declared, with nothing to
+// say why. KIFF declares a connection's tools only once it's connected. Its
+// refusal now says which actions are on a connection still waiting for the
+// owner, and the taf's tools by their real names, from planque's grant states,
+// never KIFF's words. A refusal whose Cards name only connected tools, a
+// refusal that isn't a 400, and planque that can't be read add nothing.
+func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
+	status := 400
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte(`{"error":"card 0: mandate: invalid: action \"browse_open_1tsw\" is not declared in this domain"}`))
+	}))
+	defer srv.Close()
+	m := memory.NewDrafts()
+	call := func(g tool.Granted, cards string) tool.Result {
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+		tl.CheckGrants(g)
+		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_chrome","label":"Chrome test","cards":`+cards+`}`))
+		if err != nil || !r.IsError {
+			t.Fatalf("%s: %+v %v", cards, r, err)
+		}
+		return r
+	}
+	pending := []tool.GrantTools{{Status: "pending", Names: []string{"browse_open_1tsw", "browse_read_1tsw", "browse_act_1tsw"}}}
+	// The connection waits for the owner: the Card's own names are on it.
+	r := call(lists{all: pending}, `[{"id":"c0","grants":[{"action":"browse_open_1tsw"},{"action":"browse_read_1tsw"}]}]`)
+	if !strings.HasPrefix(r.Text, "KIFF answered 400: ") || !strings.Contains(r.Text, "browse_open_1tsw, browse_read_1tsw are on a connection that isn't connected yet") ||
+		!strings.Contains(r.Text, "Show the owner its approval first") {
+		t.Errorf("waiting: %q", r.Text)
+	}
+	// The vendor's bare name, on a waiting connection: the real names, and that it waits.
+	r = call(lists{all: pending}, `[{"id":"c1","grants":[{"action":"browse_act"}]}]`)
+	if !strings.Contains(r.Text, "browse_act is none of this taf's tools, whose names are browse_open_1tsw, browse_read_1tsw, browse_act_1tsw") ||
+		!strings.Contains(r.Text, "One of its connections waits for the owner") {
+		t.Errorf("a vendor's name: %q", r.Text)
+	}
+	// A suffix no grant has, every connection connected: the real names alone.
+	connected := []tool.GrantTools{{Status: "connected", Names: []string{"browse_open_hRMP", "browse_read_hRMP"}}}
+	r = call(lists{all: connected}, `[{"id":"c0","grants":[{"action":"browse_open_1tsw"},{"action":"browse_read_hRMP"}]}]`)
+	if !strings.Contains(r.Text, "browse_open_1tsw is none of this taf's tools, whose names are browse_open_hRMP, browse_read_hRMP") || strings.Contains(r.Text, "waits for the owner") {
+		t.Errorf("a suffix no grant has: %q", r.Text)
+	}
+	// Nothing to add: every action connected, planque can't be read, no lister, or not a 400.
+	for name, g := range map[string]tool.Granted{
+		"every action connected": lists{all: connected},
+		"planque can't be read":  lists{all: pending, err: context.DeadlineExceeded},
+		"no lister":              granted{},
+	} {
+		if r := call(g, `[{"id":"c0","grants":[{"action":"browse_open_hRMP"}]}]`); strings.Contains(r.Text, "tools") || strings.Contains(r.Text, "connected yet") {
+			t.Errorf("%s: %q", name, r.Text)
+		}
+	}
+	status = 409
+	if r := call(lists{all: pending}, `[{"id":"c0","grants":[{"action":"browse_act"}]}]`); strings.Contains(r.Text, "none of this taf's tools") {
+		t.Errorf("a 409: %q", r.Text)
+	}
+}

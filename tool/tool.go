@@ -27,6 +27,13 @@ type Granted interface {
 	AgentTools(ctx context.Context, agent string) (grants [][]string, known bool, err error)
 }
 
+// GrantTools is one of an agent's grants as planque lists it for the setup
+// agent: its status, and the KIFF name of each of its tools.
+type GrantTools struct {
+	Status string
+	Names  []string
+}
+
 // Access is what a tool can change.
 type Access int
 
