@@ -137,7 +137,7 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 	for _, g := range grants {
 		for _, n := range g.Names {
 			k := strings.ToLower(strings.TrimSpace(n))
-			if g.Status == "connected" {
+			if knownStatus[g.Status] {
 				connected[k] = true
 			} else if !comingStatus[g.Status] {
 				if _, ok := gone[k]; !ok {
@@ -178,7 +178,7 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 		}
 	}
 	for _, g := range grants {
-		if g.Status != "connected" && comingStatus[g.Status] {
+		if !knownStatus[g.Status] && comingStatus[g.Status] {
 			pending = true
 		}
 	}
@@ -208,9 +208,17 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 }
 
 // comingStatus are the grant states on the way to connected: the owner's
-// approval, sign-in or the tools' listing is still to come. Any other state
-// that isn't connected (failed, disconnected, ending) won't connect as it is.
-var comingStatus = map[string]bool{"pending": true, "approved": true, "signed_in": true, "listed": true}
+// approval, sign-in, the tools' listing or their registering in KIFF
+// (connecting, seconds from connected) is still to come. Any other state that
+// isn't known to KIFF (failed, disconnected, ending) won't connect as it is.
+var comingStatus = map[string]bool{"pending": true, "approved": true, "signed_in": true, "listed": true, "connecting": true}
+
+// knownStatus are the grant states whose tools KIFF declares: connected, and
+// needs_reconnect (the vendor ended the sign-in; the tools stay in KIFF, and
+// the owner signs in again). A Card naming one of their tools isn't refused
+// as undeclared, so the hint never tells Coach to request such a connection
+// again.
+var knownStatus = map[string]bool{"connected": true, "needs_reconnect": true}
 
 func isAre(n int) string {
 	if n == 1 {

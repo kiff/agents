@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/kiff/agents/run"
@@ -24,5 +25,40 @@ func TestEventsOnlyNeedsAtLeastOneEventAndNothingElse(t *testing.T) {
 		if got := eventsOnly(c.qs); got != c.want {
 			t.Errorf("%s: eventsOnly = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// A Called line outlives its run, and a session's view shows it: an argument
+// the tool's schema marks writeOnly or format password never stays in it, at
+// any depth, whatever its name. Everything else stays as the call sent it.
+func TestACalledLineHidesWhatTheSchemaMarksWriteOnly(t *testing.T) {
+	schema := []byte(`{"type":"object","properties":{
+		"user":{"type":"string"},
+		"pw":{"type":"string","format":"password"},
+		"token":{"type":"string"},
+		"auth":{"type":"object","properties":{"secret":{"type":"string","writeOnly":true},"realm":{"type":"string"}}}}}`)
+	got := string(withoutWriteOnly(schema, []byte(`{"user":"ana","pw":"hunter2","token":"t1","auth":{"secret":"s3","realm":"r"}}`)))
+	for _, gone := range []string{"hunter2", "s3"} {
+		if strings.Contains(got, gone) {
+			t.Fatalf("%q kept: %s", gone, got)
+		}
+	}
+	for _, kept := range []string{`"user":"ana"`, `"token":"t1"`, `"realm":"r"`, `"pw":"[hidden]"`, `"secret":"[hidden]"`} {
+		if !strings.Contains(got, kept) {
+			t.Fatalf("want %s in %s", kept, got)
+		}
+	}
+	// Nothing marked, or nothing to read: the input as it was, byte for byte.
+	same := `{"user":"ana", "token":"t1"}`
+	if got := string(withoutWriteOnly(schema, []byte(same))); got != same {
+		t.Fatalf("unmarked input changed: %s", got)
+	}
+	for _, in := range []string{`[1,2]`, `"x"`, `not json`} {
+		if got := string(withoutWriteOnly(schema, []byte(in))); got != in {
+			t.Fatalf("%s became %s", in, got)
+		}
+	}
+	if got := string(withoutWriteOnly([]byte(`nope`), []byte(`{"pw":"x"}`))); got != `{"pw":"x"}` {
+		t.Fatalf("an unreadable schema changed the input: %s", got)
 	}
 }

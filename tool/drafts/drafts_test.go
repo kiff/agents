@@ -670,8 +670,15 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 			t.Errorf("%s: %q", st, r.Text)
 		}
 	}
-	// Each state on the way still waits: approved, signed in, listed.
-	for _, st := range []string{"approved", "signed_in", "listed"} {
+	// A connection whose sign-in the vendor ended keeps its tools in KIFF: they're known names, and it's never
+	// "requested again", nor waiting.
+	r = call(lists{all: []tool.GrantTools{{Status: "needs_reconnect", Names: []string{"browse_open_1tsw"}}}}, `[{"id":"c0","grants":[{"action":"browse_open_1tsw"},{"action":"browse_act"}]}]`)
+	if strings.Contains(r.Text, "browse_open_1tsw is") || strings.Contains(r.Text, "Request that connection again") || strings.Contains(r.Text, "waits for the owner") ||
+		!strings.Contains(r.Text, "browse_act is none of this taf's tools, whose names are browse_open_1tsw") {
+		t.Errorf("needs_reconnect: %q", r.Text)
+	}
+	// Each state on the way still waits: approved, signed in, listed, and connecting (its tools being registered).
+	for _, st := range []string{"approved", "signed_in", "listed", "connecting"} {
 		r = call(lists{all: []tool.GrantTools{{Status: st, Names: []string{"browse_open_1tsw"}}}}, `[{"id":"c0","grants":[{"action":"browse_open_1tsw"}]}]`)
 		if !strings.Contains(r.Text, "isn't connected yet") {
 			t.Errorf("%s: %q", st, r.Text)
