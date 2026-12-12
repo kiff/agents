@@ -214,3 +214,70 @@ func TestAChromeNameNotOnThePairedListIsRefusedByPlanque(t *testing.T) {
 		t.Fatalf("the paired Chrome: %s", text)
 	}
 }
+
+// Under the Card limits, a Chrome job names only the sites it writes on, with
+// their kinds in acts, or none when it only reads; it never sends a scope.
+// Each refusal is the tool's own, so none reaches planque.
+func TestAChromeJobUnderTheCardLimitsNamesItsWriteSitesAndNeverAScope(t *testing.T) {
+	var got map[string]any
+	reached := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached++
+		body, _ := io.ReadAll(r.Body)
+		got = nil
+		_ = json.Unmarshal(body, &got)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(`{"grant":{"id":"grt_named","status":"pending"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+	ask := func(browser string) (string, bool) {
+		return call(t, tl, `{"action":"request","entry":"browser@1","agent":"a1","taf_name":"T","browser":`+browser+`,"tools":[{"tool":"browse_open","title":"Open a page"}]}`)
+	}
+
+	// The named sites and their kinds go to planque as Coach wrote them.
+	if text, isErr := ask(`{"sites":["shop.example","mail.example"],"acts":{"shop.example":["sign_in","submit"],"mail.example":[]},"driver":"extension"}`); isErr || !strings.Contains(text, "grt_named") {
+		t.Fatalf("named sites: %s", text)
+	}
+	b, _ := got["browser"].(map[string]any)
+	acts, _ := b["acts"].(map[string]any)
+	if len(acts) != 2 || len(acts["shop.example"].([]any)) != 2 || len(acts["mail.example"].([]any)) != 0 {
+		t.Fatalf("sent: %v", got)
+	}
+	// A job that only reads names none, in the owner's Chrome: planque decides.
+	if text, isErr := ask(`{"sites":[],"driver":"extension"}`); isErr {
+		t.Fatalf("a read-only Chrome job: %s", text)
+	}
+
+	reached = 0
+	for name, browser := range map[string]string{
+		"a scope":                    `{"sites":["shop.example"],"scope":"full","driver":"extension"}`,
+		"a scope with no sites":      `{"sites":[],"scope":"full","driver":"extension"}`,
+		"an empty scope":             `{"sites":["shop.example"],"scope":"","driver":"extension"}`,
+		"no sites, hosted":           `{"sites":[]}`,
+		"acts, hosted":               `{"sites":["shop.example"],"acts":{"shop.example":["submit"]}}`,
+		"a site acts doesn't name":   `{"sites":["shop.example"],"acts":{"other.example":["submit"]},"driver":"extension"}`,
+		"a purchase":                 `{"sites":["shop.example"],"acts":{"shop.example":["purchase"]},"driver":"extension"}`,
+		"a kind twice":               `{"sites":["shop.example"],"acts":{"shop.example":["submit","submit"]},"driver":"extension"}`,
+		"kinds that aren't a list":   `{"sites":["shop.example"],"acts":{"shop.example":"submit"},"driver":"extension"}`,
+		"a null list of kinds":       `{"sites":["shop.example"],"acts":{"shop.example":null},"driver":"extension"}`,
+		"acts that aren't an object": `{"sites":["shop.example"],"acts":["submit"],"driver":"extension"}`,
+	} {
+		text, isErr := ask(browser)
+		if !isErr {
+			t.Errorf("%s: %s", name, text)
+		}
+		if strings.Contains(name, "scope") && text != planque.NoScope {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+	if reached != 0 {
+		t.Fatalf("a refused ask reached planque %d times", reached)
+	}
+
+	spec := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec()
+	if !strings.Contains(spec.Description, "never a scope") || !strings.Contains(string(spec.InputSchema), `"acts":{"type":"object"`) {
+		t.Errorf("the description or the schema doesn't name acts")
+	}
+}

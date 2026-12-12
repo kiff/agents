@@ -617,11 +617,11 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 			if q.Answered.IsZero() {
 				oc = OutcomeNotCame
 			}
-			if err := recordCalled(rec, nil, h.Tool, q.Input, oc, ""); err != nil {
+			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, q.Input, oc, ""); err != nil {
 				return base, history, err
 			}
 		default:
-			if err := recordCalled(rec, nil, h.Tool, requirementInput(r, h.CallID), outcome(h, requirementAnswer(r, h.CallID)), reasonOf(h)); err != nil {
+			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, requirementInput(r, h.CallID), outcome(h, requirementAnswer(r, h.CallID)), reasonOf(h)); err != nil {
 				return base, history, err
 			}
 		}

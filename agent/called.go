@@ -157,7 +157,80 @@ func recordCalled(rec *session.Recording, t tool.Tool, name string, input json.R
 	if t != nil && t.Access() == tool.Own {
 		return nil
 	}
+	if t != nil {
+		input = withoutWriteOnly(t.Spec().InputSchema, input)
+	}
 	return rec.Record(session.Called, CalledBody{Tool: name, Input: cutInput(input), Outcome: oc, Reason: reason})
+}
+
+// HiddenValue stands in a Called line for an argument the tool's schema marks
+// as never read back: a password or a secret the caller set.
+const HiddenValue = "[hidden]"
+
+// withoutWriteOnly is input with each argument the tool's input schema marks
+// writeOnly, or format password, replaced by HiddenValue, at any depth of
+// its object properties and array items. A Called line outlives its run and a session's view
+// shows it, so a password the call set never stays there. Decided by the
+// schema's marks, never by an argument's name. Input that isn't an object,
+// or a schema that can't be read, is kept as it was.
+func withoutWriteOnly(schema, input json.RawMessage) json.RawMessage {
+	var sch map[string]any
+	var in map[string]any
+	if json.Unmarshal(schema, &sch) != nil || json.Unmarshal(input, &in) != nil {
+		return input
+	}
+	if !hideWriteOnly(sch, in) {
+		return input
+	}
+	out, err := json.Marshal(in)
+	if err != nil {
+		return input
+	}
+	return out
+}
+
+// hideWriteOnly hides in place what sch marks, and says whether it hid any.
+func hideWriteOnly(sch, in map[string]any) bool {
+	props, _ := sch["properties"].(map[string]any)
+	hid := false
+	for name, v := range in {
+		p, _ := props[name].(map[string]any)
+		if p == nil {
+			continue
+		}
+		if out, ok := hideMarked(p, v); ok {
+			in[name] = out
+			hid = true
+		}
+	}
+	return hid
+}
+
+// hideMarked is v with what its schema p marks hidden, and whether any was:
+// v itself when p marks it, an object's properties, and each item of an
+// array against p's items, at any depth.
+func hideMarked(p map[string]any, v any) (any, bool) {
+	if p["writeOnly"] == true || p["format"] == "password" {
+		return HiddenValue, true
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		return x, hideWriteOnly(p, x)
+	case []any:
+		items, _ := p["items"].(map[string]any)
+		if items == nil {
+			return x, false
+		}
+		hid := false
+		for i, item := range x {
+			if out, ok := hideMarked(items, item); ok {
+				x[i] = out
+				hid = true
+			}
+		}
+		return x, hid
+	}
+	return v, false
 }
 
 // reasonOf is why a call wasn't done, from its result, for its Called

@@ -187,8 +187,13 @@ const (
 	KeptRead EventKind = "kept_read"
 	// Called is one call a run made to a tool outside the agent and what came
 	// of it, in words (agent.CalledBody), kept like the agent's messages: a
-	// chat's next runs read it, after the call's own events are gone. Only
-	// the runner reads it; a view of the session has the call's own events.
+	// chat's next runs read it, after the call's own events are gone. A view
+	// of the session has it too: a call's own events (tool_call, tool_result)
+	// are kept only until its run ends, so once it ended, this line is all a
+	// reader has of the call (tafs cloud folds a note its calls followed, and
+	// says why a call wasn't done). It holds no more than the call's own
+	// tool_call showed while the run went: its tool, its input cut to
+	// CalledInputMax, what came of it, and a failure's reason.
 	Called EventKind = "called"
 	// Answered is the owner's answer to a card the agent showed, recorded
 	// when the run goes on with it (agent.AnsweredBody), kept like the
@@ -245,7 +250,7 @@ func Shown(events []Event) []Event {
 
 // RunnerOnly reports whether only the runner reads events of kind: no view
 // of a session shows them (Shown).
-func RunnerOnly(kind EventKind) bool { return kind == KeptRead || kind == Called }
+func RunnerOnly(kind EventKind) bool { return kind == KeptRead }
 
 // SortEvents puts a session's events in the order a Store returns them: run by
 // run, each in Seq order, the runs in the order of their first event.

@@ -280,3 +280,60 @@ func TestARunWithAnApprovedHoldBeforeItsWaitIsntToldNobodyApproved(t *testing.T)
 		t.Errorf("the record no longer lists the approved refund: %q", said[0])
 	}
 }
+
+// A call whose outcome came later, as an app's event, is recorded on the
+// continue with its tool, so its Called line hides what the schema marks
+// format password, as the line written before the pause did. Planted: the
+// event's Called line written without its tool keeps the password here.
+func TestAnEventsCalledLineHidesAPassword(t *testing.T) {
+	reply := &fakeTool{name: "desk_reply", access: tool.Write, gateway: true, result: tool.Result{Text: "sent"},
+		schema: json.RawMessage(`{"type":"object","properties":{"ticket":{"type":"string"},"pw":{"type":"string","format":"password"}}}`)}
+	m := &script{replies: []model.Reply{say("Over.")}}
+	store := memory.New()
+	rec, err := session.NewRecorder(store, session.DefaultPolicy(30*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAgent(m, reply)
+	ctx := member()
+	s, err := rec.Open(ctx, "t1", "rae", session.KindRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := json.RawMessage(`{"ticket":"T-1","pw":"hunter2"}`)
+	paused := model.Message{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c1", Tool: "desk_reply", Input: input}}}
+	stored := run.Run{ID: "r1", Tenant: "t1", Agent: "rae", Session: s.ID, Status: run.Running, Input: "Answer the ticket.",
+		Requirements: []run.Requirement{{Kind: run.KindEvent, CallID: "c1", Tool: "desk_reply", Input: input, Answered: time.Now()}},
+		Paused:       &run.Turn{Reply: paused}}
+	r, err := rec.Start(ctx, s, "r1", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := agent.Continue(ctx, a, r, nil, stored, []agent.ToolResultBody{{CallID: "c1", Tool: "desk_reply", Result: tool.Result{Text: "The outcome of this call came later, as the DESK_REPLY_DELIVERED event: {}"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, events, err := store.ReadRun(ctx, "t1", s.ID, "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range events {
+		if e.Kind != session.Called {
+			continue
+		}
+		n++
+		var b agent.CalledBody
+		if err := json.Unmarshal(e.Body, &b); err != nil {
+			t.Fatal(err)
+		}
+		if b.Outcome != agent.OutcomeCame || strings.Contains(string(b.Input), "hunter2") || !strings.Contains(string(b.Input), `"pw":"[hidden]"`) {
+			t.Errorf("%s %s: %s", b.Tool, b.Outcome, b.Input)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d Called lines, want the event's one", n)
+	}
+}

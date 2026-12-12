@@ -69,11 +69,15 @@ type fakeTool struct {
 	access  tool.Access
 	gateway bool
 	result  tool.Result
+	schema  json.RawMessage // its input schema; none, a plain object
 	calls   int
 	mu      sync.Mutex
 }
 
 func (f *fakeTool) Spec() model.ToolSpec {
+	if f.schema != nil {
+		return model.ToolSpec{Name: f.name, InputSchema: f.schema}
+	}
 	return model.ToolSpec{Name: f.name, InputSchema: json.RawMessage(`{"type":"object"}`)}
 }
 func (f *fakeTool) Access() tool.Access { return f.access }
@@ -2218,6 +2222,56 @@ func TestAContinuedRunKnowsHowItsHeldCallsEnded(t *testing.T) {
 				t.Fatalf("outcomes after the resume: %v", got)
 			}
 		})
+	}
+}
+
+// A held call's Called lines hide what its schema marks writeOnly or format
+// password, before the pause and after the owner's answer alike: the lines a
+// continued run writes outlive it, and a session's view shows them. Planted:
+// a continued run's Called line written without its tool, or recordCalled
+// not hiding, keeps the password here.
+func TestAContinuedRunsCalledLinesHideAPassword(t *testing.T) {
+	store := memory.New()
+	rec, err := session.NewRecorder(store, session.DefaultPolicy(30*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refund := heldRefund()
+	refund.schema = json.RawMessage(`{"type":"object","properties":{"charge":{"type":"string"},"pw":{"type":"string","format":"password"}}}`)
+	m := &script{replies: []model.Reply{use("c2", "stripe_refund", `{"charge":"ch_1","pw":"hunter2"}`), say("Waiting for you."), say("Refunded ch_1.")}}
+	a := newAgent(m, refund)
+	stored, s := paused(t, store, rec, a)
+	ctx := context.Background()
+	r, err := rec.Resume(ctx, s, stored.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := agent.Continue(ctx, a, r, nil, stored, approved(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, events, err := store.ReadRun(ctx, "t1", s.ID, stored.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outcomes []string
+	for _, e := range events {
+		if e.Kind != session.Called {
+			continue
+		}
+		var b agent.CalledBody
+		if err := json.Unmarshal(e.Body, &b); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b.Input), "hunter2") || !strings.Contains(string(b.Input), `"pw":"[hidden]"`) || !strings.Contains(string(b.Input), `"charge":"ch_1"`) {
+			t.Errorf("%s %s: %s", b.Tool, b.Outcome, b.Input)
+		}
+		outcomes = append(outcomes, b.Outcome)
+	}
+	if !equal(outcomes, []string{agent.OutcomeHeld, agent.OutcomeDone}) {
+		t.Fatalf("Called lines before the pause and after the owner's answer: %v", outcomes)
 	}
 }
 
