@@ -49,6 +49,11 @@ jobs:
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
+          # The test account has KIFF's mark (K4 and KIFF's default deny), so
+          # planque lists every operation and KIFF asks for the unreviewed
+          # ones: the read-back holds to that (describe.go). Set it to 0 if
+          # the mark comes off.
+          E2E_ACCOUNT_MARKED: "1"
         run: go run ./cmd/e2e -describe "$APP"
       - name: Each fake app's key against live planque's reviewed rows
         if: ${{ inputs.app == 'keys' }}
