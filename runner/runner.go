@@ -78,6 +78,10 @@ const (
 	// (show.AskOwner) for run.ReplyWait, and no answer came, so it stopped
 	// waiting: never "done", and nothing it waited on was collected.
 	FailedNoReply = "no one answered its question within 24 hours, so it stopped waiting"
+	// FailedNoReplyNextRun: a run a schedule started waited on its question
+	// until that schedule's next run (Runner.NextFiring), and no answer came
+	// before it, so it stopped waiting; the next run goes on by itself.
+	FailedNoReplyNextRun = "no one answered its question before the job's next run, so it stopped waiting"
 	// FailedHalted: the agent, or its tenant, was halted before the run
 	// started or went on from a pause.
 	FailedHalted = "the agent is halted, so the run didn't go on"
@@ -149,6 +153,12 @@ type Runner struct {
 	Allowance func(ctx context.Context, tenant, agent string) (allowed bool, why string, plan model.Plan, err error)
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// NextFiring, when set, is when the schedule that started a run fires
+	// next after a time: the zero time when it's off, gone or never fires
+	// again, or can't be read. A question in a run a schedule started waits
+	// until then rather than run.ReplyWait (the owner's 8b: the job says how
+	// long it waits, not a fixed 24 hours). Nil, or the zero time: ReplyWait.
+	NextFiring func(ctx context.Context, tenant, agent, schedule string, after time.Time) time.Time
 	// Log, when set, gets one line per run that starts: where its start
 	// went, step by step, in milliseconds, and whether it was this
 	// process's first (cold). Never an id, an input or a word.
@@ -597,6 +607,8 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	// cancelled, not as lapsed.
 	if paused && !r.Cancel && !x.halted && !x.noAccess && slices.ContainsFunc(r.Requirements, func(q run.Requirement) bool { return q.Lapsed(rn.now()) }) {
 		x.lapsed = true
+		// A scheduled run's question that waited until the job's next run says so.
+		x.lapsedNextRun = slices.ContainsFunc(r.Requirements, func(q run.Requirement) bool { return q.UntilNextRun && q.Lapsed(rn.now()) })
 		if r, err = x.save(ctx, func(n *run.Run) error { n.Cancel = true; return nil }); err != nil {
 			return x.notRun(ctx, r, true, nil, "", err)
 		}
@@ -1120,7 +1132,10 @@ type execution struct {
 	unread []int
 	// notAgain are the run's calls the owner didn't approve, this pause's
 	// included: stored on the run when it stops, so they hold for all of it.
-	notAgain []run.Call
+	// lapsedNextRun: the lapsed question waited until its schedule's next
+	// run (run.Requirement.UntilNextRun), so the stop says so.
+	lapsedNextRun bool
+	notAgain      []run.Call
 	// halted: the agent was halted when this paused run was claimed, so its
 	// held calls aren't collected, and it ends
 	// CANCELLED saying so.
@@ -1422,7 +1437,7 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 		r, err := x.saveStop(ctx, func(n *run.Run) error {
 			before = *n
 			n.Status, n.Stop, n.Output, n.Error = run.Paused, string(out.Stop), out.Text, ""
-			n.Cost, n.Turns, n.Tokens, n.Requirements, n.Paused = out.Cost, out.Turns, out.Tokens, out.Requirements, out.Turn
+			n.Cost, n.Turns, n.Tokens, n.Requirements, n.Paused = out.Cost, out.Turns, out.Tokens, x.rn.untilNextRun(ctx, *n, out.Requirements, now), out.Turn
 			ranOn(n, out.Source, out.Region)
 			n.Retries, n.Retry = 0, time.Time{} // a new pause: the sweep's backoff starts again
 			n.Done, n.Sent = run.AddDone(n.Done, out.Done...), n.Sent+out.Sent
@@ -1485,6 +1500,9 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 				n.Error = FailedNoAccess
 			case x.lapsed:
 				n.Error = FailedNoReply
+				if x.lapsedNextRun {
+					n.Error = FailedNoReplyNextRun
+				}
 			}
 		default:
 			n.Status, n.Stop, n.Output, n.Refusal = run.Completed, string(out.Stop), out.Text, out.Refusal
@@ -1657,4 +1675,29 @@ func steeredSaid(r run.Run, m run.Steering) string {
 		return ""
 	}
 	return m.Said
+}
+
+// untilNextRun gives a scheduled run's open questions the wait the job says:
+// until the schedule that started it fires next (NextFiring), marked
+// UntilNextRun. A run started any other way, a schedule whose next firing
+// isn't known or isn't later than now, or no NextFiring: as they are
+// (run.ReplyWait). Cards and held calls are never changed.
+func (rn *Runner) untilNextRun(ctx context.Context, r run.Run, reqs []run.Requirement, now time.Time) []run.Requirement {
+	if rn.NextFiring == nil || r.Trigger != run.BySchedule || r.Source == "" {
+		return reqs
+	}
+	if !slices.ContainsFunc(reqs, func(q run.Requirement) bool { return q.Reply && q.Card() && q.Answered.IsZero() }) {
+		return reqs
+	}
+	next := rn.NextFiring(ctx, r.Tenant, r.Agent, r.Source, now)
+	if next.IsZero() || !next.After(now) {
+		return reqs
+	}
+	out := slices.Clone(reqs)
+	for i := range out {
+		if out[i].Reply && out[i].Card() && out[i].Answered.IsZero() {
+			out[i].Expires, out[i].UntilNextRun = next.UTC(), true
+		}
+	}
+	return out
 }

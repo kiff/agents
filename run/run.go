@@ -544,6 +544,10 @@ type Requirement struct {
 	// stops, saying it stopped waiting, rather than going on without one
 	// (Lapsed).
 	Reply bool `json:"reply,omitempty"`
+	// UntilNextRun marks a question in a run a schedule started that waits
+	// until that schedule's next firing (its Expires), not ReplyWait: the
+	// job says how long it waits. Set only with Reply.
+	UntilNextRun bool `json:"until_next_run,omitempty"`
 	// Wait is what an event's requirement (KindEvent) waits for: the grant
 	// and event the outcome comes on, and the key that event carries. The
 	// event is matched to the run by (tenant, grant, event, key) and
@@ -635,7 +639,9 @@ func OperationOf(run, callID string, input json.RawMessage) string {
 const CardWait = 7 * 24 * time.Hour
 
 // ReplyWait is how long a taf's question waits for the person's answer: the
-// owner's 24 hours (study 2). Then the run stops.
+// owner's 24 hours (study 2). Then the run stops. A question in a run a
+// schedule started waits until that schedule's next firing instead
+// (Requirement.UntilNextRun, runner.Runner.NextFiring), when it's known.
 const ReplyWait = 24 * time.Hour
 
 // Lapsed reports whether r is a taf's question that stopped waiting with no

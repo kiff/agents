@@ -576,6 +576,20 @@ func agentAtWork(runs run.Runs) func(ctx context.Context, f schedule.Firing) (bo
 	}
 }
 
+// nextFiring is when the tenant's schedule fires next after a time, for
+// runner.Runner.NextFiring: the zero time when it's gone, belongs to another
+// agent, is off, never fires again or can't be read, so the question keeps
+// run.ReplyWait.
+func nextFiring(store schedule.Schedules) func(ctx context.Context, tenant, agent, id string, after time.Time) time.Time {
+	return func(ctx context.Context, tenant, agent, id string, after time.Time) time.Time {
+		s, err := store.Get(ctx, tenant, id)
+		if err != nil || s.Agent != agent {
+			return time.Time{}
+		}
+		return s.Next(after)
+	}
+}
+
 // busyLook is how many of an agent's newest runs agentAtWork reads: a run at
 // work is among the newest, since the tenant's runs going at once are capped.
 const busyLook = 20
