@@ -135,6 +135,7 @@ type config struct {
 	log                                             io.Writer
 	transcript                                      io.Writer // each step's details, also in CI (-transcript); nil: none
 	recipe                                          *recipe   // -recipe: the owner says a recipe's words alone, on the desk, and the taf is graded against its card
+	accountMarked                                   bool      // E2E_ACCOUNT_MARKED=1: the test account has KIFF's mark (K4 and KIFF's default deny), for -describe
 }
 
 // redacting writes what the test says with what it learns (the account,
@@ -606,6 +607,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		cfg.route = true
 	}
 	cfg.planque = env("E2E_PLANQUE")
+	cfg.accountMarked = env("E2E_ACCOUNT_MARKED") == "1"
 	if cfg.planque == "" {
 		cfg.planque = "https://planque.kiff.dev"
 	}

@@ -47,7 +47,7 @@ func TestDescribeReadBackHoldsTheListingToTheReviewedOperations(t *testing.T) {
 
 	f := &fakeDescribe{answer: listing("listRows", "getSheet")}
 	var out bytes.Buffer
-	if err := describeReadBack(context.Background(), f, root, "sheets", sheets, &out); err != nil {
+	if err := describeReadBack(context.Background(), f, root, "sheets", sheets, false, &out); err != nil {
 		t.Fatalf("the reviewed operations, in another order: %v\n%s", err, out.String())
 	}
 	var asked struct {
@@ -84,7 +84,7 @@ func TestDescribeReadBackHoldsTheListingToTheReviewedOperations(t *testing.T) {
 		"every operation, all": listing("appendRow", "getSheet", "listRows", "updateRow"),
 	} {
 		out.Reset()
-		if err := describeReadBack(context.Background(), &fakeDescribe{answer: answer}, root, "sheets", sheets, &out); err == nil {
+		if err := describeReadBack(context.Background(), &fakeDescribe{answer: answer}, root, "sheets", sheets, false, &out); err == nil {
 			t.Errorf("%s: held:\n%s", name, out.String())
 		}
 		if strings.Contains(out.String(), "equal,") {
@@ -94,8 +94,68 @@ func TestDescribeReadBackHoldsTheListingToTheReviewedOperations(t *testing.T) {
 			t.Errorf("%s: a refusal is said as one, and only a refusal:\n%s", name, out.String())
 		}
 	}
-	if err := describeReadBack(context.Background(), &fakeDescribe{err: errors.New("down")}, root, "sheets", sheets, &out); err == nil {
+	if err := describeReadBack(context.Background(), &fakeDescribe{err: errors.New("down")}, root, "sheets", sheets, false, &out); err == nil {
 		t.Error("no answer: held")
+	}
+}
+
+// On an account with KIFF's mark, planque lists every operation of the app and
+// holds none, since KIFF asks for every unreviewed call: the read-back holds
+// to that, so batch after batch a red is something new. Planque falling back
+// to its reviewed rows on the marked account (the mark lost), one operation
+// missing, or a held line beside a full listing, each fails it.
+func TestDescribeReadBackOnAMarkedAccountExpectsEveryOperation(t *testing.T) {
+	const root = "https://vendor.example/fake"
+	answer := func(held string, names ...string) tool.Result {
+		ops := make([]map[string]any, 0, len(names))
+		for _, n := range names {
+			ops = append(ops, map[string]any{"name": n, "title": "words of " + n, "arguments": []any{}})
+		}
+		ans := map[string]any{"title": "Mail", "servers": []string{root + "/mail/v1"}, "total": len(names), "operations": ops}
+		if held != "" {
+			ans["held"] = held
+		}
+		b, _ := json.Marshal(ans)
+		return tool.Result{Text: string(b)}
+	}
+	mail := describeApps["mail"]
+	var out bytes.Buffer
+	every := answer("", "sendMessage", "createDraft", "getMessage", "listMessages", "sendDraft")
+	if err := describeReadBack(context.Background(), &fakeDescribe{answer: every}, root, "mail", mail, true, &out); err != nil {
+		t.Fatalf("every operation, none held: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "mail: equal, the marked account's describe lists every operation and holds none") {
+		t.Errorf("the log:\n%s", out.String())
+	}
+	// The same full listing on an account without the mark is a red.
+	out.Reset()
+	if err := describeReadBack(context.Background(), &fakeDescribe{answer: every}, root, "mail", mail, false, &out); err == nil {
+		t.Errorf("unmarked, every operation listed: held:\n%s", out.String())
+	}
+	for name, a := range map[string]tool.Result{
+		"the reviewed rows only, the rest held": answer("3 operations planque holds on this server aren't listed: a request can't name them", "createDraft", "listMessages"),
+		"one operation missing":                 answer("", "createDraft", "getMessage", "listMessages", "sendDraft"),
+		"a held line beside a full listing":     answer("1 operations planque holds on this server aren't listed: a request can't name them", "sendMessage", "createDraft", "getMessage", "listMessages", "sendDraft"),
+		"a held line with no number":            answer("some operations are held", "sendMessage", "createDraft", "getMessage", "listMessages", "sendDraft"),
+		"a held line of only spaces":            answer(" \t ", "sendMessage", "createDraft", "getMessage", "listMessages", "sendDraft"),
+		"an operation the app doesn't have":     answer("", "sendMessage", "createDraft", "getMessage", "listMessages", "sendDraft", "deleteMailbox"),
+	} {
+		out.Reset()
+		if err := describeReadBack(context.Background(), &fakeDescribe{answer: a}, root, "mail", mail, true, &out); err == nil {
+			t.Errorf("marked, %s: held:\n%s", name, out.String())
+		}
+	}
+	// Unmarked, the reviewed rows with the rest said held still hold.
+	out.Reset()
+	reviewed := answer("3 operations planque holds on this server aren't listed: a request can't name them", "createDraft", "listMessages")
+	if err := describeReadBack(context.Background(), &fakeDescribe{answer: reviewed}, root, "mail", mail, false, &out); err != nil {
+		t.Errorf("unmarked, the reviewed rows: %v\n%s", err, out.String())
+	}
+	// Unmarked, a held count that isn't the rest fails.
+	out.Reset()
+	wrong := answer("1 operations planque holds on this server aren't listed: a request can't name them", "createDraft", "listMessages")
+	if err := describeReadBack(context.Background(), &fakeDescribe{answer: wrong}, root, "mail", mail, false, &out); err == nil {
+		t.Errorf("unmarked, 1 held of 3: held:\n%s", out.String())
 	}
 }
 
@@ -107,6 +167,12 @@ func TestDescribeAppsAreTheFakeVendorsFour(t *testing.T) {
 		names = append(names, n)
 		if !strings.HasPrefix(a.header, "X-") || !strings.HasSuffix(a.header, "-Key") || len(a.listed) == 0 {
 			t.Errorf("%s: %+v", n, a)
+		}
+		// Every reviewed operation is one the app describes.
+		for _, r := range a.listed {
+			if !slices.Contains(a.all, r) {
+				t.Errorf("%s reviews %s, which it doesn't describe", n, r)
+			}
 		}
 		for _, held := range []string{"appendRow", "updateRow", "getMessage", "sendMessage", "sendDraft", "send_invoice"} {
 			if slices.Contains(a.listed, held) {
