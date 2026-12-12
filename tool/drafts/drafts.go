@@ -132,12 +132,17 @@ type grantLister interface {
 func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 	connected := map[string]bool{}
 	waiting := map[string]string{}
+	gone := map[string]string{}
 	var named []string
 	for _, g := range grants {
 		for _, n := range g.Names {
 			k := strings.ToLower(strings.TrimSpace(n))
 			if g.Status == "connected" {
 				connected[k] = true
+			} else if !comingStatus[g.Status] {
+				if _, ok := gone[k]; !ok {
+					gone[k] = g.Status
+				}
 			} else if _, ok := waiting[k]; !ok {
 				waiting[k] = g.Status
 			}
@@ -146,7 +151,7 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 			}
 		}
 	}
-	var unknown, early []string
+	var unknown, early, ended, endedAs []string
 	pending := false
 	for _, c := range cards {
 		for _, g := range c.Grants {
@@ -160,23 +165,34 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 				}
 				continue
 			}
+			if st, ok := gone[k]; ok {
+				if !slices.Contains(ended, g.Action) {
+					ended = append(ended, g.Action)
+					endedAs = append(endedAs, st)
+				}
+				continue
+			}
 			if !slices.Contains(unknown, g.Action) {
 				unknown = append(unknown, g.Action)
 			}
 		}
 	}
 	for _, g := range grants {
-		if g.Status != "connected" {
+		if g.Status != "connected" && comingStatus[g.Status] {
 			pending = true
 		}
 	}
-	if len(unknown) == 0 && len(early) == 0 {
+	if len(unknown) == 0 && len(early) == 0 && len(ended) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	if len(early) > 0 {
 		fmt.Fprintf(&b, " %s %s on a connection that isn't connected yet: it waits for the owner, and KIFF knows a connection's tools only once it's connected. "+
 			"Show the owner its approval first, then draft the Cards once it's connected.", strings.Join(early, ", "), isAre(len(early)))
+	}
+	if len(ended) > 0 {
+		fmt.Fprintf(&b, " %s %s on a connection that won't connect as it is (%s): KIFF won't know its tools. "+
+			"Request that connection again, or draft the Cards without it.", strings.Join(ended, ", "), isAre(len(ended)), strings.Join(slices.Compact(slices.Sorted(slices.Values(endedAs))), ", "))
 	}
 	if len(unknown) > 0 {
 		fmt.Fprintf(&b, " %s %s none of this taf's tools", strings.Join(unknown, ", "), isAre(len(unknown)))
@@ -190,6 +206,11 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 	}
 	return b.String()
 }
+
+// comingStatus are the grant states on the way to connected: the owner's
+// approval, sign-in or the tools' listing is still to come. Any other state
+// that isn't connected (failed, disconnected, ending) won't connect as it is.
+var comingStatus = map[string]bool{"pending": true, "approved": true, "signed_in": true, "listed": true}
 
 func isAre(n int) string {
 	if n == 1 {

@@ -661,6 +661,22 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 	if !strings.Contains(r.Text, "browse_open_1tsw is none of this taf's tools, whose names are browse_open_hRMP, browse_read_hRMP") || strings.Contains(r.Text, "waits for the owner") {
 		t.Errorf("a suffix no grant has: %q", r.Text)
 	}
+	// A connection that is ending or failed never reads as waiting for the owner: it won't connect as it is.
+	for _, st := range []string{"ending", "failed", "disconnected"} {
+		ended := []tool.GrantTools{{Status: st, Names: []string{"browse_open_1tsw"}}, {Status: "connected", Names: []string{"browse_read_hRMP"}}}
+		r = call(lists{all: ended}, `[{"id":"c0","grants":[{"action":"browse_open_1tsw"},{"action":"browse_act"}]}]`)
+		if !strings.Contains(r.Text, "browse_open_1tsw is on a connection that won't connect as it is ("+st+")") || !strings.Contains(r.Text, "Request that connection again") ||
+			!strings.Contains(r.Text, "browse_act is none of this taf's tools") || strings.Contains(r.Text, "waits for the owner") || strings.Contains(r.Text, "connected yet") {
+			t.Errorf("%s: %q", st, r.Text)
+		}
+	}
+	// Each state on the way still waits: approved, signed in, listed.
+	for _, st := range []string{"approved", "signed_in", "listed"} {
+		r = call(lists{all: []tool.GrantTools{{Status: st, Names: []string{"browse_open_1tsw"}}}}, `[{"id":"c0","grants":[{"action":"browse_open_1tsw"}]}]`)
+		if !strings.Contains(r.Text, "isn't connected yet") {
+			t.Errorf("%s: %q", st, r.Text)
+		}
+	}
 	// Nothing to add: every action connected, planque can't be read, no lister, or not a 400.
 	for name, g := range map[string]tool.Granted{
 		"every action connected": lists{all: connected},
