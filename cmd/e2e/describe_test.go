@@ -137,6 +137,7 @@ func TestDescribeReadBackOnAMarkedAccountExpectsEveryOperation(t *testing.T) {
 		"one operation missing":                 answer("", "createDraft", "getMessage", "listMessages", "sendDraft"),
 		"a held line beside a full listing":     answer("1 operations planque holds on this server aren't listed: a request can't name them", "sendMessage", "createDraft", "getMessage", "listMessages", "sendDraft"),
 		"a held line with no number":            answer("some operations are held", "sendMessage", "createDraft", "getMessage", "listMessages", "sendDraft"),
+		"a held line of only spaces":            answer(" \t ", "sendMessage", "createDraft", "getMessage", "listMessages", "sendDraft"),
 		"an operation the app doesn't have":     answer("", "sendMessage", "createDraft", "getMessage", "listMessages", "sendDraft", "deleteMailbox"),
 	} {
 		out.Reset()

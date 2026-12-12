@@ -121,7 +121,11 @@ func describedHeld(text string) int {
 	if json.Unmarshal([]byte(text), &ans) != nil || ans.Held == "" {
 		return 0
 	}
-	n, err := strconv.Atoi(strings.Fields(ans.Held)[0])
+	f := strings.Fields(ans.Held)
+	if len(f) == 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(f[0])
 	if err != nil {
 		return -1
 	}
