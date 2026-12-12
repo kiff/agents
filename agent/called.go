@@ -157,7 +157,57 @@ func recordCalled(rec *session.Recording, t tool.Tool, name string, input json.R
 	if t != nil && t.Access() == tool.Own {
 		return nil
 	}
+	if t != nil {
+		input = withoutWriteOnly(t.Spec().InputSchema, input)
+	}
 	return rec.Record(session.Called, CalledBody{Tool: name, Input: cutInput(input), Outcome: oc, Reason: reason})
+}
+
+// HiddenValue stands in a Called line for an argument the tool's schema marks
+// as never read back: a password or a secret the caller set.
+const HiddenValue = "[hidden]"
+
+// withoutWriteOnly is input with each argument the tool's input schema marks
+// writeOnly, or format password, replaced by HiddenValue, at any depth of
+// its object properties. A Called line outlives its run and a session's view
+// shows it, so a password the call set never stays there. Decided by the
+// schema's marks, never by an argument's name. Input that isn't an object,
+// or a schema that can't be read, is kept as it was.
+func withoutWriteOnly(schema, input json.RawMessage) json.RawMessage {
+	var sch map[string]any
+	var in map[string]any
+	if json.Unmarshal(schema, &sch) != nil || json.Unmarshal(input, &in) != nil {
+		return input
+	}
+	if !hideWriteOnly(sch, in) {
+		return input
+	}
+	out, err := json.Marshal(in)
+	if err != nil {
+		return input
+	}
+	return out
+}
+
+// hideWriteOnly hides in place what sch marks, and says whether it hid any.
+func hideWriteOnly(sch, in map[string]any) bool {
+	props, _ := sch["properties"].(map[string]any)
+	hid := false
+	for name, v := range in {
+		p, _ := props[name].(map[string]any)
+		if p == nil {
+			continue
+		}
+		if p["writeOnly"] == true || p["format"] == "password" {
+			in[name] = HiddenValue
+			hid = true
+			continue
+		}
+		if sub, ok := v.(map[string]any); ok && hideWriteOnly(p, sub) {
+			hid = true
+		}
+	}
+	return hid
 }
 
 // reasonOf is why a call wasn't done, from its result, for its Called

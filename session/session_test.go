@@ -571,15 +571,20 @@ func TestSpeedOf(t *testing.T) {
 	}
 }
 
-// What only the runner reads, a kept read and a call's line, is in no view of
-// a session.
+// What only the runner reads, a kept read, is in no view of a session. A
+// call's line is: once its run ended, it's all a reader has of the call
+// (12 Dec: a note before a run's calls reached the person's chat, since the
+// view kept neither the call's own events nor this line).
 func TestShownLeavesOutWhatOnlyTheRunnerReads(t *testing.T) {
 	events := []session.Event{{Kind: session.OwnerMessage}, {Kind: session.KeptRead}, {Kind: session.Called}, {Kind: session.AgentMessage}}
 	var kinds []session.EventKind
 	for _, e := range session.Shown(events) {
 		kinds = append(kinds, e.Kind)
 	}
-	if !slices.Equal(kinds, []session.EventKind{session.OwnerMessage, session.AgentMessage}) {
+	if !slices.Equal(kinds, []session.EventKind{session.OwnerMessage, session.Called, session.AgentMessage}) {
 		t.Fatalf("shown %v", kinds)
+	}
+	if !session.RunnerOnly(session.KeptRead) || session.RunnerOnly(session.Called) {
+		t.Fatal("only a kept read is the runner's alone")
 	}
 }
