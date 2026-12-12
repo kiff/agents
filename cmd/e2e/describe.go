@@ -61,6 +61,11 @@ func runDescribe(ctx context.Context, apiBase, planqueBase string, cfg config, a
 	if !ok {
 		return fmt.Errorf("-describe takes sheets, desk, mail or billing, not %q", app)
 	}
+	mark := "off"
+	if cfg.accountMarked {
+		mark = "on"
+	}
+	fmt.Fprintf(out, "%s: KIFF's mark on the test account: %s (E2E_ACCOUNT_MARKED)\n", app, mark)
 	if cfg.vendor == "" || cfg.setupKey == "" {
 		return errors.New("-describe: E2E_VENDOR and E2E_SETUP_KEY are required")
 	}
