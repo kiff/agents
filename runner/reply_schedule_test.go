@@ -64,7 +64,9 @@ func TestAQuestionKeepsADayWhenTheJobsNextRunIsntKnown(t *testing.T) {
 		"schedule off or gone":  {server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Source: "gone"}, func(time.Time) time.Time { return time.Time{} }, true},
 		"next firing not later": {server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Source: "daily"}, func(now time.Time) time.Time { return now }, true},
 		"started by its owner":  {server.Start{Requester: ana}, func(now time.Time) time.Time { return now.Add(time.Hour) }, true},
-		"no NextFiring":         {server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Source: "daily"}, nil, false},
+		// An event's run names its event as Source: only the trigger keeps it from the schedule's wait.
+		"started by an event": {server.Start{Tenant: "t1", Agent: "rae", Trigger: run.ByEvent, Source: "evt_1"}, func(now time.Time) time.Time { return now.Add(time.Hour) }, true},
+		"no NextFiring":       {server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Source: "daily"}, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, use("s1", "show", sizeQuestion), say("Which size did you mean?"), say("I'll guess Medium."))
