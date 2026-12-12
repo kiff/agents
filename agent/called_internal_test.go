@@ -48,6 +48,22 @@ func TestACalledLineHidesWhatTheSchemaMarksWriteOnly(t *testing.T) {
 			t.Fatalf("want %s in %s", kept, got)
 		}
 	}
+	// An array's items are read against its schema's items, at any depth.
+	arr := []byte(`{"type":"object","properties":{
+		"users":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"password":{"type":"string","writeOnly":true}}}},
+		"pins":{"type":"array","items":{"type":"string","format":"password"}},
+		"tags":{"type":"array","items":{"type":"string"}}}}`)
+	got = string(withoutWriteOnly(arr, []byte(`{"users":[{"name":"ana","password":"p1"},{"name":"bo","password":"p2"}],"pins":["1234"],"tags":["x"]}`)))
+	for _, gone := range []string{"p1", "p2", "1234"} {
+		if strings.Contains(got, gone) {
+			t.Fatalf("%q kept: %s", gone, got)
+		}
+	}
+	for _, kept := range []string{`"name":"ana"`, `"name":"bo"`, `"password":"[hidden]"`, `"pins":["[hidden]"]`, `"tags":["x"]`} {
+		if !strings.Contains(got, kept) {
+			t.Fatalf("want %s in %s", kept, got)
+		}
+	}
 	// Nothing marked, or nothing to read: the input as it was, byte for byte.
 	same := `{"user":"ana", "token":"t1"}`
 	if got := string(withoutWriteOnly(schema, []byte(same))); got != same {

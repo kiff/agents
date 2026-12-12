@@ -169,7 +169,7 @@ const HiddenValue = "[hidden]"
 
 // withoutWriteOnly is input with each argument the tool's input schema marks
 // writeOnly, or format password, replaced by HiddenValue, at any depth of
-// its object properties. A Called line outlives its run and a session's view
+// its object properties and array items. A Called line outlives its run and a session's view
 // shows it, so a password the call set never stays there. Decided by the
 // schema's marks, never by an argument's name. Input that isn't an object,
 // or a schema that can't be read, is kept as it was.
@@ -198,16 +198,39 @@ func hideWriteOnly(sch, in map[string]any) bool {
 		if p == nil {
 			continue
 		}
-		if p["writeOnly"] == true || p["format"] == "password" {
-			in[name] = HiddenValue
-			hid = true
-			continue
-		}
-		if sub, ok := v.(map[string]any); ok && hideWriteOnly(p, sub) {
+		if out, ok := hideMarked(p, v); ok {
+			in[name] = out
 			hid = true
 		}
 	}
 	return hid
+}
+
+// hideMarked is v with what its schema p marks hidden, and whether any was:
+// v itself when p marks it, an object's properties, and each item of an
+// array against p's items, at any depth.
+func hideMarked(p map[string]any, v any) (any, bool) {
+	if p["writeOnly"] == true || p["format"] == "password" {
+		return HiddenValue, true
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		return x, hideWriteOnly(p, x)
+	case []any:
+		items, _ := p["items"].(map[string]any)
+		if items == nil {
+			return x, false
+		}
+		hid := false
+		for i, item := range x {
+			if out, ok := hideMarked(items, item); ok {
+				x[i] = out
+				hid = true
+			}
+		}
+		return x, hid
+	}
+	return v, false
 }
 
 // reasonOf is why a call wasn't done, from its result, for its Called
