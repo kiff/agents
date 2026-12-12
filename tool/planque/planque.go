@@ -926,6 +926,47 @@ func (t *Tool) AgentTools(ctx context.Context, agent string) ([][]string, bool, 
 	return grants, true, nil
 }
 
+// AgentGrantTools is each of agent's grants in every state, with the KIFF
+// name of each of its tools, leaving out its own reads (setup_reads) and any
+// tool listed with no KIFF name: what a Card may name once the grant is
+// connected (tool.GrantTools).
+func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantTools, error) {
+	if !pathSafe(agent) {
+		return nil, fmt.Errorf("planque: an agent id that can't be in a path")
+	}
+	raw, refused, err := t.do(ctx, http.MethodGet, "/v1/accounts/"+url.PathEscape(t.tenant)+"/agents/"+url.PathEscape(agent)+"/grants", nil)
+	if err != nil {
+		return nil, err
+	}
+	if refused != nil {
+		return nil, fmt.Errorf("planque: %s", refused.Text)
+	}
+	var list struct {
+		Grants []struct {
+			Status string `json:"status"`
+			Tools  []struct {
+				Name       string `json:"name"`
+				SetupReads *bool  `json:"setup_reads"`
+			} `json:"tools"`
+		} `json:"grants"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("planque: an agent's grants: %w", err)
+	}
+	out := make([]tool.GrantTools, 0, len(list.Grants))
+	for _, g := range list.Grants {
+		gt := tool.GrantTools{Status: g.Status}
+		for _, tl := range g.Tools {
+			if (tl.SetupReads != nil && *tl.SetupReads) || tl.Name == "" || slices.Contains(gt.Names, tl.Name) {
+				continue
+			}
+			gt.Names = append(gt.Names, tl.Name)
+		}
+		out = append(out, gt)
+	}
+	return out, nil
+}
+
 // grant calls planque and answers with the grant it returns.
 func (t *Tool) grant(ctx context.Context, method, path string, body []byte) (tool.Result, error) {
 	raw, refused, err := t.do(ctx, method, path, body)

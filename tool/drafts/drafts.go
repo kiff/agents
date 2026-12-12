@@ -113,6 +113,91 @@ type holder interface {
 	AgentHolds(ctx context.Context, agent string) (bool, error)
 }
 
+// grantLister is a planque that lists an agent's grants in every state, with
+// their tools' KIFF names (planque.Tool.AgentGrantTools).
+type grantLister interface {
+	AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantTools, error)
+}
+
+// undeclaredHint is what follows KIFF's refusal of a draft whose Cards name
+// an action that is none of the taf's connected tools, as planque lists them:
+// the tools' real names, and which connection still waits for the owner. KIFF
+// declares a connection's tools only once it's connected, so a Card drafted
+// before then, or naming a tool by its vendor's name (browse_act for
+// browse_act_4vxj), is refused as an action not declared, and the model
+// retried with guessed names (12 Dec: three drafts before the owner's Chrome
+// connection was approved). Decided by planque's grant states and tool names,
+// never by KIFF's words; empty when every action is a connected tool, or
+// planque can't say.
+func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
+	connected := map[string]bool{}
+	waiting := map[string]string{}
+	var named []string
+	for _, g := range grants {
+		for _, n := range g.Names {
+			k := strings.ToLower(strings.TrimSpace(n))
+			if g.Status == "connected" {
+				connected[k] = true
+			} else if _, ok := waiting[k]; !ok {
+				waiting[k] = g.Status
+			}
+			if !slices.Contains(named, n) {
+				named = append(named, n)
+			}
+		}
+	}
+	var unknown, early []string
+	pending := false
+	for _, c := range cards {
+		for _, g := range c.Grants {
+			k := strings.ToLower(strings.TrimSpace(g.Action))
+			if k == "" || connected[k] {
+				continue
+			}
+			if _, ok := waiting[k]; ok {
+				if !slices.Contains(early, g.Action) {
+					early = append(early, g.Action)
+				}
+				continue
+			}
+			if !slices.Contains(unknown, g.Action) {
+				unknown = append(unknown, g.Action)
+			}
+		}
+	}
+	for _, g := range grants {
+		if g.Status != "connected" {
+			pending = true
+		}
+	}
+	if len(unknown) == 0 && len(early) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	if len(early) > 0 {
+		fmt.Fprintf(&b, " %s %s on a connection that isn't connected yet: it waits for the owner, and KIFF knows a connection's tools only once it's connected. "+
+			"Show the owner its approval first, then draft the Cards once it's connected.", strings.Join(early, ", "), isAre(len(early)))
+	}
+	if len(unknown) > 0 {
+		fmt.Fprintf(&b, " %s %s none of this taf's tools", strings.Join(unknown, ", "), isAre(len(unknown)))
+		if len(named) > 0 {
+			fmt.Fprintf(&b, ", whose names are %s: a Card names each tool by that name, never the vendor's", strings.Join(named, ", "))
+		}
+		b.WriteString(".")
+		if pending && len(early) == 0 {
+			b.WriteString(" One of its connections waits for the owner: KIFF knows its tools only once it's connected, so show its approval first.")
+		}
+	}
+	return b.String()
+}
+
+func isAre(n int) string {
+	if n == 1 {
+		return "is"
+	}
+	return "are"
+}
+
 // New returns the draft tool for the agent whose KIFF key is key.
 func New(svc *drafts.Service, tenant, key string) *Tool {
 	return &Tool{svc: svc, tenant: tenant, key: key}
@@ -335,7 +420,13 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		}
 		var ke *kiffapi.Error
 		if errors.As(err, &ke) {
-			return tool.Result{Text: ke.Error(), IsError: true}, nil
+			text := ke.Error()
+			if l, ok := t.granted.(grantLister); ok && ke.Status == http.StatusBadRequest {
+				if grants, err := l.AgentGrantTools(ctx, in.AgentID); err == nil {
+					text += undeclaredHint(grants, cards)
+				}
+			}
+			return tool.Result{Text: text, IsError: true}, nil
 		}
 		if err != nil {
 			return tool.Result{}, err
