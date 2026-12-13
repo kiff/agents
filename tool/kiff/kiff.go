@@ -285,9 +285,10 @@ func (t *gatewayTool) KIFFClass() string { return t.class }
 func (t *gatewayTool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
 	out, m, err := t.callMeta(ctx, input)
 	// Its connection was busy with another call (nothing sent): wait the
-	// time it said, then call once more. Still busy, the model gets that
-	// answer, which never counts as a failure (tool.StateBusy).
-	if err == nil && m.busy > 0 && m.busy <= MaxBusyWait {
+	// time it said, then call once more, when the run's own deadline leaves
+	// room for it. Still busy, or no room, the model gets that answer, which
+	// never counts as a failure (tool.StateBusy).
+	if err == nil && m.busy > 0 && m.busy <= MaxBusyWait && waitFits(ctx, time.Duration(m.busy)*BusyUnit) {
 		select {
 		case <-ctx.Done():
 			return out, nil
@@ -891,8 +892,21 @@ func scrub(err error, key string) error {
 
 // MaxBusyWait is the longest wait, in seconds, the gateway tool takes for a
 // busy connection before calling once more: a longer one goes back to the
-// model as said.
-const MaxBusyWait = 30
+// model as said. planque's browser can say up to 150 s: a fresh task's start
+// (90 s) plus its worker's longest spacing per host (60 s). A shorter bound
+// hands the model a wait it retries at once, inside the window, until its run
+// ends; waitFits keeps any wait inside the run's own deadline.
+const MaxBusyWait = 180
+
+// waitFits is whether a wait of d ends before ctx's deadline, with a call's
+// time left after it; a context with no deadline always has room.
+func waitFits(ctx context.Context, d time.Duration) bool {
+	end, ok := ctx.Deadline()
+	return !ok || time.Until(end) > d+busyCallRoom
+}
+
+// busyCallRoom is the time a call needs after a wait for its answer to count.
+var busyCallRoom = 5 * time.Second
 
 // busyOf is the seconds to wait that a connection's refusal says when it was
 // busy with another call and sent nothing (planque's browser_busy, sent:

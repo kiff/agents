@@ -130,3 +130,31 @@ func TestOnlyABusyAnswerThatSentNothingIsWaitedFor(t *testing.T) {
 		t.Errorf("a wait past the most: %+v, %d calls", out, len(*ops))
 	}
 }
+
+// planque's browser can say to wait up to 150 s (a fresh task's start plus its worker's longest spacing per host), and
+// that wait is taken: the model gets the page, not a busy answer it would retry at once inside the window. A wait the
+// run's deadline can't hold goes back to the model, once.
+func TestALongBusyWaitIsTakenWhenTheRunHasTheTime(t *testing.T) {
+	unit := kiff.BusyUnit
+	kiff.BusyUnit = time.Millisecond
+	t.Cleanup(func() { kiff.BusyUnit = unit })
+	for _, wait := range []int{45, 120, 150} {
+		long := map[string]any{"refused_by": "connection", "code": "browser_busy", "sent": false, "retry_after": wait}
+		srv, ops := busyGateway(t, 1, long)
+		if out := busyCall(t, srv, `{"url":"https://shop.example/"}`); out.IsError || out.Text != `{"title":"TVs"}` || len(*ops) != 2 {
+			t.Fatalf("a %d s wait: %+v, %d calls", wait, out, len(*ops))
+		}
+	}
+
+	srv, ops := busyGateway(t, 1, busyAnswer)
+	tools, err := kiff.New(srv.URL, testKey, srv.Client()).Tools(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(tool.WithCall(run.WithRef(context.Background(), run.Ref{Session: "s1", Run: "run-a"}), "toolu_1"), time.Second)
+	defer cancel()
+	out, err := tools[0].Call(ctx, json.RawMessage(`{"url":"https://shop.example/"}`))
+	if err != nil || out.State != tool.StateBusy || len(*ops) != 1 {
+		t.Fatalf("no room for the wait: %+v %v, %d calls", out, err, len(*ops))
+	}
+}
