@@ -146,7 +146,7 @@ func TestALongBusyWaitIsTakenWhenTheRunHasTheTime(t *testing.T) {
 		}
 	}
 
-	srv, ops = busyGateway(t, 1, busyAnswer)
+	srv, ops := busyGateway(t, 1, busyAnswer)
 	tools, err := kiff.New(srv.URL, testKey, srv.Client()).Tools(context.Background())
 	if err != nil {
 		t.Fatal(err)
