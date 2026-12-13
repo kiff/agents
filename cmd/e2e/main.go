@@ -24,6 +24,8 @@
 //	E2E_KIFF_SESSION    the phone's KIFF session on the test's own account (from -signin; 14 days, a test key's).
 //	                    infra/e2e-signin.sh makes the key (-phone-key), then runs -signin with it and puts all three in the secrets
 //	E2E_SETUP_KEY       the setup agent's KIFF key (from -setup-key, or -signin): agent setup, with no tools
+//	E2E_APPROVAL_KEY    base64 PKCS#8 P-256: the phone's approval key, a second key (from -approval-key, in the E2E sign-in
+//	                    workflow); its fingerprint goes on KIFF_PROOF_TEST_KEYS before the e2e registers it
 //	E2E_VENDOR          the vendor's MCP server (the fake vendor's /mcp)
 //	E2E_VENDOR_TOKEN    the fake vendor's /fake/calls token (the refund checks need it)
 //	E2E_DESK_KEY        the fake vendor's API key, which its desk and its billing (-invoices) take: the phone gives it when it
@@ -325,6 +327,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"with -key (they approve in a browser, on the shared account), make no agent, and write the phone key and the session's token to this file (0600)")
 	phoneKeyFile := fs.String("phone-key", "", "for an account that's already a proof test account, first: make a new phone key, write it to this new file (0600), "+
 		"and print its fingerprints for KIFF_PROOF_TEST_KEYS; then, once KIFF is deployed with them, -signin or -pilot-signin with -key")
+	approvalKeyFile := fs.String("approval-key", "", "only this: make the test phone's approval key (a second key, never the phone key), write it to this file (0600) "+
+		"and print its fingerprints for KIFF_PROOF_TEST_KEYS; the E2E sign-in workflow seals it with age as it's written. Needs nothing else")
 	pilotSignin := fs.String("pilot-signin", "", "once, on the machine that runs a robot test user, before its account is a proof test account: make a phone key, print its "+
 		"fingerprints for KIFF_PROOF_TEST_KEYS, sign it in to KIFF on that user's own -account (a person approves in a browser), make no agent, and write "+
 		"the session's token and the key to this new file (0600; an existing one is never overwritten)")
@@ -390,6 +394,15 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		}
 		defer f.Close()
 		return peopleKey(*person, f, stdout)
+	}
+	if *approvalKeyFile != "" {
+		// Written through, never kept: the workflow hands a pipe to age (e2e-signin.yml), so the file may already exist.
+		f, err := os.OpenFile(*approvalKeyFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return approvalKey(f, stdout)
 	}
 	if *phoneKeyFile != "" {
 		// A new file only: a key that may already be on KIFF's test keys is never overwritten.
