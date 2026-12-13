@@ -5,7 +5,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -20,18 +24,29 @@ import (
 // fakeReadsAgain is KIFF's preview of Setup's read Card and planque's
 // approve, as the harness calls them for Setup's reads asked again.
 type fakeReadsAgain struct {
-	mu       sync.Mutex
-	view     map[string]any // the preview with no picks
-	preview  map[string]any // the preview with kind=<tool>:read
-	picked   [][]string     // each preview's kind= values
-	tools    [][]string     // each preview's tool= values
-	approved []map[string]any
-	signed   []string // each approve's signature header
-	grants   []testaccount.Grant
+	mu            sync.Mutex
+	view          map[string]any // the preview with no picks
+	preview       map[string]any // the preview with kind=<tool>:read
+	picked        [][]string     // each preview's kind= values
+	tools         [][]string     // each preview's tool= values
+	approved      []map[string]any
+	signed        []string // each approve's signature header
+	by            []string // which of the phone's keys signed each approve: "device", "approval" or ""
+	grants        []testaccount.Grant
+	noApprovalKey bool // the phone holds no approval key
 }
 
 func (f *fakeReadsAgain) world(t *testing.T) *test {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch {
@@ -51,23 +66,52 @@ func (f *fakeReadsAgain) world(t *testing.T) *test {
 			b, _ := json.Marshal(map[string]any{"grants": f.grants})
 			_, _ = w.Write(b)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/tnt_e2e/grants/grt_1/approve":
+			raw, _ := io.ReadAll(r.Body)
 			body := map[string]any{}
-			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.Unmarshal(raw, &body)
 			f.approved = append(f.approved, body)
 			f.signed = append(f.signed, r.Header.Get("Planque-Device-Signature"))
+			f.by = append(f.by, planqueSigner(r, raw, srv.URL, "tnt_e2e", map[string]*ecdsa.PrivateKey{"device": key, "approval": approval}))
 			_, _ = w.Write([]byte(`{"id":"grt_1","status":"connected"}`))
 		default:
 			http.Error(w, `{"error":"not here"}`, http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(srv.Close)
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	out := &redacting{w: &strings.Builder{}}
-	return &test{out: out, cfg: config{log: out}, kiff: &client{Base: srv.URL, HTTP: srv.Client()},
-		phone: testaccount.NewPhone(key, srv.URL, "tnt_e2e", srv.Client())}
+	phone := testaccount.NewPhone(key, srv.URL, "tnt_e2e", srv.Client())
+	if !f.noApprovalKey {
+		phone.ApprovalKey = approval
+	}
+	return &test{out: out, cfg: config{log: out}, kiff: &client{Base: srv.URL, HTTP: srv.Client()}, phone: phone}
+}
+
+// planqueSigner is which of keys signed r (planque.request.v1, as planque
+// checks it), or "" for none.
+func planqueSigner(r *http.Request, body []byte, base, tenant string, keys map[string]*ecdsa.PrivateKey) string {
+	var at, sig string
+	for _, part := range strings.Split(r.Header.Get("Planque-Device-Signature"), ",") {
+		k, v, _ := strings.Cut(part, "=")
+		switch k {
+		case "t":
+			at = v
+		case "v1":
+			sig = v
+		}
+	}
+	der, err := base64.StdEncoding.DecodeString(sig)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(body)
+	msg := strings.Join([]string{"planque.request.v1", base, tenant, r.Method, r.URL.RequestURI(), hex.EncodeToString(sum[:]), at}, "\n")
+	digest := sha256.Sum256([]byte(msg))
+	for name, k := range keys {
+		if ecdsa.VerifyASN1(&k.PublicKey, digest[:], der) {
+			return name
+		}
+	}
+	return ""
 }
 
 // grantAskedAgain is a connected Stripe grant whose Setup's reads Coach asked
@@ -114,6 +158,10 @@ func TestTheOwnerSaysOnlyReadsOnSetupsReadsAskedAgain(t *testing.T) {
 	if !strings.HasPrefix(f.signed[0], "t=") || !strings.Contains(f.signed[0], ",v1=") {
 		t.Fatalf("the approve wasn't signed by the phone: %q", f.signed[0])
 	}
+	// KIFF takes the owner's picks only from the approval key (setup_reads.go, checkApprovalKey).
+	if f.by[0] != "approval" {
+		t.Fatalf("the approve with the owner's picks was signed by %q, want the approval key", f.by[0])
+	}
 	if !slices.Equal(tt.ownerReads, []string{"stripe_api_details_x1"}) {
 		t.Fatalf("recorded %q", tt.ownerReads)
 	}
@@ -136,6 +184,10 @@ func TestNoReadIsPickedOnReadsAskedAgainWhereKIFFOffersNone(t *testing.T) {
 	}
 	if got, _ := json.Marshal(f.approved); string(got) != `[{"digest":"sha256:reask-1"}]` || len(f.picked) != 1 || len(tt.ownerReads) != 0 {
 		t.Fatalf("approved %s after %d previews, recorded %q", got, len(f.picked), tt.ownerReads)
+	}
+	// The digest alone is the device key's, as every other approve of the phone.
+	if f.by[0] != "device" {
+		t.Fatalf("the approve with the digest alone was signed by %q, want the device key", f.by[0])
 	}
 
 	f = &fakeReadsAgain{view: setupReadsView(), preview: map[string]any{"id": "setup-reads-grt_other", "kinds_said": "sha256:another-card"}}
@@ -200,5 +252,16 @@ func TestTheCardForReadsAskedAgainIsApproved(t *testing.T) {
 	}
 	if len(tt.approvals) != 1 || !tt.approvals[0].ReadsAgain || tt.approvals[0].Again {
 		t.Fatalf("seen as %+v", tt.approvals)
+	}
+}
+
+// With no approval key, the owner's picks aren't sent at all: KIFF would refuse
+// them from the device key, and nothing is signed with it in the approval
+// key's place.
+func TestThePicksAreNeverSignedByTheDeviceKey(t *testing.T) {
+	f := &fakeReadsAgain{view: setupReadsView(), preview: map[string]any{"id": "setup-reads-grt_1", "kinds_said": "sha256:read-with-picks"}, noApprovalKey: true}
+	tt := f.world(t)
+	if _, err := tt.approveReadsAgain(context.Background(), grantAskedAgain("stripe_api_details_x1")); err == nil || len(f.approved) != 0 {
+		t.Fatalf("picks sent with no approval key: %v, %d approves", err, len(f.approved))
 	}
 }

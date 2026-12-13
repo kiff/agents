@@ -1,0 +1,402 @@
+package testaccount
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// fakeHeldKIFF is KIFF toward a phone's session held to its approval key, as
+// kiff/cloud's route policy is at 8bdd1ae: a route on its approval lists takes
+// only the approval key's signature, and every other signed route only the
+// device key's; the wrong key gets 403 approval_key_required (or
+// critical_key_required, as a handler answers it). It registers an approval key
+// once, signed by the device key.
+type fakeHeldKIFF struct {
+	mu       sync.Mutex
+	device   *ecdsa.PrivateKey
+	approval *ecdsa.PublicKey // registered; nil before
+	// approvalRoutes is KIFF's own list, kept apart from ApprovalRules, so a
+	// plant in one is caught by the other.
+	approvalRoutes []string
+	// refuseAnyway answers this route approval_key_required whoever signed it.
+	refuseAnyway string
+	calls        []string // "METHOD path signer"
+	registerAs   string   // a fingerprint 409 approval_key_set answers with; "" registers
+	testKeyOff   bool     // the key isn't on KIFF's test keys
+	answerAs     string   // a fingerprint a 200 answers with, not the key's
+}
+
+// kiffAt8bdd1ae is kiff/cloud api/internal/auth/policy.go's PhoneApprovalRules,
+// PhoneApprovalByBodyRules and PhoneApprovalSoonRules at 8bdd1ae, copied here
+// apart from ApprovalRules so the fake KIFF holds a plant in either to KIFF's.
+var kiffAt8bdd1ae = []string{
+	"POST /v1/me/did-this-happen/{proposal}", "POST /v1/me/mandates", "POST /v1/me/mandates/{id}/extra-room",
+	"POST /v1/me/agent-drafts/{id}/confirm", "POST /v1/agents/{id}/resume", "POST /v1/resume", "POST /v1/agents/{id}/grants",
+	"POST /v1/me/window", "POST /v1/me/pairings", "POST /v1/me/passkeys", "DELETE /v1/me/passkeys/{id}",
+	"POST /v1/me/asks/{id}/decline", "POST /v1/me/devices/{id}/lift-ask-pause",
+	"POST /v1/me/agent-drafts",
+	"PUT /v1/groups/{id}/members/{subject}",
+}
+
+// The list the test signs by is KIFF's, route for route.
+func TestTheApprovalRulesAreKIFFsAt8bdd1ae(t *testing.T) {
+	if !slices.Equal(slices.Sorted(slices.Values(ApprovalRules)), slices.Sorted(slices.Values(kiffAt8bdd1ae))) {
+		t.Fatalf("ApprovalRules %q, KIFF's at 8bdd1ae %q", ApprovalRules, kiffAt8bdd1ae)
+	}
+}
+
+func newFakeHeldKIFF(t *testing.T) (*fakeHeldKIFF, *httptest.Server) {
+	device, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeHeldKIFF{device: device, approvalRoutes: slices.Clone(kiffAt8bdd1ae)}
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(srv.Close)
+	return f, srv
+}
+
+func (f *fakeHeldKIFF) signer(r *http.Request, body []byte) string {
+	var at, sig string
+	for _, part := range strings.Split(r.Header.Get("KIFF-Device-Signature"), ",") {
+		k, v, _ := strings.Cut(part, "=")
+		switch k {
+		case "t":
+			at = v
+		case "v1":
+			sig = v
+		}
+	}
+	der, err := base64.StdEncoding.DecodeString(sig)
+	if err != nil || sig == "" {
+		return "none"
+	}
+	sum := sha256.Sum256(body)
+	path := r.URL.Path
+	if r.URL.RawQuery != "" {
+		path += "?" + r.URL.RawQuery
+	}
+	msg := strings.Join([]string{"kiff.request.v1", "tnt_e2e", r.Method, path, hex.EncodeToString(sum[:]), at}, "\n")
+	digest := sha256.Sum256([]byte(msg))
+	switch {
+	case ecdsa.VerifyASN1(&f.device.PublicKey, digest[:], der):
+		return "device"
+	case f.approval != nil && ecdsa.VerifyASN1(f.approval, digest[:], der):
+		return "approval"
+	}
+	return "unknown"
+}
+
+func (f *fakeHeldKIFF) approvalRoute(method, path string) bool {
+	for _, rule := range f.approvalRoutes {
+		m, pattern, _ := strings.Cut(rule, " ")
+		if m == method && routeMatches(pattern, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeHeldKIFF) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	body, _ := io.ReadAll(r.Body)
+	who := f.signer(r, body)
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path+" "+who)
+	refuse := func(code string) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
+	}
+	if r.URL.Path == f.refuseAnyway {
+		refuse("approval_key_required")
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == ApprovalKeyPath {
+		if who != "device" {
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "device_required"})
+			return
+		}
+		var req struct {
+			PublicKey string `json:"public_key"`
+		}
+		_ = json.Unmarshal(body, &req)
+		der, err := base64.StdEncoding.DecodeString(req.PublicKey)
+		pub, perr := x509.ParsePKIXPublicKey(der)
+		ec, ok := pub.(*ecdsa.PublicKey)
+		if err != nil || perr != nil || !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_public_key"})
+			return
+		}
+		fp, _ := KeyFingerprint(ec)
+		switch {
+		case f.testKeyOff:
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "test_tenant_key", "fingerprint": fp})
+		case f.registerAs != "":
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "approval_key_set", "fingerprint": f.registerAs})
+		case f.approval != nil:
+			held, _ := KeyFingerprint(f.approval)
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "approval_key_set", "fingerprint": held})
+		default:
+			f.approval = ec
+			if f.answerAs != "" {
+				fp = f.answerAs
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"fingerprint": fp})
+		}
+		return
+	}
+	switch {
+	case r.Method == http.MethodGet:
+	case f.approval != nil && f.approvalRoute(r.Method, r.URL.Path):
+		if who != "approval" {
+			refuse("approval_key_required")
+			return
+		}
+	case who != "device":
+		// A device-key route signed by anything else, the approval key included.
+		refuse("critical_key_required")
+		return
+	}
+	_, _ = w.Write([]byte(`{"ok":true}`))
+}
+
+func (f *fakeHeldKIFF) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+func newApprovalKey(t *testing.T) *ecdsa.PrivateKey {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// The list is KIFF's at 8bdd1ae: each approval route matches, by its own
+// pattern, and none of the device key's routes does.
+func TestTheApprovalRoutesAreKIFFsAndNoOther(t *testing.T) {
+	for _, call := range []string{
+		"POST /v1/me/agent-drafts/dft_1/confirm", "POST /v1/agents/agt_1/grants", "POST /v1/me/agent-drafts",
+		"POST /v1/me/mandates", "POST /v1/me/mandates/m_1/extra-room", "POST /v1/me/did-this-happen/p_1",
+		"POST /v1/agents/agt_1/resume", "POST /v1/resume", "POST /v1/me/window", "POST /v1/me/pairings",
+		"POST /v1/me/passkeys", "DELETE /v1/me/passkeys/pk_1", "POST /v1/me/asks/a_1/decline",
+		"POST /v1/me/devices/dev_1/lift-ask-pause", "PUT /v1/groups/g_1/members/u_1",
+	} {
+		m, p, _ := strings.Cut(call, " ")
+		if !ApprovalRoute(m, p) {
+			t.Errorf("%s isn't an approval route", call)
+		}
+	}
+	for _, call := range []string{
+		"POST /v1/keys", "DELETE /v1/keys/k_1", "POST /v1/me/agents/agt_1/archive", "DELETE /v1/me/agent-drafts/dft_1/trial",
+		"DELETE /v1/agents/agt_1/grants", "POST " + ApprovalKeyPath, "GET /v1/me/agent-drafts/dft_1", "POST /v1/me/mandates/m_1/revoke",
+		"POST /v1/me/agent-drafts/dft_1/confirm/x", "POST /v1/me/agent-drafts//confirm", "GET /v1/me/mandates",
+	} {
+		m, p, _ := strings.Cut(call, " ")
+		if ApprovalRoute(m, p) {
+			t.Errorf("%s is the device key's route, listed as an approval route", call)
+		}
+	}
+}
+
+// Registered once on the session, by the device key, each route is signed by
+// the one key KIFF takes there: a confirm and a share by the approval key, a key
+// minted and a taf archived by the device key.
+func TestEachRouteIsSignedByTheKeyKIFFTakesThere(t *testing.T) {
+	f, srv := newFakeHeldKIFF(t)
+	approval := newApprovalKey(t)
+	c := KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, approval, srv.Client())
+	ctx := context.Background()
+	me := Answer{Status: 200, Body: map[string]any{"approval_mode": "device_key"}}
+	got, said, err := ApprovalKeyReady(ctx, me, c, encodeKey(t, approval), f.device)
+	if err != nil || got == nil || !strings.HasPrefix(said, "registered") {
+		t.Fatalf("%q %v", said, err)
+	}
+	if f.calls[0] != "POST "+ApprovalKeyPath+" device" {
+		t.Fatalf("registered as %q", f.calls[0])
+	}
+	for _, call := range []struct{ method, path, want string }{
+		{http.MethodPost, "/v1/me/agent-drafts/dft_1/confirm", "approval"},
+		{http.MethodPost, "/v1/agents/agt_1/grants", "approval"},
+		{http.MethodPost, "/v1/me/agent-drafts", "approval"},
+		{http.MethodPost, "/v1/keys", "device"},
+		{http.MethodPost, "/v1/me/agents/agt_1/archive", "device"},
+		{http.MethodDelete, "/v1/me/agent-drafts/dft_1/trial", "device"},
+	} {
+		a, err := c.Do(ctx, call.method, call.path, map[string]string{})
+		if err != nil || a.Err() != nil {
+			t.Fatalf("%s %s: %v %v", call.method, call.path, err, a.Err())
+		}
+		if last := f.calls[len(f.calls)-1]; last != call.method+" "+call.path+" "+call.want {
+			t.Fatalf("signed as %q, want %s", last, call.want)
+		}
+	}
+	// A run after: 409 with our fingerprint is the key registered already.
+	if _, said, err := ApprovalKeyReady(ctx, Answer{Body: map[string]any{"approval_mode": "key"}}, c, encodeKey(t, approval), f.device); err != nil || !strings.Contains(said, "already") {
+		t.Fatalf("%q %v", said, err)
+	}
+}
+
+// A plant: a route left off the list (the confirm) is signed by the
+// device key once the session is held to the approval key; KIFF refuses it,
+// and the run stops naming the route, signed once, never again.
+func TestARouteLeftOffTheListStopsTheRunUnsignedAgain(t *testing.T) {
+	saved := ApprovalRules
+	t.Cleanup(func() { ApprovalRules = saved })
+	ApprovalRules = slices.DeleteFunc(slices.Clone(saved), func(r string) bool { return strings.HasSuffix(r, "/confirm") })
+	f, srv := newFakeHeldKIFF(t)
+	approval := newApprovalKey(t)
+	c := KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, approval, srv.Client())
+	if _, err := RegisterApprovalKey(context.Background(), c, approval); err != nil {
+		t.Fatal(err)
+	}
+	before := f.count()
+	_, err := c.Do(context.Background(), http.MethodPost, "/v1/me/agent-drafts/dft_1/confirm", map[string]string{"version": "v1"})
+	var refused *KeyRefused
+	if !errors.As(err, &refused) || refused.Path != "/v1/me/agent-drafts/dft_1/confirm" || refused.Code != "approval_key_required" {
+		t.Fatalf("not stopped on the route: %v", err)
+	}
+	if !strings.Contains(err.Error(), "/v1/me/agent-drafts/dft_1/confirm") || !strings.Contains(err.Error(), "8bdd1ae") {
+		t.Fatalf("the stop doesn't name the route and the list: %v", err)
+	}
+	if f.count()-before != 1 {
+		t.Fatalf("%d calls for one confirm: signed again", f.count()-before)
+	}
+}
+
+// A plant: a device-key route signed by the approval key (minting a
+// key listed as an approval route) is refused, and the run stops.
+func TestADeviceKeyRouteSignedByTheApprovalKeyIsRefused(t *testing.T) {
+	saved := ApprovalRules
+	t.Cleanup(func() { ApprovalRules = saved })
+	ApprovalRules = append(slices.Clone(saved), "POST /v1/keys")
+	f, srv := newFakeHeldKIFF(t)
+	approval := newApprovalKey(t)
+	c := KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, approval, srv.Client())
+	if _, err := RegisterApprovalKey(context.Background(), c, approval); err != nil {
+		t.Fatal(err)
+	}
+	before := f.count()
+	_, err := c.Do(context.Background(), http.MethodPost, "/v1/keys", map[string]string{})
+	var refused *KeyRefused
+	if !errors.As(err, &refused) || refused.Code != "critical_key_required" || f.count()-before != 1 {
+		t.Fatalf("a device-key route signed by the approval key: %v, %d calls", err, f.count()-before)
+	}
+}
+
+// A plant: KIFF answering approval_key_required on a device-key route
+// stops the run there, with no second signature by the other key.
+func TestARefusalForTheKeyIsNeverSignedAgain(t *testing.T) {
+	f, srv := newFakeHeldKIFF(t)
+	f.refuseAnyway = "/v1/me/agents/agt_1/archive"
+	approval := newApprovalKey(t)
+	c := KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, approval, srv.Client())
+	_, err := c.Do(context.Background(), http.MethodPost, "/v1/me/agents/agt_1/archive", map[string]string{})
+	var refused *KeyRefused
+	if !errors.As(err, &refused) || refused.Path != "/v1/me/agents/agt_1/archive" {
+		t.Fatalf("not stopped: %v", err)
+	}
+	if f.count() != 1 {
+		t.Fatalf("%d calls: %q", f.count(), f.calls)
+	}
+}
+
+// Registration stops the run before it spends on anything but our own key:
+// another key on the session, a key KIFF's test keys don't hold, a missing
+// key (no call at all), and the phone key given as the approval key.
+func TestRegistrationTakesOnlyOurKey(t *testing.T) {
+	ctx := context.Background()
+	approval := newApprovalKey(t)
+	me := Answer{Status: 200, Body: map[string]any{"approval_mode": "device_key"}}
+
+	f, srv := newFakeHeldKIFF(t)
+	f.registerAs = "aaaa bbbb cccc dddd"
+	c := KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, approval, srv.Client())
+	if _, _, err := ApprovalKeyReady(ctx, me, c, encodeKey(t, approval), f.device); err == nil || !strings.Contains(err.Error(), "another approval key") {
+		t.Fatalf("another key on the session: %v", err)
+	}
+
+	f, srv = newFakeHeldKIFF(t)
+	f.answerAs = "aaaa bbbb cccc dddd"
+	c = KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, approval, srv.Client())
+	if _, _, err := ApprovalKeyReady(ctx, me, c, encodeKey(t, approval), f.device); err == nil || !strings.Contains(err.Error(), "not E2E_APPROVAL_KEY's") {
+		t.Fatalf("a key registered under another fingerprint: %v", err)
+	}
+
+	f, srv = newFakeHeldKIFF(t)
+	f.testKeyOff = true
+	c = KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, approval, srv.Client())
+	if _, _, err := ApprovalKeyReady(ctx, me, c, encodeKey(t, approval), f.device); err == nil || !strings.Contains(err.Error(), "KIFF_PROOF_TEST_KEYS") {
+		t.Fatalf("a key off the test keys: %v", err)
+	}
+
+	f, srv = newFakeHeldKIFF(t)
+	c = KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, nil, srv.Client())
+	if _, _, err := ApprovalKeyReady(ctx, me, c, "", f.device); err == nil || !strings.Contains(err.Error(), "E2E_APPROVAL_KEY isn't set") || f.count() != 0 {
+		t.Fatalf("no key: %v, %d calls", err, f.count())
+	}
+	if _, _, err := ApprovalKeyReady(ctx, me, c, encodeKey(t, f.device), f.device); err == nil || !strings.Contains(err.Error(), "phone key") || f.count() != 0 {
+		t.Fatalf("the phone key as the approval key: %v, %d calls", err, f.count())
+	}
+}
+
+// A session that approves with a key needs ours; one that approves another way
+// (a passkey, view only, a paired phone) stops the run.
+func TestTheSessionsStandingStopsARunItCantSign(t *testing.T) {
+	approval := newApprovalKey(t)
+	for _, c := range []struct {
+		mode string
+		key  *ecdsa.PrivateKey
+		ok   bool
+	}{
+		{"", nil, true}, {"device_key", nil, true}, {"device_key", approval, true}, {"key", approval, true},
+		{"key", nil, false}, {"passkey", approval, false}, {"view", approval, false}, {"phone", approval, false},
+	} {
+		err := ApprovalStanding(Answer{Body: map[string]any{"approval_mode": c.mode}}, c.key)
+		if (err == nil) != c.ok {
+			t.Errorf("mode %q, key %v: %v", c.mode, c.key != nil, err)
+		}
+	}
+}
+
+// The fingerprint is KIFF's: the first eight bytes of the SPKI DER's SHA-256.
+func TestTheFingerprintIsKIFFs(t *testing.T) {
+	k := newApprovalKey(t)
+	der, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)
+	sum := sha256.Sum256(der)
+	h := hex.EncodeToString(sum[:8])
+	got, err := KeyFingerprint(&k.PublicKey)
+	if err != nil || got != h[0:4]+" "+h[4:8]+" "+h[8:12]+" "+h[12:16] {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
+func encodeKey(t *testing.T, k *ecdsa.PrivateKey) string {
+	der, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(der)
+}

@@ -47,6 +47,7 @@ jobs:
           APP: ${{ inputs.app }}
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           # The test account has KIFF's mark (K4 and KIFF's default deny), so

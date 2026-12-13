@@ -155,7 +155,16 @@ func runCardClass(ctx context.Context, apiBase string, cfg config, card, action,
 		return fmt.Errorf("KIFF didn't take the phone's session: %v %v", err, me.Err())
 	}
 	tenant, _ := me.Body["tenant_id"].(string)
-	kiffc := testaccount.KIFFSession(apiBase, cfg.session, tenant, pk, hc)
+	// The phone's approval key signs the revision's submit once KIFF holds the session to it; this one-off never
+	// registers it (the e2e does), and stops before sending anything if the session needs it and it isn't set.
+	approval, err := testaccount.ParseApprovalKey(cfg.approvalKey, pk)
+	if err != nil {
+		return err
+	}
+	if err := testaccount.ApprovalStanding(me, approval); err != nil {
+		return err
+	}
+	kiffc := testaccount.KIFFPhone(apiBase, cfg.session, tenant, pk, approval, hc)
 	if readBack {
 		return cardClassReadBack(ctx, kiffc, card, action, class, count, out)
 	}

@@ -27,7 +27,7 @@ import (
 
 // deskEnv is what a desk case needs from the environment: the same secrets as
 // the E2E job's desk run.
-var deskEnv = []string{"E2E_KIFF_SESSION", "E2E_SETUP_KEY", "E2E_PHONE_KEY", "E2E_VENDOR", "E2E_DESK_KEY"}
+var deskEnv = []string{"E2E_KIFF_SESSION", "E2E_SETUP_KEY", "E2E_PHONE_KEY", "E2E_APPROVAL_KEY", "E2E_VENDOR", "E2E_DESK_KEY"}
 
 // desk is the test account for desk cases.
 type desk struct {
@@ -68,7 +68,17 @@ func newDesk(ctx context.Context, env func(string) string, kiffAPI string, log i
 		return nil, fmt.Errorf("KIFF didn't take the phone's session: %v %v", err, me.Err())
 	}
 	tenant, _ := me.Body["tenant_id"].(string)
-	kiffc := testaccount.KIFFSession(kiffAPI, env("E2E_KIFF_SESSION"), tenant, key, hc)
+	approval, err := testaccount.ParseApprovalKey(env("E2E_APPROVAL_KEY"), key)
+	if err != nil {
+		return nil, err
+	}
+	kiffc := testaccount.KIFFPhone(kiffAPI, env("E2E_KIFF_SESSION"), tenant, key, approval, hc)
+	// The phone's approval key, on its session before a case spends anything (testaccount.ApprovalKeyReady).
+	if _, said, err := testaccount.ApprovalKeyReady(ctx, me, kiffc, env("E2E_APPROVAL_KEY"), key); err != nil {
+		return nil, err
+	} else {
+		fmt.Fprintln(log, said)
+	}
 	if err := testaccount.CheckSetupKey(ctx, kiffAPI, env("E2E_SETUP_KEY"), tenant, kiffc, hc); err != nil {
 		return nil, err
 	}
@@ -77,6 +87,7 @@ func newDesk(ctx context.Context, env func(string) string, kiffAPI string, log i
 		return nil, err
 	}
 	phone.VendorKey = env("E2E_DESK_KEY")
+	phone.ApprovalKey = approval
 	return &desk{
 		account: testaccount.Account{Phone: phone, KIFF: kiffc, Setup: testaccount.SetupClient(planque, env("E2E_SETUP_KEY"), hc)},
 		vendor:  strings.TrimSuffix(strings.TrimRight(env("E2E_VENDOR"), "/"), "/mcp") + "/desk",

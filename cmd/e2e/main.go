@@ -118,6 +118,7 @@ type config struct {
 	cloud                                           string // tafs cloud, for -people
 	stripeKey, signInFile                           string
 	phone                                           string
+	approvalKey                                     string // E2E_APPROVAL_KEY: the phone's approval key (testaccount.ApprovalKeyReady)
 	setupDef                                        string
 	tafDef                                          string
 	skillsDir                                       string      // the skills the definitions may name (-skills); empty: none
@@ -497,6 +498,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		cfg.judge = j
 	}
 	cfg.phone = env("E2E_PHONE_KEY")
+	cfg.approvalKey = env("E2E_APPROVAL_KEY")
 	if *setupKeyFile != "" {
 		f, err := os.OpenFile(*setupKeyFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
@@ -813,7 +815,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 		return err
 	}
 	t.pk = pk
-	t.secrets = append(t.secrets, t.cfg.session, t.cfg.setupKey)
+	t.secrets = append(t.secrets, t.cfg.session, t.cfg.setupKey, t.cfg.approvalKey)
 	probe := testaccount.KIFFSession(kiff.APIURL, t.cfg.session, "", pk, t.hc)
 	me, err := probe.Do(ctx, http.MethodGet, "/v1/me", nil)
 	if err != nil || me.Err() != nil {
@@ -821,7 +823,18 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	}
 	t.tenant, _ = me.Body["tenant_id"].(string)
 	t.out.hide(t.tenant, "<the account>")
-	t.kiff = testaccount.KIFFSession(kiff.APIURL, t.cfg.session, t.tenant, pk, t.hc)
+	// The phone's approval key, read, checked against the session and registered on it once, before anything is spent:
+	// from then on KIFF takes what grants authority only with it, and each route is signed with the one key KIFF takes.
+	approval, err := testaccount.ParseApprovalKey(t.cfg.approvalKey, pk)
+	if err != nil {
+		return err
+	}
+	t.kiff = testaccount.KIFFPhone(kiff.APIURL, t.cfg.session, t.tenant, pk, approval, t.hc)
+	if _, said, err := testaccount.ApprovalKeyReady(ctx, me, t.kiff, t.cfg.approvalKey, pk); err != nil {
+		return err
+	} else {
+		t.logf("%s", said)
+	}
 	if err := testaccount.CheckSetupKey(ctx, kiff.APIURL, t.cfg.setupKey, t.tenant, t.kiff, t.hc); err != nil {
 		return err
 	}
@@ -831,6 +844,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	}
 	t.phone = testaccount.NewPhone(pk, t.cfg.planque, t.tenant, t.hc)
 	t.phone.VendorKey = t.cfg.deskKey
+	t.phone.ApprovalKey = approval
 	// planque asks KIFF whether this device signed (d=), as for the app.
 	if t.phone.Device, err = testaccount.ThisDevice(ctx, t.kiff); err != nil {
 		return fmt.Errorf("the phone's device in KIFF: %w", err)
