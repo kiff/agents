@@ -105,6 +105,10 @@ func (t *test) draftVersion(ctx context.Context, draft string) (string, error) {
 		return "", fmt.Errorf("reading the draft %s: %v %v", draft, err, d.Err())
 	}
 	version, _ := d.Body["version"].(string)
+	if t.draftViews == nil {
+		t.draftViews = map[string]map[string]any{}
+	}
+	t.draftViews[draft] = d.Body
 	return version, nil
 }
 
