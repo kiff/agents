@@ -572,7 +572,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"currency":{"type":"string","description":"a rule with a sum(<arg>) limit: the ISO 4217 code of its amounts (EUR)"},` +
 			`"deliver_to":{"type":"object","description":"a checkout pay's rule only (browse_pay): the one address its purchases are delivered to, as the owner gave it, which its Card's purchase rule carries; the notice writes it",` +
 			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
-			`"country":{"type":"string","description":"the country's two-letter code (FR)"}},"required":["line1","postal_code","city","country"]}},"required":["tool","over"]}},` +
+			`"country":{"type":"string","description":"the country's two-letter code (FR)"}},"required":["line1","postal_code","city","country"]},` +
+			`"line":{"type":"string","maxLength":` + strconv.Itoa(MaxLine) + `,"description":"the notice's row for this rule, in the owner's language, every limit it holds in digits (Up to 10 refunds a day, €50 each): with a line on every rule, show writes the notice's text from them, one a row, and the notice sends no text"}},"required":["tool","over"]}},` +
 			linesSchema(t) +
 			`"agrees":{"type":"string","description":"a confirm that agrees to a rules notice: the notice's id; it has an option with value agree"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
@@ -852,7 +853,8 @@ func (c Component) check() error {
 			return err
 		}
 		// A notice with lines gets its text from show (kept.go), so it may come without one.
-		return text("text", c.Text, len(c.Lines) == 0, MaxText)
+		// Text, or lines, or its rules' own lines: show writes the text from either.
+		return text("text", c.Text, len(c.Lines) == 0 && ruleLines(c.Rules) == 0, MaxText)
 	case "confirm":
 		if err := text("text", c.Text, true, MaxText); err != nil {
 			return err

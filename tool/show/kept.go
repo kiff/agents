@@ -107,6 +107,9 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 	if c.Type != "notice" {
 		return nil
 	}
+	if len(c.Lines) == 0 && ruleLines(c.Rules) > 0 {
+		return ruleRows(c, ownText)
+	}
 	if len(c.Lines) == 0 {
 		if len(c.Rules) > 0 && !now().Before(TextOnlyUntil) {
 			return fmt.Errorf("a rules notice sends lines: [{text, kept: card|connection|kiff|instructions, tools?, what?}] and lang, and no text: show writes the text")
@@ -203,6 +206,52 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 		return err
 	}
 	return payFiguresHeld(c.Rules, c.Text, c.Lines)
+}
+
+// ruleLines is how many of a notice's rules carry their own line.
+func ruleLines(rules []Rule) int {
+	n := 0
+	for _, r := range rules {
+		if strings.TrimSpace(r.Line) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// ruleRows writes a rules notice's text from its rules' own lines, one a row,
+// in the rules' order: a notice whose rules carry their lines has a row for
+// each rule by construction, so an Agree under it is never blind. Every rule
+// carries one, or none does; the notice has no text or lines of its own.
+func ruleRows(c *Component, ownText bool) error {
+	if n := ruleLines(c.Rules); n < len(c.Rules) {
+		return fmt.Errorf("every rule carries its line, or none does: %d of %d rules have one", n, len(c.Rules))
+	}
+	if ownText {
+		return fmt.Errorf("a notice whose rules carry their lines has no text of its own: show writes it from them, one a row")
+	}
+	if c.Lang != "" {
+		return fmt.Errorf("lang goes with lines")
+	}
+	rows := make([]string, 0, len(c.Rules))
+	for i, r := range c.Rules {
+		line := strings.TrimSpace(r.Line)
+		if n := utf8.RuneCountInString(line); n > MaxLine {
+			return fmt.Errorf("rule %d: line is 1 to %d characters", i+1, MaxLine)
+		}
+		if markupLike.MatchString(r.Line) {
+			return fmt.Errorf("rule %d: line is plain words on one line, no markup", i+1)
+		}
+		rows = append(rows, line)
+	}
+	c.Text = strings.Join(rows, "\n")
+	if utf8.RuneCountInString(c.Text) > MaxText {
+		return fmt.Errorf("the rules' lines come to more than %d characters: shorter lines", MaxText)
+	}
+	if err := rowEachRule(c); err != nil {
+		return err
+	}
+	return payFiguresHeld(c.Rules, c.Text, nil)
 }
 
 // textOnly shows a notice sent with lines to a definition with no endings in

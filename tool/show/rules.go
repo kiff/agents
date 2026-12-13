@@ -49,6 +49,11 @@ const (
 // delivered to, as the owner gave it, which its Card's purchase rule carries
 // (KIFF's deliver_to) and tafs cloud checks the draft's against. The notice
 // writes it, so its numbers (a street's, a postcode) are figures it may say.
+//
+// Line is the notice's row for this rule, in the owner's words, every limit
+// in digits. When every rule carries one, show writes the notice's text from
+// them, one a row, so the notice can't hold fewer rows than rules however
+// Coach writes (an Eval saw three rules on one line, three rounds running).
 type Rule struct {
 	Tool      string   `json:"tool"`
 	Over      string   `json:"over"`
@@ -56,6 +61,7 @@ type Rule struct {
 	Title     string   `json:"title,omitempty"`
 	Currency  string   `json:"currency,omitempty"`
 	DeliverTo *Address `json:"deliver_to,omitempty"`
+	Line      string   `json:"line,omitempty"`
 }
 
 // Address is a delivery address in the shape of KIFF's Card (contract.CardAddress): line1, postal_code, city and
