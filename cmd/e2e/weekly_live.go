@@ -136,11 +136,19 @@ func (p liveWeeklyPhone) DraftVersion(ctx context.Context, draft string) (string
 }
 
 func (p liveWeeklyPhone) ConfirmDraft(ctx context.Context, draft, version string) error {
-	d, err := p.t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+url.PathEscape(draft)+"/confirm", map[string]string{"version": version})
+	body, confirmed, err := p.t.confirmBody(ctx, draft, version, false)
 	if err != nil {
 		return err
 	}
-	return d.Err()
+	d, err := p.t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+url.PathEscape(draft)+"/confirm", body)
+	if err != nil {
+		return err
+	}
+	if err := d.Err(); err != nil {
+		return err
+	}
+	confirmed()
+	return nil
 }
 
 // ApproveConnect sends planque's approve body as tafs cloud built it. A grant

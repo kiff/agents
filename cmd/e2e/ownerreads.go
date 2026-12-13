@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 )
 
 // The owner's "it only reads", in the setup's one approval (the owner's row 7
@@ -27,6 +28,38 @@ import (
 // pick to the floor and the digest, and a call naming an amount or a currency
 // is money whatever was signed: the harness lowers nothing KIFF wouldn't let a
 // person lower.
+
+// confirmBody is the body every confirm of a draft sends at version: the
+// version, and the owner's "it only reads" where KIFF offers it
+// (ownerReadPicks). A trial takes no kinds (KIFF refuses them on one), so it
+// sends its version alone. confirmed records the picks once KIFF confirms.
+func (t *test) confirmBody(ctx context.Context, draft, version string, trial bool) (body map[string]any, confirmed func(), err error) {
+	body = map[string]any{"version": version}
+	if trial {
+		return body, func() {}, nil
+	}
+	kinds, said, err := t.ownerReadPicks(ctx, draft, version)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(kinds) == 0 {
+		return body, func() {}, nil
+	}
+	body["kinds"], body["kinds_said"] = kinds, said
+	return body, func() {
+		picked := slices.Sorted(maps.Keys(kinds))
+		t.ownerReads = append(t.ownerReads, picked...)
+		t.logf("the owner said only reads, where KIFF offered it: %s", strings.Join(picked, ", "))
+	}, nil
+}
+
+// keepView keeps view as KIFF's latest view of draft, for the owner's picks.
+func (t *test) keepView(draft string, view map[string]any) {
+	if t.draftViews == nil {
+		t.draftViews = map[string]map[string]any{}
+	}
+	t.draftViews[draft] = view
+}
 
 // ownerReadPicks are the kinds and kinds_said the owner confirms draft with
 // at version: none when KIFF's latest view of the draft offers no read floor

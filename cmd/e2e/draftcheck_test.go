@@ -34,10 +34,15 @@ type fakeCloud struct {
 	planque string
 	answer  map[string]any // what the check route answers
 	calls   []string
-	asked   map[string]any    // the check's body
-	confirm map[string]string // KIFF's confirm body
-	proofOK bool
-	status  int // the check route's status, 200 when 0
+	asked   map[string]any // the check's body
+	confirm map[string]any // KIFF's confirm body
+	// view and preview are KIFF's draft view and its preview with the
+	// owner's picks (kind=<action>:read), when set; picked is the preview's
+	// kind= values.
+	view, preview map[string]any
+	picked        []string
+	proofOK       bool
+	status        int // the check route's status, 200 when 0
 	// confirmStatus is KIFF's status for a confirm, 200 when 0: 409 when the
 	// draft moved past the version confirmed.
 	confirmStatus int
@@ -86,11 +91,20 @@ func (f *fakeCloud) servers(t *testing.T) (cloud, planque, kiff *httptest.Server
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.calls = append(f.calls, "kiff "+r.Method+" "+r.URL.Path)
-		_ = json.NewDecoder(r.Body).Decode(&f.confirm)
 		if r.Method == http.MethodGet {
-			_, _ = w.Write([]byte(`{"version":"v3","agent_id":"refunds-x","status":"draft"}`))
+			switch {
+			case len(r.URL.Query()["kind"]) > 0:
+				f.picked = r.URL.Query()["kind"]
+				_ = json.NewEncoder(w).Encode(f.preview)
+			case f.view != nil:
+				_ = json.NewEncoder(w).Encode(f.view)
+			default:
+				_, _ = w.Write([]byte(`{"version":"v3","agent_id":"refunds-x","status":"draft"}`))
+			}
 			return
 		}
+		f.confirm = map[string]any{}
+		_ = json.NewDecoder(r.Body).Decode(&f.confirm)
 		if f.confirmStatus != 0 {
 			w.WriteHeader(f.confirmStatus)
 			_, _ = w.Write([]byte(`{"error":"the draft changed since that version"}`))

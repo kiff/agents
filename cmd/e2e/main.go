@@ -1888,24 +1888,15 @@ func (t *test) approveNoApp(ctx context.Context, c component) (reread bool, refu
 // passed, and keeps what it made for the run's end: the taf's agent, for the
 // sweep, and its Cards.
 func (t *test) confirmDraft(ctx context.Context, draft, version string) error {
-	body := map[string]any{"version": version}
-	kinds, said, err := t.ownerReadPicks(ctx, draft, version)
+	body, confirmed, err := t.confirmBody(ctx, draft, version, false)
 	if err != nil {
 		return err
-	}
-	if len(kinds) > 0 {
-		body["kinds"], body["kinds_said"] = kinds, said
 	}
 	d, err := t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+draft+"/confirm", body)
 	if err != nil || d.Err() != nil {
 		return fmt.Errorf("confirming the draft %s: %v %v", draft, err, d.Err())
 	}
-	for _, action := range slices.Sorted(maps.Keys(kinds)) {
-		t.ownerReads = append(t.ownerReads, action)
-	}
-	if len(kinds) > 0 {
-		t.logf("the owner said only reads, where KIFF offered it: %s", strings.Join(slices.Sorted(maps.Keys(kinds)), ", "))
-	}
+	confirmed()
 	t.draftIDs = append(t.draftIDs, draft)
 	if a, ok := d.Body["agent_id"].(string); ok && a != "" && !slices.Contains(t.tafAgents, a) {
 		t.tafAgents = append(t.tafAgents, a)

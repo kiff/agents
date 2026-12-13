@@ -105,10 +105,7 @@ func (t *test) draftVersion(ctx context.Context, draft string) (string, error) {
 		return "", fmt.Errorf("reading the draft %s: %v %v", draft, err, d.Err())
 	}
 	version, _ := d.Body["version"].(string)
-	if t.draftViews == nil {
-		t.draftViews = map[string]map[string]any{}
-	}
-	t.draftViews[draft] = d.Body
+	t.keepView(draft, d.Body)
 	return version, nil
 }
 
@@ -220,11 +217,19 @@ func (t *test) confirmChecked(ctx context.Context, draft string, d map[string]an
 		return answer{}, fmt.Errorf("tafs cloud's check (%s) refused the version's Card (%s): %s", checkRoute, checked.Code, checked.Answer)
 	}
 	t.logf("the version's draft passed tafs cloud's check (%s), then confirmed in KIFF", checkRoute)
-	body := map[string]string{"version": checked.Version}
+	t.keepView(draft, d)
+	body, confirmed, err := t.confirmBody(ctx, draft, checked.Version, as == "trial")
+	if err != nil {
+		return answer{}, err
+	}
 	if as != "" {
 		body["as"] = as
 	}
-	return t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+draft+"/confirm", body)
+	a, err := t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+draft+"/confirm", body)
+	if err == nil && a.Err() == nil {
+		confirmed()
+	}
+	return a, err
 }
 
 // refusedAnswer is the card's answer to Coach for a draft tafs cloud's check

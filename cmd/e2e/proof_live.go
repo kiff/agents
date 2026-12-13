@@ -210,10 +210,15 @@ func (p *liveProof) Approve(ctx context.Context, g proofGrant, draft string) err
 	if err != nil {
 		return err
 	}
-	d, err := p.t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+url.PathEscape(draft)+"/confirm", map[string]string{"version": version})
+	body, confirmed, err := p.t.confirmBody(ctx, draft, version, false)
+	if err != nil {
+		return err
+	}
+	d, err := p.t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+url.PathEscape(draft)+"/confirm", body)
 	if err != nil || d.Err() != nil {
 		return fmt.Errorf("confirming the draft in KIFF: %v %v", err, d.Err())
 	}
+	confirmed()
 	if ids, ok := d.Body["card_ids"].([]any); ok {
 		for _, id := range ids {
 			if s, ok := id.(string); ok {
