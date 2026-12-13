@@ -58,36 +58,18 @@ func newDesk(ctx context.Context, env func(string) string, kiffAPI string, log i
 	if planque == "" {
 		planque = "https://planque.kiff.dev"
 	}
-	key, err := testaccount.ParsePhone(env("E2E_PHONE_KEY"))
-	if err != nil {
-		return nil, err
-	}
 	hc := &http.Client{Timeout: 60 * time.Second}
-	me, err := testaccount.KIFFSession(kiffAPI, env("E2E_KIFF_SESSION"), "", key, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
-	if err != nil || me.Err() != nil {
-		return nil, fmt.Errorf("KIFF didn't take the phone's session: %v %v", err, me.Err())
-	}
-	tenant, _ := me.Body["tenant_id"].(string)
-	approval, err := testaccount.ParseApprovalKey(env("E2E_APPROVAL_KEY"), key)
+	// The phone on its session, its approval key registered once before a case spends anything (testaccount.SetUpOwnerPhone).
+	owner, err := testaccount.SetUpOwnerPhone(ctx, kiffAPI, planque, env("E2E_KIFF_SESSION"), env("E2E_PHONE_KEY"), env("E2E_APPROVAL_KEY"), hc)
 	if err != nil {
 		return nil, err
 	}
-	kiffc := testaccount.KIFFPhone(kiffAPI, env("E2E_KIFF_SESSION"), tenant, key, approval, hc)
-	// The phone's approval key, on its session before a case spends anything (testaccount.ApprovalKeyReady).
-	if _, said, err := testaccount.ApprovalKeyReady(ctx, me, kiffc, env("E2E_APPROVAL_KEY"), key); err != nil {
-		return nil, err
-	} else {
-		fmt.Fprintln(log, said)
-	}
+	fmt.Fprintln(log, owner.Said)
+	tenant, kiffc, phone := owner.Tenant, owner.KIFF, owner.Phone
 	if err := testaccount.CheckSetupKey(ctx, kiffAPI, env("E2E_SETUP_KEY"), tenant, kiffc, hc); err != nil {
 		return nil, err
 	}
-	phone := testaccount.NewPhone(key, planque, tenant, hc)
-	if phone.Device, err = testaccount.ThisDevice(ctx, kiffc); err != nil {
-		return nil, err
-	}
 	phone.VendorKey = env("E2E_DESK_KEY")
-	phone.ApprovalKey = approval
 	return &desk{
 		account: testaccount.Account{Phone: phone, KIFF: kiffc, Setup: testaccount.SetupClient(planque, env("E2E_SETUP_KEY"), hc)},
 		vendor:  strings.TrimSuffix(strings.TrimRight(env("E2E_VENDOR"), "/"), "/mcp") + "/desk",

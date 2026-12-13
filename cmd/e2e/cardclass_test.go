@@ -713,3 +713,35 @@ func TestCardClassStepTwoTakesKIFFsDefaultMeasure(t *testing.T) {
 		}
 	}
 }
+
+// -card-class on a session KIFF holds to its approval key, with no
+// E2E_APPROVAL_KEY: it stops after reading the session, before any signed
+// call, since KIFF takes the revision's submit only from the approval key.
+func TestCardClassStopsOnAHeldSessionWithNoApprovalKey(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/me" {
+			_, _ = w.Write([]byte(`{"tenant_id":"tnt_e2e","approval_mode":"key"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(key)
+	cfg := config{session: "tok", phone: base64.StdEncoding.EncodeToString(der)}
+	err = runCardClass(context.Background(), srv.URL, cfg, evalCard, evalAction, evalClass, evalCount, "", "", false, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "E2E_APPROVAL_KEY") {
+		t.Fatalf("not stopped for the approval key: %v", err)
+	}
+	if len(calls) != 1 || calls[0] != "GET /v1/me" {
+		t.Fatalf("calls %q, want the session read alone", calls)
+	}
+}

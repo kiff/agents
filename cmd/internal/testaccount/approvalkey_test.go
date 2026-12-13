@@ -39,6 +39,8 @@ type fakeHeldKIFF struct {
 	registerAs   string   // a fingerprint 409 approval_key_set answers with; "" registers
 	testKeyOff   bool     // the key isn't on KIFF's test keys
 	answerAs     string   // a fingerprint a 200 answers with, not the key's
+	registerWith int      // a status registration answers with, whatever is sent
+	meMode       string   // GET /v1/me's approval_mode
 }
 
 // kiffAt8bdd1ae is kiff/cloud api/internal/auth/policy.go's PhoneApprovalRules,
@@ -124,6 +126,19 @@ func (f *fakeHeldKIFF) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == f.refuseAnyway {
 		refuse("approval_key_required")
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/me" {
+		_ = json.NewEncoder(w).Encode(map[string]string{"tenant_id": "tnt_e2e", "approval_mode": f.meMode})
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/me/devices" {
+		_, _ = w.Write([]byte(`{"devices":[{"id":"dev_other"},{"id":"dev_1","this_device":true}]}`))
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == ApprovalKeyPath && f.registerWith != 0 {
+		w.WriteHeader(f.registerWith)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "forbidden"})
 		return
 	}
 	if r.Method == http.MethodPost && r.URL.Path == ApprovalKeyPath {
@@ -399,4 +414,90 @@ func encodeKey(t *testing.T, k *ecdsa.PrivateKey) string {
 		t.Fatal(err)
 	}
 	return base64.StdEncoding.EncodeToString(der)
+}
+
+// Registration stops on any answer but our own key's: a 403 or a 500 is an
+// error, after one call, never taken as registered.
+func TestRegistrationStopsOnAnyOtherAnswer(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusInternalServerError, http.StatusBadRequest} {
+		f, srv := newFakeHeldKIFF(t)
+		f.registerWith = status
+		approval := newApprovalKey(t)
+		c := KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, approval, srv.Client())
+		if said, err := RegisterApprovalKey(context.Background(), c, approval); err == nil || f.count() != 1 {
+			t.Errorf("%d: %q %v after %d calls", status, said, err, f.count())
+		}
+	}
+}
+
+// ApprovalKeyReady checks the session's standing before it registers: a
+// passkey session stops it, and KIFF sees no registration.
+func TestApprovalKeyReadyChecksTheStandingFirst(t *testing.T) {
+	f, srv := newFakeHeldKIFF(t)
+	approval := newApprovalKey(t)
+	c := KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, approval, srv.Client())
+	for _, mode := range []string{"passkey", "view", "phone"} {
+		if _, _, err := ApprovalKeyReady(context.Background(), Answer{Body: map[string]any{"approval_mode": mode}}, c, encodeKey(t, approval), f.device); err == nil {
+			t.Errorf("%s: readied", mode)
+		}
+	}
+	if f.count() != 0 {
+		t.Fatalf("KIFF was called: %q", f.calls)
+	}
+}
+
+// The owner's phone, as the e2e and the desk set it up: the approval key is
+// registered, by the device key, before any other signed call, and the phone
+// it returns carries it, with its device in KIFF.
+func TestTheOwnersPhoneRegistersItsApprovalKeyFirstAndCarriesIt(t *testing.T) {
+	f, srv := newFakeHeldKIFF(t)
+	approval := newApprovalKey(t)
+	o, err := SetUpOwnerPhone(context.Background(), srv.URL, "https://planque.test", "tok", encodeKey(t, f.device), encodeKey(t, approval), srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Tenant != "tnt_e2e" || o.Phone.Device != "dev_1" || o.Phone.ApprovalKey == nil || !o.Phone.ApprovalKey.PublicKey.Equal(&approval.PublicKey) {
+		t.Fatalf("tenant %q, device %q, approval key held %v", o.Tenant, o.Phone.Device, o.Phone.ApprovalKey != nil)
+	}
+	var signed []string
+	for _, c := range f.calls {
+		if !strings.HasPrefix(c, "GET ") {
+			signed = append(signed, c)
+		}
+	}
+	if len(signed) != 1 || signed[0] != "POST "+ApprovalKeyPath+" device" || !strings.Contains(o.Said, "registered") {
+		t.Fatalf("signed calls %q, said %q", signed, o.Said)
+	}
+	// Its client signs a confirm by the approval key, now registered.
+	if _, err := o.KIFF.Do(context.Background(), http.MethodPost, "/v1/me/agent-drafts/dft_1/confirm", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if last := f.calls[len(f.calls)-1]; last != "POST /v1/me/agent-drafts/dft_1/confirm approval" {
+		t.Fatalf("confirm signed as %q", last)
+	}
+
+	// A passkey session, or no approval key: stopped before any signed call.
+	for _, c := range []struct{ mode, key string }{{"passkey", encodeKey(t, approval)}, {"device_key", ""}} {
+		f, srv := newFakeHeldKIFF(t)
+		f.meMode = c.mode
+		if _, err := SetUpOwnerPhone(context.Background(), srv.URL, "https://planque.test", "tok", encodeKey(t, f.device), c.key, srv.Client()); err == nil {
+			t.Errorf("mode %q, key %v: set up", c.mode, c.key != "")
+		}
+		for _, call := range f.calls {
+			if !strings.HasPrefix(call, "GET ") {
+				t.Errorf("mode %q: a signed call %q", c.mode, call)
+			}
+		}
+	}
+}
+
+// Only a 403 is a refusal for the key: the same code on another status isn't
+// KIFF's refusal and comes back as an answer.
+func TestOnlyA403IsARefusalForTheKey(t *testing.T) {
+	if err := keyRefusal("POST", "/v1/x", Answer{Status: 400, Body: map[string]any{"error": "approval_key_required"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := keyRefusal("POST", "/v1/x", Answer{Status: 403, Body: map[string]any{"error": "approval_key_required"}}); err == nil {
+		t.Fatal("a 403 for the key isn't a refusal")
+	}
 }
