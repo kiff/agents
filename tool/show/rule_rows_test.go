@@ -84,3 +84,39 @@ func TestTheSchemaOffersEachRuleItsLine(t *testing.T) {
 		t.Fatal("the rules' schema doesn't offer line")
 	}
 }
+
+// A pay's rule written as its own line is held to its figures as any notice's
+// text is (payFiguresHeld): a line whose figure isn't the rule's, or that says
+// none, is refused, so the purchase rule's money guard holds on this path too.
+func TestARulesLineIsHeldToItsPaysFigures(t *testing.T) {
+	notice := func(line string) string {
+		return `{"type":"notice","id":"rules","tone":"info","rules":[` +
+			`{"tool":"browse_pay_k3","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":3}],"line":"` + line + `"},` +
+			`{"tool":"browse_read","over":"refuse","line":"Reads the shop's pages: KIFF adds it"}]}`
+	}
+	if _, why := shownPlain(t, notice("Up to 3 purchases a day, at most 5 EUR a purchase, each asked first")); why != "" {
+		t.Fatalf("the pay's own figures: %s", why)
+	}
+	for name, line := range map[string]string{
+		"an amount that isn't the rule's": "Up to 3 purchases a day, at most 50 EUR a purchase, each asked first",
+		"a count that isn't the rule's":   "Up to 30 purchases a day, at most 5 EUR a purchase, each asked first",
+		"no figure at all":                "Buys from the shop, each purchase asked first",
+	} {
+		if _, why := shownPlain(t, notice(line)); why == "" {
+			t.Errorf("%s: shown", name)
+		}
+	}
+	// lang goes with lines, never with rule lines.
+	if _, why := shownPlain(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+fourRuleLines+`}`); !strings.Contains(why, "lang goes with lines") {
+		t.Errorf("lang with rule lines: %q", why)
+	}
+	// The rows are held to the notice's whole length.
+	long := strings.Repeat("a", MaxLine)
+	rules := make([]string, 0, MaxText/MaxLine+2)
+	for i := 0; i < MaxText/MaxLine+2; i++ {
+		rules = append(rules, `{"tool":"read_`+string(rune('a'+i%26))+strings.Repeat("x", i/26)+`","over":"refuse","line":"`+long+`"}`)
+	}
+	if _, why := shownPlain(t, `{"type":"notice","id":"rules","tone":"info","rules":[`+strings.Join(rules, ",")+`]}`); !strings.Contains(why, "more than") {
+		t.Errorf("rows past the notice's length: %q", why)
+	}
+}
