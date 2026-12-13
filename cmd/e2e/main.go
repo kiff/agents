@@ -686,6 +686,13 @@ type test struct {
 	// end so a run leaves no taf behind.
 	tafAgents []string
 	draftIDs  []string
+	// draftViews are KIFF's latest view of each draft read, by draft: what
+	// the owner reads on the approval, where KIFF offers "it only reads"
+	// (ownerReadPicks).
+	draftViews map[string]map[string]any
+	// ownerReads are the tools the owner said only read on a confirm, where
+	// KIFF's preview offered it, in the order confirmed.
+	ownerReads []string
 	// draftRefusals are tafs cloud's reason codes for the drafts its check
 	// refused this run (checkRoute), in order: each was handed back to Coach.
 	draftRefusals []string
@@ -1881,10 +1888,15 @@ func (t *test) approveNoApp(ctx context.Context, c component) (reread bool, refu
 // passed, and keeps what it made for the run's end: the taf's agent, for the
 // sweep, and its Cards.
 func (t *test) confirmDraft(ctx context.Context, draft, version string) error {
-	d, err := t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+draft+"/confirm", map[string]string{"version": version})
+	body, confirmed, err := t.confirmBody(ctx, draft, version, false)
+	if err != nil {
+		return err
+	}
+	d, err := t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+draft+"/confirm", body)
 	if err != nil || d.Err() != nil {
 		return fmt.Errorf("confirming the draft %s: %v %v", draft, err, d.Err())
 	}
+	confirmed()
 	t.draftIDs = append(t.draftIDs, draft)
 	if a, ok := d.Body["agent_id"].(string); ok && a != "" && !slices.Contains(t.tafAgents, a) {
 		t.tafAgents = append(t.tafAgents, a)
