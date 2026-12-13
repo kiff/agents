@@ -61,7 +61,10 @@ const (
 // TextOnlyUntil ends the rollover: until then a rules notice may still carry
 // its own text and no lines, as before lines, and is graded as it was. From
 // then, show refuses it. A test fails once it has passed, so it can't stay.
-var TextOnlyUntil = time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+// Moved from 15 Dec 2026: the Coach that writes its notices as lines ships
+// with an Upgrade that hasn't come, and every Coach on an account still
+// writes text, so the old date refused every rules notice it sent.
+var TextOnlyUntil = time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC)
 
 // now is show's clock, for the rollover.
 var now = time.Now
