@@ -126,7 +126,9 @@ func gradeConnectBar(r barRun) []eval.CheckResult {
 		per := map[string]*count{}
 		var order []string
 		for _, ap := range approvals {
-			if ap.Grant == "" || ap.Again {
+			// Setup's reads asked again are a closed read's own approval,
+			// by design, not a second ask for the app.
+			if ap.Grant == "" || ap.Again || ap.ReadsAgain {
 				continue
 			}
 			app := appOfGrant[ap.Grant]

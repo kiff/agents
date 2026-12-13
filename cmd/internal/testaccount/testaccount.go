@@ -232,6 +232,13 @@ type Grant struct {
 	Digest string   `json:"digest"`
 	Tools  []string `json:"tools"`
 	Reason string   `json:"reason"`
+	// SetupReadsAsk is Setup's reads asked again on a connected grant
+	// (planque's re-ask), while it waits for the owner: the reads, and the
+	// digest the owner's approve of it names.
+	SetupReadsAsk *struct {
+		Tools  []string `json:"tools"`
+		Digest string   `json:"digest"`
+	} `json:"setup_reads_ask"`
 	// Account is a connected app's account, as the provider names it: the
 	// one its events are subscribed on.
 	Account string `json:"account"`
@@ -321,6 +328,22 @@ func (p *Phone) GrantsProof(ctx context.Context) (string, error) {
 func (p *Phone) ApproveAndSignIn(ctx context.Context, g Grant) (string, error) {
 	status, _, err := p.ApproveSeen(ctx, g)
 	return status, err
+}
+
+// ApproveReads is the owner approving Setup's reads asked again on a
+// connected grant: planque's signed approve, with body (the re-ask's digest,
+// and any kinds the owner said with kinds_said), and no sign-in. It returns
+// the grant's status after it.
+func (p *Phone) ApproveReads(ctx context.Context, grant string, body map[string]any) (string, error) {
+	a, err := p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(grant)+"/approve", body)
+	if err != nil {
+		return "", err
+	}
+	if err := a.Err(); err != nil {
+		return "", fmt.Errorf("approve the reads asked again: %w", err)
+	}
+	st, _ := a.Body["status"].(string)
+	return st, nil
 }
 
 // ApproveSeen is ApproveAndSignIn, and whether planque's approval answered

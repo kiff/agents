@@ -129,6 +129,8 @@ func (t *Tool) Spec() model.ToolSpec {
 			"pins the workspace and makes the ticket and the reply required, so no reply leaves them out or goes elsewhere. " +
 			"Each answer is the grant's id, status and the text the owner will read (each tool by its title; its exact terms are under Details). Asking grants nothing: show an approval with the grant id. " +
 			"setup_reads: true, on a read-only tool, lets you read it yourself once the owner approved it: read {grant, tool, arguments}, with the name the grant lists. " +
+			"A read KIFF refuses as closed on your reader Card is opened only by the owner's approval, here: reads_again {grant, setup_reads} asks for those reads again on a connected grant (nothing else changes), " +
+			"then show {type: \"approval\", grant}: the owner may say there that it only reads. Never send the owner to a Card screen, Settings or anywhere outside this chat, and never call the read again before that approval. " +
 			"A first request that connects first takes your setup reads: request {entry, setup_reads} or {server, tools: [], setup_reads}, by the vendor's tool names, approved with the sign-in and connected once signed in (checked against what it lists), so no second approval; with tools at once, a key or reuse, they go on the tools. " +
 			"Tools set while they wait for the owner come back declared: true, in KIFF but unusable until approved: draft the taf's Card over them then, and one approval signs both. Declined, withdraw {grant} takes them back out of KIFF. " +
 			"Use it for a vendor's tool that lists an operation's fields, so you name each argument's path from the vendor, never by guess. " +
@@ -154,7 +156,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"A grant with on_demand: true is an app whose sign-in was set up on the owner's pick, not reviewed by an operator: draft every tool of it that changes data or moves money to ask the owner each time (0 a day, held), reads open, and say so in the rules. " +
 			"custody says who holds the sign-in (provider, or planque): say it in the owner's words, never the service's name.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"action":{"type":"string","enum":["request","status","catalog","tools","read","withdraw","grants","search","events","guide","describe"]},` +
+			`"action":{"type":"string","enum":["request","status","catalog","tools","read","reads_again","withdraw","grants","search","events","guide","describe"]},` +
 			`"server":{"type":"string","description":"the vendor's MCP server URL (request)"},` +
 			`"api":{"type":"object","description":"a REST vendor reached by its key: describe it first (describe), then request it, instead of server, with the job's operations as tools","properties":{` +
 			`"url":{"type":"string","description":"the vendor's OpenAPI description, JSON or YAML"},"base":{"type":"string","description":"the URL its operations' paths start from"},` +
@@ -184,7 +186,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"uses":{"type":"array","items":{"type":"string"},"maxItems":20,"description":"with request {entry}: the slugs of the app's tools the taf will use, as search named them: the sign-in asks only for what they need"},` +
 			`"browser":{"type":"object","description":"with request {entry: browser@1}: the sites the taf's browser may open, only the hosts the owner named, the one currency browse_pay pays in, driver extension for the owner's own Chrome (omit it for planque's hosted browser), and with it chrome_name, the paired Chrome the owner chose, as its name is listed, when more than one is paired","properties":{"sites":{"type":"array","items":{"type":"string"},"maxItems":20},"acts":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string","enum":["sign_in","submit","upload"]},"uniqueItems":true}},"currency":{"type":"string"},"driver":{"type":"string","enum":["extension"]},"chrome_name":{"type":"string","maxLength":64}}},` +
 			`"new_sign_in":{"type":"boolean","description":"with request {entry} for a provider's app: a sign-in of its own, so the owner can choose another account at the app; without it, a sign-in the account already holds to the app is reused"},` +
-			`"setup_reads":{"type":"array","items":{"type":"string"},"maxItems":10,"description":"with a first request that connects first, {entry} or {server} with tools []: your own setup reads, by the vendor's tool names; the owner approves them with the sign-in"},` +
+			`"setup_reads":{"type":"array","items":{"type":"string"},"maxItems":10,"description":"with a first request that connects first, {entry} or {server} with tools []: your own setup reads, by the vendor's tool names; the owner approves them with the sign-in. With reads_again {grant}: the reads to ask for again"},` +
 			`"arguments":{"type":"object","description":"the read's arguments (read)"},` +
 			`"profile":{"type":"object","description":"a managed app's drafted profile, kiff.profile.v1, sent with its tools (tools)"}},` +
 			`"required":["action"]}`),
@@ -577,7 +579,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			Note string `json:"guides_note"`
 		}{g, GuideNote})
 		return tool.Result{Text: string(b)}, nil
-	case "status", "catalog", "tools", "read", "withdraw":
+	case "status", "catalog", "tools", "read", "reads_again", "withdraw":
 		if !pathSafe(in.Grant) {
 			return tool.Result{Text: in.Action + " needs the grant's id", IsError: true}, nil
 		}
@@ -589,6 +591,19 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			// Tools the owner declined, declared while they waited: out of
 			// KIFF now, not after their day (kiff/planque#175).
 			return t.grant(ctx, http.MethodDelete, at+"/tools", nil)
+		case "reads_again":
+			// Setup's reads asked again on a connected grant, and nothing
+			// more: the owner's approval of it re-issues Setup's read Card,
+			// where they may say a read only reads. planque takes the asking
+			// agent from this key, never from the model.
+			if len(in.SetupReads) == 0 {
+				return tool.Result{Text: "reads_again needs setup_reads: the reads to ask for again, by the vendor's tool names", IsError: true, Code: tool.CodeCoachRequest}, nil
+			}
+			if msg := checkSetupReads(in.SetupReads); msg != "" {
+				return tool.Result{Text: msg, IsError: true, Code: tool.CodeCoachRequest}, nil
+			}
+			body, _ := json.Marshal(withSession(ctx, map[string]any{"setup_reads": in.SetupReads}))
+			return t.reasked(ctx, at+"/setup-reads", body)
 		case "read":
 			// A tool the owner approved for Setup to read (setup_reads), by
 			// the name the grant lists (kiff/tafs#174). It goes through KIFF's
@@ -628,7 +643,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	}
 	// describe is gone (kiff/planque#23): nothing is read from the owner's
 	// account before they approve the tools that read it. Ask which mode.
-	return tool.Result{Text: "action is request, status, catalog, tools, read, withdraw, grants, search, events, guide or describe", IsError: true}, nil
+	return tool.Result{Text: "action is request, status, catalog, tools, read, reads_again, withdraw, grants, search, events, guide or describe", IsError: true}, nil
 }
 
 // NoKeyTools refuses a key request with no tools: it would never be
@@ -1047,8 +1062,39 @@ func (t *Tool) read(ctx context.Context, name string, args json.RawMessage) (too
 	if len(text) > MaxCatalog {
 		text = text[:MaxCatalog] + " …(shortened)"
 	}
+	if res.IsError && closedSaid.MatchString(text) {
+		text += "\n" + ClosedRead
+	}
 	// The connection's code for refusing the read, as the gateway tool took it from KIFF: what reads the call goes by it.
 	return tool.Result{Text: text, IsError: res.IsError, Code: res.Code}, nil
+}
+
+// closedSaid is KIFF's code in its refusal's words ("Refused by KIFF
+// (blocked: mandate_category_closed). …"): a code, never words to match.
+var closedSaid = regexp.MustCompile(`\bmandate_category_closed\b`)
+
+// ClosedRead follows a setup read KIFF refused as closed on the reader Card:
+// only the owner's approval of the reads asked again opens it, in this chat.
+const ClosedRead = "This read is closed on your reader Card until the owner approves it again. Ask for it again with reads_again {grant, setup_reads: [this tool]}, then show {type: \"approval\", grant}. " +
+	"Never send the owner to a Card screen, Settings or anywhere outside this chat, and don't call it again before they approve."
+
+// reasked answers planque's re-ask of Setup's reads: the grant, that it
+// waits for the owner (reads_pending), and the reads asked.
+func (t *Tool) reasked(ctx context.Context, path string, body []byte) (tool.Result, error) {
+	raw, refused, err := t.do(ctx, http.MethodPost, path, body)
+	if err != nil || refused != nil {
+		return deref(refused), err
+	}
+	var a struct {
+		ID         string   `json:"id"`
+		Status     string   `json:"status"`
+		SetupReads []string `json:"setup_reads"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil || a.ID == "" {
+		return tool.Result{}, fmt.Errorf("planque: an answer that isn't a grant's re-ask")
+	}
+	b, _ := json.Marshal(a)
+	return tool.Result{Text: string(b)}, nil
 }
 
 // The catalog goes into the model's context, as the vendor wrote it: it is
