@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -329,5 +331,61 @@ func TestTheSetupKeyIsMintedAgainWithTheSessionItHolds(t *testing.T) {
 	}
 	if err := setupKeyAgain(context.Background(), "http://unused.invalid", "", "", setupAgentID, nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 		t.Fatal("no session: no error")
+	}
+}
+
+// The approval key is minted alone, like the phone key: one line, the key, to
+// the file the workflow seals, and only its fingerprints printed, for
+// KIFF_PROOF_TEST_KEYS. Each mint is a new key.
+func TestTheApprovalKeyIsWrittenOnceAndOnlyItsFingerprintsPrinted(t *testing.T) {
+	var keyOut, say bytes.Buffer
+	if err := approvalKey(&keyOut, &say); err != nil {
+		t.Fatal(err)
+	}
+	written := strings.TrimSpace(keyOut.String())
+	if strings.Count(keyOut.String(), "\n") != 1 {
+		t.Fatalf("wrote %d lines, want the key alone", strings.Count(keyOut.String(), "\n"))
+	}
+	key, err := testaccount.ParsePhone(written)
+	if err != nil {
+		t.Fatalf("the key doesn't parse: %v", err)
+	}
+	short, full, _ := keyFingerprints(key)
+	printed := say.String()
+	if !strings.Contains(printed, short) || !strings.Contains(printed, full) || !strings.Contains(printed, "approval key") {
+		t.Fatalf("printed %q, want the approval key's fingerprints", printed)
+	}
+	// Nothing of the key itself is printed: neither the line written nor any long part of it.
+	for i := 0; i+16 <= len(written); i += 8 {
+		if strings.Contains(printed, written[i:i+16]) {
+			t.Fatalf("the key's text is printed: %q", printed)
+		}
+	}
+	var again, say2 bytes.Buffer
+	if err := approvalKey(&again, &say2); err != nil || strings.TrimSpace(again.String()) == written {
+		t.Fatalf("a second mint gave the same key (err %v)", err)
+	}
+}
+
+// -approval-key writes through to a file that may already exist (the workflow's
+// pipe into age), at 0600, and needs nothing else: no session, no phone key.
+func TestApprovalKeyModeNeedsNothingElse(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "sealed")
+	if err := os.WriteFile(f, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"-approval-key", f}, &redacting{w: &out}, func(string) string { return "" }); err != nil {
+		t.Fatalf("-approval-key with nothing set: %v", err)
+	}
+	b, _ := os.ReadFile(f)
+	if _, err := testaccount.ParsePhone(strings.TrimSpace(string(b))); err != nil || strings.Contains(string(b), "old") {
+		t.Fatalf("the file holds %d bytes that aren't the new key alone", len(b))
+	}
+	if st, _ := os.Stat(f); st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", st.Mode().Perm())
+	}
+	if strings.Contains(out.String(), strings.TrimSpace(string(b))) {
+		t.Fatal("the key is printed")
 	}
 }
