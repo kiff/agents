@@ -892,10 +892,11 @@ func scrub(err error, key string) error {
 
 // MaxBusyWait is the longest wait, in seconds, the gateway tool takes for a
 // busy connection before calling once more: a longer one goes back to the
-// model as said. planque's browser settles in up to its worker's spacing per
-// host (a minute) plus a fresh task's start, so a shorter bound hands the
-// model a wait it retries at once, inside the window, until its run ends.
-const MaxBusyWait = 90
+// model as said. planque's browser can say up to 150 s: a fresh task's start
+// (90 s) plus its worker's longest spacing per host (60 s). A shorter bound
+// hands the model a wait it retries at once, inside the window, until its run
+// ends; waitFits keeps any wait inside the run's own deadline.
+const MaxBusyWait = 180
 
 // waitFits is whether a wait of d ends before ctx's deadline, with a call's
 // time left after it; a context with no deadline always has room.

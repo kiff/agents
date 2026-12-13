@@ -131,17 +131,19 @@ func TestOnlyABusyAnswerThatSentNothingIsWaitedFor(t *testing.T) {
 	}
 }
 
-// planque's browser can say to wait longer than half a minute (its worker's spacing per host plus a task's start), and
+// planque's browser can say to wait up to 150 s (a fresh task's start plus its worker's longest spacing per host), and
 // that wait is taken: the model gets the page, not a busy answer it would retry at once inside the window. A wait the
 // run's deadline can't hold goes back to the model, once.
 func TestALongBusyWaitIsTakenWhenTheRunHasTheTime(t *testing.T) {
 	unit := kiff.BusyUnit
 	kiff.BusyUnit = time.Millisecond
 	t.Cleanup(func() { kiff.BusyUnit = unit })
-	long := map[string]any{"refused_by": "connection", "code": "browser_busy", "sent": false, "retry_after": 45}
-	srv, ops := busyGateway(t, 1, long)
-	if out := busyCall(t, srv, `{"url":"https://shop.example/"}`); out.IsError || out.Text != `{"title":"TVs"}` || len(*ops) != 2 {
-		t.Fatalf("a 45 s wait: %+v, %d calls", out, len(*ops))
+	for _, wait := range []int{45, 120, 150} {
+		long := map[string]any{"refused_by": "connection", "code": "browser_busy", "sent": false, "retry_after": wait}
+		srv, ops := busyGateway(t, 1, long)
+		if out := busyCall(t, srv, `{"url":"https://shop.example/"}`); out.IsError || out.Text != `{"title":"TVs"}` || len(*ops) != 2 {
+			t.Fatalf("a %d s wait: %+v, %d calls", wait, out, len(*ops))
+		}
 	}
 
 	srv, ops = busyGateway(t, 1, busyAnswer)
