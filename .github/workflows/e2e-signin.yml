@@ -7,13 +7,16 @@
 # test account), on the account the current session is on, for the session's 90-day renewal: its log shows the KIFF
 # device sign-in link, approved within 10 minutes in a browser signed in to the test account (only there: a test key
 # isn't bound on any other account). Either reads where the account's agent setup stands first, and stops if KIFF would
-# refuse its draft. Nothing secret is printed.
+# refuse its draft. mode approval-key runs cmd/e2e -approval-key: a new P-256 key, never the phone key, which the e2e
+# registers once as its session's approval key; it needs no session and calls nothing, and prints only the key's
+# fingerprints, the short one for KIFF_PROOF_TEST_KEYS, which must hold it before the e2e registers it. Nothing secret
+# is printed.
 #
 # The new session and Setup key leave the run only sealed (age) to the one public key pinned in the repository
 # variable E2E_SIGNIN_RECIPIENT, never one named at dispatch, as an artifact kept one day: whoever holds its private
-# key opens them and sets E2E_KIFF_SESSION and E2E_SETUP_KEY. They go from cmd/e2e to age through a pipe and touch no
-# file unsealed, and the phone key reaches -signin the same way. No token here may write secrets. The phone key is
-# unchanged, so KIFF's list of test keys is too.
+# key opens them and sets E2E_KIFF_SESSION and E2E_SETUP_KEY, or E2E_APPROVAL_KEY. They go from cmd/e2e to age
+# through a pipe and touch no file unsealed, and the phone key reaches -signin the same way. No token here may write secrets. The phone key is
+# unchanged, so KIFF's list of test keys is too; approval-key's new key goes on that list before the e2e uses it.
 #
 # Only a login named in the repository variable E2E_SIGNIN_ACTORS (space-separated) may run it, or re-run it; with
 # none named, no one may. With no E2E_SIGNIN_RECIPIENT, or one that isn't an age public key, it doesn't run.
@@ -23,9 +26,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "setup-key: Setup's key minted again with the session the test holds, no one's approval. signin: a new session too (its 90-day renewal), approved in a browser on the test account"
+        description: "setup-key: Setup's key minted again with the session the test holds, no one's approval. signin: a new session too (its 90-day renewal), approved in a browser on the test account. approval-key: the test phone's approval key, a new key alone"
         type: choice
-        options: [setup-key, signin]
+        options: [setup-key, signin, approval-key]
         default: setup-key
 
 permissions: {}
@@ -64,8 +67,9 @@ jobs:
       - name: Mint (signin only - approve the link below within 10 minutes, on the test account), sealed as it's written
         env:
           MODE: ${{ inputs.mode }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          # approval-key needs neither, so its run doesn't hold them.
+          E2E_KIFF_SESSION: ${{ inputs.mode != 'approval-key' && secrets.E2E_KIFF_SESSION || '' }}
+          E2E_PHONE_KEY: ${{ inputs.mode != 'approval-key' && secrets.E2E_PHONE_KEY || '' }}
           RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
         run: |
           umask 077
@@ -75,7 +79,10 @@ jobs:
           # (agent setup, setup_reader alone). Lines 1 and 2 go straight into age; anything but three lines fails.
           go build -o "$RUNNER_TEMP/e2e" ./cmd/e2e
           # The sealing substitution comes last in either mode, so $! is its process and wait gives its status.
-          if [ "$MODE" = signin ]; then
+          if [ "$MODE" = approval-key ]; then
+            # The approval key alone, one line, straight into age; anything but one line fails.
+            "$RUNNER_TEMP/e2e" -approval-key >(set -o pipefail; awk '{print} END {exit NR==1 ? 0 : 1}' | age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
+          elif [ "$MODE" = signin ]; then
             "$RUNNER_TEMP/e2e" -key <(printf '%s' "$E2E_PHONE_KEY") \
               -signin >(set -o pipefail; awk 'NR<=2 {print} END {exit NR==3 ? 0 : 1}' | age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
           else
@@ -83,7 +90,11 @@ jobs:
             "$RUNNER_TEMP/e2e" -setup-key >(set -o pipefail; awk 'NR<=2 {print} END {exit NR==3 ? 0 : 1}' | age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
           fi
           wait $! || { rm -f "$sealed"; echo "::error::the mint wrote no session and key ($MODE)"; exit 1; }
-          echo "Sealed ($MODE). Open with: age -d -i <the key file> e2e-signin.age (line 1: E2E_KIFF_SESSION, unchanged in setup-key mode; line 2: E2E_SETUP_KEY)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$MODE" = approval-key ]; then
+            echo "Sealed ($MODE). Open with: age -d -i <the key file> e2e-signin.age (line 1: E2E_APPROVAL_KEY). Its fingerprint is in the log above, for KIFF_PROOF_TEST_KEYS." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Sealed ($MODE). Open with: age -d -i <the key file> e2e-signin.age (line 1: E2E_KIFF_SESSION, unchanged in setup-key mode; line 2: E2E_SETUP_KEY)" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-signin

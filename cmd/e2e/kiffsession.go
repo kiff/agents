@@ -299,6 +299,25 @@ func keyOrNew(key *ecdsa.PrivateKey) (*ecdsa.PrivateKey, error) {
 // in with (-signin or -pilot-signin, with -key). It writes the key (base64
 // PKCS#8, one line) to out (0600) and prints only its fingerprints.
 func phoneKey(out io.Writer, say io.Writer) error {
+	return newTestKey(out, say, "a new phone key: %s (SHA-256 of its SPKI: %s); add it to KIFF_PROOF_TEST_KEYS and deploy KIFF before signing in with it\n")
+}
+
+// approvalKey makes the test phone's approval key: a second P-256 key, never
+// the phone key, which the e2e registers once as its session's approval key
+// (POST /v1/me/device/approval-key) and signs approval routes with, as the
+// tafs app's approval key does. It writes the key (base64 PKCS#8, one line)
+// to out, which the E2E sign-in workflow seals with age as it's written, and
+// prints only its fingerprints: the short one for KIFF_PROOF_TEST_KEYS, which
+// must hold it before the e2e registers it, on a test account that holds only
+// test keys.
+func approvalKey(out io.Writer, say io.Writer) error {
+	return newTestKey(out, say, "a new approval key: %s (SHA-256 of its SPKI: %s); add it to KIFF_PROOF_TEST_KEYS and deploy KIFF before the e2e registers it\n")
+}
+
+// newTestKey writes a new P-256 key to out and prints its fingerprints to say
+// with line, which takes the short one and the whole one. The key is never
+// printed.
+func newTestKey(out io.Writer, say io.Writer, line string) error {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return err
@@ -314,7 +333,7 @@ func phoneKey(out io.Writer, say io.Writer) error {
 	if _, err := fmt.Fprintf(out, "%s\n", base64.StdEncoding.EncodeToString(der)); err != nil {
 		return err
 	}
-	fmt.Fprintf(say, "a new phone key: %s (SHA-256 of its SPKI: %s); add it to KIFF_PROOF_TEST_KEYS and deploy KIFF before signing in with it\n", short, full)
+	fmt.Fprintf(say, line, short, full)
 	return nil
 }
 
