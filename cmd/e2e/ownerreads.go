@@ -98,7 +98,8 @@ func (t *test) ownerReadPicks(ctx context.Context, draft, version string) (kinds
 
 // offeredReads are the actions KIFF's view of a draft offers the person a read
 // on: a grant whose kind_floor is "read" and whose tool_class isn't read
-// already. Nothing else is ever picked.
+// already, and, where KIFF marks it, one it says no rule knows (kind_unknown,
+// the mark the apps draw "not known" from). Nothing else is ever picked.
 func offeredReads(view map[string]any) map[string]string {
 	kinds := map[string]string{}
 	for _, card := range jsonList(view["cards"]) {
@@ -106,6 +107,10 @@ func offeredReads(view map[string]any) map[string]string {
 			action, _ := g["action"].(string)
 			floor, _ := g["kind_floor"].(string)
 			class, _ := g["tool_class"].(string)
+			unknown, marked := g["kind_unknown"].(bool)
+			if marked && !unknown {
+				continue
+			}
 			if action != "" && floor == "read" && class != "" && class != "read" {
 				kinds[action] = "read"
 			}

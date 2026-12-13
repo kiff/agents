@@ -113,6 +113,9 @@ func TestNoReadIsPickedWhereKIFFOffersNone(t *testing.T) {
 			map[string]any{"action": "stripe_api_read_ab12", "tool_class": "read", "kind_floor": "read"},
 			map[string]any{"action": "create_refund", "tool_class": "money", "kind_floor": "money"},
 			map[string]any{"action": "unclassed_tool", "kind_floor": "read"},
+			// A read floor on a tool KIFF marks as known: the apps don't draw it
+			// "not known", so it isn't picked.
+			map[string]any{"action": "known_tool", "tool_class": "irreversible", "kind_floor": "read", "kind_unknown": false},
 		}},
 	}}
 	f := &fakeDraftKIFF{view: view}
