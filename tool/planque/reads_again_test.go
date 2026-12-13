@@ -84,3 +84,15 @@ func TestReadsAgainAsksForTheReadsAlone(t *testing.T) {
 		t.Fatalf("a refused reads_again reached planque: %q", seen)
 	}
 }
+
+// The tool tells Coach where the owner opens a closed read, the approval in
+// the chat, and never promises what that approval offers: an app that doesn't
+// mark the read read-only, or an app without the pick yet, offers no "it only
+// reads", and the card says what it does offer.
+func TestTheDescriptionPromisesNothingTheApprovalDoesntShow(t *testing.T) {
+	d := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec().Description
+	if !strings.Contains(d, "reads_again {grant, setup_reads}") || !strings.Contains(d, "Don't tell the owner what that approval will offer") ||
+		strings.Contains(d, "the owner may say there that it only reads") || !strings.Contains(d, "Never send the owner to a Card screen") {
+		t.Fatal("the description of reads_again promises the approval's pick, or names no place in the chat")
+	}
+}
