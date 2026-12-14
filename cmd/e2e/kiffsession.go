@@ -66,6 +66,16 @@ func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key, a
 		return errors.New("the sign-in was approved on another account, not the test's own: approve on that one")
 	}
 	fmt.Fprintln(say, "signed in to KIFF; the session is bound to the test phone's key")
+	if approval != nil {
+		// What KIFF made, not what was asked: a session that doesn't approve
+		// with the approval key can't run the Eval, so nothing is written.
+		mode, err := approvalMode(ctx, testaccount.KIFFSession(apiBase, token, tenant, key, hc))
+		if err != nil || mode != "key" {
+			signOut(ctx, apiBase, token, hc, say)
+			return fmt.Errorf("KIFF made the session approve as %q, not with the approval key (%v): nothing is written, sign in again", mode, err)
+		}
+		fmt.Fprintln(say, "the session's approval_mode: \"key\"")
+	}
 
 	if keepSetup {
 		fmt.Fprintln(say, "Setup's key kept: E2E_SETUP_KEY stays as it is (line 2 is empty)")
@@ -78,6 +88,16 @@ func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key, a
 	}
 	_, err = fmt.Fprintf(out, "%s\n%s\n%s\n", token, setupKey, base64.StdEncoding.EncodeToString(der))
 	return err
+}
+
+// approvalMode is the session's approval mode, as KIFF's GET /v1/me shows it.
+func approvalMode(ctx context.Context, k *testaccount.Client) (string, error) {
+	me, err := k.Do(ctx, http.MethodGet, "/v1/me", nil)
+	if err != nil || me.Err() != nil {
+		return "", fmt.Errorf("reading the session: %v %v", err, me.Err())
+	}
+	mode, _ := me.Body["approval_mode"].(string)
+	return mode, nil
 }
 
 // mintSetupKey drafts the test's Setup as setupAgent, with no tools, through the phone's session k (the draft signed
@@ -126,6 +146,10 @@ func signOut(ctx context.Context, apiBase, token string, hc *http.Client, say io
 	fmt.Fprintln(say, "the session is signed out")
 }
 
+// signInPlatform is the platform the test's sign-in names with an approval
+// key: the account owner's phone it stands in for.
+const signInPlatform = "android"
+
 // devicePoll is how often deviceSignIn asks whether the person approved.
 var devicePoll = 5 * time.Second
 
@@ -140,6 +164,12 @@ func deviceSignIn(ctx context.Context, apiBase string, key, approval *ecdsa.Priv
 	start := map[string]string{"public_key": ph.PublicKey(), "device_name": deviceName}
 	if approval != nil {
 		start["approval_public_key"] = (&phone{Key: approval}).PublicKey()
+		// The test signs in as the account owner's phone. Once the account has
+		// a device that approves (the test's own earlier sign-in), KIFF binds
+		// a new approval key only for a phone or a tablet that names its
+		// platform, and makes any other session view-only (kiff/cloud
+		// device_auth.go phoneEnrols).
+		start["platform"] = signInPlatform
 		short, _, err := keyFingerprints(approval)
 		if err != nil {
 			return "", "", err

@@ -30,6 +30,29 @@ var draftConflict bool
 // starts are the bodies the fake's /v1/auth/device/start was sent.
 var starts []map[string]string
 
+// meMode, when set, is the approval mode the fake's GET /v1/me shows, whatever the start sent.
+var meMode string
+
+// fakeApprovalMode is KIFF's approval mode for the latest start, on an account
+// that already has a device that approves: the approval key is bound only for
+// a phone or a tablet that names its platform; any other session is view-only.
+func fakeApprovalMode() string {
+	if meMode != "" {
+		return meMode
+	}
+	if len(starts) == 0 {
+		return ""
+	}
+	last := starts[len(starts)-1]
+	switch last["platform"] {
+	case "ios", "ipados", "android":
+		if last["approval_public_key"] != "" {
+			return "key"
+		}
+	}
+	return "view"
+}
+
 // fakeSignInKIFF is KIFF's device sign-in, approved at once on account, the
 // setup agent's draft confirmed on submit, and its key claimed with Setup's role.
 func fakeSignInKIFF(t *testing.T, account string) (*httptest.Server, *int, *[]string) {
@@ -46,6 +69,8 @@ func fakeSignInKIFF(t *testing.T, account string) (*httptest.Server, *int, *[]st
 			_ = json.NewEncoder(w).Encode(map[string]string{"device_code": "dc", "verification_uri_complete": "https://kiff.test/device?c=1"})
 		case "/v1/auth/device/token":
 			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "sess-e2e", "tenant": account})
+		case "/v1/me":
+			_ = json.NewEncoder(w).Encode(map[string]string{"tenant": account, "approval_mode": fakeApprovalMode()})
 		case "/v1/me/agent-drafts":
 			if draftConflict {
 				w.WriteHeader(http.StatusConflict)
@@ -465,8 +490,11 @@ func TestTheTestsSignInCarriesItsApprovalKey(t *testing.T) {
 	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, phoneKey, approval, false, srv.Client(), &out, &say); err != nil {
 		t.Fatal(err)
 	}
-	if len(starts) != 1 || starts[0]["public_key"] != spki(phoneKey) || starts[0]["approval_public_key"] != spki(approval) {
+	if len(starts) != 1 || starts[0]["public_key"] != spki(phoneKey) || starts[0]["approval_public_key"] != spki(approval) || starts[0]["platform"] != "android" {
 		t.Fatalf("the start carried %v", starts)
+	}
+	if !strings.Contains(say.String(), `the session's approval_mode: "key"`) {
+		t.Fatalf("the approval mode isn't read back: %q", say.String())
 	}
 	short, _, _ := keyFingerprints(approval)
 	der, _ := x509.MarshalPKCS8PrivateKey(approval)
@@ -477,11 +505,36 @@ func TestTheTestsSignInCarriesItsApprovalKey(t *testing.T) {
 	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, phoneKey, nil, false, srv.Client(), &out, &say); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := starts[0]["approval_public_key"]; len(starts) != 1 || ok {
+	if _, ok := starts[0]["approval_public_key"]; len(starts) != 1 || ok || starts[0]["platform"] != "" {
 		t.Fatalf("a sign-in with no approval key carried %v", starts)
 	}
 	starts = nil
 	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, phoneKey, phoneKey, false, srv.Client(), &out, &say); err == nil || len(starts) != 0 {
 		t.Fatalf("the phone key as the approval key: %v, %d starts", err, len(starts))
+	}
+}
+
+// KIFF decides the approval mode, not the start: when it makes the session
+// anything but "key" (view-only, as on 14 Dec when the start named no
+// platform and the account already had a device that approves), the sign-in
+// writes nothing, signs the session out, and says why. Setup's key is kept
+// or not, the same.
+func TestASignInKIFFMakesViewOnlyWritesNothing(t *testing.T) {
+	devicePoll = time.Millisecond
+	t.Cleanup(func() { meMode = "" })
+	for _, keepSetup := range []bool{false, true} {
+		meMode = "view"
+		starts = nil
+		srv, drafts, signedOut := fakeSignInKIFF(t, "t-test")
+		phoneKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		approval, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		var out, say bytes.Buffer
+		err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, phoneKey, approval, keepSetup, srv.Client(), &out, &say)
+		if err == nil || !strings.Contains(err.Error(), `approve as "view"`) {
+			t.Fatalf("keepSetup %v: %v", keepSetup, err)
+		}
+		if out.Len() != 0 || *drafts != 0 || len(*signedOut) != 1 {
+			t.Fatalf("keepSetup %v: wrote %q, %d drafts, signed out %v", keepSetup, out.String(), *drafts, *signedOut)
+		}
 	}
 }
