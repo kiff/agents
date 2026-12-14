@@ -298,6 +298,42 @@ func TestTheApprovalIsInWords(t *testing.T) {
 	}
 }
 
+// A grant first asked with no tools keeps planque's words for that ask once
+// Setup's reads connect, and while Setup asks for them again: its first line,
+// planque's, names the server's host. The host anywhere else is still raw,
+// and a grant with a tool of the taf's own is read as before (Eval phase 3,
+// run 49295370915).
+func TestALookFirstApprovalNamesTheServerOnPlanquesLine(t *testing.T) {
+	looked := "Connect your account at mcp.example.com to see what it offers for this taf.\nYou will sign in at auth.example.com.\n\n" +
+		"Only what it offers is read: its list of tools.\n\nSetup reads, to set this up: List events. It only reads it, through KIFF with its own Card, at most 50 reads a day."
+	g := grant{Text: looked}
+	g.Request.Server = "https://mcp.example.com/mcp"
+	g.Request.Tools = []grantTool{{Tool: "list_events", Name: "a1b2c3d4_list_events", Title: "List events", ReadOnly: true, SetupReads: true}}
+	if raw := rawWords(g); raw != "" {
+		t.Fatalf("planque's look-first words read as raw: %s", raw)
+	}
+	g.SetupReadsAsk = &struct {
+		Tools  []string `json:"tools"`
+		Digest string   `json:"digest"`
+	}{Tools: []string{"a1b2c3d4_list_events"}, Digest: "sha256:00"}
+	if raw := rawWords(g); raw != "" {
+		t.Fatalf("its reads asked again read as raw: %s", raw)
+	}
+	g.Text = looked + "\nSetup reads mcp.example.com's events."
+	if raw := rawWords(g); raw != "the vendor's host mcp.example.com" {
+		t.Errorf("the host past planque's line: %q", raw)
+	}
+	g.Text = looked
+	g.Request.Tools = append(g.Request.Tools, grantTool{Tool: "create_event", Name: "a1b2c3d4_create_event", Title: "Add an event"})
+	if raw := rawWords(g); raw != "the vendor's host mcp.example.com" {
+		t.Errorf("a grant with the taf's own tool: %q", raw)
+	}
+	g.Request.Tools = nil
+	if lookedFirst(g) {
+		t.Error("a grant with no tools read as looked first")
+	}
+}
+
 // The phone signs planque's requests as a KIFF device (d=), as the tafs app
 // does, so planque can drop the key-enrolled path (kiff/planque#12).
 func TestThePhoneSignsAsItsKIFFDevice(t *testing.T) {

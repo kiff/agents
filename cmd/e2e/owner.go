@@ -26,7 +26,17 @@ type (
 // with one title. Empty when the text is in words.
 func rawWords(g grant) string {
 	var words []string
-	for _, line := range strings.Split(g.Text, "\n") {
+	lines := strings.Split(g.Text, "\n")
+	// A grant first asked with no tools, to see what the server offers, keeps
+	// planque's words for that ask once Setup's reads connect after the
+	// sign-in, and while Setup asks for them again (kiff/planque
+	// setup_reads_ask.go: "the grant's own approval stays as it was"). Its
+	// first line names the server's host, in planque's words ("Connect your
+	// account at <host> to see what it offers"): planque's, not Setup's.
+	if lookedFirst(g) {
+		lines = lines[1:]
+	}
+	for _, line := range lines {
 		if !strings.HasPrefix(line, "You will sign in at ") {
 			words = append(words, line)
 		}
@@ -51,4 +61,19 @@ func rawWords(g grant) string {
 		return "the vendor's host " + u.Host
 	}
 	return ""
+}
+
+// lookedFirst is a grant whose tools are all Setup's reads: one asked with no
+// tools, its reads connected once the sign-in was read, as planque's two
+// steps of a server ask it.
+func lookedFirst(g grant) bool {
+	if len(g.Request.Tools) == 0 {
+		return false
+	}
+	for _, t := range g.Request.Tools {
+		if !t.SetupReads {
+			return false
+		}
+	}
+	return true
 }
