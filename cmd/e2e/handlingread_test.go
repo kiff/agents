@@ -98,3 +98,31 @@ func TestTheHandlingReadNeedsTheSession(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A list in tafs cloud's own order (what needs the person first, then the
+// rest, each newest first) counts nothing out of order, so a read that
+// flipped the time order would show every good list as broken.
+func TestTheHandlingReadTakesTafsCloudsOwnOrder(t *testing.T) {
+	tally := newHandlingTally()
+	zero := 0.0
+	tally.add(true, []handlingItem{
+		{Item: "a", Kind: "case", State: "waiting_on_you", Line: "x", Since: "2026-12-14T09:00:00Z"},
+		{Item: "b", Kind: "run", State: "waiting_on_you", Line: "x", Since: "2026-12-14T08:00:00Z"},
+		{Item: "c", Kind: "case", State: "working", Line: "x", Since: "2026-12-14T07:00:00Z"},
+		{Item: "d", Kind: "case", State: "waiting_on_them", Line: "x", Since: "2026-12-14T06:00:00Z"},
+	}, &zero)
+	if tally.outOfOrder != 0 {
+		t.Errorf("counts %d out of order, want 0", tally.outOfOrder)
+	}
+	// The same items with the time order flipped inside each group: two out of order.
+	flipped := newHandlingTally()
+	flipped.add(true, []handlingItem{
+		{Item: "b", Kind: "run", State: "waiting_on_you", Line: "x", Since: "2026-12-14T08:00:00Z"},
+		{Item: "a", Kind: "case", State: "waiting_on_you", Line: "x", Since: "2026-12-14T09:00:00Z"},
+		{Item: "d", Kind: "case", State: "waiting_on_them", Line: "x", Since: "2026-12-14T06:00:00Z"},
+		{Item: "c", Kind: "case", State: "working", Line: "x", Since: "2026-12-14T07:00:00Z"},
+	}, &zero)
+	if flipped.outOfOrder != 2 {
+		t.Errorf("counts %d out of order in the flipped list, want 2", flipped.outOfOrder)
+	}
+}
