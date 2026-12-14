@@ -27,6 +27,9 @@ var claimRoles = []any{"setup_reader"}
 // draftConflict makes the fake refuse the setup agent's draft as KIFF does when that agent already holds Cards.
 var draftConflict bool
 
+// starts are the bodies the fake's /v1/auth/device/start was sent.
+var starts []map[string]string
+
 // fakeSignInKIFF is KIFF's device sign-in, approved at once on account, the
 // setup agent's draft confirmed on submit, and its key claimed with Setup's role.
 func fakeSignInKIFF(t *testing.T, account string) (*httptest.Server, *int, *[]string) {
@@ -37,6 +40,9 @@ func fakeSignInKIFF(t *testing.T, account string) (*httptest.Server, *int, *[]st
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/auth/device/start":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			starts = append(starts, body)
 			_ = json.NewEncoder(w).Encode(map[string]string{"device_code": "dc", "verification_uri_complete": "https://kiff.test/device?c=1"})
 		case "/v1/auth/device/token":
 			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "sess-e2e", "tenant": account})
@@ -67,7 +73,7 @@ func TestTheTestSignsInOnItsOwnAccount(t *testing.T) {
 	devicePoll = time.Millisecond
 	srv, _, signedOut := fakeSignInKIFF(t, "t-test")
 	var out, say bytes.Buffer
-	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, srv.Client(), &out, &say); err != nil {
+	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, nil, srv.Client(), &out, &say); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
@@ -94,14 +100,14 @@ func TestTheTestsSignInOnAnotherAccountWritesNothing(t *testing.T) {
 	devicePoll = time.Millisecond
 	srv, drafts, signedOut := fakeSignInKIFF(t, "t-people")
 	var out, say bytes.Buffer
-	err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, srv.Client(), &out, &say)
+	err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, nil, srv.Client(), &out, &say)
 	if err == nil || !strings.Contains(err.Error(), "another account") || out.Len() != 0 || *drafts != 0 {
 		t.Fatalf("err %v, wrote %q, drafts %d", err, out.String(), *drafts)
 	}
 	if want := []string{"Bearer sess-e2e"}; !slices.Equal(*signedOut, want) {
 		t.Fatalf("signed out %v, want %v", *signedOut, want)
 	}
-	if err := kiffSignIn(context.Background(), srv.URL, "", setupAgentID, nil, srv.Client(), &out, &say); err == nil || out.Len() != 0 {
+	if err := kiffSignIn(context.Background(), srv.URL, "", setupAgentID, nil, nil, srv.Client(), &out, &say); err == nil || out.Len() != 0 {
 		t.Fatalf("no account: err %v, wrote %q", err, out.String())
 	}
 }
@@ -178,7 +184,7 @@ func TestAKeyMadeFirstIsTheOneSignedInWith(t *testing.T) {
 	}
 	srv, _, _ := fakeSignInKIFF(t, "t-test")
 	var out bytes.Buffer
-	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, key, srv.Client(), &out, &say); err != nil {
+	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, key, nil, srv.Client(), &out, &say); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
@@ -203,7 +209,7 @@ func TestTheTestsSignInStopsWhenTheAccountsSetupHoldsCards(t *testing.T) {
 	t.Cleanup(func() { draftConflict = false })
 	srv, drafts, _ := fakeSignInKIFF(t, "t-test")
 	var out, say bytes.Buffer
-	err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, srv.Client(), &out, &say)
+	err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, nil, srv.Client(), &out, &say)
 	if err == nil || !strings.Contains(err.Error(), "already holds Cards") || out.Len() != 0 || *drafts != 0 {
 		t.Fatalf("err %v, wrote %q, drafts %d", err, out.String(), *drafts)
 	}
@@ -216,7 +222,7 @@ func TestTheTestsSignInRefusesAKeyWithoutSetupsRole(t *testing.T) {
 		claimRoles = roles
 		srv, _, _ := fakeSignInKIFF(t, "t-test")
 		var out, say bytes.Buffer
-		err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, srv.Client(), &out, &say)
+		err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, nil, srv.Client(), &out, &say)
 		if err == nil || !strings.Contains(err.Error(), "setup_reader alone") || out.Len() != 0 {
 			t.Errorf("roles %v: err %v, wrote %q", roles, err, out.String())
 		}
@@ -396,5 +402,45 @@ func TestApprovalKeyModeNeedsNothingElse(t *testing.T) {
 	}
 	if st, err := os.Stat(fresh); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("a new key file: %v %v", st, err)
+	}
+}
+
+// With E2E_APPROVAL_KEY, the sign-in carries it as approval_public_key (the
+// SPKI DER, base64, as KIFF reads it), beside the phone's own key, so KIFF
+// binds it to the session it makes; the screen gets its fingerprint, never the
+// key. Without it, the start carries none. The phone key as the approval key
+// is refused before anything is sent.
+func TestTheTestsSignInCarriesItsApprovalKey(t *testing.T) {
+	devicePoll = time.Millisecond
+	srv, _, _ := fakeSignInKIFF(t, "t-test")
+	phoneKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	approval, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	spki := func(k *ecdsa.PrivateKey) string {
+		der, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)
+		return base64.StdEncoding.EncodeToString(der)
+	}
+	starts = nil
+	var out, say bytes.Buffer
+	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, phoneKey, approval, srv.Client(), &out, &say); err != nil {
+		t.Fatal(err)
+	}
+	if len(starts) != 1 || starts[0]["public_key"] != spki(phoneKey) || starts[0]["approval_public_key"] != spki(approval) {
+		t.Fatalf("the start carried %v", starts)
+	}
+	short, _, _ := keyFingerprints(approval)
+	der, _ := x509.MarshalPKCS8PrivateKey(approval)
+	if !strings.Contains(say.String(), short) || strings.Contains(say.String(), base64.StdEncoding.EncodeToString(der)) {
+		t.Fatalf("printed %q", say.String())
+	}
+	starts = nil
+	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, phoneKey, nil, srv.Client(), &out, &say); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := starts[0]["approval_public_key"]; len(starts) != 1 || ok {
+		t.Fatalf("a sign-in with no approval key carried %v", starts)
+	}
+	starts = nil
+	if err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, phoneKey, phoneKey, srv.Client(), &out, &say); err == nil || len(starts) != 0 {
+		t.Fatalf("the phone key as the approval key: %v, %d starts", err, len(starts))
 	}
 }

@@ -524,7 +524,13 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			return err
 		}
 		defer f.Close()
-		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, &http.Client{Timeout: 30 * time.Second}, f, stdout)
+		// E2E_APPROVAL_KEY, when set, goes in the sign-in: KIFF binds it to the new session, which is the only way a
+		// test phone's session holds one (it can't register one after).
+		approval, err := testaccount.ParseApprovalKey(env("E2E_APPROVAL_KEY"), signinKey)
+		if err != nil {
+			return err
+		}
+		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, approval, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	cfg.session, cfg.setupKey = env("E2E_KIFF_SESSION"), env("E2E_SETUP_KEY")
 	if *sweepMode {
