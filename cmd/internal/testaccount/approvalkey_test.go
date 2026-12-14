@@ -40,6 +40,7 @@ type fakeHeldKIFF struct {
 	testKeyOff   bool     // the key isn't on KIFF's test keys
 	answerAs     string   // a fingerprint a 200 answers with, not the key's
 	registerWith int      // a status registration answers with, whatever is sent
+	testKeyRoute bool     // registration is refused as KIFF refuses it to a test key's session
 	meMode       string   // GET /v1/me's approval_mode
 }
 
@@ -134,6 +135,12 @@ func (f *fakeHeldKIFF) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/v1/me/devices" {
 		_, _ = w.Write([]byte(`{"devices":[{"id":"dev_other"},{"id":"dev_1","this_device":true}]}`))
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == ApprovalKeyPath && f.testKeyRoute {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "test_key_route",
+			"message": "this device's key is a test key: it can't delete the account, pay, make or register a key, or change who's on the account"})
 		return
 	}
 	if r.Method == http.MethodPost && r.URL.Path == ApprovalKeyPath && f.registerWith != 0 {
@@ -499,5 +506,32 @@ func TestOnlyA403IsARefusalForTheKey(t *testing.T) {
 	}
 	if err := keyRefusal("POST", "/v1/x", Answer{Status: 403, Body: map[string]any{"error": "approval_key_required"}}); err == nil {
 		t.Fatal("a 403 for the key isn't a refusal")
+	}
+}
+
+// A test phone's session is refused the registration route by KIFF
+// (test_key_route) whatever it sends. One that approves with a key took it at
+// its sign-in, so the run goes on with E2E_APPROVAL_KEY; one with no key yet
+// stops, saying to sign in again with it, and nothing else is called.
+func TestATestPhonesSessionTakesItsApprovalKeyOnlyAtSignIn(t *testing.T) {
+	ctx := context.Background()
+	f, srv := newFakeHeldKIFF(t)
+	f.testKeyRoute = true
+	approval := newApprovalKey(t)
+	c := KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, approval, srv.Client())
+	got, said, err := ApprovalKeyReady(ctx, Answer{Body: map[string]any{"approval_mode": "key"}}, c, encodeKey(t, approval), f.device)
+	short, _ := KeyFingerprint(&approval.PublicKey)
+	if err != nil || got == nil || !got.PublicKey.Equal(&approval.PublicKey) || !strings.Contains(said, "sign-in carried") || !strings.Contains(said, short) {
+		t.Fatalf("a session that signed in with its key: %q %v", said, err)
+	}
+	for _, mode := range []string{"device_key", ""} {
+		before := f.count()
+		got, said, err := ApprovalKeyReady(ctx, Answer{Body: map[string]any{"approval_mode": mode}}, c, encodeKey(t, approval), f.device)
+		if !errors.Is(err, ErrTestKeyRoute) || got != nil || said != "" || !strings.Contains(err.Error(), "signin mode") || !strings.Contains(err.Error(), short) {
+			t.Fatalf("%q: a test session with no approval key went on: %v %q %v", mode, got != nil, said, err)
+		}
+		if f.count()-before != 1 {
+			t.Fatalf("%q: %d calls, want the one refused registration", mode, f.count()-before)
+		}
 	}
 }

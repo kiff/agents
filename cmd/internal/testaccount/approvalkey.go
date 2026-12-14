@@ -141,6 +141,11 @@ func ParseApprovalKey(b64 string, phone *ecdsa.PrivateKey) (*ecdsa.PrivateKey, e
 	return k, nil
 }
 
+// ErrTestKeyRoute is KIFF's refusal of the registration to a session that
+// holds a test key (test_key_route): KIFF takes a test phone's approval key
+// only in its sign-in.
+var ErrTestKeyRoute = errors.New("KIFF takes no approval key from a test phone's session (test_key_route)")
+
 // RegisterApprovalKey registers approval as the session's approval key, once,
 // signed by the device key (kiff is the session's client, KIFFPhone). KIFF
 // answers a session that has one already with 409 approval_key_set and that
@@ -169,6 +174,8 @@ func RegisterApprovalKey(ctx context.Context, kiff *Client, approval *ecdsa.Priv
 		return "", fmt.Errorf("KIFF registered an approval key with fingerprint %q, not E2E_APPROVAL_KEY's %s", got, want)
 	case code == "test_tenant_key":
 		return "", fmt.Errorf("KIFF refused the approval key on the test account (test_tenant_key): %s isn't on KIFF_PROOF_TEST_KEYS yet", want)
+	case code == "test_key_route":
+		return "", fmt.Errorf("%w: sign in again with E2E_APPROVAL_KEY set (the E2E sign-in workflow's signin mode), so the sign-in carries %s", ErrTestKeyRoute, want)
 	}
 	return "", fmt.Errorf("registering the approval key: %w", a.Err())
 }
@@ -196,8 +203,14 @@ func ApprovalStanding(me Answer, approval *ecdsa.PrivateKey) error {
 // run spends anything: E2E_APPROVAL_KEY read (b64; a run that needs it stops
 // without it), the session's standing checked against it (me, GET /v1/me), and
 // the key registered once on the session, signed by the device key (kiff,
-// KIFFPhone). It returns the key, nil when there's none and none is needed,
-// and what to log.
+// KIFFPhone). On a test phone's session KIFF refuses the registration route
+// before it reads it (ErrTestKeyRoute): one that approves with a key already
+// ("key") took it at its sign-in, which is where KIFF takes one from a test
+// key, and it goes on. Which key it holds then shows at the run's first signed
+// answer: a key other than E2E_APPROVAL_KEY's is refused there (KeyRefused),
+// before anything is spent. A test session with no key yet stops, saying to
+// sign in again with it. It returns the key, nil when there's none and none is
+// needed, and what to log.
 func ApprovalKeyReady(ctx context.Context, me Answer, kiff *Client, b64 string, phone *ecdsa.PrivateKey) (*ecdsa.PrivateKey, string, error) {
 	if strings.TrimSpace(b64) == "" {
 		return nil, "", errors.New("E2E_APPROVAL_KEY isn't set: the owner's picks, and once KIFF holds the session to it every confirm and share, " +
@@ -211,6 +224,13 @@ func ApprovalKeyReady(ctx context.Context, me Answer, kiff *Client, b64 string, 
 		return nil, "", err
 	}
 	said, err := RegisterApprovalKey(ctx, kiff, approval)
+	if mode, _ := me.Body["approval_mode"].(string); mode == "key" && errors.Is(err, ErrTestKeyRoute) {
+		short, ferr := KeyFingerprint(&approval.PublicKey)
+		if ferr != nil {
+			return nil, "", ferr
+		}
+		return approval, "the phone's session approves with the key its sign-in carried (KIFF takes none after from a test key); E2E_APPROVAL_KEY is " + short, nil
+	}
 	if err != nil {
 		return nil, "", err
 	}

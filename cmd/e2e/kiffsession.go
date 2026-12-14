@@ -31,7 +31,13 @@ const setupAgentID = testaccount.SetupAgentID
 // agent's key and the phone key (base64 PKCS#8) to out (three lines, 0600) for
 // the test's secrets, and prints none of them. Approved on any other account,
 // it writes nothing.
-func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key *ecdsa.PrivateKey, hc *http.Client, out io.Writer, say io.Writer) error {
+//
+// With approval (E2E_APPROVAL_KEY), the sign-in carries it as the session's
+// approval key, so KIFF binds it as it makes the session: a test phone's
+// session can't register one later (KIFF keeps POST /v1/me/device/approval-key
+// from every session that holds a test key), and a sign-in is where KIFF takes
+// one, checked against its test keys.
+func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key, approval *ecdsa.PrivateKey, hc *http.Client, out io.Writer, say io.Writer) error {
 	if account == "" {
 		return errors.New("-account: the test's own account's id")
 	}
@@ -39,11 +45,14 @@ func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key *e
 	if err != nil {
 		return err
 	}
+	if approval != nil && approval.PublicKey.Equal(&key.PublicKey) {
+		return errors.New("E2E_APPROVAL_KEY is the phone key: the approval key is a second key")
+	}
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		return err
 	}
-	token, tenant, err := deviceSignIn(ctx, apiBase, key, "kiff/agents e2e (#91)", hc, say)
+	token, tenant, err := deviceSignIn(ctx, apiBase, key, approval, "kiff/agents e2e (#91)", hc, say)
 	if err != nil {
 		return err
 	}
@@ -112,11 +121,22 @@ var devicePoll = 5 * time.Second
 
 // deviceSignIn is KIFF's device sign-in with key, approved by a person in
 // their browser within 10 minutes: the session's token and the account it is
-// on. It prints the link to approve, never the token.
-func deviceSignIn(ctx context.Context, apiBase string, key *ecdsa.PrivateKey, deviceName string, hc *http.Client, say io.Writer) (token, tenant string, err error) {
+// on. With approval, the start carries it (approval_public_key), and the
+// session KIFF makes is bound to it. It prints the link to approve, never the
+// token.
+func deviceSignIn(ctx context.Context, apiBase string, key, approval *ecdsa.PrivateKey, deviceName string, hc *http.Client, say io.Writer) (token, tenant string, err error) {
 	ph := &phone{Key: key}
 	anon := &client{Base: strings.TrimRight(apiBase, "/"), HTTP: hc}
-	a, err := anon.Do(ctx, http.MethodPost, "/v1/auth/device/start", map[string]string{"public_key": ph.PublicKey(), "device_name": deviceName})
+	start := map[string]string{"public_key": ph.PublicKey(), "device_name": deviceName}
+	if approval != nil {
+		start["approval_public_key"] = (&phone{Key: approval}).PublicKey()
+		short, _, err := keyFingerprints(approval)
+		if err != nil {
+			return "", "", err
+		}
+		fmt.Fprintf(say, "the sign-in carries the approval key %s\n", short)
+	}
+	a, err := anon.Do(ctx, http.MethodPost, "/v1/auth/device/start", start)
 	if err != nil || a.Err() != nil {
 		return "", "", fmt.Errorf("starting the device sign-in: %v %v", err, a.Err())
 	}
@@ -215,7 +235,7 @@ func peopleSignIn(ctx context.Context, apiBase, account, person string, key *ecd
 	if err != nil {
 		return err
 	}
-	token, tenant, err := deviceSignIn(ctx, apiBase, key, "kiff/agents e2e, "+person, hc, say)
+	token, tenant, err := deviceSignIn(ctx, apiBase, key, nil, "kiff/agents e2e, "+person, hc, say)
 	if err != nil {
 		return err
 	}
@@ -271,7 +291,7 @@ func pilotSignIn(ctx context.Context, apiBase, account string, key *ecdsa.Privat
 		return err
 	}
 	fmt.Fprintf(say, "the test user's new phone key: %s (SHA-256 of its SPKI: %s); list it in KIFF_PROOF_TEST_KEYS with the account\n", short, full)
-	token, tenant, err := deviceSignIn(ctx, apiBase, key, "test pilot", hc, say)
+	token, tenant, err := deviceSignIn(ctx, apiBase, key, nil, "test pilot", hc, say)
 	if err != nil {
 		return err
 	}

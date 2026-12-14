@@ -6,7 +6,8 @@
 # and no one approves anything. mode signin runs cmd/e2e -signin with that same phone key (the one KIFF lists for the
 # test account), on the account the current session is on, for the session's 90-day renewal: its log shows the KIFF
 # device sign-in link, approved within 10 minutes in a browser signed in to the test account (only there: a test key
-# isn't bound on any other account). Either reads where the account's agent setup stands first, and stops if KIFF would
+# isn't bound on any other account). With E2E_APPROVAL_KEY set, the sign-in carries it, and KIFF binds it to the new
+# session: a test phone's session can't register one afterwards (KIFF refuses that route to every test key). Either reads where the account's agent setup stands first, and stops if KIFF would
 # refuse its draft. mode approval-key runs cmd/e2e -approval-key: a new P-256 key, never the phone key, which the e2e
 # registers once as its session's approval key; it needs no session and calls nothing, and prints only the key's
 # fingerprints, the short one for KIFF_PROOF_TEST_KEYS, which must hold it before the e2e registers it. Nothing secret
@@ -70,6 +71,8 @@ jobs:
           # approval-key needs neither, so its run doesn't hold them.
           E2E_KIFF_SESSION: ${{ inputs.mode != 'approval-key' && secrets.E2E_KIFF_SESSION || '' }}
           E2E_PHONE_KEY: ${{ inputs.mode != 'approval-key' && secrets.E2E_PHONE_KEY || '' }}
+          # signin only: the sign-in carries the approval key, which KIFF binds to the new session.
+          E2E_APPROVAL_KEY: ${{ inputs.mode == 'signin' && secrets.E2E_APPROVAL_KEY || '' }}
           RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
         run: |
           umask 077
