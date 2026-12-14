@@ -298,6 +298,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"(finished.go), counted before and after; planque keeps one that still holds a secret. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	runsRead := fs.Bool("runs-read", false, "only this: the test account's own tafs and their runs of the last 72 h, read through tafs cloud's API "+
 		"on the account's session alone (runsread.go), printed as codes and counts only. Needs E2E_KIFF_SESSION")
+	handlingRead := fs.Bool("handling-read", false, "only this: each of the test account's own tafs' running list (handling on GET /v1/tafs/{id}/conversation), read through tafs cloud's API "+
+		"on the account's session alone (handlingread.go), printed as fields and counts only. Needs E2E_KIFF_SESSION")
 	archive := fs.String("archive", "", "only this: archive the test account's one taf whose id starts with this (agt_ and at least 4 more), as the owner's phone "+
 		"(archive.go), a one-off for a taf a run made but never recorded for the sweep. Never Setup's agent. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	cardClassID := fs.String("card-class", "", "only this, by hand (cardclass.go): revise the test account's one Card with this id, in force and held by one agent, "+
@@ -545,6 +547,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	if *runsRead {
 		return runRunsRead(ctx, kiff.APIURL, cmp.Or(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev"), cfg, time.Now(), stdout)
+	}
+	if *handlingRead {
+		return runHandlingRead(ctx, kiff.APIURL, cmp.Or(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev"), cfg, stdout)
 	}
 	if *archive != "" {
 		return runArchive(ctx, kiff.APIURL, cfg, *archive, stdout)
