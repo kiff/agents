@@ -32,12 +32,17 @@ const setupAgentID = testaccount.SetupAgentID
 // the test's secrets, and prints none of them. Approved on any other account,
 // it writes nothing.
 //
+// With keepSetup (the account's Setup holds Cards, so KIFF refuses a draft
+// with no tools for it, revoked Cards counted too), it mints no Setup key:
+// the session is new, Setup's key stays the one the test holds, and the
+// second line is empty, which says to leave E2E_SETUP_KEY as it is.
+//
 // With approval (E2E_APPROVAL_KEY), the sign-in carries it as the session's
 // approval key, so KIFF binds it as it makes the session: a test phone's
 // session can't register one later (KIFF keeps POST /v1/me/device/approval-key
 // from every session that holds a test key), and a sign-in is where KIFF takes
 // one, checked against its test keys.
-func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key, approval *ecdsa.PrivateKey, hc *http.Client, out io.Writer, say io.Writer) error {
+func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key, approval *ecdsa.PrivateKey, keepSetup bool, hc *http.Client, out io.Writer, say io.Writer) error {
 	if account == "" {
 		return errors.New("-account: the test's own account's id")
 	}
@@ -62,6 +67,11 @@ func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key, a
 	}
 	fmt.Fprintln(say, "signed in to KIFF; the session is bound to the test phone's key")
 
+	if keepSetup {
+		fmt.Fprintln(say, "Setup's key kept: E2E_SETUP_KEY stays as it is (line 2 is empty)")
+		_, err = fmt.Fprintf(out, "%s\n\n%s\n", token, base64.StdEncoding.EncodeToString(der))
+		return err
+	}
 	setupKey, err := mintSetupKey(ctx, apiBase, testaccount.KIFFSession(apiBase, token, tenant, key, hc), setupAgent, hc, say)
 	if err != nil {
 		return err
@@ -358,30 +368,31 @@ func newTestKey(out io.Writer, say io.Writer, line string) error {
 }
 
 // signinStanding reads, with the session -signin replaces (when there is one), where the account's setup agent stands,
-// and stops before the sign-in when it holds Cards. It returns that session's account. With no session yet, or one
-// KIFF no longer takes, it says so and the sign-in goes on: the draft's own refusal still stops it.
-func signinStanding(ctx context.Context, apiBase, session, phone string, say io.Writer) (string, error) {
+// before anyone is asked to approve anything. It returns that session's account, and keepSetup when Setup holds Cards:
+// KIFF then refuses Setup's draft with no tools, so the sign-in renews the session alone and keeps Setup's key. With no
+// session yet, or one KIFF no longer takes, it says so and the sign-in goes on: the draft's own refusal still stops it.
+func signinStanding(ctx context.Context, apiBase, session, phone string, say io.Writer) (tenant string, keepSetup bool, err error) {
 	if session == "" || phone == "" {
 		fmt.Fprintln(say, "no session to read the account with first (E2E_KIFF_SESSION, E2E_PHONE_KEY): signing in")
-		return "", nil
+		return "", false, nil
 	}
 	pk, err := testaccount.ParsePhone(phone)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	hc := &http.Client{Timeout: 30 * time.Second}
 	me, err := testaccount.KIFFSession(apiBase, session, "", pk, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
 	if err != nil || me.Err() != nil {
 		fmt.Fprintf(say, "the current session can't read the account first (%v %v): signing in\n", err, me.Err())
-		return "", nil
+		return "", false, nil
 	}
-	tenant, _ := me.Body["tenant_id"].(string)
+	tenant, _ = me.Body["tenant_id"].(string)
 	st, refused := testaccount.SetupStanding(ctx, testaccount.KIFFSession(apiBase, session, tenant, pk, hc))
-	if refused {
-		return "", fmt.Errorf("not signing in: %s", st)
-	}
 	fmt.Fprintln(say, st)
-	return tenant, nil
+	if refused {
+		fmt.Fprintln(say, "the sign-in renews the session alone and keeps Setup's key (E2E_SETUP_KEY)")
+	}
+	return tenant, refused, nil
 }
 
 // setupKeyAgain mints Setup's key again with the session the test already holds (E2E_KIFF_SESSION and E2E_PHONE_KEY),

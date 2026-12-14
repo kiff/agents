@@ -7,8 +7,9 @@
 # test account), on the account the current session is on, for the session's 90-day renewal: its log shows the KIFF
 # device sign-in link, approved within 10 minutes in a browser signed in to the test account (only there: a test key
 # isn't bound on any other account). With E2E_APPROVAL_KEY set, the sign-in carries it, and KIFF binds it to the new
-# session: a test phone's session can't register one afterwards (KIFF refuses that route to every test key). Either reads where the account's agent setup stands first, and stops if KIFF would
-# refuse its draft. mode approval-key runs cmd/e2e -approval-key: a new P-256 key, never the phone key, which the e2e
+# session: a test phone's session can't register one afterwards (KIFF refuses that route to every test key). Either reads where the account's agent setup stands first. Where KIFF would
+# refuse Setup's draft (Setup holds Cards, revoked ones counted), setup-key stops, and signin renews the session alone
+# and keeps Setup's key. mode approval-key runs cmd/e2e -approval-key: a new P-256 key, never the phone key, which the e2e
 # registers once as its session's approval key; it needs no session and calls nothing, and prints only the key's
 # fingerprints, the short one for KIFF_PROOF_TEST_KEYS, which must hold it before the e2e registers it. Nothing secret
 # is printed.
@@ -80,6 +81,7 @@ jobs:
           sealed="$RUNNER_TEMP/out/e2e-signin.age"
           # -signin writes its three lines (session, Setup key, phone key) once, and only once its own checks pass
           # (agent setup, setup_reader alone). Lines 1 and 2 go straight into age; anything but three lines fails.
+          # Where the account's Setup holds Cards, line 2 is empty: Setup's key is kept, and the log says so.
           go build -o "$RUNNER_TEMP/e2e" ./cmd/e2e
           # The sealing substitution comes last in either mode, so $! is its process and wait gives its status.
           if [ "$MODE" = approval-key ]; then
@@ -96,7 +98,7 @@ jobs:
           if [ "$MODE" = approval-key ]; then
             echo "Sealed ($MODE). Open with: age -d -i <the key file> e2e-signin.age (line 1: E2E_APPROVAL_KEY). Its fingerprint is in the log above, for KIFF_PROOF_TEST_KEYS." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Sealed ($MODE). Open with: age -d -i <the key file> e2e-signin.age (line 1: E2E_KIFF_SESSION, unchanged in setup-key mode; line 2: E2E_SETUP_KEY)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Sealed ($MODE). Open with: age -d -i <the key file> e2e-signin.age (line 1: E2E_KIFF_SESSION, unchanged in setup-key mode; line 2: E2E_SETUP_KEY, or empty when the log says Setup's key was kept: then leave E2E_SETUP_KEY as it is)" >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
