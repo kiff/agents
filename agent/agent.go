@@ -374,6 +374,12 @@ type Event struct {
 	Tool   string          `json:"tool,omitempty"`
 	Input  json.RawMessage `json:"input,omitempty"`
 	Result *tool.Result    `json:"result,omitempty"`
+	// Class: on a CallStart for a gateway tool, the tool's class as KIFF
+	// lists it (tool.ClassOf: read, write, irreversible, delete or money, the
+	// class of its worst call), never the model's words. An app shows from it
+	// whether the run is reading or acting (a car's call status). Empty for
+	// the agent's own tools and any tool KIFF lists no class for.
+	Class string `json:"class,omitempty"`
 	// NotMade: a CallResult for a call refused back unmade (OneAtATime), so the
 	// app's work block shows it as not made while the run goes on.
 	NotMade bool `json:"not_made,omitempty"`
@@ -1916,7 +1922,7 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 		if err := rec.Record(session.ToolCall, body); err != nil {
 			return nil, err
 		}
-		emit(Event{Kind: CallStart, CallID: c.CallID, Tool: c.Tool, Input: c.Input})
+		emit(Event{Kind: CallStart, CallID: c.CallID, Tool: c.Tool, Input: c.Input, Class: tool.ClassOf(t)})
 	}
 	results := make([]ToolResultBody, len(calls))
 	// An act goes in no turn with a read: what it acts on was read in an
