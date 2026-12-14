@@ -17,10 +17,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -148,7 +150,7 @@ func ParsePhone(b64 string) (*ecdsa.PrivateKey, error) {
 }
 
 func NewPhone(key *ecdsa.PrivateKey, planqueURL, tenant string, hc *http.Client) *Phone {
-	p := &Phone{Key: key, Tenant: tenant, SignIn: SignIn}
+	p := &Phone{Key: key, Tenant: tenant, SignIn: SignInVia(planqueURL)}
 	p.Planque = p.planqueSignedBy(key, strings.TrimRight(planqueURL, "/"), hc)
 	return p
 }
@@ -414,12 +416,41 @@ func (p *Phone) ApproveSeen(ctx context.Context, g Grant) (status string, askedS
 
 // signIn follows a vendor sign-in link as a browser would, until planque
 // sends it to the owner's app (tafs://planque/signed-in), and returns the
-// confirmation code. The fake vendor consents on its own.
+// confirmation code. The fake vendor consents on its own. It takes no page:
+// a sign-in that ends on one fails, naming the page's host and path.
 func SignIn(ctx context.Context, link string) (string, error) {
+	return signIn(ctx, link, "")
+}
+
+// SignInVia is SignIn for a phone on planque at planqueURL, which also takes
+// planque's own "open tafs" page as the person's tap does: planque ends an
+// Android phone's sign-in on that page, never on a redirect, since Chrome on
+// Android drops a server redirect to an app with no tap behind it (planque
+// server.go returnToApp). Only that page, from planque's host, with its
+// button on the app's own link, is read; a page anywhere else still fails.
+func SignInVia(planqueURL string) func(ctx context.Context, link string) (string, error) {
+	host := ""
+	if u, err := url.Parse(planqueURL); err == nil && u.Scheme == "https" {
+		host = u.Host
+	}
+	return func(ctx context.Context, link string) (string, error) {
+		return signIn(ctx, link, host)
+	}
+}
+
+// signInTransport is the sign-in's transport: nil, the default, except in
+// tests, whose servers have their own certificates.
+var signInTransport http.RoundTripper
+
+// openButton is planque's open page's button (server.go openTmpl), whose
+// link is the app's with the confirmation code.
+var openButton = regexp.MustCompile(`<a id="open" href="([^"]+)"`)
+
+func signIn(ctx context.Context, link, planqueHost string) (string, error) {
 	if link == "" {
 		return "", errors.New("approve gave no sign-in link")
 	}
-	hc := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	hc := &http.Client{Timeout: 30 * time.Second, Transport: signInTransport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != "https" || len(via) > 10 {
 			return http.ErrUseLastResponse
 		}
@@ -433,10 +464,27 @@ func SignIn(ctx context.Context, link string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	resp.Body.Close()
-	loc, err := url.Parse(resp.Header.Get("Location"))
+	defer resp.Body.Close()
+	at := resp.Request.URL.Host + resp.Request.URL.Path // never its query, which may carry a code
+	raw := resp.Header.Get("Location")
+	if resp.StatusCode == http.StatusOK && planqueHost != "" && resp.Request.URL.Host == planqueHost &&
+		strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if err != nil {
+			return "", err
+		}
+		m := openButton.FindSubmatch(b)
+		if m == nil {
+			return "", fmt.Errorf("the sign-in ended on a planque page at %s with no button to the app", at)
+		}
+		raw = html.UnescapeString(string(m[1]))
+		if loc, err := url.Parse(raw); err != nil || loc.Scheme != "tafs" || loc.Host != "planque" || loc.Path != "/signed-in" {
+			return "", fmt.Errorf("the sign-in's page at %s opens something other than the app's sign-in link", at)
+		}
+	}
+	loc, err := url.Parse(raw)
 	if err != nil || loc.Scheme != "tafs" {
-		return "", fmt.Errorf("the sign-in ended at %d %q, not at the app's link", resp.StatusCode, resp.Header.Get("Location"))
+		return "", fmt.Errorf("the sign-in ended at %d on %s, not at the app's link", resp.StatusCode, at)
 	}
 	code := loc.Query().Get("confirm")
 	if code == "" {
