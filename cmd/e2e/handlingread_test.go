@@ -12,7 +12,7 @@ import (
 // item's id, a line's words or a since's time, and never a value outside
 // its closed lists.
 func TestTheHandlingReadPrintsFieldsAndCountsOnly(t *testing.T) {
-	secret := []string{"agt_secretOne", "agt_secretTwo", "agt_secretThree", "agt_secretFour", "cas_secretA", "agt_runB", "Needs you", "Working on it",
+	secret := []string{"agt_secretOne", "agt_secretTwo", "agt_secretThree", "agt_secretFour", "agt_secretFive", "agt_secretSix", "cas_secretA", "agt_runB", "Needs you", "Working on it",
 		"Lamp order for Maria", "SECRET-KIND", "SECRET-STATE", "hunter2", "2026-12-14T09:00:00Z", "2026-12-14T08:00:00Z", "Bearer sess"}
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer sess" {
@@ -25,7 +25,7 @@ func TestTheHandlingReadPrintsFieldsAndCountsOnly(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v1/tafs":
-			w.Write([]byte(`{"tafs":[{"id":"agt_secretOne","name":"Lamp order for Maria"},{"id":"agt_secretTwo"},{"id":"agt_secretThree"},{"id":"agt_secretFour"},{"id":""}]}`))
+			w.Write([]byte(`{"tafs":[{"id":"agt_secretOne","name":"Lamp order for Maria"},{"id":"agt_secretTwo"},{"id":"agt_secretThree"},{"id":"agt_secretFour"},{"id":"agt_secretFive"},{"id":"agt_secretSix"},{"id":""}]}`))
 		case "/v1/tafs/agt_secretOne/conversation":
 			w.Write([]byte(`{"messages":[{"text":"hunter2"}],"handling":[` +
 				`{"item":"cas_secretA","kind":"case","state":"waiting_on_you","line":"Needs you","since":"2026-12-14T09:00:00Z"},` +
@@ -38,6 +38,14 @@ func TestTheHandlingReadPrintsFieldsAndCountsOnly(t *testing.T) {
 				`{"item":"","kind":"case","state":"waiting_on_you","line":"","since":"hunter2"},` +
 				`{"item":"x3","kind":"case","state":"SECRET-STATE","line":"x","since":"2026-12-14T08:00:00Z"},` +
 				`{"item":"x4","kind":"case","state":"waiting_on_them","line":"x","since":"2026-12-14T08:30:00Z"}]}`))
+		case "/v1/tafs/agt_secretFive/conversation":
+			// No answer at all: the connection is dropped, so the client's error carries the whole URL, the taf's id with it.
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				conn.Close()
+			}
+		case "/v1/tafs/agt_secretSix/conversation":
+			w.Write([]byte(`agt_secretSix: not JSON at all`))
 		case "/v1/tafs/agt_secretThree/conversation":
 			w.Write([]byte(`{"messages":[],"items":[]}`))
 		default:
@@ -59,7 +67,7 @@ func TestTheHandlingReadPrintsFieldsAndCountsOnly(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"handling-read: tafs 4 (chats not read: 404 1)\n",
+		"handling-read: tafs 6 (chats not read: 404 1, not answered 1, not the chat's shape 1)\n",
 		"handling-read: answers with the handling field: 2; without it: 1\n",
 		"handling-read: items 7 (kinds: case 5, other 1, run 1; states: waiting_on_you 3, working 2, other 1, waiting_on_them 1)\n",
 		"handling-read: items with no item id: 1; with no line: 1; whose since doesn't parse: 1\n",
