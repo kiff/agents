@@ -397,7 +397,11 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   otherwise). With one, the run joins that conversation.
 - `emit` gets `agent.Event`s as the run goes (`text`, `thinking` or `update`
   when the definition shows them, `tool_call`, `tool_result`); `nil` in the
-  background.
+  background. A `tool_call` for a gateway tool carries `class`, the tool's
+  class as KIFF lists it (`_meta["dev.kiff/class"]`): `read`, `write`,
+  `irreversible`, `delete` or `money`. A caller shows from it whether the run
+  is reading or acting (a car's call status), never from the model's words.
+  The agent's own tools carry none.
 - `Execute` leases the run until the caller's deadline plus a minute
   (`runner.MaxRun`, 15 min, if the caller has none). The loop stops 10 s
   before the caller's deadline (`StopTimeout`), to store where the run
