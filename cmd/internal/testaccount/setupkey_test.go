@@ -48,7 +48,9 @@ func TestSetupStanding(t *testing.T) {
 	}{
 		{`[{"id":"e2e-setup"}]`, `[]`, `has no agent "setup"`, false},
 		{`[{"id":"setup"}]`, `[{"subject":"rae"}]`, `holds no Cards`, false},
-		{`[{"id":"setup"}]`, `[{"subject":"setup"},{"subject":"x","subjects":["x","setup"]},{"subject":"rae"}]`, `holds 2 Cards: KIFF refuses`, true},
+		{`[{"id":"setup"}]`, `[{"subject":"setup"},{"subject":"x","subjects":["x","setup"]},{"subject":"rae"}]`, `holds 2 Cards ((no id), not in force; (no id), not in force): KIFF refuses`, true},
+		{`[{"id":"setup"}]`, `[{"id":"setup-reads-grt_9f3e","subject":"setup","revoked_at":"2026-12-13T15:00:00Z"},{"id":"setup-reads-ab","subject":"setup","active":true}]`,
+			`holds 2 Cards (setup-reads-…9f3e, revoked 2026-12-13T15:00:00Z; setup-reads-ab, in force): KIFF refuses a draft with no tools for it (409), revoked Cards counted too`, true},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 )
 
 // SetupAgentID is the agent the test account's Setup (Coach) runs as: the id every app gives an account's Setup, and the
@@ -59,6 +60,7 @@ func SetupStanding(ctx context.Context, kiffc *Client) (line string, refused boo
 		return fmt.Sprintf("agent %q there: %v; its Cards unread (%v %v)", SetupAgentID, exists, err, m.Err()), false
 	}
 	cards := 0
+	var named []string
 	for _, c := range asAnyList(m.Body["mandates"]) {
 		held := c["subject"] == SetupAgentID
 		if hs, ok := c["subjects"].([]any); ok && slices.Contains(hs, any(SetupAgentID)) {
@@ -66,6 +68,7 @@ func SetupStanding(ctx context.Context, kiffc *Client) (line string, refused boo
 		}
 		if held {
 			cards++
+			named = append(named, heldCard(c))
 		}
 	}
 	switch {
@@ -74,8 +77,40 @@ func SetupStanding(ctx context.Context, kiffc *Client) (line string, refused boo
 	case cards == 0:
 		return fmt.Sprintf("the account's agent %q (archived: %v) holds no Cards: -signin mints Setup's key for it", SetupAgentID, archived), false
 	default:
-		return fmt.Sprintf("the account's agent %q (archived: %v) holds %d Cards: KIFF refuses -signin's draft for it (409), so don't ask for the sign-in's approval until that's settled", SetupAgentID, archived, cards), true
+		// KIFF counts every Card that ever named the agent, a revoked one too, so withdrawing them doesn't change this.
+		return fmt.Sprintf("the account's agent %q (archived: %v) holds %d Cards (%s): KIFF refuses a draft with no tools for it (409), revoked Cards counted too, so Setup's key can't be minted again",
+			SetupAgentID, archived, cards, strings.Join(named, "; ")), true
 	}
+}
+
+// heldCard names one of Setup's Cards for a log: its id, with a grant's id cut to its last 4 (Setup's read Card is
+// "setup-reads-" and the grant's id, which no log prints whole), when it starts, and whether it's in force or revoked.
+func heldCard(c map[string]any) string {
+	id, _ := c["id"].(string)
+	if rest, ok := strings.CutPrefix(id, "setup-reads-"); ok {
+		if r := []rune(rest); len(r) > 4 {
+			rest = "…" + string(r[len(r)-4:])
+		}
+		id = "setup-reads-" + rest
+	} else if r := []rune(id); len(r) > 40 {
+		id = string(r[:40]) + "…"
+	}
+	if id == "" {
+		id = "(no id)"
+	}
+	line := id
+	if from, _ := c["valid_from"].(string); from != "" {
+		line += " from " + from
+	}
+	switch {
+	case c["revoked_at"] != nil:
+		line += fmt.Sprintf(", revoked %v", c["revoked_at"])
+	case c["active"] == true:
+		line += ", in force"
+	default:
+		line += ", not in force"
+	}
+	return line
 }
 
 func asAnyList(v any) []map[string]any {

@@ -509,8 +509,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	if *signin != "" {
 		// Before a person is asked to approve anything: with the session it replaces, where the account's setup agent
-		// stands. One that holds Cards would get the approval refused after the click, so the sign-in stops first.
-		tenant, err := signinStanding(ctx, kiff.APIURL, env("E2E_KIFF_SESSION"), cfg.phone, stdout)
+		// stands. One that holds Cards would have Setup's draft refused after the click, so the sign-in then renews
+		// the session alone and keeps Setup's key.
+		tenant, keepSetup, err := signinStanding(ctx, kiff.APIURL, env("E2E_KIFF_SESSION"), cfg.phone, stdout)
 		if err != nil {
 			return err
 		}
@@ -530,7 +531,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		if err != nil {
 			return err
 		}
-		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, approval, &http.Client{Timeout: 30 * time.Second}, f, stdout)
+		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, approval, keepSetup, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	cfg.session, cfg.setupKey = env("E2E_KIFF_SESSION"), env("E2E_SETUP_KEY")
 	if *sweepMode {
