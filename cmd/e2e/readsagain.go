@@ -23,8 +23,9 @@ import (
 //
 // As on a draft (ownerreads.go), the test owner picks read only where KIFF's
 // preview offers it, and KIFF holds every pick to its floor, its digest and the
-// money guard. The approve is signed as every planque call of the test phone
-// is, planque.request.v1 with its key, never in a window.
+// money guard. The approve, picks or none, is signed planque.request.v1 by the
+// phone's approval key, never the device key and never in a window: KIFF takes
+// a re-ask's approve only from the approval key.
 
 // readsAgainBody is the approve of g's re-ask: its digest, and the owner's
 // "it only reads" where KIFF's preview of Setup's read Card offers it, with

@@ -353,18 +353,14 @@ func (p *Phone) ApproveAndSignIn(ctx context.Context, g Grant) (string, error) {
 // and any kinds the owner said with kinds_said), and no sign-in. It returns
 // the grant's status after it.
 //
-// With kinds, the approve is signed by the phone's approval key: KIFF takes the
-// owner's picks only from it (kiff/cloud setup_reads.go, checkApprovalKey), so
-// with none they aren't sent. With the digest alone, by the device key, as
-// every other approve of the phone is.
+// It's signed by the phone's approval key, with kinds or with the digest alone:
+// KIFF takes a re-ask's approve only from it (kiff/cloud setup_reads.go,
+// checkApprovalKey), never from the device key, so with none nothing is sent.
 func (p *Phone) ApproveReads(ctx context.Context, grant string, body map[string]any) (string, error) {
-	c := p.Planque
-	if _, picks := body["kinds"]; picks {
-		if p.ApprovalKey == nil {
-			return "", errors.New("the owner's picks are signed by the phone's approval key, and it has none (E2E_APPROVAL_KEY): not sent")
-		}
-		c = p.planqueSignedBy(p.ApprovalKey, p.Planque.Base, p.Planque.HTTP)
+	if p.ApprovalKey == nil {
+		return "", errors.New("a re-ask's approve is signed by the phone's approval key, and it has none (E2E_APPROVAL_KEY): not sent")
 	}
+	c := p.planqueSignedBy(p.ApprovalKey, p.Planque.Base, p.Planque.HTTP)
 	a, err := c.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(grant)+"/approve", body)
 	if err != nil {
 		return "", err

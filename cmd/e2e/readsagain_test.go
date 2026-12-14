@@ -185,9 +185,9 @@ func TestNoReadIsPickedOnReadsAskedAgainWhereKIFFOffersNone(t *testing.T) {
 	if got, _ := json.Marshal(f.approved); string(got) != `[{"digest":"sha256:reask-1"}]` || len(f.picked) != 1 || len(tt.ownerReads) != 0 {
 		t.Fatalf("approved %s after %d previews, recorded %q", got, len(f.picked), tt.ownerReads)
 	}
-	// The digest alone is the device key's, as every other approve of the phone.
-	if f.by[0] != "device" {
-		t.Fatalf("the approve with the digest alone was signed by %q, want the device key", f.by[0])
+	// The digest alone is the approval key's too: KIFF takes a re-ask's approve only from it, picks or none.
+	if f.by[0] != "approval" {
+		t.Fatalf("the approve with the digest alone was signed by %q, want the approval key", f.by[0])
 	}
 
 	f = &fakeReadsAgain{view: setupReadsView(), preview: map[string]any{"id": "setup-reads-grt_other", "kinds_said": "sha256:another-card"}}
@@ -255,13 +255,19 @@ func TestTheCardForReadsAskedAgainIsApproved(t *testing.T) {
 	}
 }
 
-// With no approval key, the owner's picks aren't sent at all: KIFF would refuse
-// them from the device key, and nothing is signed with it in the approval
-// key's place.
-func TestThePicksAreNeverSignedByTheDeviceKey(t *testing.T) {
+// With no approval key, a re-ask's approve isn't sent at all, picks or none:
+// KIFF would refuse it from the device key, and nothing is signed with it in
+// the approval key's place.
+func TestAReaskApproveIsNeverSignedByTheDeviceKey(t *testing.T) {
 	f := &fakeReadsAgain{view: setupReadsView(), preview: map[string]any{"id": "setup-reads-grt_1", "kinds_said": "sha256:read-with-picks"}, noApprovalKey: true}
 	tt := f.world(t)
 	if _, err := tt.approveReadsAgain(context.Background(), grantAskedAgain("stripe_api_details_x1")); err == nil || len(f.approved) != 0 {
 		t.Fatalf("picks sent with no approval key: %v, %d approves", err, len(f.approved))
+	}
+	// The digest alone, where KIFF's preview offers no read: still not sent.
+	f = &fakeReadsAgain{view: map[string]any{"id": "setup-reads-grt_1", "grants": []any{}}, noApprovalKey: true}
+	tt = f.world(t)
+	if _, err := tt.approveReadsAgain(context.Background(), grantAskedAgain("stripe_api_details_x1")); err == nil || len(f.approved) != 0 {
+		t.Fatalf("the digest alone sent with no approval key: %v, %d approves", err, len(f.approved))
 	}
 }
