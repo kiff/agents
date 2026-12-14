@@ -129,19 +129,22 @@ func TestTheSignInKeepsSetupsKeyWhenSetupHoldsCards(t *testing.T) {
 // Approved on an account people use, or with no account named, nothing is
 // written, no setup agent is made there, and the session KIFF gave is signed
 // out, so it isn't left live on that account.
+// The same whether the sign-in mints Setup's key or keeps it (keepSetup): the account is checked first either way.
 func TestTheTestsSignInOnAnotherAccountWritesNothing(t *testing.T) {
 	devicePoll = time.Millisecond
-	srv, drafts, signedOut := fakeSignInKIFF(t, "t-people")
-	var out, say bytes.Buffer
-	err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, nil, false, srv.Client(), &out, &say)
-	if err == nil || !strings.Contains(err.Error(), "another account") || out.Len() != 0 || *drafts != 0 {
-		t.Fatalf("err %v, wrote %q, drafts %d", err, out.String(), *drafts)
-	}
-	if want := []string{"Bearer sess-e2e"}; !slices.Equal(*signedOut, want) {
-		t.Fatalf("signed out %v, want %v", *signedOut, want)
-	}
-	if err := kiffSignIn(context.Background(), srv.URL, "", setupAgentID, nil, nil, false, srv.Client(), &out, &say); err == nil || out.Len() != 0 {
-		t.Fatalf("no account: err %v, wrote %q", err, out.String())
+	for _, keepSetup := range []bool{false, true} {
+		srv, drafts, signedOut := fakeSignInKIFF(t, "t-people")
+		var out, say bytes.Buffer
+		err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, nil, keepSetup, srv.Client(), &out, &say)
+		if err == nil || !strings.Contains(err.Error(), "another account") || out.Len() != 0 || *drafts != 0 {
+			t.Fatalf("keepSetup %v: err %v, wrote %q, drafts %d", keepSetup, err, out.String(), *drafts)
+		}
+		if want := []string{"Bearer sess-e2e"}; !slices.Equal(*signedOut, want) {
+			t.Fatalf("keepSetup %v: signed out %v, want %v", keepSetup, *signedOut, want)
+		}
+		if err := kiffSignIn(context.Background(), srv.URL, "", setupAgentID, nil, nil, keepSetup, srv.Client(), &out, &say); err == nil || out.Len() != 0 {
+			t.Fatalf("keepSetup %v, no account: err %v, wrote %q", keepSetup, err, out.String())
+		}
 	}
 }
 
