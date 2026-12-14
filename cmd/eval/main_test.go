@@ -1149,7 +1149,7 @@ func TestADeskCaseNeedsTheTestAccount(t *testing.T) {
 	}{
 		"no definitions": {[]string{"-run", "tickets"}, map[string]string{"ANTHROPIC_API_KEY": "k"}, "-definitions"},
 		"no test account": {[]string{"-run", "-definitions", defs, "tickets"}, map[string]string{"ANTHROPIC_API_KEY": "k"},
-			"a desk case needs E2E_KIFF_SESSION, E2E_SETUP_KEY, E2E_PHONE_KEY, E2E_VENDOR, E2E_DESK_KEY"},
+			"a desk case needs E2E_KIFF_SESSION, E2E_SETUP_KEY, E2E_PHONE_KEY, E2E_APPROVAL_KEY, E2E_VENDOR, E2E_DESK_KEY"},
 		"a standing case still needs its key": {[]string{"-run", "-definitions", defs, "tickets", "refunds"}, map[string]string{"ANTHROPIC_API_KEY": "k"}, "KIFF_AGENT_KEY"},
 	} {
 		err := run(context.Background(), c.args, io.Discard, io.Discard, env(c.env))

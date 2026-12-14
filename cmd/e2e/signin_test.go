@@ -388,4 +388,13 @@ func TestApprovalKeyModeNeedsNothingElse(t *testing.T) {
 	if strings.Contains(out.String(), strings.TrimSpace(string(b))) {
 		t.Fatal("the key is printed")
 	}
+	// A path that doesn't exist yet is made at 0600 too: whoever runs it by hand gets a key
+	// file no one else reads.
+	fresh := filepath.Join(t.TempDir(), "approval.key")
+	if err := run(context.Background(), []string{"-approval-key", fresh}, &redacting{w: &out}, func(string) string { return "" }); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(fresh); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("a new key file: %v %v", st, err)
+	}
 }

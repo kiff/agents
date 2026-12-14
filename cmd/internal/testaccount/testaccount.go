@@ -32,6 +32,9 @@ type Client struct {
 	Base string
 	Auth func(req *http.Request, body []byte)
 	HTTP *http.Client
+	// Refuse, when set, turns an answer into an error the caller stops on:
+	// KIFF's refusal of a call for its key (KeyRefused), never tried again.
+	Refuse func(method, path string, a Answer) error
 }
 
 // answer is a JSON answer, with its status.
@@ -97,6 +100,11 @@ func (c *Client) DoWith(ctx context.Context, method, path string, body any, head
 	}
 	a := Answer{Status: resp.StatusCode, Raw: string(raw)}
 	_ = json.Unmarshal(raw, &a.Body)
+	if c.Refuse != nil {
+		if err := c.Refuse(method, req.URL.Path, a); err != nil {
+			return a, err
+		}
+	}
 	return a, nil
 }
 
@@ -106,6 +114,10 @@ type Phone struct {
 	Key     *ecdsa.PrivateKey
 	Planque *Client
 	Tenant  string
+	// ApprovalKey is the phone's approval key (E2E_APPROVAL_KEY), registered
+	// on its KIFF session: it signs the owner's picks ("it only reads"), which
+	// KIFF takes only from the approval key. Nil: the phone has none.
+	ApprovalKey *ecdsa.PrivateKey
 	// device is this phone's id in KIFF, sent with each signature (d=), so
 	// planque asks KIFF whether it signed, as the tafs app does
 	// (kiff/planque#12). Empty signs with the key alone.
@@ -137,8 +149,15 @@ func ParsePhone(b64 string) (*ecdsa.PrivateKey, error) {
 
 func NewPhone(key *ecdsa.PrivateKey, planqueURL, tenant string, hc *http.Client) *Phone {
 	p := &Phone{Key: key, Tenant: tenant, SignIn: SignIn}
-	base := strings.TrimRight(planqueURL, "/")
-	p.Planque = &Client{Base: base, HTTP: hc, Auth: func(req *http.Request, body []byte) {
+	p.Planque = p.planqueSignedBy(key, strings.TrimRight(planqueURL, "/"), hc)
+	return p
+}
+
+// planqueSignedBy is planque's API as the phone calls it, each call signed by
+// key: its device key, or for the owner's picks its approval key.
+func (p *Phone) planqueSignedBy(key *ecdsa.PrivateKey, base string, hc *http.Client) *Client {
+	tenant := p.Tenant
+	return &Client{Base: base, HTTP: hc, Auth: func(req *http.Request, body []byte) {
 		// To the nanosecond: planque refuses a signed request made twice, so
 		// two reads in one second must differ.
 		at := time.Now().UTC().Format(time.RFC3339Nano)
@@ -149,7 +168,6 @@ func NewPhone(key *ecdsa.PrivateKey, planqueURL, tenant string, hc *http.Client)
 		sig, _ := ecdsa.SignASN1(rand.Reader, key, digest[:])
 		req.Header.Set("Planque-Device-Signature", SignatureHeader(at, sig, p.Device))
 	}}
-	return p
 }
 
 // signatureHeader is planque's device signature header: the time, the
@@ -232,6 +250,13 @@ type Grant struct {
 	Digest string   `json:"digest"`
 	Tools  []string `json:"tools"`
 	Reason string   `json:"reason"`
+	// SetupReadsAsk is Setup's reads asked again on a connected grant
+	// (planque's re-ask), while it waits for the owner: the reads, and the
+	// digest the owner's approve of it names.
+	SetupReadsAsk *struct {
+		Tools  []string `json:"tools"`
+		Digest string   `json:"digest"`
+	} `json:"setup_reads_ask"`
 	// Account is a connected app's account, as the provider names it: the
 	// one its events are subscribed on.
 	Account string `json:"account"`
@@ -321,6 +346,30 @@ func (p *Phone) GrantsProof(ctx context.Context) (string, error) {
 func (p *Phone) ApproveAndSignIn(ctx context.Context, g Grant) (string, error) {
 	status, _, err := p.ApproveSeen(ctx, g)
 	return status, err
+}
+
+// ApproveReads is the owner approving Setup's reads asked again on a
+// connected grant: planque's signed approve, with body (the re-ask's digest,
+// and any kinds the owner said with kinds_said), and no sign-in. It returns
+// the grant's status after it.
+//
+// It's signed by the phone's approval key, with kinds or with the digest alone:
+// KIFF takes a re-ask's approve only from it (kiff/cloud setup_reads.go,
+// checkApprovalKey), never from the device key, so with none nothing is sent.
+func (p *Phone) ApproveReads(ctx context.Context, grant string, body map[string]any) (string, error) {
+	if p.ApprovalKey == nil {
+		return "", errors.New("a re-ask's approve is signed by the phone's approval key, and it has none (E2E_APPROVAL_KEY): not sent")
+	}
+	c := p.planqueSignedBy(p.ApprovalKey, p.Planque.Base, p.Planque.HTTP)
+	a, err := c.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(grant)+"/approve", body)
+	if err != nil {
+		return "", err
+	}
+	if err := a.Err(); err != nil {
+		return "", fmt.Errorf("approve the reads asked again: %w", err)
+	}
+	st, _ := a.Body["status"].(string)
+	return st, nil
 }
 
 // ApproveSeen is ApproveAndSignIn, and whether planque's approval answered
@@ -439,7 +488,7 @@ func (p *Phone) GiveKey(ctx context.Context, g Grant) (string, error) {
 // them (kiff/tafs ios/Tafs/KIFF/KIFFClient.swift).
 
 // signedPaths are the calls KIFF takes from a phone's session only signed.
-var SignedPaths = []string{"/v1/keys", "/v1/me/agent-drafts"}
+var SignedPaths = []string{"/v1/keys", "/v1/me/agent-drafts", ApprovalKeyPath}
 
 func SignedPath(method, path string) bool {
 	draft := strings.HasPrefix(path, "/v1/me/agent-drafts/")
@@ -460,9 +509,23 @@ func SignedPath(method, path string) bool {
 
 // kiffSession is KIFF's API as the owner's phone calls it.
 func KIFFSession(base, token, tenant string, key *ecdsa.PrivateKey, hc *http.Client) *Client {
-	return &Client{Base: strings.TrimRight(base, "/"), HTTP: hc, Auth: func(req *http.Request, body []byte) {
+	return KIFFPhone(base, token, tenant, key, nil, hc)
+}
+
+// KIFFPhone is KIFFSession for a phone that holds an approval key too: each
+// route on ApprovalRules is signed by approval, and every other signed route by
+// the device key, the one key KIFF takes on each from a session held to its
+// approval key. With approval nil, the device key signs every signed route, as
+// for a session that has none. Either way, KIFF refusing a call for its key
+// stops the caller (KeyRefused): nothing is signed again with the other key.
+func KIFFPhone(base, token, tenant string, key, approval *ecdsa.PrivateKey, hc *http.Client) *Client {
+	return &Client{Base: strings.TrimRight(base, "/"), HTTP: hc, Refuse: keyRefusal, Auth: func(req *http.Request, body []byte) {
 		req.Header.Set("Authorization", "Bearer "+token)
-		if !SignedPath(req.Method, req.URL.Path) {
+		key := key
+		switch {
+		case approval != nil && ApprovalRoute(req.Method, req.URL.Path):
+			key = approval
+		case !SignedPath(req.Method, req.URL.Path):
 			return
 		}
 		at := time.Now().UTC().Format(time.RFC3339)

@@ -132,6 +132,7 @@ jobs:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           IMPROVE: ${{ inputs.improve && '-improve' || '' }}
@@ -149,6 +150,7 @@ jobs:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
@@ -163,6 +165,7 @@ jobs:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
@@ -180,6 +183,7 @@ jobs:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
         run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -taf defs/refunds.json -owner es -grade -max-cost 4 -owner-turns 14 -transcript setup-es.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
@@ -199,6 +203,7 @@ jobs:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
         run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -taf defs/refunds.json -owner hi -grade -max-cost 4 -owner-turns 14 -transcript setup-hi.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
@@ -218,6 +223,7 @@ jobs:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
         run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -taf defs/refunds.json -owner ur -grade -max-cost 4 -owner-turns 14 -transcript setup-ur.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
@@ -237,6 +243,7 @@ jobs:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
         run: go run ./cmd/e2e $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -taf defs/refunds.json -owner tk -grade -max-cost 4 -owner-turns 14 -transcript setup-tk.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
@@ -250,6 +257,7 @@ jobs:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_MARIA_SESSION: ${{ secrets.E2E_MARIA_SESSION }}

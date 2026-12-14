@@ -27,7 +27,7 @@ import (
 
 // deskEnv is what a desk case needs from the environment: the same secrets as
 // the E2E job's desk run.
-var deskEnv = []string{"E2E_KIFF_SESSION", "E2E_SETUP_KEY", "E2E_PHONE_KEY", "E2E_VENDOR", "E2E_DESK_KEY"}
+var deskEnv = []string{"E2E_KIFF_SESSION", "E2E_SETUP_KEY", "E2E_PHONE_KEY", "E2E_APPROVAL_KEY", "E2E_VENDOR", "E2E_DESK_KEY"}
 
 // desk is the test account for desk cases.
 type desk struct {
@@ -58,22 +58,15 @@ func newDesk(ctx context.Context, env func(string) string, kiffAPI string, log i
 	if planque == "" {
 		planque = "https://planque.kiff.dev"
 	}
-	key, err := testaccount.ParsePhone(env("E2E_PHONE_KEY"))
+	hc := &http.Client{Timeout: 60 * time.Second}
+	// The phone on its session, its approval key registered once before a case spends anything (testaccount.SetUpOwnerPhone).
+	owner, err := testaccount.SetUpOwnerPhone(ctx, kiffAPI, planque, env("E2E_KIFF_SESSION"), env("E2E_PHONE_KEY"), env("E2E_APPROVAL_KEY"), hc)
 	if err != nil {
 		return nil, err
 	}
-	hc := &http.Client{Timeout: 60 * time.Second}
-	me, err := testaccount.KIFFSession(kiffAPI, env("E2E_KIFF_SESSION"), "", key, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
-	if err != nil || me.Err() != nil {
-		return nil, fmt.Errorf("KIFF didn't take the phone's session: %v %v", err, me.Err())
-	}
-	tenant, _ := me.Body["tenant_id"].(string)
-	kiffc := testaccount.KIFFSession(kiffAPI, env("E2E_KIFF_SESSION"), tenant, key, hc)
+	fmt.Fprintln(log, owner.Said)
+	tenant, kiffc, phone := owner.Tenant, owner.KIFF, owner.Phone
 	if err := testaccount.CheckSetupKey(ctx, kiffAPI, env("E2E_SETUP_KEY"), tenant, kiffc, hc); err != nil {
-		return nil, err
-	}
-	phone := testaccount.NewPhone(key, planque, tenant, hc)
-	if phone.Device, err = testaccount.ThisDevice(ctx, kiffc); err != nil {
 		return nil, err
 	}
 	phone.VendorKey = env("E2E_DESK_KEY")

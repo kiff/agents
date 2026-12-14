@@ -118,6 +118,7 @@ type config struct {
 	cloud                                           string // tafs cloud, for -people
 	stripeKey, signInFile                           string
 	phone                                           string
+	approvalKey                                     string // E2E_APPROVAL_KEY: the phone's approval key (testaccount.ApprovalKeyReady)
 	setupDef                                        string
 	tafDef                                          string
 	skillsDir                                       string      // the skills the definitions may name (-skills); empty: none
@@ -497,6 +498,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		cfg.judge = j
 	}
 	cfg.phone = env("E2E_PHONE_KEY")
+	cfg.approvalKey = env("E2E_APPROVAL_KEY")
 	if *setupKeyFile != "" {
 		f, err := os.OpenFile(*setupKeyFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
@@ -808,20 +810,16 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 		return t.routeScenario(ctx, m)
 	}
 	fmt.Fprintln(t.cfg.log, "== setup")
-	pk, err := testaccount.ParsePhone(t.cfg.phone)
+	t.secrets = append(t.secrets, t.cfg.session, t.cfg.setupKey, t.cfg.approvalKey)
+	// The phone on its session, its approval key registered once before anything is spent: from then on KIFF takes what
+	// grants authority only with it, and each route is signed with the one key KIFF takes (testaccount.SetUpOwnerPhone).
+	owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, t.cfg.planque, t.cfg.session, t.cfg.phone, t.cfg.approvalKey, t.hc)
 	if err != nil {
 		return err
 	}
-	t.pk = pk
-	t.secrets = append(t.secrets, t.cfg.session, t.cfg.setupKey)
-	probe := testaccount.KIFFSession(kiff.APIURL, t.cfg.session, "", pk, t.hc)
-	me, err := probe.Do(ctx, http.MethodGet, "/v1/me", nil)
-	if err != nil || me.Err() != nil {
-		return fmt.Errorf("KIFF didn't take the phone's session (it lasts 90 days; renew it with -signin): %v %v", err, me.Err())
-	}
-	t.tenant, _ = me.Body["tenant_id"].(string)
+	t.logf("%s", owner.Said)
+	t.pk, t.tenant, t.kiff, t.phone = owner.Phone.Key, owner.Tenant, owner.KIFF, owner.Phone
 	t.out.hide(t.tenant, "<the account>")
-	t.kiff = testaccount.KIFFSession(kiff.APIURL, t.cfg.session, t.tenant, pk, t.hc)
 	if err := testaccount.CheckSetupKey(ctx, kiff.APIURL, t.cfg.setupKey, t.tenant, t.kiff, t.hc); err != nil {
 		return err
 	}
@@ -829,12 +827,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	if err := testaccount.CheckSoloTiers(ctx, t.kiff, os.Getenv("E2E_SOLO_TIERS"), t.logf); err != nil {
 		return err
 	}
-	t.phone = testaccount.NewPhone(pk, t.cfg.planque, t.tenant, t.hc)
 	t.phone.VendorKey = t.cfg.deskKey
-	// planque asks KIFF whether this device signed (d=), as for the app.
-	if t.phone.Device, err = testaccount.ThisDevice(ctx, t.kiff); err != nil {
-		return fmt.Errorf("the phone's device in KIFF: %w", err)
-	}
 	if t.cfg.stripeKey != "" {
 		if t.stripe, err = newStripe(t.cfg.stripeKey, t.hc); err != nil {
 			return err
@@ -1810,9 +1803,18 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 	if raw := rawWords(g); raw != "" && len(g.Request.Tools) > 0 {
 		return false, "", fmt.Errorf("the approval shows the owner %s, not words", raw)
 	}
-	switch g.Status {
-	case "connected":
-	case "listed":
+	switch {
+	case g.SetupReadsAsk != nil:
+		// Setup's reads asked again on a connected grant (readsagain.go):
+		// approved by the re-ask's own digest, with no sign-in.
+		status, err := t.approveReadsAgain(ctx, g)
+		if err != nil {
+			return false, "", fmt.Errorf("the grant %s: %w", g.ID, err)
+		}
+		*approved = g.ID
+		t.logf("grant %s's reads asked again, approved on the phone: %s", g.ID, status)
+	case g.Status == "connected":
+	case g.Status == "listed":
 		// Connected to look, with no tools yet: there is nothing to approve.
 		t.logf("grant %s is listed: no tools to approve yet", g.ID)
 	default:
@@ -1966,9 +1968,10 @@ func (t *test) readCard(c component, g grant) (seen approvalSeen, newDraft, rere
 	}
 	t.cardsRead[c.ID] = true
 	newDraft = c.Draft != "" && !slices.Contains(t.draftIDs, c.Draft)
-	nothingToDo := (g.Status == "connected" || g.Status == "listed") && !newDraft
+	readsAgain := g.SetupReadsAsk != nil
+	nothingToDo := (g.Status == "connected" || g.Status == "listed") && !newDraft && !readsAgain
 	again := nothingToDo && slices.ContainsFunc(t.approvals, func(a approvalSeen) bool { return a.Grant == c.Grant })
-	return approvalSeen{Grant: c.Grant, Draft: c.Draft, Key: g.Request.Kind == "api_key", Again: again, SignIn: g.SignIn}, newDraft, false
+	return approvalSeen{Grant: c.Grant, Draft: c.Draft, Key: g.Request.Kind == "api_key", Again: again, ReadsAgain: readsAgain, SignIn: g.SignIn}, newDraft, false
 }
 
 // errAPIReadsCapped stops a suite whose Setup can't read a key app's API
