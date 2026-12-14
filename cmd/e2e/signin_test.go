@@ -31,7 +31,13 @@ var draftConflict bool
 var starts []map[string]string
 
 // meMode, when set, is the approval mode the fake's GET /v1/me shows, whatever the start sent.
+// Two values aren't modes: meNoMode leaves approval_mode out of the answer, and meFails answers 500.
 var meMode string
+
+const (
+	meNoMode = "-"
+	meFails  = "500"
+)
 
 // fakeApprovalMode is KIFF's approval mode for the latest start, on an account
 // that already has a device that approves: the approval key is bound only for
@@ -70,7 +76,15 @@ func fakeSignInKIFF(t *testing.T, account string) (*httptest.Server, *int, *[]st
 		case "/v1/auth/device/token":
 			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "sess-e2e", "tenant": account})
 		case "/v1/me":
-			_ = json.NewEncoder(w).Encode(map[string]string{"tenant": account, "approval_mode": fakeApprovalMode()})
+			switch meMode {
+			case meFails:
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "internal"})
+			case meNoMode:
+				_ = json.NewEncoder(w).Encode(map[string]string{"tenant": account})
+			default:
+				_ = json.NewEncoder(w).Encode(map[string]string{"tenant": account, "approval_mode": fakeApprovalMode()})
+			}
 		case "/v1/me/agent-drafts":
 			if draftConflict {
 				w.WriteHeader(http.StatusConflict)
@@ -516,25 +530,31 @@ func TestTheTestsSignInCarriesItsApprovalKey(t *testing.T) {
 
 // KIFF decides the approval mode, not the start: when it makes the session
 // anything but "key" (view-only, as on 14 Dec when the start named no
-// platform and the account already had a device that approves), the sign-in
-// writes nothing, signs the session out, and says why. Setup's key is kept
-// or not, the same.
+// platform and the account already had a device that approves), or GET /v1/me
+// fails or names no mode, the sign-in writes nothing, signs the session out,
+// and says why. Setup's key is kept or not, the same.
 func TestASignInKIFFMakesViewOnlyWritesNothing(t *testing.T) {
 	devicePoll = time.Millisecond
 	t.Cleanup(func() { meMode = "" })
-	for _, keepSetup := range []bool{false, true} {
-		meMode = "view"
-		starts = nil
-		srv, drafts, signedOut := fakeSignInKIFF(t, "t-test")
-		phoneKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		approval, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		var out, say bytes.Buffer
-		err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, phoneKey, approval, keepSetup, srv.Client(), &out, &say)
-		if err == nil || !strings.Contains(err.Error(), `approve as "view"`) {
-			t.Fatalf("keepSetup %v: %v", keepSetup, err)
-		}
-		if out.Len() != 0 || *drafts != 0 || len(*signedOut) != 1 {
-			t.Fatalf("keepSetup %v: wrote %q, %d drafts, signed out %v", keepSetup, out.String(), *drafts, *signedOut)
+	for _, c := range []struct{ mode, says string }{
+		{"view", `approve as "view"`},
+		{meNoMode, `approve as ""`},
+		{meFails, "reading the session"},
+	} {
+		for _, keepSetup := range []bool{false, true} {
+			meMode = c.mode
+			starts = nil
+			srv, drafts, signedOut := fakeSignInKIFF(t, "t-test")
+			phoneKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			approval, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			var out, say bytes.Buffer
+			err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, phoneKey, approval, keepSetup, srv.Client(), &out, &say)
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("/v1/me %q, keepSetup %v: %v", c.mode, keepSetup, err)
+			}
+			if out.Len() != 0 || *drafts != 0 || len(*signedOut) != 1 || !strings.Contains((*signedOut)[0], "sess-e2e") {
+				t.Fatalf("/v1/me %q, keepSetup %v: wrote %q, %d drafts, signed out %v", c.mode, keepSetup, out.String(), *drafts, *signedOut)
+			}
 		}
 	}
 }
