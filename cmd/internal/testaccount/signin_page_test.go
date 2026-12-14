@@ -52,7 +52,7 @@ func page(body string) http.HandlerFunc {
 // An Android phone's sign-in ends on planque's open page, not a redirect: the
 // test's browser takes its button as the person's tap does.
 func TestAnAndroidPhonesSignInEndsOnPlanquesOpenPage(t *testing.T) {
-	vendor, planque := signInWorld(t, page(openPage("tafs://planque/signed-in?confirm=abc123&grant=grt_1")))
+	vendor, planque := signInWorld(t, page(openPage("tafs://planque/signed-in?account=a1&confirm=abc123&grant=grt_1")))
 	code, err := SignInVia(planque.URL)(context.Background(), vendor.URL+"/authorize")
 	if err != nil || code != "abc123" {
 		t.Fatalf("code %q, err %v: the open page's button should give the confirmation code", code, err)
