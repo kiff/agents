@@ -243,6 +243,30 @@ func TestACorrectionDuringAPauseDropsTheResend(t *testing.T) {
 	}
 }
 
+// A correction while the step stays paused ends the wait at the next tick, not at Resume or PauseWait: the
+// model reads it while the person still has the step paused.
+// Plant: drop the check at the top of each tick, and planque is read until PauseWait.
+func TestACorrectionWhileTheStepStaysPausedEndsTheWaitAtTheNextTick(t *testing.T) {
+	fastPause(t)
+	r := newPauseRig(t, 1) // planque reads paused at every read
+	var o owner
+	r.onState = func(reads int) {
+		if reads == 2 {
+			o.write()
+		}
+	}
+	out := r.callIn(t, o.ctx(), r.pq.URL, `{"url":"https://shop.example/","kiff_operation_id":"mine"}`)
+	if !out.IsError {
+		t.Fatalf("the model gets the pause: %+v", out)
+	}
+	if len(r.ops) != 1 {
+		t.Fatalf("operations sent: %v, want the paused one alone", r.ops)
+	}
+	if r.reads > 2 {
+		t.Fatalf("planque read %d times; the wait should end at the tick after the correction", r.reads)
+	}
+}
+
 // The half-done act: a browse_act with a fill then a
 // submit, paused after the fill, with a correction waiting. The same call is never sent again, so its
 // submit never lands. Without a correction, today's single re-send as a new operation stands.

@@ -2048,6 +2048,68 @@ func TestACallReadsOnlyItsOwnRunsUntakenMessage(t *testing.T) {
 	}
 }
 
+// A message the run has already taken (at its checkpoint before the model's turn) doesn't count: a call that
+// waits on the owner later in the run reads no correction waiting.
+// Plant: count taken messages too, and the read says yes.
+func TestACallDoesntCountAMessageItsRunAlreadyTook(t *testing.T) {
+	f := newFixture(t, use("c1", "stripe_refund", `{}`), say("Refunded €20 only."))
+	r := f.start(server.Start{Input: "refund order 12"})
+	if _, err := run.Steer(ctx, f.runs, "t1", r.ID, "only the €20 one", f.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	read := true
+	f.refund.onCtx = func(ctx context.Context) { read = tool.SteeringWaitsFrom(ctx)(ctx) }
+	got, err := f.r.Execute(ctx, "t1", r.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Taken(), []string{"only the €20 one"}) {
+		t.Fatalf("the checkpoint didn't take the message before the call: %+v", got)
+	}
+	if read {
+		t.Fatal("a message the run already took counted as waiting")
+	}
+}
+
+// failingGets is the run store with Get failing while fail is set.
+type failingGets struct {
+	run.Runs
+	fail bool
+}
+
+func (s *failingGets) Get(ctx context.Context, tenant, id string) (run.Run, error) {
+	if s.fail {
+		return run.Run{}, errors.New("store unavailable")
+	}
+	return s.Runs.Get(ctx, tenant, id)
+}
+
+// A run that can't be read counts as one with a message waiting: a call that waits on the owner hands its
+// pause to the model and sends nothing again, rather than re-send a step the owner may have corrected.
+// Plant: say no on a failed read, and the read during the outage says no.
+func TestAnUnreadableRunCountsAsAMessageWaiting(t *testing.T) {
+	f := newFixture(t, use("c1", "stripe_refund", `{}`), say("Done."))
+	r := f.start(server.Start{Input: "refund order 12"})
+	runs := &failingGets{Runs: f.runs}
+	f.r.Runs = runs
+	var during, after bool
+	f.refund.onCtx = func(ctx context.Context) {
+		runs.fail = true
+		during = tool.SteeringWaitsFrom(ctx)(ctx)
+		runs.fail = false
+		after = tool.SteeringWaitsFrom(ctx)(ctx)
+	}
+	if _, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !during {
+		t.Fatal("a run that couldn't be read said no message waits")
+	}
+	if after {
+		t.Fatal("once readable, a run with nothing written still said a message waits")
+	}
+}
+
 // A message written while the run is paused waits on it, and the run takes
 // it at its first checkpoint once it continues.
 func TestAPausedRunTakesWhatTheOwnerWroteWhenItContinues(t *testing.T) {

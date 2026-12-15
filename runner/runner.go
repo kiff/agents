@@ -1206,11 +1206,13 @@ func (x *execution) cancelled(ctx context.Context) (bool, error) {
 }
 
 // steerWaiting says whether the run holds a message the owner wrote that it hasn't taken, read from the
-// store and taking nothing (the checkpoint's own read is left as it is). A read that fails says no: the
-// call goes on as before, and the next checkpoint takes the message.
+// store and taking nothing (the checkpoint's own read is left as it is). A message already taken doesn't
+// count. A read that fails says yes: a call waiting on the owner then hands its pause to the model and sends
+// nothing again, which is safe whatever the run holds, and the next checkpoint reads the run once more. A
+// no could re-send a step planned on an instruction the owner has since corrected.
 func (x *execution) steerWaiting(ctx context.Context) bool {
 	r, err := x.rn.Runs.Get(ctx, x.tenant, x.id)
-	return err == nil && len(r.Untaken()) > 0
+	return err != nil || len(r.Untaken()) > 0
 }
 
 // steered is the loop's other checkpoint: what the owner wrote to the run
