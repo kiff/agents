@@ -163,6 +163,11 @@ type Agent struct {
 	// recorded as an owner message, streamed as Steered, and added to what the
 	// model reads next, never inside a tool's result.
 	Steer func(ctx context.Context) ([]string, error)
+	// SteerWaiting, when set, says whether the run holds a message the owner wrote that Steer hasn't
+	// taken yet, without taking it. A tool call that waits on the owner reads it (tool.SteeringWaits):
+	// a step paused in their Chrome isn't sent again on Resume while one waits, so the run reaches its
+	// next checkpoint, takes the message, and plans its next step on it.
+	SteerWaiting func(ctx context.Context) bool
 	// Said, when set, is the person's own words the run has read so far, as tafs cloud's masker left them:
 	// its input's, and those of the messages it took while it went, on a member's run only (run.Run.Said).
 	// A value a browser act types counts as theirs (FromRequest) only when it's whole in one of these. Nil,
@@ -1039,6 +1044,9 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 	// what the model claims (show's plan steps). Written only between
 	// batches, so the calls of a batch read it without a lock.
 	latest := a.outcomesIn(msgs)
+	if a.SteerWaiting != nil {
+		ctx = tool.WithSteeringWaits(ctx, a.SteerWaiting)
+	}
 	ctx = tool.WithOutcomes(ctx, func(name string) string {
 		if oc, ok := latest[name]; ok {
 			return oc

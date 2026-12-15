@@ -646,6 +646,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	a.KeepSends = rn.KeepSends
 	a.Cancel = x.cancelled
 	a.Steer = x.steered
+	a.SteerWaiting = x.steerWaiting
 	x.said = saidOf(r)
 	a.Said = func() []string { return slices.Clone(x.said) }
 	a.Checkpoint = x.checkpoint
@@ -1202,6 +1203,14 @@ func (x *execution) cancelled(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 	return r.Cancel, nil
+}
+
+// steerWaiting says whether the run holds a message the owner wrote that it hasn't taken, read from the
+// store and taking nothing (the checkpoint's own read is left as it is). A read that fails says no: the
+// call goes on as before, and the next checkpoint takes the message.
+func (x *execution) steerWaiting(ctx context.Context) bool {
+	r, err := x.rn.Runs.Get(ctx, x.tenant, x.id)
+	return err == nil && len(r.Untaken()) > 0
 }
 
 // steered is the loop's other checkpoint: what the owner wrote to the run
