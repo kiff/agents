@@ -652,6 +652,10 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 		return tool.Result{Text: err.Error(), IsError: true}, nil
 	}
 	// A rules notice's lines: checked, and its text written from them with each line's ending.
+	setAside := ""
+	if ownTextSetAside(c) {
+		setAside = SetAsideNote
+	}
 	if err := t.drawLines(&c, c.Text != ""); err != nil {
 		return tool.Result{Text: err.Error(), IsError: true}, nil
 	}
@@ -667,9 +671,9 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 		if slices.Contains(ByService, c.Type) {
 			who = "what came of the hand-over"
 		}
-		return tool.Result{Text: "shown: " + c.Type + " " + c.ID + ", waiting for " + who, Component: b, State: tool.StateAwaiting}, nil
+		return tool.Result{Text: "shown: " + c.Type + " " + c.ID + ", waiting for " + who + setAside, Component: b, State: tool.StateAwaiting}, nil
 	}
-	return tool.Result{Text: "shown: " + c.Type + " " + c.ID, Component: b}, nil
+	return tool.Result{Text: "shown: " + c.Type + " " + c.ID + setAside, Component: b}, nil
 }
 
 // clean takes any tag of the model's format out of the words the owner reads on
@@ -1180,7 +1184,7 @@ func linesSchema(t Tool) string {
 // owner read the lead-in alone over an Agree (5 Dec).
 func rulesNoticeSpec(t Tool) string {
 	if len(t.keptWords) == 0 {
-		return "and a rules notice {tone, title?, rules, text}: its text written out with a row for each rule, one rule a line, and never lines or lang; "
+		return "and a rules notice {tone, title?, rules}: with a line on every rule, no text, since show writes it from the rules' lines, one a row (a text sent beside them is set aside); with no rule lines, its text written out with a row for each rule, one rule a line; never lines or lang; "
 	}
 	return "and a rules notice {tone, title?, rules, lang, lines:[{text, kept, tools?, what?}]} with no text: each line one rule in plain words, kept card (tools: the rules' tools it is), connection (tools it holds for), kiff (what: disclosure, reads_total or held_approval) or instructions, and never its ending, which show adds; "
 }

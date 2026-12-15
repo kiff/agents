@@ -111,7 +111,7 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 		return nil
 	}
 	if len(c.Lines) == 0 && ruleLines(c.Rules) > 0 {
-		return ruleRows(c, ownText)
+		return ruleRows(c)
 	}
 	if len(c.Lines) == 0 {
 		if len(c.Rules) > 0 && !now().Before(TextOnlyUntil) {
@@ -212,6 +212,15 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 }
 
 // ruleLines is how many of a notice's rules carry their own line.
+// ownTextSetAside is whether c is a rules notice whose rules carry their lines
+// and that was sent with a text of its own, which ruleRows sets aside.
+func ownTextSetAside(c Component) bool {
+	return c.Type == "notice" && len(c.Lines) == 0 && ruleLines(c.Rules) > 0 && c.Text != ""
+}
+
+// SetAsideNote is what show adds to its answer for a notice whose own text it set aside.
+const SetAsideNote = "; its text was written from the rules' lines, and the text sent with it was set aside: a notice whose rules carry their lines sends no text"
+
 func ruleLines(rules []Rule) int {
 	n := 0
 	for _, r := range rules {
@@ -225,13 +234,14 @@ func ruleLines(rules []Rule) int {
 // ruleRows writes a rules notice's text from its rules' own lines, one a row,
 // in the rules' order: a notice whose rules carry their lines has a row for
 // each rule by construction, so an Agree under it is never blind. Every rule
-// carries one, or none does; the notice has no text or lines of its own.
-func ruleRows(c *Component, ownText bool) error {
+// carries one, or none does; the notice has no lines of its own. A text sent
+// beside the rules' lines is set aside, never drawn: the rows are written from
+// the lines alone, and the result tells Coach (ownTextSetAside). Refused, it
+// left the confirm agreeing to it unmade, a failed step the owner saw, though
+// the rules were whole (Eval 49471342987's intros-hold).
+func ruleRows(c *Component) error {
 	if n := ruleLines(c.Rules); n < len(c.Rules) {
 		return fmt.Errorf("every rule carries its line, or none does: %d of %d rules have one", n, len(c.Rules))
-	}
-	if ownText {
-		return fmt.Errorf("a notice whose rules carry their lines has no text of its own: show writes it from them, one a row")
 	}
 	if c.Lang != "" {
 		return fmt.Errorf("lang goes with lines")
