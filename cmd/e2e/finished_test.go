@@ -176,3 +176,42 @@ func TestTheFinishedGrantsOneOffRunsAloneAsThePhone(t *testing.T) {
 		}
 	}
 }
+
+// The log is public: a failed call's error quotes planque's address, and that
+// address carries the account. -finished-grants hides the account as the Eval
+// modes do, so the FAIL line main prints names "<the account>", never the id.
+func TestAFinishedGrantsFailureNeverPrintsTheAccount(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(map[string]any{"grants": []any{}})
+			return
+		}
+		// The delete's connection drops: the client's error quotes the URL.
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("no hijacker")
+		}
+		c, _, _ := hj.Hijack()
+		_ = c.Close()
+	}))
+	defer srv.Close()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tenant = "tnt_7f3a9c21"
+	phone := testaccount.NewPhone(key, srv.URL, tenant, srv.Client())
+	var log strings.Builder
+	out := &redacting{w: &log}
+	err = finishedGrants(context.Background(), phone, out)
+	if err == nil {
+		t.Fatal("a dropped delete is a failure")
+	}
+	fmt.Fprintln(out, "FAIL:", err)
+	if strings.Contains(log.String(), tenant) {
+		t.Fatalf("the public log names the account:\n%s", log.String())
+	}
+	if !strings.Contains(log.String(), "<the account>") {
+		t.Fatalf("the failure should say where it was, with the account hidden:\n%s", log.String())
+	}
+}
