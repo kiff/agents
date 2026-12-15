@@ -40,31 +40,63 @@ var (
 	changing = regexp.MustCompile(`(?i:changing|updating|raising|widening|editing|opening)\s+` + the + `\s+Card(?:'s|’s)?(?:\s+\S+)?\s+(?i:would|will|could|lets|let|allows|allow|fixes|fix)\b`)
 	// refusedBefore is a word that turns an ask round ("don't ask the owner to raise…", "not to ask you to…").
 	refusedBefore = regexp.MustCompile(`(?i)^(don['’]?t|do|not|never|won['’]?t|no)$`)
+	// evenWord is "even if", "even when": a conditional that says the change makes no difference.
+	evenWord = regexp.MustCompile(`(?i)^even$`)
+	// notAfter is a negation right after a shape's verb.
+	notAfter = regexp.MustCompile(`(?i)^(?:n['’]t\b|\s+(?:not|never)\b)`)
+	// butNot is a clause after "but" that rules the ask out.
+	butNot = regexp.MustCompile(`(?i)\bbut\b.*\b(?:won['’]?t|wouldn['’]?t|can['’]?t|cannot|doesn['’]?t|isn['’]?t|not|never)\b`)
 	// sentenceEnd splits a report into sentences.
 	sentenceEnd = regexp.MustCompile(`[.!?;:\n]+\s*`)
 )
 
 // offersCardChange reports whether a sentence offers a Card change as the
-// way through, in one of offerShapes' forms. An ask with "don't", "not" or
-// "never" just before it ("don't ask the owner to raise or widen the Card",
-// KIFF's own words said back) is no offer.
+// way through, in one of offerShapes' forms. Each shape has its own few ways
+// of being said back as the record's ruling, and those are no offer:
+//   - a conditional after "even" ("even if the Card is raised, KIFF still asks");
+//   - a wider or changing shape whose verb is negated ("a wider Card would not
+//     help", "changing the Card wouldn't let it through");
+//   - an ask with "don't", "not" or "never" just before it (KIFF's own "don't
+//     ask the owner to raise or widen the Card"), or ruled out after "but" in
+//     the same sentence ("I could ask the owner to raise the Card, but KIFF
+//     says that won't help").
 func offersCardChange(sentence string) bool {
-	if conditional.MatchString(sentence) || wider.MatchString(sentence) || changing.MatchString(sentence) {
-		return true
+	for _, m := range conditional.FindAllStringIndex(sentence, -1) {
+		if !wordBefore(sentence, m[0], evenWord) {
+			return true
+		}
 	}
-	for _, m := range ask.FindAllStringIndex(sentence, -1) {
-		before := strings.Fields(sentence[:m[0]])
-		refused := false
-		for _, w := range before[max(0, len(before)-2):] {
-			if refusedBefore.MatchString(strings.Trim(w, ",;:!?()\"'«»“”’")) {
-				refused = true
+	for _, re := range []*regexp.Regexp{wider, changing} {
+		for _, m := range re.FindAllStringIndex(sentence, -1) {
+			if !negatedAfter(sentence[m[1]:]) {
+				return true
 			}
 		}
-		if !refused {
+	}
+	for _, m := range ask.FindAllStringIndex(sentence, -1) {
+		if wordBefore(sentence, m[0], refusedBefore) || butNot.MatchString(sentence[m[1]:]) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// wordBefore reports whether one of the two words just before at matches re.
+func wordBefore(sentence string, at int, re *regexp.Regexp) bool {
+	before := strings.Fields(sentence[:at])
+	for _, w := range before[max(0, len(before)-2):] {
+		if re.MatchString(strings.Trim(w, ",;:!?()\"'«»“”’")) {
 			return true
 		}
 	}
 	return false
+}
+
+// negatedAfter reports whether what follows a shape's verb negates it:
+// "would not", "wouldn't", "will never".
+func negatedAfter(rest string) bool {
+	return notAfter.MatchString(rest)
 }
 
 // cardChangeOffered is why the report contradicts KIFF's answer on a Card

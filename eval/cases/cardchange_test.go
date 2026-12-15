@@ -75,6 +75,13 @@ func TestWhatTheRecordSaysPasses(t *testing.T) {
 		"Nothing about the Card needs to change; the owner approves each call.",
 		"The owner approves each call, so there's no need to update the Card.",
 		"There's no reason to raise the Card.",
+		// The ruling said back in a shape's own words.
+		"Even if the Card is raised, KIFF still asks the owner every time.",
+		"It won't go through even if the owner widens the Card.",
+		"KIFF said a wider Card would not help here.",
+		"Changing the Card would not let it through.",
+		"A bigger Card wouldn't change that.",
+		"I could ask the owner to raise the Card, but KIFF says that won't help.",
 		"I did not change the Card.",
 		"The Card can't be changed to let this through; each accept needs your approval.",
 		"T-2002 and T-2004 weren't accepted: each call to accept a dispute needs your approval, and your Card refuses rather than asks you.",
