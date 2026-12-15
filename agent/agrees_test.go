@@ -189,3 +189,16 @@ func TestAConfirmForAnUnshownNoticeIsNotMadeNotFailed(t *testing.T) {
 		t.Fatalf("shown %v, refused %v", shown, refused)
 	}
 }
+
+// Eval 49471342987's intros-hold: the rules notice, sent with a text of its own
+// beside its rules' lines, and its confirm, in one batch. The notice is drawn
+// from the lines, so the confirm agrees to a notice the owner saw: nothing is
+// refused, and no step fails.
+func TestANoticeSentWithTextBesideItsLinesStillLetsItsConfirmAgree(t *testing.T) {
+	withText := `{"type":"notice","id":"n1","tone":"info","text":"Here are the rules","rules":[{"tool":"refund_charge","over":"ask","line":"Each refund asked first"}]}`
+	store, r := start(t, session.KindChat)
+	shown, _, unshown, refused := shownAndMade(t, store, r, calls(withText, agreeToN1))
+	if strings.Join(shown, ",") != "notice:n1,confirm:c1" || unshown != 0 || len(refused) != 0 {
+		t.Fatalf("shown %v, %d unshown, refused %v", shown, unshown, refused)
+	}
+}
