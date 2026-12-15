@@ -50,6 +50,12 @@ const (
 // (KIFF's deliver_to) and tafs cloud checks the draft's against. The notice
 // writes it, so its numbers (a street's, a postcode) are figures it may say.
 //
+// Ways are a checkout pay's only too: how the owner pays, the ways they
+// picked, each once, in their order (shop_system, card_on_page, chrome_ready,
+// shop_page), which its Card's purchase rule carries (KIFF's ways). tafs cloud
+// signs no paying Card whose agreed rule has none, and checks the draft's
+// against them.
+//
 // Line is the notice's row for this rule, in the owner's words, every limit
 // in digits. When every rule carries one, show writes the notice's text from
 // them, one a row, so the notice can't hold fewer rows than rules however
@@ -61,8 +67,13 @@ type Rule struct {
 	Title     string   `json:"title,omitempty"`
 	Currency  string   `json:"currency,omitempty"`
 	DeliverTo *Address `json:"deliver_to,omitempty"`
+	Ways      []string `json:"ways,omitempty"`
 	Line      string   `json:"line,omitempty"`
 }
+
+// PayWays are the ways a purchase may be paid, as KIFF's Card names them
+// (contract.CardPurchase.Ways; tafs's contracts/payment-ways.json).
+var PayWays = []string{"shop_system", "card_on_page", "chrome_ready", "shop_page"}
 
 // Address is a delivery address in the shape of KIFF's Card (contract.CardAddress): line1, postal_code, city and
 // country (ISO 3166-1 alpha-2, as KIFF reads it) always; name, line2 and region only when the owner gave them.
@@ -199,6 +210,11 @@ func checkRules(rules []Rule) error {
 				return err
 			}
 		}
+		if r.Ways != nil {
+			if err := checkWays(i, r, name); err != nil {
+				return err
+			}
+		}
 		tools[name] = true
 		pairs := map[string]bool{}
 		for j, l := range r.Limits {
@@ -234,6 +250,28 @@ func checkRules(rules []Rule) error {
 			}
 			pairs[l.Quantity+" "+l.Window+" "+l.Per] = true
 		}
+	}
+	return nil
+}
+
+// checkWays: a checkout pay's ways, at least one, each a way KIFF knows, each once.
+func checkWays(i int, r Rule, name string) error {
+	at := fmt.Sprintf("rule %d (%s)", i+1, r.Tool)
+	switch {
+	case !checkoutPay.MatchString(name):
+		return fmt.Errorf("%s: ways are a checkout pay's (browse_pay) only: how its purchases are paid", at)
+	case len(r.Ways) == 0:
+		return fmt.Errorf("%s: ways, when given, has at least one way: the ones the owner picked", at)
+	}
+	seen := map[string]bool{}
+	for _, w := range r.Ways {
+		switch {
+		case !slices.Contains(PayWays, w):
+			return fmt.Errorf("%s: a way is %s or %s, as KIFF's Card names it", at, strings.Join(PayWays[:len(PayWays)-1], ", "), PayWays[len(PayWays)-1])
+		case seen[w]:
+			return fmt.Errorf("%s: ways has each way once, in the owner's order", at)
+		}
+		seen[w] = true
 	}
 	return nil
 }

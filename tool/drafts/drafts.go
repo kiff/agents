@@ -263,7 +263,8 @@ func (t *Tool) Spec() model.ToolSpec {
 			`(in the currency's minor units: 5.00 EUR is 500), purchases_per_hour?, purchases_per_day?, categories: 1 to 20 merchant categories, as the card issuer names them ` +
 			`(\"stationery_stores_office_and_school_supply_stores\", \"book_stores\"), ` +
 			`deliver_to: the one address its purchases are delivered to, as the owner gave it: {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}; ` +
-			`KIFF refuses a checkout whose delivery address isn't that one, so a Card that buys carries it, never the taf's instructions}. ` +
+			`KIFF refuses a checkout whose delivery address isn't that one, so a Card that buys carries it, never the taf's instructions; ` +
+			`ways: the ways the owner picked, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\"), as their agreed rule has them: KIFF refuses a purchase in any other way}. ` +
 			`A pay declares no amount argument (KIFF counts its checkout's signed total), so its grant has no per_action_max and no total sums one: its Card's total is a count. ` +
 			`A limit goes on the Card, never in the taf's instructions. ` +
 			`Convert what the owner said into those units, and say it back in theirs."}},` +
