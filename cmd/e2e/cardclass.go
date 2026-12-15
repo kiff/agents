@@ -119,15 +119,17 @@ var cardClassModes = []string{"device_key", "key"}
 // lists are the keys the Card list adds and a draft never carries: the
 // view's own (mandateView, withDraftID), its words (withInForceLines' lines,
 // counted, a grant's tool title from withTitles), and each amount's unit
-// (withUnits). A Card's title is kept by KIFF across a revision that names
-// none. A key in neither stops the revision: copying a Card it doesn't know
+// (withUnits), and each grant's display fields on a Card in force (kiff/cloud
+// card_lines.go inForceGrantKeys: its kind, its app and what KIFF does with its
+// calls, gate*), none of them signed. A Card's title is kept by KIFF across a
+// revision that names none. A key in neither stops the revision: copying a Card it doesn't know
 // would change it.
 var (
 	draftCardKeys      = []string{"id", "domain", "environment", "on_exceed", "valid_from", "valid_until", "location", "grants", "aggregates"}
-	draftGrantKeys     = []string{"action", "entity_states", "per_action_max", "resources", "next_steps", "opens", "purchase"}
+	draftGrantKeys     = []string{"action", "entity_states", "per_action_max", "resources", "next_steps", "opens", "purchase", "kind", "kind_from"}
 	draftAggregateKeys = []string{"quantity", "limit", "window", "per", "measure"}
 	viewCardKeys       = []string{"subject", "subjects", "active", "hold_expiry_seconds", "domain_id", "revoked_at", "archived_at", "created_at", "updated_at", "revision", "used", "usage", "title", "draft_id", "lines", "counted", "limits"}
-	viewGrantKeys      = []string{"title"}
+	viewGrantKeys      = []string{"title", "tool_class", "kind_floor", "kind_known", "kind_unknown", "app", "gate", "gate_why", "gate_else", "gate_when", "gate_limit", "gate_from"}
 	viewAggregateKeys  = []string{"quantity_of", "room_grants", "origin", "used", "remaining", "unit", "scale"}
 	viewPerActionKeys  = []string{"quantity_of", "unit", "scale"}
 )
@@ -357,20 +359,20 @@ func cardInForce(ctx context.Context, kiffc *testaccount.Client, card string) (m
 // is refused, so a Card is never copied short.
 func draftOfCard(c map[string]any) (map[string]any, error) {
 	if k := unknownKey(c, draftCardKeys, viewCardKeys); k != "" {
-		return nil, fmt.Errorf("its view has %q, which this copy doesn't know", k)
+		return nil, fmt.Errorf("its view has \"%s\", which this copy doesn't know", k)
 	}
 	card := only(c, "id", "domain", "environment", "on_exceed", "valid_from", "valid_until", "location")
 	grants := []any{}
 	for _, g := range asList(c["grants"]) {
 		if k := unknownKey(g, draftGrantKeys, viewGrantKeys); k != "" {
-			return nil, fmt.Errorf("a grant has %q, which this copy doesn't know", k)
+			return nil, fmt.Errorf("a grant has \"%s\", which this copy doesn't know", k)
 		}
 		gv := only(g, draftGrantKeys...)
 		if caps := asList(g["per_action_max"]); len(caps) > 0 {
 			var out []any
 			for _, cap := range caps {
 				if k := unknownKey(cap, []string{"quantity", "max"}, viewPerActionKeys); k != "" {
-					return nil, fmt.Errorf("a per-action limit has %q, which this copy doesn't know", k)
+					return nil, fmt.Errorf("a per-action limit has \"%s\", which this copy doesn't know", k)
 				}
 				out = append(out, only(cap, "quantity", "max"))
 			}
@@ -381,7 +383,7 @@ func draftOfCard(c map[string]any) (map[string]any, error) {
 	aggs := []any{}
 	for _, a := range asList(c["aggregates"]) {
 		if k := unknownKey(a, draftAggregateKeys, viewAggregateKeys); k != "" {
-			return nil, fmt.Errorf("a limit has %q, which this copy doesn't know", k)
+			return nil, fmt.Errorf("a limit has \"%s\", which this copy doesn't know", k)
 		}
 		if a["origin"] != nil {
 			return nil, errors.New("a limit is KIFF's own safety ceiling: KIFF sets it, a draft doesn't carry it")
@@ -392,7 +394,8 @@ func draftOfCard(c map[string]any) (map[string]any, error) {
 	return card, nil
 }
 
-// unknownKey is a key of m in neither list, the first in order, or "".
+// unknownKey is every key of m in neither list, in order and joined, or "": a
+// stop names them all at once.
 func unknownKey(m map[string]any, draft, view []string) string {
 	var keys []string
 	for k := range m {
@@ -401,10 +404,7 @@ func unknownKey(m map[string]any, draft, view []string) string {
 		}
 	}
 	sort.Strings(keys)
-	if len(keys) == 0 {
-		return ""
-	}
-	return keys[0]
+	return strings.Join(keys, `", "`)
 }
 
 // withOpening is card with {"class": class} added on its one grant for

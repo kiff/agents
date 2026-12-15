@@ -252,3 +252,76 @@ func TestCardClassGoesOnOnASessionHeldToItsApprovalKey(t *testing.T) {
 		t.Fatalf("step 2 on a key session: %v, %d submits", err, len(k.submits))
 	}
 }
+
+// KIFF puts display fields on each grant of a Card in force (kiff/cloud
+// card_lines.go inForceGrantKeys: its kind, its app, and gate* for what KIFF
+// does with its calls). They aren't signed and a draft never carries them, so
+// the copy reads past them and sends none back.
+func TestCardClassReadsPastAGrantsDisplayFields(t *testing.T) {
+	view := editView(t, updateCardView, func(c map[string]any) {
+		g := c["grants"].([]any)[0].(map[string]any)
+		for k, v := range map[string]any{"tool_class": "irreversible", "kind_floor": "irreversible", "kind_known": true, "kind_unknown": true, "app": "stripe",
+			"gate": "limits", "gate_why": "access", "gate_else": "asks", "gate_when": "whole", "gate_limit": "40 a day", "gate_from": "read"} {
+			g[k] = v
+		}
+	})
+	k := newFakeKIFF(t, view)
+	kiffc := k.server(t)
+	ctx := context.Background()
+	var out strings.Builder
+	if err := cardClass(ctx, kiffc, updateCard, updateAction, evalClass, evalRaise, "", "", &out); err != nil {
+		t.Fatalf("step 1: %v\n%s", err, out.String())
+	}
+	digest := strings.TrimSpace(strings.SplitN(strings.SplitN(out.String(), "openings_digest: ", 2)[1], "\n", 2)[0])
+	if err := cardClass(ctx, kiffc, updateCard, updateAction, evalClass, evalRaise, digest, "cd1:contract", io.Discard); err != nil {
+		t.Fatalf("step 2: %v", err)
+	}
+	g := asList(asList(k.submits[0]["cards"])[0]["grants"])[0]
+	for _, key := range []string{"tool_class", "kind_floor", "kind_known", "kind_unknown", "app", "gate", "gate_why", "gate_else", "gate_when", "gate_limit", "gate_from", "title"} {
+		if _, ok := g[key]; ok {
+			t.Errorf("the draft carries the view's %q", key)
+		}
+	}
+	// A key it knows neither way still stops the copy, before anything is sent.
+	k2 := newFakeKIFF(t, editView(t, updateCardView, func(c map[string]any) { c["grants"].([]any)[0].(map[string]any)["gate_new"] = "x" }))
+	if err := cardClass(ctx, k2.server(t), updateCard, updateAction, evalClass, evalRaise, "", "", io.Discard); err == nil || !strings.Contains(err.Error(), `"gate_new"`) || k2.posts != 0 {
+		t.Fatalf("an unknown grant key: %v, %d posts", err, k2.posts)
+	}
+}
+
+// A grant's kind, the class its person signed for the tool, and where it came
+// from are part of the Card (contract.CardGrant kind, kind_from): the copy
+// carries them unchanged, never drops them, so a revision never lowers a kind.
+// A stop names every key the copy doesn't know, not only the first.
+func TestCardClassCarriesAGrantsSignedKind(t *testing.T) {
+	view := editView(t, updateCardView, func(c map[string]any) {
+		g := c["grants"].([]any)[0].(map[string]any)
+		g["kind"], g["kind_from"], g["gate"] = "irreversible", "person", "limits"
+	})
+	k := newFakeKIFF(t, view)
+	kiffc := k.server(t)
+	ctx := context.Background()
+	var out strings.Builder
+	if err := cardClass(ctx, kiffc, updateCard, updateAction, evalClass, evalRaise, "", "", &out); err != nil {
+		t.Fatalf("step 1: %v\n%s", err, out.String())
+	}
+	digest := strings.TrimSpace(strings.SplitN(strings.SplitN(out.String(), "openings_digest: ", 2)[1], "\n", 2)[0])
+	if err := cardClass(ctx, kiffc, updateCard, updateAction, evalClass, evalRaise, digest, "cd1:contract", io.Discard); err != nil {
+		t.Fatalf("step 2: %v", err)
+	}
+	g := asList(asList(k.submits[0]["cards"])[0]["grants"])[0]
+	if g["kind"] != "irreversible" || g["kind_from"] != "person" {
+		t.Fatalf("the draft's grant: kind %v, kind_from %v; want irreversible, person", g["kind"], g["kind_from"])
+	}
+	if _, ok := g["gate"]; ok {
+		t.Fatal("the draft carries the view's gate")
+	}
+	k2 := newFakeKIFF(t, editView(t, updateCardView, func(c map[string]any) {
+		g := c["grants"].([]any)[0].(map[string]any)
+		g["zeta_new"], g["alpha_new"] = "x", "y"
+	}))
+	err := cardClass(ctx, k2.server(t), updateCard, updateAction, evalClass, evalRaise, "", "", io.Discard)
+	if err == nil || !strings.Contains(err.Error(), `"alpha_new", "zeta_new"`) || k2.posts != 0 {
+		t.Fatalf("two unknown grant keys: %v, %d posts", err, k2.posts)
+	}
+}
