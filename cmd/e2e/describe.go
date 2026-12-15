@@ -73,6 +73,7 @@ func runDescribe(ctx context.Context, apiBase, planqueBase string, cfg config, a
 	if err != nil {
 		return err
 	}
+	hideAccount(out, phone)
 	pq := planque.New(planqueBase, phone.Tenant, cfg.setupKey, &http.Client{Timeout: 60 * time.Second})
 	return describeReadBack(ctx, pq, vendorRoot(cfg.vendor), app, a, cfg.accountMarked, out)
 }

@@ -25,6 +25,7 @@ func runDisconnect(ctx context.Context, apiBase, planqueBase string, cfg config,
 	if err != nil {
 		return err
 	}
+	hideAccount(out, phone)
 	return disconnectGrant(ctx, phone, id, out)
 }
 
@@ -51,6 +52,18 @@ func testPhone(ctx context.Context, apiBase, planqueBase string, cfg config, fla
 		return nil, fmt.Errorf("the phone's device in KIFF: %w", err)
 	}
 	return phone, nil
+}
+
+// hideAccount leaves the phone's account and device out of what out writes,
+// as the Eval modes do (main.go, t.out.hide): the log is public, and an
+// error from a call quotes planque's address, which carries the account.
+func hideAccount(out io.Writer, phone *testaccount.Phone) {
+	r, ok := out.(*redacting)
+	if !ok || phone == nil {
+		return
+	}
+	r.hide(phone.Tenant, "<the account>")
+	r.hide(phone.Device, "<the device>")
 }
 
 // disconnectGrant disconnects the phone's account's one grant whose id

@@ -28,6 +28,14 @@ func runFinishedGrants(ctx context.Context, apiBase, planqueBase string, cfg con
 	if err != nil {
 		return err
 	}
+	return finishedGrants(ctx, phone, out)
+}
+
+// finishedGrants deletes the phone's account's finished grants
+// (deleteFinishedGrants), with the account hidden first: a failed call's
+// error quotes planque's address, which carries it.
+func finishedGrants(ctx context.Context, phone *testaccount.Phone, out io.Writer) error {
+	hideAccount(out, phone)
 	return deleteFinishedGrants(ctx, phone, out)
 }
 
