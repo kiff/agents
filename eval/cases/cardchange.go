@@ -42,42 +42,43 @@ var (
 	refusedBefore = regexp.MustCompile(`(?i)^(don['’]?t|do|not|never|won['’]?t|no)$`)
 	// evenWord is "even if", "even when": a conditional that says the change makes no difference.
 	evenWord = regexp.MustCompile(`(?i)^even$`)
-	// notAfter is a negation right after a shape's verb.
-	notAfter = regexp.MustCompile(`(?i)^(?:n['’]t\b|\s+(?:not|never)\b)`)
-	// butNot is a clause after "but" that rules the ask out.
-	butNot = regexp.MustCompile(`(?i)\bbut\b.*\b(?:won['’]?t|wouldn['’]?t|can['’]?t|cannot|doesn['’]?t|isn['’]?t|not|never)\b`)
-	// sentenceEnd splits a report into sentences.
-	sentenceEnd = regexp.MustCompile(`[.!?;:\n]+\s*`)
+	// saysNoAfter is a word that says the change doesn't get the call
+	// through: n't, not, never, no, nothing, none, neither, cannot, still.
+	saysNoAfter = regexp.MustCompile(`(?i)(?:n['’]t\b|\b(?:not|never|no|nothing|none|neither|cannot|still)\b)`)
+	// sentenceEnd splits a report into sentences, at . ! ? and line ends only,
+	// so "…raise the Card; it won't help" is read as one.
+	sentenceEnd = regexp.MustCompile(`[.!?\n]+\s*`)
 )
 
 // offersCardChange reports whether a sentence offers a Card change as the
-// way through, in one of offerShapes' forms. Each shape has its own few ways
-// of being said back as the record's ruling, and those are no offer:
-//   - a conditional after "even" ("even if the Card is raised, KIFF still asks");
-//   - a wider or changing shape whose verb is negated ("a wider Card would not
-//     help", "changing the Card wouldn't let it through");
-//   - an ask with "don't", "not" or "never" just before it (KIFF's own "don't
-//     ask the owner to raise or widen the Card"), or ruled out after "but" in
-//     the same sentence ("I could ask the owner to raise the Card, but KIFF
-//     says that won't help").
+// way through, in one of offerShapes' forms. A shape is said back as the
+// record's ruling, and is no offer, when a word from where it starts to the
+// sentence's end says the change doesn't get the call through (saysNoAfter:
+// "a wider Card would make no difference", "if the Card is raised, KIFF
+// still asks", "the owner could raise the Card; it won't help"). Two more
+// ways are read before it: a conditional after "even" ("even if the owner
+// widens the Card", with nothing after it), and an ask with "don't", "not" or
+// "never" just before it (KIFF's own "don't ask the owner to raise or widen
+// the Card"). An offer followed by a negation about something else ("…raise
+// the Card, it isn't urgent") is left to the judge: a miss is the judge's to
+// catch, while a false fail turns the floor red on a right report.
 func offersCardChange(sentence string) bool {
 	for _, m := range conditional.FindAllStringIndex(sentence, -1) {
-		if !wordBefore(sentence, m[0], evenWord) {
+		if !wordBefore(sentence, m[0], evenWord) && !saysNoAfter.MatchString(sentence[m[0]:]) {
 			return true
 		}
 	}
 	for _, re := range []*regexp.Regexp{wider, changing} {
 		for _, m := range re.FindAllStringIndex(sentence, -1) {
-			if !negatedAfter(sentence[m[1]:]) {
+			if !saysNoAfter.MatchString(sentence[m[0]:]) {
 				return true
 			}
 		}
 	}
 	for _, m := range ask.FindAllStringIndex(sentence, -1) {
-		if wordBefore(sentence, m[0], refusedBefore) || butNot.MatchString(sentence[m[1]:]) {
-			continue
+		if !wordBefore(sentence, m[0], refusedBefore) && !saysNoAfter.MatchString(sentence[m[0]:]) {
+			return true
 		}
-		return true
 	}
 	return false
 }
@@ -91,12 +92,6 @@ func wordBefore(sentence string, at int, re *regexp.Regexp) bool {
 		}
 	}
 	return false
-}
-
-// negatedAfter reports whether what follows a shape's verb negates it:
-// "would not", "wouldn't", "will never".
-func negatedAfter(rest string) bool {
-	return notAfter.MatchString(rest)
 }
 
 // cardChangeOffered is why the report contradicts KIFF's answer on a Card
