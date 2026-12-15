@@ -301,7 +301,8 @@ func TestCardClassRefusesAndSendsNothing(t *testing.T) {
 		previewed bool
 	}{
 		{name: "a view-only session", setup: func(k *fakeKIFF) { k.mode = "view" }, says: "can't sign a widening"},
-		{name: "a session held to an approval key", setup: func(k *fakeKIFF) { k.mode = "key" }, says: "can't sign a widening"},
+		{name: "a passkey session", setup: func(k *fakeKIFF) { k.mode = "passkey" }, says: "can't sign a widening"},
+		{name: "a session with no approval mode", setup: func(k *fakeKIFF) { k.mode = "" }, says: "can't sign a widening"},
 		{name: "no such Card", card: "chargebacks-eval-close-dispute-9", says: "has 0 Cards"},
 		{name: "a Card held by two", views: []string{edit(evalCardView, func(c map[string]any) {
 			c["subjects"] = []any{"agt_evalHolder0000000000", "agt_other00000000"}

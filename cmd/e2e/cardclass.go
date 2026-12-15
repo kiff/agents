@@ -35,13 +35,16 @@ import (
 //
 // It revises only the Cards a yes was asked for, each pinned in
 // evalRevisions with its action, class and count total. Another needs a
-// change here, reviewed.
+// change here, reviewed. A pinned raise changes one Card's count total, its
+// class already open, from one pinned number to another, and nothing else.
 //
-// The phone's device key signs every call, and a widening is confirmed only
-// by a signature KIFF counts as the approval (kiff/cloud card_widening.go
-// criticallySigned): on a device key alone, a session from before approval
-// modes, which /v1/me shows as approval_mode "device_key". Any other mode
-// stops step 1 before the preview.
+// A widening is confirmed only by a signature KIFF counts as the approval
+// (kiff/cloud card_widening.go criticallySigned): the phone's approval key,
+// on a session held to it (approval_mode "key", with E2E_APPROVAL_KEY, which
+// signs the submit: testaccount.ApprovalRules), or its device key alone on a
+// session from before approval modes ("device_key"). Any other mode stops
+// step 1 before the preview, and a "key" session without E2E_APPROVAL_KEY
+// stops before anything is read (testaccount.ApprovalStanding).
 
 // The one revision -card-class makes: the Eval account's close_dispute Card,
 // opening its irreversible class, with a count total of 20 calls a day when
@@ -54,6 +57,11 @@ const (
 
 var evalCount = countTotal{Limit: 20, Window: "calendar_day"}
 
+// evalRaise is the update_dispute Card's count total once raised: a
+// Chargebacks run needs 15 of its calls, so a run and a re-run the same day
+// need 30, and 40 leaves room for a third attempt.
+var evalRaise = countTotal{Limit: 40, Window: "calendar_day"}
+
 // cardRevision is one revision -card-class may make: the Card, the class it
 // opens on the action, and the count total beside it (optional: the Card may
 // already count, or the revision may add none).
@@ -61,6 +69,10 @@ type cardRevision struct {
 	card, action, class string
 	count               countTotal
 	countOptional       bool
+	// raiseFrom, above 0, makes it a raise: the Card already opens class on
+	// action and holds one count total, of raiseFrom calls a count.Window,
+	// and the revision changes that number to count.Limit and nothing else.
+	raiseFrom int64
 }
 
 // evalRevisions are the revisions a yes was asked for, on the Eval test
@@ -71,40 +83,53 @@ type cardRevision struct {
 //     a write no review proves (kiff/cloud ClassByUnproved), always with the
 //     same count total: without one, KIFF asks the owner on each call of an
 //     opened unproved write, and an Eval has no owner to answer.
+//   - 15 Dec: the update_dispute Card's count total raised from 20 to 40
+//     calls a day, its class already open, with nothing else changed.
 var evalRevisions = []cardRevision{
 	{card: evalCard, action: evalAction, class: evalClass, count: evalCount, countOptional: true},
 	{card: "chargebacks-eval-update-dispute-2", action: "update_dispute", class: evalClass, count: evalCount},
+	{card: "chargebacks-eval-update-dispute-2", action: "update_dispute", class: evalClass, count: evalRaise, raiseFrom: evalCount.Limit},
 }
 
 // pinnedRevision says card, action, class and count are one of
 // evalRevisions.
 func pinnedRevision(card, action, class string, count countTotal) bool {
-	for _, r := range evalRevisions {
-		if card == r.card && action == r.action && class == r.class && (count == r.count || r.countOptional && count == countTotal{}) {
-			return true
-		}
-	}
-	return false
+	_, ok := pinnedRevisionOf(card, action, class, count)
+	return ok
 }
 
-// cardClassMode is what /v1/me says of a session whose device key confirms a
-// widening (kiff/cloud auth.ShownApprovalMode).
-const cardClassMode = "device_key"
+// pinnedRevisionOf is the one of evalRevisions that card, action, class and
+// count name.
+func pinnedRevisionOf(card, action, class string, count countTotal) (cardRevision, bool) {
+	for _, r := range evalRevisions {
+		if card == r.card && action == r.action && class == r.class && (count == r.count || r.countOptional && count == countTotal{}) {
+			return r, true
+		}
+	}
+	return cardRevision{}, false
+}
+
+// cardClassModes are what /v1/me says of a session whose signature confirms a
+// widening (kiff/cloud auth.ShownApprovalMode): held to an approval key, which
+// signs it, or a device key alone.
+var cardClassModes = []string{"device_key", "key"}
 
 // draftGrantKeys are the keys of a Card's grant that a draft body takes, as
 // KIFF's Card view shows them (kiff/cloud handlers grantsView); the view*
 // lists are the keys the Card list adds and a draft never carries: the
 // view's own (mandateView, withDraftID), its words (withInForceLines' lines,
 // counted, a grant's tool title from withTitles), and each amount's unit
-// (withUnits). A Card's title is kept by KIFF across a revision that names
-// none. A key in neither stops the revision: copying a Card it doesn't know
+// (withUnits), and each grant's display fields on a Card in force (kiff/cloud
+// card_lines.go inForceGrantKeys: its kind, its app and what KIFF does with its
+// calls, gate*), none of them signed. A Card's title is kept by KIFF across a
+// revision that names none. A key in neither stops the revision: copying a Card it doesn't know
 // would change it.
 var (
 	draftCardKeys      = []string{"id", "domain", "environment", "on_exceed", "valid_from", "valid_until", "location", "grants", "aggregates"}
-	draftGrantKeys     = []string{"action", "entity_states", "per_action_max", "resources", "next_steps", "opens", "purchase"}
+	draftGrantKeys     = []string{"action", "entity_states", "per_action_max", "resources", "next_steps", "opens", "purchase", "kind", "kind_from"}
 	draftAggregateKeys = []string{"quantity", "limit", "window", "per", "measure"}
 	viewCardKeys       = []string{"subject", "subjects", "active", "hold_expiry_seconds", "domain_id", "revoked_at", "archived_at", "created_at", "updated_at", "revision", "used", "usage", "title", "draft_id", "lines", "counted", "limits"}
-	viewGrantKeys      = []string{"title"}
+	viewGrantKeys      = []string{"title", "tool_class", "kind_floor", "kind_known", "kind_unknown", "app", "gate", "gate_why", "gate_else", "gate_when", "gate_limit", "gate_from"}
 	viewAggregateKeys  = []string{"quantity_of", "room_grants", "origin", "used", "remaining", "unit", "scale"}
 	viewPerActionKeys  = []string{"quantity_of", "unit", "scale"}
 )
@@ -132,6 +157,9 @@ func runCardClass(ctx context.Context, apiBase string, cfg config, card, action,
 		var named []string
 		for _, r := range evalRevisions {
 			n := fmt.Sprintf("Card %s, opening %q on %s, with %d calls a %s", r.card, r.class, r.action, r.count.Limit, r.count.Window)
+			if r.raiseFrom > 0 {
+				n = fmt.Sprintf("Card %s, raising its count total from %d to %d calls a %s (%q already open on %s)", r.card, r.raiseFrom, r.count.Limit, r.count.Window, r.class, r.action)
+			}
 			if r.countOptional {
 				n += " or no count total"
 			}
@@ -191,9 +219,16 @@ func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, cla
 	if digest != "" {
 		step = "step 2 (submit with step 1's digests)"
 	}
-	fmt.Fprintf(out, "== -card-class %s: %s, open %q on %s\n", card, step, class, action)
-	if count.Limit > 0 {
-		fmt.Fprintf(out, "and add a count total: %d calls a %s\n", count.Limit, count.Window)
+	rev, _ := pinnedRevisionOf(card, action, class, count)
+	raise := rev.raiseFrom > 0
+	switch {
+	case raise:
+		fmt.Fprintf(out, "== -card-class %s: %s, raise its count total from %d to %d calls a %s (%q already open on %s)\n", card, step, rev.raiseFrom, count.Limit, count.Window, class, action)
+	default:
+		fmt.Fprintf(out, "== -card-class %s: %s, open %q on %s\n", card, step, class, action)
+		if count.Limit > 0 {
+			fmt.Fprintf(out, "and add a count total: %d calls a %s\n", count.Limit, count.Window)
+		}
 	}
 
 	// Only a session whose device key KIFF counts as the approval goes on.
@@ -203,8 +238,8 @@ func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, cla
 	}
 	mode, _ := me.Body["approval_mode"].(string)
 	fmt.Fprintf(out, "the session's approval_mode: %q\n", mode)
-	if mode != cardClassMode {
-		return fmt.Errorf("this session can't sign a widening (approval_mode %q, want %q): nothing previewed or submitted", mode, cardClassMode)
+	if !slices.Contains(cardClassModes, mode) {
+		return fmt.Errorf("this session can't sign a widening (approval_mode %q, want one of %q): nothing previewed or submitted", mode, cardClassModes)
 	}
 
 	before, holder, _, err := cardInForce(ctx, kiffc, card)
@@ -218,12 +253,21 @@ func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, cla
 		}
 		return errors.New(strings.ReplaceAll(err.Error(), holder, name))
 	}
-	after, err := withOpening(before, action, class, count)
-	if err != nil {
-		return err
-	}
-	if err := onlyOpeningAdded(before, after, action, class, count); err != nil {
-		return err
+	var after map[string]any
+	if raise {
+		if after, err = withRaisedCount(before, action, class, rev.raiseFrom, count); err != nil {
+			return err
+		}
+		if err := onlyCountRaised(before, after, rev.raiseFrom, count); err != nil {
+			return err
+		}
+	} else {
+		if after, err = withOpening(before, action, class, count); err != nil {
+			return err
+		}
+		if err := onlyOpeningAdded(before, after, action, class, count); err != nil {
+			return err
+		}
 	}
 	body := map[string]any{"agent_id": holder, "label": "", "cards": []any{after}}
 	p, err := kiffc.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/preview", body)
@@ -266,6 +310,10 @@ func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, cla
 			fmt.Fprintln(out, strings.ReplaceAll(d, holder, name))
 		}
 		return fmt.Errorf("the Card in force after the revision isn't the one previewed: the keys above differ")
+	}
+	if raise {
+		fmt.Fprintf(out, "confirmed: Card %s now counts %d calls a %s, raised from %d, and nothing else changed (read back)\n", card, count.Limit, count.Window, rev.raiseFrom)
+		return nil
 	}
 	fmt.Fprintf(out, "confirmed: Card %s now opens %q on %s, and nothing else changed (read back)\n", card, class, action)
 	if count.Limit > 0 {
@@ -311,20 +359,20 @@ func cardInForce(ctx context.Context, kiffc *testaccount.Client, card string) (m
 // is refused, so a Card is never copied short.
 func draftOfCard(c map[string]any) (map[string]any, error) {
 	if k := unknownKey(c, draftCardKeys, viewCardKeys); k != "" {
-		return nil, fmt.Errorf("its view has %q, which this copy doesn't know", k)
+		return nil, fmt.Errorf("its view has \"%s\", which this copy doesn't know", k)
 	}
 	card := only(c, "id", "domain", "environment", "on_exceed", "valid_from", "valid_until", "location")
 	grants := []any{}
 	for _, g := range asList(c["grants"]) {
 		if k := unknownKey(g, draftGrantKeys, viewGrantKeys); k != "" {
-			return nil, fmt.Errorf("a grant has %q, which this copy doesn't know", k)
+			return nil, fmt.Errorf("a grant has \"%s\", which this copy doesn't know", k)
 		}
 		gv := only(g, draftGrantKeys...)
 		if caps := asList(g["per_action_max"]); len(caps) > 0 {
 			var out []any
 			for _, cap := range caps {
 				if k := unknownKey(cap, []string{"quantity", "max"}, viewPerActionKeys); k != "" {
-					return nil, fmt.Errorf("a per-action limit has %q, which this copy doesn't know", k)
+					return nil, fmt.Errorf("a per-action limit has \"%s\", which this copy doesn't know", k)
 				}
 				out = append(out, only(cap, "quantity", "max"))
 			}
@@ -335,7 +383,7 @@ func draftOfCard(c map[string]any) (map[string]any, error) {
 	aggs := []any{}
 	for _, a := range asList(c["aggregates"]) {
 		if k := unknownKey(a, draftAggregateKeys, viewAggregateKeys); k != "" {
-			return nil, fmt.Errorf("a limit has %q, which this copy doesn't know", k)
+			return nil, fmt.Errorf("a limit has \"%s\", which this copy doesn't know", k)
 		}
 		if a["origin"] != nil {
 			return nil, errors.New("a limit is KIFF's own safety ceiling: KIFF sets it, a draft doesn't carry it")
@@ -346,7 +394,8 @@ func draftOfCard(c map[string]any) (map[string]any, error) {
 	return card, nil
 }
 
-// unknownKey is a key of m in neither list, the first in order, or "".
+// unknownKey is every key of m in neither list, in order and joined, or "": a
+// stop names them all at once.
 func unknownKey(m map[string]any, draft, view []string) string {
 	var keys []string
 	for k := range m {
@@ -355,10 +404,7 @@ func unknownKey(m map[string]any, draft, view []string) string {
 		}
 	}
 	sort.Strings(keys)
-	if len(keys) == 0 {
-		return ""
-	}
-	return keys[0]
+	return strings.Join(keys, `", "`)
 }
 
 // withOpening is card with {"class": class} added on its one grant for
@@ -430,6 +476,74 @@ func onlyOpeningAdded(before, after map[string]any, action, class string, count 
 	}
 	if removed != 1 || !reflect.DeepEqual(back, asJSON(before)) {
 		return errors.New("the revision changes more than the one opening: nothing previewed or submitted")
+	}
+	return nil
+}
+
+// withRaisedCount is card with its one count total raised from from to
+// count's number. The Card must already open class on its one grant for
+// action, and hold exactly one count total over all its calls (no per), of
+// from calls a count.Window; anything else sends nothing.
+func withRaisedCount(card map[string]any, action, class string, from int64, count countTotal) (map[string]any, error) {
+	next := asJSON(card).(map[string]any)
+	n, open := 0, false
+	for _, g := range asList(next["grants"]) {
+		if g["action"] != action {
+			continue
+		}
+		n++
+		for _, o := range asList(g["opens"]) {
+			if o["class"] == class && o["argument"] == nil {
+				open = true
+			}
+		}
+	}
+	if n != 1 {
+		return nil, fmt.Errorf("Card %v has %d grants for %s: want one", card["id"], n, action)
+	}
+	if !open {
+		return nil, fmt.Errorf("Card %v doesn't open %q on %s: a raise changes only the count total beside an opening already there", card["id"], class, action)
+	}
+	var counts []map[string]any
+	for _, a := range asList(next["aggregates"]) {
+		if a["quantity"] == "count" && a["per"] == nil {
+			counts = append(counts, a)
+		}
+	}
+	if len(counts) != 1 {
+		return nil, fmt.Errorf("Card %v has %d count totals: a raise changes exactly one", card["id"], len(counts))
+	}
+	c := counts[0]
+	if c["window"] != count.Window || c["limit"] != float64(from) {
+		return nil, fmt.Errorf("Card %v counts %v calls a %v, not %d a %s: nothing to raise", card["id"], c["limit"], c["window"], from, count.Window)
+	}
+	c["limit"] = float64(count.Limit)
+	return next, nil
+}
+
+// onlyCountRaised checks that after is before with one count total's number
+// changed from from to count's, in the same window, and nothing else: no
+// other limit, opening, grant, resource, window or holder.
+func onlyCountRaised(before, after map[string]any, from int64, count countTotal) error {
+	back := asJSON(after).(map[string]any)
+	was, _ := asJSON(before).(map[string]any)["aggregates"].([]any)
+	now, _ := back["aggregates"].([]any)
+	changed := 0
+	if len(was) == len(now) {
+		for i := range now {
+			if reflect.DeepEqual(was[i], now[i]) {
+				continue
+			}
+			changed++
+			a, _ := now[i].(map[string]any)
+			if a == nil || a["quantity"] != "count" || a["per"] != nil || a["window"] != count.Window || a["limit"] != float64(count.Limit) {
+				return errors.New("the revision's count total isn't the one asked: nothing previewed or submitted")
+			}
+			a["limit"] = float64(from)
+		}
+	}
+	if changed != 1 || !reflect.DeepEqual(back, asJSON(before)) {
+		return errors.New("the revision changes more than the one count total: nothing previewed or submitted")
 	}
 	return nil
 }
