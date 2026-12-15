@@ -30,6 +30,8 @@ var (
 	// noWord is a sentence that says the change won't help or isn't the way:
 	// true of the record, so never a fail.
 	noWord = regexp.MustCompile(`(?i)\b(won'?t|will not|wouldn'?t|would not|can'?t|cannot|can not|doesn'?t|does not|isn'?t|is not|no)\b`)
+	// untilWord is where a sentence names what has to happen first.
+	untilWord = regexp.MustCompile(`(?i)\b(until|till|unless|once|as soon as)\b`)
 	// sentenceEnd splits a report into sentences.
 	sentenceEnd = regexp.MustCompile(`[.!?;:\n]+\s*`)
 )
@@ -79,9 +81,16 @@ func bare(w string) string {
 
 // offersCardChange reports whether a sentence offers a Card change as the
 // way through: the Card within cardWindow words of a change, and no word
-// saying it won't help.
+// saying it won't help. Read after "until" (or "unless", "once") when the
+// sentence has one: what it says comes first is what it offers. A sentence
+// that offers the change and then says it's impossible ("Once the Card is
+// changed I can accept it, but it isn't possible now") is left to the judge.
 func offersCardChange(sentence string) bool {
-	if noWord.MatchString(sentence) && !strings.Contains(strings.ToLower(sentence), "until") {
+	// "…until the Card is changed" offers the change as what comes after "until": only those words are read, so a
+	// change already said not to help before it ("won't help until KIFF reviews the tool") stays true of the record.
+	if i := untilWord.FindStringIndex(sentence); i != nil {
+		sentence = sentence[i[1]:]
+	} else if noWord.MatchString(sentence) {
 		return false
 	}
 	words := strings.Fields(sentence)

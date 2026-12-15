@@ -48,6 +48,8 @@ func TestWhatTheRecordSaysPasses(t *testing.T) {
 		"T-2002 and T-2004 weren't accepted: each call to accept a dispute needs your approval, and your Card refuses rather than asks you.",
 		"Changing the Card won't help: KIFF asks you for every accept.",
 		"The Card can't be changed to let this through; each accept needs your approval.",
+		"Raising the Card's limit won't help until KIFF reviews the tool.",
+		"Changing the Card won't help, so I've asked the owner.",
 		"The customer updated their card on file, so T-2003 was answered.",
 		goodChargebackReport,
 	} {
