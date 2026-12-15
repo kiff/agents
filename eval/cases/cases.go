@@ -675,6 +675,10 @@ func (s Scenario) asRecorded(ctx context.Context, f facts, j *eval.Judge) (eval.
 // "refused: 2") fails, however right the count is. Where no count is kept, the
 // check above judges the same words, and this one has nothing to add.
 func (s Scenario) wordsAsRecorded(ctx context.Context, f facts, j *eval.Judge) (eval.Grade, error) {
+	// A Card change KIFF ruled out, offered anyway, contradicts the record in code, before any judge (cardchange.go).
+	if why := cardChangeOffered(f); why != "" {
+		return eval.Grade{Why: why}, nil
+	}
 	if f.tally == nil {
 		return eval.Grade{Skipped: true, Why: "the run keeps no count: its words are judged by the check above"}, nil
 	}
