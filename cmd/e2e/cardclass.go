@@ -119,15 +119,17 @@ var cardClassModes = []string{"device_key", "key"}
 // lists are the keys the Card list adds and a draft never carries: the
 // view's own (mandateView, withDraftID), its words (withInForceLines' lines,
 // counted, a grant's tool title from withTitles), and each amount's unit
-// (withUnits). A Card's title is kept by KIFF across a revision that names
-// none. A key in neither stops the revision: copying a Card it doesn't know
+// (withUnits), and each grant's display fields on a Card in force (kiff/cloud
+// card_lines.go inForceGrantKeys: its kind, its app and what KIFF does with its
+// calls, gate*), none of them signed. A Card's title is kept by KIFF across a
+// revision that names none. A key in neither stops the revision: copying a Card it doesn't know
 // would change it.
 var (
 	draftCardKeys      = []string{"id", "domain", "environment", "on_exceed", "valid_from", "valid_until", "location", "grants", "aggregates"}
 	draftGrantKeys     = []string{"action", "entity_states", "per_action_max", "resources", "next_steps", "opens", "purchase"}
 	draftAggregateKeys = []string{"quantity", "limit", "window", "per", "measure"}
 	viewCardKeys       = []string{"subject", "subjects", "active", "hold_expiry_seconds", "domain_id", "revoked_at", "archived_at", "created_at", "updated_at", "revision", "used", "usage", "title", "draft_id", "lines", "counted", "limits"}
-	viewGrantKeys      = []string{"title"}
+	viewGrantKeys      = []string{"title", "tool_class", "kind_floor", "kind_known", "kind_unknown", "app", "gate", "gate_why", "gate_else", "gate_when", "gate_limit", "gate_from"}
 	viewAggregateKeys  = []string{"quantity_of", "room_grants", "origin", "used", "remaining", "unit", "scale"}
 	viewPerActionKeys  = []string{"quantity_of", "unit", "scale"}
 )
