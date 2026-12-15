@@ -902,6 +902,9 @@ func (c Component) check() error {
 			if err := checkOptions(q.Options, true); err != nil {
 				return fmt.Errorf("question %s: %w", q.ID, err)
 			}
+			if err := checkWaysQuestion(q); err != nil {
+				return err
+			}
 		}
 	case "sign_in":
 		if err := text("title", c.Title, false, MaxLabel); err != nil {
