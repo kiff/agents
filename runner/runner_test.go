@@ -2015,7 +2015,7 @@ func TestTheOwnerSteersARunThatGoes(t *testing.T) {
 }
 
 // A call that waits on the owner reads whether its own run holds an owner message it hasn't taken
-// (tool.SteeringWaits; Tafs Live, qa-kiff's case 7): one written to another run of the account doesn't
+// (tool.SteeringWaits): one written to another run of the account doesn't
 // count, and reading it takes nothing, so the run still takes it at its next checkpoint.
 // Plant: leave SteerWaiting unwired, or read the account's newest steering, and the first or second read fails.
 func TestACallReadsOnlyItsOwnRunsUntakenMessage(t *testing.T) {

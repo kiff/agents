@@ -221,7 +221,7 @@ func (o *owner) ctx() context.Context {
 	})
 }
 
-// A correction during a pause (Tafs Live, work#1087 §2, qa-kiff's case 1): the owner writes to the run
+// A correction during a pause: the owner writes to the run
 // while its step waits paused in their Chrome. The step planned on the old instruction is never sent
 // again, even once they resume: the pause goes to the model, whose next turn reads the correction first.
 // Plant: drop the check, and the step is sent a second time on Resume.
@@ -243,7 +243,7 @@ func TestACorrectionDuringAPauseDropsTheResend(t *testing.T) {
 	}
 }
 
-// The half-done act (integrations-prover's §5.2, qa-kiff's case 2): a browse_act with a fill then a
+// The half-done act: a browse_act with a fill then a
 // submit, paused after the fill, with a correction waiting. The same call is never sent again, so its
 // submit never lands. Without a correction, today's single re-send as a new operation stands.
 // Plant: the re-send ignores the correction, and the submit goes out.
@@ -265,7 +265,7 @@ func TestAHalfDoneActIsNotSentAgainWhenACorrectionWaits(t *testing.T) {
 	}
 }
 
-// A correction while a step is in flight, not paused (qa-kiff's case 3): the step's answer is the
+// A correction while a step is in flight, not paused: the step's answer is the
 // call's, sent once. The correction is the run's next checkpoint's, never a reason to send or replay it.
 func TestACorrectionWhileAStepIsInFlightSendsItOnce(t *testing.T) {
 	fastPause(t)
@@ -278,7 +278,7 @@ func TestACorrectionWhileAStepIsInFlightSendsItOnce(t *testing.T) {
 	}
 }
 
-// The check is made right before the re-send, not only at the top of the wait (qa-kiff's case 4): a
+// The check is made right before the re-send, not only at the top of the wait: a
 // correction that lands after planque reads working, before the step goes again, still stops it.
 // Plant: check only at the top of each tick, and the step is sent again.
 func TestACorrectionThatLandsAtResumeStillDropsTheResend(t *testing.T) {
@@ -296,7 +296,7 @@ func TestACorrectionThatLandsAtResumeStillDropsTheResend(t *testing.T) {
 	}
 }
 
-// A correction never widens what a call carries (qa-kiff's case 5): the arguments the gateway gets are
+// A correction never widens what a call carries: the arguments the gateway gets are
 // the model's own, with or without one waiting. The words go to the model only, at the next checkpoint.
 func TestACorrectionAddsNothingToTheCall(t *testing.T) {
 	fastPause(t)
@@ -314,7 +314,7 @@ func TestACorrectionAddsNothingToTheCall(t *testing.T) {
 	}
 }
 
-// After Stop (qa-kiff's case 6): planque reads stopped, and nothing is sent again, correction or not.
+// After Stop: planque reads stopped, and nothing is sent again, correction or not.
 func TestACorrectionAfterStopSendsNothing(t *testing.T) {
 	fastPause(t)
 	r := newPauseRig(t, 1, "stopped")
