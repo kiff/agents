@@ -24,6 +24,14 @@ import (
 // sent once more, as a new operation (the paused one never ran); paused again,
 // it waits again. Stopped, gone, past PauseWait, or anything planque can't
 // say: the pause goes to the model as before.
+//
+// A message the owner wrote to the run while its step waits (a correction:
+// "only those delivering by Friday") ends the wait: the pause goes to the
+// model, the step planned on the old instruction is never sent again, and the
+// run's next checkpoint gives the model the message before it plans its next
+// step (tool.SteeringWaits). It's read at each tick and again right before a
+// re-send, so one that lands as the person resumes still counts. That next
+// step meets the pause again if they haven't resumed, and waits for them then.
 
 // PauseWait is how long a call waits for the person to resume a paused run:
 // within planque's own hold of a paused run (15 minutes).
@@ -87,6 +95,10 @@ func (t *gatewayTool) waitPaused(ctx context.Context, input json.RawMessage, out
 			return out
 		case <-time.After(PauseEvery):
 		}
+		steered := tool.SteeringWaitsFrom(ctx)
+		if steered(ctx) {
+			return out
+		}
 		at, state, err := t.c.runState(ctx, p.grant)
 		if err != nil || at != p.run || state != "paused" && state != "working" {
 			return out
@@ -97,6 +109,10 @@ func (t *gatewayTool) waitPaused(ctx context.Context, input json.RawMessage, out
 		}
 		if !sincePaused {
 			continue
+		}
+		// A correction that came as the person resumed: still never the old step.
+		if steered(ctx) {
+			return out
 		}
 		// Resumed: the step once more, as its own operation. Paused again, it waits again.
 		resent++
