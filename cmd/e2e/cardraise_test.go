@@ -129,6 +129,9 @@ func TestCardClassRaiseRefusesAndSendsNothing(t *testing.T) {
 		}, "has 2 count totals"},
 		"a count total for each item only": {func(c map[string]any) { c["aggregates"].([]any)[1].(map[string]any)["per"] = "dispute" }, "has 0 count totals"},
 		"the class not open":               {func(c map[string]any) { delete(c["grants"].([]any)[0].(map[string]any), "opens") }, "doesn't open"},
+		"the class open only for one argument": {func(c map[string]any) {
+			c["grants"].([]any)[0].(map[string]any)["opens"] = []any{map[string]any{"class": "irreversible", "argument": "dispute_id"}}
+		}, "doesn't open"},
 		"two grants for the action": {func(c map[string]any) {
 			c["grants"] = append(c["grants"].([]any), map[string]any{"action": updateAction, "entity_states": nil})
 		}, "has 2 grants"},
