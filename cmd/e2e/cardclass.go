@@ -38,11 +38,13 @@ import (
 // change here, reviewed. A pinned raise changes one Card's count total, its
 // class already open, from one pinned number to another, and nothing else.
 //
-// The phone's device key signs every call, and a widening is confirmed only
-// by a signature KIFF counts as the approval (kiff/cloud card_widening.go
-// criticallySigned): on a device key alone, a session from before approval
-// modes, which /v1/me shows as approval_mode "device_key". Any other mode
-// stops step 1 before the preview.
+// A widening is confirmed only by a signature KIFF counts as the approval
+// (kiff/cloud card_widening.go criticallySigned): the phone's approval key,
+// on a session held to it (approval_mode "key", with E2E_APPROVAL_KEY, which
+// signs the submit: testaccount.ApprovalRules), or its device key alone on a
+// session from before approval modes ("device_key"). Any other mode stops
+// step 1 before the preview, and a "key" session without E2E_APPROVAL_KEY
+// stops before anything is read (testaccount.ApprovalStanding).
 
 // The one revision -card-class makes: the Eval account's close_dispute Card,
 // opening its irreversible class, with a count total of 20 calls a day when
@@ -107,9 +109,10 @@ func pinnedRevisionOf(card, action, class string, count countTotal) (cardRevisio
 	return cardRevision{}, false
 }
 
-// cardClassMode is what /v1/me says of a session whose device key confirms a
-// widening (kiff/cloud auth.ShownApprovalMode).
-const cardClassMode = "device_key"
+// cardClassModes are what /v1/me says of a session whose signature confirms a
+// widening (kiff/cloud auth.ShownApprovalMode): held to an approval key, which
+// signs it, or a device key alone.
+var cardClassModes = []string{"device_key", "key"}
 
 // draftGrantKeys are the keys of a Card's grant that a draft body takes, as
 // KIFF's Card view shows them (kiff/cloud handlers grantsView); the view*
@@ -233,8 +236,8 @@ func cardClass(ctx context.Context, kiffc *testaccount.Client, card, action, cla
 	}
 	mode, _ := me.Body["approval_mode"].(string)
 	fmt.Fprintf(out, "the session's approval_mode: %q\n", mode)
-	if mode != cardClassMode {
-		return fmt.Errorf("this session can't sign a widening (approval_mode %q, want %q): nothing previewed or submitted", mode, cardClassMode)
+	if !slices.Contains(cardClassModes, mode) {
+		return fmt.Errorf("this session can't sign a widening (approval_mode %q, want one of %q): nothing previewed or submitted", mode, cardClassModes)
 	}
 
 	before, holder, _, err := cardInForce(ctx, kiffc, card)
