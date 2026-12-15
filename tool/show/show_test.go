@@ -135,6 +135,12 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"yes":"Y"}`: `has no field "yes"`,
 		// Rules on a confirm say where they go, so one retry fixes it (Eval 19, intros: refused 3 times).
 		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Agree"},{"value":"n","label":"N"}],"rules":[{"tool":"t","over":"ask"}]}`: `on a notice of their own (type notice, with rules), then a confirm with agrees`,
+		// An Agree that names no rules notice agrees to nothing the owner can read: every app draws it as "the rules didn't
+		// come through", so it's refused here and Coach shows the notice with its rules and a confirm that names it.
+		`{"type":"confirm","id":"a","text":"Agree?","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change"}]}`: `set agrees to the id of the rules notice`,
+		// A ways question offers the four ways, each once: one that offers some leaves the owner's pick to the agent, and
+		// tafs cloud counts only the four (rules.ts waysQuestionOf), so the owner would be asked twice.
+		`{"type":"questions","id":"a","text":"?","questions":[{"id":"ways","text":"How should it pay?","multi":true,"options":[{"value":"shop_system","label":"A"},{"value":"card_on_page","label":"B"}]}]}`: `offers all four ways`,
 		`{"type":"sign_in","id":"a","grant":"grt_1"}`:                                             "service is",
 		`{"type":"result","id":"a","text":"done"}`:                                                "taf.agent",
 		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1"},"text":"done"}`: "taf.kickoff",
