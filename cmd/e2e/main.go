@@ -309,7 +309,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	cardClassClass := fs.String("class", "", "-card-class: the class to open, e.g. irreversible")
 	cardClassDigest := fs.String("digest", "", "-card-class: step 2, the openings digest step 1's preview printed")
 	cardClassContract := fs.String("contract", "", "-card-class: step 2, with -digest, the contract digest step 1's preview printed")
-	cardClassCount := fs.Int64("count", 0, "-card-class: also add a count total of this many calls (with -window), when the Card has none: "+
+	cardClassCount := fs.Int64("count", 0, "-card-class: also add a count total of this many calls (with -window), when the Card has none, or the number a pinned raise sets: "+
 		"KIFF asks the owner on each call of an opened irreversible class unless the Card also counts its calls")
 	cardClassWindow := fs.String("window", "", "-card-class -count: the count total's window, e.g. calendar_day")
 	cardClassReadBack := fs.Bool("readback", false, "-card-class: read the Card in force and print it, its words and hold; nothing previewed or submitted")

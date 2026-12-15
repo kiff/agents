@@ -18,7 +18,8 @@ name: E2E card class
 # Cards by id and terms. Nothing previewed or sent.
 #
 # It revises only the Cards, actions, classes and counts pinned in
-# cardclass.go (evalRevisions).
+# cardclass.go (evalRevisions). A pinned raise changes one Card's count
+# total, its class already open, to the count given, and nothing else.
 #
 # By hand only, and only after the person who answers for the account said
 # yes to what step 1 printed. The log is public, inputs included: the Card's
@@ -39,7 +40,7 @@ on:
         type: string
         required: true
       count:
-        description: "Optional: also add a count total of this many calls, when the Card has none (empty: none)"
+        description: "Optional: also add a count total of this many calls, when the Card has none; or the count a pinned raise sets (empty: none)"
         type: string
         required: false
         default: ""
