@@ -53,3 +53,24 @@ func ProvenanceFrom(ctx context.Context) map[string]string {
 	m, _ := ctx.Value(provenanceKey{}).(map[string]string)
 	return m
 }
+
+type steeringKey struct{}
+
+// SteeringWaits says whether the run holds a message the owner wrote while it went that it hasn't
+// taken yet (#102), without taking it. Set by the agent's loop, never by the model. A call that waits
+// on the owner (a step paused in their Chrome) reads it so the message is read before the step goes
+// again.
+type SteeringWaits func(ctx context.Context) bool
+
+// WithSteeringWaits marks ctx with the run's check for an untaken owner message.
+func WithSteeringWaits(ctx context.Context, f SteeringWaits) context.Context {
+	return context.WithValue(ctx, steeringKey{}, f)
+}
+
+// SteeringWaitsFrom is the check ctx is marked with; one that never finds a message when it has none.
+func SteeringWaitsFrom(ctx context.Context) SteeringWaits {
+	if f, ok := ctx.Value(steeringKey{}).(SteeringWaits); ok && f != nil {
+		return f
+	}
+	return func(context.Context) bool { return false }
+}
