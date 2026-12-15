@@ -489,6 +489,22 @@ func TestAPayIsGrantedOnlyWithItsPurchaseRule(t *testing.T) {
 		t.Fatalf("KIFF got %s, not the Card with its address as written", got.Cards[0])
 	}
 	sent = sent[:1]
+	// Try 5 (15 Dec): the ways the owner picked, in their order, in the purchase rule, reach KIFF as written. This tool
+	// refused them as an unknown field while KIFF's Card took them, so no paying Card with them could be drafted.
+	withWays := strings.Replace(run1Card, `"categories":["stationery_stores_office_and_school_supply_stores"]}`,
+		`"categories":["stationery_stores_office_and_school_supply_stores"],"ways":["shop_system","card_on_page"]}`, 1)
+	if text, bad := submit(withWays); bad {
+		t.Fatalf("run 1's Card with its ways was refused: %s", text)
+	}
+	if len(sent) != 2 || json.Unmarshal([]byte(sent[1]), &got) != nil || len(got.Cards) != 1 {
+		t.Fatalf("sent %q", sent)
+	}
+	_ = json.Unmarshal([]byte(withWays), &want)
+	_ = json.Unmarshal(got.Cards[0], &have)
+	if !reflect.DeepEqual(want, have) {
+		t.Fatalf("KIFF got %s, not the Card with its ways as written", got.Cards[0])
+	}
+	sent = sent[:1]
 	// Another tool whose name starts the same way is no browser pay, and a
 	// Card with no pay is untouched.
 	other := `{"id":"r","subject":"agt_shop","domain":"gateway","grants":[{"action":"browse_payment_report"}],"aggregates":[{"quantity":"sum(amount)","limit":5,"window":"calendar_day"}]}`
@@ -503,7 +519,8 @@ func TestTheToolSaysHowAPayIsGranted(t *testing.T) {
 	spec := tooldrafts.New(&drafts.Service{Store: m, Keys: m}, "t1", "k").Spec()
 	for _, s := range []string{`opens?: [{class: \"money\"}]`, `purchase {mode: \"ask_each_time\"`, `\"within_limits\"`, "5.00 EUR is 500",
 		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "its Card's total is a count", "never in the taf's instructions",
-		"deliver_to: the one address its purchases are delivered to", "postal_code", "two-letter code"} {
+		"deliver_to: the one address its purchases are delivered to", "postal_code", "two-letter code",
+		`ways: the ways the owner picked, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\")`} {
 		if !strings.Contains(string(spec.InputSchema), s) {
 			t.Errorf("the schema doesn't say %s", s)
 		}
