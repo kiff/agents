@@ -244,3 +244,15 @@ func TestAListOrATableIsLongByItsCharactersToo(t *testing.T) {
 		t.Fatalf("%q %+v", text, k)
 	}
 }
+
+// The characters that draw nothing and can carry words no person sees go,
+// as tafs cloud's do: the deprecated shaping controls U+206A to U+206F and
+// the whole tag block U+E0000 to U+E007F, its unassigned code points too.
+func TestTheShapingControlsAndTheTagBlockGo(t *testing.T) {
+	hidden := []rune{0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f, 0xe0000, 0xe0001, 0xe0002, 0xe001f, 0xe0020, 0xe0041, 0xe007f}
+	for _, r := range hidden {
+		if got := Plain("Ana" + string(r) + "Bell"); got != "AnaBell" {
+			t.Errorf("U+%04X kept: %q", r, got)
+		}
+	}
+}
