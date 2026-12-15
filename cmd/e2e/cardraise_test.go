@@ -231,3 +231,24 @@ func TestCardClassRaisesOnlyThePinnedCount(t *testing.T) {
 		t.Errorf("the pinned raise goes on to the session: %v", err)
 	}
 }
+
+// A session held to the phone's approval key signs the widening with that key
+// (KIFF counts it as the approval), so the raise previews and submits there
+// as on a device key alone.
+func TestCardClassGoesOnOnASessionHeldToItsApprovalKey(t *testing.T) {
+	k := newFakeKIFF(t, updateCardView)
+	k.mode = "key"
+	kiffc := k.server(t)
+	ctx := context.Background()
+	var out strings.Builder
+	if err := cardClass(ctx, kiffc, updateCard, updateAction, evalClass, evalRaise, "", "", &out); err != nil {
+		t.Fatalf("step 1: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), `approval_mode: "key"`) || k.previews != 1 || len(k.submits) != 0 {
+		t.Fatalf("step 1 on a key session: %d previews, %d submits\n%s", k.previews, len(k.submits), out.String())
+	}
+	digest := strings.TrimSpace(strings.SplitN(strings.SplitN(out.String(), "openings_digest: ", 2)[1], "\n", 2)[0])
+	if err := cardClass(ctx, kiffc, updateCard, updateAction, evalClass, evalRaise, digest, "cd1:contract", io.Discard); err != nil || len(k.submits) != 1 {
+		t.Fatalf("step 2 on a key session: %v, %d submits", err, len(k.submits))
+	}
+}
