@@ -106,6 +106,38 @@ type Question struct {
 	Note    string   `json:"note,omitempty"`
 }
 
+// Door is the door a new taf's set-up ends with (Taf.Door).
+type Door struct {
+	// Kind is the door's kind, one of DoorKinds.
+	Kind string `json:"kind"`
+	// Who may write to it: "paired" (only people the owner pairs) or "proven" (anyone whose address the door
+	// proves; an email door only).
+	Who string `json:"who"`
+}
+
+// DoorKinds are the kinds of door a set-up can end with, as tafs has them.
+var DoorKinds = []string{"email", "slack", "telegram", "whatsapp", "api"}
+
+// checkDoor: a door names its kind and who may write, "proven" only for an email door, which proves who writes.
+func checkDoor(d *Door) error {
+	if d == nil {
+		return nil
+	}
+	if !slices.Contains(DoorKinds, d.Kind) {
+		return fmt.Errorf("taf.door.kind is one of %s", strings.Join(DoorKinds, ", "))
+	}
+	switch d.Who {
+	case "paired":
+	case "proven":
+		if d.Kind != "email" {
+			return fmt.Errorf("taf.door.who proven is for only an email door: it proves who writes")
+		}
+	default:
+		return fmt.Errorf(`taf.door.who is "paired" (only people the owner pairs) or "proven" (anyone whose address is proven), as the owner answered`)
+	}
+	return nil
+}
+
 // Taf is the taf a result hands over to: what tafs cloud starts it from
 // (kiff/tafs#50, POST /v1/tafs with from_setup), or, with Improves, the next
 // version of a taf tafs already runs (kiff/tafs#107).
@@ -156,6 +188,9 @@ type Taf struct {
 	// so it gets no schedule: the owner hands it work in its chat
 	// (kiff/tafs#138). An improvement keeps the taf's schedule.
 	Unscheduled bool `json:"unscheduled,omitempty"`
+	// Door is a new door taf's door: its kind and who may write to it, as the owner answered "Who may write to it?"
+	// in the set-up. Never an address: an email door's is picked when the owner turns it on, after the taf exists.
+	Door *Door `json:"door,omitempty"`
 	// Timed says a new taf's job runs at set times on its own (a reminder,
 	// a summary of what it reads) and has no work list to check: its Cron
 	// wakes it at each firing, at most hourly, with no Check.
@@ -598,6 +633,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"repoints":{"type":"integer","description":"an improvement after a fresh sign-in while the owner tries a version: that version's number, re-pointed at taf.draft instead of a new version"},` +
 			`"withdraws":{"type":"array","items":{"type":"integer"},"description":"with repoints: versions made by mistake for the same change"},` +
 			`"recipe":{"type":"string","description":"a new taf: the id of the recipe it was built from"},` +
+			`"door":{"type":"object","description":"a new door taf: its door's kind and who may write to it, as the owner answered; never an address","properties":{"kind":{"type":"string","enum":["email","slack","telegram","whatsapp","api"]},"who":{"type":"string","enum":["paired","proven"]}},"required":["kind","who"]},` +
 			`"summary":{"type":"string","description":"one short line on what the taf does, in the owner's language: its job line once it goes live"},` +
 			`"unscheduled":{"type":"boolean","description":"a new taf whose tools can't find its work by themselves: no schedule, the owner hands it work in its chat"},` +
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
@@ -966,6 +1002,9 @@ func (c Component) check() error {
 			if err := checkBrowse(c.Taf.Browse); err != nil {
 				return err
 			}
+			if err := checkDoor(c.Taf.Door); err != nil {
+				return err
+			}
 			// A new taf carries the job drafted with the owner, never one
 			// of a fixed list (kiff/tafs#476).
 			if c.Taf.Job != "" && c.Taf.Job != "custom" {
@@ -1025,6 +1064,9 @@ func (c Component) check() error {
 				if err := text("taf.how", c.Taf.How, false, MaxNotes); err != nil {
 					return err
 				}
+			}
+			if c.Taf.Door != nil {
+				return fmt.Errorf("taf.door is for a new taf: an improvement's doors are the owner's, on the taf")
 			}
 			if c.Taf.Unscheduled {
 				return fmt.Errorf("taf.unscheduled is for a new taf: an improvement keeps its schedule")
