@@ -604,4 +604,11 @@ func TestACallTraceRuleIsTheDefinitions(t *testing.T) {
 	if err := p.Check(); err == nil {
 		t.Fatal("a trace kept until idle was taken")
 	}
+	// Kept with no retention is kept for good, and past the ruled 30 days is too long: both refused.
+	for _, r := range []time.Duration{0, session.MaxTraceRetention + time.Hour} {
+		p[session.CallTrace] = session.Rule{Keep: session.Kept, Retention: r}
+		if err := p.Check(); err == nil {
+			t.Fatalf("a trace kept for %v was taken", r)
+		}
+	}
 }

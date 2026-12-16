@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/model"
@@ -226,4 +227,54 @@ func TestACallTraceKeepsErrorWordsOnlyForToolsItKeeps(t *testing.T) {
 	if b := got["app_look"]; !b.IsError || b.Error != "" || b.ResultBytes == 0 {
 		t.Errorf("the field-names-only tool's failure: %+v", b)
 	}
+}
+
+// A failure's words are cut on a character, whatever the script: 1,800 bytes of Japanese keep their first 512, never
+// nothing but the ellipsis.
+func TestACallTraceCutsAFailureOnACharacter(t *testing.T) {
+	long := strings.Repeat("注文が見つかりません。", 60)
+	state := &fakeTool{name: "tafs_state", access: tool.Own, result: tool.Result{Text: long, IsError: true}}
+	m := &script{replies: []model.Reply{use("c1", "tafs_state", `{}`), say("Done.")}}
+	policy := session.DefaultPolicy(30 * 24 * time.Hour)
+	policy[session.CallTrace] = session.Rule{Keep: session.Kept, Retention: 30 * 24 * time.Hour}
+	store := memory.New()
+	rec, err := session.NewRecorder(store, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := rec.Open(context.Background(), "t1", "coach", session.KindChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rec.Start(context.Background(), s, "r1", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAgent(m, state)
+	a.Trace = agent.Trace{Inputs: []string{"tafs_state"}}
+	if _, _, err := agent.Run(context.Background(), a, r, nil, "Go.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.End(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, events, err := store.Read(context.Background(), "t1", s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if e.Kind != session.CallTrace {
+			continue
+		}
+		var b session.CallTraceBody
+		if err := json.Unmarshal(e.Body, &b); err != nil {
+			t.Fatal(err)
+		}
+		words := strings.TrimSuffix(b.Error, "…")
+		if !utf8.ValidString(b.Error) || len(words) < agent.CalledInputMax-3 || len(words) > agent.CalledInputMax || !strings.HasPrefix(long, words) {
+			t.Fatalf("cut to %d bytes: %q", len(words), b.Error)
+		}
+		return
+	}
+	t.Fatal("no trace")
 }
