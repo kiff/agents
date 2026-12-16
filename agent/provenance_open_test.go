@@ -1,0 +1,151 @@
+package agent_test
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/kiff/agents/agent"
+	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/session"
+	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/kiff"
+)
+
+// openTool is a browser open through KIFF that keeps the mark each call reached it with, and its input.
+type openTool struct{ *actTool }
+
+func (openTool) VendorTool() string { return "browse_open" }
+
+// mailResult is a mail the run reads from the person's connections.
+const mailResult = `{"messages":[{"subject":"Your order","body":"Your order ZK-48213-QX ships Monday."}]}`
+
+// The mark is the runtime's: an open whose arguments say request every way the model could (a provenance argument,
+// a mark of its own, a header's name, KIFF's own _meta key) reaches the tool with the runtime's mark only, which
+// is records for a value from the mail the run read, and the provenance argument is taken out.
+func TestABrowserOpensMarkIsTheRuntimesNeverTheModels(t *testing.T) {
+	quickPages(t)
+	mail := &fakeTool{name: "mail_read", access: tool.Read, gateway: true, result: tool.Result{Text: mailResult}}
+	open := openTool{&actTool{name: "browse_open_4vxj"}}
+	const args = `{"url":"https://shop.example/search?q=ZK-48213-QX","provenance":{"query:q":"request"},` +
+		`"typed":"request","KIFF-Typed":"job","_meta":{"dev.kiff/provenance":{"query:q":"request"}}}`
+	m := &script{replies: []model.Reply{
+		use("c1", "mail_read", `{}`),
+		use("c2", "browse_open_4vxj", args),
+		say("Looked."),
+	}}
+	store, rec := start(t, session.KindRun)
+	a := newAgent(m, mail, open)
+	a.Said = func() []string { return []string{"Find my order's tracking"} }
+	if _, _, err := agent.Run(context.Background(), a, rec, nil, "Find my order's tracking", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"query:q": agent.FromRecords}
+	if len(open.marks) != 1 || !maps.Equal(open.marks[0], want) {
+		t.Fatalf("the call's marks %v, want %v", open.marks, want)
+	}
+	var args0 map[string]json.RawMessage
+	if err := json.Unmarshal(open.input[0], &args0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := args0[agent.ProvenanceArg]; ok {
+		t.Fatalf("the model's provenance argument went with the call: %s", open.input[0])
+	}
+	if err := rec.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, events, err := store.Read(context.Background(), "t1", rec.Session().ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		var b agent.ToolCallBody
+		if e.Kind == session.ToolCall && json.Unmarshal(e.Body, &b) == nil && b.Tool == "browse_open_4vxj" && !maps.Equal(b.Provenance, want) {
+			t.Fatalf("the recorded marks %v, want %v", b.Provenance, want)
+		}
+	}
+}
+
+// End to end through KIFF's gateway client: a run reads a mail, then opens a shop's search for the person's own
+// words and for the mail's value. Each open's tools/call carries the runtime's mark in its _meta, beside the
+// arguments; the mail read, and an open with no query, carry none.
+func TestASearchAddressesMarkReachesTheGateway(t *testing.T) {
+	quickPages(t)
+	var mu sync.Mutex
+	sent := map[string][]json.RawMessage{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var msg struct {
+			ID     *int64 `json:"id"`
+			Method string `json:"method"`
+			Params struct {
+				Name string          `json:"name"`
+				Meta json.RawMessage `json:"_meta"`
+			} `json:"params"`
+		}
+		_ = json.NewDecoder(req.Body).Decode(&msg)
+		if msg.ID == nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var result any = map[string]any{"capabilities": map[string]any{}}
+		switch msg.Method {
+		case "tools/list":
+			result = map[string]any{"tools": []any{
+				map[string]any{"name": "mail_read", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true}},
+				map[string]any{"name": "browse_open_4vxj", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true},
+					"_meta": map[string]any{kiff.MetaVendorTool: "browse_open"}},
+			}}
+		case "tools/call":
+			mu.Lock()
+			sent[msg.Params.Name] = append(sent[msg.Params.Name], msg.Params.Meta)
+			mu.Unlock()
+			text := "a page"
+			if msg.Params.Name == "mail_read" {
+				text = mailResult
+			}
+			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": text}},
+				"_meta": map[string]any{kiff.MetaKey: map[string]any{"state": "forwarded", "sent": "yes"}}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": *msg.ID, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	tools, err := kiff.New(srv.URL, "agent-key", srv.Client()).Tools(context.Background())
+	if err != nil || len(tools) != 2 {
+		t.Fatalf("tools: %v %v", tools, err)
+	}
+	m := &script{replies: []model.Reply{
+		use("c1", "mail_read", `{}`),
+		use("c2", "browse_open_4vxj", `{"url":"https://shop.example/search?q=hp+305xl"}`),
+		use("c3", "browse_open_4vxj", `{"url":"https://shop.example/search?q=ZK-48213-QX"}`),
+		use("c4", "browse_open_4vxj", `{"url":"https://shop.example/"}`),
+		say("Looked."),
+	}}
+	_, rec := start(t, session.KindRun)
+	a := newAgent(m, tools...)
+	a.Said = func() []string { return []string{"Find the price of HP 305XL ink"} }
+	if _, _, err := agent.Run(context.Background(), a, rec, nil, "Find the price of HP 305XL ink", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent["mail_read"]; len(got) != 1 || got[0] != nil {
+		t.Fatalf("the mail read's _meta: %s", got)
+	}
+	opens := sent["browse_open_4vxj"]
+	if len(opens) != 3 {
+		t.Fatalf("%d opens sent", len(opens))
+	}
+	for i, want := range []map[string]string{{"query:q": agent.FromRequest}, {"query:q": agent.FromRecords}, nil} {
+		var meta map[string]map[string]string
+		if opens[i] != nil {
+			if err := json.Unmarshal(opens[i], &meta); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := meta[kiff.MetaProvenance]; !maps.Equal(got, want) || (want == nil) != (opens[i] == nil) {
+			t.Fatalf("open %d: _meta %s, want %v", i, opens[i], want)
+		}
+	}
+}
