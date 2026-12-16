@@ -100,7 +100,7 @@ func runHandover(ctx context.Context, apiBase, cloudBase string, cfg config, pre
 		if cfg.phone == "" {
 			return errors.New("handover: this account has no taf besides Coach, and making its fixture needs E2E_PHONE_KEY")
 		}
-		k, kerr := fixtureSession(ctx, apiBase, cfg.session, cfg.phone, hc)
+		k, kerr := fixtureSession(ctx, apiBase, cfg.session, cfg.phone, cfg.approvalKey, hc)
 		if kerr != nil {
 			return kerr
 		}
@@ -289,11 +289,14 @@ func makeFixture(ctx context.Context, k kiffDoer, cloud *client, out io.Writer) 
 	return made.Taf.ID, nil
 }
 
-// fixtureSession is the session's KIFF client that signs with the phone key: KIFF's
+// fixtureSession is the session's KIFF client for the fixture's draft: KIFF's
 // signed message names the account (kiff.request.v1, then the tenant), so the
-// tenant is read from GET /v1/me first, as -archive does. Signed with no tenant,
-// KIFF refuses the draft before it is read.
-func fixtureSession(ctx context.Context, apiBase, session, phone string, hc *http.Client) (*testaccount.Client, error) {
+// tenant is read from GET /v1/me first, as -archive does; and a session held to
+// an approval key has KIFF take a draft only signed by that key
+// (critical_key_required), so it signs as -card-class does: KIFFPhone with
+// E2E_APPROVAL_KEY, after ApprovalStanding stops a key session without it before
+// anything is sent.
+func fixtureSession(ctx context.Context, apiBase, session, phone, approvalKey string, hc *http.Client) (*testaccount.Client, error) {
 	pk, err := testaccount.ParsePhone(phone)
 	if err != nil {
 		return nil, err
@@ -306,5 +309,12 @@ func fixtureSession(ctx context.Context, apiBase, session, phone string, hc *htt
 	if tenant == "" {
 		return nil, errors.New("handover: KIFF's session names no account")
 	}
-	return testaccount.KIFFSession(apiBase, session, tenant, pk, hc), nil
+	approval, err := testaccount.ParseApprovalKey(approvalKey, pk)
+	if err != nil {
+		return nil, err
+	}
+	if err := testaccount.ApprovalStanding(me, approval); err != nil {
+		return nil, fmt.Errorf("handover: %w", err)
+	}
+	return testaccount.KIFFPhone(apiBase, session, tenant, pk, approval, hc), nil
 }
