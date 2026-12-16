@@ -88,7 +88,7 @@ func checkWaysQuestion(q Question) error {
 	if offered == 0 || (offered == len(PayWays) && len(q.Options) == len(PayWays)) {
 		return nil
 	}
-	return fmt.Errorf("question %s offers all four ways or none: a ways question's options are exactly %s, each once, in that order, whatever fits this shop; the owner picks", q.ID, strings.Join(PayWays, ", "))
+	return fmt.Errorf("question %s offers all four ways or none: a ways question's options are exactly %s, each once and nothing else, whatever fits this shop; the owner picks", q.ID, strings.Join(PayWays, ", "))
 }
 
 // Address is a delivery address in the shape of KIFF's Card (contract.CardAddress): line1, postal_code, city and
