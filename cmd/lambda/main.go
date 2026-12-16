@@ -92,7 +92,6 @@ import (
 
 	"github.com/kiff/agents/attach"
 	"github.com/kiff/agents/drafts"
-	draftsapi "github.com/kiff/agents/drafts/kiffapi"
 	"github.com/kiff/agents/exports"
 	"github.com/kiff/agents/files"
 	tafkeys "github.com/kiff/agents/keys"
@@ -298,9 +297,9 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 			claimKeys = tafkeys.Claims{Moving: movingKeys}
 		}
 		claims = &drafts.Service{Store: store, Keys: claimKeys,
-			KIFF: draftsapi.New(kiffAPI, nil), Log: log}
+			KIFF: runDrafts(kiffAPI), Log: log}
 	}
-	warm := &kiff.Sessions{}
+	warm := runSessions()
 	// A step paused in the owner's Chrome waits for the person, reading its run
 	// at planque (tool/kiff/pause.go): only with one planque configured, so the
 	// address is never a choice.
@@ -331,10 +330,10 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		},
 		Drafts: draftTool(claims),
 		// A taf hands its owner a step it may never take, with its own key.
-		YourStep: func(key string) tool.Tool { return kiff.NewYourStep(kiffAPI, key, nil) },
+		YourStep: func(key string) tool.Tool { return runYourStep(kiffAPI, key) },
 		Planques: planques,
 		Planque: func(base, gateway, tenant, key string) tool.Tool {
-			return planque.New(base, tenant, key, nil).ReadThrough(kiff.New(gateway, key, nil))
+			return runPlanque(base, gateway, tenant, key)
 		},
 	}, Collect: kiff.Collect, Settle: kiff.Settle, Usage: use, Days: dynamodb.NewDays(db, table), Log: log,
 		// Before each new run, KIFF's balance, with the agent's own key: an
