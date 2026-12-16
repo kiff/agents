@@ -900,3 +900,34 @@ func TestATafsQuestionWaitsAndIsShownOnlyWhereNamed(t *testing.T) {
 		t.Error("Coach showed ask_owner")
 	}
 }
+
+// A door taf's set-up ends with its door: the result names the door's kind and who may write to it, so tafs can open
+// the door sheet with that choice made and a replay can check it. Never an address: an email door's is picked when the
+// owner turns it on, after the taf exists. Only a new taf names one; an improvement's doors are the owner's, on the taf.
+func TestANewTafsResultNamesItsDoorAndWhoMayWrite(t *testing.T) {
+	fresh := func(door string) string {
+		return `{"type":"result","id":"n","text":"t","taf":{"agent":"desk-k3x9q2wd","name":"Legal desk","draft":"drf_01","unscheduled":true,"kickoff":"k","door":` + door + `}}`
+	}
+	for _, door := range []string{`{"kind":"email","who":"paired"}`, `{"kind":"email","who":"proven"}`, `{"kind":"slack","who":"paired"}`} {
+		c, err := show.Parse(json.RawMessage(fresh(door)))
+		if err != nil {
+			t.Fatalf("%s: %v", door, err)
+		}
+		if c.Taf.Door == nil || c.Taf.Door.Kind == "" || c.Taf.Door.Who == "" {
+			t.Fatalf("%s: read as %+v", door, c.Taf.Door)
+		}
+	}
+	imp := `{"type":"result","id":"v","text":"t","taf":{"agent":"desk-aaa1","name":"Desk","job":"custom","improves":"taf-0123456789abcdef0123","note":"n","door":{"kind":"email","who":"paired"}}}`
+	for in, want := range map[string]string{
+		fresh(`{"kind":"fax","who":"paired"}`):                                 "taf.door.kind",
+		fresh(`{"kind":"email","who":"anyone"}`):                               "taf.door.who",
+		fresh(`{"kind":"email"}`):                                              "taf.door.who",
+		fresh(`{"kind":"slack","who":"proven"}`):                               "only an email door",
+		fresh(`{"kind":"email","who":"paired","address":"desk@tafs.example"}`): "address",
+		imp: "for a new taf",
+	} {
+		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", in, err, want)
+		}
+	}
+}
