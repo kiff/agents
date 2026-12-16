@@ -815,3 +815,35 @@ func TestTheNoAppChecksAnswersAreRead(t *testing.T) {
 		}
 	}
 }
+
+// I3: a refused draft is fixed, not repeated. The same reason code for the
+// same tool, after Coach drafted again, ends the run at once with both named:
+// the Eval's Setup chat over the refunds taf (run 49720116756) spent its 14
+// owner messages on money_cards twice, then money_rules twice.
+func TestTheSameRefusalAfterARedraftFailsTheRun(t *testing.T) {
+	cards := `failed: "create_refund" moves money, so its Cards are the ones the rules the owner agreed give, and the draft's differ.`
+	lookup := `failed: "list_charges" is a payments lookup: put it on its own Card. Draft it again that way, and change nothing else.`
+	otherLookup := `failed: "read_charge" is a payments lookup: put it on its own Card. Draft it again that way, and change nothing else.`
+	tt := &test{}
+	for _, c := range []draftChecked{{Code: "money_lookup", Answer: lookup}, {Code: "money_lookup", Answer: otherLookup}, {Code: "money_cards", Answer: cards}} {
+		if err := tt.noteRefusal(c); err != nil {
+			t.Fatalf("a first refusal of its code and tool failed the run: %v", err)
+		}
+	}
+	err := tt.noteRefusal(draftChecked{Code: "money_cards", Answer: cards})
+	if err == nil || !strings.Contains(err.Error(), `money_cards`) || !strings.Contains(err.Error(), `"create_refund"`) || !strings.Contains(err.Error(), "I3") {
+		t.Fatalf("the same refusal again: %v, want it named, with its code and tool", err)
+	}
+	// Every refusal is still counted in the public line, the repeated one too.
+	if got := refusalsLine(tt.draftRefusals); got != "setup drafts refused by tafs cloud's check: 4 (money_lookup, money_lookup, money_cards, money_cards)" {
+		t.Fatalf("the log says %q", got)
+	}
+	// A refusal naming no tool repeats on its code alone.
+	tt = &test{}
+	if err := tt.noteRefusal(draftChecked{Code: "rules_unagreed", Answer: "failed: the owner hasn't agreed the rules."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.noteRefusal(draftChecked{Code: "rules_unagreed", Answer: "failed: the owner hasn't agreed the rules."}); err == nil {
+		t.Fatal("rules_unagreed twice with no tool didn't fail the run")
+	}
+}
