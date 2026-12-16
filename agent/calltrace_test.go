@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,11 +69,12 @@ func TestACallTraceKeepsOnlyWhatTheDefinitionNames(t *testing.T) {
 		}
 	}
 	// Named whole: its input and its result as they were.
-	if b := got["show"]; b.CallID != "c1" || string(b.Input) != `{"type":"notice","id":"rules","text":"Rules"}` || b.Result != "shown: notice rules" || b.IsError {
+	// A kept input is masked, so encoded again: the same JSON value, its keys in order.
+	if b := got["show"]; b.CallID != "c1" || string(b.Input) != `{"id":"rules","text":"Rules","type":"notice"}` || b.Result != "shown: notice rules" || b.IsError {
 		t.Errorf("show's trace: %+v", b)
 	}
 	// Named for its input: the input whole, the result as its size alone (customer rows never kept).
-	if b := got["sheets_read"]; string(b.Input) != `{"sheet":"s1","range":"A1:B9"}` || b.Result != "" || b.ResultBytes != len(`{"rows":[["Ana","ana@customer.example"]]}`) {
+	if b := got["sheets_read"]; string(b.Input) != `{"range":"A1:B9","sheet":"s1"}` || b.Result != "" || b.ResultBytes != len(`{"rows":[["Ana","ana@customer.example"]]}`) {
 		t.Errorf("the read's trace: %+v", b)
 	}
 	// Not named: the input's field names, the result's size, and a failure's words.
@@ -104,6 +106,68 @@ func TestNoCallTraceByDefault(t *testing.T) {
 	for _, e := range events {
 		if e.Kind == session.CallTrace {
 			t.Fatalf("a trace kept with no rule for it: %s", e.Body)
+		}
+	}
+}
+
+// What a trace keeps outlives the run, so an address, a phone number or a secret-shaped string in it is masked before
+// it's written, wherever it is: a kept input, a kept result, a failure's words, a field's name. The replays' own
+// shapes, as eval/coachreplay masks them.
+func TestACallTraceMasksAddressesNumbersAndSecrets(t *testing.T) {
+	secret := "sk_" + "live_" + strings.Repeat("x", 16) // built here, so no key-shaped literal sits in this public repo
+	show := &fakeTool{name: "show", access: tool.Own, result: tool.Result{Text: "shown to ana@customer.example, key " + secret}}
+	send := &fakeTool{name: "mail_send", access: tool.Write, gateway: true, result: tool.Result{Text: "bounced: ben@partner.example", IsError: true}}
+	m := &script{replies: []model.Reply{
+		use("c1", "show", `{"type":"notice","id":"rules","text":"Call +33 6 12 34 56 78 or write ana@customer.example"}`),
+		use("c2", "mail_send", `{"ben@partner.example":"hi"}`),
+		say("Done."),
+	}}
+	policy := session.DefaultPolicy(30 * 24 * time.Hour)
+	policy[session.CallTrace] = session.Rule{Keep: session.Kept, Retention: 30 * 24 * time.Hour}
+	store := memory.New()
+	rec, err := session.NewRecorder(store, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := rec.Open(context.Background(), "t1", "coach", session.KindChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rec.Start(context.Background(), s, "r1", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAgent(m, show, send)
+	a.Trace = agent.Trace{Whole: []string{"show"}}
+	if _, _, err := agent.Run(context.Background(), a, r, nil, "Set it up.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.End(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, events, err := store.Read(context.Background(), "t1", s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, e := range events {
+		if e.Kind == session.CallTrace {
+			kept = append(kept, string(e.Body))
+		}
+	}
+	all := strings.Join(kept, "\n")
+	if len(kept) != 2 {
+		t.Fatalf("traces: %s", all)
+	}
+	for _, real := range []string{"ana@customer.example", "ben@partner.example", "12 34 56 78", secret} {
+		if strings.Contains(all, real) {
+			t.Errorf("a trace kept %q: %s", real, all)
+		}
+	}
+	// Masked, never dropped: the trace still reads as the call it was.
+	for _, fixture := range []string{"@example.com", "number-fixture-", "tok_fixture_", `"type":"notice"`} {
+		if !strings.Contains(all, fixture) {
+			t.Errorf("no %q in the traces: %s", fixture, all)
 		}
 	}
 }
