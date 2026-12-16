@@ -2711,3 +2711,21 @@ func TestARunsResultIsKeptAndOnlyTheResultToolsCounts(t *testing.T) {
 		t.Fatalf("streamed %v", got)
 	}
 }
+
+// A call KIFF refused in an earlier run was KIFF's answer then: the owner's
+// Card, or KIFF, may allow it now, so a later run that reads it tries the call
+// once before telling the owner it can't (the lead-triage taf, 16 Dec: its
+// board read was refused, KIFF's class was fixed, and the next run said it
+// couldn't find the board without trying). The owner's own refusal is never
+// tried again unasked, and a vendor's failure says only what it said.
+func TestAnEarlierRunsKIFFRefusalIsTriedOnceMore(t *testing.T) {
+	refused := agent.CalledLine(agent.CalledBody{Tool: "trello_list_boards", Outcome: agent.OutcomeRefused, Reason: "KIFF refused it: irreversible, outside the Card."})
+	if !strings.HasSuffix(refused, agent.RefusedThen) || !strings.Contains(refused, `"KIFF refused it: irreversible, outside the Card."`) {
+		t.Fatalf("line %q", refused)
+	}
+	for _, oc := range []string{agent.OutcomeDeclined, agent.OutcomeFailed, agent.OutcomeDone, agent.OutcomeHeld} {
+		if line := agent.CalledLine(agent.CalledBody{Tool: "trello_list_boards", Outcome: oc}); strings.Contains(line, agent.RefusedThen) {
+			t.Fatalf("%s: line %q", oc, line)
+		}
+	}
+}
