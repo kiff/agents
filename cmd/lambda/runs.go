@@ -397,7 +397,9 @@ func sweeping(runs run.Runs, rn *runner.Runner, cont func(ctx context.Context, t
 			// and so is a usage report KIFF didn't take (run.UsageWaits).
 			Note:    noteAgain(runs),
 			Usage:   usageAgain(runs),
-			Expires: func(r run.Run) time.Time { return rn.Expires(ctx, r, now) }}
+			Expires: func(r run.Run) time.Time { return rn.Expires(ctx, r, now) },
+			// "run swept": the line a stuck run is alarmed on (kiff-agents-run-stuck).
+			Log: rn.Log}
 		return sw.Sweep(ctx, now, sweepLimit)
 	}
 }

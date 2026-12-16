@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"time"
@@ -634,6 +635,38 @@ type Sweeper struct {
 	// didn't take is kept and sent on UsageWaits, then given up. Nil:
 	// reports aren't kept.
 	Usage func(ctx context.Context, r Run) error
+	// Log gets one Warn line, "run swept", for each run the sweep ends ERROR,
+	// with its reason's code (SweptReason) and its trigger: nothing else ends
+	// those runs, so this line is how a stuck run is seen and alarmed on. No
+	// tenant, taf or input goes in it. Nil: nothing is logged.
+	Log *slog.Logger
+}
+
+// LeaseRanOut and NeverClaimed are the reasons the sweep writes on a RUNNING
+// run whose lease ran out and on a PENDING run no invocation claimed. tafs
+// cloud words them by their exact text, as runner's Failed* are: change them
+// together, never one.
+const (
+	LeaseRanOut  = "its lease ran out: the invocation crashed or timed out"
+	NeverClaimed = "no invocation claimed it in time"
+)
+
+// SweptReason is the short code the "run swept" line carries for a run the
+// sweep ends with reason why: the four fixed reasons, or "other".
+func SweptReason(why string) string {
+	switch why {
+	case LeaseRanOut:
+		return "lease_ran_out"
+	case NeverClaimed:
+		return "never_claimed"
+	case NeedsYou:
+		return "needs_you"
+	case NeverStarted:
+		return "never_started"
+	case CouldNotContinue:
+		return "could_not_continue"
+	}
+	return "other"
 }
 
 // MaxResumes is how many times the sweep carries a crashed run on from its
@@ -782,26 +815,30 @@ func (sw Sweeper) mark(ctx context.Context, d Run, now time.Time) (bool, error) 
 		case r.Status == Running && r.Resumes >= MaxResumes:
 			n.Status, n.Error = Error, NeedsYou
 		case r.Status == Running:
-			// This reason and "no invocation claimed it in time" below are worded
-			// by tafs cloud by their exact text, as runner's Failed* are.
-			n.Status, n.Error = Error, "its lease ran out: the invocation crashed or timed out"
+			// LeaseRanOut and NeverClaimed below are worded by tafs cloud by their
+			// exact text, as runner's Failed* are.
+			n.Status, n.Error = Error, LeaseRanOut
 		case r.Resumes >= MaxResumes:
 			n.Status, n.Error = Error, NeverStarted
 		default:
-			n.Status, n.Error = Error, "no invocation claimed it in time"
+			n.Status, n.Error = Error, NeverClaimed
 		}
 		if sw.Expires != nil {
 			n.Expires = sw.Expires(r)
 		}
 		return nil
 	}
+	var marked Run
 	if paused {
-		_, err = Save(ctx, sw.Runs, r, now, end)
+		marked, err = Save(ctx, sw.Runs, r, now, end)
 	} else {
-		_, err = Change(ctx, sw.Runs, r, now, end)
+		marked, err = Change(ctx, sw.Runs, r, now, end)
 	}
 	if errors.Is(err, ErrConflict) || errors.Is(err, ErrLeaseLost) {
 		return false, nil // it moved on meanwhile: not ours to mark
+	}
+	if err == nil && sw.Log != nil && marked.Status == Error {
+		sw.Log.Warn("run swept", "reason", SweptReason(marked.Error), "trigger", string(marked.Trigger))
 	}
 	return err == nil, err
 }

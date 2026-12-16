@@ -409,6 +409,12 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   retrying a save that fails. If either still fails, the run stays RUNNING
   until its lease runs out, and the next sweep marks it ERROR (or CANCELLED,
   if it was asked to stop), unless it was acting (below).
+- **A swept run is logged.** Each run the sweep ends ERROR gets one Warn line,
+  `run swept`, with its reason's code (`lease_ran_out`, `never_claimed`,
+  `needs_you`, `never_started`, `could_not_continue`, else `other`;
+  `run.SweptReason`) and its trigger, and nothing about the account, the taf
+  or its input. Nothing else ends those runs, so this line is what the
+  stuck-run alarm counts.
 - **Never twice.** Each gateway call goes with a `kiff_operation_id` of the
   run's own: a hash of the run and the model's call, or of the run and the
   model's own id when it names one (`run.OperationOf`). Before a turn's
