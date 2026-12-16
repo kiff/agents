@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+
+	"github.com/kiff/agents/scrub"
 )
 
 // Refused is the list of shapes a replay may never hold (refused.json, the
@@ -69,108 +71,31 @@ func Refuses(s string) string {
 	return ""
 }
 
-// What Scrub swaps, each for a fixture value no refused shape matches.
-var (
-	emailRe = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
-	uuidRe  = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
-	tokenRe = regexp.MustCompile(`\b(?:kiff_(?:live|dev|oat|ort|claim)_[A-Za-z0-9_-]+|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}|(?:acct|cus|pi|ch|pm|sub|in|dp)_(?:[A-Za-z0-9]*[0-9][A-Za-z0-9]*|[A-Za-z0-9]{14,})\b|whsec_[A-Za-z0-9]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,}|github_pat_[A-Za-z0-9_]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]{10,})?|[0-9a-f]{32,}|[A-Za-z0-9+/]{40,}={0,2})|-----BEGIN [A-Z ]+-----`)
-	ibanRe  = regexp.MustCompile(`\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30}\b`)
-	// A number a person could be reached or paid by: 9 digits or more, with
-	// spaces, dots or dashes between them, with or without a leading +, or
-	// with its area code in parentheses.
-	numberRe = regexp.MustCompile(`\(\p{Nd}{2,4}\)[ .-]?\p{Nd}{3}[ .-]?\p{Nd}{3,4}|\+?\p{Nd}(?:[ .-]?\p{Nd}){8,}`)
-
-	fixtureEmail = regexp.MustCompile(`@example\.(?:com|org|net)$`)
-)
-
-// scrubber swaps each real value for a fixture, the same value always for
-// the same fixture, so a replay still reads as one chat.
-type scrubber struct {
-	seen  map[string]string
-	count map[string]int
-}
-
-func (s *scrubber) swap(kind string, fixture func(n int) string) func(string) string {
-	return func(v string) string {
-		if f, ok := s.seen[v]; ok {
-			return f
-		}
-		s.count[kind]++
-		f := fixture(s.count[kind])
-		s.seen[v] = f
-		return f
-	}
-}
-
-func (s *scrubber) text(v string) string {
-	v = tokenRe.ReplaceAllStringFunc(v, s.swap("token", func(n int) string { return fmt.Sprintf("tok_fixture_%d", n) }))
-	v = uuidRe.ReplaceAllStringFunc(v, s.swap("uuid", func(n int) string { return fmt.Sprintf("uuid-fixture-%d", n) }))
-	v = emailRe.ReplaceAllStringFunc(v, func(e string) string {
-		if fixtureEmail.MatchString(e) {
-			return e
-		}
-		return s.swap("email", func(n int) string { return fmt.Sprintf("person%d@example.com", n) })(e)
-	})
-	v = ibanRe.ReplaceAllStringFunc(v, s.swap("iban", func(n int) string { return fmt.Sprintf("IBAN-FIXTURE-%d", n) }))
-	return numberRe.ReplaceAllStringFunc(v, s.swap("number", func(n int) string { return fmt.Sprintf("number-fixture-%d", n) }))
-}
-
-// value scrubs every string in a decoded JSON value, keys included.
-func (s *scrubber) value(v any) any {
-	switch x := v.(type) {
-	case string:
-		return s.text(x)
-	case []any:
-		for i := range x {
-			x[i] = s.value(x[i])
-		}
-		return x
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, e := range x {
-			out[s.text(k)] = s.value(e)
-		}
-		return out
-	}
-	return v
-}
-
-func (s *scrubber) raw(b json.RawMessage) (json.RawMessage, error) {
-	if len(b) == 0 {
-		return b, nil
-	}
-	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
-		return nil, err
-	}
-	return json.Marshal(s.value(v))
-}
-
 // Scrub swaps every email address, phone or card number, IBAN, uuid and
 // token-shaped string in a replay for a fixture value: each string is scrubbed
 // decoded, so an escape next to a value can't be eaten.
 func Scrub(r Replay) (Replay, error) {
-	s := &scrubber{seen: map[string]string{}, count: map[string]int{}}
-	out := Replay{About: s.text(r.About), Source: r.Source}
+	s := scrub.New()
+	out := Replay{About: s.Text(r.About), Source: r.Source}
 	var err error
-	if out.Recorded, err = s.raw(r.Recorded); err != nil {
+	if out.Recorded, err = s.Raw(r.Recorded); err != nil {
 		return r, fmt.Errorf("recorded: %w", err)
 	}
-	if out.State, err = s.raw(r.State); err != nil {
+	if out.State, err = s.Raw(r.State); err != nil {
 		return r, fmt.Errorf("state: %w", err)
 	}
 	for i, t := range r.Turns {
-		nt := Turn{Owner: s.text(t.Owner), Text: s.text(t.Text)}
+		nt := Turn{Owner: s.Text(t.Owner), Text: s.Text(t.Text)}
 		for j, c := range t.Calls {
-			in, err := s.raw(c.Input)
+			in, err := s.Raw(c.Input)
 			if err != nil {
 				return r, fmt.Errorf("turn %d, call %d: %w", i+1, j+1, err)
 			}
-			res, err := s.raw(c.Result)
+			res, err := s.Raw(c.Result)
 			if err != nil {
 				return r, fmt.Errorf("turn %d, call %d result: %w", i+1, j+1, err)
 			}
-			nt.Calls = append(nt.Calls, Call{Tool: c.Tool, Input: in, Result: res, IsError: c.IsError})
+			nt.Calls = append(nt.Calls, Call{Tool: c.Tool, Input: in, Result: res, IsError: c.IsError, Partial: c.Partial})
 		}
 		out.Turns = append(out.Turns, nt)
 	}

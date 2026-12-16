@@ -52,7 +52,9 @@ of its eight kinds):
   input and result as they were, one in `inputs` its input and its result's
   size; any other keeps its input's field names and its result's size. An
   error keeps its start (512 bytes). An input argument the tool's schema marks
-  write-only stays hidden. Name in `whole` only tools whose content is the
+  write-only stays hidden. Whatever is kept is masked first (`scrub`, the
+  replays' own shapes): an address, a phone or card number, an IBAN, a uuid or
+  a token-shaped string becomes a fixture value, field names included. Name in `whole` only tools whose content is the
   agent's own, never a read of a company's data. Left out, nothing is kept,
   whatever `trace` says; `UntilEnd` is refused. A replay reads a trace once its
   call has expired (`coachreplay`, `Call.Partial`).

@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/scrub"
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool"
 )
@@ -25,22 +26,31 @@ type Trace struct {
 func recordTrace(rec *session.Recording, trace Trace, t tool.Tool, call model.Block, result tool.Result) error {
 	whole := slices.Contains(trace.Whole, call.Tool)
 	b := session.CallTraceBody{CallID: call.CallID, Tool: call.Tool, IsError: result.IsError}
+	// What's kept outlives the run: an address, a number or a secret-shaped string is masked wherever it is (scrub).
+	s := scrub.New()
 	if whole || slices.Contains(trace.Inputs, call.Tool) {
 		input := call.Input
 		if t != nil {
 			input = withoutWriteOnly(t.Spec().InputSchema, input)
 		}
-		b.Input = input
+		masked, err := s.Raw(input)
+		if err != nil {
+			// Input that isn't JSON is kept as its field names would be: none.
+			masked = nil
+		}
+		b.Input = masked
 	} else {
-		b.Fields = fieldsOf(call.Input)
+		for _, f := range fieldsOf(call.Input) {
+			b.Fields = append(b.Fields, s.Text(f))
+		}
 	}
 	if whole {
-		b.Result = result.Text
+		b.Result = s.Text(result.Text)
 	} else {
 		b.ResultBytes = len(result.Text)
 	}
 	if result.IsError {
-		b.Error = cutText(result.Text, CalledInputMax)
+		b.Error = s.Text(cutText(result.Text, CalledInputMax))
 	}
 	return rec.Record(session.CallTrace, b)
 }
