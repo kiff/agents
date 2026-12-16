@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sort"
+	"unicode/utf8"
 
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/scrub"
@@ -77,14 +78,9 @@ func cutText(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	cut := s[:max]
-	for len(cut) > 0 && !validEnd(cut) {
-		cut = cut[:len(cut)-1]
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
 	}
-	return cut + "…"
-}
-
-func validEnd(s string) bool {
-	r := []rune(s[len(s)-1:])
-	return len(r) == 1 && r[0] != 0xFFFD || s[len(s)-1] < 0x80
+	return s[:cut] + "…"
 }

@@ -57,7 +57,7 @@ of its eight kinds):
   replays' own shapes): an address, a phone or card number, an IBAN, a uuid or
   a token-shaped string becomes a fixture value, field names included. Name in `whole` only tools whose content is the
   agent's own, never a read of a company's data. Left out, nothing is kept,
-  whatever `trace` says; `UntilEnd` is refused. A replay reads a trace once its
+  whatever `trace` says; `UntilEnd` is refused, and so is a `Retention` of 0 (for good) or past 30 days (`session.MaxTraceRetention`). A replay reads a trace once its
   call has expired (`coachreplay`, `Call.Partial`).
 - Kinds a `keep` leaves out take another kind's rule (`session.Defaulted`):
   `component`, `trial_write`, `call_ref`, `summary`, `called`, `answered` and
