@@ -728,6 +728,9 @@ type test struct {
 	// draftRefusals are tafs cloud's reason codes for the drafts its check
 	// refused this run (checkRoute), in order: each was handed back to Coach.
 	draftRefusals []string
+	// refused is each refusal seen this run, by code and tool (noteRefusal):
+	// the same one again ends the run (I3).
+	refused map[string]bool
 	// managedOffers is each real app's managed sign-in Coach offered and the
 	// owner declined (managedDeclined), in order: the public log counts them.
 	managedOffers []string
@@ -1793,7 +1796,9 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 		// nothing yet, and the tap checks it as before.
 		if checked.CheckedOnRead {
 			if !checked.OK && checked.Redraft {
-				t.draftRefusals = append(t.draftRefusals, checked.Code)
+				if err := t.noteRefusal(checked); err != nil {
+					return false, "", err
+				}
 				t.logf("draft refused by tafs cloud's check as the chat was read, before the card was drawn (%s, %s): Coach hears its answer", checkRoute, checked.Code)
 				return false, checked.Answer, nil
 			}
@@ -1871,7 +1876,9 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 		}
 	}
 	if !checked.OK {
-		t.draftRefusals = append(t.draftRefusals, checked.Code)
+		if err := t.noteRefusal(checked); err != nil {
+			return false, "", err
+		}
 		t.logf("draft refused by tafs cloud's check (%s, %s): Coach hears its answer", checkRoute, checked.Code)
 		return false, checked.Answer, nil
 	}
@@ -1908,7 +1915,9 @@ func (t *test) approveNoApp(ctx context.Context, c component) (reread bool, refu
 		return false, "", err
 	}
 	if !checked.OK {
-		t.draftRefusals = append(t.draftRefusals, checked.Code)
+		if err := t.noteRefusal(checked); err != nil {
+			return false, "", err
+		}
 		t.logf("draft with no app refused by tafs cloud's check (%s, %s): Coach hears its answer", noAppCheckRoute, checked.Code)
 		return false, checked.Answer, nil
 	}
