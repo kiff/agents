@@ -60,6 +60,7 @@ func TestTheSweepLogsEachRunItEnds(t *testing.T) {
 
 func TestSweptReasonCodes(t *testing.T) {
 	for why, want := range map[string]string{
+		// the literal texts tafs cloud words, so a drift in either constant fails here
 		"its lease ran out: the invocation crashed or timed out": "lease_ran_out",
 		"no invocation claimed it in time":                       "never_claimed",
 		run.NeedsYou:                                             "needs_you",

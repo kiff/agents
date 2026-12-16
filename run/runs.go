@@ -642,13 +642,22 @@ type Sweeper struct {
 	Log *slog.Logger
 }
 
+// LeaseRanOut and NeverClaimed are the reasons the sweep writes on a RUNNING
+// run whose lease ran out and on a PENDING run no invocation claimed. tafs
+// cloud words them by their exact text, as runner's Failed* are: change them
+// together, never one.
+const (
+	LeaseRanOut  = "its lease ran out: the invocation crashed or timed out"
+	NeverClaimed = "no invocation claimed it in time"
+)
+
 // SweptReason is the short code the "run swept" line carries for a run the
 // sweep ends with reason why: the four fixed reasons, or "other".
 func SweptReason(why string) string {
 	switch why {
-	case "its lease ran out: the invocation crashed or timed out":
+	case LeaseRanOut:
 		return "lease_ran_out"
-	case "no invocation claimed it in time":
+	case NeverClaimed:
 		return "never_claimed"
 	case NeedsYou:
 		return "needs_you"
@@ -806,13 +815,13 @@ func (sw Sweeper) mark(ctx context.Context, d Run, now time.Time) (bool, error) 
 		case r.Status == Running && r.Resumes >= MaxResumes:
 			n.Status, n.Error = Error, NeedsYou
 		case r.Status == Running:
-			// This reason and "no invocation claimed it in time" below are worded
-			// by tafs cloud by their exact text, as runner's Failed* are.
-			n.Status, n.Error = Error, "its lease ran out: the invocation crashed or timed out"
+			// LeaseRanOut and NeverClaimed below are worded by tafs cloud by their
+			// exact text, as runner's Failed* are.
+			n.Status, n.Error = Error, LeaseRanOut
 		case r.Resumes >= MaxResumes:
 			n.Status, n.Error = Error, NeverStarted
 		default:
-			n.Status, n.Error = Error, "no invocation claimed it in time"
+			n.Status, n.Error = Error, NeverClaimed
 		}
 		if sw.Expires != nil {
 			n.Expires = sw.Expires(r)
