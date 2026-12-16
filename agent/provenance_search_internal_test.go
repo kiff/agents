@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"testing"
 
@@ -108,9 +109,10 @@ func TestABrowserOpensQueryIsMarkedLikeATypedValue(t *testing.T) {
 	}
 }
 
-// Past MaxRecords record strings in view, nothing can be told apart: every value is unknown, never request, even
-// the person's own words. At the cap, they're still theirs.
-func TestPastTheRecordCapEveryValueIsUnknown(t *testing.T) {
+// Past MaxRecords values in view, nothing can be told apart from them. A fill's value is unknown, never request,
+// even the person's own words; an open's query value is records, so KIFF asks. At the cap, the person's words are
+// still theirs.
+func TestPastTheRecordCapNoValueIsRequest(t *testing.T) {
 	result := func(n int) string {
 		vals := make([]string, n)
 		for i := range vals {
@@ -122,16 +124,23 @@ func TestPastTheRecordCapEveryValueIsUnknown(t *testing.T) {
 	said := []string{"find dune"}
 	at := recordsOf([]string{result(MaxRecords)})
 	if got := at.mark("dune", said); got != FromRequest {
-		t.Fatalf("at the cap: %s", got)
+		t.Fatalf("at the cap, a fill: %s", got)
+	}
+	if got := at.open(json.RawMessage(`{"url":"https://shop.example/s?q=dune"}`), said); got["query:q"] != FromRequest {
+		t.Fatalf("at the cap, an open's query: %v", got)
 	}
 	past := recordsOf([]string{result(MaxRecords - 1), `"one more"`, `"and another"`})
 	for _, v := range []string{"dune", "value 3", "made up"} {
 		if got := past.mark(v, said); got != FromUnknown {
-			t.Fatalf("past the cap, mark(%q) = %s", v, got)
+			t.Fatalf("past the cap, a fill of %q = %s, want unknown", v, got)
+		}
+		in := json.RawMessage(fmt.Sprintf(`{"url":"https://shop.example/s?q=%s"}`, url.QueryEscape(v)))
+		if got := past.open(in, said); !maps.Equal(got, map[string]string{"query:q": FromRecords}) {
+			t.Fatalf("past the cap, an open's query %q: %v, want records", v, got)
 		}
 	}
-	if got := past.open(json.RawMessage(`{"url":"https://shop.example/s?q=dune"}`), said); got["query:q"] != FromUnknown {
-		t.Fatalf("past the cap, an open's query: %v", got)
+	if got := past.open(json.RawMessage(`{"url":"https://shop.example/s?q="}`), said); got != nil {
+		t.Fatalf("past the cap, an empty query value: %v", got)
 	}
 }
 

@@ -594,8 +594,9 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     JSON result, each line of any other, and each word of those, punctuation at its edges aside); or, of 6 runes
     or more, it's inside the result (a record typed in pieces over several calls, such as an IBAN);
   - `unknown`: anything else: a value the model composed, translated, shortened or joined, an empty one, or a
-    sealed sign-in's; and every value, the person's words too, once the results in view hold more than
-    `agent.MaxRecords` (10,000) values.
+    sealed sign-in's; and every fill's value, the person's words too, once the results in view hold more than
+    `agent.MaxRecords` (10,000) values. Past that cap, every non-empty query value of an open is `records`
+    instead, the person's words too, so KIFF asks.
   
   Two fills of one ref carry the stricter mark (`unknown`, then `records`, then `request`); two values of one
   query parameter carry `records`, then `unknown`, then `request`, since `records` is the mark KIFF raises an open
@@ -626,7 +627,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     `TestSteerSaidKeepsAMembersWordsOnAMembersRunOnly`, `TestABrowserActsMarkGoesInTheCallsMeta`,
     `TestASearchsTypedValueIsMarkedBothWays`, `TestAnAccountNumberTypedInPiecesIsRecordsEachTime`,
     `TestShortValuesAreNeverMatchedByContaining`, `TestABrowserOpensQueryIsMarkedLikeATypedValue`,
-    `TestPastTheRecordCapEveryValueIsUnknown`, `TestARecordsValuesAreItsFieldsOrLines`,
+    `TestPastTheRecordCapNoValueIsRequest`, `TestARecordsValuesAreItsFieldsOrLines`,
     `TestABrowserOpensMarkIsTheRuntimesNeverTheModels`, `TestASearchAddressesMarkReachesTheGateway`,
     `TestAnOpensQueryIsMatchedAgainstThePersonsRecordsOnly`.
 

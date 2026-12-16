@@ -19,7 +19,8 @@ import (
 //   - FromRequest: the whole value is in the person's own words in this run (Agent.Said);
 //   - FromRecords: otherwise, the value matches a tool result this run has in view (records.mark);
 //   - FromUnknown: anything else (a value the model composed, translated, shortened or joined, or one that
-//     only partly matches), and every value once the results in view hold more than MaxRecords values.
+//     only partly matches), and every fill's value once the results in view hold more than MaxRecords values
+//     (an open's query values are then FromRecords).
 //
 // Only FromRequest can let KIFF take a typed value as staying on the site; the other two are data leaving, and
 // a call with no mark is read as FromUnknown. A mark is decided by where the value appears, never by what it
@@ -40,7 +41,8 @@ const ProvenanceArg = "provenance"
 const QueryMark = "query:"
 
 // MaxRecords is the most distinct values (resultValues) the tool results in view may hold for a typed value to be told
-// apart from them: past it, every value is FromUnknown, never FromRequest. It bounds the check's memory and time
+// apart from them: past it, every value a fill types is FromUnknown, and every value an open's query carries is
+// FromRecords (records.open), never FromRequest. It bounds the check's memory and time
 // in a run, and a run that has read that much asks rather than guess.
 const MaxRecords = 10_000
 
@@ -120,7 +122,9 @@ func (r records) act(input json.RawMessage, said []string) map[string]string {
 // open is the mark of each value a browser open's address carries in its query, decoded as the site reads it
 // ("+" a space), by QueryMark and the parameter's name: nil when it carries none. An empty value types nothing
 // and isn't marked, and neither is a parameter's name; two values of one name carry the stricter mark
-// (queryStrictness). A query that doesn't decode is marked unknown under QueryMark alone.
+// (queryStrictness). A query that doesn't decode is marked unknown under QueryMark alone. Past MaxRecords, every
+// value is records, the person's words too: KIFF raises an open on records, so it asks (a fill's is unknown,
+// which asks alike).
 func (r records) open(input json.RawMessage, said []string) map[string]string {
 	var in struct {
 		URL string `json:"url"`
@@ -139,9 +143,14 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 	}
 	for name, values := range query {
 		for _, v := range values {
-			if v != "" {
-				marks = stricterBy(marks, QueryMark+name, r.mark(v, said), queryStrictness)
+			if v == "" {
+				continue
 			}
+			mark := r.mark(v, said)
+			if r.over {
+				mark = FromRecords
+			}
+			marks = stricterBy(marks, QueryMark+name, mark, queryStrictness)
 		}
 	}
 	return marks
