@@ -42,11 +42,13 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: gh api "repos/$REPO/pulls/$PR" --jq '.title + "\n" + (.body // "")' | bash tools/public-text.sh --text
-      - name: Every review's body on the pull request, as each reads now
+      # Only reviews by the repository's owner, its organisation's members and its collaborators: on a public repository
+      # anyone can review, and a stranger's words are not ours to keep out, nor should they hold every pull request red.
+      - name: Every review's body by this repository's own people, as each reads now
         if: github.event_name == 'pull_request_review'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-        run: gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[].body // ""' | bash tools/public-text.sh --text
+        run: gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | .body // ""' | bash tools/public-text.sh --text
