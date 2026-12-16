@@ -46,7 +46,8 @@ const MaxRecords = 10_000
 
 // The floors of matching by containing (records.mark): a record's value found inside a typed value has at least
 // minHeld runes, so "a" and "de" mark nothing; a typed value found inside a record has at least minInside, so a
-// short piece isn't found in every long one. A value whole on token edges is matched whatever its length.
+// short piece isn't found in every long one. A fill's value whole on token edges is matched whatever its length;
+// an address's query value has at least minHeld runes for that too (records.whole).
 const (
 	minHeld   = 4
 	minInside = 6
@@ -191,6 +192,9 @@ func strictness(mark string) int {
 type records struct {
 	texts []string
 	held  []string
+	// whole is the fewest runes a value found whole in a result has: none for a fill's (as before), minHeld for
+	// an address's query value, so a site's own "2" or "fr" never reads as a record.
+	whole int
 	// over: the results hold more than MaxRecords values, so no value is told apart from them.
 	over bool
 }
@@ -237,8 +241,9 @@ func (r records) mark(value string, said []string) string {
 	if !masked && slices.ContainsFunc(said, func(s string) bool { return wholeIn(v, fold(s)) }) {
 		return FromRequest
 	}
-	inside := utf8.RuneCountInString(v) >= minInside
-	if slices.ContainsFunc(r.texts, func(s string) bool { return wholeIn(v, s) || (inside && strings.Contains(s, v)) }) ||
+	n := utf8.RuneCountInString(v)
+	whole, inside := n >= r.whole, n >= minInside
+	if slices.ContainsFunc(r.texts, func(s string) bool { return (whole && wholeIn(v, s)) || (inside && strings.Contains(s, v)) }) ||
 		slices.ContainsFunc(r.held, func(h string) bool { return strings.Contains(v, h) }) {
 		return FromRecords
 	}
@@ -328,15 +333,39 @@ func wholeIn(v, s string) bool {
 func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) }
 
 // seenIn is the text of every tool result in msgs: what the run has in view that a typed value may have come
-// from (a result already cleared from view is a line saying so, and matches nothing).
-func seenIn(msgs []model.Message) []string {
-	var out []string
+// from (a result already cleared from view is a line saying so, and matches nothing). people is those of the
+// tools that aren't a browser's (named browse_..., on any connection): the person's records, as an address's
+// query is matched against them, since a page read in a browser is a site's words, which a search echoes
+// (page=2, sort=price) and a record's value never needs to come from. A result whose call isn't in msgs is
+// counted as theirs.
+func seenIn(msgs []model.Message) (all, people []string) {
+	tools := map[string]string{}
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
-			if b.Kind == model.ToolResult && b.Result != "" {
-				out = append(out, b.Result)
+			if b.Kind == model.ToolUse {
+				tools[b.CallID] = b.Tool
 			}
 		}
 	}
-	return out
+	for _, m := range msgs {
+		for _, b := range m.Blocks {
+			if b.Kind != model.ToolResult || b.Result == "" {
+				continue
+			}
+			all = append(all, b.Result)
+			if !strings.HasPrefix(tools[b.CallID], "browse_") {
+				people = append(people, b.Result)
+			}
+		}
+	}
+	return all, people
+}
+
+// recordsIn are the records a browser act's typed values are matched against (every tool result in view), and
+// those an open's query values are (the person's alone, a value of minHeld runes or more found whole).
+func recordsIn(msgs []model.Message) (fills, queries records) {
+	all, people := seenIn(msgs)
+	queries = recordsOf(people)
+	queries.whole = minHeld
+	return recordsOf(all), queries
 }

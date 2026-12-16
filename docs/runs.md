@@ -583,7 +583,10 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   arguments, never in them. So does each value a browser open's address carries in its query (planque's
   `browse_open`, its `url`), decoded as the site reads it (`+` a space), by `query:` and the parameter's name
   (`agent.QueryMark`, `query:q`); an empty value isn't marked, and a value in the address's path isn't either (no
-  mark is `unknown`). The names are those of kiff/tafs `vectors/protect-categories.json`:
+  mark is `unknown`). A query value is matched against the person's records only, the results of tools that aren't
+  a browser's (named `browse_...`), never a page read in the browser, and is found whole in one only at 4 runes or
+  more: a site's own `page=2` or `sort=price`, echoed from its page, is no record (`agent.recordsIn`). The names
+  are those of kiff/tafs `vectors/protect-categories.json`:
   - `request`: the whole value is in the person's own words in this run, on token edges (case, runs of white
     space and Unicode's composed form aside; "dune" isn't in "dunes");
   - `records`: otherwise, the value matches a tool result the run has in view, any of three ways: it's whole in
@@ -624,7 +627,8 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     `TestASearchsTypedValueIsMarkedBothWays`, `TestAnAccountNumberTypedInPiecesIsRecordsEachTime`,
     `TestShortValuesAreNeverMatchedByContaining`, `TestABrowserOpensQueryIsMarkedLikeATypedValue`,
     `TestPastTheRecordCapEveryValueIsUnknown`, `TestARecordsValuesAreItsFieldsOrLines`,
-    `TestABrowserOpensMarkIsTheRuntimesNeverTheModels`, `TestASearchAddressesMarkReachesTheGateway`.
+    `TestABrowserOpensMarkIsTheRuntimesNeverTheModels`, `TestASearchAddressesMarkReachesTheGateway`,
+    `TestAnOpensQueryIsMatchedAgainstThePersonsRecordsOnly`.
 
 Runnable: [`runner/example_test.go`](../runner/example_test.go).
 

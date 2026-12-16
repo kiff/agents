@@ -1907,7 +1907,7 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 	calls = slices.Clone(calls)
 	marks := make([]map[string]string, len(calls))
 	var said []string
-	var recs records
+	var fills, queries records
 	looked := false
 	for i := range calls {
 		calls[i].Input = a.Disclose.First(calls[i].Tool, vendorOf(byName[calls[i].Tool]), calls[i].Input)
@@ -1919,13 +1919,14 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			if a.Said != nil {
 				said = a.Said()
 			}
-			recs, looked = recordsOf(seenIn(msgs)), true
+			fills, queries = recordsIn(msgs)
+			looked = true
 		}
 		calls[i].Input = withoutProvenanceArg(calls[i].Input)
 		if act {
-			marks[i] = recs.act(calls[i].Input, said)
+			marks[i] = fills.act(calls[i].Input, said)
 		} else {
-			marks[i] = recs.open(calls[i].Input, said)
+			marks[i] = queries.open(calls[i].Input, said)
 		}
 	}
 	for i, c := range calls {

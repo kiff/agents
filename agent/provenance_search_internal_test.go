@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"testing"
+
+	"github.com/kiff/agents/model"
 )
 
 // mailRead is a mail the run read from the person's connections, as its tool answered it.
@@ -149,6 +151,51 @@ func TestARecordsValuesAreItsFieldsOrLines(t *testing.T) {
 		slices.Sort(got)
 		if !slices.Equal(got, c.want) {
 			t.Fatalf("%s → %q, want %q", c.text, got, c.want)
+		}
+	}
+}
+
+// viewOf is a run's messages with each result in view answering its call: a shop's page read in the browser and a
+// mail read from the person's connections.
+func viewOf(results map[string]string) []model.Message {
+	var use, res model.Message
+	for _, name := range slices.Sorted(maps.Keys(results)) {
+		use.Blocks = append(use.Blocks, model.Block{Kind: model.ToolUse, CallID: "c-" + name, Tool: name, Input: json.RawMessage(`{}`)})
+		res.Blocks = append(res.Blocks, model.Block{Kind: model.ToolResult, CallID: "c-" + name, Result: results[name]})
+	}
+	return []model.Message{use, res}
+}
+
+// An address's query is matched against the person's records only, never a page read in the browser: a site's
+// own parameters, echoed from its page, are no record. And a query value is found whole in a record only at 4
+// runes or more. A fill's value is matched as before, pages included.
+func TestAnOpensQueryIsMatchedAgainstThePersonsRecordsOnly(t *testing.T) {
+	msgs := viewOf(map[string]string{
+		"browse_read_4vxj": `{"text":"Ink cartridges · Page 2 of 9 · Sort by price · HP 302 black"}`,
+		"mail_read":        `{"subject":"Order 2","ref":"QXZ","body":"Your order ZK-48213-QX ships Monday."}`,
+	})
+	fills, queries := recordsIn(msgs)
+	said := []string{"Find HP 305XL ink"}
+	for _, c := range []struct {
+		name, url string
+		want      map[string]string
+	}{
+		{"a page's own parameters", "https://shop.example/search?page=2&sort=price",
+			map[string]string{"query:page": FromUnknown, "query:sort": FromUnknown}},
+		{"a page's words only", "https://shop.example/search?q=hp+302+black", map[string]string{"query:q": FromUnknown}},
+		{"a mail's value", "https://shop.example/search?q=ZK-48213-QX", map[string]string{"query:q": FromRecords}},
+		{"a mail's 3-rune value, whole", "https://shop.example/search?ref=QXZ", map[string]string{"query:ref": FromUnknown}},
+		{"the request's words", "https://shop.example/search?q=hp+305xl", map[string]string{"query:q": FromRequest}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), said); !maps.Equal(got, c.want) {
+				t.Fatalf("marks %v, want %v", got, c.want)
+			}
+		})
+	}
+	for value, want := range map[string]string{"hp 302 black": FromRecords, "QXZ": FromRecords, "2": FromRecords} {
+		if got := fills.mark(value, nil); got != want {
+			t.Fatalf("a fill of %q = %s, want %s: a fill's records are every result in view", value, got, want)
 		}
 	}
 }
