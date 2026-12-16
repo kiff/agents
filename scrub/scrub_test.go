@@ -19,3 +19,11 @@ func TestTheSameValueGetsTheSameFixture(t *testing.T) {
 		t.Fatalf("got %s, %v", raw, err)
 	}
 }
+
+// A number sent as a JSON number is masked as the same digits in a string are, and read whole, never rounded.
+func TestANumberIsMaskedAsItsDigitsAreAsText(t *testing.T) {
+	raw, err := scrub.New().Raw([]byte(`{"card":4111111111111111,"count":3,"big":12345678901234567890}`))
+	if err != nil || strings.Contains(string(raw), "4111111111111111") || strings.Contains(string(raw), "12345678901234567890") || !strings.Contains(string(raw), `"count":3`) {
+		t.Fatalf("got %s, %v", raw, err)
+	}
+}

@@ -278,3 +278,85 @@ func TestACallTraceCutsAFailureOnACharacter(t *testing.T) {
 	}
 	t.Fatal("no trace")
 }
+
+// A vendor's tool, one whose gateway name is its vendor's (tool.VendorOf), keeps its field names only, whatever the
+// trace lists: its input and answer are a company's data. KIFF's gateway adds those tools mid-conversation, so each call
+// is checked, not the definition at build.
+type vendorTool struct {
+	*fakeTool
+	vendor string
+}
+
+func (v vendorTool) VendorTool() string { return v.vendor }
+
+func TestACallTraceMasksBeforeItCutsAndKeepsNoVendorsDataWhole(t *testing.T) {
+	edge := strings.Repeat("x", agent.CalledInputMax-10) + " ana@customer.example and more"
+	state := &fakeTool{name: "tafs_state", access: tool.Own, result: tool.Result{Text: edge, IsError: true}}
+	sheet := vendorTool{&fakeTool{name: "sheets_read", access: tool.Read, gateway: true, result: tool.Result{Text: `{"rows":[["Ana Ruiz"]]}`}}, "GOOGLESHEETS_READ"}
+	show := &fakeTool{name: "show", access: tool.Own, result: tool.Result{Text: "shown"},
+		schema: json.RawMessage(`{"type":"object","properties":{"secret":{"type":"string","writeOnly":true}}}`)}
+	m := &script{replies: []model.Reply{
+		use("c1", "tafs_state", `{}`),
+		use("c2", "sheets_read", `{"sheet":"s1"}`),
+		use("c3", "show", `{"card":4111111111111111,"by":{"ana@customer.example":"x"},"secret":"hunter2-kept-nowhere"}`),
+		say("Done."),
+	}}
+	policy := session.DefaultPolicy(30 * 24 * time.Hour)
+	policy[session.CallTrace] = session.Rule{Keep: session.Kept, Retention: 30 * 24 * time.Hour}
+	store := memory.New()
+	rec, err := session.NewRecorder(store, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := rec.Open(context.Background(), "t1", "coach", session.KindChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rec.Start(context.Background(), s, "r1", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAgent(m, state, sheet, show)
+	a.Trace = agent.Trace{Whole: []string{"show", "sheets_read"}, Inputs: []string{"tafs_state"}}
+	if _, _, err := agent.Run(context.Background(), a, r, nil, "Go.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.End(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, events, err := store.Read(context.Background(), "t1", s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]session.CallTraceBody{}
+	var all []string
+	for _, e := range events {
+		if e.Kind == session.CallTrace {
+			var b session.CallTraceBody
+			if err := json.Unmarshal(e.Body, &b); err != nil {
+				t.Fatal(err)
+			}
+			got[b.Tool] = b
+			all = append(all, string(e.Body))
+		}
+	}
+	// Masked first, then cut: an address across the cut never leaves a piece no pattern matches.
+	if b := got["tafs_state"]; strings.Contains(b.Error, "ana@") || !strings.Contains(b.Error, "person1@") && !strings.HasSuffix(b.Error, "…") {
+		t.Errorf("the cut failure: %q", b.Error)
+	}
+	// A vendor's tool, though listed whole: field names only.
+	if b := got["sheets_read"]; b.Input != nil || b.Result != "" || len(b.Fields) != 1 || b.Fields[0] != "sheet" || b.ResultBytes == 0 {
+		t.Errorf("the vendor's read: %+v", b)
+	}
+	// A number a person could be paid or reached by is masked as a number too, an object's keys are masked, and a
+	// write-only argument stays hidden.
+	kept := strings.Join(all, "\n")
+	for _, real := range []string{"4111111111111111", "ana@customer.example", "hunter2-kept-nowhere", "Ana Ruiz"} {
+		if strings.Contains(kept, real) {
+			t.Errorf("a trace kept %q: %s", real, kept)
+		}
+	}
+	if !strings.Contains(string(got["show"].Input), "number-fixture-") || !strings.Contains(string(got["show"].Input), "@example.com") {
+		t.Errorf("show's input, masked: %s", got["show"].Input)
+	}
+}
