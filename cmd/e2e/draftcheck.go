@@ -239,6 +239,38 @@ func refusedAnswer(c component, refused string) string {
 	return fmt.Sprintf("[%s %s] %s", c.Type, c.ID, refused)
 }
 
+// noteRefusal counts a draft tafs cloud's check refused, and ends the run
+// when the same refusal comes back after Coach drafted again (I3: a refused
+// card is fixed, not repeated): the same reason code for the same tool, the
+// first one the refusal names in quotes, or the same code alone when it names
+// none. A refusal tells Coach exactly what to draft, so its return is a loop,
+// either Coach not doing what it says or the check refusing what it asked
+// for, and the run says which code and tool at once rather than spending the
+// owner's turns on it (Eval 49720116756's Setup chat: money_cards twice, then
+// money_rules twice, then no result after 14 owner messages).
+func (t *test) noteRefusal(c draftChecked) error {
+	t.draftRefusals = append(t.draftRefusals, c.Code)
+	key := c.Code + " " + refusedTool(c.Answer)
+	if t.refused == nil {
+		t.refused = map[string]bool{}
+	}
+	if t.refused[key] {
+		return fmt.Errorf("the same refusal came back after a redraft (I3): %s on %s, refused twice by tafs cloud's check (%s)", c.Code, cmp.Or(refusedTool(c.Answer), "no tool named"), checkRoute)
+	}
+	t.refused[key] = true
+	return nil
+}
+
+// refusedTool is the first name a refusal's answer quotes, its tool, or "".
+func refusedTool(answer string) string {
+	if _, rest, ok := strings.Cut(answer, `"`); ok {
+		if name, _, ok := strings.Cut(rest, `"`); ok && name != "" {
+			return `"` + name + `"`
+		}
+	}
+	return ""
+}
+
 // refusalsLine is the public log's line for the drafts tafs cloud's check
 // refused this setup, with their reason codes in order (codes carry no data):
 // a first draft refused and a second confirmed would otherwise read as one
