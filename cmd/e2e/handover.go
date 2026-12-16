@@ -94,6 +94,10 @@ func runHandover(ctx context.Context, apiBase, cloudBase string, cfg config, pre
 		return err
 	}
 	taf, err := oneTaf(ctx, cloud, prefix, coach)
+	if errors.Is(err, errNoTaf) {
+		// An account with only Coach gets the one fixture taf the check improves, made here once: later runs find it.
+		taf, err = makeFixture(ctx, testaccount.KIFFSession(apiBase, cfg.session, "", nil, hc), cloud, out)
+	}
 	if err != nil {
 		return err
 	}
@@ -171,6 +175,9 @@ func oneTaf(ctx context.Context, cloud *client, prefix, coach string) (string, e
 			found = append(found, t.ID)
 		}
 	}
+	if prefix == "any" {
+		return "", errNoTaf
+	}
 	if len(found) != 1 {
 		return "", fmt.Errorf("handover: %d tafs start with that id, want one", len(found))
 	}
@@ -221,4 +228,49 @@ func resultWaitsIn(raw []byte) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// errNoTaf is an account with no taf besides Coach: -handover any makes its
+// fixture (makeFixture).
+var errNoTaf = errors.New("handover: this account has no taf besides Coach")
+
+// fixtureName names the one taf -handover makes on an account that has none to
+// improve. It has no tools, no door and no schedule, and never runs on its own.
+const fixtureName = "Hand-over fixture"
+
+// kiffDoer is the part of KIFF's session makeFixture uses.
+type kiffDoer interface {
+	Do(ctx context.Context, method, path string, body any) (testaccount.Answer, error)
+}
+
+// makeFixture makes the test account's fixture taf with the session alone, with no
+// device and no approval key. KIFF confirms a draft with no tools on submit (a taf
+// with nothing to open widens nothing, so there's nothing to sign), and tafs cloud
+// makes a taf from that confirmed draft (POST /v1/tafs with draft_id and
+// claim_secret, unscheduled). It answers the new taf's id.
+func makeFixture(ctx context.Context, k kiffDoer, cloud *client, out io.Writer) (string, error) {
+	d, err := k.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", map[string]any{"agent_id": "handover-fixture", "label": fixtureName, "cards": []any{}, "no_tools": true})
+	if err != nil || d.Err() != nil {
+		return "", errors.New("handover: the fixture's draft at KIFF: not made")
+	}
+	id, _ := d.Body["id"].(string)
+	secret, _ := d.Body["claim_secret"].(string)
+	if st, _ := d.Body["status"].(string); st != "confirmed" || id == "" || secret == "" {
+		return "", fmt.Errorf("handover: the fixture's draft is %q, not confirmed on submit", st)
+	}
+	t, err := cloud.Do(ctx, http.MethodPost, "/v1/tafs", map[string]any{"name": fixtureName, "draft_id": id, "claim_secret": secret,
+		"kickoff": "Say hello in one line. This taf exists only for the hand-over check.", "unscheduled": true})
+	if err != nil || t.Err() != nil {
+		return "", errors.New("handover: the fixture taf at tafs cloud: not made")
+	}
+	var made struct {
+		Taf struct {
+			ID string `json:"id"`
+		} `json:"taf"`
+	}
+	if json.Unmarshal([]byte(t.Raw), &made) != nil || made.Taf.ID == "" {
+		return "", errors.New("handover: tafs cloud answered no fixture taf")
+	}
+	fmt.Fprintf(out, "handover: the account had no taf besides Coach; made %q for the check\n", fixtureName)
+	return made.Taf.ID, nil
 }

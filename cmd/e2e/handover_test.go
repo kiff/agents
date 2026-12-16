@@ -1,6 +1,13 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/kiff/agents/cmd/internal/testaccount"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +61,60 @@ func TestHandoverAskAsksNothingBack(t *testing.T) {
 	for _, want := range []string{"only its summary line", "Change nothing else", "ask me nothing", "01:01 UTC"} {
 		if !strings.Contains(ask, want) {
 			t.Errorf("the ask %q lacks %q", ask, want)
+		}
+	}
+}
+
+// An account whose only taf is Coach is told apart, so -handover makes its fixture.
+func TestOneTafTellsAnAccountWithOnlyCoachApart(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"tafs":[{"id":"taf-coach00000000"}]}`))
+	}))
+	defer srv.Close()
+	cloud := &client{Base: srv.URL, HTTP: srv.Client(), Auth: func(*http.Request, []byte) {}}
+	_, err := oneTaf(context.Background(), cloud, "any", "taf-coach00000000")
+	if !errors.Is(err, errNoTaf) {
+		t.Fatalf("an account with only Coach gave %v, want errNoTaf (the fixture is made)", err)
+	}
+}
+
+// The fixture is made with the session alone: a no-tools draft KIFF confirms on
+// submit, then a taf at tafs cloud from it, unscheduled. A draft KIFF didn't
+// confirm makes no taf (nothing is ever signed here).
+func TestMakeFixtureNeedsNoSignature(t *testing.T) {
+	for _, confirmed := range []bool{true, false} {
+		var draft, taf map[string]any
+		kiffSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&draft)
+			st := "confirmed"
+			if !confirmed {
+				st = "pending_approval"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "drf_1", "claim_secret": "cs_1", "status": st})
+		}))
+		cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&taf)
+			_ = json.NewEncoder(w).Encode(map[string]any{"taf": map[string]any{"id": "taf-fixture0001"}, "session": nil})
+		}))
+		k := &testaccount.Client{Base: kiffSrv.URL, HTTP: kiffSrv.Client(), Auth: func(*http.Request, []byte) {}}
+		cloud := &client{Base: cloudSrv.URL, HTTP: cloudSrv.Client(), Auth: func(*http.Request, []byte) {}}
+		id, err := makeFixture(context.Background(), k, cloud, io.Discard)
+		kiffSrv.Close()
+		cloudSrv.Close()
+		if draft["no_tools"] != true || len(draft["cards"].([]any)) != 0 {
+			t.Errorf("the draft asked for %v, want no tools and no Cards", draft)
+		}
+		if !confirmed {
+			if err == nil || taf != nil {
+				t.Errorf("a draft KIFF didn't confirm made taf %v (err %v)", taf, err)
+			}
+			continue
+		}
+		if err != nil || id != "taf-fixture0001" {
+			t.Fatalf("made %q, %v", id, err)
+		}
+		if taf["name"] != fixtureName || taf["unscheduled"] != true || taf["draft_id"] != "drf_1" || taf["claim_secret"] != "cs_1" {
+			t.Errorf("tafs cloud was asked %v", taf)
 		}
 	}
 }
