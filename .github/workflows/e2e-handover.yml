@@ -35,4 +35,5 @@ jobs:
         env:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
         run: go run ./cmd/e2e -handover any
