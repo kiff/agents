@@ -331,3 +331,47 @@ func recording(t *testing.T) *session.Recording {
 }
 
 var _ model.Model = (*coachreplay.Model)(nil)
+
+// A session whose calls have expired still replays from its kept traces (session.CallTrace): a call kept whole
+// replays as it was, and one kept only in part is Partial, so its input stands for itself and what came back isn't
+// compared.
+func TestACallTraceReplaysWhenItsCallHasExpired(t *testing.T) {
+	var seq int64
+	ev := func(kind session.EventKind, body any) session.Event {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seq++
+		return session.Event{Run: "r1", Seq: seq, Kind: kind, Body: b}
+	}
+	events := []session.Event{
+		ev(session.OwnerMessage, agent.TextBody{Text: "Set up my invoices taf"}),
+		ev(session.CallTrace, session.CallTraceBody{CallID: "c1", Tool: "tafs_state", Input: json.RawMessage(`{}`), Result: `{"tafs":[]}`}),
+		ev(session.AgentMessage, agent.TextBody{Text: "You have no taf yet."}),
+		ev(session.CallTrace, session.CallTraceBody{CallID: "c2", Tool: "app_look", Fields: []string{"url"}, ResultBytes: 812}),
+		ev(session.CallTrace, session.CallTraceBody{CallID: "c3", Tool: "taf_dial", Fields: []string{"to"}, IsError: true, Error: "refused: other_app_first"}),
+		// A trace next to its kept call adds nothing: the call and its result are read once.
+		ev(session.ToolCall, agent.ToolCallBody{CallID: "c4", Tool: "taf_check", Input: json.RawMessage(`{"taf":"t"}`)}),
+		ev(session.ToolResult, agent.ToolResultBody{CallID: "c4", Tool: "taf_check", Result: tool.Result{Text: "ok"}}),
+		ev(session.CallTrace, session.CallTraceBody{CallID: "c4", Tool: "taf_check", Fields: []string{"taf"}, ResultBytes: 2}),
+	}
+	r, err := coachreplay.FromEvents(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Turns) != 3 {
+		t.Fatalf("turns = %d (%+v), want 3: the state read, the text with its two calls, the check", len(r.Turns), r.Turns)
+	}
+	if c := r.Turns[0].Calls; len(c) != 1 || c[0].Partial || !strings.HasPrefix(string(c[0].Result), "{") || !strings.Contains(string(r.State), `"tafs"`) {
+		t.Fatalf("turn 1 = %+v (state %s), want the state read kept whole, its answer the state", r.Turns[0], r.State)
+	}
+	t2 := r.Turns[1]
+	if t2.Text != "You have no taf yet." || len(t2.Calls) != 2 || !t2.Calls[0].Partial || string(t2.Calls[0].Input) != `{"url":null}` ||
+		!t2.Calls[1].IsError || t2.Calls[1].Text() != "refused: other_app_first" {
+		t.Fatalf("turn 2 = %+v, want the text, then the look and the refused dial, each in part", t2)
+	}
+	if c := r.Turns[2].Calls; len(c) != 1 || c[0].Partial || c[0].Text() != "ok" {
+		t.Fatalf("turn 3 = %+v, want the kept check once, whole", r.Turns[2])
+	}
+}

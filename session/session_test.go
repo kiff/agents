@@ -588,3 +588,27 @@ func TestShownLeavesOutWhatOnlyTheRunnerReads(t *testing.T) {
 		t.Fatal("only a kept read is the runner's alone")
 	}
 }
+
+// call_trace is kept only by a policy that names it: left out, nothing is written; it may be kept for a time, never
+// until idle.
+func TestACallTraceRuleIsTheDefinitions(t *testing.T) {
+	p := session.DefaultPolicy(30 * 24 * time.Hour)
+	if got := p.Rule(session.CallTrace); got.Keep != session.Never {
+		t.Fatalf("left out, a trace is %+v, want never", got)
+	}
+	p[session.CallTrace] = session.Rule{Keep: session.Kept, Retention: 30 * 24 * time.Hour}
+	if err := p.Check(); err != nil {
+		t.Fatalf("a kept trace: %v", err)
+	}
+	p[session.CallTrace] = session.Rule{Keep: session.UntilIdle, Retention: time.Hour, Max: time.Hour}
+	if err := p.Check(); err == nil {
+		t.Fatal("a trace kept until idle was taken")
+	}
+	// Kept with no retention is kept for good, and past the ruled 30 days is too long: both refused.
+	for _, r := range []time.Duration{0, session.MaxTraceRetention + time.Hour} {
+		p[session.CallTrace] = session.Rule{Keep: session.Kept, Retention: r}
+		if err := p.Check(); err == nil {
+			t.Fatalf("a trace kept for %v was taken", r)
+		}
+	}
+}

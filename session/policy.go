@@ -33,6 +33,9 @@ type Rule struct {
 	Max       time.Duration `json:",omitzero"`
 }
 
+// MaxTraceRetention is the longest a call trace may be kept (CallTrace): the ruled 30 days.
+const MaxTraceRetention = 30 * 24 * time.Hour
+
 // valid reports whether r is a rule kind may have.
 func (r Rule) valid(kind EventKind) bool {
 	switch {
@@ -42,6 +45,10 @@ func (r Rule) valid(kind EventKind) bool {
 		return kind == KeptRead && r.Retention > 0 && r.Max >= r.Retention
 	case kind == KeptRead && r.Keep == Kept:
 		return false // what a tool read is never kept for good
+	case kind == CallTrace && r.Keep == UntilEnd:
+		return false // a trace is what outlives its run, or nothing
+	case kind == CallTrace && r.Keep == Kept && (r.Retention <= 0 || r.Retention > MaxTraceRetention):
+		return false // a trace is kept for a while, never for good: at most MaxTraceRetention
 	}
 	return r.Max == 0 && (r.Retention == 0 || r.Keep == Kept)
 }
@@ -84,7 +91,7 @@ func (p Policy) Rule(kind EventKind) Rule {
 	if r, ok := p[kind]; ok {
 		return r
 	}
-	if kind == KeptRead {
+	if kind == KeptRead || kind == CallTrace {
 		return Rule{Keep: Never}
 	}
 	if d, ok := Defaulted[kind]; ok {

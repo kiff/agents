@@ -284,6 +284,11 @@ own decisions stay in app.kiff.dev, linked from here, not copied.
   `AGENTS_SEALING_KMS_KEY`, else a secret of its own), used while the chat goes on (its `Retention`,
   idle) and never longer than its `Max` after the read; a disconnected tool's
   reads aren't used. No view of a session shows them. Each comes with its age.
+- **A call's trace** can be kept after the run (`call_trace`, with the
+  `Kept` rule and the definition's `trace`): what a definition names in its
+  trace as its own is kept whole, anything else only its field names and
+  sizes, so what outlives the run is what may be logged. A replay reads it
+  once the call has expired.
 - **Where things stand now**: a tool that holds what it made outside the
   chat (planque's grants, the drafts the setup agent submitted) says, at the
   start of each run, where each one the chat's components name stands, from

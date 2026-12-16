@@ -46,6 +46,18 @@ of its eight kinds):
 - `keep.kept_read`, `{ "Keep": 3, "Retention": <idle>, "Max": <at most> }`
   (`UntilIdle`), keeps what a chat read for its next messages, sealed. Left
   out, nothing is kept.
+- `keep.call_trace`, `{ "Keep": 2, "Retention": <how long> }` (`Kept`), keeps a
+  trace of each tool call for after the run, scrubbed by `trace`:
+  `{ "whole": [<tool>…], "inputs": [<tool>…] }`. A tool in `whole` keeps its
+  input and result as they were, one in `inputs` its input and its result's
+  size; any other keeps its input's field names and its result's size. A
+  failure of a tool in `whole` or `inputs` keeps its words' start (512 bytes);
+  any other's keeps only that it failed, never its words. An input argument the tool's schema marks
+  write-only stays hidden. Whatever is kept is masked first (`scrub`, the
+  replays' own shapes): an address, a phone or card number, an IBAN, a uuid or
+  a token-shaped string becomes a fixture value, field names included. Name in `whole` and `inputs` only tools whose content is the agent's own, never a read of a company's data: a vendor's tool (its gateway name is its vendor's) keeps its field names only whatever the trace lists, checked each call, since KIFF's gateway adds those tools mid-conversation. Left out, nothing is kept,
+  whatever `trace` says; `UntilEnd` is refused, and so is a `Retention` of 0 (for good) or past 30 days (`session.MaxTraceRetention`). A replay reads a trace once its
+  call has expired (`coachreplay`, `Call.Partial`).
 - Kinds a `keep` leaves out take another kind's rule (`session.Defaulted`):
   `component`, `trial_write`, `call_ref`, `summary`, `called`, `answered` and
   `own_refused` are kept like `agent_message`. `own_refused` is a call to the

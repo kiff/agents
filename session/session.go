@@ -185,6 +185,14 @@ const (
 	// goes on (UntilIdle), sealed (kiff/agents#172). It never leaves the
 	// runner: a session's events as the API shows them leave it out.
 	KeptRead EventKind = "kept_read"
+	// CallTrace is one call a run made and what came of it, scrubbed
+	// (CallTraceBody), kept only by a policy that names it: the call's own
+	// events go with their run, since a read's result can carry a company's
+	// customer data, so this is what lets a conversation be read back, and
+	// replayed, after its runs ended. What it keeps of each call is the
+	// definition's (agent.Trace): the input and the result whole only for the
+	// tools it names, otherwise the input's field names and the result's size.
+	CallTrace EventKind = "call_trace"
 	// Called is one call a run made to a tool outside the agent and what came
 	// of it, in words (agent.CalledBody), kept like the agent's messages: a
 	// chat's next runs read it, after the call's own events are gone. A view
@@ -222,7 +230,7 @@ var EventKinds = []EventKind{OwnerMessage, AgentMessage, ToolCall, ToolResult, R
 // it keeps working. A component, a trial's write, a call's reference and a
 // summary, a call's outcome (Called), an own tool's refusal (OwnRefused) and a run's result are kept like the agent's messages. A KeptRead left out is not
 // written at all (Policy.Rule).
-var Defaulted = map[EventKind]EventKind{Component: AgentMessage, TrialWrite: AgentMessage, CallRef: AgentMessage, Summary: AgentMessage, KeptRead: KeptRead, Called: AgentMessage, Answered: AgentMessage, OwnRefused: AgentMessage, Result: AgentMessage}
+var Defaulted = map[EventKind]EventKind{CallTrace: CallTrace, Component: AgentMessage, TrialWrite: AgentMessage, CallRef: AgentMessage, Summary: AgentMessage, KeptRead: KeptRead, Called: AgentMessage, Answered: AgentMessage, OwnRefused: AgentMessage, Result: AgentMessage}
 
 // Event is one thing that happened in a run. Seq numbers a run's events from
 // 1, without gaps, and is set by the Recording, the run's only writer. Expires
@@ -268,6 +276,21 @@ func SortEvents(events []Event) {
 	slices.SortFunc(events, func(a, b Event) int {
 		return cmp.Or(first[a.Run].time.Compare(first[b.Run].time), cmp.Compare(a.Run, b.Run), cmp.Compare(a.Seq, b.Seq))
 	})
+}
+
+// CallTraceBody is the body of a CallTrace event: one call, scrubbed. Input is
+// the call's input whole, or else Fields its top-level field names; Result is
+// its result's text whole, or else ResultBytes its size. A failure keeps its
+// words (Error), cut as a Called line's input is.
+type CallTraceBody struct {
+	CallID      string          `json:"call_id"`
+	Tool        string          `json:"tool"`
+	Input       json.RawMessage `json:"input,omitempty"`
+	Fields      []string        `json:"fields,omitempty"`
+	Result      string          `json:"result,omitempty"`
+	ResultBytes int             `json:"result_bytes,omitempty"`
+	IsError     bool            `json:"is_error,omitempty"`
+	Error       string          `json:"error,omitempty"`
 }
 
 // KeptReadBody is the body of a KeptRead event, before it is sealed: one

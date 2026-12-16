@@ -63,6 +63,14 @@ func TestCheckRefuses(t *testing.T) {
 		"too many deferred tool prefixes": func(d *registry.Definition) {
 			d.DeferredTools = slices.Repeat([]string{"tafs_"}, registry.MaxDeferred+1)
 		},
+		"an empty trace tool": func(d *registry.Definition) { d.Trace.Inputs = []string{""} },
+		"a trace tool kept whole and as input": func(d *registry.Definition) {
+			d.Trace = agent.Trace{Whole: []string{"taf_run"}, Inputs: []string{"taf_run"}}
+		},
+		"a trace tool named twice": func(d *registry.Definition) { d.Trace.Whole = []string{"taf_run", "taf_run"} },
+		"too many trace tools": func(d *registry.Definition) {
+			d.Trace.Inputs = slices.Repeat([]string{"app_look"}, registry.MaxTrace+1)
+		},
 	}
 	if err := registrytest.Definition("t1", "payouts").Check(); err != nil {
 		t.Fatalf("the valid definition is refused: %v", err)
@@ -771,4 +779,20 @@ func TestTheStartSplitsTheGatewaysHandshake(t *testing.T) {
 	}
 	// Without a marker, Mark does nothing.
 	session.Mark(context.Background(), "nothing")
+}
+
+func TestBuildCarriesTheDefinitionsTrace(t *testing.T) {
+	f := newFixture(t)
+	d := registrytest.Definition("t1", "payouts")
+	d.Trace = agent.Trace{Whole: []string{"memory_t1_payouts"}, Inputs: []string{"stripe_refund"}}
+	if err := f.agents.Put(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := f.b.Build(ctx, "t1", "payouts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(a.Trace.Whole, d.Trace.Whole) || !slices.Equal(a.Trace.Inputs, d.Trace.Inputs) {
+		t.Fatalf("built trace %+v, want the definition's %+v", a.Trace, d.Trace)
+	}
 }
