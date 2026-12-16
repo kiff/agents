@@ -389,7 +389,28 @@ func cloneBlocks(blocks []model.Block) []model.Block {
 // resolved. The run is RUNNING under a lease that ends LeaseGrace past the
 // deadline. Of two invocations claiming one run, one wins; the other gets
 // ErrConflict, or ErrTransition once the run has moved on.
+//
+// A claim whose write loses to another write reads the run again and tries
+// once more (ClaimTries in all): the write that won may be no claim at all,
+// such as an answer recorded on the run in the same instant, and then nobody
+// else would run it until the sweep. A claim that did win is seen on that read
+// (RUNNING: ErrTransition), so trying again never takes a run another
+// invocation holds.
 func Claim(ctx context.Context, runs Runs, tenant, id, claim string, deadline, now time.Time) (Run, error) {
+	for try := 1; ; try++ {
+		r, err := claimOnce(ctx, runs, tenant, id, claim, deadline, now)
+		if errors.Is(err, ErrConflict) && try < ClaimTries {
+			continue
+		}
+		return r, err
+	}
+}
+
+// ClaimTries bounds how many times Claim reads and writes a run that keeps
+// changing under it.
+const ClaimTries = 3
+
+func claimOnce(ctx context.Context, runs Runs, tenant, id, claim string, deadline, now time.Time) (Run, error) {
 	r, err := runs.Get(ctx, tenant, id)
 	if err != nil {
 		return Run{}, err
