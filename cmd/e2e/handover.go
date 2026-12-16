@@ -140,10 +140,12 @@ func runHandover(ctx context.Context, apiBase, cloudBase string, cfg config, pre
 	return nil
 }
 
-// oneTaf is the account's one taf whose id starts with prefix, never Coach.
+// oneTaf is the account's one taf whose id starts with prefix, never Coach;
+// with "any", its first taf that isn't Coach (the workflow takes no input, so
+// its public log never names one).
 func oneTaf(ctx context.Context, cloud *client, prefix, coach string) (string, error) {
-	if len(prefix) < 8 {
-		return "", errors.New("-handover: give at least 8 characters of the taf's id")
+	if prefix != "any" && len(prefix) < 8 {
+		return "", errors.New("-handover: give at least 8 characters of the taf's id, or any")
 	}
 	a, err := cloud.Do(ctx, http.MethodGet, "/v1/tafs", nil)
 	if err != nil || a.Err() != nil {
@@ -159,7 +161,13 @@ func oneTaf(ctx context.Context, cloud *client, prefix, coach string) (string, e
 	}
 	var found []string
 	for _, t := range list.Tafs {
-		if strings.HasPrefix(t.ID, prefix) && t.ID != coach {
+		if t.ID == "" || t.ID == coach {
+			continue
+		}
+		if prefix == "any" {
+			return t.ID, nil
+		}
+		if strings.HasPrefix(t.ID, prefix) {
 			found = append(found, t.ID)
 		}
 	}
