@@ -42,6 +42,10 @@ func TestEveryComponentIsShown(t *testing.T) {
 			`{"id":"limit","text":"How much a day before it asks you?","options":[{"value":"10000","label":"100 €"},{"value":"25000","label":"250 €"}],"note":"Each refund over 50 € already waits for you."},` +
 			`{"id":"tools","text":"What may it do?","multi":true,"options":[{"value":"refund","label":"Refund"},{"value":"read","label":"Look up payments"}]}]}`,
 		`{"type":"approval","id":"connect-stripe","grant":"grt_AbC-1","draft":"draft_9"}`,
+		// A ways question offers the four ways to pay, each once, in any order: tafs cloud counts it as the ways
+		// question (rules.ts waysQuestionOf), so the owner is asked once. Two orders, since neither side checks one.
+		`{"type":"questions","id":"ways-card","text":"How should it pay?","questions":[{"id":"ways","text":"How should it pay?","multi":true,"options":[{"value":"shop_system","label":"A"},{"value":"card_on_page","label":"B"},{"value":"chrome_ready","label":"C"},{"value":"shop_page","label":"D"}]}]}`,
+		`{"type":"questions","id":"ways-card","text":"How should it pay?","questions":[{"id":"ways","text":"How should it pay?","multi":true,"options":[{"value":"shop_page","label":"D"},{"value":"chrome_ready","label":"C"},{"value":"card_on_page","label":"B"},{"value":"shop_system","label":"A"}]}]}`,
 		// A taf with no app: its draft alone (submit with no_tools), which tafs cloud checks has no Card.
 		`{"type":"approval","id":"store-watch","draft":"draft_10"}`,
 		`{"type":"sign_in","id":"connect-stripe","grant":"grt_AbC-1","service":"mcp.stripe.com"}`,
@@ -135,6 +139,16 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"yes":"Y"}`: `has no field "yes"`,
 		// Rules on a confirm say where they go, so one retry fixes it (Eval 19, intros: refused 3 times).
 		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Agree"},{"value":"n","label":"N"}],"rules":[{"tool":"t","over":"ask"}]}`: `on a notice of their own (type notice, with rules), then a confirm with agrees`,
+		// An Agree that names no rules notice agrees to nothing the owner can read: every app draws it as "the rules didn't
+		// come through", so it's refused here and Coach shows the notice with its rules and a confirm that names it.
+		`{"type":"confirm","id":"a","text":"Agree?","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change"}]}`: `set agrees to the id of the rules notice`,
+		// A ways question offers the four ways, each once: one that offers some leaves the owner's pick to the agent, and
+		// tafs cloud counts only the four (rules.ts waysQuestionOf), so the owner would be asked twice.
+		`{"type":"questions","id":"a","text":"?","questions":[{"id":"ways","text":"How should it pay?","multi":true,"options":[{"value":"shop_system","label":"A"},{"value":"card_on_page","label":"B"}]}]}`: `offers all four ways`,
+		// One way alone, and the four with a fifth option: neither is the ways question tafs cloud counts, so each
+		// would ask the owner again.
+		`{"type":"questions","id":"a","text":"?","questions":[{"id":"ways","text":"How should it pay?","options":[{"value":"chrome_ready","label":"C"},{"value":"other","label":"Other"}]}]}`:                                                                                                                         `offers all four ways`,
+		`{"type":"questions","id":"a","text":"?","questions":[{"id":"ways","text":"How should it pay?","multi":true,"options":[{"value":"shop_system","label":"A"},{"value":"card_on_page","label":"B"},{"value":"chrome_ready","label":"C"},{"value":"shop_page","label":"D"},{"value":"other","label":"Other"}]}]}`: `offers all four ways`,
 		`{"type":"sign_in","id":"a","grant":"grt_1"}`:                                             "service is",
 		`{"type":"result","id":"a","text":"done"}`:                                                "taf.agent",
 		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1"},"text":"done"}`: "taf.kickoff",

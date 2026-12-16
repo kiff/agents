@@ -75,6 +75,22 @@ type Rule struct {
 // (contract.CardPurchase.Ways; tafs's contracts/payment-ways.json).
 var PayWays = []string{"shop_system", "card_on_page", "chrome_ready", "shop_page"}
 
+// checkWaysQuestion refuses a question that offers some of the ways to pay but not all four: the owner picks among
+// them all, never among the agent's pick, and tafs cloud counts only a question offering the four as the ways
+// question, so a narrower one would ask the owner again. A question naming none of them is any other question.
+func checkWaysQuestion(q Question) error {
+	offered := 0
+	for _, o := range q.Options {
+		if slices.Contains(PayWays, o.Value) {
+			offered++
+		}
+	}
+	if offered == 0 || (offered == len(PayWays) && len(q.Options) == len(PayWays)) {
+		return nil
+	}
+	return fmt.Errorf("question %s offers all four ways or none: a ways question's options are exactly %s, each once and nothing else, whatever fits this shop; the owner picks", q.ID, strings.Join(PayWays, ", "))
+}
+
 // Address is a delivery address in the shape of KIFF's Card (contract.CardAddress): line1, postal_code, city and
 // country (ISO 3166-1 alpha-2, as KIFF reads it) always; name, line2 and region only when the owner gave them.
 type Address struct {
@@ -280,6 +296,11 @@ func checkWays(i int, r Rule, name string) error {
 // option the owner taps to agree.
 func checkAgrees(agrees string, options []Option) error {
 	if agrees == "" {
+		// An Agree with no notice named agrees to nothing the owner can read: every app draws it as rules that didn't
+		// come through. It's refused here, so the agent shows the notice with its rules and a confirm naming it.
+		if slices.ContainsFunc(options, func(o Option) bool { return o.Value == Agree }) {
+			return fmt.Errorf("a confirm with an option %q agrees to rules: set agrees to the id of the rules notice (type notice, with rules) shown before it, and show that notice first if it wasn't", Agree)
+		}
 		return nil
 	}
 	if !idPattern.MatchString(agrees) {
