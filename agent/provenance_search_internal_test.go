@@ -175,13 +175,13 @@ func viewOf(results map[string]string) []model.Message {
 	return []model.Message{use, res}
 }
 
-// An address's query is matched against the person's records only, never a page read in the browser: a site's
-// own parameters, echoed from its page, are no record. And a query value is found whole in a record only at 4
-// runes or more. A fill's value is matched as before, pages included.
-func TestAnOpensQueryIsMatchedAgainstThePersonsRecordsOnly(t *testing.T) {
+// An open's query is matched against every result in view, a browser's pages too (one read with the person's
+// session holds their records), but found whole only at 4 runes or more: a site's own "2" is no record.
+func TestAnOpensQueryIsMatchedAgainstEveryResultWithAFloor(t *testing.T) {
 	msgs := viewOf(map[string]string{
 		"browse_read_4vxj": `{"text":"Ink cartridges · Page 2 of 9 · Sort by price · HP 302 black"}`,
 		"mail_read":        `{"subject":"Order 2","ref":"QXZ","body":"Your order ZK-48213-QX ships Monday."}`,
+		"browse_read_acct": `{"text":"Your orders · ZK-77310-AB delivered"}`,
 	})
 	fills, queries := recordsIn(msgs)
 	said := []string{"Find HP 305XL ink"}
@@ -189,9 +189,9 @@ func TestAnOpensQueryIsMatchedAgainstThePersonsRecordsOnly(t *testing.T) {
 		name, url string
 		want      map[string]string
 	}{
-		{"a page's own parameters", "https://shop.example/search?page=2&sort=price",
-			map[string]string{"query:page": FromUnknown, "query:sort": FromUnknown}},
-		{"a page's words only", "https://shop.example/search?q=hp+302+black", map[string]string{"query:q": FromUnknown}},
+		{"a page's own page number", "https://shop.example/search?page=2", map[string]string{"query:page": FromUnknown}},
+		{"a page's words (a signed-in page holds the person's records)", "https://shop.example/search?q=hp+302+black", map[string]string{"query:q": FromRecords}},
+		{"an order number read on a signed-in account page", "https://other.example/search?q=ZK-77310-AB", map[string]string{"query:q": FromRecords}},
 		{"a mail's value", "https://shop.example/search?q=ZK-48213-QX", map[string]string{"query:q": FromRecords}},
 		{"a mail's 3-rune value, whole", "https://shop.example/search?ref=QXZ", map[string]string{"query:ref": FromUnknown}},
 		{"the request's words", "https://shop.example/search?q=hp+305xl", map[string]string{"query:q": FromRequest}},

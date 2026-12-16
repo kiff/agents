@@ -583,9 +583,10 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   arguments, never in them. So does each value a browser open's address carries in its query (planque's
   `browse_open`, its `url`), decoded as the site reads it (`+` a space), by `query:` and the parameter's name
   (`agent.QueryMark`, `query:q`); an empty value isn't marked, and a value in the address's path isn't either (no
-  mark is `unknown`). A query value is matched against the person's records only, the results of tools that aren't
-  a browser's (named `browse_...`), never a page read in the browser, and is found whole in one only at 4 runes or
-  more: a site's own `page=2` or `sort=price`, echoed from its page, is no record (`agent.recordsIn`). The names
+  mark is `unknown`). A query value is matched against the same results in view as a fill's, pages read in the browser
+  included (a page read with the person's session holds their records, and nothing yet tells it from a signed-out
+  read), and is found whole in one only at 4 runes or more: a site's own `page=2`, echoed from its page, is no
+  record (`agent.recordsIn`). The names
   are those of kiff/tafs `vectors/protect-categories.json`:
   - `request`: the whole value is in the person's own words in this run, on token edges (case, runs of white
     space and Unicode's composed form aside; "dune" isn't in "dunes");
@@ -596,7 +597,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   - `unknown`: anything else: a value the model composed, translated, shortened or joined, an empty one, or a
     sealed sign-in's; and every fill's value, the person's words too, once the results in view hold more than
     `agent.MaxRecords` (10,000) values. Past that cap, every non-empty query value of an open is `records`
-    instead, the person's words too, so KIFF asks.
+    instead, the person's words too, so KIFF raises the open to irreversible (cloud's `browse_open` rule).
   
   Two fills of one ref carry the stricter mark (`unknown`, then `records`, then `request`); two values of one
   query parameter carry `records`, then `unknown`, then `request`, since `records` is the mark KIFF raises an open

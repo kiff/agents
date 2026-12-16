@@ -342,39 +342,27 @@ func wholeIn(v, s string) bool {
 func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) }
 
 // seenIn is the text of every tool result in msgs: what the run has in view that a typed value may have come
-// from (a result already cleared from view is a line saying so, and matches nothing). people is those of the
-// tools that aren't a browser's (named browse_..., on any connection): the person's records, as an address's
-// query is matched against them, since a page read in a browser is a site's words, which a search echoes
-// (page=2, sort=price) and a record's value never needs to come from. A result whose call isn't in msgs is
-// counted as theirs.
-func seenIn(msgs []model.Message) (all, people []string) {
-	tools := map[string]string{}
+// from (a result already cleared from view is a line saying so, and matches nothing). A page read in a browser
+// counts as well: a page read with the person's session (an order history, an account page) holds their
+// records, and nothing yet tells a signed-in read from a signed-out one, so every page counts.
+func seenIn(msgs []model.Message) []string {
+	var all []string
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
-			if b.Kind == model.ToolUse {
-				tools[b.CallID] = b.Tool
+			if b.Kind == model.ToolResult && b.Result != "" {
+				all = append(all, b.Result)
 			}
 		}
 	}
-	for _, m := range msgs {
-		for _, b := range m.Blocks {
-			if b.Kind != model.ToolResult || b.Result == "" {
-				continue
-			}
-			all = append(all, b.Result)
-			if !strings.HasPrefix(tools[b.CallID], "browse_") {
-				people = append(people, b.Result)
-			}
-		}
-	}
-	return all, people
+	return all
 }
 
-// recordsIn are the records a browser act's typed values are matched against (every tool result in view), and
-// those an open's query values are (the person's alone, a value of minHeld runes or more found whole).
+// recordsIn are the records a browser act's typed values are matched against, and those an open's query values
+// are: the same tool results in view, an open's found whole in one only at minHeld runes or more, so a site's own
+// "2" or "fr" echoed from its page is no record.
 func recordsIn(msgs []model.Message) (fills, queries records) {
-	all, people := seenIn(msgs)
-	queries = recordsOf(people)
+	all := seenIn(msgs)
+	queries = recordsOf(all)
 	queries.whole = minHeld
 	return recordsOf(all), queries
 }
