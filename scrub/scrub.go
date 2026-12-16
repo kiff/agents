@@ -5,6 +5,7 @@
 package scrub
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -65,6 +66,12 @@ func (s *Scrubber) Value(v any) any {
 	switch x := v.(type) {
 	case string:
 		return s.Text(x)
+	case json.Number:
+		// A number a person could be paid or reached by is masked as one in a string is (it becomes the fixture's string).
+		if t := s.Text(x.String()); t != x.String() {
+			return t
+		}
+		return x
 	case []any:
 		for i := range x {
 			x[i] = s.Value(x[i])
@@ -85,8 +92,11 @@ func (s *Scrubber) Raw(b json.RawMessage) (json.RawMessage, error) {
 	if len(b) == 0 {
 		return b, nil
 	}
+	// Numbers as written (UseNumber), so a long one is read whole, never rounded, and masked as text would be.
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
 	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
+	if err := dec.Decode(&v); err != nil {
 		return nil, err
 	}
 	return json.Marshal(s.Value(v))

@@ -25,8 +25,11 @@ type Trace struct {
 // no rule for session.CallTrace, nothing is written. An input argument the tool's schema marks write-only stays
 // hidden, as on a Called line.
 func recordTrace(rec *session.Recording, trace Trace, t tool.Tool, call model.Block, result tool.Result) error {
-	whole := slices.Contains(trace.Whole, call.Tool)
-	kept := whole || slices.Contains(trace.Inputs, call.Tool)
+	// A vendor's tool (its gateway name is its vendor's) keeps its field names only, whatever the trace lists: its input
+	// and answer are a company's data. Checked each call, since KIFF's gateway adds a vendor's tools mid-conversation.
+	vendor := tool.VendorOf(t) != ""
+	whole := !vendor && slices.Contains(trace.Whole, call.Tool)
+	kept := whole || !vendor && slices.Contains(trace.Inputs, call.Tool)
 	b := session.CallTraceBody{CallID: call.CallID, Tool: call.Tool, IsError: result.IsError}
 	// What's kept outlives the run: an address, a number or a secret-shaped string is masked wherever it is (scrub).
 	s := scrub.New()
@@ -54,7 +57,8 @@ func recordTrace(rec *session.Recording, trace Trace, t tool.Tool, call model.Bl
 	// A failure's words only for a tool the trace keeps: any other's error is recorded as what it is, never its words,
 	// since a vendor's error can carry a customer's name that no mask finds.
 	if result.IsError && kept {
-		b.Error = s.Text(cutText(result.Text, CalledInputMax))
+		// Masked, then cut: a cut inside a value would leave a piece no pattern matches.
+		b.Error = cutText(s.Text(result.Text), CalledInputMax)
 	}
 	return rec.Record(session.CallTrace, b)
 }

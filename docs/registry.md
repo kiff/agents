@@ -55,8 +55,7 @@ of its eight kinds):
   any other's keeps only that it failed, never its words. An input argument the tool's schema marks
   write-only stays hidden. Whatever is kept is masked first (`scrub`, the
   replays' own shapes): an address, a phone or card number, an IBAN, a uuid or
-  a token-shaped string becomes a fixture value, field names included. Name in `whole` only tools whose content is the
-  agent's own, never a read of a company's data. Left out, nothing is kept,
+  a token-shaped string becomes a fixture value, field names included. Name in `whole` and `inputs` only tools whose content is the agent's own, never a read of a company's data: a vendor's tool (its gateway name is its vendor's) keeps its field names only whatever the trace lists, checked each call, since KIFF's gateway adds those tools mid-conversation. Left out, nothing is kept,
   whatever `trace` says; `UntilEnd` is refused, and so is a `Retention` of 0 (for good) or past 30 days (`session.MaxTraceRetention`). A replay reads a trace once its
   call has expired (`coachreplay`, `Call.Partial`).
 - Kinds a `keep` leaves out take another kind's rule (`session.Defaulted`):
