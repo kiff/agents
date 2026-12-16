@@ -118,3 +118,19 @@ func TestMakeFixtureNeedsNoSignature(t *testing.T) {
 		}
 	}
 }
+
+// A fixture KIFF refuses says why: its status and code reach the run's red line,
+// so a refusal is read from the run, not guessed.
+func TestMakeFixtureSaysKIFFsRefusal(t *testing.T) {
+	kiffSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "approval_key_required"})
+	}))
+	defer kiffSrv.Close()
+	k := &testaccount.Client{Base: kiffSrv.URL, HTTP: kiffSrv.Client(), Auth: func(*http.Request, []byte) {}}
+	cloud := &client{Base: "http://127.0.0.1:1", HTTP: http.DefaultClient, Auth: func(*http.Request, []byte) {}}
+	_, err := makeFixture(context.Background(), k, cloud, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "approval_key_required") {
+		t.Fatalf("a refused draft gave %v, want its status and code", err)
+	}
+}

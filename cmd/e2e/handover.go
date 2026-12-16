@@ -258,8 +258,11 @@ type kiffDoer interface {
 // claim_secret, unscheduled). It answers the new taf's id.
 func makeFixture(ctx context.Context, k kiffDoer, cloud *client, out io.Writer) (string, error) {
 	d, err := k.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", map[string]any{"agent_id": "handover-fixture", "label": fixtureName, "cards": []any{}, "no_tools": true})
-	if err != nil || d.Err() != nil {
-		return "", errors.New("handover: the fixture's draft at KIFF: not made")
+	if err != nil {
+		return "", fmt.Errorf("handover: the fixture's draft at KIFF: not sent: %v", err)
+	}
+	if d.Err() != nil {
+		return "", fmt.Errorf("handover: the fixture's draft at KIFF: %v", d.Err())
 	}
 	id, _ := d.Body["id"].(string)
 	secret, _ := d.Body["claim_secret"].(string)
@@ -268,8 +271,11 @@ func makeFixture(ctx context.Context, k kiffDoer, cloud *client, out io.Writer) 
 	}
 	t, err := cloud.Do(ctx, http.MethodPost, "/v1/tafs", map[string]any{"name": fixtureName, "draft_id": id, "claim_secret": secret,
 		"kickoff": "Say hello in one line. This taf exists only for the hand-over check.", "unscheduled": true})
-	if err != nil || t.Err() != nil {
-		return "", errors.New("handover: the fixture taf at tafs cloud: not made")
+	if err != nil {
+		return "", fmt.Errorf("handover: the fixture taf at tafs cloud: not sent: %v", err)
+	}
+	if t.Err() != nil {
+		return "", fmt.Errorf("handover: the fixture taf at tafs cloud: %v", t.Err())
 	}
 	var made struct {
 		Taf struct {
