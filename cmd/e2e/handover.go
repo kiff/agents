@@ -100,11 +100,11 @@ func runHandover(ctx context.Context, apiBase, cloudBase string, cfg config, pre
 		if cfg.phone == "" {
 			return errors.New("handover: this account has no taf besides Coach, and making its fixture needs E2E_PHONE_KEY")
 		}
-		pk, perr := testaccount.ParsePhone(cfg.phone)
-		if perr != nil {
-			return perr
+		k, kerr := fixtureSession(ctx, apiBase, cfg.session, cfg.phone, hc)
+		if kerr != nil {
+			return kerr
 		}
-		taf, err = makeFixture(ctx, testaccount.KIFFSession(apiBase, cfg.session, "", pk, hc), cloud, out)
+		taf, err = makeFixture(ctx, k, cloud, out)
 	}
 	if err != nil {
 		return err
@@ -258,8 +258,11 @@ type kiffDoer interface {
 // claim_secret, unscheduled). It answers the new taf's id.
 func makeFixture(ctx context.Context, k kiffDoer, cloud *client, out io.Writer) (string, error) {
 	d, err := k.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", map[string]any{"agent_id": "handover-fixture", "label": fixtureName, "cards": []any{}, "no_tools": true})
-	if err != nil || d.Err() != nil {
-		return "", errors.New("handover: the fixture's draft at KIFF: not made")
+	if err != nil {
+		return "", fmt.Errorf("handover: the fixture's draft at KIFF: not sent: %v", err)
+	}
+	if d.Err() != nil {
+		return "", fmt.Errorf("handover: the fixture's draft at KIFF: %v", d.Err())
 	}
 	id, _ := d.Body["id"].(string)
 	secret, _ := d.Body["claim_secret"].(string)
@@ -268,8 +271,11 @@ func makeFixture(ctx context.Context, k kiffDoer, cloud *client, out io.Writer) 
 	}
 	t, err := cloud.Do(ctx, http.MethodPost, "/v1/tafs", map[string]any{"name": fixtureName, "draft_id": id, "claim_secret": secret,
 		"kickoff": "Say hello in one line. This taf exists only for the hand-over check.", "unscheduled": true})
-	if err != nil || t.Err() != nil {
-		return "", errors.New("handover: the fixture taf at tafs cloud: not made")
+	if err != nil {
+		return "", fmt.Errorf("handover: the fixture taf at tafs cloud: not sent: %v", err)
+	}
+	if t.Err() != nil {
+		return "", fmt.Errorf("handover: the fixture taf at tafs cloud: %v", t.Err())
 	}
 	var made struct {
 		Taf struct {
@@ -281,4 +287,24 @@ func makeFixture(ctx context.Context, k kiffDoer, cloud *client, out io.Writer) 
 	}
 	fmt.Fprintf(out, "handover: the account had no taf besides Coach; made %q for the check\n", fixtureName)
 	return made.Taf.ID, nil
+}
+
+// fixtureSession is the session's KIFF client that signs with the phone key: KIFF's
+// signed message names the account (kiff.request.v1, then the tenant), so the
+// tenant is read from GET /v1/me first, as -archive does. Signed with no tenant,
+// KIFF refuses the draft before it is read.
+func fixtureSession(ctx context.Context, apiBase, session, phone string, hc *http.Client) (*testaccount.Client, error) {
+	pk, err := testaccount.ParsePhone(phone)
+	if err != nil {
+		return nil, err
+	}
+	me, err := testaccount.KIFFSession(apiBase, session, "", pk, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
+	if err != nil || me.Err() != nil {
+		return nil, fmt.Errorf("handover: KIFF didn't take the phone's session: %v %v", err, me.Err())
+	}
+	tenant, _ := me.Body["tenant_id"].(string)
+	if tenant == "" {
+		return nil, errors.New("handover: KIFF's session names no account")
+	}
+	return testaccount.KIFFSession(apiBase, session, tenant, pk, hc), nil
 }

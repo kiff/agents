@@ -2,6 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/kiff/agents/cmd/internal/testaccount"
@@ -116,5 +123,74 @@ func TestMakeFixtureNeedsNoSignature(t *testing.T) {
 		if taf["name"] != fixtureName || taf["unscheduled"] != true || taf["draft_id"] != "drf_1" || taf["claim_secret"] != "cs_1" {
 			t.Errorf("tafs cloud was asked %v", taf)
 		}
+	}
+}
+
+// A fixture KIFF refuses says why: its status and code reach the run's red line,
+// so a refusal is read from the run, not guessed.
+func TestMakeFixtureSaysKIFFsRefusal(t *testing.T) {
+	kiffSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "approval_key_required"})
+	}))
+	defer kiffSrv.Close()
+	k := &testaccount.Client{Base: kiffSrv.URL, HTTP: kiffSrv.Client(), Auth: func(*http.Request, []byte) {}}
+	cloud := &client{Base: "http://127.0.0.1:1", HTTP: http.DefaultClient, Auth: func(*http.Request, []byte) {}}
+	_, err := makeFixture(context.Background(), k, cloud, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "approval_key_required") {
+		t.Fatalf("a refused draft gave %v, want its status and code", err)
+	}
+}
+
+// The fixture's draft is signed for the session's own account: KIFF's signed
+// message names the tenant, read from GET /v1/me, and a draft signed with
+// none is refused.
+func TestTheFixturesDraftIsSignedForTheAccount(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(key)
+	signedFor := ""
+	kiffSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/me" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"tenant_id": "tnt_e2e"})
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		var at, sig string
+		for _, part := range strings.Split(r.Header.Get("KIFF-Device-Signature"), ",") {
+			if v, ok := strings.CutPrefix(part, "t="); ok {
+				at = v
+			} else if v, ok := strings.CutPrefix(part, "v1="); ok {
+				sig = v
+			}
+		}
+		raw, _ := base64.StdEncoding.DecodeString(sig)
+		sum := sha256.Sum256(body)
+		for _, tenant := range []string{"tnt_e2e", ""} {
+			digest := sha256.Sum256([]byte(strings.Join([]string{"kiff.request.v1", tenant, r.Method, r.URL.Path, hex.EncodeToString(sum[:]), at}, "\n")))
+			if ecdsa.VerifyASN1(&key.PublicKey, digest[:], raw) {
+				signedFor = tenant
+			}
+		}
+		if signedFor != "tnt_e2e" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "drf_1", "claim_secret": "cs_1", "status": "confirmed"})
+	}))
+	defer kiffSrv.Close()
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"taf": map[string]any{"id": "taf-fixture0001"}})
+	}))
+	defer cloudSrv.Close()
+	k, err := fixtureSession(context.Background(), kiffSrv.URL, "sess", base64.StdEncoding.EncodeToString(der), kiffSrv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloud := &client{Base: cloudSrv.URL, HTTP: cloudSrv.Client(), Auth: func(*http.Request, []byte) {}}
+	if id, err := makeFixture(context.Background(), k, cloud, io.Discard); err != nil || id != "taf-fixture0001" {
+		t.Fatalf("made %q, %v; the draft was signed for %q, want tnt_e2e", id, err, signedFor)
 	}
 }
