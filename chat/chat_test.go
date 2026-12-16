@@ -142,7 +142,8 @@ func TestEachMessageIsARunOfOneConversation(t *testing.T) {
 }
 
 // A message whose call KIFF holds pauses its run. The next message is a run of
-// its own, and carries nothing of the paused run until it ends.
+// its own, and carries what was said in the paused run, never its held call,
+// until it ends.
 func TestAMessageWhilePausedIsARunOfItsOwn(t *testing.T) {
 	e := setup(t)
 	c := e.chat("rae")
@@ -155,7 +156,7 @@ func TestAMessageWhilePausedIsARunOfItsOwn(t *testing.T) {
 	if err != nil || next.Status != run.Completed || next.Session != paused.Session || next.ID == paused.ID {
 		t.Fatalf("next %+v, %v", next, err)
 	}
-	if got := texts(e.model.last().Messages); !slices.Equal(got, []string{"Meanwhile, hello."}) {
+	if got := texts(e.model.last().Messages); !slices.Equal(got, []string{"Refund ch_big.", "Noted.", "Meanwhile, hello."}) {
 		t.Fatalf("a message during a pause carried %q", got)
 	}
 }

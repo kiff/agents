@@ -120,8 +120,13 @@ the sweep runs every minute ([#13](13-server.md)).
   is still kept.
 - **History** is the owner's and the agent's messages from the session's
   last finished runs created before this one, up to the definition's
-  `History` (at most `MaxHistory`, 50). Paused runs and runs still going are
-  left out. Which runs count is read from the run store, not from events.
+  `History` (at most `MaxHistory`, 50). Runs still going are left out. In a
+  chat, a run paused on the owner (a card, a held call) that started before
+  this one gives its words alone: the owner's messages and answers and the
+  agent's messages, never a call, its result or what it showed, so a message
+  sent beside an open card isn't answered blind and no other run takes a
+  held call up. It is never summarised, since it goes on later. Which runs
+  count is read from the run store, not from events.
 - **Continue.** A PAUSED run continues in any process once KIFF has resolved
   it. The held calls' outcomes come from `Runner.Collect`, which
   [#15](15-continue-on-hold.md) supplies. Until it's set, `Execute` on a
@@ -178,7 +183,7 @@ due   pk=W                          sk=due|key       a run the sweep must look a
 | The run outlives its caller; the lease ends at the deadline plus the grace | `TestExecuteOutlivesItsCaller`, `TestExecuteLeasesToTheDeadline`, `TestTheLoopLeavesTimeToStoreTheStop` (runner) |
 | History is the session's finished runs, bounded | `TestHistoryIsTheSessionsFinishedRuns`, `TestHistoryLeavesOutARunStillGoing`, `TestHistoryIsBoundedByTheDefinition`, `TestHistoryWhenAPausedRunsEventsExpired` (runner) |
 | A hold pauses; a paused run continues in a fresh Runner | `TestAHoldPausesTheRun`, `TestAPausedRunContinues` (runner) |
-| A new message while a run is paused is a run of its own | `TestANewMessageWhilePaused` (runner) |
+| A new message while a run is paused is a run of its own, reading the paused run's words and none of its calls | `TestANewMessageWhilePaused`, `TestAMessageBesideAWaitingCardReadsWhatWasSaidInItsRun` (runner) |
 | A failed collect pauses again | `TestAFailedCollectPausesAgain` (runner) |
 | A swept run's expiry follows its agent's keep rules, and is bounded when the agent can't be read | `TestExpiresFollowsTheAgentsKeepRules` (runner) |
 | Each message is a run of one conversation; a message while a run is paused is a run of its own; conversations stay apart | `TestEachMessageIsARunOfOneConversation`, `TestAMessageWhilePausedIsARunOfItsOwn`, `TestConversationsAreApart` (chat) |

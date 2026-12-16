@@ -18,6 +18,7 @@ import (
 	"github.com/kiff/agents/server"
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/show"
 )
 
 // readTool is a read-only tool through KIFF's gateway.
@@ -306,4 +307,42 @@ func (statelessRead) Access() tool.Access { return tool.Read }
 func (statelessRead) Gateway() bool       { return true }
 func (statelessRead) Call(context.Context, json.RawMessage) (tool.Result, error) {
 	return tool.Result{Text: "50.00 EUR"}, nil
+}
+
+// A message sent while the chat's run waits on a card (the owner's approval,
+// a question) starts a run of its own, and that run reads what was said in
+// the waiting one: the owner's words and the agent's, never its tool calls.
+// Coach answered "I don't have the earlier context" to "fix that too", said
+// beside the improvement it had just drafted and was waiting on (16 Dec).
+func TestAMessageBesideAWaitingCardReadsWhatWasSaidInItsRun(t *testing.T) {
+	f := newFixture(t, use("s1", "show", whichCard), say("Pick one on the card: Live or Test mode."), say("Both, then."))
+	f.extra = append(f.extra, show.New())
+	r1 := f.start(server.Start{Input: "Connect my Stripe."})
+	if got, err := f.r.Execute(ctx, "t1", r1.ID, nil); err != nil || got.Status != run.Paused {
+		t.Fatalf("ran to %s, %v; want paused on the card", got.Status, err)
+	}
+	f.clock.add(time.Minute)
+	f.execute(f.start(server.Start{Session: r1.Session, Input: "fix that too"}))
+
+	reqs := f.model.requests()
+	second := fmt.Sprint(reqs[len(reqs)-1].Messages)
+	for _, said := range []string{"Connect my Stripe.", "Pick one on the card: Live or Test mode."} {
+		if !strings.Contains(second, said) {
+			t.Fatalf("the run beside the waiting card doesn't read %q: %s", said, second)
+		}
+	}
+	for _, m := range reqs[len(reqs)-1].Messages {
+		for _, b := range m.Blocks {
+			if b.Kind == model.ToolUse || b.Kind == model.ToolResult || strings.Contains(b.Text, "[called]") || strings.Contains(b.Text, "[shown]") {
+				t.Fatalf("the waiting run's call or card reached the next run: %+v", b)
+			}
+		}
+	}
+	if ask := lastAsk(reqs[len(reqs)-1]); !strings.HasSuffix(ask, "fix that too") {
+		t.Fatalf("the input comes last: %q", ask)
+	}
+	// The waiting run still waits on its card: reading it doesn't go on with it or end it.
+	if got, err := f.runs.Get(ctx, "t1", r1.ID); err != nil || got.Status != run.Paused {
+		t.Fatalf("the waiting run is %s, %v; want still paused", got.Status, err)
+	}
 }

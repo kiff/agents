@@ -1053,7 +1053,7 @@ func TestARunKeepsHowManyActsMayHaveBeenSent(t *testing.T) {
 }
 
 // While a run is paused, a new message in its session starts a new run, and
-// its history leaves the paused run out.
+// its history reads what was said in the paused run, never its held call.
 func TestANewMessageWhilePaused(t *testing.T) {
 	f := newFixture(t, use("c1", "stripe_refund", `{}`), say("Waiting."), say("Hello."))
 	r := f.start(server.Start{Input: "refund order 42"})
@@ -1063,8 +1063,8 @@ func TestANewMessageWhilePaused(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs := f.model.requests()
-	if got := texts(reqs[len(reqs)-1].Messages); !slices.Equal(got, []string{"user: hi"}) {
-		t.Fatalf("saw %q, want no paused run in history", got)
+	if got := texts(reqs[len(reqs)-1].Messages); !slices.Equal(got, []string{"user: refund order 42", "assistant: Waiting.", "user: hi"}) {
+		t.Fatalf("saw %q, want the paused run's words and none of its held call", got)
 	}
 
 	// Continued, the paused run sees what came before it, not what came after.
