@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"time"
@@ -634,6 +635,29 @@ type Sweeper struct {
 	// didn't take is kept and sent on UsageWaits, then given up. Nil:
 	// reports aren't kept.
 	Usage func(ctx context.Context, r Run) error
+	// Log gets one Warn line, "run swept", for each run the sweep ends ERROR,
+	// with its reason's code (SweptReason) and its trigger: nothing else ends
+	// those runs, so this line is how a stuck run is seen and alarmed on. No
+	// tenant, taf or input goes in it. Nil: nothing is logged.
+	Log *slog.Logger
+}
+
+// SweptReason is the short code the "run swept" line carries for a run the
+// sweep ends with reason why: the four fixed reasons, or "other".
+func SweptReason(why string) string {
+	switch why {
+	case "its lease ran out: the invocation crashed or timed out":
+		return "lease_ran_out"
+	case "no invocation claimed it in time":
+		return "never_claimed"
+	case NeedsYou:
+		return "needs_you"
+	case NeverStarted:
+		return "never_started"
+	case CouldNotContinue:
+		return "could_not_continue"
+	}
+	return "other"
 }
 
 // MaxResumes is how many times the sweep carries a crashed run on from its
@@ -795,13 +819,17 @@ func (sw Sweeper) mark(ctx context.Context, d Run, now time.Time) (bool, error) 
 		}
 		return nil
 	}
+	var marked Run
 	if paused {
-		_, err = Save(ctx, sw.Runs, r, now, end)
+		marked, err = Save(ctx, sw.Runs, r, now, end)
 	} else {
-		_, err = Change(ctx, sw.Runs, r, now, end)
+		marked, err = Change(ctx, sw.Runs, r, now, end)
 	}
 	if errors.Is(err, ErrConflict) || errors.Is(err, ErrLeaseLost) {
 		return false, nil // it moved on meanwhile: not ours to mark
+	}
+	if err == nil && sw.Log != nil && marked.Status == Error {
+		sw.Log.Warn("run swept", "reason", SweptReason(marked.Error), "trigger", string(marked.Trigger))
 	}
 	return err == nil, err
 }
