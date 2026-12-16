@@ -171,6 +171,10 @@ func oneTaf(ctx context.Context, cloud *client, prefix, coach string) (string, e
 			found = append(found, t.ID)
 		}
 	}
+	if prefix == "any" {
+		// Red, never a skip: a green run here would claim a hand-over nobody checked.
+		return "", errors.New("handover: this account has no taf besides Coach to improve; put one test-only taf on it, then run again")
+	}
 	if len(found) != 1 {
 		return "", fmt.Errorf("handover: %d tafs start with that id, want one", len(found))
 	}

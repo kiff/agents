@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -55,5 +58,19 @@ func TestHandoverAskAsksNothingBack(t *testing.T) {
 		if !strings.Contains(ask, want) {
 			t.Errorf("the ask %q lacks %q", ask, want)
 		}
+	}
+}
+
+// An account whose only taf is Coach can't run the hand-over: the run is red,
+// with a line that says so, never a skip that would read as a hand-over held.
+func TestHandoverOnAnAccountWithNoTafIsRedAndSaysWhy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"tafs":[{"id":"taf-coach00000000"}]}`))
+	}))
+	defer srv.Close()
+	cloud := &client{Base: srv.URL, HTTP: srv.Client(), Auth: func(*http.Request, []byte) {}}
+	_, err := oneTaf(context.Background(), cloud, "any", "taf-coach00000000")
+	if err == nil || !strings.Contains(err.Error(), "no taf besides Coach") {
+		t.Fatalf("an account with only Coach gave %v, want a red line naming why", err)
 	}
 }
