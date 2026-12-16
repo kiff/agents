@@ -77,8 +77,9 @@ func TestACallTraceKeepsOnlyWhatTheDefinitionNames(t *testing.T) {
 	if b := got["sheets_read"]; string(b.Input) != `{"range":"A1:B9","sheet":"s1"}` || b.Result != "" || b.ResultBytes != len(`{"rows":[["Ana","ana@customer.example"]]}`) {
 		t.Errorf("the read's trace: %+v", b)
 	}
-	// Not named: the input's field names, the result's size, and a failure's words.
-	if b := got["stripe_refund"]; b.Input != nil || len(b.Fields) != 2 || b.Fields[0] != "amount" || b.Fields[1] != "charge" || b.Result != "" || !b.IsError || b.Error != "card declined: do_not_honor" {
+	// Not named: the input's field names, the result's size, and that it failed, never its words: a vendor's error can
+	// carry a customer's name, which no mask finds (an error is recorded as what it is, never its words).
+	if b := got["stripe_refund"]; b.Input != nil || len(b.Fields) != 2 || b.Fields[0] != "amount" || b.Fields[1] != "charge" || b.Result != "" || !b.IsError || b.Error != "" {
 		t.Errorf("the refund's trace: %+v", b)
 	}
 	if len(got) != 3 {
@@ -164,10 +165,65 @@ func TestACallTraceMasksAddressesNumbersAndSecrets(t *testing.T) {
 			t.Errorf("a trace kept %q: %s", real, all)
 		}
 	}
+	// A tool kept by its field names keeps no error words, masked or not.
+	if strings.Contains(all, "bounced") {
+		t.Errorf("a field-names-only tool's error words were kept: %s", all)
+	}
 	// Masked, never dropped: the trace still reads as the call it was.
 	for _, fixture := range []string{"@example.com", "number-fixture-", "tok_fixture_", `"type":"notice"`} {
 		if !strings.Contains(all, fixture) {
 			t.Errorf("no %q in the traces: %s", fixture, all)
 		}
+	}
+}
+
+// A tool kept whole or by its input keeps a failure's words, masked; one kept by its field names keeps only that it
+// failed. The plant: the field-names-only tool's error words never appear.
+func TestACallTraceKeepsErrorWordsOnlyForToolsItKeeps(t *testing.T) {
+	state := &fakeTool{name: "tafs_state", access: tool.Own, result: tool.Result{Text: "tafs cloud didn't answer for ana@customer.example", IsError: true}}
+	look := &fakeTool{name: "app_look", access: tool.Read, gateway: true, result: tool.Result{Text: "not found: Ana Ruiz's order", IsError: true}}
+	m := &script{replies: []model.Reply{use("c1", "tafs_state", `{}`), use("c2", "app_look", `{"order":"4471"}`), say("Done.")}}
+	policy := session.DefaultPolicy(30 * 24 * time.Hour)
+	policy[session.CallTrace] = session.Rule{Keep: session.Kept, Retention: 30 * 24 * time.Hour}
+	store := memory.New()
+	rec, err := session.NewRecorder(store, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := rec.Open(context.Background(), "t1", "coach", session.KindChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rec.Start(context.Background(), s, "r1", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAgent(m, state, look)
+	a.Trace = agent.Trace{Inputs: []string{"tafs_state"}}
+	if _, _, err := agent.Run(context.Background(), a, r, nil, "Go.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.End(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, events, err := store.Read(context.Background(), "t1", s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]session.CallTraceBody{}
+	for _, e := range events {
+		if e.Kind == session.CallTrace {
+			var b session.CallTraceBody
+			if err := json.Unmarshal(e.Body, &b); err != nil {
+				t.Fatal(err)
+			}
+			got[b.Tool] = b
+		}
+	}
+	if b := got["tafs_state"]; !b.IsError || b.Error != "tafs cloud didn't answer for person1@example.com" {
+		t.Errorf("the kept tool's failure: %+v", b)
+	}
+	if b := got["app_look"]; !b.IsError || b.Error != "" || b.ResultBytes == 0 {
+		t.Errorf("the field-names-only tool's failure: %+v", b)
 	}
 }
