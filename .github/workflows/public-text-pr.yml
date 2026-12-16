@@ -13,11 +13,11 @@ on:
 
 # A pull request's runs that move or open its head (opened, a push, reopened) are one group: the newest
 # cancels the one before, which checked a head that's gone. An edit of the text is a run of its own and
-# cancels nothing, so a run at the same head is never left cancelled; nor is a review's, so every review's
-# text is checked.
+# cancels nothing, so a run at the same head is never left cancelled; a review's runs are one group per pull request: the newest cancels any still waiting, and it reads
+# every review on the pull request, so no review's text goes unchecked.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && format('text-pr-{0}', github.event.pull_request.number) || format('text-run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}
+  group: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && format('text-pr-{0}', github.event.pull_request.number) || github.event_name == 'pull_request_review' && format('text-review-{0}', github.event.pull_request.number) || format('text-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' && github.event.action != 'edited') || github.event_name == 'pull_request_review' }}
 
 permissions:
   contents: read
@@ -42,12 +42,11 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: gh api "repos/$REPO/pulls/$PR" --jq '.title + "\n" + (.body // "")' | bash tools/public-text.sh --text
-      - name: The review's body, as it reads now
+      - name: Every review's body on the pull request, as each reads now
         if: github.event_name == 'pull_request_review'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          REVIEW: ${{ github.event.review.id }}
-        run: gh api "repos/$REPO/pulls/$PR/reviews/$REVIEW" --jq '.body // ""' | bash tools/public-text.sh --text
+        run: gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[].body // ""' | bash tools/public-text.sh --text
