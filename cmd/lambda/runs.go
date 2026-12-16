@@ -21,6 +21,7 @@ import (
 	"github.com/kiff/agents/runner"
 	"github.com/kiff/agents/schedule"
 	"github.com/kiff/agents/server"
+	"github.com/kiff/agents/server/reqlog"
 	"github.com/kiff/agents/tool"
 )
 
@@ -31,6 +32,9 @@ type runEvent struct {
 	Run struct {
 		Tenant string `json:"tenant"`
 		ID     string `json:"id"`
+		// Trace is the traceparent of the request that queued the run, so
+		// the run's lines carry the same trace (server/reqlog).
+		Trace string `json:"trace,omitempty"`
 	} `json:"run"`
 }
 
@@ -47,6 +51,9 @@ func background(api invoker, function string) func(ctx context.Context, tenant, 
 	return func(ctx context.Context, tenant, id string) error {
 		var e runEvent
 		e.Run.Tenant, e.Run.ID = tenant, id
+		if t, ok := reqlog.TraceFrom(ctx); ok {
+			e.Run.Trace = t.Header()
+		}
 		payload, err := json.Marshal(e)
 		if err != nil {
 			return err
@@ -93,7 +100,7 @@ func (f *function) executed(ctx context.Context, tenant, id string) run.Run {
 	}
 	switch {
 	case err == nil:
-		f.log.InfoContext(ctx, "run", "tenant", tenant, "run", id, "status", r.Status, "stop", r.Stop)
+		f.log.InfoContext(ctx, "run", "tenant", tenant, "run", id, "status", r.Status, "stop", r.Stop, "trace", traceID(ctx))
 	case errors.Is(err, run.ErrConflict), errors.Is(err, run.ErrTransition), errors.Is(err, run.ErrNotFound):
 		f.log.WarnContext(ctx, "run not executed", "tenant", tenant, "run", id, logsafe.Attr(err))
 	case errors.Is(err, runner.ErrNoCollect):
@@ -104,6 +111,12 @@ func (f *function) executed(ctx context.Context, tenant, id string) run.Run {
 		f.log.ErrorContext(ctx, "run", "tenant", tenant, "run", id, "status", r.Status, "code", "run_failed", logsafe.Attr(err))
 	}
 	return r
+}
+
+// traceID is the trace the run's work carries (reqlog.Continue), or "".
+func traceID(ctx context.Context) string {
+	t, _ := reqlog.TraceFrom(ctx)
+	return t.ID
 }
 
 // unworked reports whether r failed before any turn: the model refused its
