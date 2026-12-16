@@ -292,8 +292,10 @@ type ToolCallBody struct {
 	// Absent for the agent's own tools and in records made before it.
 	Acts *bool `json:"acts,omitempty"`
 	// Provenance is where each value a browser act types came from, by the
-	// ref of the field it fills (FromRequest, FromRecords, FromUnknown), as
-	// the call went to KIFF. Absent on every other call.
+	// ref of the field it fills, or each value a browser open's address
+	// carries in its query, by QueryMark and its name (FromRequest,
+	// FromRecords, FromUnknown), as the call went to KIFF. Absent on every
+	// other call.
 	Provenance map[string]string `json:"provenance,omitempty"`
 }
 
@@ -1898,26 +1900,34 @@ func (a Agent) shown(text string, emit func(Event)) {
 func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map[string]tool.Tool, calls []model.Block, msgs []model.Message, stops *stop, emit func(Event)) ([]ToolResultBody, error) {
 	// The disclosure goes in before anything sees the call: its record, KIFF, a
 	// hold's stored input, and so a retry, all carry the same input. So does
-	// a browser act's mark of where each typed value came from: the runtime's,
-	// from the run's own record, never the model's (a provenance argument it
-	// wrote is taken out first).
+	// a browser act's mark of where each typed value came from, and a browser
+	// open's of each value its address's query carries: the runtime's, from
+	// the run's own record, never the model's (a provenance argument it wrote
+	// is taken out first).
 	calls = slices.Clone(calls)
 	marks := make([]map[string]string, len(calls))
-	var said, seen []string
+	var said []string
+	var fills, queries records
 	looked := false
 	for i := range calls {
 		calls[i].Input = a.Disclose.First(calls[i].Tool, vendorOf(byName[calls[i].Tool]), calls[i].Input)
-		if !browserAct(byName[calls[i].Tool], calls[i].Tool) {
+		act, open := browserAct(byName[calls[i].Tool], calls[i].Tool), browserOpen(byName[calls[i].Tool], calls[i].Tool)
+		if !act && !open {
 			continue
 		}
 		if !looked {
 			if a.Said != nil {
 				said = a.Said()
 			}
-			seen, looked = seenIn(msgs), true
+			fills, queries = recordsIn(msgs)
+			looked = true
 		}
 		calls[i].Input = withoutProvenanceArg(calls[i].Input)
-		marks[i] = provenance(calls[i].Input, said, seen)
+		if act {
+			marks[i] = fills.act(calls[i].Input, said)
+		} else {
+			marks[i] = queries.open(calls[i].Input, said)
+		}
 	}
 	for i, c := range calls {
 		server := ""

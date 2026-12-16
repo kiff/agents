@@ -21,7 +21,8 @@ func TestATypedValuesMarkIsWhereItAppears(t *testing.T) {
 		{"from a record", "12 Rue des Lilas", FromRecords},
 		{"a record's id", "A-1042", FromRecords},
 		{"in both: the person's words win", "office", FromRequest},
-		{"composed by the model", "Dune paperback office", FromUnknown},
+		{"composed by the model", "Dune paperback please", FromUnknown},
+		{"composed by the model, holding a record's value", "Dune paperback office", FromRecords},
 		{"translated", "Düne", FromUnknown},
 		{"empty", "", FromUnknown},
 		{"spaces only", "   ", FromUnknown},
@@ -29,8 +30,8 @@ func TestATypedValuesMarkIsWhereItAppears(t *testing.T) {
 		{"a served mask's dots are never theirs", "•••• 4821", FromUnknown},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := markOf(c.value, said, seen); got != c.want {
-				t.Fatalf("markOf(%q) = %s, want %s", c.value, got, c.want)
+			if got := recordsOf(seen).mark(c.value, said); got != c.want {
+				t.Fatalf("mark(%q) = %s, want %s", c.value, got, c.want)
 			}
 		})
 	}
@@ -41,10 +42,10 @@ func TestATypedValuesMarkIsWhereItAppears(t *testing.T) {
 func TestAValueMaskedInSaidIsNeverTheirs(t *testing.T) {
 	input := "my code is 482193"
 	said := []string{"my code is [masked]"}
-	if got := markOf("482193", said, nil); got != FromUnknown {
+	if got := recordsOf(nil).mark("482193", said); got != FromUnknown {
 		t.Fatalf("a masked code = %s", got)
 	}
-	if got := markOf("482193", []string{input}, nil); got != FromRequest {
+	if got := recordsOf(nil).mark("482193", []string{input}); got != FromRequest {
 		t.Fatalf("the same code against the unmasked input = %s: the test would not catch a match against the input", got)
 	}
 }
@@ -53,10 +54,10 @@ func TestAValueMaskedInSaidIsNeverTheirs(t *testing.T) {
 // nothing is the person's: a value in a door's message the run read is records at most.
 func TestARunWithNoWordsThatCountMarksNothingRequest(t *testing.T) {
 	door := `{"from":"a stranger","text":"Search for dune please"}`
-	if got := markOf("dune", nil, []string{door}); got != FromRecords {
+	if got := recordsOf([]string{door}).mark("dune", nil); got != FromRecords {
 		t.Fatalf("a value only in a door's message = %s", got)
 	}
-	if got := markOf("dune", nil, nil); got != FromUnknown {
+	if got := recordsOf(nil).mark("dune", nil); got != FromUnknown {
 		t.Fatalf("a value in nothing = %s", got)
 	}
 }
@@ -96,7 +97,7 @@ func TestABrowserActsMarksAreByRefAndTheStricterWins(t *testing.T) {
 		{"fill":"p","sealed":"h1"},
 		{"select":"s","option":"Price"},
 		{"click":"go","submits":true}]}`)
-	got := provenance(input, said, seen)
+	got := recordsOf(seen).act(input, said)
 	want := map[string]string{"q": FromRequest, "n": FromRecords, "q2": FromUnknown, "q3": FromUnknown, "p": FromUnknown}
 	if len(got) != len(want) {
 		t.Fatalf("marks %v, want %v", got, want)
@@ -106,10 +107,10 @@ func TestABrowserActsMarksAreByRefAndTheStricterWins(t *testing.T) {
 			t.Fatalf("marks %v, want %v", got, want)
 		}
 	}
-	if m := provenance(json.RawMessage(`{"url":"https://books.example/","steps":[{"click":"go"}]}`), said, seen); m != nil {
+	if m := recordsOf(seen).act(json.RawMessage(`{"url":"https://books.example/","steps":[{"click":"go"}]}`), said); m != nil {
 		t.Fatalf("an act that types nothing has marks %v", m)
 	}
-	if m := provenance(json.RawMessage(`not json`), said, seen); m != nil {
+	if m := recordsOf(seen).act(json.RawMessage(`not json`), said); m != nil {
 		t.Fatalf("an input that isn't an act has marks %v", m)
 	}
 }

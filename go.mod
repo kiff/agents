@@ -16,6 +16,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.50.4
 	github.com/aws/smithy-go v1.28.6
 	github.com/kiff/cloud/contract v0.0.0-20261214064854-1242ef2e3285
+	golang.org/x/text v0.27.0
 )
 
 require (

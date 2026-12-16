@@ -2,21 +2,25 @@ package agent
 
 import (
 	"encoding/json"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/tool"
 )
 
-// The marks of where a value a browser act types came from, as KIFF reads them (tool.WithProvenance), named as in
-// kiff/tafs vectors/protect-categories.json:
+// The marks of where a value a browser act types, or a browser open's address carries in its query, came from, as
+// KIFF reads them (tool.WithProvenance), named as in kiff/tafs vectors/protect-categories.json:
 //   - FromRequest: the whole value is in the person's own words in this run (Agent.Said);
-//   - FromRecords: otherwise, the whole value is in a tool result this run has in view;
+//   - FromRecords: otherwise, the value matches a tool result this run has in view (records.mark);
 //   - FromUnknown: anything else (a value the model composed, translated, shortened or joined, or one that
-//     only partly matches).
+//     only partly matches), and every fill's value once the results in view hold more than MaxRecords values
+//     (an open's query values are then FromRecords).
 //
 // Only FromRequest can let KIFF take a typed value as staying on the site; the other two are data leaving, and
 // a call with no mark is read as FromUnknown. A mark is decided by where the value appears, never by what it
@@ -27,9 +31,29 @@ const (
 	FromUnknown = "unknown"
 )
 
-// ProvenanceArg is the argument a model may write into a browser act's input that the runtime takes out: the
-// mark is the runtime's, sent beside the arguments, never in them.
+// ProvenanceArg is the argument a model may write into a browser act's or open's input that the runtime takes
+// out: the mark is the runtime's, sent beside the arguments, never in them.
 const ProvenanceArg = "provenance"
+
+// QueryMark is what a browser open's marks are keyed by, before the name of the query parameter whose values
+// they mark ("query:q"): an open fills no field, so it has no ref to key them by. A value in the address's path
+// isn't marked: its call has no mark for it, which KIFF reads as unknown.
+const QueryMark = "query:"
+
+// MaxRecords is the most distinct values (resultValues) the tool results in view may hold for a typed value to be told
+// apart from them: past it, every value a fill types is FromUnknown, and every value an open's query carries is
+// FromRecords (records.open), never FromRequest. It bounds the check's memory and time
+// in a run, and a run that has read that much asks rather than guess.
+const MaxRecords = 10_000
+
+// The floors of matching by containing (records.mark): a record's value found inside a typed value has at least
+// minHeld runes, so "a" and "de" mark nothing; a typed value found inside a record has at least minInside, so a
+// short piece isn't found in every long one. A fill's value whole on token edges is matched whatever its length;
+// an address's query value has at least minHeld runes for that too (records.whole).
+const (
+	minHeld   = 4
+	minInside = 6
+)
 
 // maskMarks are what tafs cloud's masker writes in place of a secret (its page-secrets and codes masks, and
 // the four dots of a value served masked): a value holding one had a secret taken out there, so it can't be
@@ -43,6 +67,15 @@ func browserAct(t tool.Tool, name string) bool {
 		return false
 	}
 	return tool.VendorOf(t) == "browse_act" || strings.HasPrefix(name, "browse_act_")
+}
+
+// browserOpen reports whether t, called as name, is a browser open through KIFF (planque's browse_open, on any
+// connection): an address it opens sends its query's values to the site, as a search typed into a box would.
+func browserOpen(t tool.Tool, name string) bool {
+	if t == nil || !t.Gateway() {
+		return false
+	}
+	return tool.VendorOf(t) == "browse_open" || strings.HasPrefix(name, "browse_open_")
 }
 
 // withoutProvenanceArg is input without a top-level ProvenanceArg the model wrote, decoded, so a key written
@@ -63,10 +96,9 @@ func withoutProvenanceArg(input json.RawMessage) json.RawMessage {
 	return out
 }
 
-// provenance is the mark of each value a browser act's input types, by the ref of the field it fills: nil
-// when it types none. said are the person's own words (Agent.Said); seen are the tool results in view. Two
-// steps that fill one ref carry the stricter mark.
-func provenance(input json.RawMessage, said, seen []string) map[string]string {
+// act is the mark of each value a browser act's input types, by the ref of the field it fills: nil when it
+// types none. said are the person's own words (Agent.Said). Two steps that fill one ref carry the stricter mark.
+func (r records) act(input json.RawMessage, said []string) map[string]string {
 	var act struct {
 		Steps []map[string]json.RawMessage `json:"steps"`
 	}
@@ -82,15 +114,75 @@ func provenance(input json.RawMessage, said, seen []string) map[string]string {
 		// A sealed sign-in is filled from the owner's Chrome, never typed by the run: it has no value here, and
 		// what isn't a string is no value either. Both are unknown.
 		_ = json.Unmarshal(st["value"], &value)
-		mark := markOf(value, said, seen)
-		if marks == nil {
-			marks = map[string]string{}
-		}
-		if have, ok := marks[ref]; !ok || strictness(mark) > strictness(have) {
-			marks[ref] = mark
+		marks = stricter(marks, ref, r.mark(value, said))
+	}
+	return marks
+}
+
+// open is the mark of each value a browser open's address carries in its query, decoded as the site reads it
+// ("+" a space), by QueryMark and the parameter's name: nil when it carries none. An empty value types nothing
+// and isn't marked, and neither is a parameter's name; two values of one name carry the stricter mark
+// (queryStrictness). A query that doesn't decode is marked unknown under QueryMark alone. Past MaxRecords, every
+// value is records, the person's words too: KIFF raises an open on records, so it asks (a fill's is unknown,
+// which asks alike).
+func (r records) open(input json.RawMessage, said []string) map[string]string {
+	var in struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(input, &in) != nil || in.URL == "" {
+		return nil
+	}
+	u, err := url.Parse(in.URL)
+	if err != nil || u.RawQuery == "" {
+		return nil
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	var marks map[string]string
+	if err != nil {
+		marks = stricterBy(marks, QueryMark, FromUnknown, queryStrictness)
+	}
+	for name, values := range query {
+		for _, v := range values {
+			if v == "" {
+				continue
+			}
+			mark := r.mark(v, said)
+			if r.over {
+				mark = FromRecords
+			}
+			marks = stricterBy(marks, QueryMark+name, mark, queryStrictness)
 		}
 	}
 	return marks
+}
+
+// stricter is marks with key's mark the stricter of the one it has and mark (strictness).
+func stricter(marks map[string]string, key, mark string) map[string]string {
+	return stricterBy(marks, key, mark, strictness)
+}
+
+// stricterBy is stricter, with the marks ordered by order.
+func stricterBy(marks map[string]string, key, mark string, order func(string) int) map[string]string {
+	if marks == nil {
+		marks = map[string]string{}
+	}
+	if have, ok := marks[key]; !ok || order(mark) > order(have) {
+		marks[key] = mark
+	}
+	return marks
+}
+
+// queryStrictness orders an open's marks: records is the strictest, then unknown, then request. A record's value
+// in an address is the one mark KIFF raises an open on, so two values of one name, one from a record and one
+// unknown, keep records; for a fill, where KIFF reads only request, the two ask alike (strictness).
+func queryStrictness(mark string) int {
+	switch mark {
+	case FromRequest:
+		return 0
+	case FromRecords:
+		return 2
+	}
+	return 1
 }
 
 // strictness orders the marks: unknown is the strictest, then records, then request.
@@ -104,28 +196,121 @@ func strictness(mark string) int {
 	return 2
 }
 
-// markOf is where value came from: request when it's whole in one of said, records when it's whole in one of
-// seen, unknown otherwise. An empty value, or one holding a mask's mark, is never request.
-func markOf(value string, said, seen []string) string {
+// records are the tool results a run has in view, as a typed value is matched against them: each result folded
+// whole, and the values in them (resultValues) and each word of those, folded, of at least minHeld runes.
+type records struct {
+	texts []string
+	held  []string
+	// whole is the fewest runes a value found whole in a result has: none for a fill's (as before), minHeld for
+	// an address's query value, so a site's own "2" or "fr" never reads as a record.
+	whole int
+	// over: the results hold more than MaxRecords values, so no value is told apart from them.
+	over bool
+}
+
+// recordsOf is the records of the tool results seen.
+func recordsOf(seen []string) records {
+	r := records{texts: make([]string, 0, len(seen))}
+	fields := map[string]bool{}
+	held := map[string]bool{}
+	for _, s := range seen {
+		r.texts = append(r.texts, fold(s))
+		for _, f := range resultValues(s) {
+			f = fold(f)
+			if f == "" || fields[f] {
+				continue
+			}
+			if fields[f] = true; len(fields) > MaxRecords {
+				return records{over: true}
+			}
+			held[f] = true
+			for _, w := range strings.Fields(f) {
+				held[trimEdges(w)] = true
+			}
+		}
+	}
+	for h := range held {
+		if utf8.RuneCountInString(h) >= minHeld {
+			r.held = append(r.held, h)
+		}
+	}
+	return r
+}
+
+// mark is where value came from: request when it's whole in one of said; records when it's whole in a result,
+// holds one of the results' values (of minHeld runes or more), or (minInside runes or more) is inside a result,
+// the last catching a record typed in pieces over several calls; unknown otherwise. An empty value, or one
+// holding a mask's mark, is never request, and past MaxRecords every value is unknown.
+func (r records) mark(value string, said []string) string {
 	v := fold(value)
-	if strings.TrimSpace(v) == "" {
+	if r.over || strings.TrimSpace(v) == "" {
 		return FromUnknown
 	}
 	masked := slices.ContainsFunc(maskMarks, func(m string) bool { return strings.Contains(value, m) })
 	if !masked && slices.ContainsFunc(said, func(s string) bool { return wholeIn(v, fold(s)) }) {
 		return FromRequest
 	}
-	if slices.ContainsFunc(seen, func(s string) bool { return wholeIn(v, fold(s)) }) {
+	n := utf8.RuneCountInString(v)
+	whole, inside := n >= r.whole, n >= minInside
+	if slices.ContainsFunc(r.texts, func(s string) bool { return (whole && wholeIn(v, s)) || (inside && strings.Contains(s, v)) }) ||
+		slices.ContainsFunc(r.held, func(h string) bool { return strings.Contains(v, h) }) {
 		return FromRecords
 	}
 	return FromUnknown
 }
 
-// fold is s as values are matched: lower case, with each run of white space as one space and none at either
-// end. Nothing else is normalized: a value written another way (another Unicode form, a full-width letter)
-// doesn't match, and so is the strictest it could be.
+// resultValues is the values a tool result holds, as a typed value is matched against them: each string and
+// number in it when it's JSON (a string's lines each its own: a mail's body holds an address on one line), each
+// line of it otherwise. Lines are trimmed, and empty ones dropped. Keys, true, false and null are a result's
+// shape, never a value of the person's.
+func resultValues(text string) []string {
+	var out []string
+	lines := func(s string) {
+		for l := range strings.SplitSeq(s, "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				out = append(out, l)
+			}
+		}
+	}
+	var doc any
+	d := json.NewDecoder(strings.NewReader(text))
+	d.UseNumber()
+	if d.Decode(&doc) != nil || d.More() {
+		lines(text)
+		return out
+	}
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case string:
+			lines(v)
+		case json.Number:
+			out = append(out, v.String())
+		case []any:
+			for _, e := range v {
+				walk(e)
+			}
+		case map[string]any:
+			for _, e := range v {
+				walk(e)
+			}
+		}
+	}
+	walk(doc)
+	return out
+}
+
+// fold is s as values are matched: in Unicode's composed form (NFC), lower case, with each run of white space as
+// one space and none at either end. Nothing else is normalized: a value written another way (a full-width
+// letter, another spelling) doesn't match, and so is the strictest it could be.
 func fold(s string) string {
-	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
+	return strings.Join(strings.Fields(strings.ToLower(norm.NFC.String(s))), " ")
+}
+
+// trimEdges is w without the runes at either end that are neither a letter nor a digit: "ZK-48213-QX," is
+// the value "ZK-48213-QX".
+func trimEdges(w string) string {
+	return strings.TrimFunc(w, func(r rune) bool { return !wordRune(r) })
 }
 
 // wholeIn reports whether v is in s on token edges: the rune before it and the one after it, where there are
@@ -157,15 +342,27 @@ func wholeIn(v, s string) bool {
 func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) }
 
 // seenIn is the text of every tool result in msgs: what the run has in view that a typed value may have come
-// from (a result already cleared from view is a line saying so, and matches nothing).
+// from (a result already cleared from view is a line saying so, and matches nothing). A page read in a browser
+// counts as well: a page read with the person's session (an order history, an account page) holds their
+// records, and nothing yet tells a signed-in read from a signed-out one, so every page counts.
 func seenIn(msgs []model.Message) []string {
-	var out []string
+	var all []string
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
 			if b.Kind == model.ToolResult && b.Result != "" {
-				out = append(out, b.Result)
+				all = append(all, b.Result)
 			}
 		}
 	}
-	return out
+	return all
+}
+
+// recordsIn are the records a browser act's typed values are matched against, and those an open's query values
+// are: the same tool results in view, an open's found whole in one only at minHeld runes or more, so a site's own
+// "2" or "fr" echoed from its page is no record.
+func recordsIn(msgs []model.Message) (fills, queries records) {
+	all := seenIn(msgs)
+	queries = recordsOf(all)
+	queries.whole = minHeld
+	return recordsOf(all), queries
 }

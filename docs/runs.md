@@ -577,19 +577,33 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     `TestAPausedRunReadsThePageAgainAndEndsWithoutIt`, `TestOnlyAPersonsOwnMessageCarriesWhatTheyHadOpen`,
     `TestAPageTurnsAnswerIsReadAsDataByLaterTurns`, `TestASummaryKeepsAPageTurnsAnswerAsData`.
 
-- **Where a typed value came from** (`said`, and a browser act's mark). Each value a browser act types (planque's
-  `browse_act`, a `fill` step's `value`) goes to KIFF with the runtime's mark of where it came from, by the ref of
-  the field it fills, in the call's `_meta` as `dev.kiff/provenance` (`kiff.MetaProvenance`), beside the arguments,
-  never in them. The names are those of kiff/tafs `vectors/protect-categories.json`:
-  - `request`: the whole value is in the person's own words in this run, on token edges (case and runs of white
-    space aside; "dune" isn't in "dunes");
-  - `records`: otherwise, the whole value is in a tool result the run has in view;
+- **Where a typed value came from** (`said`, and a browser act's or open's mark). Each value a browser act types
+  (planque's `browse_act`, a `fill` step's `value`) goes to KIFF with the runtime's mark of where it came from, by the
+  ref of the field it fills, in the call's `_meta` as `dev.kiff/provenance` (`kiff.MetaProvenance`), beside the
+  arguments, never in them. So does each value a browser open's address carries in its query (planque's
+  `browse_open`, its `url`), decoded as the site reads it (`+` a space), by `query:` and the parameter's name
+  (`agent.QueryMark`, `query:q`); an empty value isn't marked, and a value in the address's path isn't either (no
+  mark is `unknown`). A query value is matched against the same results in view as a fill's, pages read in the browser
+  included (a page read with the person's session holds their records, and nothing yet tells it from a signed-out
+  read), and is found whole in one only at 4 runes or more: a site's own `page=2`, echoed from its page, is no
+  record (`agent.recordsIn`). The names
+  are those of kiff/tafs `vectors/protect-categories.json`:
+  - `request`: the whole value is in the person's own words in this run, on token edges (case, runs of white
+    space and Unicode's composed form aside; "dune" isn't in "dunes");
+  - `records`: otherwise, the value matches a tool result the run has in view, any of three ways: it's whole in
+    the result on token edges; it holds one of the result's values of 4 runes or more (each string and number of a
+    JSON result, each line of any other, and each word of those, punctuation at its edges aside); or, of 6 runes
+    or more, it's inside the result (a record typed in pieces over several calls, such as an IBAN);
   - `unknown`: anything else: a value the model composed, translated, shortened or joined, an empty one, or a
-    sealed sign-in's.
+    sealed sign-in's; and every fill's value, the person's words too, once the results in view hold more than
+    `agent.MaxRecords` (10,000) values. Past that cap, every non-empty query value of an open is `records`
+    instead, the person's words too, so KIFF raises the open to irreversible (cloud's `browse_open` rule).
   
-  Two fills of one ref carry the stricter mark (`unknown`, then `records`, then `request`). KIFF reads a fill as
-  staying on the site only under an exact `request`; a call with no mark is `unknown`. A mark is decided by where the
-  value appears, never by what it says: no word list, no per-site rule (`agent.provenance`).
+  Two fills of one ref carry the stricter mark (`unknown`, then `records`, then `request`); two values of one
+  query parameter carry `records`, then `unknown`, then `request`, since `records` is the mark KIFF raises an open
+  on. KIFF reads a fill as staying on the site only under an exact `request`; a call with no mark is `unknown`. A
+  mark is decided by where the value appears, never by what it says: no word list, no per-site rule
+  (`agent.records`).
   - **The person's own words are `said`, never the input.** tafs cloud sends, with a member's own chat message,
     the words they typed as its shared masker leaves them (`POST /agents/{id}/runs` and `/steer` with `said`, at most
     `server.MaxSaid` bytes), taken before anything tafs cloud adds to the input (Coach's lines, the reply's
@@ -611,7 +625,12 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     `TestABrowserActCarriesTheRuntimesMarkOfEachTypedValue`, `TestARunWithNoSaidMarksNothingRequest`,
     `TestOnlyAMembersSaidMakesATypedValueTheirs`, `TestAStoredSaidOnAnotherRunIsNeverRead`,
     `TestAStoredSaidOnAnotherWritersMessageIsNeverRead`, `TestOnlyAMembersMessageCarriesSaid`,
-    `TestSteerSaidKeepsAMembersWordsOnAMembersRunOnly`, `TestABrowserActsMarkGoesInTheCallsMeta`.
+    `TestSteerSaidKeepsAMembersWordsOnAMembersRunOnly`, `TestABrowserActsMarkGoesInTheCallsMeta`,
+    `TestASearchsTypedValueIsMarkedBothWays`, `TestAnAccountNumberTypedInPiecesIsRecordsEachTime`,
+    `TestShortValuesAreNeverMatchedByContaining`, `TestABrowserOpensQueryIsMarkedLikeATypedValue`,
+    `TestPastTheRecordCapNoValueIsRequest`, `TestARecordsValuesAreItsFieldsOrLines`,
+    `TestABrowserOpensMarkIsTheRuntimesNeverTheModels`, `TestASearchAddressesMarkReachesTheGateway`,
+    `TestAnOpensQueryIsMatchedAgainstThePersonsRecordsOnly`.
 
 Runnable: [`runner/example_test.go`](../runner/example_test.go).
 
