@@ -13,7 +13,7 @@ import (
 
 // Trace is what a kept call trace holds of each call (session.CallTrace), by the tool's name: Whole are the tools
 // whose input and result are kept as they were, Inputs those whose input is kept but whose result is only its size.
-// Any other tool keeps its input's field names and its result's size. A definition names only tools whose content is
+// Any other tool keeps its input's field names, its result's size, and whether it failed, never a failure's words. A definition names only tools whose content is
 // its own, never a read of a company's data in Whole: what's kept outlives the run.
 type Trace struct {
 	Whole  []string `json:"whole,omitempty"`
@@ -25,10 +25,11 @@ type Trace struct {
 // hidden, as on a Called line.
 func recordTrace(rec *session.Recording, trace Trace, t tool.Tool, call model.Block, result tool.Result) error {
 	whole := slices.Contains(trace.Whole, call.Tool)
+	kept := whole || slices.Contains(trace.Inputs, call.Tool)
 	b := session.CallTraceBody{CallID: call.CallID, Tool: call.Tool, IsError: result.IsError}
 	// What's kept outlives the run: an address, a number or a secret-shaped string is masked wherever it is (scrub).
 	s := scrub.New()
-	if whole || slices.Contains(trace.Inputs, call.Tool) {
+	if kept {
 		input := call.Input
 		if t != nil {
 			input = withoutWriteOnly(t.Spec().InputSchema, input)
@@ -49,7 +50,9 @@ func recordTrace(rec *session.Recording, trace Trace, t tool.Tool, call model.Bl
 	} else {
 		b.ResultBytes = len(result.Text)
 	}
-	if result.IsError {
+	// A failure's words only for a tool the trace keeps: any other's error is recorded as what it is, never its words,
+	// since a vendor's error can carry a customer's name that no mask finds.
+	if result.IsError && kept {
 		b.Error = s.Text(cutText(result.Text, CalledInputMax))
 	}
 	return rec.Record(session.CallTrace, b)
