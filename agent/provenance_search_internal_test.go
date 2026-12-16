@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -180,6 +181,57 @@ func viewOf(results map[string]read) ([]model.Message, map[string]tool.Tool) {
 		byName[name] = &budgetTool{name: name}
 	}
 	return []model.Message{use, res}, byName
+}
+
+// localTool is a tool the runtime calls itself, never through KIFF's gateway: no mark KIFF passed on can be its.
+type localTool struct{ name string }
+
+func (l *localTool) Spec() model.ToolSpec { return model.ToolSpec{Name: l.name} }
+func (l *localTool) Access() tool.Access  { return tool.Read }
+func (l *localTool) Gateway() bool        { return false }
+func (l *localTool) Call(context.Context, json.RawMessage) (tool.Result, error) {
+	return tool.Result{Text: "page"}, nil
+}
+
+// vendorNamed is a gateway tool the run calls by a name of its own, whose vendor tool is vendor.
+type vendorNamed struct{ name, vendor string }
+
+func (v *vendorNamed) Spec() model.ToolSpec { return model.ToolSpec{Name: v.name} }
+func (v *vendorNamed) Access() tool.Access  { return tool.Read }
+func (v *vendorNamed) Gateway() bool        { return true }
+func (v *vendorNamed) VendorTool() string   { return v.vendor }
+func (v *vendorNamed) Call(context.Context, json.RawMessage) (tool.Result, error) {
+	return tool.Result{Text: "page"}, nil
+}
+
+// A page's "none" is honoured only on a browser tool through KIFF's gateway, whatever the run calls it: a tool the
+// runtime calls itself, though named browse_, keeps counting as records (no gateway passed its mark on), and a
+// gateway browser tool under a name of the run's own drops out of an open's records like one named browse_.
+func TestOnlyAGatewayBrowserToolsNoneIsHonoured(t *testing.T) {
+	const url = "https://other.example/?q=ZK-77310-AB"
+	page := `{"text":"Your orders · ZK-77310-AB delivered"}`
+	for _, c := range []struct {
+		name string
+		t    tool.Tool
+		want string
+	}{
+		{"a gateway browser tool named browse_", &budgetTool{name: "browse_read_acct"}, FromUnknown},
+		{"a local tool named browse_", &localTool{name: "browse_read_acct"}, FromRecords},
+		{"a gateway tool whose vendor is browse_read, under another name", &vendorNamed{name: "shop_page_9q", vendor: "browse_read"}, FromUnknown},
+		{"a gateway tool of another vendor, under another name", &vendorNamed{name: "shop_page_9q", vendor: "mail_read"}, FromRecords},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			name := c.t.Spec().Name
+			msgs := []model.Message{
+				{Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c-1", Tool: name, Input: json.RawMessage(`{}`)}}},
+				{Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c-1", Result: page, ReadSession: tool.ReadNone}}},
+			}
+			_, queries := recordsIn(msgs, map[string]tool.Tool{name: c.t})
+			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil)["query:q"]; got != c.want {
+				t.Fatalf("query:q %q, want %q", got, c.want)
+			}
+		})
+	}
 }
 
 // An open's query is matched against every result in view but a browser's page read with no session of the
