@@ -42,6 +42,8 @@ func (r Rule) valid(kind EventKind) bool {
 		return kind == KeptRead && r.Retention > 0 && r.Max >= r.Retention
 	case kind == KeptRead && r.Keep == Kept:
 		return false // what a tool read is never kept for good
+	case kind == CallTrace && r.Keep == UntilEnd:
+		return false // a trace is what outlives its run, or nothing
 	}
 	return r.Max == 0 && (r.Retention == 0 || r.Keep == Kept)
 }
@@ -84,7 +86,7 @@ func (p Policy) Rule(kind EventKind) Rule {
 	if r, ok := p[kind]; ok {
 		return r
 	}
-	if kind == KeptRead {
+	if kind == KeptRead || kind == CallTrace {
 		return Rule{Keep: Never}
 	}
 	if d, ok := Defaulted[kind]; ok {

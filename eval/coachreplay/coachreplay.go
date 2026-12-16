@@ -57,6 +57,10 @@ type Call struct {
 	// the tafs runtime's replay doesn't send it to tafs cloud, and agents'
 	// replay of the shared files runs it here (replays_test.go).
 	Side string `json:"side,omitempty"`
+	// Partial is a call read from its kept trace (session.CallTrace) when the call itself has expired, and the trace
+	// kept less than all of it: its input as it was, or only its field names (each null); what came back as it was
+	// when it was an error, else nothing. A replay doesn't compare what comes back for it.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // Text is the result as the tool's text: a string as it is, any other JSON
@@ -99,8 +103,9 @@ const stateTool = "tafs_state"
 
 // FromEvents writes a kept session's Coach turns as a replay: each turn's
 // text, then its calls with what came back (tool_call and tool_result
-// events, matched by call id). State is the first tafs_state answer, when it
-// is JSON. Scrub before it is kept anywhere.
+// events, matched by call id, or a call's kept trace once those have expired:
+// Call.Partial). State is the first tafs_state answer, when it is JSON. Scrub
+// before it is kept anywhere.
 func FromEvents(events []session.Event) (Replay, error) {
 	var r Replay
 	at := map[string][2]int{} // call id → turn, call
@@ -113,7 +118,11 @@ func FromEvents(events []session.Event) (Replay, error) {
 		}
 		return &r.Turns[len(r.Turns)-1]
 	}
+	traced := false // traces follow their results one by one: the turn they're in closes at the next other event
 	for _, e := range events {
+		if traced && e.Kind != session.CallTrace {
+			closed, traced = true, false
+		}
 		switch e.Kind {
 		case session.OwnerMessage:
 			var b agent.TextBody
@@ -157,9 +166,45 @@ func FromEvents(events []session.Event) (Replay, error) {
 				r.State = json.RawMessage(b.Text)
 			}
 			closed = true // the model's next words are its next turn
+		case session.CallTrace:
+			var b session.CallTraceBody
+			if err := json.Unmarshal(e.Body, &b); err != nil {
+				return r, fmt.Errorf("event %d: %w", e.Seq, err)
+			}
+			if _, kept := at[b.CallID]; kept {
+				continue // the call and its result are kept whole: read once
+			}
+			c := fromTrace(b)
+			t := open()
+			at[b.CallID] = [2]int{len(r.Turns) - 1, len(t.Calls)}
+			t.Calls = append(t.Calls, c)
+			if c.Tool == stateTool && r.State == nil && !c.Partial && !c.IsError && json.Valid([]byte(b.Result)) {
+				r.State = json.RawMessage(b.Result)
+			}
+			traced = true
 		}
 	}
 	return r, nil
+}
+
+// fromTrace is the call a kept trace holds (FromEvents).
+func fromTrace(b session.CallTraceBody) Call {
+	c := Call{Tool: b.Tool, Input: b.Input, IsError: b.IsError, Result: json.RawMessage("null"),
+		Partial: b.Input == nil || b.Result == "" && b.ResultBytes > 0}
+	if b.Input == nil {
+		in := map[string]any{}
+		for _, f := range b.Fields {
+			in[f] = nil
+		}
+		c.Input, _ = json.Marshal(in)
+	}
+	switch {
+	case !c.Partial:
+		c.Result = resultOf(b.Result)
+	case b.IsError && b.Error != "":
+		c.Result = resultOf(b.Error)
+	}
+	return c
 }
 
 // Model plays a replay's turns back as the model, in order, and checks what
@@ -223,7 +268,7 @@ func (m *Model) compare(n int, req model.Request) {
 		switch {
 		case !ok:
 			m.diffs = append(m.diffs, fmt.Sprintf("turn %d, %s: no result came back", n+1, c.Tool))
-		case b.IsError != c.IsError || !same(b.Result, c):
+		case b.IsError != c.IsError || !c.Partial && !same(b.Result, c):
 			m.diffs = append(m.diffs, fmt.Sprintf("turn %d, %s: got %q (error %v), recorded %q (error %v)", n+1, c.Tool, b.Result, b.IsError, c.Text(), c.IsError))
 		}
 	}

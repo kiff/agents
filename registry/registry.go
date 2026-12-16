@@ -36,6 +36,10 @@ const MaxSize = 300_000
 // matched here, not a provider limit. Coach defers 18 (kiff/tafs#1029).
 const MaxDeferred = 32
 
+// MaxTrace bounds the tools a definition's Trace names, Whole and Inputs together: a sanity bound, not a limit
+// anyone hits.
+const MaxTrace = 64
+
 // maxID bounds an agent's ID, and maxTenant a tenant.
 const (
 	maxID     = 128
@@ -90,6 +94,9 @@ type Definition struct {
 	// MaxToolResult bounds what one tool result puts in the model's context,
 	// in bytes, after JSON is compacted; 0 means agent.DefaultMaxToolResult.
 	MaxToolResult int `json:"max_tool_result_bytes,omitempty"`
+	// Trace is what each call's kept trace holds, by tool (agent.Trace); a trace is kept only under a Keep rule for
+	// session.CallTrace. Tools are named exactly, each once, in Whole or Inputs.
+	Trace agent.Trace `json:"trace,omitempty"`
 	// History is how many of the session's finished runs the model gets
 	// before a new one.
 	History int `json:"history"`
@@ -442,6 +449,9 @@ func (d Definition) Check() error {
 		if p == "" || len(p) > 64 {
 			return errors.New("registry: a deferred tool prefix is 1 to 64 characters")
 		}
+	}
+	if err := checkTrace(d.Trace); err != nil {
+		return err
 	}
 	if err := d.Disclose.Check(); err != nil {
 		return fmt.Errorf("registry: %w", err)
@@ -952,7 +962,7 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 	mark("tools and skills")
 	a := agent.Agent{Tenant: tenant, ID: id, Model: b.Model, ModelID: d.Model, Price: d.Price, PriceFast: d.PriceFast, StartSpans: spans,
 		MaxTokens: d.MaxTokens, Effort: d.Effort, Thinking: d.Thinking, System: system, Tools: tools, Deferred: d.DeferredTools, DeferVendor: d.DeferVendorTools,
-		MaxCost: d.MaxCost, MaxTurns: d.MaxTurns, MaxToolResult: d.MaxToolResult, CloseInText: d.CloseInText, Disclose: d.Disclose, Wording: d.Wording}
+		MaxCost: d.MaxCost, MaxTurns: d.MaxTurns, MaxToolResult: d.MaxToolResult, Trace: d.Trace, CloseInText: d.CloseInText, Disclose: d.Disclose, Wording: d.Wording}
 	if err := a.Check(); err != nil {
 		return agent.Agent{}, d, err
 	}
@@ -962,3 +972,22 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 // MaxToolResultCeiling is the most a definition may let one tool result
 // put in the model's context: a runaway export stays bounded.
 const MaxToolResultCeiling = 256 << 10
+
+// checkTrace refuses a trace that names a tool twice, in one list or both, an empty name, or more than MaxTrace tools.
+func checkTrace(t agent.Trace) error {
+	names := append(slices.Clone(t.Whole), t.Inputs...)
+	if len(names) > MaxTrace {
+		return fmt.Errorf("registry: a trace names at most %d tools", MaxTrace)
+	}
+	seen := map[string]bool{}
+	for _, n := range names {
+		switch {
+		case n == "" || len(n) > 128:
+			return errors.New("registry: a trace tool's name is 1 to 128 characters")
+		case seen[n]:
+			return fmt.Errorf("registry: the trace names %s once, kept whole or as input", n)
+		}
+		seen[n] = true
+	}
+	return nil
+}

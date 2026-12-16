@@ -96,6 +96,9 @@ type Agent struct {
 	// DefaultMaxToolResult. A longer result is cut with a note to call
 	// again for less.
 	MaxToolResult int
+	// Trace is what a kept call trace holds of each call (session.CallTrace),
+	// when the definition's keep rules keep one.
+	Trace Trace
 	// CloseInText gives a run that would end right after its tool results,
 	// with no text, one more turn to write it (CloseNudge): its closing
 	// message no longer depends on the model remembering to. Off for an
@@ -2027,6 +2030,9 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			}
 		}
 		if err := rec.Record(session.ToolResult, r); err != nil {
+			return nil, err
+		}
+		if err := recordTrace(rec, a.Trace, byName[r.Tool], calls[i], r.Result); err != nil {
 			return nil, err
 		}
 		if err := recordRef(rec, r.Result); err != nil {

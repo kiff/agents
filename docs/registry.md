@@ -46,6 +46,16 @@ of its eight kinds):
 - `keep.kept_read`, `{ "Keep": 3, "Retention": <idle>, "Max": <at most> }`
   (`UntilIdle`), keeps what a chat read for its next messages, sealed. Left
   out, nothing is kept.
+- `keep.call_trace`, `{ "Keep": 2, "Retention": <how long> }` (`Kept`), keeps a
+  trace of each tool call for after the run, scrubbed by `trace`:
+  `{ "whole": [<tool>…], "inputs": [<tool>…] }`. A tool in `whole` keeps its
+  input and result as they were, one in `inputs` its input and its result's
+  size; any other keeps its input's field names and its result's size. An
+  error keeps its start (512 bytes). An input argument the tool's schema marks
+  write-only stays hidden. Name in `whole` only tools whose content is the
+  agent's own, never a read of a company's data. Left out, nothing is kept,
+  whatever `trace` says; `UntilEnd` is refused. A replay reads a trace once its
+  call has expired (`coachreplay`, `Call.Partial`).
 - Kinds a `keep` leaves out take another kind's rule (`session.Defaulted`):
   `component`, `trial_write`, `call_ref`, `summary`, `called`, `answered` and
   `own_refused` are kept like `agent_message`. `own_refused` is a call to the
