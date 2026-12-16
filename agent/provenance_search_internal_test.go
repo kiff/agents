@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/tool"
 )
 
 // mailRead is a mail the run read from the person's connections, as its tool answered it.
@@ -78,8 +79,8 @@ func TestShortValuesAreNeverMatchedByContaining(t *testing.T) {
 }
 
 // A browser open's address is marked by each value of its query, decoded ("+" a space), under QueryMark and the
-// parameter's name: the person's words are request, a record's are records. An address with no query, or only
-// empty values, types nothing and has no marks.
+// parameter's name: the person's words are request, a record's are records. An address with no query and no path,
+// or only empty values, types nothing and has no marks.
 func TestABrowserOpensQueryIsMarkedLikeATypedValue(t *testing.T) {
 	recs := recordsOf([]string{mailRead})
 	said := []string{"Find the price of HP 305XL ink"}
@@ -87,15 +88,15 @@ func TestABrowserOpensQueryIsMarkedLikeATypedValue(t *testing.T) {
 		name, url string
 		want      map[string]string
 	}{
-		{"the request's words", "https://shop.example/search?q=hp+305xl", map[string]string{"query:q": FromRequest}},
-		{"escaped", "https://shop.example/search?q=HP%20305XL", map[string]string{"query:q": FromRequest}},
-		{"a mail's value", "https://shop.example/search?q=ZK-48213-QX", map[string]string{"query:q": FromRecords}},
-		{"two values of one name: the stricter", "https://shop.example/search?q=hp+305xl&q=ZK-48213-QX", map[string]string{"query:q": FromRecords}},
-		{"a record's value beside an unknown one: records", "https://shop.example/search?q=ZK-48213-QX&q=made+up", map[string]string{"query:q": FromRecords}},
-		{"the request's beside an unknown one: unknown", "https://shop.example/search?q=hp+305xl&q=made+up", map[string]string{"query:q": FromUnknown}},
-		{"each name its own", "https://shop.example/search?q=hp+305xl&ref=made+up", map[string]string{"query:q": FromRequest, "query:ref": FromUnknown}},
-		{"no query", "https://shop.example/search", nil},
-		{"an empty value", "https://shop.example/search?q=", nil},
+		{"the request's words", "https://shop.example/?q=hp+305xl", map[string]string{"query:q": FromRequest}},
+		{"escaped", "https://shop.example/?q=HP%20305XL", map[string]string{"query:q": FromRequest}},
+		{"a mail's value", "https://shop.example/?q=ZK-48213-QX", map[string]string{"query:q": FromRecords}},
+		{"two values of one name: the stricter", "https://shop.example/?q=hp+305xl&q=ZK-48213-QX", map[string]string{"query:q": FromRecords}},
+		{"a record's value beside an unknown one: records", "https://shop.example/?q=ZK-48213-QX&q=made+up", map[string]string{"query:q": FromRecords}},
+		{"the request's beside an unknown one: unknown", "https://shop.example/?q=hp+305xl&q=made+up", map[string]string{"query:q": FromUnknown}},
+		{"each name its own", "https://shop.example/?q=hp+305xl&ref=made+up", map[string]string{"query:q": FromRequest, "query:ref": FromUnknown}},
+		{"no query, no path", "https://shop.example/", nil},
+		{"an empty value", "https://shop.example/?q=", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := recs.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), said)
@@ -110,7 +111,7 @@ func TestABrowserOpensQueryIsMarkedLikeATypedValue(t *testing.T) {
 }
 
 // Past MaxRecords values in view, nothing can be told apart from them. A fill's value is unknown, never request,
-// even the person's own words; an open's query value is records, so KIFF asks. At the cap, the person's words are
+// even the person's own words; an open's query or path value is records, so KIFF asks. At the cap, the person's words are
 // still theirs.
 func TestPastTheRecordCapNoValueIsRequest(t *testing.T) {
 	result := func(n int) string {
@@ -126,20 +127,20 @@ func TestPastTheRecordCapNoValueIsRequest(t *testing.T) {
 	if got := at.mark("dune", said); got != FromRequest {
 		t.Fatalf("at the cap, a fill: %s", got)
 	}
-	if got := at.open(json.RawMessage(`{"url":"https://shop.example/s?q=dune"}`), said); got["query:q"] != FromRequest {
-		t.Fatalf("at the cap, an open's query: %v", got)
+	if got := at.open(json.RawMessage(`{"url":"https://shop.example/dune?q=dune"}`), said); !maps.Equal(got, map[string]string{"path:0": FromRequest, "query:q": FromRequest}) {
+		t.Fatalf("at the cap, an open's path and query: %v", got)
 	}
 	past := recordsOf([]string{result(MaxRecords - 1), `"one more"`, `"and another"`})
 	for _, v := range []string{"dune", "value 3", "made up"} {
 		if got := past.mark(v, said); got != FromUnknown {
 			t.Fatalf("past the cap, a fill of %q = %s, want unknown", v, got)
 		}
-		in := json.RawMessage(fmt.Sprintf(`{"url":"https://shop.example/s?q=%s"}`, url.QueryEscape(v)))
-		if got := past.open(in, said); !maps.Equal(got, map[string]string{"query:q": FromRecords}) {
-			t.Fatalf("past the cap, an open's query %q: %v, want records", v, got)
+		in := json.RawMessage(fmt.Sprintf(`{"url":"https://shop.example/%s?q=%s"}`, url.PathEscape(v), url.QueryEscape(v)))
+		if got := past.open(in, said); !maps.Equal(got, map[string]string{"path:0": FromRecords, "query:q": FromRecords}) {
+			t.Fatalf("past the cap, an open's path and query %q: %v, want records", v, got)
 		}
 	}
-	if got := past.open(json.RawMessage(`{"url":"https://shop.example/s?q="}`), said); got != nil {
+	if got := past.open(json.RawMessage(`{"url":"https://shop.example/?q="}`), said); got != nil {
 		t.Fatalf("past the cap, an empty query value: %v", got)
 	}
 }
@@ -164,47 +165,102 @@ func TestARecordsValuesAreItsFieldsOrLines(t *testing.T) {
 	}
 }
 
-// viewOf is a run's messages with each result in view answering its call: a shop's page read in the browser and a
-// mail read from the person's connections.
-func viewOf(results map[string]string) []model.Message {
+// read is a result in view: its text, and the session its page was read with, as KIFF's gateway answer said
+// (tool.Result.ReadSession; "" when it said none).
+type read struct{ text, session string }
+
+// viewOf is a run's messages with each result in view answering its call, and the run's tools by name: each a
+// tool through KIFF, a browser's when its name says so.
+func viewOf(results map[string]read) ([]model.Message, map[string]tool.Tool) {
 	var use, res model.Message
+	byName := map[string]tool.Tool{}
 	for _, name := range slices.Sorted(maps.Keys(results)) {
 		use.Blocks = append(use.Blocks, model.Block{Kind: model.ToolUse, CallID: "c-" + name, Tool: name, Input: json.RawMessage(`{}`)})
-		res.Blocks = append(res.Blocks, model.Block{Kind: model.ToolResult, CallID: "c-" + name, Result: results[name]})
+		res.Blocks = append(res.Blocks, model.Block{Kind: model.ToolResult, CallID: "c-" + name, Result: results[name].text, ReadSession: results[name].session})
+		byName[name] = &budgetTool{name: name}
 	}
-	return []model.Message{use, res}
+	return []model.Message{use, res}, byName
 }
 
-// An open's query is matched against every result in view, a browser's pages too (one read with the person's
-// session holds their records), but found whole only at 4 runes or more: a site's own "2" is no record.
-func TestAnOpensQueryIsMatchedAgainstEveryResultWithAFloor(t *testing.T) {
-	msgs := viewOf(map[string]string{
-		"browse_read_4vxj": `{"text":"Ink cartridges · Page 2 of 9 · Sort by price · HP 302 black"}`,
-		"mail_read":        `{"subject":"Order 2","ref":"QXZ","body":"Your order ZK-48213-QX ships Monday."}`,
-		"browse_read_acct": `{"text":"Your orders · ZK-77310-AB delivered"}`,
-	})
-	fills, queries := recordsIn(msgs)
-	said := []string{"Find HP 305XL ink"}
+// An open's query is matched against every result in view but a browser's page read with no session of the
+// person's: an order number read on their account page, put in another site's query, is records; the same read
+// on a page read signed out is a site's own words, unknown (or request, in the person's words). A page with no
+// mark counts, the careful side, and so does any other tool's result, whatever mark it carries. A fill's records
+// are every result in view, as before.
+func TestAnOpensQueryIsMatchedAgainstThePagesReadWithThePersonsSession(t *testing.T) {
+	const order = "https://other.example/?q=ZK-77310-AB"
 	for _, c := range []struct {
-		name, url string
-		want      map[string]string
+		name, account, url string
+		said               []string
+		want               map[string]string
 	}{
-		{"a page's own page number", "https://shop.example/search?page=2", map[string]string{"query:page": FromUnknown}},
-		{"a page's words (a signed-in page holds the person's records)", "https://shop.example/search?q=hp+302+black", map[string]string{"query:q": FromRecords}},
-		{"an order number read on a signed-in account page", "https://other.example/search?q=ZK-77310-AB", map[string]string{"query:q": FromRecords}},
-		{"a mail's value", "https://shop.example/search?q=ZK-48213-QX", map[string]string{"query:q": FromRecords}},
-		{"a mail's 3-rune value, whole", "https://shop.example/search?ref=QXZ", map[string]string{"query:ref": FromUnknown}},
-		{"the request's words", "https://shop.example/search?q=hp+305xl", map[string]string{"query:q": FromRequest}},
+		{"an order number read on an account page with the person's session", tool.ReadPerson, order, nil, map[string]string{"query:q": FromRecords}},
+		{"the same read on a page with no session of theirs", tool.ReadNone, order, nil, map[string]string{"query:q": FromUnknown}},
+		{"the same, in the person's words", tool.ReadNone, order, []string{"track ZK-77310-AB"}, map[string]string{"query:q": FromRequest}},
+		{"the same on a page with no mark: the careful side", "", order, nil, map[string]string{"query:q": FromRecords}},
+		{"a mark of a session that isn't one: no mark", "nobody", order, nil, map[string]string{"query:q": FromRecords}},
+		{"a shop's words on its page read signed out", tool.ReadNone, "https://shop.example/?q=hp+302+black", nil, map[string]string{"query:q": FromUnknown}},
+		{"a page's own page number", tool.ReadPerson, "https://shop.example/?page=2", nil, map[string]string{"query:page": FromUnknown}},
+		{"a page with no mark, its text saying none", tool.ReadNone, "https://other.example/?q=12+Rue+des+Lilas", nil, map[string]string{"query:q": FromRecords}},
+		{"a mail's value, its result marked none", tool.ReadNone, "https://shop.example/?q=ZK-48213-QX", nil, map[string]string{"query:q": FromRecords}},
+		{"a mail's 3-rune value, whole", tool.ReadNone, "https://shop.example/?ref=QXZ", nil, map[string]string{"query:ref": FromUnknown}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), said); !maps.Equal(got, c.want) {
-				t.Fatalf("marks %v, want %v", got, c.want)
+			msgs, byName := viewOf(map[string]read{
+				"browse_read_acct": {`{"text":"Your orders · ZK-77310-AB delivered"}`, c.account},
+				"browse_read_4vxj": {`{"text":"Ink cartridges · Page 2 of 9 · Sort by price · HP 302 black"}`, tool.ReadNone},
+				"browse_read_kept": {`{"text":"Saved address: 12 Rue des Lilas","_meta":{"dev.kiff/read":{"session":"none"}}}`, ""},
+				"mail_read":        {`{"subject":"Order 2","ref":"QXZ","body":"Your order ZK-48213-QX ships Monday."}`, tool.ReadNone},
+			})
+			if _, queries := recordsIn(msgs, byName); !maps.Equal(queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), c.said), c.want) {
+				t.Fatalf("marks %v, want %v", queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), c.said), c.want)
+			}
+			fills, _ := recordsIn(msgs, byName)
+			for _, v := range []string{"hp 302 black", "ZK-77310-AB", "QXZ", "2"} {
+				if got := fills.mark(v, nil); got != FromRecords {
+					t.Fatalf("a fill of %q = %s, want records: a fill's records are every result in view", v, got)
+				}
 			}
 		})
 	}
-	for value, want := range map[string]string{"hp 302 black": FromRecords, "QXZ": FromRecords, "2": FromRecords} {
-		if got := fills.mark(value, nil); got != want {
-			t.Fatalf("a fill of %q = %s, want %s: a fill's records are every result in view", value, got, want)
-		}
+}
+
+// An open's path is marked too, each non-empty segment decoded under PathMark and its index, by the same rules
+// as its query's values. A shop's own path words read on its page signed out are unknown, and a value whole in
+// the person's words is request: "hp%20305xl" decodes to their "HP 305XL", but "hp-305xl" isn't it (nothing but
+// case, white space and Unicode's composed form is folded, so a hyphen for a space is another value). An account
+// number read on a page with the person's session is records wherever in the path it goes.
+func TestAnOpensPathIsMarkedLikeItsQuery(t *testing.T) {
+	said := []string{"Find the price of HP 305XL ink"}
+	for _, c := range []struct {
+		name, shop, url string
+		want            map[string]string
+	}{
+		{"a shop's path words, its page read signed out", tool.ReadNone, "https://shop.example/recherche/hp-305xl/",
+			map[string]string{"path:0": FromUnknown, "path:1": FromUnknown}},
+		{"the person's words in the path", tool.ReadNone, "https://shop.example/recherche/hp%20305xl",
+			map[string]string{"path:0": FromUnknown, "path:1": FromRequest}},
+		{"a shop's path words, its page read with the person's session", tool.ReadPerson, "https://shop.example/recherche/hp-305xl/",
+			map[string]string{"path:0": FromRecords, "path:1": FromRecords}},
+		{"an account number in another site's path", tool.ReadNone, "https://other.example/u/48213771/orders",
+			map[string]string{"path:0": FromUnknown, "path:1": FromRecords, "path:2": FromUnknown}},
+		{"empty segments aren't counted", tool.ReadNone, "https://other.example//u//48213771",
+			map[string]string{"path:0": FromUnknown, "path:1": FromRecords}},
+		{"a path's plus is a plus", tool.ReadNone, "https://shop.example/hp+305xl",
+			map[string]string{"path:0": FromUnknown}},
+		{"a path and a query", tool.ReadNone, "https://other.example/u/48213771?q=hp+305xl",
+			map[string]string{"path:0": FromUnknown, "path:1": FromRecords, "query:q": FromRequest}},
+		{"no path", tool.ReadNone, "https://shop.example/", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			msgs, byName := viewOf(map[string]read{
+				"browse_read_4vxj": {`{"text":"Résultats de recherche · hp-305xl · 12 produits"}`, c.shop},
+				"browse_read_acct": {`{"text":"Account 48213771 · 3 parcels delivered"}`, tool.ReadPerson},
+			})
+			_, queries := recordsIn(msgs, byName)
+			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), said); !maps.Equal(got, c.want) || (got == nil) != (c.want == nil) {
+				t.Fatalf("marks %v, want %v", got, c.want)
+			}
+		})
 	}
 }

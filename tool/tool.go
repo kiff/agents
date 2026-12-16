@@ -151,7 +151,21 @@ type Result struct {
 	// app Coach drives, kiff/tafs#544): the model reads them with the text
 	// while the run lives; the record keeps the text alone.
 	Images []model.Image `json:"-"`
+	// ReadSession is whose session a browser call read its page with, as
+	// planque marks its answer: ReadPerson or ReadNone, "" when it says
+	// neither. KIFF's gateway client sets it from the answer's _meta only,
+	// never from its content or the call's arguments; the run keeps it on
+	// the result's block (model.Block), not in the call's recorded result.
+	ReadSession string `json:"-"`
 }
+
+// The sessions a browser page is read with (Result.ReadSession): the
+// person's (their own Chrome, or a sign-in they kept), whose pages hold their
+// records, or none, whose pages are a site's public words.
+const (
+	ReadPerson = "person"
+	ReadNone   = "none"
+)
 
 // TrialDecision is what KIFF would have done with a trial's write.
 type TrialDecision struct {
