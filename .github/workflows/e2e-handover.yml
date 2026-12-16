@@ -34,4 +34,5 @@ jobs:
       - name: Improve a taf with no app open, as the owner's phone would start it
         env:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
+          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
         run: go run ./cmd/e2e -handover any

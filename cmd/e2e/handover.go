@@ -96,7 +96,15 @@ func runHandover(ctx context.Context, apiBase, cloudBase string, cfg config, pre
 	taf, err := oneTaf(ctx, cloud, prefix, coach)
 	if errors.Is(err, errNoTaf) {
 		// An account with only Coach gets the one fixture taf the check improves, made here once: later runs find it.
-		taf, err = makeFixture(ctx, testaccount.KIFFSession(apiBase, cfg.session, "", nil, hc), cloud, out)
+		// KIFF takes a write from the session only signed with its phone key, the same key the other modes sign with.
+		if cfg.phone == "" {
+			return errors.New("handover: this account has no taf besides Coach, and making its fixture needs E2E_PHONE_KEY")
+		}
+		pk, perr := testaccount.ParsePhone(cfg.phone)
+		if perr != nil {
+			return perr
+		}
+		taf, err = makeFixture(ctx, testaccount.KIFFSession(apiBase, cfg.session, "", pk, hc), cloud, out)
 	}
 	if err != nil {
 		return err

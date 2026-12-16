@@ -11,7 +11,7 @@ import (
 // account's session, on the case's own step. It takes no input, so a dispatch
 // can never point it at another account, and it waits in the test account's
 // group, never beside an Eval or E2E run.
-func TestTheHandoverUsesOnlyTheTestAccountsSession(t *testing.T) {
+func TestTheHandoverUsesOnlyTheTestAccountsSessionAndPhoneKey(t *testing.T) {
 	b, err := os.ReadFile("../../.github/workflows/e2e-handover.yml")
 	if err != nil {
 		t.Fatal(err)
@@ -41,8 +41,13 @@ func TestTheHandoverUsesOnlyTheTestAccountsSession(t *testing.T) {
 		if strings.Contains(step, "run: go run ./cmd/e2e -handover any ") || !strings.HasSuffix(strings.TrimSpace(step), "run: go run ./cmd/e2e -handover any") {
 			t.Errorf("the case runs more than -handover any: %s", step)
 		}
-		if len(used) != 1 || used[0][1] != "E2E_KIFF_SESSION" {
-			t.Errorf("the read uses %v, want only E2E_KIFF_SESSION", used)
+		// The session reads; its phone key signs the one write, the fixture taf's draft on an account with only Coach.
+		var names []string
+		for _, u := range used {
+			names = append(names, u[1])
+		}
+		if strings.Join(names, ",") != "E2E_KIFF_SESSION,E2E_PHONE_KEY" {
+			t.Errorf("the case uses %v, want only E2E_KIFF_SESSION and E2E_PHONE_KEY", names)
 		}
 	}
 	if reads != 1 {
