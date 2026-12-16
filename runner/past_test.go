@@ -346,3 +346,103 @@ func TestAMessageBesideAWaitingCardReadsWhatWasSaidInItsRun(t *testing.T) {
 		t.Fatalf("the waiting run is %s, %v; want still paused", got.Status, err)
 	}
 }
+
+// A run waiting on a card is never summarised over while it waits: with two
+// messages sent beside it and history too long to keep, the summary stops
+// before the waiting run. So once the card is answered and the run ends, the
+// next message still reads what it did.
+func TestASummaryNeverPassesARunWaitingOnACard(t *testing.T) {
+	long := func(s string) string { return s + strings.Repeat(" and more", 20) } // about 50 tokens each
+	replies := []model.Reply{say("one"), use("s1", "show", whichCard), say("Pick one on the card.")}
+	for i := range 12 {
+		replies = append(replies, say(fmt.Sprintf("noted %d", i)))
+	}
+	f := newFixture(t, replies...)
+	f.extra = append(f.extra, show.New())
+	d := registrytest.Definition("t1", "rae")
+	d.History, d.HistoryTokens = 50, 110
+	if err := f.agents.Put(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	first := f.execute(f.start(server.Start{Input: long("hello")}))
+	w := f.start(server.Start{Session: first.Session, Input: long("connect my Stripe")})
+	got, err := f.r.Execute(ctx, "t1", w.ID, nil)
+	if err != nil || got.Status != run.Paused {
+		t.Fatalf("ran to %s, %v; want paused on the card", got.Status, err)
+	}
+	q := got.Requirements[0]
+	for _, in := range []string{long("a"), long("b")} {
+		f.clock.add(time.Minute)
+		f.execute(f.start(server.Start{Session: first.Session, Input: in}))
+	}
+	_, events, err := f.store.Read(ctx, "t1", first.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		var s session.SummaryBody
+		if e.Kind == session.Summary && json.Unmarshal(e.Body, &s) == nil && s.Through != first.ID {
+			t.Fatalf("a summary covers through %q while %q waits; want none past the run before it", s.Through, w.ID)
+		}
+	}
+
+	// The card answered, the waiting run ends with its outcome, and the next message reads it.
+	answered, _ := show.Answer(show.Component{Type: "confirm", ID: "which", Options: []show.Option{{Value: "live", Label: "Live"}, {Value: "test", Label: "Test mode"}}}, json.RawMessage(`"test"`))
+	result, _ := json.Marshal(answered)
+	if _, err := run.AnswerCard(ctx, f.runs, "t1", w.ID, q.CallID, result, f.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	done, err := f.r.Execute(ctx, "t1", w.ID, nil)
+	if err != nil || done.Status != run.Completed || done.Output == "" {
+		t.Fatalf("the card's run went on to %s with %q, %v", done.Status, done.Output, err)
+	}
+	before := len(f.model.requests())
+	f.clock.add(time.Minute)
+	f.execute(f.start(server.Start{Session: first.Session, Input: "and now?"}))
+	var read strings.Builder
+	for _, req := range f.model.requests()[before:] {
+		read.WriteString(fmt.Sprint(req.Messages))
+	}
+	if !strings.Contains(read.String(), done.Output) {
+		t.Fatalf("the message after the card's run doesn't read what it said (%q): %s", done.Output, read.String())
+	}
+}
+
+// Only a chat reads a waiting run's words: a job's next run in the same
+// session doesn't, since nobody spoke beside it.
+func TestAJobsNextRunDoesNotReadARunWaitingInItsSession(t *testing.T) {
+	f := newFixture(t, use("c1", "stripe_refund", `{}`), say("Waiting on the owner."), say("Done."))
+	r := f.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Input: "refund order 42"})
+	if got := f.pause(r); got.Status != run.Paused {
+		t.Fatalf("ran to %s; want paused on the held refund", got.Status)
+	}
+	if s, _, err := f.store.Read(ctx, "t1", r.Session); err != nil || s.Kind == session.KindChat || !slices.Contains(s.Held, r.ID) {
+		t.Fatalf("the job's session is %+v, %v; want a job's, holding the run", s, err)
+	}
+	f.clock.add(time.Minute)
+	f.execute(f.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Session: r.Session, Input: "reconcile"}))
+	reqs := f.model.requests()
+	if got := fmt.Sprint(reqs[len(reqs)-1].Messages); strings.Contains(got, "refund order 42") || strings.Contains(got, "Waiting on the owner.") {
+		t.Fatalf("a job's next run read the waiting run: %s", got)
+	}
+}
+
+// A run waiting on the owner that started after this one isn't its history:
+// only what was said before this run started is read.
+func TestARunDoesNotReadAWaitingRunThatStartedAfterIt(t *testing.T) {
+	f := newFixture(t, say("Hello."), use("s1", "show", whichCard), say("Pick one on the card: Live or Test mode."), say("Fixed."))
+	f.extra = append(f.extra, show.New())
+	first := f.execute(f.start(server.Start{Input: "hi"}))
+	f.clock.add(time.Minute)
+	earlier := f.start(server.Start{Session: first.Session, Input: "fix that too"})
+	f.clock.add(time.Minute)
+	later := f.start(server.Start{Session: first.Session, Input: "Connect my Stripe."})
+	if got, err := f.r.Execute(ctx, "t1", later.ID, nil); err != nil || got.Status != run.Paused {
+		t.Fatalf("ran to %s, %v; want paused on the card", got.Status, err)
+	}
+	f.execute(earlier)
+	reqs := f.model.requests()
+	if got := fmt.Sprint(reqs[len(reqs)-1].Messages); strings.Contains(got, "Connect my Stripe.") || strings.Contains(got, "Pick one on the card") {
+		t.Fatalf("a run read a waiting run that started after it: %s", got)
+	}
+}

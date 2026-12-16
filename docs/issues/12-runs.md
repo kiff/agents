@@ -125,7 +125,9 @@ the sweep runs every minute ([#13](13-server.md)).
   this one gives its words alone: the owner's messages and answers and the
   agent's messages, never a call, its result or what it showed, so a message
   sent beside an open card isn't answered blind and no other run takes a
-  held call up. It is never summarised, since it goes on later. Which runs
+  held call up. No summary reaches it or any run after it while it waits,
+  since it goes on later: what doesn't fit after it is left out until it
+  does, and once it ends its outcome is read. Which runs
   count is read from the run store, not from events.
 - **Continue.** A PAUSED run continues in any process once KIFF has resolved
   it. The held calls' outcomes come from `Runner.Collect`, which

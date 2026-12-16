@@ -39,6 +39,7 @@ func tokens(msgs []model.Message) int {
 type earlier struct {
 	id   string
 	msgs []model.Message
+	at   int // its place in the session's runs
 }
 
 // past is what a run gets of its session before its input.
@@ -159,6 +160,23 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 		}
 	}
 
+	// The oldest run still waiting on the owner: no summary reaches it or
+	// anything after it, or the summary's end would pass it and what it does
+	// once it goes on would never be read (a message sent beside a card while
+	// history was too long to keep).
+	oldestWaiting := -1
+	for i := from; i < len(order); i++ {
+		held, err := waiting(order[i])
+		if err != nil {
+			return past{}, err
+		}
+		if held {
+			oldestWaiting = i
+			break
+		}
+	}
+	foldable := func(e earlier) bool { return oldestWaiting < 0 || e.at < oldestWaiting }
+
 	// The finished runs after it, newest first, as long as they fit.
 	limit := min(d.History, MaxHistory)
 	var fit, rest []earlier
@@ -174,7 +192,7 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 				return past{}, err
 			}
 			// Read when it fits beside what's newer; never set aside to summarise.
-			if e := (earlier{id: order[i], msgs: chat.Conversation(saidIn(byRun[order[i]]))}); held && len(rest) == 0 && len(fit) < limit &&
+			if e := (earlier{id: order[i], msgs: chat.Conversation(saidIn(byRun[order[i]])), at: i}); held && len(rest) == 0 && len(fit) < limit &&
 				(d.HistoryTokens == 0 || size+tokens(e.msgs) <= d.HistoryTokens) {
 				scanned++
 				fit, size = append(fit, e), size+tokens(e.msgs)
@@ -182,7 +200,7 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 			continue
 		}
 		scanned++
-		e := earlier{id: order[i], msgs: chat.Conversation(byRun[order[i]])}
+		e := earlier{id: order[i], msgs: chat.Conversation(byRun[order[i]]), at: i}
 		if len(rest) == 0 && len(fit) < limit && (d.HistoryTokens == 0 || size+tokens(e.msgs) <= d.HistoryTokens) {
 			fit, size = append(fit, e), size+tokens(e.msgs)
 			continue
@@ -196,10 +214,18 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 		if d.HistoryTokens > 0 && sess.Kind == session.KindChat {
 			// Summarise down to half of each bound, so the next runs fit
 			// without summarising again at once.
-			for len(fit) > 1 && (len(fit) > max(limit/2, 1) || tokens(flatten(fit)) > d.HistoryTokens/2) {
+			for len(fit) > 1 && foldable(fit[0]) && (len(fit) > max(limit/2, 1) || tokens(flatten(fit)) > d.HistoryTokens/2) {
 				rest, fit = append(rest, fit[0]), fit[1:]
 			}
-			p.fold = rest
+			// Only what's older than a waiting run is summarised. A run after it
+			// that doesn't fit is left out for now, and read once it does.
+			kept := slices.DeleteFunc(slices.Clone(rest), func(e earlier) bool { return !foldable(e) })
+			if len(kept) < len(rest) {
+				p.dropped = true
+			}
+			if len(kept) > 0 {
+				p.fold = kept
+			}
 		} else {
 			p.dropped = true
 		}
