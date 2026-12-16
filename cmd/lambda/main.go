@@ -275,7 +275,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	// works out its credits: run records go with their agents' keep rules.
 	runs := run.Reporting{
 		Runs:   run.Notifying{Runs: dynamodb.NewRuns(db, table), Log: func(msg string, err error) { log.Warn(msg, logsafe.Attr(err)) }},
-		Report: kiff.UsageReporter(agents, keys, &http.Client{Timeout: usageTimeout, Transport: reqlog.Onward{}}, kiffAPI),
+		Report: kiff.UsageReporter(agents, keys, runHTTP(usageTimeout), kiffAPI),
 		Log:    func(msg string, err error) { log.Warn(msg, logsafe.Attr(err)) },
 	}
 	var claims *drafts.Service
@@ -338,7 +338,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	}, Collect: kiff.Collect, Settle: kiff.Settle, Usage: use, Days: dynamodb.NewDays(db, table), Log: log,
 		// Before each new run, KIFF's balance, with the agent's own key: an
 		// allowed answer is kept a minute per agent, a refusal never.
-		Allowance: kiff.AllowanceChecker(agents, keys, &http.Client{Timeout: allowanceTimeout, Transport: reqlog.Onward{}}, kiffAPI, nil)}
+		Allowance: kiff.AllowanceChecker(agents, keys, runHTTP(allowanceTimeout), kiffAPI, nil)}
 	// What a chat keeps of its reads for its next messages, sealed under the
 	// tenant's own key (#172): off unless set, so nothing is kept by default.
 	var sealingRecords *dynamodb.SealingKeys
@@ -402,7 +402,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	// A firing of a taf on a hosted-browser connection checks its saved sign-in first, at planque, with the taf's own
 	// key (browser batch 2): only with one planque configured, so the address is never a choice.
 	if len(planques) == 1 {
-		schedules.SignedIn = planque.SignInChecker(agents, keys, &http.Client{Timeout: signInTimeout, Transport: reqlog.Onward{}}, planques[0])
+		schedules.SignedIn = planque.SignInChecker(agents, keys, runHTTP(signInTimeout), planques[0])
 	}
 	// Before a check is set to read another tool, or a version goes live with one: the same list.
 	schedules.HasTool = func(ctx context.Context, tenant, agent, name string) error {
@@ -426,33 +426,33 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	}
 	// Cancelling a paused run, or removing an agent with paused runs, takes
 	// back its held calls in KIFF with the agent's own key.
-	f.api.Withdraw = kiff.Withdrawer(agents, keys, &http.Client{Timeout: withdrawTimeout, Transport: reqlog.Onward{}}, f.kiffAPI)
+	f.api.Withdraw = kiff.Withdrawer(agents, keys, runHTTP(withdrawTimeout), f.kiffAPI)
 	// Removing an agent archives its KIFF agent with the agent's own key,
 	// which revokes that key in KIFF.
-	f.api.ArchiveKIFF = kiff.Archiver(agents, keys, &http.Client{Timeout: withdrawTimeout, Transport: reqlog.Onward{}}, f.kiffAPI)
+	f.api.ArchiveKIFF = kiff.Archiver(agents, keys, runHTTP(withdrawTimeout), f.kiffAPI)
 	// A continue asks KIFF for the answers no alert has brought yet, with the
 	// agent's own key (kiff/tafs#206).
-	f.api.Answers = kiff.Answerer(agents, keys, &http.Client{Timeout: withdrawTimeout})
+	f.api.Answers = kiff.Answerer(agents, keys, runHTTP(withdrawTimeout))
 	// A member's run, and their reads, need the account to say they may use
 	// the agent (#221): asked with the agent's own key, kept a minute.
-	access := kiff.Accessor(agents, keys, &http.Client{Timeout: withdrawTimeout, Transport: reqlog.Onward{}}, f.kiffAPI, nil)
+	access := kiff.Accessor(agents, keys, runHTTP(withdrawTimeout), f.kiffAPI, nil)
 	f.api.Access = access
 	rn.Access = access
 	// What a run's requester may do now, for a service about to act for them.
-	f.api.AccessNow = kiff.FreshAccessor(agents, keys, &http.Client{Timeout: withdrawTimeout, Transport: reqlog.Onward{}}, f.kiffAPI)
+	f.api.AccessNow = kiff.FreshAccessor(agents, keys, runHTTP(withdrawTimeout), f.kiffAPI)
 	// A member's run grant, the person KIFF signed it for: taken
 	// once KIFF mints them, AGENTS_RUN_GRANTS=take; required of every
 	// member's run, =require. Unset: grants aren't taken, as before.
 	if v := os.Getenv("AGENTS_RUN_GRANTS"); v == "take" || v == "require" {
-		f.api.ResolveGrant = kiff.GrantResolver(agents, keys, &http.Client{Timeout: withdrawTimeout, Transport: reqlog.Onward{}}, f.kiffAPI)
+		f.api.ResolveGrant = kiff.GrantResolver(agents, keys, runHTTP(withdrawTimeout), f.kiffAPI)
 		f.api.RequireGrant = v == "require"
 	}
 	// Another person's sessions are served only with a read grant KIFF
 	// recorded and resolves: with none, a caller reads its own.
-	f.api.ResolveReadGrant = kiff.ReadGrantResolver(agents, keys, &http.Client{Timeout: withdrawTimeout, Transport: reqlog.Onward{}}, f.kiffAPI)
+	f.api.ResolveReadGrant = kiff.ReadGrantResolver(agents, keys, runHTTP(withdrawTimeout), f.kiffAPI)
 	// KIFF's word on a run's pay call, read with the agent's own key, for
 	// tafs cloud's check after a run that paid (GET …/runs/{run_id}/pays/{proposal}).
-	pays := kiff.PayReader(agents, keys, &http.Client{Timeout: withdrawTimeout, Transport: reqlog.Onward{}}, f.kiffAPI)
+	pays := kiff.PayReader(agents, keys, runHTTP(withdrawTimeout), f.kiffAPI)
 	f.api.Pays = func(ctx context.Context, tenant, agent, proposal string) (server.Pay, error) {
 		p, err := pays(ctx, tenant, agent, proposal)
 		if errors.Is(err, kiff.ErrNoPay) {
@@ -462,7 +462,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	}
 	// What a taf runs under, read with its own key, for an install the
 	// owner isn't there to sign (GET /agents/{id}/cards).
-	inForce := kiff.InForceReader(agents, keys, &http.Client{Timeout: withdrawTimeout, Transport: reqlog.Onward{}}, f.kiffAPI)
+	inForce := kiff.InForceReader(agents, keys, runHTTP(withdrawTimeout), f.kiffAPI)
 	f.api.InForce = func(ctx context.Context, tenant, agent string) (server.InForce, error) {
 		v, err := inForce(ctx, tenant, agent)
 		if err != nil {
@@ -517,7 +517,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	}
 	// The sweep ends a trial idle for a week in KIFF first, with the agent's
 	// own key, which may end only its own trials (kiff/tafs#173).
-	f.api.EndKIFFTrial = kiff.TrialEnder(agents, keys, &http.Client{Timeout: withdrawTimeout, Transport: reqlog.Onward{}}, f.kiffAPI)
+	f.api.EndKIFFTrial = kiff.TrialEnder(agents, keys, runHTTP(withdrawTimeout), f.kiffAPI)
 	// The files people attach to their chat messages (kiff/tafs#209): their
 	// records in the table, their bytes in a private bucket.
 	if bucket := strings.TrimSpace(os.Getenv("AGENTS_ATTACHMENTS_BUCKET")); bucket != "" {
