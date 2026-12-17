@@ -74,7 +74,7 @@ func TestARunsSkillsFollowTheInstructionsInTheDefinitionsOrder(t *testing.T) {
 
 // Naming skills never lets a run into a session that isn't its own: another
 // person's chat, or another agent's session, is not found with skills as
-// without (#219), and the session gains none (a review's probe on #312).
+// without (#219), and the session gains none.
 func TestSkillsNeverOpenAnotherPersonsOrAgentsSession(t *testing.T) {
 	f := newFixture(t, say("Hello."))
 	withSkills(t, f)
