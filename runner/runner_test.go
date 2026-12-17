@@ -1978,7 +1978,7 @@ func TestTheOwnerSteersARunThatGoes(t *testing.T) {
 	f := newFixture(t, use("c1", "stripe_refund", `{}`), say("Refunded €20 only."))
 	r := f.start(server.Start{Input: "refund order 12"})
 	f.refund.onCall = func() {
-		if _, err := run.Steer(ctx, f.runs, "t1", r.ID, "only the €20 one", f.clock.now()); err != nil {
+		if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, "only the €20 one", "", "", run.Requester{}, f.clock.now()); err != nil {
 			t.Error(err)
 		}
 	}
@@ -2024,11 +2024,11 @@ func TestACallReadsOnlyItsOwnRunsUntakenMessage(t *testing.T) {
 	r := f.start(server.Start{Input: "refund order 12"})
 	var before, after bool
 	f.refund.onCtx = func(ctx context.Context) {
-		if _, err := run.Steer(ctx, f.runs, "t1", other.ID, "for the other run", f.clock.now()); err != nil {
+		if _, _, err := run.SteerSaid(ctx, f.runs, "t1", other.ID, "for the other run", "", "", run.Requester{}, f.clock.now()); err != nil {
 			t.Error(err)
 		}
 		before = tool.SteeringWaitsFrom(ctx)(ctx)
-		if _, err := run.Steer(ctx, f.runs, "t1", r.ID, "only the €20 one", f.clock.now()); err != nil {
+		if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, "only the €20 one", "", "", run.Requester{}, f.clock.now()); err != nil {
 			t.Error(err)
 		}
 		after = tool.SteeringWaitsFrom(ctx)(ctx)
@@ -2054,7 +2054,7 @@ func TestACallReadsOnlyItsOwnRunsUntakenMessage(t *testing.T) {
 func TestACallDoesntCountAMessageItsRunAlreadyTook(t *testing.T) {
 	f := newFixture(t, use("c1", "stripe_refund", `{}`), say("Refunded €20 only."))
 	r := f.start(server.Start{Input: "refund order 12"})
-	if _, err := run.Steer(ctx, f.runs, "t1", r.ID, "only the €20 one", f.clock.now()); err != nil {
+	if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, "only the €20 one", "", "", run.Requester{}, f.clock.now()); err != nil {
 		t.Fatal(err)
 	}
 	read := true
@@ -2119,7 +2119,7 @@ func TestAPausedRunTakesWhatTheOwnerWroteWhenItContinues(t *testing.T) {
 	if paused.Status != run.Paused {
 		t.Fatalf("paused %+v", paused)
 	}
-	if _, err := run.Steer(ctx, f.runs, "t1", r.ID, "note it for next time", f.clock.now()); err != nil {
+	if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, "note it for next time", "", "", run.Requester{}, f.clock.now()); err != nil {
 		t.Fatal(err)
 	}
 	f.answer(r)
@@ -2148,7 +2148,7 @@ func TestAMessageWrittenDuringTheAnswerGetsATurn(t *testing.T) {
 	r := f.start(server.Start{Input: "refund order 12"})
 	f.model.onTurn = func(n int) {
 		if n == 1 {
-			if _, err := run.Steer(ctx, f.runs, "t1", r.ID, "how much was it?", f.clock.now()); err != nil {
+			if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, "how much was it?", "", "", run.Requester{}, f.clock.now()); err != nil {
 				t.Error(err)
 			}
 		}
@@ -2168,7 +2168,7 @@ func TestAMessageNoTurnReadIsGivenBack(t *testing.T) {
 	f := newFixture(t, use("c1", "stripe_refund", `{}`)) // the turn after the tool fails: no more replies
 	r := f.start(server.Start{Input: "refund"})
 	f.refund.onCall = func() {
-		if _, err := run.Steer(ctx, f.runs, "t1", r.ID, "only the €20 one", f.clock.now()); err != nil {
+		if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, "only the €20 one", "", "", run.Requester{}, f.clock.now()); err != nil {
 			t.Error(err)
 		}
 	}
@@ -2188,7 +2188,7 @@ func TestAMessageTakenAfterTheAnswerIsGivenBack(t *testing.T) {
 	r := f.start(server.Start{Input: "refund"})
 	f.model.onTurn = func(n int) {
 		if n == 1 {
-			if _, err := run.Steer(ctx, f.runs, "t1", r.ID, "only the €20 one", f.clock.now()); err != nil {
+			if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, "only the €20 one", "", "", run.Requester{}, f.clock.now()); err != nil {
 				t.Error(err)
 			}
 		}
@@ -2211,7 +2211,7 @@ func TestACancelDuringTheAnswerTakesNoMessage(t *testing.T) {
 		if n != 1 {
 			return
 		}
-		if _, err := run.Steer(ctx, f.runs, "t1", r.ID, "and the other one", f.clock.now()); err != nil {
+		if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, "and the other one", "", "", run.Requester{}, f.clock.now()); err != nil {
 			t.Error(err)
 		}
 		if _, err := run.Change(ctx, f.runs, f.get(r.ID), f.clock.now(), func(n *run.Run) error { n.Cancel = true; return nil }); err != nil {
