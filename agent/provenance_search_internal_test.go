@@ -281,7 +281,9 @@ func TestAnOpensQueryIsMatchedAgainstThePagesReadWithThePersonsSession(t *testin
 // as its query's values. A shop's own path words read on its page signed out are unknown, and a value whole in
 // the person's words is request: "hp%20305xl" decodes to their "HP 305XL", but "hp-305xl" isn't it (nothing but
 // case, white space and Unicode's composed form is folded, so a hyphen for a space is another value). An account
-// number read on a page with the person's session is records wherever in the path it goes.
+// number read on a page with the person's session is records wherever in the path it goes. A path word read there
+// is records only when it holds a digit or an "@" (a reference, a code, an address): a site's own "recherche" or
+// "orders" is on every signed-in page, and as records it would make each link inside an account ask.
 func TestAnOpensPathIsMarkedLikeItsQuery(t *testing.T) {
 	said := []string{"Find the price of HP 305XL ink"}
 	for _, c := range []struct {
@@ -293,7 +295,7 @@ func TestAnOpensPathIsMarkedLikeItsQuery(t *testing.T) {
 		{"the person's words in the path", tool.ReadNone, "https://shop.example/recherche/hp%20305xl",
 			map[string]string{"path:0": FromUnknown, "path:1": FromRequest}},
 		{"a shop's path words, its page read with the person's session", tool.ReadPerson, "https://shop.example/recherche/hp-305xl/",
-			map[string]string{"path:0": FromRecords, "path:1": FromRecords}},
+			map[string]string{"path:0": FromUnknown, "path:1": FromRecords}},
 		{"an account number in another site's path", tool.ReadNone, "https://other.example/u/48213771/orders",
 			map[string]string{"path:0": FromUnknown, "path:1": FromRecords, "path:2": FromUnknown}},
 		{"empty segments aren't counted", tool.ReadNone, "https://other.example//u//48213771",
@@ -314,5 +316,32 @@ func TestAnOpensPathIsMarkedLikeItsQuery(t *testing.T) {
 				t.Fatalf("marks %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+// Inside a signed-in account, its own path words are no record: "Your account · Your orders" is on the person's
+// page, but /account/orders marks nothing as records, so a Chrome taf's ordinary steps there don't each ask. The
+// order's number is records wherever it goes, and so is a value with an "@". Past MaxRecords every value is
+// records still, path words too.
+func TestASignedInSitesOwnPathWordsAreNoRecord(t *testing.T) {
+	msgs, byName := viewOf(map[string]read{
+		"browse_read_acct": {`{"text":"Your account · Your orders · Order 48213771 · Sent to jane@example.com"}`, tool.ReadPerson},
+	})
+	_, queries := recordsIn(msgs, byName)
+	for _, c := range []struct {
+		url  string
+		want map[string]string
+	}{
+		{"https://shop.example/account/orders", map[string]string{"path:0": FromUnknown, "path:1": FromUnknown}},
+		{"https://shop.example/account/orders/48213771", map[string]string{"path:0": FromUnknown, "path:1": FromUnknown, "path:2": FromRecords}},
+		{"https://shop.example/u/jane@example.com/orders", map[string]string{"path:0": FromUnknown, "path:1": FromRecords, "path:2": FromUnknown}},
+	} {
+		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil); !maps.Equal(got, c.want) {
+			t.Errorf("%s: marks %v, want %v", c.url, got, c.want)
+		}
+	}
+	queries.over = true
+	if got := queries.open(json.RawMessage(`{"url":"https://shop.example/account/orders"}`), nil); !maps.Equal(got, map[string]string{"path:0": FromRecords, "path:1": FromRecords}) {
+		t.Errorf("past MaxRecords: marks %v", got)
 	}
 }

@@ -131,6 +131,11 @@ func (r records) act(input json.RawMessage, said []string) map[string]string {
 // that doesn't decode is marked unknown under QueryMark alone, and a segment that doesn't is unknown. Past
 // MaxRecords, every value is records, the person's words too: KIFF raises an open on records, so it asks (a
 // fill's is unknown, which asks alike).
+// recordShaped reports whether a path segment holds a digit or an "@", as a reference, a code or an address does.
+func recordShaped(v string) bool {
+	return strings.ContainsFunc(v, func(c rune) bool { return c == '@' || unicode.IsDigit(c) })
+}
+
 func (r records) open(input json.RawMessage, said []string) map[string]string {
 	var in struct {
 		URL string `json:"url"`
@@ -162,7 +167,14 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 			marks = stricterBy(marks, key, FromUnknown, queryStrictness)
 			continue
 		}
-		marks = stricterBy(marks, key, mark(v), queryStrictness)
+		m := mark(v)
+		// A path word read on the person's page is a record only when it holds a digit or an "@" (a reference, a
+		// code, an address): a site's own "orders" is on every signed-in page, and as records each link inside an
+		// account would ask. Past MaxRecords every value stays records.
+		if m == FromRecords && !r.over && !recordShaped(v) {
+			m = FromUnknown
+		}
+		marks = stricterBy(marks, key, m, queryStrictness)
 	}
 	if u.RawQuery == "" {
 		return marks
