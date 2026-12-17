@@ -762,6 +762,11 @@ func Parse(input json.RawMessage) (Component, error) {
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
+		// A money rule's currency on one of its limits: said where it goes, so one
+		// retry fixes it (Setup Eval 50168392323: "unknown field currency").
+		if limitHasCurrency(input) {
+			return Component{}, fmt.Errorf("a limit takes no currency: put \"currency\" on its rule, beside \"tool\", and keep the limit's figure in minor units")
+		}
 		return Component{}, fmt.Errorf("the component has a field of the wrong shape or an unknown one: %v", err)
 	}
 	if !slices.Contains(Types, c.Type) && !slices.Contains(TafTypes, c.Type) {
@@ -785,6 +790,27 @@ func Parse(input json.RawMessage) (Component, error) {
 		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
 	}
 	return c, nil
+}
+
+// limitHasCurrency says whether any of the component's rules gives a limit a
+// currency, which only its rule takes.
+func limitHasCurrency(input json.RawMessage) bool {
+	var c struct {
+		Rules []struct {
+			Limits []map[string]json.RawMessage `json:"limits"`
+		} `json:"rules"`
+	}
+	if json.Unmarshal(input, &c) != nil {
+		return false
+	}
+	for _, r := range c.Rules {
+		for _, l := range r.Limits {
+			if _, ok := l["currency"]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // MarshalJSON keeps a rules notice's empty rules: [] is a taf with no tools'
