@@ -366,6 +366,36 @@ func TestASignedInSitesOwnPathWordsAreNoRecord(t *testing.T) {
 // site unasked. The read's host is the page it answers (its result's url), never where its call started: a read
 // sent to one site and redirected to another, signed in, holds the second site's words. A word also found where
 // the site isn't known (a tool's own result) stays records everywhere.
+// A result's url names where a page was read only for a browser page read with the person's session. A
+// non-browser result's url is a field of its data (a contact's website), and a browser page with no session
+// mark is the careful side: neither gives a site, so the words in it stay records on that host too.
+func TestOnlyASignedInBrowserPageGivesItsWordsASite(t *testing.T) {
+	use := model.Message{Blocks: []model.Block{
+		{Kind: model.ToolUse, CallID: "c1", Tool: "crm_lookup", Input: json.RawMessage(`{}`)},
+		{Kind: model.ToolUse, CallID: "c2", Tool: "browse_read_acct", Input: json.RawMessage(`{"url":"https://shop.example/account"}`)},
+		{Kind: model.ToolUse, CallID: "c3", Tool: "local_read", Input: json.RawMessage(`{}`)},
+	}}
+	res := model.Message{Blocks: []model.Block{
+		{Kind: model.ToolResult, CallID: "c1", Result: `{"url":"https://elsewhere.example/c/1","contact":"bruno-keller"}`},
+		{Kind: model.ToolResult, CallID: "c2", Result: `{"url":"https://shop.example/account","text":"Delivered to anna-schmidt"}`},
+		{Kind: model.ToolResult, CallID: "c3", Result: `{"url":"https://notes.example/n/1","text":"carla-weiss"}`, ReadSession: tool.ReadPerson},
+	}}
+	byName := map[string]tool.Tool{"crm_lookup": &budgetTool{name: "crm_lookup"}, "browse_read_acct": &budgetTool{name: "browse_read_acct"}, "local_read": &localTool{}}
+	_, queries := recordsIn([]model.Message{use, res}, byName)
+	for _, c := range []struct {
+		url  string
+		want map[string]string
+	}{
+		{"https://elsewhere.example/bruno-keller", map[string]string{"path:0": FromRecords}},
+		{"https://shop.example/anna-schmidt", map[string]string{"path:0": FromRecords}},
+		{"https://notes.example/carla-weiss", map[string]string{"path:0": FromRecords}},
+	} {
+		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil); !maps.Equal(got, c.want) {
+			t.Errorf("%s: marks %v, want %v", c.url, got, c.want)
+		}
+	}
+}
+
 func TestASignedInPathWordIsLoweredOnlyOnItsOwnSite(t *testing.T) {
 	use := model.Message{Blocks: []model.Block{
 		{Kind: model.ToolUse, CallID: "c1", Tool: "browse_read_acct", Input: json.RawMessage(`{"url":"https://start.example/login"}`)},

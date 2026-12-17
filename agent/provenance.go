@@ -124,13 +124,6 @@ func (r records) act(input json.RawMessage, said []string) map[string]string {
 	return marks
 }
 
-// open is the mark of each value a browser open's address carries in its query, decoded as the site reads it
-// ("+" a space), by QueryMark and the parameter's name, and of each non-empty segment of its path, decoded, by
-// PathMark and the segment's index: nil when it carries none. An empty value types nothing and isn't marked,
-// and neither is a parameter's name; two values of one name carry the stricter mark (queryStrictness). A query
-// that doesn't decode is marked unknown under QueryMark alone, and a segment that doesn't is unknown. Past
-// MaxRecords, every value is records, the person's words too: KIFF raises an open on records, so it asks (a
-// fill's is unknown, which asks alike).
 // onSite reports whether value is a record only in pages read on host: no result read anywhere else (another
 // site, or a call that names none) holds it.
 func (r records) onSite(value string, said []string, host string) bool {
@@ -154,6 +147,13 @@ func recordShaped(v string) bool {
 	return strings.ContainsFunc(v, func(c rune) bool { return c == '@' || unicode.IsDigit(c) })
 }
 
+// open is the mark of each value a browser open's address carries in its query, decoded as the site reads it
+// ("+" a space), by QueryMark and the parameter's name, and of each non-empty segment of its path, decoded, by
+// PathMark and the segment's index: nil when it carries none. An empty value types nothing and isn't marked,
+// and neither is a parameter's name; two values of one name carry the stricter mark (queryStrictness). A query
+// that doesn't decode is marked unknown under QueryMark alone, and a segment that doesn't is unknown. Past
+// MaxRecords, every value is records, the person's words too: KIFF raises an open on records, so it asks (a
+// fill's is unknown, which asks alike).
 func (r records) open(input json.RawMessage, said []string) map[string]string {
 	var in struct {
 		URL string `json:"url"`
@@ -429,8 +429,10 @@ func seenIn(msgs []model.Message, keep func(name string, b model.Block) bool) []
 
 // pagesIn are the results seenIn keeps, each with the host of the page it holds: the result's own url, as
 // planque's page read answers it (the page read, after any redirect), never the call's, which names only where
-// it started. A result with no url has no host, so nothing read in it is lowered (onSite).
-func pagesIn(msgs []model.Message, keep func(name string, b model.Block) bool) []seen {
+// it started. Only a browser's page read with the person's session has a host (signedIn): any other result's
+// url is a field of its data (a contact's website, a record's link), never a page read there, and a page with
+// no session mark is the careful side. A result with no host has nothing read in it lowered (onSite).
+func pagesIn(msgs []model.Message, keep func(name string, b model.Block) bool, signedIn func(name string, b model.Block) bool) []seen {
 	called := map[string]string{}
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
@@ -443,7 +445,11 @@ func pagesIn(msgs []model.Message, keep func(name string, b model.Block) bool) [
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
 			if b.Kind == model.ToolResult && b.Result != "" && keep(called[b.CallID], b) {
-				all = append(all, seen{b.Result, pageHost(b.Result)})
+				host := ""
+				if signedIn(called[b.CallID], b) {
+					host = pageHost(b.Result)
+				}
+				all = append(all, seen{b.Result, host})
 			}
 		}
 	}
@@ -489,6 +495,8 @@ func recordsIn(msgs []model.Message, byName map[string]tool.Tool) (fills, querie
 	}
 	queries = recordsOf(seenIn(msgs, keep))
 	queries.whole = minHeld
-	queries.pages = pagesIn(msgs, keep)
+	queries.pages = pagesIn(msgs, keep, func(name string, b model.Block) bool {
+		return b.ReadSession == tool.ReadPerson && browserRead(byName[name], name)
+	})
 	return fills, queries
 }
