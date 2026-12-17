@@ -53,5 +53,11 @@ func SetUpOwnerPhone(ctx context.Context, kiffAPI, planqueURL, session, phoneB64
 	if o.Phone.Device, err = ThisDevice(ctx, o.KIFF); err != nil {
 		return nil, fmt.Errorf("the phone's device in KIFF: %w", err)
 	}
+	// Its planque calls are signed by the approval key, which planque takes on
+	// any route (kiff/planque keyFits), never the device key alone: a routine
+	// call signed by the device key with no approval window is refused
+	// window_required once planque requires the window (PLANQUE_WINDOW_REQUIRED),
+	// and is logged as one until then (b-qk-window-required).
+	o.Phone.SignPlanqueWith(approval)
 	return o, nil
 }

@@ -535,3 +535,77 @@ func TestATestPhonesSessionTakesItsApprovalKeyOnlyAtSignIn(t *testing.T) {
 		}
 	}
 }
+
+// fakeWindowPlanque is planque with its approval window required
+// (PLANQUE_WINDOW_REQUIRED, kiff/planque keyFits): a call signed by the
+// approval key passes on any route; one signed by the device key alone, with
+// no window named, is refused window_required.
+type fakeWindowPlanque struct {
+	device, approval *ecdsa.PublicKey
+	base             string
+	signedBy         []string
+}
+
+func (f *fakeWindowPlanque) serve(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	var at, sig, window string
+	for _, part := range strings.Split(r.Header.Get("Planque-Device-Signature"), ",") {
+		k, v, _ := strings.Cut(part, "=")
+		switch k {
+		case "t":
+			at = v
+		case "v1":
+			sig = v
+		case "w":
+			window = v
+		}
+	}
+	sum := sha256.Sum256(body)
+	msg := strings.Join([]string{"planque.request.v1", f.base, "tnt_e2e", r.Method, r.URL.RequestURI(), hex.EncodeToString(sum[:]), at}, "\n")
+	digest := sha256.Sum256([]byte(msg))
+	der, _ := base64.StdEncoding.DecodeString(sig)
+	switch {
+	case ecdsa.VerifyASN1(f.approval, digest[:], der):
+		f.signedBy = append(f.signedBy, "approval")
+		_ = json.NewEncoder(w).Encode(map[string]any{"grants": []any{}})
+	case ecdsa.VerifyASN1(f.device, digest[:], der) && window == "":
+		f.signedBy = append(f.signedBy, "device")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "window_required"})
+	default:
+		f.signedBy = append(f.signedBy, "unknown")
+		w.WriteHeader(http.StatusUnauthorized)
+	}
+}
+
+// The owner's phone signs its planque calls as the app does once planque
+// requires the approval window: by its approval key, never its device key
+// alone, so no hold or read it answers meets window_required (b-qk-window-required;
+// planque logged 6 "routine call without a window" from the Eval's phone).
+func TestTheOwnersPhoneSignsPlanqueByItsApprovalKeyUnderTheWindowRule(t *testing.T) {
+	f, srv := newFakeHeldKIFF(t)
+	approval := newApprovalKey(t)
+	p := &fakeWindowPlanque{device: &f.device.PublicKey, approval: &approval.PublicKey}
+	planque := httptest.NewServer(http.HandlerFunc(p.serve))
+	t.Cleanup(planque.Close)
+	p.base = planque.URL
+	o, err := SetUpOwnerPhone(context.Background(), srv.URL, planque.URL, "tok", encodeKey(t, f.device), encodeKey(t, approval), srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Phone.Grants(context.Background()); err != nil {
+		t.Fatalf("planque's grants read under the window rule: %v (signed by %q)", err, p.signedBy)
+	}
+	// The proof the app hands tafs cloud, for tafs cloud to read planque with, is signed the same way.
+	proof, err := o.Phone.GrantsProof(context.Background())
+	if err != nil || !strings.Contains(proof, ",d=dev_1") {
+		t.Fatalf("proof %q: %v", proof, err)
+	}
+	req := httptest.NewRequest(http.MethodGet, planque.URL+o.Phone.AccountPath()+"/grants", nil)
+	req.Header.Set("Planque-Device-Signature", proof)
+	rec := httptest.NewRecorder()
+	p.serve(rec, req)
+	if rec.Code != http.StatusOK || slices.Contains(p.signedBy, "device") {
+		t.Fatalf("the proof answered %d; signed by %q", rec.Code, p.signedBy)
+	}
+}
