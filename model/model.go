@@ -80,6 +80,10 @@ type Block struct {
 	// run's messages, so a continued run tells a refusal from a failure, and
 	// it's never sent to a provider.
 	State string `json:"state,omitempty"`
+	// ReadSession belongs to a ToolResult block: whose session a browser
+	// call read its page with (tool.Result.ReadSession), from KIFF's gateway
+	// answer only. Kept with the run's messages, never sent to a provider.
+	ReadSession string `json:"read_session,omitempty"`
 	// Signature and Data belong to a Thinking or RedactedThinking block;
 	// Data to a Server block too.
 	Signature string `json:"signature,omitempty"`

@@ -582,11 +582,18 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   ref of the field it fills, in the call's `_meta` as `dev.kiff/provenance` (`kiff.MetaProvenance`), beside the
   arguments, never in them. So does each value a browser open's address carries in its query (planque's
   `browse_open`, its `url`), decoded as the site reads it (`+` a space), by `query:` and the parameter's name
-  (`agent.QueryMark`, `query:q`); an empty value isn't marked, and a value in the address's path isn't either (no
-  mark is `unknown`). A query value is matched against the same results in view as a fill's, pages read in the browser
-  included (a page read with the person's session holds their records, and nothing yet tells it from a signed-out
-  read), and is found whole in one only at 4 runes or more: a site's own `page=2`, echoed from its page, is no
-  record (`agent.recordsIn`). The names
+  (`agent.QueryMark`, `query:q`), and each non-empty segment of its path, decoded (a `+` stays a plus), by `path:`
+  and the segment's 0-based index (`agent.PathMark`; `48213771` in `/u/48213771/orders` is `path:1`); an empty
+  value isn't marked. A query or path value is matched against the results in view but a browser's page read with
+  no session of the person's: planque marks each browser result with the session it read its page with, in the
+  result's `_meta` as `dev.kiff/read` (`{"session": "person"}` or `"none"`, `kiff.MetaRead`), which KIFF's
+  gateway client reads from the answer's `_meta` only (`tool.Result.ReadSession`) and the run keeps on the
+  result's block (`model.Block.ReadSession`), never from its content or the call's arguments. A page read with
+  the person's session (an order history, an account page) holds their records; one read with none is a site's
+  public words, which its own address carries back. A page with no mark (read before planque marked it), any
+  other word, and any tool's result but a browser's, whatever it carries, count: the careful side. A query or
+  path value is found whole in a result only at 4 runes or more: a site's own `page=2`, echoed from its page, is
+  no record (`agent.recordsIn`). A fill's value is matched against every result in view, as before. The names
   are those of kiff/tafs `vectors/protect-categories.json`:
   - `request`: the whole value is in the person's own words in this run, on token edges (case, runs of white
     space and Unicode's composed form aside; "dune" isn't in "dunes");
@@ -596,12 +603,15 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     or more, it's inside the result (a record typed in pieces over several calls, such as an IBAN);
   - `unknown`: anything else: a value the model composed, translated, shortened or joined, an empty one, or a
     sealed sign-in's; and every fill's value, the person's words too, once the results in view hold more than
-    `agent.MaxRecords` (10,000) values. Past that cap, every non-empty query value of an open is `records`
-    instead, the person's words too, so KIFF raises the open to irreversible (cloud's `browse_open` rule).
+    `agent.MaxRecords` (10,000) values. Past that cap, every non-empty query or path value of an open is
+    `records` instead, the person's words too, so KIFF raises the open to irreversible (cloud's `browse_open`
+    rule).
   
   Two fills of one ref carry the stricter mark (`unknown`, then `records`, then `request`); two values of one
   query parameter carry `records`, then `unknown`, then `request`, since `records` is the mark KIFF raises an open
-  on. KIFF reads a fill as staying on the site only under an exact `request`; a call with no mark is `unknown`. A
+  on (a path's segments are one value each). A value is matched as it's written: `/recherche/hp-305xl/` against
+  the person's "HP 305XL" is `unknown` (a hyphen for a space is another value), `/recherche/hp%20305xl` is
+  `request`. KIFF reads a fill as staying on the site only under an exact `request`; a call with no mark is `unknown`. A
   mark is decided by where the value appears, never by what it says: no word list, no per-site rule
   (`agent.records`).
   - **The person's own words are `said`, never the input.** tafs cloud sends, with a member's own chat message,
@@ -630,7 +640,8 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     `TestShortValuesAreNeverMatchedByContaining`, `TestABrowserOpensQueryIsMarkedLikeATypedValue`,
     `TestPastTheRecordCapNoValueIsRequest`, `TestARecordsValuesAreItsFieldsOrLines`,
     `TestABrowserOpensMarkIsTheRuntimesNeverTheModels`, `TestASearchAddressesMarkReachesTheGateway`,
-    `TestAnOpensQueryIsMatchedAgainstThePersonsRecordsOnly`.
+    `TestAnOpensQueryIsMatchedAgainstThePagesReadWithThePersonsSession`, `TestAnOpensPathIsMarkedLikeItsQuery`,
+    `TestABrowserReadsSessionIsItsAnswersMetaOnly`, `TestAPagesSessionIsTheGatewaysWordNeverTheModels`.
 
 Runnable: [`runner/example_test.go`](../runner/example_test.go).
 

@@ -389,7 +389,7 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 	}
 	params := map[string]any{"name": t.spec.Name, "arguments": input}
 	if marks := tool.ProvenanceFrom(ctx); len(marks) > 0 {
-		// Where each value a browser act types, or a browser open's address carries in its query, came from, as
+		// Where each value a browser act types, or a browser open's address carries in its query or path, came from, as
 		// the runtime marked it: in the call's _meta, beside the arguments, so neither the model nor the site
 		// writes or reads it.
 		params["_meta"] = map[string]any{MetaProvenance: marks}
@@ -450,6 +450,9 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 		text = append(text, fmt.Sprintf("[%d image(s) with this answer, for this run only: not kept once it pauses]", len(images)))
 	}
 	out := tool.Result{Text: strings.Join(text, "\n"), IsError: res.IsError, State: m.State, Invocation: str(m.Invocation), Images: images}
+	// Whose session a browser call read its page with, as planque marks its answer (MetaRead): from the answer's
+	// _meta only, never its content, which a site writes. A mark that names neither session is none at all.
+	out.ReadSession = readSession(res.Meta[MetaRead])
 	// The connection's own code for refusing the call, as the gateway names it (never the tool's own answer): what
 	// reads the call goes by the code, never by the refusal's words.
 	if code := str(m.ConnectionRefusal); res.IsError && tool.IsCode(code) {
@@ -553,13 +556,28 @@ func str(raw json.RawMessage) string {
 
 // MetaProvenance is the call's _meta key for where each value a browser act types came from, by the ref of the
 // field it fills, or each value a browser open's address carries in its query, by "query:" and the parameter's
-// name: "request", "records" or "unknown" (tool.WithProvenance). KIFF reads a fill as staying on the site only
+// name, and in its path, by "path:" and the segment's index: "request", "records" or "unknown" (tool.WithProvenance). KIFF reads a fill as staying on the site only
 // under an exact "request"; a call without it is unknown.
 const MetaProvenance = "dev.kiff/provenance"
 
 // MetaKey is the result _meta key where the gateway says what happened to a
 // call it wrote the result of.
 const MetaKey = "dev.kiff/call"
+
+// MetaRead is the result _meta key where planque says whose session a browser call read its page with:
+// {"session": "person"} or {"session": "none"}, absent on a result that read no page (tool.Result.ReadSession).
+const MetaRead = "dev.kiff/read"
+
+// readSession is the session raw (MetaRead) names: tool.ReadPerson or tool.ReadNone, "" for anything else.
+func readSession(raw json.RawMessage) string {
+	var read struct {
+		Session string `json:"session"`
+	}
+	if json.Unmarshal(raw, &read) != nil || (read.Session != tool.ReadPerson && read.Session != tool.ReadNone) {
+		return ""
+	}
+	return read.Session
+}
 
 // meta is what this client reads at MetaKey.
 type meta struct {

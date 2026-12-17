@@ -1013,7 +1013,8 @@ func requirementInput(r run.Run, id string) json.RawMessage {
 
 func resultBlock(r ToolResultBody) model.Block {
 	// A vendor's answer can carry anyone's text: never a line of the record.
-	b := model.Block{Kind: model.ToolResult, CallID: r.CallID, Result: Unforged(r.Text), IsError: r.IsError, Images: r.Images}
+	b := model.Block{Kind: model.ToolResult, CallID: r.CallID, Result: Unforged(r.Text), IsError: r.IsError, Images: r.Images,
+		ReadSession: r.ReadSession}
 	switch {
 	case r.State == tool.StateRefused && !r.NotMade:
 		// Kept with the run's messages, so a continued run still tells a call
@@ -1922,7 +1923,7 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 	// The disclosure goes in before anything sees the call: its record, KIFF, a
 	// hold's stored input, and so a retry, all carry the same input. So does
 	// a browser act's mark of where each typed value came from, and a browser
-	// open's of each value its address's query carries: the runtime's, from
+	// open's of each value its address's query and path carry: the runtime's, from
 	// the run's own record, never the model's (a provenance argument it wrote
 	// is taken out first).
 	calls = slices.Clone(calls)
@@ -1940,7 +1941,7 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			if a.Said != nil {
 				said = a.Said()
 			}
-			fills, queries = recordsIn(msgs)
+			fills, queries = recordsIn(msgs, byName)
 			looked = true
 		}
 		calls[i].Input = withoutProvenanceArg(calls[i].Input)

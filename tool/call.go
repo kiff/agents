@@ -43,7 +43,8 @@ type provenanceKey struct{}
 
 // WithProvenance marks ctx with where each value a browser act types came from, by the ref of the field it
 // fills, or each value a browser open's address carries in its query, by "query:" and the parameter's name
-// (agent.QueryMark) ("request", "records" or "unknown"; agent.FromRequest): set by the agent's loop from the
+// (agent.QueryMark), and in its path, by "path:" and the segment's index (agent.PathMark) ("request", "records"
+// or "unknown"; agent.FromRequest): set by the agent's loop from the
 // run's own record, never by the model. KIFF's gateway tool sends it beside the call's arguments
 // (kiff.MetaProvenance).
 func WithProvenance(ctx context.Context, marks map[string]string) context.Context {
