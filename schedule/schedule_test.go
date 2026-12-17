@@ -2115,3 +2115,64 @@ func TestACheckTheAppRefusedKeepsHowItAnswered(t *testing.T) {
 		t.Fatalf("firing kept %+v, %v", h, err)
 	}
 }
+
+// A check's first firing hands what came after the check was stored, when its
+// cursor is a time: a lead sent between a version going live and the first
+// check isn't taken as old (17 Dec: the lead taf's first check took the
+// lead itself as its starting point, and handled nothing). What came before
+// it stays old, and a cursor that isn't a time is only taken, as before.
+func TestACheckFirstFiringHandsWhatCameAfterItWasSet(t *testing.T) {
+	f := newFixture()
+	set := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	f.sv.Now = func() time.Time { return set }
+	s := scheduletest.Schedule("t1", "inbox")
+	s.Cron = "*/15 * * * *"
+	s.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "submitted_at"}
+	if err := f.sv.Put(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); !got.AppCheck.Since.Equal(set) || got.AppCheck.Last != "" {
+		t.Fatalf("stored check: since %v, cursor %q", got.AppCheck.Since, got.AppCheck.Last)
+	}
+	result := `{"data":[{"id":"old","submitted_at":"2026-11-10T08:55:00Z"},{"id":"lead","submitted_at":"2026-11-10T09:07:18Z"}]}`
+	f.sv.Probe = func(context.Context, string, string, schedule.Check) (string, error) { return result, nil }
+	if err := f.sv.Fire(ctx, "t1", "inbox", set.Add(15*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.started) != 1 || !strings.Contains(f.started[0].Input, `"id":"lead"`) || strings.Contains(f.started[0].Input, `"id":"old"`) {
+		t.Fatalf("first firing: %+v", f.started)
+	}
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.AppCheck.Last != "2026-11-10T09:07:18Z" {
+		t.Fatalf("cursor %q", got.AppCheck.Last)
+	}
+	// Nothing after it at the first firing: quiet, and it still hands what comes next.
+	q := scheduletest.Schedule("t1", "quiet")
+	q.Cron = "*/15 * * * *"
+	q.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "submitted_at"}
+	if err := f.sv.Put(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	result = `{"data":[{"id":"old","submitted_at":"2026-11-10T08:55:00Z"}]}`
+	before := len(f.started)
+	if err := f.sv.Fire(ctx, "t1", "quiet", set.Add(15*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.started) != before {
+		t.Fatalf("an old item started a run: %+v", f.started[before:])
+	}
+	// A cursor that isn't a time (an increasing number): the first firing only takes it, as before.
+	n := scheduletest.Schedule("t1", "numbered")
+	n.Cron = "*/15 * * * *"
+	n.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created"}
+	if err := f.sv.Put(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	result = `{"data":[{"id":"r1","created":100}]}`
+	before = len(f.started)
+	if err := f.sv.Fire(ctx, "t1", "numbered", set.Add(15*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.store.Get(ctx, "t1", "numbered"); len(f.started) != before || got.AppCheck.Last != "100" {
+		t.Fatalf("a numbered cursor: started %d, cursor %q", len(f.started)-before, got.AppCheck.Last)
+	}
+}
