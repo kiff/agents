@@ -496,22 +496,6 @@ func Save(ctx context.Context, runs Runs, r Run, now time.Time, change func(*Run
 	}
 }
 
-// Steer gives a run that hasn't ended, and wasn't asked to stop, a message
-// the owner wrote while it goes. The run takes it at its next checkpoint,
-// before a model turn: a running run as it goes, a pending one when it
-// starts, a paused one when it continues. A run that ended, or was asked to
-// stop, is ErrTransition: the caller sends the text as a new run, as for any
-// message. It returns the run as stored.
-func Steer(ctx context.Context, runs Runs, tenant, id, text string, now time.Time) (Run, error) {
-	return SteerBy(ctx, runs, tenant, id, text, Requester{}, now)
-}
-
-// SteerBy is Steer, the message written by q (#219).
-func SteerBy(ctx context.Context, runs Runs, tenant, id, text string, q Requester, now time.Time) (Run, error) {
-	next, _, err := SteerKeyed(ctx, runs, tenant, id, text, "", q, now)
-	return next, err
-}
-
 // SteeredWith is the message the run already holds under the client's key,
 // if any.
 func (r Run) SteeredWith(key string) (Steering, bool) {
@@ -526,17 +510,21 @@ func (r Run) SteeredWith(key string) (Steering, bool) {
 	return Steering{}, false
 }
 
-// SteerKeyed is SteerBy with the client's id for the message (key, its
-// dedup_key; empty: none). The same key sent again with the same text is
-// the message the run already holds: nothing is added, and repeat is true.
-// The same key with another text is ErrDedupConflict. A key is the run's:
-// another run never sees it.
-func SteerKeyed(ctx context.Context, runs Runs, tenant, id, text, key string, q Requester, now time.Time) (next Run, repeat bool, err error) {
-	return SteerSaid(ctx, runs, tenant, id, text, "", key, q, now)
-}
-
-// SteerSaid is SteerKeyed with the message's words as tafs cloud's masker leaves them (Steering.Said): kept
-// only when both the run's requester and the message's are members, and dropped on any other.
+// SteerSaid gives a run that hasn't ended, and wasn't asked to stop, a
+// message written while it goes, by q. The run takes it at its next
+// checkpoint, before a model turn: a running run as it goes, a pending one
+// when it starts, a paused one when it continues. A run that ended, or was
+// asked to stop, is ErrTransition: the caller sends the text as a new run, as
+// for any message. It returns the run as stored.
+//
+// key is the client's id for the message (its dedup_key; empty: none). The
+// same key sent again with the same text is the message the run already
+// holds: nothing is added, and repeat is true. The same key with another
+// text is ErrDedupConflict. A key is the run's: another run never sees it.
+//
+// said is the message's words as tafs cloud's masker leaves them
+// (Steering.Said): kept only when both the run's requester and the message's
+// are members, and dropped on any other.
 func SteerSaid(ctx context.Context, runs Runs, tenant, id, text, said, key string, q Requester, now time.Time) (next Run, repeat bool, err error) {
 	for try := 1; ; try++ {
 		r, err := runs.Get(ctx, tenant, id)

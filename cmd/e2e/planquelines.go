@@ -23,6 +23,11 @@ import (
 //     it held back. Never their arguments or titles.
 //   - Every refusal: planque's by the action it refused, any other tool's as
 //     before ("<tool> refused: …").
+//   - Every kiff_draft call, by its action: how many Cards, each Card's
+//     granted actions by name, and whether it carried lines and how many; and
+//     its answer, accepted or refused, so a read sees the draft an approval
+//     used (Eval 50071374481: a draft accepted without lines left no line).
+//     Never the lines' words, the Cards' limits or the draft's id.
 //
 // actions keeps each call's action by its call, so its answer can be read as
 // that action's.
@@ -30,6 +35,9 @@ func planqueLines(e session.Event, actions map[string]string) []string {
 	switch e.Kind {
 	case session.ToolCall:
 		var b agent.ToolCallBody
+		if json.Unmarshal(e.Body, &b) == nil && b.Tool == "kiff_draft" {
+			return []string{draftLine(b.Input)}
+		}
 		if json.Unmarshal(e.Body, &b) != nil || b.Tool != "planque" {
 			return nil
 		}
@@ -57,6 +65,9 @@ func planqueLines(e session.Event, actions map[string]string) []string {
 			// Another tool's refusal, as the transcript always kept it.
 			if b.IsError {
 				return []string{b.Tool + " refused: " + oneLine(b.Text)}
+			}
+			if b.Tool == "kiff_draft" {
+				return []string{"kiff_draft accepted"}
 			}
 			return nil
 		}
@@ -130,4 +141,38 @@ func compactJSON(raw json.RawMessage) string {
 		return strings.Join(strings.Fields(string(raw)), " ")
 	}
 	return b.String()
+}
+
+// draftLine is what the transcript keeps of one kiff_draft call: its action,
+// each Card's granted actions by name, and whether lines came with them.
+func draftLine(input json.RawMessage) string {
+	var in struct {
+		Action string `json:"action"`
+		Cards  []struct {
+			Grants []struct {
+				Action string `json:"action"`
+			} `json:"grants"`
+		} `json:"cards"`
+		Lines   []json.RawMessage `json:"lines"`
+		NoTools bool              `json:"no_tools"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return "setup → kiff_draft: (input not readable)"
+	}
+	var cards []string
+	for _, c := range in.Cards {
+		var names []string
+		for _, g := range c.Grants {
+			names = append(names, g.Action)
+		}
+		cards = append(cards, "["+strings.Join(names, ", ")+"]")
+	}
+	lines := "no lines"
+	if len(in.Lines) > 0 {
+		lines = strconv.Itoa(len(in.Lines)) + " lines"
+	}
+	if in.NoTools {
+		lines += ", no tools"
+	}
+	return "setup → kiff_draft " + cmp.Or(in.Action, "(no action)") + ": " + strconv.Itoa(len(in.Cards)) + " card(s) " + strings.Join(cards, " ") + "; " + lines
 }

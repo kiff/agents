@@ -36,9 +36,3 @@ type Store interface {
 	// deleted.
 	EraseTenant(ctx context.Context, tenant string) error
 }
-
-// Allowed reports whether p leaves room for one more counted run under bound:
-// spend below it. A bound of zero or less is none.
-func Allowed(p Period, bound int64) bool {
-	return bound <= 0 || p.Spent < bound
-}

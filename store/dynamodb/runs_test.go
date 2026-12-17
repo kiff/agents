@@ -455,11 +455,11 @@ func TestARunFullOfMessagesStillSaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if r, err = run.Steer(ctx, rs, "t1", r.ID, strings.Repeat("m", run.MaxSteeringBytes/2), at); err != nil {
+		if r, _, err = run.SteerSaid(ctx, rs, "t1", r.ID, strings.Repeat("m", run.MaxSteeringBytes/2), "", "", run.Requester{}, at); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := run.Steer(ctx, rs, "t1", r.ID, "one more", at); !errors.Is(err, run.ErrFull) {
+	if _, _, err := run.SteerSaid(ctx, rs, "t1", r.ID, "one more", "", "", run.Requester{}, at); !errors.Is(err, run.ErrFull) {
 		t.Fatalf("past the budget: %v, want ErrFull", err)
 	}
 	done, err := run.Save(ctx, rs, r, at, func(n *run.Run) error {
@@ -494,7 +494,7 @@ func TestARunThatDidMuchStillSaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if r, err = run.Steer(ctx, rs, "t1", r.ID, strings.Repeat("m", run.MaxSteeringBytes/2), at); err != nil {
+		if r, _, err = run.SteerSaid(ctx, rs, "t1", r.ID, strings.Repeat("m", run.MaxSteeringBytes/2), "", "", run.Requester{}, at); err != nil {
 			t.Fatal(err)
 		}
 	}
