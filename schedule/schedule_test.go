@@ -2203,3 +2203,58 @@ func TestACheckFirstFiringHandsWhatCameAfterItWasSet(t *testing.T) {
 		t.Fatalf("a numbered cursor: started %d, cursor %q", len(f.started)-before, got.AppCheck.Last)
 	}
 }
+
+// A time cursor an app writes as a Unix number (Stripe's created, in seconds,
+// or a time in milliseconds) is a time too: the first firing hands what came
+// after the check was stored, as with RFC 3339 (17 Dec: such a cursor was
+// "not a time", so a charge between install and the first check was taken as
+// old). A number under a field that doesn't name a time, or out of the range
+// of a time, is only taken, as before.
+func TestACheckFirstFiringReadsAUnixTimeCursor(t *testing.T) {
+	f := newFixture()
+	set := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	f.sv.Now = func() time.Time { return set }
+	var result string
+	f.sv.Probe = func(context.Context, string, string, schedule.Check) (string, error) { return result, nil }
+	fire := func(name, cursor, res string) (started int, last string) {
+		t.Helper()
+		s := scheduletest.Schedule("t1", name)
+		s.Cron = "*/15 * * * *"
+		s.AppCheck = &schedule.Check{Tool: "payments__list_charges", Items: "data", Cursor: cursor}
+		if err := f.sv.Put(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		result = res
+		before := len(f.started)
+		if err := f.sv.Fire(ctx, "t1", name, set.Add(15*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := f.store.Get(ctx, "t1", name)
+		return len(f.started) - before, got.AppCheck.Last
+	}
+	old, after := set.Add(-5*time.Minute).Unix(), set.Add(7*time.Minute).Unix()
+	// Seconds, under Stripe's created: the charge after since wakes the run, the old one stays old.
+	n, last := fire("seconds", "created", fmt.Sprintf(`{"data":[{"id":"ch_new","created":%d},{"id":"ch_old","created":%d}]}`, after, old))
+	if n != 1 || !strings.Contains(f.started[len(f.started)-1].Input, `"ch_new"`) || strings.Contains(f.started[len(f.started)-1].Input, `"ch_old"`) {
+		t.Fatalf("seconds: started %d", n)
+	}
+	if last != fmt.Sprint(after) {
+		t.Fatalf("seconds: cursor %q", last)
+	}
+	// Milliseconds, under a field ending in _at.
+	if n, _ := fire("millis", "created_at", fmt.Sprintf(`{"data":[{"id":"m1","created_at":%d}]}`, set.Add(time.Minute).UnixMilli())); n != 1 {
+		t.Fatalf("milliseconds: started %d", n)
+	}
+	// camelCase too.
+	if n, _ := fire("camel", "createdAt", fmt.Sprintf(`{"data":[{"id":"c1","createdAt":%d}]}`, after)); n != 1 {
+		t.Fatalf("camelCase: started %d", n)
+	}
+	// Only old items: quiet.
+	if n, _ := fire("quietnum", "created", fmt.Sprintf(`{"data":[{"id":"o1","created":%d}]}`, old)); n != 0 {
+		t.Fatalf("an old Unix time started a run")
+	}
+	// An increasing id in a time's range is still only taken: its field names no time.
+	if n, last := fire("ids", "id", fmt.Sprintf(`{"data":[{"id":%d}]}`, after)); n != 0 || last != fmt.Sprint(after) {
+		t.Fatalf("an id cursor: started %d, cursor %q", n, last)
+	}
+}

@@ -82,9 +82,12 @@ untrusted data.
   (`id` when empty).
 - `first` says what the first check does. `"new"` (the default) hands only
   what came after the check was stored (`since`, kept by the service): when
-  every item's cursor is a time (RFC 3339), the items past `since` are handed
-  over, so work that came between the schedule's setting and its first firing
-  isn't taken as old. A cursor that isn't a time is only taken, so nothing
+  every item's cursor is a time (RFC 3339, or a Unix number in seconds or
+  milliseconds under a field whose name says it's a time: `created`,
+  `updated`, `modified`, `timestamp`, `ts`, `time`, `date`, or one ending in
+  `_at`, `At`, `_time`, `Time`, `_date`, `Date`, `_ts` or `_on`), the items
+  past `since` are handed over, so work that came between the schedule's
+  setting and its first firing isn't taken as old. A cursor that isn't a time is only taken, so nothing
   listed before the schedule is handed over. `"all"` hands
   every item the read lists then, as the queue already there, and keeps the
   cursor past them. A first check that lists nothing starts nothing, and the
