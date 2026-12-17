@@ -98,3 +98,36 @@ func TestATranscriptReadsAnAnswerWithoutItsCall(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A report places the draft an approval used: each kiff_draft call is kept
+// with its Cards' granted actions and whether lines came with them, and its
+// answer, accepted or refused (Eval 50071374481: an accepted draft without
+// lines left no line, so the approval's draft had to be inferred).
+func TestATranscriptKeepsEachDraftAndWhetherItCarriedLines(t *testing.T) {
+	actions := map[string]string{}
+	withLines := `{"action":"submit","agent_id":"agt_x","label":"Refunds","cards":[{"id":"c1","grants":[{"action":"create_refund"},{"action":"get_charge"}],"aggregates":[{"limit":5000}]}],"lines":[{"group":"asks","category":"money","words":"Refunds over €5 ask you."},{"group":"cant","category":"unclear","words":"Nothing else."}]}`
+	without := `{"action":"submit","agent_id":"agt_x","label":"Refunds","cards":[{"id":"c1","grants":[{"action":"create_refund_04f0"}]}]}`
+	var got []string
+	for _, e := range []session.Event{
+		plCall(t, "a", "kiff_draft", without),
+		plResult(t, "a", "kiff_draft", "KIFF answered 400: not declared", true),
+		plCall(t, "b", "kiff_draft", withLines),
+		plResult(t, "b", "kiff_draft", `{"draft":"drf_secret"}`, false),
+	} {
+		got = append(got, planqueLines(e, actions)...)
+	}
+	want := []string{
+		"setup → kiff_draft submit: 1 card(s) [create_refund_04f0]; no lines",
+		"kiff_draft refused: KIFF answered 400: not declared",
+		"setup → kiff_draft submit: 1 card(s) [create_refund, get_charge]; 2 lines",
+		"kiff_draft accepted",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for _, l := range got {
+		if strings.Contains(l, "drf_") || strings.Contains(l, "€5") || strings.Contains(l, "5000") {
+			t.Errorf("a line carries a draft id, the lines' words or a limit: %s", l)
+		}
+	}
+}
