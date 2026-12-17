@@ -253,7 +253,7 @@ func TestEachRouteIsSignedByTheKeyKIFFTakesThere(t *testing.T) {
 	ctx := context.Background()
 	me := Answer{Status: 200, Body: map[string]any{"approval_mode": "device_key"}}
 	got, said, err := ApprovalKeyReady(ctx, me, c, encodeKey(t, approval), f.device)
-	if err != nil || got == nil || !strings.HasPrefix(said, "registered") {
+	if err != nil || got == nil || !strings.HasPrefix(said, "registered") || !strings.Contains(said, "public fingerprint") {
 		t.Fatalf("%q %v", said, err)
 	}
 	if f.calls[0] != "POST "+ApprovalKeyPath+" device" {
@@ -521,7 +521,7 @@ func TestATestPhonesSessionTakesItsApprovalKeyOnlyAtSignIn(t *testing.T) {
 	c := KIFFPhone(srv.URL, "tok", "tnt_e2e", f.device, approval, srv.Client())
 	got, said, err := ApprovalKeyReady(ctx, Answer{Body: map[string]any{"approval_mode": "key"}}, c, encodeKey(t, approval), f.device)
 	short, _ := KeyFingerprint(&approval.PublicKey)
-	if err != nil || got == nil || !got.PublicKey.Equal(&approval.PublicKey) || !strings.Contains(said, "sign-in carried") || !strings.Contains(said, short) {
+	if err != nil || got == nil || !got.PublicKey.Equal(&approval.PublicKey) || !strings.Contains(said, "sign-in carried") || !strings.Contains(said, "public fingerprint is "+short) {
 		t.Fatalf("a session that signed in with its key: %q %v", said, err)
 	}
 	for _, mode := range []string{"device_key", ""} {
