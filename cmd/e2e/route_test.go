@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -91,7 +93,16 @@ func routeTest(t *testing.T, m model.Model, withWatchSkill bool) (*test, *bytes.
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	tt := &test{tenant: "e2e-route", sessions: memory.New(), route: newRouteTools(), out: &redacting{w: io.Discard, ci: true}, cfg: config{log: &log}}
+	// tafs cloud's Setup start, for the phone chat: the owner's words as written, with Setup's start skill.
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Text string `json:"text"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewEncoder(w).Encode(map[string]any{"text": body.Text, "skills": []string{"set-up-a-taf@1"}})
+	}))
+	t.Cleanup(cloud.Close)
+	tt := &test{tenant: "e2e-route", sessions: memory.New(), route: newRouteTools(), out: &redacting{w: io.Discard, ci: true}, hc: cloud.Client(), cfg: config{log: &log, cloud: cloud.URL, session: "person"}}
 	tt.rn = &runner.Runner{Runs: memory.NewRuns(), Sessions: tt.sessions, Builder: &registry.Builder{
 		Agents: agents, Secrets: fixedKey{}, Model: m, Gateways: []string{"https://gateway.test/mcp"}, Skills: skills,
 		Connect: func(context.Context, string, string, string, string) ([]tool.Tool, error) {

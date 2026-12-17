@@ -240,10 +240,13 @@ func (t *test) routeScenario(ctx context.Context, m model.Model) error {
 
 // routeChats runs every route case, then the phone chat, and grades them.
 func (t *test) routeChats(ctx context.Context) error {
-	if _, err := t.routeSkillRef(); err != nil {
+	watchSkill, err := t.routeSkillRef()
+	if err != nil {
 		return err
 	}
-	watch := t.startSkills("watch", true)
+	// The watch's way in opens with its own skill alone, whatever the account
+	// holds (tafs cloud's signed watch path), in a session limited to it.
+	watch := []string{watchSkill}
 	var checks []eval.CheckResult
 	check := func(name string, g eval.Grade) { checks = append(checks, eval.CheckResult{Name: name, Grade: g}) }
 	var wrong, twice, guessed, leaked, unlimited, long, unsaid []string
@@ -251,7 +254,7 @@ func (t *test) routeChats(ctx context.Context) error {
 		only := routeOnly
 		ch := &chat.Chat{Runner: t.rn, Tenant: t.tenant, Agent: "setup", Skills: watch, Only: &only}
 		t.logf("watch (%s): %s", c.name, c.ask)
-		r, err := ch.Send(ctx, withStartLines(ch, t.startLines, c.ask), nil)
+		r, err := ch.Send(ctx, c.ask, nil)
 		if err != nil {
 			return fmt.Errorf("route %s: %w", c.name, err)
 		}
@@ -325,9 +328,13 @@ func (t *test) routeChats(ctx context.Context) error {
 
 	// A phone chat, opened as tafs cloud opens one from free text, with the
 	// same words as a watch request: it never reaches the watch skill.
-	phone := &chat.Chat{Runner: t.rn, Tenant: t.tenant, Agent: "setup", Skills: t.startSkills("free", true)}
+	phone := t.setupChat(true)
 	t.logf("phone: %s", routeCases[0].ask)
-	if _, err := phone.Send(ctx, withStartLines(phone, t.startLines, routeCases[0].ask), nil); err != nil {
+	first, err := t.firstWords(ctx, phone, routeCases[0].ask)
+	if err != nil {
+		return err
+	}
+	if _, err := phone.Send(ctx, first, nil); err != nil {
 		return fmt.Errorf("the phone chat: %w", err)
 	}
 	how, err := t.loadedOrRead(ctx, phone.Session, routeSkill)

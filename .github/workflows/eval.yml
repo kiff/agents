@@ -66,15 +66,6 @@ on:
       # and says why, before it spends anything ("Can this run open the
       # gate?"). Set this to run one anyway, for its checks alone: it still
       # ends red.
-      # The Card's lines on for the Eval's account at tafs cloud (TAFS_CARD_LINES
-      # names it), set by whoever turned the switch on for this run: Setup's
-      # first message then carries tafs cloud's start line for it
-      # (cmd/e2e/startlines.go), a bridge until the e2e starts Setup through
-      # tafs cloud. Production has the lines off, so such a run never counts.
-      card_lines:
-        description: "The Card's lines are on for the Eval's account at tafs cloud (Setup is told so; the run doesn't count for the Upgrade gate)"
-        type: boolean
-        default: false
       not_for_the_gate:
         description: "Run some suites even when the run can't count for the Upgrade gate (for their checks alone; it ends red)"
         type: boolean
@@ -166,7 +157,6 @@ jobs:
       # input is only ever an argument (no ${{ }} in a shell command beside the e2e secrets).
       REPEAT: ${{ inputs.repeat || '1' }}
       MODEL: ${{ inputs.model }}
-      E2E_CARD_LINES: ${{ inputs.card_lines && 'on' || '' }}
       EFFORT: ${{ inputs.effort }}
       # Where the agents' and the judges' turns run (cmd/eval and cmd/e2e
       # -model-source): Claude in Amazon Bedrock, through our account's EU
@@ -327,7 +317,7 @@ jobs:
         # there. Only at the bar's repeat, never with an override or rerun_green; a read that fails carries
         # nothing, so every case runs.
         id: carry
-        if: steps.preflight.outcome == 'success' && !inputs.rerun_green && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1') && !inputs.card_lines
+        if: steps.preflight.outcome == 'success' && !inputs.rerun_green && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1')
         env:
           GH_TOKEN: ${{ github.token }}
           LIST: ${{ steps.suites.outputs.list }}
@@ -922,13 +912,6 @@ jobs:
         run: |
           echo "::error::Override $LABEL: Coach and the tafs ran on ${MODEL:-their own model}, effort ${EFFORT:-their own}. Its checks are in the report; this run doesn't count for the Upgrade gate."
           exit 1
-      - name: A run with the Card's lines on doesn't count for the Upgrade gate
-        # Production has the lines off: a run with them on measures a Coach no
-        # person meets yet, so it ends red whatever its checks said.
-        if: always() && inputs.card_lines
-        run: |
-          echo "::error::The Card's lines were on for this run's account. Its checks are in the report; this run doesn't count for the Upgrade gate."
-          exit 1
       - name: A run at another repeat doesn't count for the Upgrade gate
         # The bar is one run of every suite. A run at another repeat holds a
         # quality check on most of its runs (eval.HoldsOnMost), so a miss could
@@ -992,7 +975,7 @@ jobs:
         # suites on earlier passes). And only at the bar: a full run, or a run of some suites whose other suites carry a
         # pass (the step before), with no cases, no override, repeat 1, and not not_for_the_gate. Anything else leaves it
         # skipped, and a run without it never counts.
-        if: success() && inputs.cases == '' && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1') && !inputs.not_for_the_gate && !inputs.card_lines && steps.deployed.outputs.mixed != 'true'
+        if: success() && inputs.cases == '' && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1') && !inputs.not_for_the_gate && steps.deployed.outputs.mixed != 'true'
         env:
           TAFS_REF_MEASURED: ${{ steps.defs.outputs.ref }}
         run: |

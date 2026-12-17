@@ -12,43 +12,6 @@ import (
 	"github.com/kiff/agents/session"
 )
 
-// Which of Coach's skills a conversation opens with, as tafs cloud decides it
-// (kiff/tafs#525, runtime/src/cloud/coach-skills.ts, way 1): the e2e drives
-// Setup without tafs cloud, so it names them the same way, from the entry
-// point. Only skills the definition names are sent; an older definition
-// (kiff/tafs#218's names, or none) sends none, and the case runs as before.
-var coachStart = map[string][]string{
-	"free":    {"set-up-a-taf", "connect-an-app", "draft-the-card", "usage-and-plans"},
-	"improve": {"improve-a-taf", "connect-an-app", "draft-the-card"},
-	// The watch's way in (tafs cloud's signed watch path): the watch skill
-	// alone, whatever the account holds, in a session limited to it (route.go).
-	"watch": {routeSkill},
-}
-
-// coachWithTaf is what an account with a taf of its own adds to every start,
-// whatever its state: an owner asks why a taf did nothing, or to stop
-// everything, in words that name no skill (tafs cloud's CoachState.hasTaf).
-var coachWithTaf = []string{"cards-and-holds", "halting"}
-
-// startSkills is the entry point's skills as stored versions, in the
-// definition's order, as kiff/agents keeps them. hasTaf says the account has
-// a taf of its own by then: the first setup chat doesn't, every chat after it
-// does.
-func (t *test) startSkills(entry string, hasTaf bool) []string {
-	want := coachStart[entry]
-	if hasTaf && len(want) > 0 && entry != "watch" {
-		want = append(slices.Clone(want), coachWithTaf...)
-	}
-	var out []string
-	for _, ref := range t.setupSkillRefs {
-		name, _, _ := strings.Cut(ref, "@")
-		if slices.Contains(want, name) {
-			out = append(out, ref)
-		}
-	}
-	return out
-}
-
 // loadedOrRead reports whether a session has skill (by name): loaded by
 // tafs cloud's rule on the session, or read by the agent (read_skill), and
 // which. An error reads nothing.

@@ -2,65 +2,12 @@ package main
 
 import (
 	"encoding/json"
-	"io"
-	"slices"
 	"testing"
 
 	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool"
 )
-
-// A conversation opens with the skills tafs cloud would name for its entry
-// point, as stored versions in the definition's order; a definition that names
-// none of them (kiff/tafs#218's names, or none) sends none.
-// A definition that still holds name-the-tools (before kiff/tafs merged it into
-// connect-an-app) never gets it at a start: tafs cloud sends it no more.
-func TestStartSkillsFollowTafsCloudsTable(t *testing.T) {
-	tt := &test{tenant: "t1", cfg: config{log: io.Discard},
-		setupSkills:    []string{"cards-and-holds", "connect-an-app", "draft-the-card", "halting", "improve-a-taf", "name-the-tools", "set-up-a-taf", "the-dial", "the-tafs", "usage-and-plans"},
-		setupSkillRefs: []string{"cards-and-holds@1", "connect-an-app@1", "draft-the-card@1", "halting@1", "improve-a-taf@1", "name-the-tools@2", "set-up-a-taf@1", "the-dial@1", "the-tafs@1", "usage-and-plans@1"}}
-	want := map[string][]string{
-		"free":    {"connect-an-app@1", "draft-the-card@1", "set-up-a-taf@1", "usage-and-plans@1"},
-		"improve": {"connect-an-app@1", "draft-the-card@1", "improve-a-taf@1"},
-		"other":   nil,
-	}
-	for entry, w := range want {
-		got := tt.startSkills(entry, false)
-		if len(got) != len(w) {
-			t.Fatalf("%s: %v, want %v", entry, got, w)
-		}
-		for i := range w {
-			if got[i] != w[i] {
-				t.Fatalf("%s: %v, want %v", entry, got, w)
-			}
-		}
-	}
-	// An account with a taf of its own: the holds and the halting join every
-	// start, in the definition's order; an entry that sends nothing still does.
-	withTaf := map[string][]string{
-		"free":    {"cards-and-holds@1", "connect-an-app@1", "draft-the-card@1", "halting@1", "set-up-a-taf@1", "usage-and-plans@1"},
-		"improve": {"cards-and-holds@1", "connect-an-app@1", "draft-the-card@1", "halting@1", "improve-a-taf@1"},
-		"other":   nil,
-	}
-	tt.setupSkillRefs = append(tt.setupSkillRefs, "ask-a-taf@1")
-	withTaf["watch"] = []string{"ask-a-taf@1"} // the watch skill alone, whatever the account holds
-	for entry, w := range withTaf {
-		if got := tt.startSkills(entry, true); !slices.Equal(got, w) {
-			t.Fatalf("%s with a taf: %v, want %v", entry, got, w)
-		}
-	}
-	old := &test{tenant: "t1", cfg: config{log: io.Discard}, setupSkills: []string{"change-a-taf"}, setupSkillRefs: []string{"change-a-taf@1"}}
-	if got := old.startSkills("free", true); len(got) != 0 {
-		t.Fatalf("an older definition sent %v", got)
-	}
-	if got := old.skillOf([]string{"improve-a-taf", "change-a-taf"}); got != "change-a-taf" {
-		t.Fatalf("the question's skill by the older name: %q", got)
-	}
-	if got := tt.skillOf([]string{"cards-and-holds", "explain-a-hold"}); got != "cards-and-holds" {
-		t.Fatalf("the question's skill by the new name: %q", got)
-	}
-}
 
 // A test mode said before any tool result reported it is a claim; after a
 // read that returned livemode false, it's what the connection reports
