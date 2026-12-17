@@ -108,9 +108,10 @@ const stateTool = "tafs_state"
 // before it is kept anywhere.
 func FromEvents(events []session.Event) (Replay, error) {
 	var r Replay
-	at := map[string][2]int{} // call id → turn, call
-	closed := true            // the next text or call starts a new turn
-	owner := ""               // the person's words the next turn answers
+	at := map[string][2]int{}       // call id → turn, call
+	fromTraces := map[string]bool{} // the calls read from a trace, not from their kept call
+	closed := true                  // the next text or call starts a new turn
+	owner := ""                     // the person's words the next turn answers
 	open := func() *Turn {
 		if closed || len(r.Turns) == 0 {
 			r.Turns = append(r.Turns, Turn{Owner: owner})
@@ -171,12 +172,20 @@ func FromEvents(events []session.Event) (Replay, error) {
 			if err := json.Unmarshal(e.Body, &b); err != nil {
 				return r, fmt.Errorf("event %d: %w", e.Seq, err)
 			}
-			if _, kept := at[b.CallID]; kept {
-				continue // the call and its result are kept whole: read once
-			}
 			c := fromTrace(b)
+			if i, kept := at[b.CallID]; kept {
+				if !fromTraces[b.CallID] {
+					continue // the call and its result are kept whole: read once
+				}
+				// A held call is traced twice, at its hold and with what it came to once its run went on: the later
+				// trace is the call's result, in its place.
+				r.Turns[i[0]].Calls[i[1]] = c
+				traced = true
+				continue
+			}
 			t := open()
 			at[b.CallID] = [2]int{len(r.Turns) - 1, len(t.Calls)}
+			fromTraces[b.CallID] = true
 			t.Calls = append(t.Calls, c)
 			if c.Tool == stateTool && r.State == nil && !c.Partial && !c.IsError && json.Valid([]byte(b.Result)) {
 				r.State = json.RawMessage(b.Result)

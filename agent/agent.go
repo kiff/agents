@@ -621,6 +621,14 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 			return base, history, err
 		}
 		q, ok := requirement(r, h.CallID)
+		// Its result came only now: traced as every other call's is (recordTrace), since the trace written when it was
+		// held kept only the hold. A card's answer isn't: it's the person's own choice or words, never a tool's result,
+		// and its trace keeps the card as it was shown.
+		if !ok || !q.Card() {
+			if err := recordTrace(rec, a.Trace, a.tool(h.Tool), pausedCall(r, h.CallID, h.Tool), h.Result); err != nil {
+				return base, history, err
+			}
+		}
 		switch {
 		case ok && q.Card():
 			if err := recordAnswered(rec, q); err != nil {
@@ -978,6 +986,19 @@ func requirementAnswer(r run.Run, id string) string {
 		}
 	}
 	return ""
+}
+
+// pausedCall is the call id as the paused turn made it, for its trace: its input as the model wrote it, else the
+// held call's input as KIFF's requirement names it.
+func pausedCall(r run.Run, id, name string) model.Block {
+	if r.Paused != nil {
+		for _, b := range r.Paused.Reply.Blocks {
+			if b.Kind == model.ToolUse && b.CallID == id {
+				return b
+			}
+		}
+	}
+	return model.Block{Kind: model.ToolUse, CallID: id, Tool: name, Input: requirementInput(r, id)}
 }
 
 // requirementInput is the input of the call r waits for with id.

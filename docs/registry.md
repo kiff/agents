@@ -57,7 +57,9 @@ of its eight kinds):
   replays' own shapes): an address, a phone or card number, an IBAN, a uuid or
   a token-shaped string becomes a fixture value, field names included. Name in `whole` and `inputs` only tools whose content is the agent's own, never a read of a company's data: a vendor's tool (its gateway name is its vendor's) keeps its field names only whatever the trace lists, checked each call, since KIFF's gateway adds those tools mid-conversation. Left out, nothing is kept,
   whatever `trace` says; `UntilEnd` is refused, and so is a `Retention` of 0 (for good) or past 30 days (`session.MaxTraceRetention`). A replay reads a trace once its
-  call has expired (`coachreplay`, `Call.Partial`).
+  call has expired (`coachreplay`, `Call.Partial`). A held call is traced at
+  its hold, then again with its result when its run goes on, and a replay reads
+  that result in its place; a card's answer is the person's own and isn't traced.
 - Kinds a `keep` leaves out take another kind's rule (`session.Defaulted`):
   `component`, `trial_write`, `call_ref`, `summary`, `called`, `answered` and
   `own_refused` are kept like `agent_message`. `own_refused` is a call to the
