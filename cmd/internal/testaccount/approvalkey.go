@@ -165,9 +165,9 @@ func RegisterApprovalKey(ctx context.Context, kiff *Client, approval *ecdsa.Priv
 	code, _ := a.Body["error"].(string)
 	switch {
 	case a.Status == http.StatusOK && got == want:
-		return "registered the phone's approval key " + want, nil
+		return "registered the phone's approval key, public fingerprint " + want, nil
 	case a.Status == http.StatusConflict && code == "approval_key_set" && got == want:
-		return "the phone's approval key is registered already: " + want, nil
+		return "the phone's approval key is registered already, public fingerprint " + want, nil
 	case a.Status == http.StatusConflict && code == "approval_key_set":
 		return "", fmt.Errorf("the session holds another approval key (%s, not E2E_APPROVAL_KEY's %s): sign in again before it runs", got, want)
 	case a.Status == http.StatusOK:
@@ -229,7 +229,7 @@ func ApprovalKeyReady(ctx context.Context, me Answer, kiff *Client, b64 string, 
 		if ferr != nil {
 			return nil, "", ferr
 		}
-		return approval, "the phone's session approves with the key its sign-in carried (KIFF takes none after from a test key); E2E_APPROVAL_KEY is " + short, nil
+		return approval, "the phone's session approves with the key its sign-in carried (KIFF takes none after from a test key); E2E_APPROVAL_KEY's public fingerprint is " + short, nil
 	}
 	if err != nil {
 		return nil, "", err
