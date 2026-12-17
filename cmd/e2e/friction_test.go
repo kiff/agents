@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -91,5 +92,35 @@ func TestATermIsThePersonsOnlyAsAWholeWordAndCountsOncePerRun(t *testing.T) {
 	}
 	if f := facedIn(events); f.inWords != 0 {
 		t.Errorf("a link's ? counted as a question: %d", f.inWords)
+	}
+}
+
+// The run's public log gets the counts and never a term: a term can be an id
+// from the run's account, and agents' CI log is public. The private
+// transcript gets the terms.
+func TestTheLogGetsCountsAndOnlyTheTranscriptGetsTheTerms(t *testing.T) {
+	events := []session.Event{
+		frictionEvent(t, session.OwnerMessage, agent.TextBody{Text: "Refund my customers"}),
+		frictionEvent(t, session.AgentMessage, agent.TextBody{Text: "I'll use acct_1Nx8Qk2Z with create_refund_04f0."}),
+	}
+	var log, transcript bytes.Buffer
+	reportFriction(&log, &transcript, events)
+	for _, term := range []string{"acct_1Nx8Qk2Z", "create_refund_04f0"} {
+		if strings.Contains(log.String(), term) {
+			t.Errorf("the public log carries %q:\n%s", term, log.String())
+		}
+		if !strings.Contains(transcript.String(), term) {
+			t.Errorf("the transcript lacks %q:\n%s", term, transcript.String())
+		}
+	}
+	if !strings.Contains(log.String(), "setup internal terms that reached the person: 2 (id 1, tool or argument name 1") ||
+		!strings.Contains(log.String(), "setup faced: the person answered 0") {
+		t.Errorf("the log lacks the counts:\n%s", log.String())
+	}
+	// No transcript: nothing is written anywhere else.
+	log.Reset()
+	reportFriction(&log, nil, events)
+	if strings.Contains(log.String(), "acct_") {
+		t.Errorf("without a transcript, a term reached the log:\n%s", log.String())
 	}
 }

@@ -916,14 +916,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 		if _, events, err := t.sessions.Read(ctx, t.tenant, t.setupSession); err == nil {
 			fmt.Fprintln(t.cfg.log, wordingLine(events))
 			fmt.Fprintln(t.cfg.log, emptyCardsLine(events))
-			// What getting the job done cost the person (friction.go): counts in the log,
-			// the terms themselves in the private transcript only.
-			fmt.Fprintln(t.cfg.log, facedLine(facedIn(events)))
-			counts, terms := termsIn(events)
-			fmt.Fprintln(t.cfg.log, termsLine(counts))
-			if t.cfg.transcript != nil && len(terms) > 0 {
-				fmt.Fprintf(t.cfg.transcript, "internal terms that reached the person: %s\n", strings.Join(terms, ", "))
-			}
+			reportFriction(t.cfg.log, t.cfg.transcript, events)
 			fmt.Fprintln(t.cfg.log, otherAppFirstLine(events))
 			empty = emptyCards(events)
 			unshown = unshownConfirms(events)

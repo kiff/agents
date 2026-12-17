@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +16,19 @@ import (
 // user needs to get the job done, not having to do a phd"): what they faced,
 // and any machinery word that reached them. Reported every run, counts only,
 // so each can go down over time.
+
+// reportFriction writes what getting the job done cost the person: counts
+// only in log, which is public (agents' CI log), and the terms themselves in
+// transcript, the private one, when there is one. A term can be an id from
+// the run's account, so it never reaches log.
+func reportFriction(log, transcript io.Writer, events []session.Event) {
+	fmt.Fprintln(log, facedLine(facedIn(events)))
+	counts, terms := termsIn(events)
+	fmt.Fprintln(log, termsLine(counts))
+	if transcript != nil && len(terms) > 0 {
+		fmt.Fprintf(transcript, "internal terms that reached the person: %s\n", strings.Join(terms, ", "))
+	}
+}
 
 // faced is what the person had to answer in one Setup session: each card that
 // waited on them, by its type, and each of Coach's messages that asked them
