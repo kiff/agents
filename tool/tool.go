@@ -18,13 +18,10 @@ import (
 	"github.com/kiff/agents/model"
 )
 
-// Granted lists the tools a taf's agent was given, for a check that its
-// Cards cover them: for each of the agent's connected grants, the KIFF name
-// of each of its tools, leaving out the setup agent's own reads. known is
-// false when the source can't tell those reads apart (an older planque):
-// then nothing is to be checked.
+// Granted says whether planque holds any grant for an agent, in any state:
+// a taf's draft is for the agent its grant names (planque.Tool.AgentHolds).
 type Granted interface {
-	AgentTools(ctx context.Context, agent string) (grants [][]string, known bool, err error)
+	AgentHolds(ctx context.Context, agent string) (bool, error)
 }
 
 // GrantTools is one of an agent's grants as planque lists it for the setup

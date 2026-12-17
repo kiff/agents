@@ -226,69 +226,8 @@ func TestStateSaysWhatIsKeptOfEachShownDraft(t *testing.T) {
 	}
 }
 
-// granted is a fake of the setup agent's planque listing (tool.Granted).
-type granted struct {
-	grants [][]string
-	known  bool
-	err    error
-}
-
-func (g granted) AgentTools(context.Context, string) ([][]string, bool, error) {
-	return g.grants, g.known, g.err
-}
-
-// A draft whose Cards leave one of the taf's granted tools uncovered isn't
-// sent: the model reads which, and drafts again. Its own reads were never
-// listed. When planque can't be read, or can't tell its own reads apart,
-// the draft goes as before (Eval 42781271564: get_charge granted, its Card
-// covering only read_charge, every call of it refused). A connection the
-// draft names none of is left to the Cards in force.
-func TestADraftThatLeavesAGrantedToolUncoveredIsNotSent(t *testing.T) {
-	sent := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sent++
-		w.WriteHeader(201)
-		w.Write([]byte(`{"id":"drf_1","agent_id":"agt_refunds","status":"draft","version":"v1","claim_secret":"kiff_claim_s3cret"}`))
-	}))
-	defer srv.Close()
-	m := memory.NewDrafts()
-	newTool := func(g tool.Granted) *tooldrafts.Tool {
-		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
-		tl.CheckGrants(g)
-		return tl
-	}
-	draft := json.RawMessage(`{"action":"submit","agent_id":"agt_refunds","label":"Refunds","cards":[` +
-		`{"id":"refunds","grants":[{"action":"Create_Refund_k3"},{"action":" read_charge "}]}]}`)
-	given := [][]string{{"create_refund_k3", "read_charge", "get_charge"}}
-
-	r, err := newTool(granted{grants: given, known: true}).Call(context.Background(), draft)
-	if err != nil || !r.IsError || !strings.Contains(r.Text, "get_charge") || strings.Contains(r.Text, "read_charge,") || sent != 0 {
-		t.Fatalf("an uncovered tool: %+v %v, sent %d", r, err, sent)
-	}
-	for name, g := range map[string]granted{
-		"every tool covered":     {grants: [][]string{{"create_refund_k3", "read_charge"}}, known: true},
-		"an older planque":       {grants: given, known: false},
-		"planque can't be read":  {err: context.DeadlineExceeded},
-		"no grant connected yet": {known: true},
-		// A revision whose Cards cover only its new connection: the older
-		// one's tools are on Cards in force the setup agent can't read.
-		"another connection untouched": {grants: [][]string{{"create_refund_k3", "read_charge"}, {"list_disputes", "update_dispute"}}, known: true},
-	} {
-		before := sent
-		if r, err := newTool(g).Call(context.Background(), draft); err != nil || r.IsError || sent != before+1 {
-			t.Errorf("%s: %+v %v", name, r, err)
-		}
-	}
-	// No planque to ask: the draft goes, as before.
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
-	if r, _ := tl.Call(context.Background(), draft); r.IsError {
-		t.Errorf("without a planque: %+v", r)
-	}
-}
-
-// holds is a fake planque that also says which agents it holds a grant for.
+// holds is a fake planque that says which agents it holds a grant for (tool.Granted).
 type holds struct {
-	granted
 	agents map[string]bool
 	err    error
 }
@@ -325,7 +264,7 @@ func TestADraftForAnAgentWithNoGrantIsNotSent(t *testing.T) {
 		return json.RawMessage(`{"action":"submit","agent_id":"` + agent + `","label":"Row counter","cards":[` +
 			`{"id":"reads","grants":[{"action":"read_rows"}]}]}`)
 	}
-	planque := holds{granted: granted{grants: [][]string{{"read_rows"}}, known: true}, agents: map[string]bool{"row-counter-szmoih7n": true}}
+	planque := holds{agents: map[string]bool{"row-counter-szmoih7n": true}}
 
 	tl := newTool(planque)
 	r, err := tl.Call(context.Background(), draft("row-counter"))
@@ -341,12 +280,12 @@ func TestADraftForAnAgentWithNoGrantIsNotSent(t *testing.T) {
 
 	// A grant waiting for its key, nothing connected yet: the key sheet signs
 	// the key and the Card together, so the draft goes.
-	waiting := holds{granted: granted{known: true}, agents: map[string]bool{"refunds-k5j6m5qx": true}}
+	waiting := holds{agents: map[string]bool{"refunds-k5j6m5qx": true}}
 	if r, err := newTool(waiting).Call(context.Background(), draft("refunds-k5j6m5qx")); err != nil || r.IsError {
 		t.Fatalf("an agent whose grant waits for its key: %+v %v", r, err)
 	}
 	// planque can't say: the draft goes as before.
-	unread := holds{granted: granted{known: true}, err: context.DeadlineExceeded}
+	unread := holds{err: context.DeadlineExceeded}
 	if r, err := newTool(unread).Call(context.Background(), draft("row-counter")); err != nil || r.IsError {
 		t.Fatalf("planque unread: %+v %v", r, err)
 	}
@@ -374,7 +313,7 @@ func TestADoorOnlyTafIsDraftedWithNoCard(t *testing.T) {
 		tl.CheckGrants(g)
 		return tl
 	}
-	none := holds{granted: granted{known: true}, agents: map[string]bool{"refunds-k5j6m5qx": true}}
+	none := holds{agents: map[string]bool{"refunds-k5j6m5qx": true}}
 	call := func(tl *tooldrafts.Tool, in string) tool.Result {
 		r, err := tl.Call(context.Background(), json.RawMessage(in))
 		if err != nil {
@@ -393,10 +332,9 @@ func TestADoorOnlyTafIsDraftedWithNoCard(t *testing.T) {
 		in   string
 		says string
 	}{
-		"with a Card":                 {none, `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[{"id":"reads","grants":[{"action":"read_rows"}]}]}`, "no_tools is a draft with no Card"},
-		"an agent with a grant":       {none, `{"action":"submit","agent_id":"refunds-k5j6m5qx","label":"Refunds","no_tools":true,"cards":[]}`, "planque holds a grant for agent"},
-		"planque can't say":           {holds{granted: granted{known: true}, err: context.DeadlineExceeded}, `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[]}`, "didn't answer"},
-		"a planque with no such read": {granted{known: true}, `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[]}`, "can't say whether it holds a grant"},
+		"with a Card":           {none, `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[{"id":"reads","grants":[{"action":"read_rows"}]}]}`, "no_tools is a draft with no Card"},
+		"an agent with a grant": {none, `{"action":"submit","agent_id":"refunds-k5j6m5qx","label":"Refunds","no_tools":true,"cards":[]}`, "planque holds a grant for agent"},
+		"planque can't say":     {holds{err: context.DeadlineExceeded}, `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[]}`, "didn't answer"},
 	} {
 		if r := call(newTool(c.g), c.in); !r.IsError || !strings.Contains(r.Text, c.says) {
 			t.Errorf("%s: %+v", name, r)
@@ -583,7 +521,7 @@ func TestATafWithNoAppDraftsItsItemCards(t *testing.T) {
 	defer srv.Close()
 	m := memory.NewDrafts()
 	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
-	tl.CheckGrants(holds{granted: granted{known: true}, agents: map[string]bool{"refunds-k5j6m5qx": true}})
+	tl.CheckGrants(holds{agents: map[string]bool{"refunds-k5j6m5qx": true}})
 	const write = `{"id":"items-write","on_exceed":"refuse","grants":[{"action":"tafs_create_item"},{"action":"tafs_update_item"}],"aggregates":[{"quantity":"count","limit":500,"window":"calendar_day"}]}`
 	const read = `{"id":"items-read","on_exceed":"refuse","grants":[{"action":"tafs_list_items"},{"action":"tafs_read_item"}],"aggregates":[{"quantity":"count","limit":2000,"window":"calendar_day"}]}`
 	submit := func(extra, cards string) tool.Result {
@@ -625,7 +563,7 @@ func TestATafWithNoAppDraftsItsItemCards(t *testing.T) {
 
 // lists is a fake planque that also lists the agent's grants in every state.
 type lists struct {
-	granted
+	holds
 	all []tool.GrantTools
 	err error
 }
@@ -633,6 +571,9 @@ type lists struct {
 func (l lists) AgentGrantTools(context.Context, string) ([]tool.GrantTools, error) {
 	return l.all, l.err
 }
+
+// AgentHolds: a planque listing an agent's grants holds a grant for it.
+func (l lists) AgentHolds(context.Context, string) (bool, error) { return true, nil }
 
 // 12 Dec, the owner's live Chrome session: the setup agent drafted three times
 // before the Chrome connection was approved, once naming the vendor's bare
@@ -705,7 +646,7 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 	for name, g := range map[string]tool.Granted{
 		"every action connected": lists{all: connected},
 		"planque can't be read":  lists{all: pending, err: context.DeadlineExceeded},
-		"no lister":              granted{},
+		"no lister":              holds{agents: map[string]bool{"agt_chrome": true}},
 	} {
 		if r := call(g, `[{"id":"c0","grants":[{"action":"browse_open_hRMP"}]}]`); strings.Contains(r.Text, "tools") || strings.Contains(r.Text, "connected yet") {
 			t.Errorf("%s: %q", name, r.Text)
