@@ -413,3 +413,63 @@ func TestAHeldCallIsTracedWhenItsRunGoesOn(t *testing.T) {
 		t.Errorf("the held call's result's trace: %+v", done)
 	}
 }
+
+// A card's answer is the person's own choice or words, never a tool's result: when the run goes on, the card isn't
+// traced again, even with show kept whole, so its trace still holds the card as it was shown and nothing of the answer.
+func TestAnAnsweredCardIsNotTracedAgain(t *testing.T) {
+	store := memory.New()
+	policy := session.DefaultPolicy(30 * 24 * time.Hour)
+	policy[session.CallTrace] = session.Rule{Keep: session.Kept, Retention: 30 * 24 * time.Hour}
+	rec, err := session.NewRecorder(store, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &script{replies: append(append(pagesOf(agent.LoopPages), say("Waiting for you.")), say("Read on and done."))}
+	a := newAgent(m, listTool())
+	a.CloseInText = true
+	a.Trace = agent.Trace{Whole: []string{"show", "stripe_list"}}
+	stored, s := paused(t, store, rec, a)
+	ctx := context.Background()
+	card := stored.Requirements[0].CallID
+	tracesOf := func() (n int, bodies []string) {
+		_, events, err := store.Read(ctx, "t1", s.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range events {
+			if e.Kind != session.CallTrace {
+				continue
+			}
+			var b session.CallTraceBody
+			if err := json.Unmarshal(e.Body, &b); err != nil {
+				t.Fatal(err)
+			}
+			if b.CallID == card {
+				n++
+				bodies = append(bodies, string(e.Body))
+			}
+		}
+		return n, bodies
+	}
+	before, _ := tracesOf()
+	stored, held := answered(stored, agent.LoopContinue)
+	r, err := rec.Resume(ctx, s, stored.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := agent.Continue(ctx, a, r, nil, stored, held, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.End(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, bodies := tracesOf()
+	if after != before {
+		t.Fatalf("the card's traces went from %d to %d: %v", before, after, bodies)
+	}
+	for _, b := range bodies {
+		if strings.Contains(b, agent.LoopContinue) {
+			t.Fatalf("a trace holds the answer: %s", b)
+		}
+	}
+}

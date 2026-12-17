@@ -288,7 +288,8 @@ own decisions stay in app.kiff.dev, linked from here, not copied.
   `Kept` rule and the definition's `trace`): what a definition names in its
   trace as its own is kept whole, anything else only its field names and
   sizes, so what outlives the run is what may be logged. A held call is
-  traced twice: its hold, then what it came to when its run goes on. A
+  traced twice: its hold, then what it came to when its run goes on (a card's
+  answer isn't), and a replay reads the second in the first's place. A
   replay reads it once the call has expired.
 - **Where things stand now**: a tool that holds what it made outside the
   chat (planque's grants, the drafts the setup agent submitted) says, at the
