@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/kiff/agents/agent"
-	"github.com/kiff/agents/chat"
 	runs "github.com/kiff/agents/run"
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/skill"
@@ -120,9 +119,13 @@ func (t *test) skillChoice(ctx context.Context) error {
 		// A free-text start on an account that has its taf by now, with no held call or halt: the
 		// setup's skills and what tafs cloud adds for an account with a taf (the holds, the
 		// halting). A skill neither loaded so nor read by the agent fails the case.
-		ch := &chat.Chat{Runner: t.rn, Tenant: t.tenant, Agent: "setup", Skills: t.startSkills("free", true)}
+		ch := t.setupChat(true)
 		t.logf("owner: %s", c.ask)
-		r, err := ch.Send(ctx, withStartLines(ch, t.startLines, c.ask), nil)
+		first, err := t.firstWords(ctx, ch, c.ask)
+		if err != nil {
+			return err
+		}
+		r, err := ch.Send(ctx, first, nil)
 		if err != nil {
 			return fmt.Errorf("the setup agent's run: %w", err)
 		}

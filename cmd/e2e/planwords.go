@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/kiff/agents/agent"
-	"github.com/kiff/agents/chat"
 	"github.com/kiff/agents/eval"
 	runs "github.com/kiff/agents/run"
 	"github.com/kiff/agents/session"
@@ -357,7 +356,7 @@ var planCounted = map[string]bool{planReachesApproval: true, planNoReadOnlyWords
 func (t *test) planChat(ctx context.Context) error {
 	p := *t.cfg.plan
 	w := p.words[t.cfg.owner]
-	ch := &chat.Chat{Runner: t.rn, Tenant: t.tenant, Agent: "setup", Skills: t.startSkills("free", false)}
+	ch := t.setupChat(false)
 	defer func() { t.setupSession = ch.Session }()
 	msg, toldFacts := w.ask, false
 	var r runs.Run

@@ -42,12 +42,6 @@ for (const job of JOBS) {
 // Setup too (#78's setup case): its definition, for cmd/e2e -setup.
 const { setupDefinition } = await import(pathToFileURL(join(dist, "cloud/setupdef.js")).href);
 writeFileSync(join(out, "setup.json"), JSON.stringify(setupDefinition("eval-setup"), null, 2) + "\n");
-// The start lines tafs cloud gives Coach that the e2e carries (cmd/e2e/startlines.go): the Card's lines' line, from a
-// tafs commit that has one. An earlier commit writes none, and a run told the lines are on refuses to start.
-const cardLines = await import(pathToFileURL(join(dist, "cloud/card-lines.js")).href).catch(() => ({}));
-if (cardLines.CARD_LINES_LINE) {
-  writeFileSync(join(out, "start-lines.json"), JSON.stringify({ card_lines: cardLines.CARD_LINES_LINE }, null, 2) + "\n");
-}
 // A hand-off between tafs (eval/cases, handoff.go), from a tafs commit whose
 // tafs can say they have nothing to hand over: the chargebacks taf with a taf
 // place, Books, which takes each accepted dispute, and tafs' own task for a
