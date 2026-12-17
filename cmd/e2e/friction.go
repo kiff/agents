@@ -77,7 +77,7 @@ func facedLine(f faced) string {
 }
 
 // A machinery term is a word shown to the person that none of the four
-// sources gives (legal-i18n, Coach's lines in plain words, rule 1: the
+// sources gives (Coach's lines in plain words, rule 1: the
 // person's own words, the app's display names, KIFF's served lines, tafs'
 // catalogs). What's read here are its shapes: an id, a tool's or an
 // argument's name, a status code, and the machinery's own nouns. A word the
