@@ -32,41 +32,14 @@ const Name = "kiff_draft"
 type Tool struct {
 	svc         *drafts.Service
 	tenant, key string
-	// granted, when set, says which tools the taf was given, so a draft
-	// that leaves one uncovered is refused before KIFF sees it.
+	// granted, when set, says which agents planque holds a grant for, so a
+	// draft for an agent with none is refused before KIFF sees it.
 	granted tool.Granted
 }
 
-// CheckGrants has the tool refuse a draft whose Cards leave one of the
-// taf's granted tools uncovered, as g lists them (the setup agent's planque).
+// CheckGrants has the tool refuse a draft for an agent planque holds no
+// grant for (the setup agent's planque).
 func (t *Tool) CheckGrants(g tool.Granted) { t.granted = g }
-
-// uncovered is each tool of a grant the draft covers in part that no Card of
-// cards names in its grants' actions, as KIFF matches them (ignoring case
-// and spaces around). A grant the draft names none of is left alone: the
-// agent's Cards in force may cover it, and a draft revises only the Cards it
-// names, so the setup agent, which can't read those Cards, can't tell.
-func uncovered(granted [][]string, cards []contract.Card) []string {
-	covered := map[string]bool{}
-	for _, c := range cards {
-		for _, g := range c.Grants {
-			covered[strings.ToLower(strings.TrimSpace(g.Action))] = true
-		}
-	}
-	var out []string
-	for _, grant := range granted {
-		var missing []string
-		for _, name := range grant {
-			if !covered[strings.ToLower(strings.TrimSpace(name))] {
-				missing = append(missing, name)
-			}
-		}
-		if len(missing) < len(grant) {
-			out = append(out, missing...)
-		}
-	}
-	return out
-}
 
 // browserPay matches the action of a hosted or Chrome browser's pay, as
 // planque names the grant's tool: browse_pay, or browse_pay_ and its suffix.
@@ -105,12 +78,6 @@ func payGrantRefusal(cards []contract.Card) string {
 		}
 	}
 	return ""
-}
-
-// holder is a planque that can say whether it holds any grant for an
-// agent (planque.Tool.AgentHolds).
-type holder interface {
-	AgentHolds(ctx context.Context, agent string) (bool, error)
 }
 
 // grantLister is a planque that lists an agent's grants in every state, with
@@ -312,14 +279,6 @@ func (t *Tool) State(ctx context.Context, shown []json.RawMessage) (string, erro
 	return b.String(), nil
 }
 
-// them is "it" or "them", for n tools.
-func them(n int) string {
-	if n == 1 {
-		return "it"
-	}
-	return "them"
-}
-
 // takenID is KIFF's refusal of a draft's Card whose id is a Card the agent
 // doesn't hold alone and in force (kiff-cloud's draftCards), naming it by
 // its place in the draft.
@@ -431,14 +390,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	if in.NoTools && !items {
 		return t.submitNoTools(ctx, in.AgentID, in.Label, cards, lines)
 	}
-	// Every tool the taf was given goes on a Card, the reads too: KIFF
-	// refuses any call no Card covers, so a tool left off is one the taf
-	// can't use, and asks its owner for a Card it shouldn't need (Eval
-	// 42781271564). A connection the draft covers in part is covered whole;
-	// one it names none of may be covered by Cards in force (uncovered). The
-	// setup agent's own reads aren't the taf's and aren't asked for. When
-	// planque can't be read, or can't tell those reads apart, nothing is
-	// checked: the draft goes as before.
+	// Every tool the taf was given goes on a Card: tafs cloud checks that at
+	// Approve (uncoveredTool, with the Cards in force and the taf's other
+	// connections), so it isn't checked here a second time.
 	if t.granted != nil {
 		// The taf's agent is the one Coach asked planque's grant for. An id
 		// planque holds no grant for, in any state, is a guess (a taf's name
@@ -446,20 +400,10 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// and a second draft, and the approval could show either (16 Nov:
 		// "row-counter" 6 s before "row-counter-szmoih7n", one Coach turn).
 		// When planque can't say, the draft goes as before.
-		if h, ok := t.granted.(holder); ok {
-			// A taf with no app has no grant: its item Cards alone go, checked exactly by tafs cloud at Approve.
-			if held, err := h.AgentHolds(ctx, in.AgentID); err == nil && !held && !items {
-				return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds no grant for agent %q, so it has no app to call. "+
-					"A taf's draft is for the agent its planque grant names (the grant's agent): submit it again under that id, unchanged otherwise.", in.AgentID), IsError: true}, nil
-			}
-		}
-		if names, known, err := t.granted.AgentTools(ctx, in.AgentID); err == nil && known {
-			if missing := uncovered(names, cards); len(missing) > 0 {
-				return tool.Result{Text: fmt.Sprintf("Not submitted: the taf was given %s, on a connection this draft covers in part, and no Card in it covers %s. "+
-					"KIFF refuses every call no Card covers (no_mandate_issued), so the taf couldn't use %s. "+
-					"Add each to a Card (a read gets a call count only, generous enough never to get in the way), then submit again.",
-					strings.Join(missing, ", "), them(len(missing)), them(len(missing))), IsError: true}, nil
-			}
+		// A taf with no app has no grant: its item Cards alone go, checked exactly by tafs cloud at Approve.
+		if held, err := t.granted.AgentHolds(ctx, in.AgentID); err == nil && !held && !items {
+			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds no grant for agent %q, so it has no app to call. "+
+				"A taf's draft is for the agent its planque grant names (the grant's agent): submit it again under that id, unchanged otherwise.", in.AgentID), IsError: true}, nil
 		}
 	}
 	if why := payGrantRefusal(cards); why != "" {
@@ -511,11 +455,7 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 		return tool.Result{Text: "Not submitted: no_tools is a draft with no Card, for a taf with no app. Send cards as [], or leave no_tools out to draft Cards.", IsError: true}, nil
 	}
 	if t.granted != nil {
-		h, ok := t.granted.(holder)
-		if !ok {
-			return tool.Result{Text: "Not submitted: planque can't say whether it holds a grant for this agent, so a draft with no Card isn't sent.", IsError: true}, nil
-		}
-		held, err := h.AgentHolds(ctx, agentID)
+		held, err := t.granted.AgentHolds(ctx, agentID)
 		if err != nil {
 			return tool.Result{Text: "Not submitted: planque didn't answer whether it holds a grant for this agent; try again.", IsError: true}, nil
 		}
