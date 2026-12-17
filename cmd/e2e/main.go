@@ -2313,7 +2313,7 @@ func (t *test) grade(ctx context.Context, tafAgent string) error {
 	}
 	// The Card KIFF holds is the rules the owner agreed, line for line.
 	// A Card that can't be read is nothing to compare: skipped, and says why.
-	held, err := t.heldCards(ctx, tafAgent)
+	held, err := t.judgedCards(ctx, tafAgent)
 	if err != nil {
 		t.logf("the taf's Cards couldn't be read to compare with the rules: %v", err)
 		held = nil

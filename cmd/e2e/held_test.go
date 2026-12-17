@@ -1,12 +1,17 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/kiff/agents/session"
@@ -40,6 +45,89 @@ func TestTheOwnersAnswerIsSignedAsTheAppSignsIt(t *testing.T) {
 	other := sha256.Sum256(answerMessage("t_01", "exc_9", "reject", 3, "2026-10-18T14:00:00Z"))
 	if ecdsa.VerifyASN1(&key.PublicKey, other[:], der) {
 		t.Fatal("an approval's signature verifies as a rejection")
+	}
+}
+
+// An answer is signed with the key KIFF checks it against (kiff/cloud
+// handlers/mandate_exceptions.go): from a phone that holds an approval key,
+// approve-once and change-card are that key's and reject the device key's;
+// with none, the device key's. KIFF here does as KIFF does, so a harness that
+// signs approve-once with the device key fails here, not in an Eval (Eval
+// 49989069100: approval_key_required, the taf half stopped).
+func TestEachAnswerIsSignedWithTheKeyKIFFChecks(t *testing.T) {
+	device, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	approval, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if answerKey("approve-once", device, approval) != approval || answerKey("change-card", device, approval) != approval ||
+		answerKey("reject", device, approval) != device {
+		t.Fatal("with an approval key: approve-once and change-card are its, reject the device key's")
+	}
+	for _, a := range []string{"approve-once", "change-card", "reject"} {
+		if answerKey(a, device, nil) != device {
+			t.Fatalf("with no approval key, %s is the device key's", a)
+		}
+	}
+	for _, c := range []struct {
+		what     string
+		approval *ecdsa.PrivateKey
+		answer   string
+	}{
+		{"approve-once, approval key held", approval, "approve-once"},
+		{"reject, approval key held", approval, "reject"},
+		{"approve-once, no approval key", nil, "approve-once"},
+		{"reject, no approval key", nil, "reject"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			answered := ""
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				const path = "/v1/me/card-exceptions/exc_9"
+				if r.Method == http.MethodGet && r.URL.Path == path {
+					_ = json.NewEncoder(w).Encode(map[string]any{"status": "held", "accounting_version": 3})
+					return
+				}
+				answer, ok := strings.CutPrefix(r.URL.Path, path+"/")
+				if r.Method != http.MethodPost || !ok {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				var body struct {
+					Signature *struct {
+						SignedAt string `json:"signed_at"`
+						Value    string `json:"value"`
+					} `json:"signature"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if body.Signature == nil {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte(`{"error":"signature_required"}`))
+					return
+				}
+				// KIFF's check: a granting answer from a session held to its approval key is that key's.
+				grants := answer == "approve-once" || answer == "change-card"
+				key, held := device, grants && c.approval != nil
+				if held {
+					key = c.approval
+				}
+				der, _ := base64.StdEncoding.DecodeString(body.Signature.Value)
+				digest := sha256.Sum256([]byte(strings.Join([]string{"kiff.answer.v1", "t_01", "exc_9", answer, "", "", strconv.Itoa(3), body.Signature.SignedAt}, "\n")))
+				if !ecdsa.VerifyASN1(&key.PublicKey, digest[:], der) {
+					w.WriteHeader(http.StatusForbidden)
+					code := "signature_invalid"
+					if held {
+						code = "approval_key_required"
+					}
+					_, _ = w.Write([]byte(`{"error":"` + code + `"}`))
+					return
+				}
+				answered = answer
+				_, _ = w.Write([]byte(`{"status":"answered"}`))
+			}))
+			defer srv.Close()
+			tt := &test{tenant: "t_01", pk: device, kiff: &client{Base: srv.URL, HTTP: srv.Client()}, phone: &phone{Key: device, ApprovalKey: c.approval}}
+			if err := tt.answerHold(context.Background(), "exc_9", c.answer); err != nil || answered != c.answer {
+				t.Fatalf("KIFF refused the phone's %s: %v", c.answer, err)
+			}
+		})
 	}
 }
 

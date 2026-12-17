@@ -45,3 +45,52 @@ func TestHeldCardsKeepATotalsPerAndTheCardsEnd(t *testing.T) {
 		t.Error("the rule doesn't say how a total for each item reads")
 	}
 }
+
+// The judge reads a money lookup's Card as KIFF decides it: KIFF asks the
+// owner before each call (gate "asks"), and its count is KIFF's own (origin
+// "guard"), so "asks you each time" is held where it's held (Eval
+// 49989069100: the judge, shown neither, read 10,000 a day unasked). A
+// redraft never carries either.
+func TestTheJudgeSeesWhatKIFFDecidesOnEachCard(t *testing.T) {
+	var listed any
+	if err := json.Unmarshal([]byte(`[
+		{"id": "refunds-lookups", "subject": "refunds", "active": true, "domain": "gateway", "on_exceed": "owner",
+		 "grants": [{"action": "read_charge", "opens": [{"class": "money"}], "tool_class": "money", "gate": "asks", "app": "Stripe"}],
+		 "aggregates": [{"quantity": "count", "limit": 10000, "window": "calendar_day", "origin": "guard", "used": 2}]},
+		{"id": "refunds-writes", "subject": "refunds", "active": true, "domain": "gateway", "on_exceed": "refuse",
+		 "grants": [{"action": "create_refund", "gate": "asks", "gate_why": "access", "gate_else": "limits"}],
+		 "aggregates": [{"quantity": "amount", "limit": 5000, "window": "calendar_day"}]}
+	]`), &listed); err != nil {
+		t.Fatal(err)
+	}
+	judged, _ := json.Marshal(cardsAsKIFFDecides(listed, "refunds"))
+	for _, want := range []string{
+		`{"action":"read_charge","gate":"asks"}`,
+		`{"limit":10000,"origin":"guard","quantity":"count","window":"calendar_day"}`,
+		`{"action":"create_refund","gate":"asks","gate_else":"limits","gate_why":"access"}`,
+		`{"limit":5000,"quantity":"amount","window":"calendar_day"}`,
+	} {
+		if !strings.Contains(string(judged), want) {
+			t.Errorf("the judge's Cards lack %s: %s", want, judged)
+		}
+	}
+	// Only what KIFF decides: never the view's display or usage.
+	for _, extra := range []string{"tool_class", "app", "used"} {
+		if strings.Contains(string(judged), `"`+extra+`"`) {
+			t.Errorf("the judge's Cards have the view's %s: %s", extra, judged)
+		}
+	}
+	// A redraft's Cards carry neither.
+	held, _ := json.Marshal(cardsHeldBy(listed, "refunds"))
+	for _, k := range append(append([]string{}, decidedGrantKeys...), decidedAggregateKeys...) {
+		if strings.Contains(string(held), `"`+k+`"`) {
+			t.Errorf("a redraft's Cards have %s: %s", k, held)
+		}
+	}
+	// And the judge is told what they mean.
+	for _, want := range []string{`\"asks\" means KIFF asks the owner before every call`, `origin is \"guard\" is KIFF's own count`} {
+		if !strings.Contains(agreedRule, strings.ReplaceAll(want, `\"`, `"`)) {
+			t.Errorf("the rule doesn't say %s", want)
+		}
+	}
+}

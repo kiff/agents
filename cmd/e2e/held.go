@@ -40,8 +40,21 @@ func signAnswer(key *ecdsa.PrivateKey, msg []byte) (string, error) {
 	return base64.StdEncoding.EncodeToString(sig), nil
 }
 
+// answerKey is the key KIFF checks an answer's kiff.answer.v1 signature
+// against (kiff/cloud handlers/mandate_exceptions.go): an answer that grants
+// authority, approve-once or change-card, from a phone that holds an approval
+// key is that key's, behind Face ID, and KIFF refuses the device key's
+// (approval_key_required); a refusal takes authority away, so it's always the
+// device key's. With no approval key, the device key signs every answer.
+func answerKey(answer string, device, approval *ecdsa.PrivateKey) *ecdsa.PrivateKey {
+	if approval != nil && (answer == "approve-once" || answer == "change-card") {
+		return approval
+	}
+	return device
+}
+
 // answerHold answers KIFF's hold exception with answer, "approve-once" or
-// "reject", signed by the phone. It first checks that the same answer,
+// "reject", signed by the phone (answerKey). It first checks that the same answer,
 // unsigned, is refused: the signature is what makes it the owner's.
 func (t *test) answerHold(ctx context.Context, exception, answer string) error {
 	path := "/v1/me/card-exceptions/" + url.PathEscape(exception)
@@ -66,7 +79,11 @@ func (t *test) answerHold(ctx context.Context, exception, answer string) error {
 	}
 
 	signedAt := time.Now().UTC().Format(time.RFC3339)
-	sig, err := signAnswer(t.pk, answerMessage(t.tenant, exception, answer, int64(version), signedAt))
+	var approval *ecdsa.PrivateKey
+	if t.phone != nil {
+		approval = t.phone.ApprovalKey
+	}
+	sig, err := signAnswer(answerKey(answer, t.pk, approval), answerMessage(t.tenant, exception, answer, int64(version), signedAt))
 	if err != nil {
 		return err
 	}
