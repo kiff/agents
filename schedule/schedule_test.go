@@ -2241,9 +2241,19 @@ func TestACheckFirstFiringReadsAUnixTimeCursor(t *testing.T) {
 	if last != fmt.Sprint(after) {
 		t.Fatalf("seconds: cursor %q", last)
 	}
-	// Milliseconds, under a field ending in _at.
-	if n, _ := fire("millis", "created_at", fmt.Sprintf(`{"data":[{"id":"m1","created_at":%d}]}`, set.Add(time.Minute).UnixMilli())); n != 1 {
+	// Milliseconds, under a field ending in _at: the new one wakes the run, the old one stays old
+	// (read as seconds, a millisecond time would land far ahead and hand the whole old queue).
+	if n, _ := fire("millis", "created_at", fmt.Sprintf(`{"data":[{"id":"m_new","created_at":%d},{"id":"m_old","created_at":%d}]}`, set.Add(time.Minute).UnixMilli(), set.Add(-5*time.Minute).UnixMilli())); n != 1 ||
+		!strings.Contains(f.started[len(f.started)-1].Input, `"m_new"`) || strings.Contains(f.started[len(f.started)-1].Input, `"m_old"`) {
 		t.Fatalf("milliseconds: started %d", n)
+	}
+	// An item stamped at since itself came with the check's setting, not after it: old.
+	if n, _ := fire("atsince", "created", fmt.Sprintf(`{"data":[{"id":"s1","created":%d}]}`, set.Unix())); n != 0 {
+		t.Fatalf("an item at since started a run")
+	}
+	// A field whose name only ends in the letters of a time word (format) names no time: only taken.
+	if n, last := fire("format", "format", fmt.Sprintf(`{"data":[{"id":"f1","format":%d}]}`, after)); n != 0 || last != fmt.Sprint(after) {
+		t.Fatalf("format: started %d, cursor %q", n, last)
 	}
 	// camelCase too.
 	if n, _ := fire("camel", "createdAt", fmt.Sprintf(`{"data":[{"id":"c1","createdAt":%d}]}`, after)); n != 1 {
