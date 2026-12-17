@@ -62,7 +62,7 @@ func facedIn(events []session.Event) faced {
 			}
 		case session.AgentMessage:
 			var b agent.TextBody
-			if json.Unmarshal(e.Body, &b) == nil && strings.Contains(linkFree.ReplaceAllString(b.Text, ""), "?") {
+			if json.Unmarshal(e.Body, &b) == nil && strings.ContainsAny(linkFree.ReplaceAllString(b.Text, ""), questionMarks) {
 				f.inWords++
 			}
 		case session.OwnerMessage:
@@ -71,6 +71,11 @@ func facedIn(events []session.Event) faced {
 	}
 	return f
 }
+
+// questionMarks are the question marks of the languages Coach speaks: the
+// Latin one, the full-width one (Japanese, Chinese), the Arabic one (Arabic,
+// Urdu, Persian) and the Armenian one, which sits on the stressed word.
+const questionMarks = "?？؟՞"
 
 // linkFree drops a link, whose "?" asks nothing.
 var linkFree = regexp.MustCompile(`https?://\S+`)
@@ -162,9 +167,12 @@ func wroteFirst(theirs, term string) bool {
 }
 
 // cardMachinery are a shown card's fields the app never draws as words: its
-// ids, its refs and its state.
+// ids, its refs, its state, and the limits it words itself.
 var cardMachinery = map[string]bool{"id": true, "type": true, "grant": true, "draft": true, "waits": true, "tool": true,
-	"over": true, "value": true, "agrees": true, "taf": true, "tone": true, "improves": true, "repoints": true}
+	"over": true, "value": true, "agrees": true, "taf": true, "tone": true, "improves": true, "repoints": true,
+	// A rules notice's limits and ways are data the app words itself (a
+	// window of calendar_day is "a day"): never shown as they're written.
+	"quantity": true, "window": true, "per": true, "currency": true, "ways": true}
 
 // shownText is every string a card shows, read through its fields.
 func shownText(v any) []string {

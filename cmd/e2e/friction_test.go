@@ -124,3 +124,31 @@ func TestTheLogGetsCountsAndOnlyTheTranscriptGetsTheTerms(t *testing.T) {
 		t.Errorf("without a transcript, a term reached the log:\n%s", log.String())
 	}
 }
+
+// Coach's own question counts in every language it speaks, whatever its
+// question mark: a run in Japanese, Arabic or Armenian counted none before.
+func TestAQuestionInCoachsWordsCountsInEveryScript(t *testing.T) {
+	for _, text := range []string{"どのアカウントから返金しますか？", "من أي حساب تريد الاسترداد؟", "Ո՞ր հաշվից", "Which account should refunds come from?"} {
+		f := facedIn([]session.Event{frictionEvent(t, session.AgentMessage, agent.TextBody{Text: text})})
+		if f.inWords != 1 {
+			t.Errorf("%q: %d questions in Coach's words, want 1", text, f.inWords)
+		}
+	}
+}
+
+// A rules notice's limits are data the app words itself, so a window like
+// calendar_day never counts as a term that reached the person; the rule's own
+// line and title do count (Eval 50102118218 counted calendar_day).
+func TestANoticesLimitsAreNotWordsThePersonRead(t *testing.T) {
+	notice := map[string]any{"type": "notice", "id": "rules-1", "text": "Refunds' rules", "rules": []map[string]any{{
+		"tool": "create_refund_02sv", "over": "refuse", "title": "Refund a charge", "line": "Refunds over €5 wait for you",
+		"currency": "EUR", "limits": []map[string]any{{"quantity": "sum(amount)", "window": "calendar_day", "limit": 5000, "per": "charge_id"}}}}}
+	counts, terms := termsIn([]session.Event{frictionEvent(t, session.Component, notice)})
+	if len(terms) != 0 {
+		t.Errorf("a notice's limits counted as shown: %q (%v)", terms, counts)
+	}
+	notice["text"] = "Refunds' rules, per calendar_day"
+	if _, terms := termsIn([]session.Event{frictionEvent(t, session.Component, notice)}); len(terms) != 1 {
+		t.Errorf("the notice's own text with a machinery name: %q, want it counted", terms)
+	}
+}
