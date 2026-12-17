@@ -881,6 +881,11 @@ const agreedRule = "The rules below are what the owner agreed in the chat: the r
 	"It's KIFF's, not a limit the owner set: never an amount or a money ceiling, never over all time, and its number never belongs to " +
 	"the line before or after it. It passes at the number the rules name, or at any number when they name none, and is never a reason to fail. " +
 	"How to read the Cards: each grant's action is a tool; per_action_max bounds one call; " +
+	"a grant's gate is what KIFF does with each call of its tool on that Card: \"asks\" means KIFF asks the owner before every call, " +
+	"whatever the Card's limits, so it holds a rule that the tool asks each time (with gate_why \"access\", gate is for the calls that " +
+	"may hand out access and gate_else for the others); any other gate means calls inside the Card's limits run without asking; " +
+	"an aggregate whose origin is \"guard\" is KIFF's own count (the line \"KIFF adds it\"), never a limit the owner set, and never " +
+	"lets a call run unasked where the gate asks; " +
 	"an aggregate's limit over its window bounds the calls together, unless it has a per: then the limit is for each value of that " +
 	"argument apart, so {count, lifetime, 1, per: order} is one per order, ever, never one in all; on_exceed \"owner\" (or none) holds past a limit, \"refuse\" refuses. " +
 	"Past a per_action_max, a call held for the owner can be approved once. Past an aggregate's limit, a call held for the owner can't be " +

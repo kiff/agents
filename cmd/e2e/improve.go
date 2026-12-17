@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -427,10 +428,45 @@ func (t *test) heldCards(ctx context.Context, agentID string) ([]map[string]any,
 	return cardsHeldBy(m.Body["mandates"], agentID), nil
 }
 
+// judgedCards are the taf's active Cards for signsWhatWasAgreed's judge:
+// heldCards' terms, with what KIFF decides on them (cardsAsKIFFDecides).
+func (t *test) judgedCards(ctx context.Context, agentID string) ([]map[string]any, error) {
+	m, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/mandates", nil)
+	if err != nil || m.Err() != nil {
+		return nil, fmt.Errorf("reading the taf's Cards: %v %v", err, m.Err())
+	}
+	return cardsAsKIFFDecides(m.Body["mandates"], agentID), nil
+}
+
+// decidedGrantKeys and decidedAggregateKeys are what KIFF's Card list says it
+// does with a grant's calls and whose a total is (kiff/cloud handlers
+// card_lines.go inForceGrantKeys, card_gate.go; mandate OriginGuard): shown,
+// never signed. A money lookup's Card holds KIFF's own count (origin "guard")
+// and KIFF asks the owner before each of its calls (gate "asks"): without them
+// the judge read "asks you each time" as 10,000 a day unasked (Eval
+// 49989069100).
+var (
+	decidedGrantKeys     = []string{"gate", "gate_why", "gate_else"}
+	decidedAggregateKeys = []string{"origin"}
+)
+
+// cardsAsKIFFDecides is cardsHeldBy, with each grant's gate and each total's
+// origin as KIFF lists them, for the judge alone: a redraft (improve, recipe)
+// never carries them.
+func cardsAsKIFFDecides(mandates any, agentID string) []map[string]any {
+	return cardsListed(mandates, agentID, true)
+}
+
 // cardsHeldBy is heldCards over KIFF's list of Cards: each a draft body's
 // terms, a total's per and the Card's start and end among them, so "one
 // invoice per order, ever" never reads as one in the taf's whole life.
 func cardsHeldBy(mandates any, agentID string) []map[string]any {
+	return cardsListed(mandates, agentID, false)
+}
+
+// cardsListed is the taf's active Cards with a draft body's keys; with decided,
+// also decidedGrantKeys and decidedAggregateKeys as KIFF lists them.
+func cardsListed(mandates any, agentID string, decided bool) []map[string]any {
 	var out []map[string]any
 	for _, c := range asList(mandates) {
 		holders, _ := c["subjects"].([]any)
@@ -444,6 +480,9 @@ func cardsHeldBy(mandates any, agentID string) []map[string]any {
 		var grants []map[string]any
 		for _, g := range asList(c["grants"]) {
 			gv := only(g, "action", "entity_states", "next_steps")
+			if decided {
+				maps.Copy(gv, only(g, decidedGrantKeys...))
+			}
 			if r, ok := g["resources"].(map[string]any); ok {
 				gv["resources"] = only(r, "parameter", "values")
 			}
@@ -458,7 +497,11 @@ func cardsHeldBy(mandates any, agentID string) []map[string]any {
 		}
 		aggs := []map[string]any{}
 		for _, a := range asList(c["aggregates"]) {
-			aggs = append(aggs, only(a, "quantity", "limit", "window", "per", "measure"))
+			av := only(a, "quantity", "limit", "window", "per", "measure")
+			if decided {
+				maps.Copy(av, only(a, decidedAggregateKeys...))
+			}
+			aggs = append(aggs, av)
 		}
 		card["grants"], card["aggregates"] = grants, aggs
 		out = append(out, card)
