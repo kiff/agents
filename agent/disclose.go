@@ -41,9 +41,14 @@ type Disclosure struct {
 
 // DisclosureIn is one tool's place for the line: Tool by its name, with or
 // without the part KIFF adds to it for a connection; Fields by dotted path.
+// Fallback, by dotted path too, is where it goes only when a call carries
+// none of Fields as text and has no parent for the first of them: a mail's
+// subject, when the line belongs in its body but a call sends no body. With
+// a body there, the line never goes in the fallback.
 type DisclosureIn struct {
-	Tool   string   `json:"tool"`
-	Fields []string `json:"fields"`
+	Tool     string   `json:"tool"`
+	Fields   []string `json:"fields"`
+	Fallback []string `json:"fallback,omitempty"`
 }
 
 // MaxDisclosureLine bounds the line: one sentence.
@@ -84,7 +89,7 @@ func (d *Disclosure) Check() error {
 		if in.Tool == "" || len(in.Fields) == 0 {
 			return errors.New("a disclosure's tool has a name and at least one field")
 		}
-		for _, f := range in.Fields {
+		for _, f := range append(slices.Clone(in.Fields), in.Fallback...) {
 			for _, part := range strings.Split(f, ".") {
 				if part == "" {
 					return fmt.Errorf("a disclosure's field is a dotted path, not %q", f)
@@ -107,22 +112,30 @@ func (d *Disclosure) Check() error {
 // connection was given ("connector_…_k3f9", "post_to_slack"). No word is
 // taken around a vendor's name; "" matches none.
 func (d *Disclosure) fields(tool, vendor string) []string {
+	if in := d.entry(tool, vendor); in != nil {
+		return in.Fields
+	}
+	return nil
+}
+
+// entry is the tool's place for the line, as fields matches it, or nil.
+func (d *Disclosure) entry(tool, vendor string) *DisclosureIn {
 	if d == nil {
 		return nil
 	}
-	for _, in := range d.In {
+	for i, in := range d.In {
 		after, isAfter := strings.CutPrefix(tool, in.Tool+"_")
 		before, isBefore := strings.CutSuffix(tool, "_"+in.Tool)
 		if tool == in.Tool || isAfter && word(after) || isBefore && word(before) {
-			return in.Fields
+			return &d.In[i]
 		}
 	}
 	if vendor == "" {
 		return nil
 	}
-	for _, in := range d.In {
+	for i, in := range d.In {
 		if vendor == in.Tool {
-			return in.Fields
+			return &d.In[i]
 		}
 	}
 	return nil
@@ -152,6 +165,8 @@ func word(s string) bool {
 type textField struct {
 	parent map[string]any
 	key    string
+	// line: a one-line field (a fallback such as a subject), where the line is followed by a space, never a blank line.
+	line bool
 }
 
 func (f textField) text() string { return f.parent[f.key].(string) }
@@ -179,10 +194,11 @@ func (f textField) html() bool {
 // the fields nor the first's parent, and for any other tool. vendor is the
 // tool's name at its vendor as KIFF's gateway lists it (fields), "" for none.
 func (d *Disclosure) First(tool, vendor string, input json.RawMessage) json.RawMessage {
-	paths := d.fields(tool, vendor)
-	if len(paths) == 0 {
+	in := d.entry(tool, vendor)
+	if in == nil || len(in.Fields) == 0 {
 		return input
 	}
+	paths := in.Fields
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.UseNumber() // an amount stays as the model wrote it
 	var call map[string]any
@@ -196,16 +212,28 @@ func (d *Disclosure) First(tool, vendor string, input json.RawMessage) json.RawM
 			continue
 		}
 		if _, ok := parent[last].(string); ok {
-			texts = append(texts, textField{parent, last})
+			texts = append(texts, textField{parent: parent, key: last})
 		}
 	}
 	changed := false
 	if len(texts) == 0 {
 		parent, last := parentOf(call, paths[0])
-		if parent == nil {
-			return input
+		if parent != nil {
+			parent[last], changed = d.Line, true
+		} else {
+			// No body to carry it, nor a parent to make one in: the fallback fields the call carries as text (a
+			// mail's subject), so a write to someone outside never leaves without the line.
+			for _, path := range in.Fallback {
+				if fp, fl := parentOf(call, path); fp != nil {
+					if _, ok := fp[fl].(string); ok {
+						texts = append(texts, textField{parent: fp, key: fl, line: true})
+					}
+				}
+			}
+			if len(texts) == 0 {
+				return input
+			}
 		}
-		parent[last], changed = d.Line, true
 	}
 	lines := d.lines()
 	rest := make([]string, len(texts)) // each field's text without the line
@@ -218,6 +246,8 @@ func (d *Disclosure) First(tool, vendor string, input json.RawMessage) json.RawM
 		switch {
 		case f.html():
 			next = withHTMLLine(rest[i], line)
+		case f.line && strings.TrimSpace(rest[i]) != "":
+			next += " " + rest[i]
 		case strings.TrimSpace(rest[i]) != "":
 			next += "\n\n" + rest[i]
 		}

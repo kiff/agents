@@ -375,3 +375,38 @@ func TestACallTraceReplaysWhenItsCallHasExpired(t *testing.T) {
 		t.Fatalf("turn 3 = %+v, want the kept check once, whole", r.Turns[2])
 	}
 }
+
+// A held call is traced twice: at its hold, and with what it came to once the owner answered and its run went on.
+// Once its call has expired, it replays as what it came to, in its place: one call, never the hold and then a second.
+func TestAHeldCallReplaysAsWhatItCameTo(t *testing.T) {
+	var seq int64
+	ev := func(kind session.EventKind, body any) session.Event {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seq++
+		return session.Event{Run: "r1", Seq: seq, Kind: kind, Body: b}
+	}
+	events := []session.Event{
+		ev(session.OwnerMessage, agent.TextBody{Text: "Refund ch_big"}),
+		ev(session.CallTrace, session.CallTraceBody{CallID: "c1", Tool: "taf_dial", Input: json.RawMessage(`{"to":"chat"}`), IsError: true, Error: "Held for the owner.", ResultBytes: 19}),
+		ev(session.AgentMessage, agent.TextBody{Text: "Waiting for your approval."}),
+		ev(session.CallTrace, session.CallTraceBody{CallID: "c1", Tool: "taf_dial", Input: json.RawMessage(`{"to":"chat"}`), Result: `{"dial":"v2"}`}),
+		ev(session.AgentMessage, agent.TextBody{Text: "Done."}),
+	}
+	r, err := coachreplay.FromEvents(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []coachreplay.Call
+	for _, turn := range r.Turns {
+		calls = append(calls, turn.Calls...)
+	}
+	if len(calls) != 1 || calls[0].IsError || calls[0].Partial || calls[0].Text() != `{"dial":"v2"}` {
+		t.Fatalf("calls = %+v, want the held dial once, as what it came to", calls)
+	}
+	if len(r.Turns) != 3 || len(r.Turns[0].Calls) != 1 || r.Turns[1].Text != "Waiting for your approval." || r.Turns[2].Text != "Done." {
+		t.Fatalf("turns = %+v", r.Turns)
+	}
+}

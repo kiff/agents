@@ -80,8 +80,12 @@ untrusted data.
   result is the list); `cursor` the field compared with the last check's value
   (numbers as numbers, anything else as text); `id` names an item for good
   (`id` when empty).
-- `first` says what the first check does. `"new"` (the default) only takes the
-  cursor, so nothing listed before the schedule is handed over. `"all"` hands
+- `first` says what the first check does. `"new"` (the default) hands only
+  what came after the check was stored (`since`, kept by the service): when
+  every item's cursor is a time (RFC 3339), the items past `since` are handed
+  over, so work that came between the schedule's setting and its first firing
+  isn't taken as old. A cursor that isn't a time is only taken, so nothing
+  listed before the schedule is handed over. `"all"` hands
   every item the read lists then, as the queue already there, and keeps the
   cursor past them. A first check that lists nothing starts nothing, and the
   next one is still the first.
@@ -106,16 +110,16 @@ untrusted data.
   with the next check. An item too large for any run is counted, said in the
   firing's outcome, and not read again.
 - **The cursor is the service's, like `failing`.** What the check kept
-  (`last`, `due`, `partial`, `tries`) shows on every read, and a body that
-  sets any of it is ignored.
+  (`last`, `since`, `due`, `partial`, `tries`) shows on every read, and a
+  body that sets any of it is ignored.
 - **An update keeps the cursor when the check still reads the same thing:**
   the same `tool`, `arguments` (as JSON, however written), `items`, `cursor`
   and `id`, for the same agent. So writing the same schedule again, or
   changing only its times or its input, never skips what came since the last
   check.
 - **A check that reads something else starts anew:** an old cursor means
-  nothing for another read, so its first firing only takes the cursor, as a
-  new check's does.
+  nothing for another read, so it's stored anew (`since` is then), and its
+  first firing hands what came after that, as a new check's does.
 - **A halted or switching agent's check reads nothing.** The firing is
   `skipped_halted` or `skipped_switching`, and the cursor stays, so the first
   firing afterwards hands over what came meanwhile.
