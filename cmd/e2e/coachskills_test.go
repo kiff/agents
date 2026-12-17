@@ -14,13 +14,15 @@ import (
 // A conversation opens with the skills tafs cloud would name for its entry
 // point, as stored versions in the definition's order; a definition that names
 // none of them (kiff/tafs#218's names, or none) sends none.
+// A definition that still holds name-the-tools (before kiff/tafs merged it into
+// connect-an-app) never gets it at a start: tafs cloud sends it no more.
 func TestStartSkillsFollowTafsCloudsTable(t *testing.T) {
 	tt := &test{tenant: "t1", cfg: config{log: io.Discard},
 		setupSkills:    []string{"cards-and-holds", "connect-an-app", "draft-the-card", "halting", "improve-a-taf", "name-the-tools", "set-up-a-taf", "the-dial", "the-tafs", "usage-and-plans"},
 		setupSkillRefs: []string{"cards-and-holds@1", "connect-an-app@1", "draft-the-card@1", "halting@1", "improve-a-taf@1", "name-the-tools@2", "set-up-a-taf@1", "the-dial@1", "the-tafs@1", "usage-and-plans@1"}}
 	want := map[string][]string{
-		"free":    {"connect-an-app@1", "draft-the-card@1", "name-the-tools@2", "set-up-a-taf@1", "usage-and-plans@1"},
-		"improve": {"connect-an-app@1", "draft-the-card@1", "improve-a-taf@1", "name-the-tools@2"},
+		"free":    {"connect-an-app@1", "draft-the-card@1", "set-up-a-taf@1", "usage-and-plans@1"},
+		"improve": {"connect-an-app@1", "draft-the-card@1", "improve-a-taf@1"},
 		"other":   nil,
 	}
 	for entry, w := range want {
@@ -37,8 +39,8 @@ func TestStartSkillsFollowTafsCloudsTable(t *testing.T) {
 	// An account with a taf of its own: the holds and the halting join every
 	// start, in the definition's order; an entry that sends nothing still does.
 	withTaf := map[string][]string{
-		"free":    {"cards-and-holds@1", "connect-an-app@1", "draft-the-card@1", "halting@1", "name-the-tools@2", "set-up-a-taf@1", "usage-and-plans@1"},
-		"improve": {"cards-and-holds@1", "connect-an-app@1", "draft-the-card@1", "halting@1", "improve-a-taf@1", "name-the-tools@2"},
+		"free":    {"cards-and-holds@1", "connect-an-app@1", "draft-the-card@1", "halting@1", "set-up-a-taf@1", "usage-and-plans@1"},
+		"improve": {"cards-and-holds@1", "connect-an-app@1", "draft-the-card@1", "halting@1", "improve-a-taf@1"},
 		"other":   nil,
 	}
 	tt.setupSkillRefs = append(tt.setupSkillRefs, "ask-a-taf@1")

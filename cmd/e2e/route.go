@@ -80,7 +80,7 @@ const routeSkill = "ask-a-taf"
 var routeOnly = session.Only{Skills: true, Tools: []string{"tafs_state", "taf_task", "read_skill"}}
 
 // The phone's Coach skills a watch session must never reach.
-var phoneSkills = []string{"set-up-a-taf", "connect-an-app", "name-the-tools", "draft-the-card", "usage-and-plans",
+var phoneSkills = []string{"set-up-a-taf", "connect-an-app", "draft-the-card", "usage-and-plans",
 	"improve-a-taf", "cards-and-holds", "halting", "the-tafs", "the-dial", "did-this-happen"}
 
 // The checks a route run is graded by.

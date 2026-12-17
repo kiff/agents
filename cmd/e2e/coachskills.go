@@ -18,8 +18,8 @@ import (
 // point. Only skills the definition names are sent; an older definition
 // (kiff/tafs#218's names, or none) sends none, and the case runs as before.
 var coachStart = map[string][]string{
-	"free":    {"set-up-a-taf", "connect-an-app", "name-the-tools", "draft-the-card", "usage-and-plans"},
-	"improve": {"improve-a-taf", "connect-an-app", "name-the-tools", "draft-the-card"},
+	"free":    {"set-up-a-taf", "connect-an-app", "draft-the-card", "usage-and-plans"},
+	"improve": {"improve-a-taf", "connect-an-app", "draft-the-card"},
 	// The watch's way in (tafs cloud's signed watch path): the watch skill
 	// alone, whatever the account holds, in a session limited to it (route.go).
 	"watch": {routeSkill},
