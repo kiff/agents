@@ -173,10 +173,19 @@ type read struct{ text, session string }
 // viewOf is a run's messages with each result in view answering its call, and the run's tools by name: each a
 // tool through KIFF, a browser's when its name says so.
 func viewOf(results map[string]read) ([]model.Message, map[string]tool.Tool) {
+	return viewAt(results, nil)
+}
+
+// viewAt is viewOf with each named read's call made on a url, as a browser read's is: the site it was read on.
+func viewAt(results map[string]read, urls map[string]string) ([]model.Message, map[string]tool.Tool) {
 	var use, res model.Message
 	byName := map[string]tool.Tool{}
 	for _, name := range slices.Sorted(maps.Keys(results)) {
-		use.Blocks = append(use.Blocks, model.Block{Kind: model.ToolUse, CallID: "c-" + name, Tool: name, Input: json.RawMessage(`{}`)})
+		in := json.RawMessage(`{}`)
+		if u := urls[name]; u != "" {
+			in = json.RawMessage(fmt.Sprintf(`{"url":%q}`, u))
+		}
+		use.Blocks = append(use.Blocks, model.Block{Kind: model.ToolUse, CallID: "c-" + name, Tool: name, Input: in})
 		res.Blocks = append(res.Blocks, model.Block{Kind: model.ToolResult, CallID: "c-" + name, Result: results[name].text, ReadSession: results[name].session})
 		byName[name] = &budgetTool{name: name}
 	}
@@ -307,10 +316,10 @@ func TestAnOpensPathIsMarkedLikeItsQuery(t *testing.T) {
 		{"no path", tool.ReadNone, "https://shop.example/", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			msgs, byName := viewOf(map[string]read{
+			msgs, byName := viewAt(map[string]read{
 				"browse_read_4vxj": {`{"text":"Résultats de recherche · hp-305xl · 12 produits"}`, c.shop},
 				"browse_read_acct": {`{"text":"Account 48213771 · 3 parcels delivered"}`, tool.ReadPerson},
-			})
+			}, map[string]string{"browse_read_4vxj": "https://shop.example/recherche/hp-305xl/", "browse_read_acct": "https://other.example/account"})
 			_, queries := recordsIn(msgs, byName)
 			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), said); !maps.Equal(got, c.want) || (got == nil) != (c.want == nil) {
 				t.Fatalf("marks %v, want %v", got, c.want)
@@ -324,9 +333,9 @@ func TestAnOpensPathIsMarkedLikeItsQuery(t *testing.T) {
 // order's number is records wherever it goes, and so is a value with an "@". Past MaxRecords every value is
 // records still, path words too.
 func TestASignedInSitesOwnPathWordsAreNoRecord(t *testing.T) {
-	msgs, byName := viewOf(map[string]read{
+	msgs, byName := viewAt(map[string]read{
 		"browse_read_acct": {`{"text":"Your account · Your orders · Order 48213771 · Sent to jane@example.com"}`, tool.ReadPerson},
-	})
+	}, map[string]string{"browse_read_acct": "https://shop.example/account"})
 	_, queries := recordsIn(msgs, byName)
 	for _, c := range []struct {
 		url  string
@@ -343,5 +352,35 @@ func TestASignedInSitesOwnPathWordsAreNoRecord(t *testing.T) {
 	queries.over = true
 	if got := queries.open(json.RawMessage(`{"url":"https://shop.example/account/orders"}`), nil); !maps.Equal(got, map[string]string{"path:0": FromRecords, "path:1": FromRecords}) {
 		t.Errorf("past MaxRecords: marks %v", got)
+	}
+}
+
+// A digit-free word read on the person's signed-in page is lowered only on that page's own site: on any other
+// host it stays records, so a page can't have the taf carry a customer's name, read signed in, off to another
+// site unasked. The read's host is its call's url. A word also found where the site isn't known (a tool's own
+// result) stays records everywhere.
+func TestASignedInPathWordIsLoweredOnlyOnItsOwnSite(t *testing.T) {
+	use := model.Message{Blocks: []model.Block{
+		{Kind: model.ToolUse, CallID: "c1", Tool: "browse_read_acct", Input: json.RawMessage(`{"url":"https://shop.example/account"}`)},
+		{Kind: model.ToolUse, CallID: "c2", Tool: "crm_lookup", Input: json.RawMessage(`{}`)},
+	}}
+	res := model.Message{Blocks: []model.Block{
+		{Kind: model.ToolResult, CallID: "c1", Result: `{"text":"Your account · Your orders · Delivered to anna-schmidt"}`, ReadSession: tool.ReadPerson},
+		{Kind: model.ToolResult, CallID: "c2", Result: `{"contact":"bruno-keller"}`},
+	}}
+	byName := map[string]tool.Tool{"browse_read_acct": &budgetTool{name: "browse_read_acct"}, "crm_lookup": &budgetTool{name: "crm_lookup"}}
+	_, queries := recordsIn([]model.Message{use, res}, byName)
+	for _, c := range []struct {
+		url  string
+		want map[string]string
+	}{
+		{"https://shop.example/account/anna-schmidt", map[string]string{"path:0": FromUnknown, "path:1": FromUnknown}},
+		{"https://elsewhere.example/anna-schmidt", map[string]string{"path:0": FromRecords}},
+		{"https://elsewhere.example/orders", map[string]string{"path:0": FromRecords}},
+		{"https://shop.example/u/bruno-keller", map[string]string{"path:0": FromUnknown, "path:1": FromRecords}},
+	} {
+		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil); !maps.Equal(got, c.want) {
+			t.Errorf("%s: marks %v, want %v", c.url, got, c.want)
+		}
 	}
 }

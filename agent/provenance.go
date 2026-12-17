@@ -131,6 +131,24 @@ func (r records) act(input json.RawMessage, said []string) map[string]string {
 // that doesn't decode is marked unknown under QueryMark alone, and a segment that doesn't is unknown. Past
 // MaxRecords, every value is records, the person's words too: KIFF raises an open on records, so it asks (a
 // fill's is unknown, which asks alike).
+// onSite reports whether value is a record only in pages read on host: no result read anywhere else (another
+// site, or a call that names none) holds it.
+func (r records) onSite(value string, said []string, host string) bool {
+	host = strings.ToLower(host)
+	if host == "" {
+		return false
+	}
+	var elsewhere []string
+	for _, p := range r.pages {
+		if p.host != host {
+			elsewhere = append(elsewhere, p.text)
+		}
+	}
+	other := recordsOf(elsewhere)
+	other.whole = r.whole
+	return other.mark(value, said) != FromRecords
+}
+
 // recordShaped reports whether a path segment holds a digit or an "@", as a reference, a code or an address does.
 func recordShaped(v string) bool {
 	return strings.ContainsFunc(v, func(c rune) bool { return c == '@' || unicode.IsDigit(c) })
@@ -169,9 +187,10 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 		}
 		m := mark(v)
 		// A path word read on the person's page is a record only when it holds a digit or an "@" (a reference, a
-		// code, an address): a site's own "orders" is on every signed-in page, and as records each link inside an
-		// account would ask. Past MaxRecords every value stays records.
-		if m == FromRecords && !r.over && !recordShaped(v) {
+		// code, an address), and only on that page's own site: a site's own "orders" is on every signed-in page,
+		// and as records each link inside an account would ask. Anywhere else the word stays records, so a name
+		// read signed in never leaves for another site unasked. Past MaxRecords every value stays records.
+		if m == FromRecords && !r.over && !recordShaped(v) && r.onSite(v, said, u.Hostname()) {
 			m = FromUnknown
 		}
 		marks = stricterBy(marks, key, m, queryStrictness)
@@ -244,7 +263,13 @@ type records struct {
 	whole int
 	// over: the results hold more than MaxRecords values, so no value is told apart from them.
 	over bool
+	// pages are an open's results with the site each was read on ("" where its call names none), so a path
+	// word read on the person's page is lowered only on that page's own site (onSite).
+	pages []seen
 }
+
+// seen is a result's text and the host its call read it on: its input's url, "" with none.
+type seen struct{ text, host string }
 
 // recordsOf is the records of the tool results seen.
 func recordsOf(seen []string) records {
@@ -402,6 +427,36 @@ func seenIn(msgs []model.Message, keep func(name string, b model.Block) bool) []
 	return all
 }
 
+// pagesIn are the results seenIn keeps, each with the host its call's input url names ("" with none).
+func pagesIn(msgs []model.Message, keep func(name string, b model.Block) bool) []seen {
+	called, hosts := map[string]string{}, map[string]string{}
+	for _, m := range msgs {
+		for _, b := range m.Blocks {
+			if b.Kind != model.ToolUse {
+				continue
+			}
+			called[b.CallID] = b.Tool
+			var in struct {
+				URL string `json:"url"`
+			}
+			if json.Unmarshal(b.Input, &in) == nil && in.URL != "" {
+				if u, err := url.Parse(in.URL); err == nil {
+					hosts[b.CallID] = strings.ToLower(u.Hostname())
+				}
+			}
+		}
+	}
+	var all []seen
+	for _, m := range msgs {
+		for _, b := range m.Blocks {
+			if b.Kind == model.ToolResult && b.Result != "" && keep(called[b.CallID], b) {
+				all = append(all, seen{b.Result, hosts[b.CallID]})
+			}
+		}
+	}
+	return all
+}
+
 // browserRead reports whether t, called as name, is a browser tool through KIFF (planque's browse_*, on any
 // connection), whose result is a page read in a browser.
 func browserRead(t tool.Tool, name string) bool {
@@ -421,9 +476,11 @@ func browserRead(t tool.Tool, name string) bool {
 // byName are the run's tools by name: a result is a browser's page only when its tool is one (browserRead).
 func recordsIn(msgs []model.Message, byName map[string]tool.Tool) (fills, queries records) {
 	fills = recordsOf(seenIn(msgs, func(string, model.Block) bool { return true }))
-	queries = recordsOf(seenIn(msgs, func(name string, b model.Block) bool {
+	keep := func(name string, b model.Block) bool {
 		return b.ReadSession != tool.ReadNone || !browserRead(byName[name], name)
-	}))
+	}
+	queries = recordsOf(seenIn(msgs, keep))
 	queries.whole = minHeld
+	queries.pages = pagesIn(msgs, keep)
 	return fills, queries
 }
