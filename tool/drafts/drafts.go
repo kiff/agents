@@ -248,6 +248,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"agent_id":{"type":"string","description":"the taf's KIFF agent id"},` +
 			`"label":{"type":"string","description":"the taf's name, at most 100 characters"},` +
 			`"no_tools":{"type":"boolean","description":"true for a taf with no app, which works only from its door: cards is [] and planque holds no grant for the agent"},` +
+			`"lines":{"type":"array","items":{"type":"object"},"description":"the Card's lines, when tafs cloud asks for them: one per category the Cards open plus one unclear line, each {group, category, words}. They go to KIFF beside the Cards, as written"},` +
 			`"cards":{"type":"array","items":{"type":"object"},"description":"the taf's Cards, on the gateway domain, each as KIFF issues it: ` +
 			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
 			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
@@ -369,6 +370,32 @@ func cardsOf(raw json.RawMessage) ([]contract.Card, string) {
 	return cards, ""
 }
 
+// linesOf reads the Card's lines: absent, null or [] is none; otherwise an
+// array of objects, kept as written for KIFF. tafs cloud checks what they say
+// at Approve; this only keeps a malformed value from reaching KIFF.
+func linesOf(raw json.RawMessage) (json.RawMessage, string) {
+	if t := bytes.TrimSpace(raw); len(t) == 0 || string(t) == "null" {
+		return nil, ""
+	}
+	var lines []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &lines); err != nil {
+		return nil, "Not submitted: lines is an array of the Card's lines, each an object {group, category, words}; nothing was changed"
+	}
+	if len(lines) == 0 {
+		return nil, ""
+	}
+	return raw, ""
+}
+
+// withLines puts the Card's lines in KIFF's draft body beside the Cards,
+// when there are any.
+func withLines(body map[string]any, lines json.RawMessage) map[string]any {
+	if lines != nil {
+		body["lines"] = lines
+	}
+	return body
+}
+
 // Call submits the draft. What KIFF refuses comes back as a result the
 // model can read and correct.
 func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
@@ -378,6 +405,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		Label   string          `json:"label"`
 		Cards   json.RawMessage `json:"cards"`
 		NoTools bool            `json:"no_tools"`
+		Lines   json.RawMessage `json:"lines"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
@@ -391,13 +419,17 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	if why != "" {
 		return tool.Result{Text: why, IsError: true}, nil
 	}
+	lines, why := linesOf(in.Lines)
+	if why != "" {
+		return tool.Result{Text: why, IsError: true}, nil
+	}
 	// A taf with no app (a door-only taf): an agent with no Card at all, which the owner confirms as it is. Only for
 	// an agent planque holds no grant for, whose taf has no tool to cover: KIFF refuses it for an agent holding Cards.
 	// A taf with no app may carry tafs cloud's two item Cards and nothing else (its own items in the person's Activity,
 	// kiff/tafs#3057): drafted as Cards, never as no_tools, which is a draft with no Card at all.
 	items := onlyItemCards(cards)
 	if in.NoTools && !items {
-		return t.submitNoTools(ctx, in.AgentID, in.Label, cards)
+		return t.submitNoTools(ctx, in.AgentID, in.Label, cards, lines)
 	}
 	// Every tool the taf was given goes on a Card, the reads too: KIFF
 	// refuses any call no Card covers, so a tool left off is one the taf
@@ -440,7 +472,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	// again under the agent's own name, once each, never a Card it accepted.
 	var renamed []string
 	for {
-		body, _ := json.Marshal(map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards})
+		body, _ := json.Marshal(withLines(map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards}, lines))
 		d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, in.Label))
 		if i := refusedCard(err); i >= 0 && i < len(cards) {
 			if was, ok := underAgent(in.AgentID, &cards[i]); ok {
@@ -474,7 +506,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 // submitNoTools submits a draft for an agent with no Card (KIFF's no_tools): a taf with no app, which works only
 // from its door. Its Cards are none, and planque must hold no grant for the agent, so nothing it could call goes
 // uncovered; when planque can't say, it isn't submitted.
-func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards []contract.Card) (tool.Result, error) {
+func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards []contract.Card, lines json.RawMessage) (tool.Result, error) {
 	if len(cards) > 0 {
 		return tool.Result{Text: "Not submitted: no_tools is a draft with no Card, for a taf with no app. Send cards as [], or leave no_tools out to draft Cards.", IsError: true}, nil
 	}
@@ -491,7 +523,7 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: draft its Cards over that app's tools, without no_tools.", agentID), IsError: true}, nil
 		}
 	}
-	body, _ := json.Marshal(map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true})
+	body, _ := json.Marshal(withLines(map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true}, lines))
 	d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
 	var ke *kiffapi.Error
 	if errors.As(err, &ke) {
