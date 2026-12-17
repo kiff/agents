@@ -124,3 +124,14 @@ func TestTheLogGetsCountsAndOnlyTheTranscriptGetsTheTerms(t *testing.T) {
 		t.Errorf("without a transcript, a term reached the log:\n%s", log.String())
 	}
 }
+
+// Coach's own question counts in every language it speaks, whatever its
+// question mark: a run in Japanese, Arabic or Armenian counted none before.
+func TestAQuestionInCoachsWordsCountsInEveryScript(t *testing.T) {
+	for _, text := range []string{"どのアカウントから返金しますか？", "من أي حساب تريد الاسترداد؟", "Ո՞ր հաշվից", "Which account should refunds come from?"} {
+		f := facedIn([]session.Event{frictionEvent(t, session.AgentMessage, agent.TextBody{Text: text})})
+		if f.inWords != 1 {
+			t.Errorf("%q: %d questions in Coach's words, want 1", text, f.inWords)
+		}
+	}
+}

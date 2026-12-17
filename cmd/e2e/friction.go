@@ -62,7 +62,7 @@ func facedIn(events []session.Event) faced {
 			}
 		case session.AgentMessage:
 			var b agent.TextBody
-			if json.Unmarshal(e.Body, &b) == nil && strings.Contains(linkFree.ReplaceAllString(b.Text, ""), "?") {
+			if json.Unmarshal(e.Body, &b) == nil && strings.ContainsAny(linkFree.ReplaceAllString(b.Text, ""), questionMarks) {
 				f.inWords++
 			}
 		case session.OwnerMessage:
@@ -71,6 +71,11 @@ func facedIn(events []session.Event) faced {
 	}
 	return f
 }
+
+// questionMarks are the question marks of the languages Coach speaks: the
+// Latin one, the full-width one (Japanese, Chinese), the Arabic one (Arabic,
+// Urdu, Persian) and the Armenian one, which sits on the stressed word.
+const questionMarks = "?？؟՞"
 
 // linkFree drops a link, whose "?" asks nothing.
 var linkFree = regexp.MustCompile(`https?://\S+`)
