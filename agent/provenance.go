@@ -263,12 +263,12 @@ type records struct {
 	whole int
 	// over: the results hold more than MaxRecords values, so no value is told apart from them.
 	over bool
-	// pages are an open's results with the site each was read on ("" where its call names none), so a path
-	// word read on the person's page is lowered only on that page's own site (onSite).
+	// pages are an open's results with the site each holds ("" where the result names none), so a path word
+	// read on the person's page is lowered only on that page's own site (onSite).
 	pages []seen
 }
 
-// seen is a result's text and the host its call read it on: its input's url, "" with none.
+// seen is a result's text and the host of the page it holds: its own url, "" with none.
 type seen struct{ text, host string }
 
 // recordsOf is the records of the tool results seen.
@@ -427,22 +427,15 @@ func seenIn(msgs []model.Message, keep func(name string, b model.Block) bool) []
 	return all
 }
 
-// pagesIn are the results seenIn keeps, each with the host its call's input url names ("" with none).
+// pagesIn are the results seenIn keeps, each with the host of the page it holds: the result's own url, as
+// planque's page read answers it (the page read, after any redirect), never the call's, which names only where
+// it started. A result with no url has no host, so nothing read in it is lowered (onSite).
 func pagesIn(msgs []model.Message, keep func(name string, b model.Block) bool) []seen {
-	called, hosts := map[string]string{}, map[string]string{}
+	called := map[string]string{}
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
-			if b.Kind != model.ToolUse {
-				continue
-			}
-			called[b.CallID] = b.Tool
-			var in struct {
-				URL string `json:"url"`
-			}
-			if json.Unmarshal(b.Input, &in) == nil && in.URL != "" {
-				if u, err := url.Parse(in.URL); err == nil {
-					hosts[b.CallID] = strings.ToLower(u.Hostname())
-				}
+			if b.Kind == model.ToolUse {
+				called[b.CallID] = b.Tool
 			}
 		}
 	}
@@ -450,11 +443,26 @@ func pagesIn(msgs []model.Message, keep func(name string, b model.Block) bool) [
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
 			if b.Kind == model.ToolResult && b.Result != "" && keep(called[b.CallID], b) {
-				all = append(all, seen{b.Result, hosts[b.CallID]})
+				all = append(all, seen{b.Result, pageHost(b.Result)})
 			}
 		}
 	}
 	return all
+}
+
+// pageHost is the host of a result's own url, "" when it names none.
+func pageHost(result string) string {
+	var out struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal([]byte(result), &out) != nil || out.URL == "" {
+		return ""
+	}
+	u, err := url.Parse(out.URL)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
 
 // browserRead reports whether t, called as name, is a browser tool through KIFF (planque's browse_*, on any

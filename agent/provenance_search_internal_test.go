@@ -176,17 +176,23 @@ func viewOf(results map[string]read) ([]model.Message, map[string]tool.Tool) {
 	return viewAt(results, nil)
 }
 
-// viewAt is viewOf with each named read's call made on a url, as a browser read's is: the site it was read on.
+// viewAt is viewOf with each named read answering the page it read, as planque's page read does ("url" in its
+// result): the site it was read on.
 func viewAt(results map[string]read, urls map[string]string) ([]model.Message, map[string]tool.Tool) {
 	var use, res model.Message
 	byName := map[string]tool.Tool{}
 	for _, name := range slices.Sorted(maps.Keys(results)) {
-		in := json.RawMessage(`{}`)
+		use.Blocks = append(use.Blocks, model.Block{Kind: model.ToolUse, CallID: "c-" + name, Tool: name, Input: json.RawMessage(`{}`)})
+		text := results[name].text
 		if u := urls[name]; u != "" {
-			in = json.RawMessage(fmt.Sprintf(`{"url":%q}`, u))
+			var m map[string]any
+			if json.Unmarshal([]byte(text), &m) == nil {
+				m["url"] = u
+				b, _ := json.Marshal(m)
+				text = string(b)
+			}
 		}
-		use.Blocks = append(use.Blocks, model.Block{Kind: model.ToolUse, CallID: "c-" + name, Tool: name, Input: in})
-		res.Blocks = append(res.Blocks, model.Block{Kind: model.ToolResult, CallID: "c-" + name, Result: results[name].text, ReadSession: results[name].session})
+		res.Blocks = append(res.Blocks, model.Block{Kind: model.ToolResult, CallID: "c-" + name, Result: text, ReadSession: results[name].session})
 		byName[name] = &budgetTool{name: name}
 	}
 	return []model.Message{use, res}, byName
@@ -357,15 +363,16 @@ func TestASignedInSitesOwnPathWordsAreNoRecord(t *testing.T) {
 
 // A digit-free word read on the person's signed-in page is lowered only on that page's own site: on any other
 // host it stays records, so a page can't have the taf carry a customer's name, read signed in, off to another
-// site unasked. The read's host is its call's url. A word also found where the site isn't known (a tool's own
-// result) stays records everywhere.
+// site unasked. The read's host is the page it answers (its result's url), never where its call started: a read
+// sent to one site and redirected to another, signed in, holds the second site's words. A word also found where
+// the site isn't known (a tool's own result) stays records everywhere.
 func TestASignedInPathWordIsLoweredOnlyOnItsOwnSite(t *testing.T) {
 	use := model.Message{Blocks: []model.Block{
-		{Kind: model.ToolUse, CallID: "c1", Tool: "browse_read_acct", Input: json.RawMessage(`{"url":"https://shop.example/account"}`)},
+		{Kind: model.ToolUse, CallID: "c1", Tool: "browse_read_acct", Input: json.RawMessage(`{"url":"https://start.example/login"}`)},
 		{Kind: model.ToolUse, CallID: "c2", Tool: "crm_lookup", Input: json.RawMessage(`{}`)},
 	}}
 	res := model.Message{Blocks: []model.Block{
-		{Kind: model.ToolResult, CallID: "c1", Result: `{"text":"Your account · Your orders · Delivered to anna-schmidt"}`, ReadSession: tool.ReadPerson},
+		{Kind: model.ToolResult, CallID: "c1", Result: `{"url":"https://shop.example/account","text":"Your account · Your orders · Delivered to anna-schmidt"}`, ReadSession: tool.ReadPerson},
 		{Kind: model.ToolResult, CallID: "c2", Result: `{"contact":"bruno-keller"}`},
 	}}
 	byName := map[string]tool.Tool{"browse_read_acct": &budgetTool{name: "browse_read_acct"}, "crm_lookup": &budgetTool{name: "crm_lookup"}}
@@ -378,6 +385,7 @@ func TestASignedInPathWordIsLoweredOnlyOnItsOwnSite(t *testing.T) {
 		{"https://elsewhere.example/anna-schmidt", map[string]string{"path:0": FromRecords}},
 		{"https://elsewhere.example/orders", map[string]string{"path:0": FromRecords}},
 		{"https://shop.example/u/bruno-keller", map[string]string{"path:0": FromUnknown, "path:1": FromRecords}},
+		{"https://start.example/anna-schmidt", map[string]string{"path:0": FromRecords}},
 	} {
 		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil); !maps.Equal(got, c.want) {
 			t.Errorf("%s: marks %v, want %v", c.url, got, c.want)
