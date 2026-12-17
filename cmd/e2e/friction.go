@@ -1,0 +1,172 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/kiff/agents/agent"
+	"github.com/kiff/agents/session"
+)
+
+// What getting the job done cost the person (the owner's ruling, 17 Dec: "the
+// user needs to get the job done, not having to do a phd"): what they faced,
+// and any machinery word that reached them. Reported every run, counts only,
+// so each can go down over time.
+
+// faced is what the person had to answer in one Setup session: each card that
+// waited on them, by its type, and each of Coach's messages that asked them
+// something in its own words.
+type faced struct {
+	cards   map[string]int
+	inWords int
+	owner   int // the messages the person wrote
+}
+
+func (f faced) total() int {
+	n := f.inWords
+	for _, c := range f.cards {
+		n += c
+	}
+	return n
+}
+
+// facedIn reads a Setup session's events.
+func facedIn(events []session.Event) faced {
+	f := faced{cards: map[string]int{}}
+	for _, e := range events {
+		switch e.Kind {
+		case session.Component:
+			var c struct {
+				Type  string `json:"type"`
+				Waits string `json:"waits"`
+			}
+			if json.Unmarshal(e.Body, &c) == nil && c.Waits == "owner" {
+				f.cards[c.Type]++
+			}
+		case session.AgentMessage:
+			var b agent.TextBody
+			if json.Unmarshal(e.Body, &b) == nil && strings.Contains(b.Text, "?") {
+				f.inWords++
+			}
+		case session.OwnerMessage:
+			f.owner++
+		}
+	}
+	return f
+}
+
+// facedLine is the public log's line for facedIn: counts only.
+func facedLine(f faced) string {
+	types := make([]string, 0, len(f.cards))
+	for t := range f.cards {
+		types = append(types, t)
+	}
+	slices.Sort(types)
+	var parts []string
+	for _, t := range types {
+		parts = append(parts, fmt.Sprintf("%s %d", t, f.cards[t]))
+	}
+	parts = append(parts, fmt.Sprintf("asked in Coach's words %d", f.inWords))
+	return fmt.Sprintf("setup faced: the person answered %d (%s), and wrote %d messages", f.total(), strings.Join(parts, ", "), f.owner)
+}
+
+// A machinery term is a word shown to the person that none of the four
+// sources gives (legal-i18n, Coach's lines in plain words, rule 1: the
+// person's own words, the app's display names, KIFF's served lines, tafs'
+// catalogs). What's read here are its shapes: an id, a tool's or an
+// argument's name, a status code, and the machinery's own nouns. A word the
+// person used first is theirs, and never counts.
+var (
+	termID   = regexp.MustCompile(`\b[a-z]{2,6}_[A-Za-z0-9]*[0-9A-Z][A-Za-z0-9]{3,}\b`)
+	termName = regexp.MustCompile(`\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b`)
+	termCode = regexp.MustCompile(`(?i)\b(?:answered|status|code|error|http)\s*[45]\d\d\b|\b[45]\d\d\s+(?:bad request|not found|forbidden|unauthorized|unprocessable|internal server|service unavailable)`)
+	termWord = regexp.MustCompile(`(?i)\b(?:mcp|mandates?|scopes?|schemas?|permits?|gateway|toolkits?|oauth|endpoints?|webhooks?|payloads?|json|slugs?|planque|api|domains?)\b`)
+)
+
+// termKinds are the kinds, in the order the line names them.
+var termKinds = []string{"id", "tool or argument name", "status code", "machinery word"}
+
+// termsIn counts the machinery terms Setup showed the person, by kind, and
+// keeps each one (for the private transcript only).
+func termsIn(events []session.Event) (counts map[string]int, terms []string) {
+	var owner strings.Builder
+	var shown []string
+	for _, e := range events {
+		switch e.Kind {
+		case session.OwnerMessage:
+			var b agent.TextBody
+			if json.Unmarshal(e.Body, &b) == nil {
+				owner.WriteString(strings.ToLower(b.Text) + "\n")
+			}
+		case session.AgentMessage:
+			var b agent.TextBody
+			if json.Unmarshal(e.Body, &b) == nil {
+				shown = append(shown, b.Text)
+			}
+		case session.Component:
+			var c any
+			if json.Unmarshal(e.Body, &c) == nil {
+				shown = append(shown, shownText(c)...)
+			}
+		}
+	}
+	counts = map[string]int{}
+	theirs := owner.String()
+	for _, text := range shown {
+		taken := map[string]bool{}
+		for i, re := range []*regexp.Regexp{termID, termName, termCode, termWord} {
+			for _, m := range re.FindAllString(text, -1) {
+				// One word counts once, as its first kind (an id isn't also a name).
+				if taken[m] || strings.Contains(theirs, strings.ToLower(m)) {
+					continue
+				}
+				taken[m] = true
+				counts[termKinds[i]]++
+				terms = append(terms, m)
+			}
+		}
+	}
+	return counts, terms
+}
+
+// cardMachinery are a shown card's fields the app never draws as words: its
+// ids, its refs and its state.
+var cardMachinery = map[string]bool{"id": true, "type": true, "grant": true, "draft": true, "waits": true, "tool": true,
+	"over": true, "value": true, "agrees": true, "taf": true, "tone": true, "improves": true, "repoints": true}
+
+// shownText is every string a card shows, read through its fields.
+func shownText(v any) []string {
+	switch t := v.(type) {
+	case string:
+		return []string{t}
+	case []any:
+		var out []string
+		for _, x := range t {
+			out = append(out, shownText(x)...)
+		}
+		return out
+	case map[string]any:
+		var out []string
+		for k, x := range t {
+			if !cardMachinery[k] {
+				out = append(out, shownText(x)...)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// termsLine is the public log's line for termsIn: counts by kind, never a word.
+func termsLine(counts map[string]int) string {
+	n := 0
+	var parts []string
+	for _, k := range termKinds {
+		n += counts[k]
+		parts = append(parts, fmt.Sprintf("%s %d", k, counts[k]))
+	}
+	return fmt.Sprintf("setup internal terms that reached the person: %d (%s)", n, strings.Join(parts, ", "))
+}
