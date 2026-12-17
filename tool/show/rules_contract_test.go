@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -47,7 +48,7 @@ func TestTheRulesNoticeContractIsShowsOwnShape(t *testing.T) {
 	// The quantity is count, or show's sum pattern: the contract's one pattern
 	// takes exactly what those two take.
 	q := regexp.MustCompile(c.Quantity)
-	for _, s := range []string{"count", "sum(amount)", "sum(params.amount)", "sum()", "sum(a b)", "Count", "max(amount)", "count ", "sum(" + string(make([]byte, 65)) + ")"} {
+	for _, s := range []string{"count", "sum(amount)", "sum(params.amount)", "sum()", "sum(a b)", "Count", "max(amount)", "count ", "sum(" + strings.Repeat("a", 64) + ")", "sum(" + strings.Repeat("a", 65) + ")"} {
 		if want := s == "count" || sumPattern.MatchString(s); q.MatchString(s) != want {
 			t.Errorf("quantity %q: the contract says %v, show %v", s, q.MatchString(s), want)
 		}
