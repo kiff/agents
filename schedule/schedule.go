@@ -734,6 +734,13 @@ func (sv *Service) Put(ctx context.Context, s Schedule) error {
 			return err
 		}
 	}
+	// A check stored anew (no cursor, no start of its own) starts now: its
+	// first firing hands what came after this, never only takes it as old.
+	if s.AppCheck != nil && s.AppCheck.Last == "" && s.AppCheck.Since.IsZero() {
+		c := *s.AppCheck
+		c.Since = sv.now()
+		s.AppCheck = &c
+	}
 	if err := sv.Store.Put(ctx, s); err != nil {
 		return err
 	}
