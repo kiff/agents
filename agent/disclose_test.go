@@ -377,3 +377,32 @@ func TestADoorBotsPostCarriesTheLineByItsVendorName(t *testing.T) {
 		t.Fatalf("no tool gave vendor %q", v)
 	}
 }
+
+// A mail's line goes in its body, never its subject ("Written by an AI agent.Re: …" stopped the reply threading). The
+// subject is a fallback only: a call that sends a subject and no body still says an AI agent wrote it, there.
+func TestTheLineGoesInTheBodyAndInTheSubjectOnlyWithNoBody(t *testing.T) {
+	d := &Disclosure{Line: "Written by an AI agent.", In: []DisclosureIn{{Tool: "outlook_create_draft", Fields: []string{"body.content"}, Fallback: []string{"subject"}}}}
+	if err := d.Check(); err != nil {
+		t.Fatal(err)
+	}
+	both := string(d.First("outlook_create_draft", "", json.RawMessage(`{"subject":"Re: Pilot","body":{"content":"Hello."}}`)))
+	if both != `{"body":{"content":"Written by an AI agent.\n\nHello."},"subject":"Re: Pilot"}` {
+		t.Errorf("with a body: %s", both)
+	}
+	// A body object with no content gets the line made there, and the subject is left as written.
+	empty := string(d.First("outlook_create_draft", "", json.RawMessage(`{"subject":"Re: Pilot","body":{}}`)))
+	if empty != `{"body":{"content":"Written by an AI agent."},"subject":"Re: Pilot"}` {
+		t.Errorf("with an empty body: %s", empty)
+	}
+	// No body at all: the subject carries it, so the write never leaves without the line.
+	none := string(d.First("outlook_create_draft", "", json.RawMessage(`{"subject":"Re: Pilot","to":["a@example.com"]}`)))
+	// One line, as a subject is: the line, a space, then the subject.
+	if none != `{"subject":"Written by an AI agent. Re: Pilot","to":["a@example.com"]}` {
+		t.Errorf("with no body: %s", none)
+	}
+	// A fallback path is checked like a field.
+	bad := &Disclosure{Line: "Written by an AI agent.", In: []DisclosureIn{{Tool: "t", Fields: []string{"body"}, Fallback: []string{"a..b"}}}}
+	if bad.Check() == nil {
+		t.Error("a fallback that isn't a dotted path passed")
+	}
+}
