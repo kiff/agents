@@ -45,6 +45,13 @@ type Check struct {
 	// Last is the cursor's value at the last check, kept by the service;
 	// empty until the first check, which only takes it.
 	Last string `json:"last,omitempty"`
+	// Since is when the check was stored anew, kept by the service: the
+	// first check (FirstNew) hands over the items whose cursor is a time
+	// past it, so work that came between the schedule's setting and its
+	// first firing isn't taken as old (a lead sent minutes after a version
+	// went live, 17 Dec). Items whose cursor isn't a time are only taken,
+	// as before: a time compared with an id would hold them back for good.
+	Since time.Time `json:"since,omitzero"`
 	// Due is the firing whose check last started a run: its repeated
 	// delivery starts that run again rather than reading anew.
 	Due time.Time `json:"due,omitzero"`
@@ -108,7 +115,7 @@ func sameJSON(a, b json.RawMessage) bool {
 // its cursor at its first firing. The state is the service's, never a
 // caller's.
 func (c Check) Fresh() Check {
-	c.Last, c.Due, c.Partial, c.Tries, c.Handed = "", time.Time{}, nil, 0, nil
+	c.Last, c.Since, c.Due, c.Partial, c.Tries, c.Handed = "", time.Time{}, time.Time{}, nil, 0, nil
 	return c
 }
 
@@ -119,7 +126,7 @@ func (c Check) Fresh() Check {
 func (c Check) Keeping(o *Check) Check {
 	c = c.Fresh()
 	if o != nil && c.Reads(*o) {
-		c.Last, c.Due, c.Partial, c.Tries, c.Handed = o.Last, o.Due, o.Partial, o.Tries, o.Handed
+		c.Last, c.Since, c.Due, c.Partial, c.Tries, c.Handed = o.Last, o.Since, o.Due, o.Partial, o.Tries, o.Handed
 	}
 	return c
 }
@@ -278,8 +285,13 @@ func (c Check) batch(input, result string) (runInput string, next Check, n, tooL
 		}
 	}
 	// The first check only takes the cursor, unless it hands the queue
-	// already there (FirstAll).
+	// already there (FirstAll), or knows when it was set (Since) and every
+	// item's cursor is a time: then it hands what came after that.
 	taking := c.Last == "" && c.First != FirstAll
+	since := taking && !c.Since.IsZero() && allTimes(arr, c.Cursor)
+	if since {
+		taking = false
+	}
 	var fresh []item
 	carried := 0
 	for _, it := range arr {
@@ -301,7 +313,16 @@ func (c Check) batch(input, result string) (runInput string, next Check, n, tooL
 		}
 		raw, _ := json.Marshal(it)
 		d := c.identity(m, raw)
-		if !after(cur, c.Last) || (c.Partial != nil && cur == c.Partial.Cursor && seen[d]) {
+		if since {
+			if at, ok := cursorTime(cur); !ok || !at.After(c.Since) {
+				continue
+			}
+		} else if !after(cur, c.Last) {
+			continue
+		}
+		// Items already handed at a time it couldn't finish: on a first firing
+		// too, when one time after since has more items than one run takes.
+		if c.Partial != nil && cur == c.Partial.Cursor && seen[d] {
 			continue
 		}
 		fresh = append(fresh, item{cur, d, raw})
@@ -428,6 +449,34 @@ func cursorText(v any) string {
 		raw, _ := json.Marshal(x)
 		return string(raw)
 	}
+}
+
+// cursorTime reads a cursor value as a time, as apps write them (RFC 3339,
+// with or without fractions).
+func cursorTime(v string) (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339Nano, v)
+	return t, err == nil
+}
+
+// allTimes reports whether every item that carries the cursor field has a
+// time there, and at least one does.
+func allTimes(arr []any, field string) bool {
+	n := 0
+	for _, it := range arr {
+		m, ok := it.(map[string]any)
+		if !ok {
+			continue
+		}
+		v, ok := m[field]
+		if !ok {
+			continue
+		}
+		if _, ok := cursorTime(cursorText(v)); !ok {
+			return false
+		}
+		n++
+	}
+	return n > 0
 }
 
 // after reports whether a is past b: as numbers when both are, else as text.
