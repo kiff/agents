@@ -663,11 +663,14 @@ func TestACheckKeepsItsCursorOnAnUpdate(t *testing.T) {
 	body.Cron, body.AppCheck = "*/15 * * * *", check()
 	body.AppCheck.Last, body.AppCheck.Due = "999", now
 	body.AppCheck.Partial = &schedule.Partial{Cursor: "999", Seen: []string{"x"}}
+	// A body can't backdate a first check: its since is the server's own.
+	backdated := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	body.AppCheck.Since = backdated
 	code, got := f.do("t1", "POST", "/schedules", body)
 	f.want(201, code, got, "create")
 	stored, _ := f.schedSvc.Store.Get(ctx, "t1", "inbox")
-	if c := stored.AppCheck; c == nil || c.Last != "" || !c.Due.IsZero() || c.Partial != nil {
-		t.Fatalf("created with a body's cursor: %+v", stored.AppCheck)
+	if c := stored.AppCheck; c == nil || c.Last != "" || !c.Due.IsZero() || c.Partial != nil || c.Since.Equal(backdated) {
+		t.Fatalf("created with a body's cursor or since: %+v", stored.AppCheck)
 	}
 	// The firings move it.
 	due := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
