@@ -1196,7 +1196,6 @@ func (t *test) setupDefinition() (registry.Definition, error) {
 	if err := json.Unmarshal(b, &d); err != nil {
 		return d, fmt.Errorf("-setup: %w", err)
 	}
-	var err error
 	if t.startLines, err = readStartLines(t.cfg.setupDef); err != nil {
 		return d, err
 	}
