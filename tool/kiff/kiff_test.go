@@ -508,9 +508,9 @@ func TestARunsCallGoesWithItsOwnOperation(t *testing.T) {
 		input string
 		want  string
 	}{
-		{tool.WithCall(inRun, "toolu_1"), `{"charge":"ch_1"}`, kiff.Operation("run-1", "toolu_1")},
-		{tool.WithCall(inRun, "toolu_1"), `{"charge":"ch_1"}`, kiff.Operation("run-1", "toolu_1")},
-		{tool.WithCall(inRun, "toolu_2"), `{"charge":"ch_1"}`, kiff.Operation("run-1", "toolu_2")},
+		{tool.WithCall(inRun, "toolu_1"), `{"charge":"ch_1"}`, run.Operation("run-1", "toolu_1")},
+		{tool.WithCall(inRun, "toolu_1"), `{"charge":"ch_1"}`, run.Operation("run-1", "toolu_1")},
+		{tool.WithCall(inRun, "toolu_2"), `{"charge":"ch_1"}`, run.Operation("run-1", "toolu_2")},
 		// One the model named is the action's name within the run: its repeat,
 		// in another call, is the same operation; never the raw name.
 		{tool.WithCall(inRun, "toolu_1"), `{"charge":"ch_1","kiff_operation_id":"mine"}`, run.OperationOf("run-1", "toolu_1", json.RawMessage(`{"kiff_operation_id":"mine"}`))},
@@ -526,7 +526,7 @@ func TestARunsCallGoesWithItsOwnOperation(t *testing.T) {
 			t.Fatalf("%s: operation %q, want %q (%v)", c.input, op(0), c.want, calls)
 		}
 	}
-	if a, b := kiff.Operation("run-1", "toolu_1"), kiff.Operation("run-2", "toolu_1"); a == b || !strings.HasPrefix(a, "op-") {
+	if a, b := run.Operation("run-1", "toolu_1"), run.Operation("run-2", "toolu_1"); a == b || !strings.HasPrefix(a, "op-") {
 		t.Fatalf("operations %q %q", a, b)
 	}
 	named := json.RawMessage(`{"kiff_operation_id":"mine"}`)

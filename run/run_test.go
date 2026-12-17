@@ -246,7 +246,7 @@ func TestSteerKeepsMessagesForARunThatGoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"only the €20 one", "and tell me when it's done"} {
-		if r, err = run.Steer(ctx, runs, "t1", r.ID, text, at); err != nil {
+		if r, _, err = run.SteerSaid(ctx, runs, "t1", r.ID, text, "", "", run.Requester{}, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -265,11 +265,11 @@ func TestSteerKeepsMessagesForARunThatGoes(t *testing.T) {
 	}
 
 	for len(r.Steering) < run.MaxSteering {
-		if r, err = run.Steer(ctx, runs, "t1", r.ID, "more", at); err != nil {
+		if r, _, err = run.SteerSaid(ctx, runs, "t1", r.ID, "more", "", "", run.Requester{}, at); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := run.Steer(ctx, runs, "t1", r.ID, "one too many", at); !errors.Is(err, run.ErrFull) {
+	if _, _, err := run.SteerSaid(ctx, runs, "t1", r.ID, "one too many", "", "", run.Requester{}, at); !errors.Is(err, run.ErrFull) {
 		t.Fatalf("past MaxSteering: %v, want ErrFull", err)
 	}
 
@@ -278,10 +278,10 @@ func TestSteerKeepsMessagesForARunThatGoes(t *testing.T) {
 	if err := runs.Create(ctx, long); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run.Steer(ctx, runs, "t1", long.ID, strings.Repeat("m", run.MaxSteeringBytes), at); err != nil {
+	if _, _, err := run.SteerSaid(ctx, runs, "t1", long.ID, strings.Repeat("m", run.MaxSteeringBytes), "", "", run.Requester{}, at); err != nil {
 		t.Fatalf("a message of the whole budget: %v", err)
 	}
-	if _, err := run.Steer(ctx, runs, "t1", long.ID, "m", at); !errors.Is(err, run.ErrFull) {
+	if _, _, err := run.SteerSaid(ctx, runs, "t1", long.ID, "m", "", "", run.Requester{}, at); !errors.Is(err, run.ErrFull) {
 		t.Fatalf("past MaxSteeringBytes: %v, want ErrFull", err)
 	}
 
@@ -289,7 +289,7 @@ func TestSteerKeepsMessagesForARunThatGoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run.Steer(ctx, runs, "t1", cancelled.ID, "wait", at); !errors.Is(err, run.ErrTransition) {
+	if _, _, err := run.SteerSaid(ctx, runs, "t1", cancelled.ID, "wait", "", "", run.Requester{}, at); !errors.Is(err, run.ErrTransition) {
 		t.Fatalf("a run asked to stop: %v, want ErrTransition", err)
 	}
 
@@ -298,10 +298,10 @@ func TestSteerKeepsMessagesForARunThatGoes(t *testing.T) {
 	if err := runs.Create(ctx, done); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run.Steer(ctx, runs, "t1", done.ID, "wait", at); !errors.Is(err, run.ErrTransition) {
+	if _, _, err := run.SteerSaid(ctx, runs, "t1", done.ID, "wait", "", "", run.Requester{}, at); !errors.Is(err, run.ErrTransition) {
 		t.Fatalf("an ended run: %v, want ErrTransition", err)
 	}
-	if _, err := run.Steer(ctx, runs, "t1", "nope", "wait", at); !errors.Is(err, run.ErrNotFound) {
+	if _, _, err := run.SteerSaid(ctx, runs, "t1", "nope", "wait", "", "", run.Requester{}, at); !errors.Is(err, run.ErrNotFound) {
 		t.Fatalf("no such run: %v", err)
 	}
 }
@@ -346,7 +346,7 @@ func TestSteerKeyedKeepsAKeyedMessageOnce(t *testing.T) {
 	if _, err := run.Claim(ctx, runs, "t1", r.ID, "i1", at.Add(time.Minute), at); err != nil {
 		t.Fatal(err)
 	}
-	got, repeat, err := run.SteerKeyed(ctx, runs, "t1", r.ID, "only the €20 one", "k1", ana, at)
+	got, repeat, err := run.SteerSaid(ctx, runs, "t1", r.ID, "only the €20 one", "", "k1", ana, at)
 	if err != nil || repeat || len(got.Steering) != 1 || got.Steering[0].Key != "k1" {
 		t.Fatalf("first: %+v, repeat %v, %v", got.Steering, repeat, err)
 	}
@@ -354,21 +354,21 @@ func TestSteerKeyedKeepsAKeyedMessageOnce(t *testing.T) {
 	if _, err := run.Save(ctx, runs, got, at, func(n *run.Run) error { n.Steering[0].Taken = true; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	got, repeat, err = run.SteerKeyed(ctx, runs, "t1", r.ID, "only the €20 one", "k1", ana, at)
+	got, repeat, err = run.SteerSaid(ctx, runs, "t1", r.ID, "only the €20 one", "", "k1", ana, at)
 	if err != nil || !repeat || len(got.Steering) != 1 {
 		t.Fatalf("again: %+v, repeat %v, %v", got.Steering, repeat, err)
 	}
-	if _, _, err := run.SteerKeyed(ctx, runs, "t1", r.ID, "all of them", "k1", ana, at); !errors.Is(err, run.ErrDedupConflict) {
+	if _, _, err := run.SteerSaid(ctx, runs, "t1", r.ID, "all of them", "", "k1", ana, at); !errors.Is(err, run.ErrDedupConflict) {
 		t.Fatalf("another text: %v, want ErrDedupConflict", err)
 	}
-	if _, _, err := run.SteerKeyed(ctx, runs, "t1", r.ID, "only the €20 one", "k1", run.Requester{Kind: run.ByMember, ID: "luis"}, at); !errors.Is(err, run.ErrDedupConflict) {
+	if _, _, err := run.SteerSaid(ctx, runs, "t1", r.ID, "only the €20 one", "", "k1", run.Requester{Kind: run.ByMember, ID: "luis"}, at); !errors.Is(err, run.ErrDedupConflict) {
 		t.Fatalf("another writer: %v, want ErrDedupConflict", err)
 	}
-	if got, repeat, err := run.SteerKeyed(ctx, runs, "t1", other.ID, "all of them", "k1", ana, at); err != nil || repeat || len(got.Steering) != 1 {
+	if got, repeat, err := run.SteerSaid(ctx, runs, "t1", other.ID, "all of them", "", "k1", ana, at); err != nil || repeat || len(got.Steering) != 1 {
 		t.Fatalf("another run: %+v, repeat %v, %v", got.Steering, repeat, err)
 	}
 	for range 2 {
-		if _, _, err := run.SteerKeyed(ctx, runs, "t1", other.ID, "and the fee", "", ana, at); err != nil {
+		if _, _, err := run.SteerSaid(ctx, runs, "t1", other.ID, "and the fee", "", "", ana, at); err != nil {
 			t.Fatal(err)
 		}
 	}

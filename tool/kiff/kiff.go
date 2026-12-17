@@ -519,10 +519,6 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 	return out, m, nil
 }
 
-// Operation is the kiff_operation_id of the model's call callID in a run
-// (run.Operation).
-func Operation(runID, callID string) string { return run.Operation(runID, callID) }
-
 // atPath is the value at a dotted path in a call's arguments
 // ("parameters.charge"), as KIFF's gateway reads it (lookupPath): each segment
 // a key of an object. Nil when the path isn't there.

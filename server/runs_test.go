@@ -632,7 +632,7 @@ func TestSteerRun(t *testing.T) {
 
 	full := f.stored(run.Running)
 	for range run.MaxSteering {
-		if _, err := run.Steer(ctx, f.runs, "t1", full.ID, "more", now); err != nil {
+		if _, _, err := run.SteerSaid(ctx, f.runs, "t1", full.ID, "more", "", "", run.Requester{}, now); err != nil {
 			t.Fatal(err)
 		}
 	}
