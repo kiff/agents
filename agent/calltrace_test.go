@@ -360,3 +360,56 @@ func TestACallTraceMasksBeforeItCutsAndKeepsNoVendorsDataWhole(t *testing.T) {
 		t.Errorf("show's input, masked: %s", got["show"].Input)
 	}
 }
+
+// A held call is traced when its run goes on, as every other call is: the trace written when it was held keeps only
+// the hold, and its result comes then. A replay of the chat needs that result as much as the calls before the hold.
+func TestAHeldCallIsTracedWhenItsRunGoesOn(t *testing.T) {
+	store := memory.New()
+	policy := session.DefaultPolicy(30 * 24 * time.Hour)
+	policy[session.CallTrace] = session.Rule{Keep: session.Kept, Retention: 30 * 24 * time.Hour}
+	rec, err := session.NewRecorder(store, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &script{replies: []model.Reply{both(), say("Waiting for you."), say("Refunded ch_big.")}}
+	a := newAgent(m, lookupTool(), heldRefund())
+	stored, s := paused(t, store, rec, a)
+	ctx := context.Background()
+	r, err := rec.Resume(ctx, s, stored.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := agent.Continue(ctx, a, r, nil, stored, approved(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.End(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, events, err := store.Read(ctx, "t1", s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var traces []session.CallTraceBody
+	for _, e := range events {
+		if e.Kind == session.CallTrace {
+			var b session.CallTraceBody
+			if err := json.Unmarshal(e.Body, &b); err != nil {
+				t.Fatal(err)
+			}
+			traces = append(traces, b)
+		}
+	}
+	if len(traces) != 3 || traces[0].CallID != "c1" {
+		t.Fatalf("traces: %+v", traces)
+	}
+	// The held refund, as an unnamed vendor tool's trace is: its field names and its result's size. First its hold,
+	// then, once approved, what it came to.
+	held, done := traces[1], traces[2]
+	if held.CallID != "c2" || !held.IsError || held.ResultBytes != len("Held for the owner.") {
+		t.Errorf("the hold's trace: %+v", held)
+	}
+	if done.CallID != "c2" || done.Tool != "stripe_refund" || len(done.Fields) != 1 || done.Fields[0] != "charge" || done.Input != nil ||
+		done.ResultBytes != len("refunded re_1") || done.IsError {
+		t.Errorf("the held call's result's trace: %+v", done)
+	}
+}
