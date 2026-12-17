@@ -172,6 +172,17 @@ func (p *Phone) planqueSignedBy(key *ecdsa.PrivateKey, base string, hc *http.Cli
 	}}
 }
 
+// SignPlanqueWith signs the phone's planque calls with key from now on, its
+// device in KIFF still named (d=), so planque asks KIFF which of the phone's
+// keys signed: the owner's phone signs with its approval key (SetUpOwnerPhone).
+// A nil key changes nothing.
+func (p *Phone) SignPlanqueWith(key *ecdsa.PrivateKey) {
+	if key == nil || p.Planque == nil {
+		return
+	}
+	p.Planque = p.planqueSignedBy(key, p.Planque.Base, p.Planque.HTTP)
+}
+
 // signatureHeader is planque's device signature header: the time, the
 // signature and, for a device KIFF knows, its id.
 func SignatureHeader(at string, sig []byte, device string) string {

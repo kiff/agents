@@ -1426,7 +1426,7 @@ func TestACheckLeavesNothingBehind(t *testing.T) {
 }
 
 // A check's cursor moves only past items the run's input holds in full, its
-// own input counted (review on #297). A cursor value with more items than
+// own input counted. A cursor value with more items than
 // one run takes is handed over in parts, each item once; an item too large
 // for any run's input is said, and not read again.
 func TestACheckHandsOverOnlyWhatTheInputHolds(t *testing.T) {
