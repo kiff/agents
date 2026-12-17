@@ -317,7 +317,12 @@ func (c Check) batch(input, result string) (runInput string, next Check, n, tooL
 			if at, ok := cursorTime(cur); !ok || !at.After(c.Since) {
 				continue
 			}
-		} else if !after(cur, c.Last) || (c.Partial != nil && cur == c.Partial.Cursor && seen[d]) {
+		} else if !after(cur, c.Last) {
+			continue
+		}
+		// Items already handed at a time it couldn't finish: on a first firing
+		// too, when one time after since has more items than one run takes.
+		if c.Partial != nil && cur == c.Partial.Cursor && seen[d] {
 			continue
 		}
 		fresh = append(fresh, item{cur, d, raw})

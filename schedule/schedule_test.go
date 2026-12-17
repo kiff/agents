@@ -2145,6 +2145,33 @@ func TestACheckFirstFiringHandsWhatCameAfterItWasSet(t *testing.T) {
 	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.AppCheck.Last != "2026-11-10T09:07:18Z" {
 		t.Fatalf("cursor %q", got.AppCheck.Last)
 	}
+	// More items at one time after since than one run takes: the next firing,
+	// still a first one, hands only the ones left, never the same items again.
+	b := scheduletest.Schedule("t1", "burst")
+	b.Cron = "*/15 * * * *"
+	b.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "submitted_at"}
+	if err := f.sv.Put(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	var leads []string
+	for i := 1; i <= schedule.MaxCheckItems+1; i++ {
+		leads = append(leads, fmt.Sprintf(`{"id":"b%d","submitted_at":"2026-11-10T09:07:18Z"}`, i))
+	}
+	result = `{"data":[` + strings.Join(leads, ",") + `]}`
+	before := len(f.started)
+	if err := f.sv.Fire(ctx, "t1", "burst", set.Add(15*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.store.Get(ctx, "t1", "burst"); len(f.started) != before+1 || got.AppCheck.Partial == nil || got.AppCheck.Last != "" {
+		t.Fatalf("a burst's first firing: started %d, check %+v", len(f.started)-before, got.AppCheck)
+	}
+	if err := f.sv.Fire(ctx, "t1", "burst", set.Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	second := f.started[len(f.started)-1].Input
+	if len(f.started) != before+2 || strings.Count(second, `"submitted_at"`) != 1 {
+		t.Fatalf("a burst's second firing handed %d items: %s", strings.Count(second, `"submitted_at"`), second)
+	}
 	// Nothing after it at the first firing: quiet, and it still hands what comes next.
 	q := scheduletest.Schedule("t1", "quiet")
 	q.Cron = "*/15 * * * *"
@@ -2153,7 +2180,7 @@ func TestACheckFirstFiringHandsWhatCameAfterItWasSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	result = `{"data":[{"id":"old","submitted_at":"2026-11-10T08:55:00Z"}]}`
-	before := len(f.started)
+	before = len(f.started)
 	if err := f.sv.Fire(ctx, "t1", "quiet", set.Add(15*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
