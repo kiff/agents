@@ -806,6 +806,8 @@ type test struct {
 	// definition's order, for a conversation's start (kiff/tafs#525).
 	setupSkills    []string
 	setupSkillRefs []string
+	// startLines are tafs cloud's start lines Setup's first message carries (startlines.go).
+	startLines []string
 	// skillMisses are the skills cases that failed so far: the test fails on them at its end,
 	// after every case ran.
 	skillMisses []string
@@ -914,6 +916,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 		if _, events, err := t.sessions.Read(ctx, t.tenant, t.setupSession); err == nil {
 			fmt.Fprintln(t.cfg.log, wordingLine(events))
 			fmt.Fprintln(t.cfg.log, emptyCardsLine(events))
+			reportFriction(t.cfg.log, t.cfg.transcript, events)
 			fmt.Fprintln(t.cfg.log, otherAppFirstLine(events))
 			empty = emptyCards(events)
 			unshown = unshownConfirms(events)
@@ -1194,6 +1197,9 @@ func (t *test) setupDefinition() (registry.Definition, error) {
 	if err := json.Unmarshal(b, &d); err != nil {
 		return d, fmt.Errorf("-setup: %w", err)
 	}
+	if t.startLines, err = readStartLines(t.cfg.setupDef); err != nil {
+		return d, err
+	}
 	d.Tenant, d.ID, d.KeyRef, d.Gateway = t.tenant, "setup", "kiff/setup", kiff.URL
 	// The test reads its tool calls back, so it keeps them, whatever the definition keeps.
 	d.Keep = keepAll
@@ -1462,7 +1468,7 @@ func (t *test) replyRun(ctx context.Context, ch *chat.Chat, last runs.Run, msg s
 			return t.rn.Execute(ctx, t.tenant, last.ID, t.notes.emit)
 		}
 	}
-	return ch.Send(ctx, msg, t.notes.emit)
+	return ch.Send(ctx, withStartLines(ch, t.startLines, msg), t.notes.emit)
 }
 
 // cardAnswer is msg as the answer to c: its answer as data when msg is the

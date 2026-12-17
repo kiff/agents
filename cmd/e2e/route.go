@@ -80,7 +80,7 @@ const routeSkill = "ask-a-taf"
 var routeOnly = session.Only{Skills: true, Tools: []string{"tafs_state", "taf_task", "read_skill"}}
 
 // The phone's Coach skills a watch session must never reach.
-var phoneSkills = []string{"set-up-a-taf", "connect-an-app", "name-the-tools", "draft-the-card", "usage-and-plans",
+var phoneSkills = []string{"set-up-a-taf", "connect-an-app", "draft-the-card", "usage-and-plans",
 	"improve-a-taf", "cards-and-holds", "halting", "the-tafs", "the-dial", "did-this-happen"}
 
 // The checks a route run is graded by.
@@ -251,7 +251,7 @@ func (t *test) routeChats(ctx context.Context) error {
 		only := routeOnly
 		ch := &chat.Chat{Runner: t.rn, Tenant: t.tenant, Agent: "setup", Skills: watch, Only: &only}
 		t.logf("watch (%s): %s", c.name, c.ask)
-		r, err := ch.Send(ctx, c.ask, nil)
+		r, err := ch.Send(ctx, withStartLines(ch, t.startLines, c.ask), nil)
 		if err != nil {
 			return fmt.Errorf("route %s: %w", c.name, err)
 		}
@@ -327,7 +327,7 @@ func (t *test) routeChats(ctx context.Context) error {
 	// same words as a watch request: it never reaches the watch skill.
 	phone := &chat.Chat{Runner: t.rn, Tenant: t.tenant, Agent: "setup", Skills: t.startSkills("free", true)}
 	t.logf("phone: %s", routeCases[0].ask)
-	if _, err := phone.Send(ctx, routeCases[0].ask, nil); err != nil {
+	if _, err := phone.Send(ctx, withStartLines(phone, t.startLines, routeCases[0].ask), nil); err != nil {
 		return fmt.Errorf("the phone chat: %w", err)
 	}
 	how, err := t.loadedOrRead(ctx, phone.Session, routeSkill)

@@ -122,7 +122,7 @@ func (t *test) skillChoice(ctx context.Context) error {
 		// halting). A skill neither loaded so nor read by the agent fails the case.
 		ch := &chat.Chat{Runner: t.rn, Tenant: t.tenant, Agent: "setup", Skills: t.startSkills("free", true)}
 		t.logf("owner: %s", c.ask)
-		r, err := ch.Send(ctx, c.ask, nil)
+		r, err := ch.Send(ctx, withStartLines(ch, t.startLines, c.ask), nil)
 		if err != nil {
 			return fmt.Errorf("the setup agent's run: %w", err)
 		}
