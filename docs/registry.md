@@ -98,7 +98,7 @@ of its eight kinds):
   (`kiff_*`) goes to the model deferred, whatever its name. A Card that
   covers a vendor's tools mid-conversation (Setup's reads) then leaves the
   cached prefix as it was, instead of starting the cache over.
-- `disclose` (optional): `{line, lines?, in: [{tool, fields}]}`. The runtime
+- `disclose` (optional): `{line, lines?, in: [{tool, fields, fallback?}]}`. The runtime
   puts `line` ("Written by an AI agent for the company.") in each call of a
   named tool, a tool KIFF names with a connection's part before or after it
   too, and a gateway tool whose name at its vendor, as KIFF's gateway lists
@@ -109,7 +109,11 @@ of its eight kinds):
   50(1)).
   - **It goes first, in each part:** at the top of each of `fields` (dotted
     paths) the call carries as text, or as the first field when the call
-    carries its parent and none of them. Several fields can be renderings of
+    carries its parent and none of them. `fallback` (dotted paths, such as a
+    mail's `subject`) takes it only when the call carries none of `fields` and
+    no parent for the first: then each fallback the call carries as text starts
+    with the line and a space, since a subject is one line. With a body there,
+    the line never goes in the fallback, so a reply's subject keeps "Re:" first. Several fields can be renderings of
     one message (an email's `text` and its `html`) and a reader is shown one
     of them, so each starts with the line. Whoever reads the message reads it
     before anything else, as the Commission's guidelines show the label.
