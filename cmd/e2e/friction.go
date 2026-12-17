@@ -48,7 +48,7 @@ func facedIn(events []session.Event) faced {
 			}
 		case session.AgentMessage:
 			var b agent.TextBody
-			if json.Unmarshal(e.Body, &b) == nil && strings.Contains(b.Text, "?") {
+			if json.Unmarshal(e.Body, &b) == nil && strings.Contains(linkFree.ReplaceAllString(b.Text, ""), "?") {
 				f.inWords++
 			}
 		case session.OwnerMessage:
@@ -57,6 +57,9 @@ func facedIn(events []session.Event) faced {
 	}
 	return f
 }
+
+// linkFree drops a link, whose "?" asks nothing.
+var linkFree = regexp.MustCompile(`https?://\S+`)
 
 // facedLine is the public log's line for facedIn: counts only.
 func facedLine(f faced) string {
@@ -90,7 +93,13 @@ var (
 var termKinds = []string{"id", "tool or argument name", "status code", "machinery word"}
 
 // termsIn counts the machinery terms Setup showed the person, by kind, and
-// keeps each one (for the private transcript only).
+// keeps each one (for the private transcript only). A term counts once in a
+// run, however often it's shown: the measure is which terms reached the
+// person. A term is the person's when they wrote it first as a whole word
+// ("API" isn't theirs for writing "capital").
+//
+// KIFF's served lines are one of the four sources, but a machinery term in one
+// still reached the person, so it counts: that's a finding for KIFF's words.
 func termsIn(events []session.Event) (counts map[string]int, terms []string) {
 	var owner strings.Builder
 	var shown []string
@@ -115,21 +124,27 @@ func termsIn(events []session.Event) (counts map[string]int, terms []string) {
 	}
 	counts = map[string]int{}
 	theirs := owner.String()
+	taken := map[string]bool{}
 	for _, text := range shown {
-		taken := map[string]bool{}
 		for i, re := range []*regexp.Regexp{termID, termName, termCode, termWord} {
 			for _, m := range re.FindAllString(text, -1) {
-				// One word counts once, as its first kind (an id isn't also a name).
-				if taken[m] || strings.Contains(theirs, strings.ToLower(m)) {
+				// One term counts once in the run, as its first kind (an id isn't also a name).
+				key := strings.ToLower(m)
+				if taken[key] || wroteFirst(theirs, key) {
 					continue
 				}
-				taken[m] = true
+				taken[key] = true
 				counts[termKinds[i]]++
 				terms = append(terms, m)
 			}
 		}
 	}
 	return counts, terms
+}
+
+// wroteFirst says the person wrote term, lowercase, as a whole word.
+func wroteFirst(theirs, term string) bool {
+	return regexp.MustCompile(`(^|[^a-z0-9_])` + regexp.QuoteMeta(term) + `($|[^a-z0-9_])`).MatchString(theirs)
 }
 
 // cardMachinery are a shown card's fields the app never draws as words: its

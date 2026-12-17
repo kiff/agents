@@ -74,3 +74,22 @@ func TestSetupReportsWhatThePersonFacedAndTheTermsThatReachedThem(t *testing.T) 
 		}
 	}
 }
+
+// The person's own word is theirs only as a whole word ("capital" doesn't
+// make "API" theirs), a term counts once in a run however often it's shown,
+// and a link's "?" asks nothing.
+func TestATermIsThePersonsOnlyAsAWholeWordAndCountsOncePerRun(t *testing.T) {
+	events := []session.Event{
+		frictionEvent(t, session.OwnerMessage, agent.TextBody{Text: "Track our capital, telescope orders and permitted refunds"}),
+		frictionEvent(t, session.AgentMessage, agent.TextBody{Text: "I'll read the API for that."}),
+		frictionEvent(t, session.AgentMessage, agent.TextBody{Text: "The API needs a scope and a permit. See https://example.com/help?topic=refunds"}),
+		frictionEvent(t, session.AgentMessage, agent.TextBody{Text: "The api is connected."}),
+	}
+	counts, terms := termsIn(events)
+	if counts["machinery word"] != 3 || len(terms) != 3 {
+		t.Errorf("machinery words %d %q, want API, scope and permit once each", counts["machinery word"], terms)
+	}
+	if f := facedIn(events); f.inWords != 0 {
+		t.Errorf("a link's ? counted as a question: %d", f.inWords)
+	}
+}
