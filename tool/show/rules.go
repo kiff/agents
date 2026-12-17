@@ -15,8 +15,9 @@ import (
 // notice (Component.Agrees), and the owner agrees by tapping its option whose
 // value is Agree. tafs cloud checks the draft's Cards against the newest rules
 // the owner agreed, at Approve (kiff/tafs, runtime/src/cloud/rules.ts): the
-// limits here mirror what it reads, so a notice it would read as carrying no
-// rules is refused here instead.
+// limits here are what it reads, published for it in testdata/rules-notice.json
+// (which it pins), so a notice it would read as carrying no rules is refused
+// here instead.
 const (
 	MaxRules      = 64
 	MaxRuleLimits = 4
