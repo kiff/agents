@@ -39,6 +39,7 @@ func tokens(msgs []model.Message) int {
 type earlier struct {
 	id   string
 	msgs []model.Message
+	at   int // its place in the session's runs
 }
 
 // past is what a run gets of its session before its input.
@@ -118,6 +119,27 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 		return finished[id], nil
 	}
 
+	// A chat's run still waiting on the owner (a card, an approval) that
+	// started before this one: its words are read, so a message sent beside
+	// the card isn't answered blind (Coach's "I don't have the earlier
+	// context", 16 Dec). Only its words (saidIn): what it called, held calls
+	// included, stays with it, so no other run takes a held call up again.
+	// It goes on later, so it's never summarised, and nothing of it is
+	// continued or ended here.
+	waiting := func(id string) (bool, error) {
+		if sess.Kind != session.KindChat || id == current.ID || !slices.Contains(sess.Held, id) {
+			return false, nil
+		}
+		r, err := rn.Runs.Get(ctx, sess.Tenant, id)
+		if errors.Is(err, run.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return !r.Status.Final() && r.Created.Before(current.Created), nil
+	}
+
 	// The latest summary a finished run wrote, and where it ends.
 	from := 0
 	for i := len(order) - 1; i >= 0 && p.summary == nil; i-- {
@@ -138,6 +160,23 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 		}
 	}
 
+	// The oldest run still waiting on the owner: no summary reaches it or
+	// anything after it, or the summary's end would pass it and what it does
+	// once it goes on would never be read (a message sent beside a card while
+	// history was too long to keep).
+	oldestWaiting := -1
+	for i := from; i < len(order); i++ {
+		held, err := waiting(order[i])
+		if err != nil {
+			return past{}, err
+		}
+		if held {
+			oldestWaiting = i
+			break
+		}
+	}
+	foldable := func(e earlier) bool { return oldestWaiting < 0 || e.at < oldestWaiting }
+
 	// The finished runs after it, newest first, as long as they fit.
 	limit := min(d.History, MaxHistory)
 	var fit, rest []earlier
@@ -148,10 +187,20 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 			return past{}, err
 		}
 		if !ok {
+			held, err := waiting(order[i])
+			if err != nil {
+				return past{}, err
+			}
+			// Read when it fits beside what's newer; never set aside to summarise.
+			if e := (earlier{id: order[i], msgs: chat.Conversation(saidIn(byRun[order[i]])), at: i}); held && len(rest) == 0 && len(fit) < limit &&
+				(d.HistoryTokens == 0 || size+tokens(e.msgs) <= d.HistoryTokens) {
+				scanned++
+				fit, size = append(fit, e), size+tokens(e.msgs)
+			}
 			continue
 		}
 		scanned++
-		e := earlier{id: order[i], msgs: chat.Conversation(byRun[order[i]])}
+		e := earlier{id: order[i], msgs: chat.Conversation(byRun[order[i]]), at: i}
 		if len(rest) == 0 && len(fit) < limit && (d.HistoryTokens == 0 || size+tokens(e.msgs) <= d.HistoryTokens) {
 			fit, size = append(fit, e), size+tokens(e.msgs)
 			continue
@@ -165,10 +214,18 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 		if d.HistoryTokens > 0 && sess.Kind == session.KindChat {
 			// Summarise down to half of each bound, so the next runs fit
 			// without summarising again at once.
-			for len(fit) > 1 && (len(fit) > max(limit/2, 1) || tokens(flatten(fit)) > d.HistoryTokens/2) {
+			for len(fit) > 1 && foldable(fit[0]) && (len(fit) > max(limit/2, 1) || tokens(flatten(fit)) > d.HistoryTokens/2) {
 				rest, fit = append(rest, fit[0]), fit[1:]
 			}
-			p.fold = rest
+			// Only what's older than a waiting run is summarised. A run after it
+			// that doesn't fit is left out for now, and read once it does.
+			kept := slices.DeleteFunc(slices.Clone(rest), func(e earlier) bool { return !foldable(e) })
+			if len(kept) < len(rest) {
+				p.dropped = true
+			}
+			if len(kept) > 0 {
+				p.fold = kept
+			}
 		} else {
 			p.dropped = true
 		}
@@ -493,4 +550,18 @@ func since(first, now []model.Block) []model.Block {
 func Today(now time.Time) string {
 	u := now.UTC()
 	return "Today is " + u.Format("Monday 2 January 2006") + " (" + u.Format("2006-01-02") + "), " + u.Format("15:04") + " UTC."
+}
+
+// saidIn is what was said in a run still waiting: the owner's messages and
+// answers, and the agent's messages. Never a call, its result or what was
+// shown: those are the waiting run's own until it ends.
+func saidIn(events []session.Event) []session.Event {
+	var out []session.Event
+	for _, e := range events {
+		switch e.Kind {
+		case session.OwnerMessage, session.AgentMessage, session.Report, session.Answered:
+			out = append(out, e)
+		}
+	}
+	return out
 }
