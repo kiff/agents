@@ -374,6 +374,10 @@ func TestASummaryNeverPassesARunWaitingOnACard(t *testing.T) {
 	for _, in := range []string{long("a"), long("b")} {
 		f.clock.add(time.Minute)
 		f.execute(f.start(server.Start{Session: first.Session, Input: in}))
+		// Each message beside the card reads what was said in the waiting run: the case this exists for.
+		if got := lastRunRequest(f); !strings.Contains(got, "connect my Stripe") || !strings.Contains(got, "Pick one on the card.") {
+			t.Fatalf("the message %q beside the card doesn't read the waiting run: %s", in[:1], got)
+		}
 	}
 	_, events, err := f.store.Read(ctx, "t1", first.Session)
 	if err != nil {
@@ -444,5 +448,54 @@ func TestARunDoesNotReadAWaitingRunThatStartedAfterIt(t *testing.T) {
 	reqs := f.model.requests()
 	if got := fmt.Sprint(reqs[len(reqs)-1].Messages); strings.Contains(got, "Connect my Stripe.") || strings.Contains(got, "Pick one on the card") {
 		t.Fatalf("a run read a waiting run that started after it: %s", got)
+	}
+}
+
+// lastRunRequest is what the latest run itself was sent, a summary's call aside.
+func lastRunRequest(f *fixture) string {
+	reqs := f.model.requests()
+	for i := len(reqs) - 1; i >= 0; i-- {
+		if reqs[i].System != agent.SummarySystem {
+			return fmt.Sprint(reqs[i].Messages)
+		}
+	}
+	return ""
+}
+
+// A waiting run too long to read beside what's newer is left out, and so is
+// every newer run that no longer fits: none of them is summarised while it
+// waits, so the summary never passes it.
+func TestNothingAfterAWaitingRunTooLongToReadIsSummarised(t *testing.T) {
+	long := func(s string, n int) string { return s + strings.Repeat(" and more", n) }
+	replies := []model.Reply{say("one"), use("s1", "show", whichCard), say(long("Pick one on the card", 40))}
+	for i := range 16 {
+		replies = append(replies, say(fmt.Sprintf("noted %d", i)))
+	}
+	f := newFixture(t, replies...)
+	f.extra = append(f.extra, show.New())
+	d := registrytest.Definition("t1", "rae")
+	d.History, d.HistoryTokens = 50, 110
+	if err := f.agents.Put(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	first := f.execute(f.start(server.Start{Input: long("hello", 20)}))
+	w := f.start(server.Start{Session: first.Session, Input: long("connect my Stripe", 60)})
+	if got, err := f.r.Execute(ctx, "t1", w.ID, nil); err != nil || got.Status != run.Paused {
+		t.Fatalf("ran to %s, %v; want paused on the card", got.Status, err)
+	}
+	var after []string
+	for _, in := range []string{"c", "d", "e", "f"} {
+		f.clock.add(time.Minute)
+		after = append(after, f.execute(f.start(server.Start{Session: first.Session, Input: long(in, 20)})).ID)
+	}
+	_, events, err := f.store.Read(ctx, "t1", first.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		var s session.SummaryBody
+		if e.Kind == session.Summary && json.Unmarshal(e.Body, &s) == nil && (s.Through == w.ID || slices.Contains(after, s.Through)) {
+			t.Fatalf("a summary covers through %q while %q waits; want none at or after it", s.Through, w.ID)
+		}
 	}
 }
