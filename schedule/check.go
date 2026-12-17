@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -314,7 +315,7 @@ func (c Check) batch(input, result string) (runInput string, next Check, n, tooL
 		raw, _ := json.Marshal(it)
 		d := c.identity(m, raw)
 		if since {
-			if at, ok := cursorTime(cur); !ok || !at.After(c.Since) {
+			if at, ok := cursorTime(cur, c.Cursor); !ok || !at.After(c.Since) {
 				continue
 			}
 		} else if !after(cur, c.Last) {
@@ -451,11 +452,44 @@ func cursorText(v any) string {
 	}
 }
 
-// cursorTime reads a cursor value as a time, as apps write them (RFC 3339,
-// with or without fractions).
-func cursorTime(v string) (time.Time, bool) {
-	t, err := time.Parse(time.RFC3339Nano, v)
-	return t, err == nil
+// cursorTime reads a cursor value as a time, as apps write them: RFC 3339,
+// with or without fractions, or, under a field whose name says it's a time
+// (timeField), a Unix number in seconds or milliseconds (Stripe's created).
+// Any other number is an id, never a time.
+func cursorTime(v, field string) (time.Time, bool) {
+	if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+		return t, true
+	}
+	if !timeField(field) {
+		return time.Time{}, false
+	}
+	n, err := strconv.ParseFloat(v, 64)
+	switch {
+	case err != nil:
+		return time.Time{}, false
+	case n >= 1e9 && n < 1e10: // seconds: 2001 to 2286
+		sec, frac := math.Modf(n)
+		return time.Unix(int64(sec), int64(frac*1e9)).UTC(), true
+	case n >= 1e12 && n < 1e13: // milliseconds: 2001 to 2286
+		return time.UnixMilli(int64(n)).UTC(), true
+	}
+	return time.Time{}, false
+}
+
+// timeField reports whether a cursor field's name says it holds a time:
+// created, updated, timestamp, or one ending in _at, At, _time, Time, _date,
+// Date, _ts or _on.
+func timeField(field string) bool {
+	switch strings.ToLower(field) {
+	case "created", "updated", "modified", "timestamp", "ts", "time", "date":
+		return true
+	}
+	for _, suf := range []string{"_at", "At", "_time", "Time", "_date", "Date", "_ts", "_on"} {
+		if strings.HasSuffix(field, suf) && len(field) > len(suf) {
+			return true
+		}
+	}
+	return false
 }
 
 // allTimes reports whether every item that carries the cursor field has a
@@ -471,7 +505,7 @@ func allTimes(arr []any, field string) bool {
 		if !ok {
 			continue
 		}
-		if _, ok := cursorTime(cursorText(v)); !ok {
+		if _, ok := cursorTime(cursorText(v), field); !ok {
 			return false
 		}
 		n++
