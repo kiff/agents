@@ -762,10 +762,11 @@ func Parse(input json.RawMessage) (Component, error) {
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
-		// A money rule's currency on one of its limits: said where it goes, so one
-		// retry fixes it (Setup Eval 50168392323: "unknown field currency").
-		if limitHasCurrency(input) {
-			return Component{}, fmt.Errorf("a limit takes no currency: put \"currency\" on its rule, beside \"tool\", and keep the limit's figure in minor units")
+		// A money rule's currency anywhere but on its rule: said where it goes, so
+		// one retry fixes it (Setup Evals 50168392323, on a limit, and 50259639093,
+		// four rounds of the decoder's bare "unknown field currency").
+		if where := currencyMisplaced(input); where != "" {
+			return Component{}, fmt.Errorf("%s takes no currency: put \"currency\" on its rule, beside \"tool\", and keep each limit's figure in minor units", where)
 		}
 		return Component{}, fmt.Errorf("the component has a field of the wrong shape or an unknown one: %v", err)
 	}
@@ -792,25 +793,54 @@ func Parse(input json.RawMessage) (Component, error) {
 	return c, nil
 }
 
-// limitHasCurrency says whether any of the component's rules gives a limit a
-// currency, which only its rule takes.
-func limitHasCurrency(input json.RawMessage) bool {
-	var c struct {
-		Rules []struct {
-			Limits []map[string]json.RawMessage `json:"limits"`
-		} `json:"rules"`
+// currencyMisplaced is where a rules notice carries a currency that only its
+// rule takes: on the notice itself, one of a notice's lines, a rule's limit or a
+// rule's delivery address, or "" when none does or it's another card, which
+// has no rule to send it to. Each place is read on its
+// own, so a stray shape in one never hides a currency in another.
+func currencyMisplaced(input json.RawMessage) string {
+	var c map[string]json.RawMessage
+	_ = json.Unmarshal(input, &c)
+	// Only a rules notice has rules to send it to.
+	if _, rules := c["rules"]; string(c["type"]) != `"notice"` || !rules {
+		return ""
 	}
-	if json.Unmarshal(input, &c) != nil {
-		return false
+	if hasCurrency(input) {
+		return "the notice"
 	}
-	for _, r := range c.Rules {
-		for _, l := range r.Limits {
-			if _, ok := l["currency"]; ok {
-				return true
-			}
+	var lines, rules []json.RawMessage
+	_ = json.Unmarshal(c["lines"], &lines)
+	_ = json.Unmarshal(c["rules"], &rules)
+	for _, l := range lines {
+		if hasCurrency(l) {
+			return "a line"
 		}
 	}
-	return false
+	for _, raw := range rules {
+		var r map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &r)
+		var limits []json.RawMessage
+		_ = json.Unmarshal(r["limits"], &limits)
+		for _, l := range limits {
+			if hasCurrency(l) {
+				return "a limit"
+			}
+		}
+		if hasCurrency(r["deliver_to"]) {
+			return "a delivery address"
+		}
+	}
+	return ""
+}
+
+// hasCurrency says whether raw is an object with a currency field.
+func hasCurrency(raw json.RawMessage) bool {
+	var o map[string]json.RawMessage
+	if json.Unmarshal(raw, &o) != nil {
+		return false
+	}
+	_, ok := o["currency"]
+	return ok
 }
 
 // MarshalJSON keeps a rules notice's empty rules: [] is a taf with no tools'

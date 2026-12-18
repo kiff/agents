@@ -102,23 +102,93 @@ func emptyCardsLine(events []session.Event) string {
 
 // unshownConfirms counts the confirms left unmade because the rules notice
 // they agree to was never shown (agent.UnshownNotice): the notice was
-// refused, so the owner saw neither, and the step fails for them.
+// refused, so the owner saw neither, and the step fails for them. One that
+// Coach made later, its notice shown first, isn't counted: the owner agreed
+// to rules they read (Setup Eval 50259639093: a notice refused, fixed and
+// shown in the same turn, stopped the run before its judges).
 func unshownConfirms(events []session.Event) int {
 	n := 0
-	for _, e := range events {
-		if e.Kind != session.OwnRefused {
-			continue
-		}
-		var b agent.OwnRefusedBody
-		if json.Unmarshal(e.Body, &b) == nil && b.Error == agent.UnshownNotice {
+	for i, e := range events {
+		if unshownLeft(events, i, e) {
 			n++
 		}
 	}
 	return n
 }
 
+// madeGoodLine is the public log's count of confirms refused before their
+// notice was shown, then made once it was: Coach's retry, counted and never
+// a stop (unshownConfirms counts those never made good).
+func madeGoodLine(events []session.Event) string {
+	n := 0
+	for i, e := range events {
+		var b agent.OwnRefusedBody
+		if e.Kind == session.OwnRefused && json.Unmarshal(e.Body, &b) == nil && b.Error == agent.UnshownNotice && !unshownLeft(events, i, e) {
+			n++
+		}
+	}
+	return fmt.Sprintf("setup confirms refused before their notice was shown, then made: %d", n)
+}
+
+// unshownLeft says whether events[i] is a confirm refused as unshown that no
+// later confirm agreeing to the same notice made good, that notice shown with
+// its rules after the refusal and before it. A confirm's agrees is
+// read from its kept input; one cut too short to read is matched by its id.
+func unshownLeft(events []session.Event, i int, e session.Event) bool {
+	if e.Kind != session.OwnRefused {
+		return false
+	}
+	var b agent.OwnRefusedBody
+	if json.Unmarshal(e.Body, &b) != nil || b.Error != agent.UnshownNotice {
+		return false
+	}
+	var refused struct{ ID, Agrees string }
+	_ = json.Unmarshal(b.Input, &refused)
+	if refused.ID == "" {
+		refused.ID = b.ID
+	}
+	// Its notice shown after the refusal, before the confirm made good: never a
+	// confirm made with no show between, which the grader is there to catch.
+	shown := map[string]bool{}
+	for _, later := range events[i+1:] {
+		// A refused show of the id since unshows it, as the agent's own guard reads it.
+		if later.Kind == session.OwnRefused {
+			var r agent.OwnRefusedBody
+			if json.Unmarshal(later.Body, &r) == nil && r.Tool == "show" {
+				if r.IDUnread {
+					clear(shown)
+				} else if r.ID != "" {
+					shown[r.ID] = false
+				}
+			}
+			continue
+		}
+		if later.Kind != session.Component {
+			continue
+		}
+		var c struct {
+			Type, ID, Agrees string
+			Rules            []json.RawMessage
+		}
+		if json.Unmarshal(later.Body, &c) != nil {
+			continue
+		}
+		if c.Type == "notice" {
+			shown[c.ID] = c.Rules != nil
+			continue
+		}
+		if c.Type != "confirm" || c.Agrees == "" || !shown[c.Agrees] {
+			continue
+		}
+		if (refused.Agrees != "" && c.Agrees == refused.Agrees) || (refused.Agrees == "" && refused.ID != "" && c.ID == refused.ID) {
+			return false
+		}
+	}
+	return true
+}
+
 // unshownBecause is, for each confirm left unmade because its rules notice
-// was never shown (unshownConfirms), show's refusal of the card before it in
+// was never shown, and never made good later (unshownConfirms), show's refusal of the card before it in
 // the session, as show said it, or "" when no card was refused before it.
 // It may quote Coach's card, so it goes to the private transcript only, never
 // the log: it says which of show's checks the notice failed (Eval
@@ -126,7 +196,7 @@ func unshownConfirms(events []session.Event) int {
 func unshownBecause(events []session.Event) []string {
 	var out []string
 	last := ""
-	for _, e := range events {
+	for i, e := range events {
 		if e.Kind != session.OwnRefused {
 			continue
 		}
@@ -135,7 +205,9 @@ func unshownBecause(events []session.Event) []string {
 			continue
 		}
 		if b.Error == agent.UnshownNotice {
-			out = append(out, last)
+			if unshownLeft(events, i, e) {
+				out = append(out, last)
+			}
 			continue
 		}
 		last = b.Error
