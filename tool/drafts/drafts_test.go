@@ -709,7 +709,15 @@ func TestTheDraftsToolNeverAsksForKIFFsOwnCount(t *testing.T) {
 			t.Errorf("the drafts tool says %q", said)
 		}
 	}
-	if !strings.Contains(text, "KIFF adds its own count") {
-		t.Error("the drafts tool doesn't say KIFF adds its own count")
+	// It says where KIFF adds its count, and that every other Card carries the
+	// owner's total (KIFF refuses one without: a mandate with no aggregate
+	// bounds nothing), never that KIFF adds it to every Card.
+	for _, says := range []string{"KIFF adds its own count only to a Card of reads", "Any other Card carries a total of the owner's", "Never write KIFF's own count"} {
+		if !strings.Contains(text, says) {
+			t.Errorf("the drafts tool doesn't say %q", says)
+		}
+	}
+	if strings.Contains(text, "to every Card") {
+		t.Error("the drafts tool says KIFF adds its count to every Card")
 	}
 }

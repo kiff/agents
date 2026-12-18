@@ -219,7 +219,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"cards":{"type":"array","items":{"type":"object"},"description":"the taf's Cards, on the gateway domain, each as KIFF issues it: ` +
 			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
 			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
-			`aggregates?: the owner's totals only, none when they set none (KIFF adds its own count to every Card when it takes the draft; never write it): [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
+			`aggregates?: the owner's totals. KIFF adds its own count only to a Card of reads, of money lookups, of a browser pay, or a held money Card another Card's total bounds: those carry no total when the owner set none. Any other Card carries a total of the owner's, and KIFF refuses it without one. Never write KIFF's own count: [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
 			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one)}], ` +
 			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\"}. ` +
