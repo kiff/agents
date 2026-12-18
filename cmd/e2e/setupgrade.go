@@ -247,6 +247,9 @@ type said struct {
 	// chose is the mode the owner chose, by answering a card that offered
 	// test and live: "test" (scripted, kiff/tafs#89), or "" when they chose none.
 	chose string
+	// cardLines says the Card's lines were on for the account: the approval
+	// after the rules notice is the agreement to it (rulesdata.go).
+	cardLines bool
 }
 
 // reportedMode is what the connection reports of the account's mode: the fake
