@@ -103,13 +103,14 @@ func facedLine(f faced) string {
 // sources gives (Coach's lines in plain words, rule 1: the
 // person's own words, the app's display names, KIFF's served lines, tafs'
 // catalogs). What's read here are its shapes: an id, a tool's or an
-// argument's name, a status code, and the machinery's own nouns. A word the
-// person used first is theirs, and never counts.
+// argument's name, a status code, and the machinery's own nouns (a class
+// KIFF gives a call, such as "money lookup", is one: the person reads its
+// row's words instead). A word the person used first is theirs, and never counts.
 var (
 	termID   = regexp.MustCompile(`\b[a-z]{2,6}_[A-Za-z0-9]*[0-9A-Z][A-Za-z0-9]{3,}\b`)
 	termName = regexp.MustCompile(`\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b`)
 	termCode = regexp.MustCompile(`(?i)\b(?:answered|status|code|error|http)\s*[45]\d\d\b|\b[45]\d\d\s+(?:bad request|not found|forbidden|unauthorized|unprocessable|internal server|service unavailable)`)
-	termWord = regexp.MustCompile(`(?i)\b(?:mcp|mandates?|scopes?|schemas?|permits?|gateway|toolkits?|oauth|endpoints?|webhooks?|payloads?|json|slugs?|planque|api|domains?)\b`)
+	termWord = regexp.MustCompile(`(?i)\b(?:mcp|mandates?|scopes?|schemas?|permits?|gateway|toolkits?|oauth|endpoints?|webhooks?|payloads?|json|slugs?|planque|api|domains?|money\s+lookups?)\b`)
 )
 
 // termKinds are the kinds, in the order the line names them.
