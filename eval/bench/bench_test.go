@@ -211,3 +211,13 @@ func TestEachPartOfKIFFsGuardIsChecked(t *testing.T) {
 		}
 	}
 }
+
+// KIFF adds its guard at most once a Card: a second exact guard is a total the
+// brief never gave.
+func TestKIFFsGuardServedTwiceFails(t *testing.T) {
+	want := State{Grants: []Grant{{Action: "read_charge", Gate: "none", OnExceed: "owner"}}}
+	g := Total{Quantity: "count", Count: 10000, Window: "calendar_day", Guard: true}
+	if d := Grade(task(want), State{Grants: []Grant{{Action: "read_charge", Gate: "none", OnExceed: "owner", Totals: []Total{g, g}}}}); !has(d, "a total the brief never gave: count 10000 per calendar_day") {
+		t.Fatalf("the guard served twice passed: %v", d)
+	}
+}

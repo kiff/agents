@@ -265,8 +265,12 @@ func amountString(a *Amount) string {
 
 func totalStrings(ts []Total) []string {
 	var out []string
+	// KIFF adds its guard at most once a Card (its grammar's per_card_max):
+	// only the first is left out; a second is a total the brief never gave.
+	guards := 0
 	for _, t := range ts {
-		if kiffsGuard(t) {
+		if kiffsGuard(t) && guards < guardsPerCard() {
+			guards++
 			continue
 		}
 		s := t.Quantity + " "
@@ -291,6 +295,14 @@ func kiffsGuard(t Total) bool {
 	g := contract.CardGrammar().Guard
 	return t.Guard && g != nil && g.Limit != nil && t.Amount == nil && t.Per == "" &&
 		t.Quantity == g.Quantity && t.Count == *g.Limit && t.Window == g.Window
+}
+
+// guardsPerCard is how many guard counts KIFF adds to one Card.
+func guardsPerCard() int {
+	if g := contract.CardGrammar().Guard; g != nil && g.PerCardMax != nil {
+		return *g.PerCardMax
+	}
+	return 1
 }
 
 // Trial is one run of a task: what the grader found, or why it couldn't
