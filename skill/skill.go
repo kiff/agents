@@ -33,9 +33,10 @@ const (
 	MaxSize = 256 << 10
 	// MaxPerAgent bounds the skills one definition names. Their names and
 	// descriptions are in every turn's context (at most MaxDescription each),
-	// and the bodies a session loads are its own choice: kiff/tafs' Coach names
-	// eleven (kiff/tafs#525, #535).
-	MaxPerAgent = 16
+	// and the bodies a session loads are its own choice. Coach names one skill
+	// per kind of work, and every domain adds one, so this bounds only a
+	// runaway definition: it isn't what limits Coach.
+	MaxPerAgent = 32
 )
 
 // Package is one version of a skill, as the tenant stored it. A stored
