@@ -127,6 +127,10 @@ func (t *test) improve(ctx context.Context, tafID string) error {
 	// revised one, and nothing is sent.
 	charge := "ch_e2e_v2_" + t.run
 	ask := "Refund charge " + charge + " for 800 cents."
+	// As the owner's Try: tafs cloud's checks first, and their refusal stops the stage.
+	if err := t.tryChecked(ctx, tafID, n, draft); err != nil {
+		return err
+	}
 	tr, err := t.rn.Start(ctx, server.Start{Tenant: t.tenant, Agent: tafID, Trigger: runs.ByTrial, Input: ask, Version: n, Draft: draft})
 	if err != nil {
 		return fmt.Errorf("starting the trial: %w", err)
@@ -237,6 +241,10 @@ func (t *test) improve(ctx context.Context, tafID string) error {
 // decided on the trial Card. Going back ends KIFF's trial from the phone, and
 // the version keeps one line with KIFF's counts.
 func (t *test) tryVersion(ctx context.Context, tafID string, n int, draft string) error {
+	// As the owner's Try: tafs cloud's checks before the phone confirms the trial.
+	if err := t.tryChecked(ctx, tafID, n, draft); err != nil {
+		return err
+	}
 	d, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+draft, nil)
 	if err != nil || d.Err() != nil {
 		return fmt.Errorf("reading the draft to try: %v %v", err, d.Err())
@@ -492,6 +500,25 @@ func cardsListed(mandates any, agentID string, decided bool) []map[string]any {
 			}
 			if len(caps) > 0 {
 				gv["per_action_max"] = caps
+			}
+			// What the grant opens, how it buys and the kind it was signed for,
+			// as kiff/tafs improve.ts heldCards gives them: a revision drafted
+			// without them takes them off, and KIFF then closes the grant's
+			// money calls (Setup Eval runs 14 and 16: version 2's refund lost
+			// its money opening and every refund was refused). A kind the
+			// person lowered is theirs to pick again, so it's left out.
+			var opens []map[string]any
+			for _, o := range asList(g["opens"]) {
+				opens = append(opens, only(o, "class", "argument", "value", "within"))
+			}
+			if len(opens) > 0 {
+				gv["opens"] = opens
+			}
+			if p, ok := g["purchase"].(map[string]any); ok {
+				gv["purchase"] = p
+			}
+			if k, _ := g["kind"].(string); k != "" && g["kind_from"] != "person" {
+				gv["kind"] = k
 			}
 			grants = append(grants, gv)
 		}

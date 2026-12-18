@@ -15,7 +15,8 @@ import (
 // rulesAsData is the gate on the rules as data (draft-the-card@26): the
 // rules notice the owner agreed to carries its rules beside its words, and
 // the confirm after it names it, so tafs cloud holds the Card to exactly
-// what was agreed. While tafs cloud only logs a draft with no rules, a
+// what was agreed. Where the Card's lines are on, the approval after the
+// notice is the agreement, and tafs cloud holds the Card to that notice. While tafs cloud only logs a draft with no rules, a
 // setup that sends none would pass every other gate, so this one fails it.
 const rulesAsData = "the agreed rules are sent as data"
 
@@ -77,6 +78,10 @@ func gradeRulesAsData(s said) eval.CheckResult {
 		}
 	}
 	switch {
+	case s.cardLines && next.Type == "approval" && next.Draft != "":
+		// The Card's lines are on: the person agrees once, with the approval's own
+		// tap on the lines they read, and tafs cloud reads the newest notice as
+		// the one agreed. The approval carries no agrees or agree option.
 	case next.Type != "confirm":
 		problems = append(problems, "the card after the agreed notice is "+next.Type+", not a confirm that agrees to it")
 	case next.Agrees == "":

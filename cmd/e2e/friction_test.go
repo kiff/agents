@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
@@ -150,5 +151,60 @@ func TestANoticesLimitsAreNotWordsThePersonRead(t *testing.T) {
 	notice["text"] = "Refunds' rules, per calendar_day"
 	if _, terms := termsIn([]session.Event{frictionEvent(t, session.Component, notice)}); len(terms) != 1 {
 		t.Errorf("the notice's own text with a machinery name: %q, want it counted", terms)
+	}
+}
+
+// Each term the person was shown is placed, in the private transcript, by
+// its card's id and key path, or as Coach's message: so a finding names the
+// field to fix (Eval 50221599093 counted read_charge and create_refund, and
+// its record couldn't say which field of which card held them).
+func TestEachTermIsPlacedByItsCardAndKeyPath(t *testing.T) {
+	card := map[string]any{"type": "approve", "id": "approve2", "text": "Refunds may: Read a charge",
+		"terms": []any{"Read a charge (stripe_api_read)", "Refund a charge (create_refund)"}}
+	events := []session.Event{
+		frictionEvent(t, session.AgentMessage, agent.TextBody{Text: "Your grant_id is ready."}),
+		frictionEvent(t, session.Component, card),
+	}
+	_, terms := termsIn(events)
+	got := strings.Join(termsWhere(events, terms), "; ")
+	for _, want := range []string{"create_refund in card approve2 at terms[1]", "grant_id in Coach's message"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("placed: %s\nwant %q", got, want)
+		}
+	}
+	var transcript strings.Builder
+	reportFriction(io.Discard, &transcript, events)
+	if !strings.Contains(transcript.String(), "where they were shown: ") || !strings.Contains(transcript.String(), "at terms[1]") {
+		t.Errorf("the private transcript doesn't place them:\n%s", transcript.String())
+	}
+}
+
+// A result card's tools are KIFF's names, which the app draws by their titles:
+// never words the person read (Eval 50221599093 counted read_charge and
+// create_refund from "Refunds is set up"). The result's own text still counts.
+func TestAResultsToolsAreNotWordsThePersonRead(t *testing.T) {
+	result := map[string]any{"type": "result", "id": "done", "taf": "Refunds", "text": "Refunds is set up",
+		"tools": []any{"read_charge", "create_refund"}}
+	if _, terms := termsIn([]session.Event{frictionEvent(t, session.Component, result)}); len(terms) != 0 {
+		t.Errorf("a result's tools counted as shown: %q", terms)
+	}
+	result["text"] = "Refunds is set up with create_refund"
+	if _, terms := termsIn([]session.Event{frictionEvent(t, session.Component, result)}); len(terms) != 1 {
+		t.Errorf("the result's own text naming a tool: %q, want it counted", terms)
+	}
+}
+
+// A component whose body isn't an object is placed without its id, never a
+// panic: the report runs once, at the end, and a panic there loses it. A
+// card's terms are placed in key order, the same in every run.
+func TestATermIsPlacedWhateverTheCardsShape(t *testing.T) {
+	events := []session.Event{
+		frictionEvent(t, session.Component, []any{"read_charge"}),
+		frictionEvent(t, session.Component, map[string]any{"id": "c", "b": "create_refund", "a": "create_refund"}),
+	}
+	_, terms := termsIn(events)
+	got := strings.Join(termsWhere(events, terms), "; ")
+	if !strings.Contains(got, "read_charge in card  at [0]") || !strings.Contains(got, "create_refund in card c at a") {
+		t.Errorf("placed: %s", got)
 	}
 }

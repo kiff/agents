@@ -218,10 +218,9 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"cards":{"type":"array","items":{"type":"object"},"description":"the taf's Cards, on the gateway domain, each as KIFF issues it: ` +
 			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
 			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
-			`aggregates (at least one): [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
+			`aggregates?: the owner's totals. KIFF adds its own count only to a Card of reads, of money lookups, of a browser pay, or a held money Card another Card's total bounds: those carry no total when the owner set none. Any other Card carries a total of the owner's, and KIFF refuses it without one. Never write KIFF's own count: [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
-			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one), ` +
-			`origin?: \"guard\" on KIFF's own count only (quantity \"count\", limit 10000, window \"calendar_day\", no per), on that total, never on the Card}], ` +
+			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one)}], ` +
 			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\"}. ` +
 			`max and limit are in the argument's own units, as the call sends it: with the tool's amount_scale 2, 50.00 is 5000; with scale 0, 50. ` +
 			`A grant on a tool that pays a checkout (a browser's browse_pay) is a purchase grant: it opens money (opens [{class: \"money\"}]) and carries ` +
@@ -232,7 +231,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`deliver_to: the one address its purchases are delivered to, as the owner gave it: {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}; ` +
 			`KIFF refuses a checkout whose delivery address isn't that one, so a Card that buys carries it, never the taf's instructions; ` +
 			`ways: the ways the owner picked, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\"), as their agreed rule has them: KIFF refuses a purchase in any other way}. ` +
-			`A pay declares no amount argument (KIFF counts its checkout's signed total), so its grant has no per_action_max and no total sums one: its Card's total is a count. ` +
+			`A pay declares no amount argument (KIFF counts its checkout's signed total), so its grant has no per_action_max and no total sums one. ` +
 			`A limit goes on the Card, never in the taf's instructions. ` +
 			`Convert what the owner said into those units, and say it back in theirs."}},` +
 			`"required":["action","agent_id","cards"]}`),

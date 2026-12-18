@@ -272,6 +272,11 @@ type OwnRefusedBody struct {
 	// Said: the message was said anyway, as written (past Agent.Reworded, or
 	// a closing turn): a wording miss, kept so it never passes silently.
 	Said bool `json:"said,omitempty"`
+	// ID is a refused card's id, read from the call's whole input (Input is
+	// cut), and IDUnread says a refused card's id couldn't be read: a confirm
+	// never agrees to a notice whose latest show was refused (unshownAgrees).
+	ID       string `json:"id,omitempty"`
+	IDUnread bool   `json:"id_unread,omitempty"`
 }
 
 // recordOwnRefused records a call to one of the agent's own tools that came
@@ -280,7 +285,23 @@ func recordOwnRefused(rec *session.Recording, t tool.Tool, name string, input js
 	if t == nil || t.Access() != tool.Own || !r.IsError {
 		return nil
 	}
-	return rec.Record(session.OwnRefused, OwnRefusedBody{Tool: name, Input: cutInput(input), Error: r.Text})
+	b := OwnRefusedBody{Tool: name, Input: cutInput(input), Error: r.Text}
+	if shows(t) {
+		b.ID, b.IDUnread = cardID(input)
+	}
+	return rec.Record(session.OwnRefused, b)
+}
+
+// cardID is the id a card's input names, or unread when it names none it
+// could be read from.
+func cardID(input json.RawMessage) (id string, unread bool) {
+	var c struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(input, &c) != nil || c.ID == "" {
+		return "", true
+	}
+	return c.ID, false
 }
 
 // cutInput is input within CalledInputMax, as a JSON string when it had to
