@@ -45,10 +45,6 @@ type approvalSeen struct {
 	Grant, Draft string
 	Key          bool
 	Again        bool
-	// ReadsAgain: the card approves Setup's reads asked again on a connected
-	// grant (readsagain.go), the second approval a closed setup read needs
-	// by design, never a card shown again with nothing to approve.
-	ReadsAgain bool
 	// SignIn is what planque's grant said before the tap: "none" when
 	// approving it takes no sign-in at the vendor, "needed" when it does,
 	// "" where none applies or planque didn't say. AskedSignIn is whether

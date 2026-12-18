@@ -50,6 +50,9 @@ func TestSetupsFirstMessageIsTafsCloudsStart(t *testing.T) {
 	if !strings.HasPrefix(first, "The Card's lines are on") || !strings.HasSuffix(first, "The owner says: Refund my customers") {
 		t.Errorf("first message: %q", first)
 	}
+	if !tt.cardLines {
+		t.Error("the start carried the Card's lines line, and the run doesn't know the lines are on")
+	}
 	if !slices.Equal(ch.Skills, []string{"connect-an-app@47", "set-up-a-taf@28"}) {
 		t.Errorf("skills: %v", ch.Skills)
 	}

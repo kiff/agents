@@ -263,13 +263,6 @@ type Grant struct {
 	Digest string   `json:"digest"`
 	Tools  []string `json:"tools"`
 	Reason string   `json:"reason"`
-	// SetupReadsAsk is Setup's reads asked again on a connected grant
-	// (planque's re-ask), while it waits for the owner: the reads, and the
-	// digest the owner's approve of it names.
-	SetupReadsAsk *struct {
-		Tools  []string `json:"tools"`
-		Digest string   `json:"digest"`
-	} `json:"setup_reads_ask"`
 	// Account is a connected app's account, as the provider names it: the
 	// one its events are subscribed on.
 	Account string `json:"account"`
@@ -359,30 +352,6 @@ func (p *Phone) GrantsProof(ctx context.Context) (string, error) {
 func (p *Phone) ApproveAndSignIn(ctx context.Context, g Grant) (string, error) {
 	status, _, err := p.ApproveSeen(ctx, g)
 	return status, err
-}
-
-// ApproveReads is the owner approving Setup's reads asked again on a
-// connected grant: planque's signed approve, with body (the re-ask's digest,
-// and any kinds the owner said with kinds_said), and no sign-in. It returns
-// the grant's status after it.
-//
-// It's signed by the phone's approval key, with kinds or with the digest alone:
-// KIFF takes a re-ask's approve only from it (kiff/cloud setup_reads.go,
-// checkApprovalKey), never from the device key, so with none nothing is sent.
-func (p *Phone) ApproveReads(ctx context.Context, grant string, body map[string]any) (string, error) {
-	if p.ApprovalKey == nil {
-		return "", errors.New("a re-ask's approve is signed by the phone's approval key, and it has none (E2E_APPROVAL_KEY): not sent")
-	}
-	c := p.planqueSignedBy(p.ApprovalKey, p.Planque.Base, p.Planque.HTTP)
-	a, err := c.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(grant)+"/approve", body)
-	if err != nil {
-		return "", err
-	}
-	if err := a.Err(); err != nil {
-		return "", fmt.Errorf("approve the reads asked again: %w", err)
-	}
-	st, _ := a.Body["status"].(string)
-	return st, nil
 }
 
 // ApproveSeen is ApproveAndSignIn, and whether planque's approval answered

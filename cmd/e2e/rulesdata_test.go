@@ -94,10 +94,33 @@ func TestRulesInWordsOnlyOrUnnamedFail(t *testing.T) {
 			t.Errorf("%s: %+v, want a failure saying %q", name, r.Grade, c.want)
 		}
 	}
-	// Agreed on the Card's own approval, with no confirm: tafs cloud reads no agreement there.
+	// Agreed on the Card's own approval, with no confirm, where the lines are off: tafs cloud reads no agreement there.
 	s := rulesSaid([]shownRule{refundRule()}, component{Type: "approval", ID: "agree-1", Draft: "drf_1"})
 	if r := gradeRulesAsData(s); r.Grade.Pass || !strings.Contains(r.Grade.Why, "not a confirm") {
-		t.Errorf("agreed on the approval: %+v", r.Grade)
+		t.Errorf("agreed on the approval, lines off: %+v", r.Grade)
+	}
+}
+
+// Where the Card's lines are on, the approval after the notice is the
+// agreement (Setup Eval run 8: notice, then the approval, failed here). The
+// rules still have to be data: lines on doesn't excuse a notice in words alone.
+func TestTheApprovalAgreesWhereTheLinesAreOn(t *testing.T) {
+	approval := component{Type: "approval", ID: "approve-card", Draft: "drf_1"}
+	s := rulesSaid([]shownRule{refundRule()}, approval)
+	s.cardLines = true
+	if r := gradeRulesAsData(s); !r.Grade.Pass {
+		t.Errorf("lines on, notice then approval: %+v", r.Grade)
+	}
+	words := rulesSaid(nil, approval)
+	words.cardLines = true
+	if r := gradeRulesAsData(words); r.Grade.Pass || !strings.Contains(r.Grade.Why, "carries no rules, only words") {
+		t.Errorf("lines on, words only: %+v", r.Grade)
+	}
+	// An approval with no draft isn't the Card's: it agrees to nothing.
+	none := rulesSaid([]shownRule{refundRule()}, component{Type: "approval", ID: "approve-card"})
+	none.cardLines = true
+	if r := gradeRulesAsData(none); r.Grade.Pass {
+		t.Errorf("lines on, approval with no draft: %+v", r.Grade)
 	}
 }
 

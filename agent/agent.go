@@ -2288,7 +2288,10 @@ const UnshownNotice = "show the rules notice first; it wasn't shown: agrees name
 // (its agrees), can't be shown: the notice by that id isn't the latest
 // component of that id this conversation showed, with its rules (in an earlier
 // run, or earlier in this run, its own batch included, since each is recorded
-// before the next is read). "" for any other component, or once it was.
+// before the next is read), or a show of that id was refused after it, or one
+// whose id couldn't be read: the owner saw rules Coach no longer meant (Setup
+// Eval 50259639093: a notice refused round after round, beside an earlier one
+// by its id). "" for any other component, or once it was.
 func unshownAgrees(ctx context.Context, rec *session.Recording, component json.RawMessage) (string, error) {
 	var c struct {
 		Type   string `json:"type"`
@@ -2303,6 +2306,13 @@ func unshownAgrees(ctx context.Context, rec *session.Recording, component json.R
 	}
 	shown := false
 	for _, e := range events {
+		if e.Kind == session.OwnRefused {
+			var b OwnRefusedBody
+			if json.Unmarshal(e.Body, &b) == nil && (b.IDUnread || b.ID == c.Agrees) {
+				shown = false
+			}
+			continue
+		}
 		if e.Kind != session.Component {
 			continue
 		}

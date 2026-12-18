@@ -19,6 +19,12 @@ import (
 // tools line, the Card's lines line) reaches the e2e as it reaches a person,
 // with nothing copied here.
 
+// cardLinesLine opens the line tafs cloud's start carries where the Card's
+// lines are on for the account: the person agrees with the approval's own
+// tap on the lines they read, with no separate Agree (tafs cloud's
+// card-lines.ts CARD_LINES_LINE).
+const cardLinesLine = "The Card's lines are on for this account"
+
 // setupStartAnswer is tafs cloud's answer: the first message, and the skills
 // as name@version.
 type setupStartAnswer struct {
@@ -68,6 +74,9 @@ func (t *test) firstWords(ctx context.Context, ch *chat.Chat, text string) (stri
 		return "", err
 	}
 	ch.Skills = start.Skills
+	if strings.Contains(start.Text, cardLinesLine) {
+		t.cardLines = true
+	}
 	delete(t.unstarted, ch)
 	return start.Text, nil
 }
