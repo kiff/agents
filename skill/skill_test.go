@@ -163,15 +163,17 @@ func TestInstructionsThatMapEverySkillAreMapped(t *testing.T) {
 	}
 }
 
-// Coach names seventeen skills with KIFF's two domain skills, pick-a-domain
-// and build-a-domain, kept as two as the owner named them: seventeen valid
-// refs are taken.
-func TestCoachsSeventeenSkillsAreTaken(t *testing.T) {
-	seventeen := make([]skill.Ref, 17)
-	for i := range seventeen {
-		seventeen[i] = skill.Ref{Name: fmt.Sprintf("skill-%d", i), Version: "1"}
+// A definition may name 32 skills: Coach adds one per domain, so the cap
+// bounds only a runaway definition. 32 valid refs are taken; 33 are refused.
+func TestADefinitionNamesUpTo32Skills(t *testing.T) {
+	refs := make([]skill.Ref, 33)
+	for i := range refs {
+		refs[i] = skill.Ref{Name: fmt.Sprintf("skill-%d", i), Version: "1"}
 	}
-	if err := skill.CheckRefs(seventeen); err != nil {
-		t.Fatalf("seventeen skills: %v", err)
+	if err := skill.CheckRefs(refs[:32]); err != nil {
+		t.Fatalf("32 skills: %v", err)
+	}
+	if err := skill.CheckRefs(refs); err == nil {
+		t.Fatal("33 skills taken")
 	}
 }
