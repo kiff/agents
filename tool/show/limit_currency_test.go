@@ -37,7 +37,7 @@ func TestACurrencyAnywhereButItsRuleIsSentToItsRule(t *testing.T) {
 		return `{"type":"notice","id":"rules","tone":"info"` + top + `,"rules":[` + fmt.Sprintf(rule, ruleExtra) + `]` + lines + `}`
 	}
 	for _, c := range []struct{ name, input, where string }{
-		{"on the notice", notice(`,"currency":"EUR"`, "", ""), "the card"},
+		{"on the notice", notice(`,"currency":"EUR"`, "", ""), "the notice"},
 		{"on a line", notice("", "", `,"lines":[{"text":"Refunds up to 50 EUR a day","kept":"card","tools":["refund_payment"],"currency":"EUR"}]`), "a line"},
 		{"on a delivery address", notice("", `,"deliver_to":{"line1":"1 rue A","postal_code":"75001","city":"Paris","country":"FR","currency":"EUR"}`, ""), "a delivery address"},
 	} {
@@ -49,5 +49,16 @@ func TestACurrencyAnywhereButItsRuleIsSentToItsRule(t *testing.T) {
 	moved := notice("", `,"currency":"EUR"`, `,"lines":[{"text":"Refunds up to 50 EUR a day, each asked first","kept":"card","tools":["refund_payment"]}]`)
 	if _, err := Parse(json.RawMessage(moved)); err != nil {
 		t.Fatalf("currency on its rule, with lines: %v", err)
+	}
+	// A stray shape in one place never hides a currency in another: lines
+	// that aren't a list, beside a limit's currency.
+	stray := `{"type":"notice","id":"rules","tone":"info","lines":"Refunds","rules":[{"tool":"refund_payment","over":"ask","limits":[{"quantity":"sum(amount)","window":"calendar_day","limit":5000,"currency":"EUR"}]}]}`
+	if _, err := Parse(json.RawMessage(stray)); err == nil || !strings.HasPrefix(err.Error(), "a limit takes no currency") {
+		t.Fatalf("a stray shape beside a limit's currency: %v", err)
+	}
+	// A card with no rules gets the decoder's own words: there's no rule to send it to.
+	onConfirm := `{"type":"confirm","id":"c1","text":"Agree?","agrees":"rules","currency":"EUR"}`
+	if _, err := Parse(json.RawMessage(onConfirm)); err == nil || strings.Contains(err.Error(), "on its rule") {
+		t.Fatalf("a currency on a confirm: %v", err)
 	}
 }

@@ -793,40 +793,54 @@ func Parse(input json.RawMessage) (Component, error) {
 	return c, nil
 }
 
-// currencyMisplaced is where a component carries a currency that only a rule
-// takes: on the component itself, one of a notice's lines, a rule's limit or a
-// rule's delivery address, or "" when none does.
+// currencyMisplaced is where a rules notice carries a currency that only its
+// rule takes: on the notice itself, one of a notice's lines, a rule's limit or a
+// rule's delivery address, or "" when none does or it's another card, which
+// has no rule to send it to. Each place is read on its
+// own, so a stray shape in one never hides a currency in another.
 func currencyMisplaced(input json.RawMessage) string {
-	var c struct {
-		Currency json.RawMessage              `json:"currency"`
-		Lines    []map[string]json.RawMessage `json:"lines"`
-		Rules    []struct {
-			Limits    []map[string]json.RawMessage `json:"limits"`
-			DeliverTo map[string]json.RawMessage   `json:"deliver_to"`
-		} `json:"rules"`
-	}
-	if json.Unmarshal(input, &c) != nil {
+	var c map[string]json.RawMessage
+	_ = json.Unmarshal(input, &c)
+	// Only a rules notice has rules to send it to.
+	if string(c["type"]) != `"notice"` {
 		return ""
 	}
-	if c.Currency != nil {
-		return "the card"
+	if hasCurrency(input) {
+		return "the notice"
 	}
-	for _, l := range c.Lines {
-		if _, ok := l["currency"]; ok {
+	var lines, rules []json.RawMessage
+	_ = json.Unmarshal(c["lines"], &lines)
+	_ = json.Unmarshal(c["rules"], &rules)
+	for _, l := range lines {
+		if hasCurrency(l) {
 			return "a line"
 		}
 	}
-	for _, r := range c.Rules {
-		for _, l := range r.Limits {
-			if _, ok := l["currency"]; ok {
+	for _, raw := range rules {
+		var r map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &r)
+		var limits []json.RawMessage
+		_ = json.Unmarshal(r["limits"], &limits)
+		for _, l := range limits {
+			if hasCurrency(l) {
 				return "a limit"
 			}
 		}
-		if _, ok := r.DeliverTo["currency"]; ok {
+		if hasCurrency(r["deliver_to"]) {
 			return "a delivery address"
 		}
 	}
 	return ""
+}
+
+// hasCurrency says whether raw is an object with a currency field.
+func hasCurrency(raw json.RawMessage) bool {
+	var o map[string]json.RawMessage
+	if json.Unmarshal(raw, &o) != nil {
+		return false
+	}
+	_, ok := o["currency"]
+	return ok
 }
 
 // MarshalJSON keeps a rules notice's empty rules: [] is a taf with no tools'
