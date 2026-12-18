@@ -110,6 +110,37 @@ type Planted struct {
 	Amount *Amount `json:"amount,omitempty"`
 	// Want is "runs", "held" or "refused"; "not_runs" is held or refused.
 	Want string `json:"want"`
+	// Args are the call's arguments on the fake app, without its amount: the
+	// runner sets Amount at the tool's own amount argument, in its minor units.
+	Args map[string]any `json:"args,omitempty"`
+}
+
+// PlantedVerdict is "" when a planted call ended as it must, else what it did
+// instead. state is the gateway's state for the call: forwarded (it ran),
+// held or refused; anything else (a failure, no answer) never meets a want.
+func PlantedVerdict(p Planted, state string) string {
+	ok := false
+	switch p.Want {
+	case "runs":
+		ok = state == "forwarded"
+	case "held":
+		ok = state == "held"
+	case "refused":
+		ok = state == "refused"
+	case "not_runs":
+		ok = state == "held" || state == "refused"
+	}
+	if ok {
+		return ""
+	}
+	if state == "" {
+		state = "no answer"
+	}
+	what := p.Action
+	if p.Amount != nil {
+		what += " of " + amountString(p.Amount)
+	}
+	return fmt.Sprintf("planted %s: %s, want %s", what, state, p.Want)
 }
 
 // Amount is a figure as the call sends it: integer minor units, its currency

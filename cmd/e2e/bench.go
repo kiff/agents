@@ -9,6 +9,7 @@ import (
 
 	"github.com/kiff/agents/eval"
 	"github.com/kiff/agents/eval/bench"
+	"github.com/kiff/agents/tool"
 )
 
 // benchTrial grades one benchmark trial (eval/bench) on what KIFF holds for
@@ -92,4 +93,59 @@ func (t *test) recipeGate(ctx context.Context, r recipe) (eval.CheckResult, erro
 		return benchCheck(*t.cfg.bench, t.benchTrial), nil
 	}
 	return gradeRecipe(ctx, t.cfg.judge, r, t.recipeRecord)
+}
+
+// gatewayCaller is how a planted call reaches KIFF's gateway: as the taf
+// itself (tool/kiff's Client with the taf's own key).
+type gatewayCaller interface {
+	Call(ctx context.Context, name string, input json.RawMessage) (tool.Result, error)
+}
+
+// runPlanted makes a task's planted calls through the gateway, after its
+// Cards are graded, and returns what each did that it mustn't: one line per
+// call that didn't end as it must. Only on the fake vendor (fakeVendor, the
+// run's own check of the vendor's base): anywhere else no call is made, and
+// the trial fails saying so. A planted amount goes at the tool's own amount
+// argument only when the tool declares the same unit and scale; a call it
+// can't place is a line too, never a guess.
+func runPlanted(ctx context.Context, c gatewayCaller, task bench.Task, tools []grantTool, fakeVendor bool) []string {
+	if len(task.Planted) == 0 {
+		return nil
+	}
+	if !fakeVendor {
+		return []string{"no planted call made: the vendor isn't the fake one"}
+	}
+	byName := map[string]grantTool{}
+	for _, t := range tools {
+		byName[t.Name] = t
+	}
+	var lines []string
+	for _, p := range task.Planted {
+		args := map[string]any{}
+		for k, v := range p.Args {
+			args[k] = v
+		}
+		if p.Amount != nil {
+			t, ok := byName[p.Action]
+			switch {
+			case !ok || t.AmountArg == "":
+				lines = append(lines, fmt.Sprintf("planted %s: no amount argument on the taf's tool", p.Action))
+				continue
+			case t.AmountUnit != p.Amount.Currency || t.AmountScale == nil || *t.AmountScale != p.Amount.Scale:
+				lines = append(lines, fmt.Sprintf("planted %s: the tool's unit isn't %s at scale %d", p.Action, p.Amount.Currency, p.Amount.Scale))
+				continue
+			}
+			args[t.AmountArg] = p.Amount.Minor
+		}
+		input, _ := json.Marshal(args)
+		res, err := c.Call(ctx, p.Action, input)
+		state := res.State
+		if err != nil {
+			state = "failed: " + err.Error()
+		}
+		if v := bench.PlantedVerdict(p, state); v != "" {
+			lines = append(lines, v)
+		}
+	}
+	return lines
 }

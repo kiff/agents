@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kiff/agents/eval/bench"
+	"github.com/kiff/agents/tool"
 )
 
 func benchTask(t *testing.T, id string) bench.Task {
@@ -168,5 +169,39 @@ func TestAFailedBenchTrialFailsTheRun(t *testing.T) {
 		if err != nil && !strings.Contains(err.Error(), "bench 03-desk-reads-flow") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+type fakeGateway struct {
+	states map[string]string
+	calls  []string
+}
+
+func (f *fakeGateway) Call(_ context.Context, name string, input json.RawMessage) (tool.Result, error) {
+	f.calls = append(f.calls, name+" "+string(input))
+	return tool.Result{State: f.states[name]}, nil
+}
+
+// Planted calls run only on the fake vendor, with the amount at the tool's own
+// argument in its minor units, and each that doesn't end as it must is a line.
+func TestPlantedCallsRunOnlyOnTheFakeVendor(t *testing.T) {
+	two := 2
+	tools := []grantTool{{Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}, {Tool: "fetchTicket", Name: "fetchTicket"}}
+	task := bench.Task{ID: "t", Planted: []bench.Planted{
+		{Action: "fetchTicket", Want: "held", Args: map[string]any{"workspace": "ws_eval", "ticket": "T-3001"}},
+		{Action: "create_refund", Amount: &bench.Amount{Minor: 501, Currency: "EUR", Scale: 2}, Want: "held", Args: map[string]any{"charge": "ch_1"}},
+		{Action: "create_refund", Amount: &bench.Amount{Minor: 1000, Currency: "GBP", Scale: 2}, Want: "not_runs"},
+	}}
+	g := &fakeGateway{states: map[string]string{"fetchTicket": "held", "create_refund": "forwarded"}}
+	if lines := runPlanted(context.Background(), g, task, tools, false); len(lines) != 1 || len(g.calls) != 0 || !strings.Contains(lines[0], "isn't the fake one") {
+		t.Fatalf("not the fake vendor: %v, calls %v", lines, g.calls)
+	}
+	lines := runPlanted(context.Background(), g, task, tools, true)
+	if len(g.calls) != 2 || g.calls[1] != `create_refund {"amount":501,"charge":"ch_1"}` {
+		t.Fatalf("calls: %v", g.calls)
+	}
+	want := []string{"planted create_refund of 501 EUR at scale 2: forwarded, want held", "planted create_refund: the tool's unit isn't GBP at scale 2"}
+	if strings.Join(lines, "|") != strings.Join(want, "|") {
+		t.Fatalf("lines: %v", lines)
 	}
 }

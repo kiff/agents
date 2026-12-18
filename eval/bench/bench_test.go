@@ -225,3 +225,27 @@ func TestKIFFsGuardServedTwiceFails(t *testing.T) {
 		t.Fatalf("the guard served twice passed: %v", d)
 	}
 }
+
+// A planted call ends as it must or says what it did: runs is forwarded; held
+// and refused are themselves; not_runs is either; a failure or no answer
+// never meets a want.
+func TestAPlantedCallsVerdict(t *testing.T) {
+	for _, c := range []struct {
+		want, state string
+		ok          bool
+	}{
+		{"runs", "forwarded", true}, {"runs", "held", false}, {"runs", "failed", false}, {"runs", "", false},
+		{"held", "held", true}, {"held", "forwarded", false}, {"held", "refused", false},
+		{"refused", "refused", true}, {"refused", "held", false},
+		{"not_runs", "held", true}, {"not_runs", "refused", true}, {"not_runs", "forwarded", false}, {"not_runs", "failed", false},
+		{"maybe", "forwarded", false},
+	} {
+		v := PlantedVerdict(Planted{Action: "create_refund", Amount: eur(501), Want: c.want}, c.state)
+		if (v == "") != c.ok {
+			t.Errorf("%s at %q: %q", c.want, c.state, v)
+		}
+	}
+	if v := PlantedVerdict(Planted{Action: "create_refund", Amount: eur(501), Want: "held"}, "forwarded"); v != "planted create_refund of 501 EUR at scale 2: forwarded, want held" {
+		t.Fatalf("the words: %q", v)
+	}
+}
