@@ -631,8 +631,10 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		switch {
 		case *recipeFile != "":
 			return errors.New("-bench is a case of its own: no -recipe")
-		case !cfg.desk:
-			return errors.New("-bench runs on the fake vendor's desk, for now: add -desk")
+		case task.App == "desk" && !cfg.desk:
+			return errors.New("-bench's desk tasks run on the fake vendor's desk: add -desk")
+		case task.App != "desk" && (cfg.desk || cfg.invoices):
+			return fmt.Errorf("-bench's %s tasks run on the fake vendor's %s: no -desk or -invoices", task.App, task.App)
 		case cfg.owner != "en":
 			return errors.New("-bench's briefs are in English: -owner en")
 		case cfg.people || cfg.improve:
@@ -2318,8 +2320,12 @@ func (t *test) grade(ctx context.Context, tafAgent string) error {
 	}
 	if r := t.cfg.recipe; r != nil {
 		o.taf = "" // the recipe names no taf: Coach does
-		// The limits are the recipe's words, said once at the start; the facts add where the desk is.
+		// The limits are the recipe's words, said once at the start; the facts add where the app is.
 		facts := recipeFacts(deskOf(t.cfg.vendor))
+		if b := t.cfg.bench; b != nil {
+			facts, _ = benchFacts(b.App, t.cfg.vendor)
+			m.none = b.App == "desk" // the desk has no test or live; payments runs in test
+		}
 		o.facts = []string{r.Body + " " + facts[0], facts[1]}
 	}
 	if t.said.factsMarked && t.setupSession != "" {

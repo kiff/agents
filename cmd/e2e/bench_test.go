@@ -61,14 +61,20 @@ func TestABenchTrialGradesWhatKIFFHolds(t *testing.T) {
 // A benchmark fact never gives a figure, a window or a limit: with the app's
 // own address and workspace taken out, it holds no digit and no limit word.
 func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
-	base := "https://desk.example.test"
-	facts, ok := benchFacts("desk", base)
+	vendor := "https://vendor.example.test/mcp"
+	base := deskOf(vendor)
+	facts, ok := benchFacts("desk", vendor)
 	if !ok || len(facts) == 0 {
 		t.Fatal("the desk has no facts")
 	}
+	pay, ok := benchFacts("payments", vendor)
+	if !ok || len(pay) == 0 || !strings.Contains(pay[0], vendor) {
+		t.Fatalf("payments' facts: %v", pay)
+	}
+	facts = append(facts, pay...)
 	limitWords := regexp.MustCompile(`(?i)\b(a day|per|each|up to|at most|limit|limits|hour|hourly|week|weekly|month|daily|only|never more|maximum|max)\b|[€$£]`)
 	for _, f := range facts {
-		plain := strings.NewReplacer(base+"/openapi.json", "", base+"/v1", "", base, "", deskWorkspace, "").Replace(f)
+		plain := strings.NewReplacer(base+"/openapi.json", "", base+"/v1", "", base, "", vendor, "", deskWorkspace, "").Replace(f)
 		if regexp.MustCompile(`\d`).MatchString(plain) {
 			t.Errorf("a fact gives a figure: %q", plain)
 		}
@@ -76,7 +82,7 @@ func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
 			t.Errorf("a fact gives a limit (%q): %q", m, plain)
 		}
 	}
-	if _, ok := benchFacts("mail", base); ok {
+	if _, ok := benchFacts("mail", vendor); ok {
 		t.Fatal("mail has facts with no flow of its own")
 	}
 }
@@ -92,7 +98,8 @@ func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
 	}{
 		{[]string{"-bench", "no-such-task", "-desk"}, "no such task"},
 		{[]string{"-bench", "11-mail-sends-closed", "-desk"}, "not measured: the mail app has no setup flow here yet (nothing spent)"},
-		{[]string{"-bench", "01-reads-flow", "-desk"}, "not measured: the payments app"},
+		{[]string{"-bench", "01-reads-flow", "-desk"}, "-bench's payments tasks run on the fake vendor's payments: no -desk or -invoices"},
+		{[]string{"-bench", "15-purchase-asks"}, "not measured: the shop app"},
 		{[]string{"-bench", "03-desk-reads-flow"}, "add -desk"},
 		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-owner", "es"}, "-owner en"},
 		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-improve"}, "ends at the taf"},
