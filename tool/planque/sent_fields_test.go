@@ -59,6 +59,17 @@ func TestA5WhatTheConnectToolSendsPlanqueIsPinned(t *testing.T) {
 	if _, err := tl.Call(inChat, json.RawMessage(`{"action":"request","entry":"connector:composio:gmail","name":"Mail","taf_name":"Mail","new_sign_in":true}`)); err != nil {
 		t.Fatal(err)
 	}
+	for _, in := range []string{
+		// A server's connect-first request: no tools yet, the reads Setup will make.
+		`{"action":"request","server":"https://mcp.example","name":"Refunds","taf_name":"Refunds","setup_reads":["list_charges"]}`,
+		// A chat's session on a reviewed entry and on the browser's.
+		`{"action":"request","entry":"stripe","name":"Refunds","taf_name":"Refunds"}`,
+		`{"action":"request","entry":"browser@1","name":"Buyer","taf_name":"Buyer","browser":{"sites":["shop.example"],"currency":"EUR"},"tools":[{"tool":"browse_open","title":"Open a page"}]}`,
+	} {
+		if _, err := tl.Call(inChat, json.RawMessage(in)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got := sentFields(*seen)
 	b, _ := json.MarshalIndent(got, "", " ")
 	b = append(b, '\n')

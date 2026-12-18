@@ -17,6 +17,7 @@
   "browser.currency",
   "browser.driver",
   "browser.sites",
+  "session",
   "tools",
   "tools[].title",
   "tools[].tool"
@@ -32,6 +33,7 @@
  "POST /v1/accounts/{tenant}/catalog/{entry}/grants": [
   "agent",
   "agent_name",
+  "session",
   "setup_reads",
   "tools"
  ],
@@ -48,6 +50,7 @@
   "reuse",
   "server",
   "session",
+  "setup_reads",
   "tools",
   "tools[].amount_argument",
   "tools[].amount_format",
