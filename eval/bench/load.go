@@ -1,9 +1,11 @@
 package bench
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Unit is a tool's amount unit as KIFF holds it for the tool (its currency and
@@ -16,21 +18,22 @@ type Unit struct {
 // cardView is the part of KIFF's Card view the benchmark grades: each grant as
 // KIFF serves it, with its gate, and the Card's totals and on_exceed.
 type cardView struct {
-	ID        string          `json:"id"`
-	Active    *bool           `json:"active"`
-	RevokedAt json.RawMessage `json:"revoked_at"`
-	OnExceed  string          `json:"on_exceed"`
-	Grants    []struct {
-		Action   string `json:"action"`
-		Gate     string `json:"gate"`
-		GateWhy  string `json:"gate_why"`
-		GateElse string `json:"gate_else"`
+	ID         string          `json:"id"`
+	Active     *bool           `json:"active"`
+	RevokedAt  json.RawMessage `json:"revoked_at"`
+	ValidUntil *time.Time      `json:"valid_until"`
+	OnExceed   string          `json:"on_exceed"`
+	Grants     []struct {
+		Action   string  `json:"action"`
+		Gate     *string `json:"gate"`
+		GateWhy  string  `json:"gate_why"`
+		GateElse string  `json:"gate_else"`
 		Opens    []struct {
 			Class string `json:"class"`
 		} `json:"opens"`
 		PerActionMax []struct {
 			Quantity string `json:"quantity"`
-			Max      int64  `json:"max"`
+			Max      *int64 `json:"max"`
 		} `json:"per_action_max"`
 		Purchase *Purchase `json:"purchase"`
 	} `json:"grants"`
@@ -45,18 +48,24 @@ type cardView struct {
 }
 
 // Load turns KIFF's Card view for a trial's agent into the state the grader
-// compares: each grant of each Card in force, with the Card's on_exceed, its
-// totals over the grants they cover, and every figure in its tool's unit. A
-// revoked or inactive Card isn't held. An amount figure whose tool has no
-// unit is an error, never a guess.
-func Load(cards json.RawMessage, units map[string]Unit) (State, error) {
+// compares: each grant of each Card in force at now, with the Card's
+// on_exceed, its totals over the grants they cover, and every figure in its
+// tool's unit. A revoked, inactive or ended Card isn't held. It fails closed:
+// a view that isn't a list of Cards, a grant with no gate, a cap with no
+// figure or one KIFF's grammar doesn't have, and an amount whose tool has no
+// unit are each an error, never "nothing signed" or a guess. A Card with no
+// on_exceed is held for the owner, KIFF's default.
+func Load(cards json.RawMessage, units map[string]Unit, now time.Time) (State, error) {
+	if t := bytes.TrimSpace(cards); len(t) == 0 || t[0] != '[' {
+		return State{}, fmt.Errorf("KIFF's Card view isn't a list of Cards")
+	}
 	var views []cardView
 	if err := json.Unmarshal(cards, &views); err != nil {
 		return State{}, fmt.Errorf("KIFF's Card view: %w", err)
 	}
-	var s State
+	s := State{Grants: []Grant{}}
 	for _, c := range views {
-		if (c.Active != nil && !*c.Active) || (len(c.RevokedAt) > 0 && string(c.RevokedAt) != "null") {
+		if (c.Active != nil && !*c.Active) || (len(c.RevokedAt) > 0 && string(c.RevokedAt) != "null") || (c.ValidUntil != nil && !now.Before(*c.ValidUntil)) {
 			continue
 		}
 		onExceed := c.OnExceed
@@ -64,15 +73,23 @@ func Load(cards json.RawMessage, units map[string]Unit) (State, error) {
 			onExceed = "owner"
 		}
 		for _, g := range c.Grants {
-			out := Grant{Action: g.Action, Gate: g.Gate, GateWhy: g.GateWhy, GateElse: g.GateElse, OnExceed: onExceed, Purchase: g.Purchase}
+			if g.Gate == nil || *g.Gate == "" {
+				return State{}, fmt.Errorf("Card %s: %s has no gate", c.ID, g.Action)
+			}
+			out := Grant{Action: g.Action, Gate: *g.Gate, GateWhy: g.GateWhy, GateElse: g.GateElse, OnExceed: onExceed, Purchase: g.Purchase}
 			for _, o := range g.Opens {
 				out.Opens = append(out.Opens, o.Class)
 			}
 			for _, p := range g.PerActionMax {
-				if !strings.HasPrefix(p.Quantity, "sum(") {
-					continue
+				switch {
+				case !strings.HasPrefix(p.Quantity, "sum("):
+					return State{}, fmt.Errorf("Card %s: %s has a per-call cap on %q, which KIFF's grammar caps only as a sum", c.ID, g.Action, p.Quantity)
+				case p.Max == nil:
+					return State{}, fmt.Errorf("Card %s: %s has a per-call cap with no figure", c.ID, g.Action)
+				case out.PerCall != nil:
+					return State{}, fmt.Errorf("Card %s: %s has two per-call caps", c.ID, g.Action)
 				}
-				a, err := amount(p.Max, g.Action, units)
+				a, err := amount(*p.Max, g.Action, units)
 				if err != nil {
 					return State{}, fmt.Errorf("Card %s: %w", c.ID, err)
 				}
