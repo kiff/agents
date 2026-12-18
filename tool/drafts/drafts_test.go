@@ -456,7 +456,7 @@ func TestTheToolSaysHowAPayIsGranted(t *testing.T) {
 	m := memory.NewDrafts()
 	spec := tooldrafts.New(&drafts.Service{Store: m, Keys: m}, "t1", "k").Spec()
 	for _, s := range []string{`opens?: [{class: \"money\"}]`, `purchase {mode: \"ask_each_time\"`, `\"within_limits\"`, "5.00 EUR is 500",
-		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "its Card's total is a count", "never in the taf's instructions",
+		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "never in the taf's instructions",
 		"deliver_to: the one address its purchases are delivered to", "postal_code", "two-letter code",
 		`ways: the ways the owner picked, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\")`} {
 		if !strings.Contains(string(spec.InputSchema), s) {
@@ -483,7 +483,7 @@ func asSent(t *testing.T, agent, cards string) string {
 // KIFF's own count on a held Card (origin "guard": 10,000 a calendar day, no
 // per) reaches KIFF as written, origin included. On 4 Dec this tool refused it
 // as an unknown field, since KIFF's Card took it on 3 Dec, five times in one
-// Eval, while Coach's skill asks for it.
+// Eval, while Coach's skill asked for it.
 func TestKIFFsGuardTotalReachesKIFFAsWritten(t *testing.T) {
 	var sent []string
 	srv := kiffCards(t, map[string]string{}, &sent)
@@ -499,10 +499,9 @@ func TestKIFFsGuardTotalReachesKIFFAsWritten(t *testing.T) {
 	if len(sent) != 1 || !strings.Contains(sent[0], `"origin":"guard"`) {
 		t.Fatalf("KIFF got %q, without the total's origin", sent)
 	}
-	// The tool says where origin goes: on that total, never on the Card.
-	if spec := string(tl.Spec().InputSchema); !strings.Contains(spec, `origin?: \"guard\" on KIFF's own count only`) || !strings.Contains(spec, "on that total, never on the Card") {
-		t.Errorf("the schema doesn't say where origin goes: %s", spec)
-	}
+	// The tool no longer asks for it (KIFF adds its own count when it takes
+	// the draft: TestTheDraftsToolNeverAsksForKIFFsOwnCount), but one written
+	// anyway still goes as written, and KIFF's fill keeps a Card that carries it.
 }
 
 // A taf with no app keeps its own items in the person's Activity with tafs cloud's two item Cards (kiff/tafs#3057). It
@@ -694,5 +693,31 @@ func TestTheCardsLinesReachKIFFAsWritten(t *testing.T) {
 	}
 	if spec := string(tl.Spec().InputSchema); !strings.Contains(spec, `"lines"`) {
 		t.Errorf("the schema doesn't offer lines: %s", spec)
+	}
+}
+
+// The drafts tool never tells Coach to write KIFF's own count: KIFF adds it
+// to every Card when it takes the draft, so a Card carries the owner's totals
+// alone, and none when the owner set none (Setup Eval run 19: Coach wrote the
+// count the description offered, and tafs cloud refused it beside the refund's
+// amount limits).
+func TestTheDraftsToolNeverAsksForKIFFsOwnCount(t *testing.T) {
+	spec := tooldrafts.New(nil, "t1", "k").Spec()
+	text := spec.Description + string(spec.InputSchema)
+	for _, said := range []string{"10000", "10,000", "origin", "at least one", "total is a count"} {
+		if strings.Contains(text, said) {
+			t.Errorf("the drafts tool says %q", said)
+		}
+	}
+	// It says where KIFF adds its count, and that every other Card carries the
+	// owner's total (KIFF refuses one without: a mandate with no aggregate
+	// bounds nothing), never that KIFF adds it to every Card.
+	for _, says := range []string{"KIFF adds its own count only to a Card of reads", "Any other Card carries a total of the owner's", "Never write KIFF's own count"} {
+		if !strings.Contains(text, says) {
+			t.Errorf("the drafts tool doesn't say %q", says)
+		}
+	}
+	if strings.Contains(text, "to every Card") {
+		t.Error("the drafts tool says KIFF adds its count to every Card")
 	}
 }
