@@ -241,10 +241,10 @@ type GrantTool struct {
 	AmountArg  string                   `json:"amount_argument"`
 	// AmountUnit is the unit KIFF counts the amount in ("EUR"): a Card's
 	// money limits on the tool are in it.
-	AmountUnit  string `json:"amount_unit"`
+	AmountUnit string `json:"amount_unit"`
 	// AmountScale is the amount's scale as the call sends it (2: 5.00 is
 	// 500); nil when the tool has none, and then no figure is read in it.
-	AmountScale *int `json:"amount_scale,omitempty"`
+	AmountScale *int   `json:"amount_scale,omitempty"`
 	ResourceArg string `json:"resource_argument"`
 	UnitLookup  *struct {
 		Tool string `json:"tool"`

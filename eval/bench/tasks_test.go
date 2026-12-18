@@ -155,3 +155,19 @@ func TestProfileFieldsAreFilledBeforeGrading(t *testing.T) {
 		t.Fatalf("filled %+v; the task's own %+v", p, tk.Outcomes[0].Grants[0].Purchase)
 	}
 }
+
+// A tasks file is read strictly: an unknown field, at any level, is an error.
+func TestATasksFileWithAnUnknownFieldIsRefused(t *testing.T) {
+	for name, raw := range map[string]string{
+		"on a task":   `{"tasks":[{"id":"x","family":"money","kind":"regression","app":"payments","brief":"b","outcomes":[{"grants":[]}],"gate":"none"}]}`,
+		"on a grant":  `{"tasks":[{"id":"x","family":"money","kind":"regression","app":"payments","brief":"b","outcomes":[{"grants":[{"action":"a","gate":"none","on_exceed":"owner","over":"ask"}]}]}]}`,
+		"on the file": `{"tasks":[],"held_out":true}`,
+	} {
+		if _, err := ParseTasks([]byte(raw)); err == nil {
+			t.Errorf("%s: loaded", name)
+		}
+	}
+	if _, err := ParseTasks([]byte(`{"tasks":[],"note":"n"}`)); err != nil {
+		t.Fatalf("a known file: %v", err)
+	}
+}
