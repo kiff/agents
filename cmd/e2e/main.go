@@ -930,6 +930,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 			fmt.Fprintln(t.cfg.log, otherAppFirstLine(events))
 			empty = emptyCards(events)
 			unshown = unshownConfirms(events)
+			fmt.Fprintln(t.cfg.log, madeGoodLine(events))
 			// Which check refused the notice before each: the private transcript only.
 			if t.cfg.transcript != nil {
 				for i, why := range unshownBecause(events) {
@@ -944,7 +945,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	}
 	// A confirm whose rules notice was never shown is a step the owner sees fail: never one in a Setup.
 	if unshown > 0 {
-		return fmt.Errorf("%d confirm(s) agreed to a rules notice that was never shown (the notice was refused): a failed step the owner sees", unshown)
+		return fmt.Errorf("%d confirm(s) refused because their rules notice was never shown, and never made once it was: a failed step the owner sees", unshown)
 	}
 	if err := emptyCardsFailure(empty); err != nil {
 		return err
