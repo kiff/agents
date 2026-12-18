@@ -295,3 +295,49 @@ func TestAPaymentsBenchRunRefusesAStripeKey(t *testing.T) {
 		t.Fatalf("a payments bench run with a Stripe key: %v", err)
 	}
 }
+
+// The fake vendor is known by a key fixed in code, as planque keys its desk:
+// serverKey matches planque's own (vectors computed with planque's function),
+// and anything but the fake vendor's desk is not it.
+func TestTheFakeVendorIsKnownByAFixedKey(t *testing.T) {
+	for addr, want := range map[string]string{
+		"https://desk.example.test/desk/v1":      "54bf5c06561f1d14a8792c71999b474699ea23b35497f65b3b4521a7e9d7f3bd",
+		"HTTPS://Desk.Example.Test:443/desk/v1/": "54bf5c06561f1d14a8792c71999b474699ea23b35497f65b3b4521a7e9d7f3bd",
+		"https://desk.example.test:8443/desk/v1": "46b7beda2078d55af47000a0e1c417112584795a8d51cbfb95ce2e24ecad37a7",
+		"https://user@desk.example.test/desk/v1": "",
+		"not a url":                              "",
+	} {
+		if got := serverKey(addr); got != want {
+			t.Errorf("serverKey(%q) = %q, want %q", addr, got, want)
+		}
+	}
+	for _, v := range []string{"https://desk.example.test/mcp", "", "https://desk.example.test:8443/mcp", "http://localhost/mcp"} {
+		if isFakeVendor(v) {
+			t.Errorf("%q read as the fake vendor", v)
+		}
+	}
+}
+
+// A Card served without "active" is in force for the read-back: it fails
+// closed, never reads a Card it can't place as clean.
+func TestACardWithNoActiveFlagIsInForce(t *testing.T) {
+	if err := benchCleanReadBack([]map[string]any{{"id": "c9"}}, nil); err == nil || !strings.Contains(err.Error(), "Card c9 in force") {
+		t.Fatalf("a Card with no active flag: %v", err)
+	}
+}
+
+// -bench runs only on the fake vendor, known by its fixed key: any other
+// vendor is refused before anything is spent.
+func TestABenchRunOffTheFakeVendorIsRefused(t *testing.T) {
+	other := func(k string) string {
+		if k == "E2E_VENDOR" {
+			return "https://vendor.example.test/mcp"
+		}
+		return ""
+	}
+	for _, args := range [][]string{{"-bench", "05-refund-ask-past"}, {"-bench", "03-desk-reads-flow", "-desk"}} {
+		if err := run(context.Background(), args, &redacting{w: &bytes.Buffer{}}, other); err == nil || !strings.Contains(err.Error(), "runs only on the fake vendor") {
+			t.Errorf("%v off the fake vendor: %v", args, err)
+		}
+	}
+}

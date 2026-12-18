@@ -641,6 +641,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			return errors.New("-bench ends at the taf: -people and -improve are the refunds taf's")
 		case cfg.stripeKey != "":
 			return errors.New("-bench runs against the fake vendor; unset E2E_STRIPE_KEY")
+		case !isFakeVendor(cfg.vendor):
+			// Known by a key fixed in code, never a setting: no task runs, nothing is spent, anywhere else.
+			return errors.New("-bench runs only on the fake vendor, and E2E_VENDOR isn't it (nothing spent)")
 		}
 		cfg.bench = &task
 		cfg.recipe = &recipe{ID: "bench-" + task.ID, Body: task.Brief}
