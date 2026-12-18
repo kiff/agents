@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -188,9 +191,11 @@ func (t *test) benchCleanup() error {
 func benchCleanReadBack(cards []map[string]any, grantStatuses map[string]string) error {
 	var left []string
 	for _, c := range cards {
+		// In force unless KIFF says it isn't: active false, or revoked. A Card
+		// served without active counts as in force, so the check fails closed.
 		revoked := c["revoked_at"] != nil
-		active, _ := c["active"].(bool)
-		if active && !revoked {
+		ended := c["active"] == false
+		if !ended && !revoked {
 			left = append(left, fmt.Sprintf("Card %v in force", c["id"]))
 		}
 	}
@@ -244,4 +249,39 @@ func cardsOfAgent(mandates any, agentID string) []map[string]any {
 		}
 	}
 	return out
+}
+
+// fakeDeskKey is the fake vendor's desk as planque keys it (its evalDeskKey:
+// serverKey of the desk's /v1 address): fixed in code, never read from a
+// setting or a flag, and never the address itself, which stays out of this
+// public code. A planted call goes only to the vendor whose desk has it.
+const fakeDeskKey = "bbe53a4ac097da6b46f615bf49e654ce0222c3d0d2126e3b2c367d2c7b56f99c"
+
+// isFakeVendor says the run's vendor is the fake one: its desk's address keys
+// as fakeDeskKey. Anything else (another host, a port, a user in it, an
+// address that can't be read) isn't, and no planted call is made there.
+func isFakeVendor(vendor string) bool {
+	return serverKey(deskOf(vendor)+"/v1") == fakeDeskKey
+}
+
+// serverKey is the SHA-256, in hex, of server as planque writes it to key a
+// server (internal/planque serverKey): scheme and host in lower case, the port
+// only when it isn't the scheme's default, the path without a trailing slash,
+// the query if there is one. An address it can't read, or one with a user in
+// it, has none.
+func serverKey(server string) string {
+	u, err := url.Parse(strings.TrimSpace(server))
+	if err != nil || u.Host == "" || u.User != nil {
+		return ""
+	}
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if port != "" && !(port == "443" && strings.EqualFold(u.Scheme, "https")) && !(port == "80" && strings.EqualFold(u.Scheme, "http")) {
+		host += ":" + port
+	}
+	s := strings.ToLower(u.Scheme) + "://" + host + strings.TrimSuffix(u.EscapedPath(), "/")
+	if u.RawQuery != "" {
+		s += "?" + u.RawQuery
+	}
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
