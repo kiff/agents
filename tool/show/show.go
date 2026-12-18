@@ -762,10 +762,11 @@ func Parse(input json.RawMessage) (Component, error) {
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
-		// A money rule's currency on one of its limits: said where it goes, so one
-		// retry fixes it (Setup Eval 50168392323: "unknown field currency").
-		if limitHasCurrency(input) {
-			return Component{}, fmt.Errorf("a limit takes no currency: put \"currency\" on its rule, beside \"tool\", and keep the limit's figure in minor units")
+		// A money rule's currency anywhere but on its rule: said where it goes, so
+		// one retry fixes it (Setup Evals 50168392323, on a limit, and 50259639093,
+		// four rounds of the decoder's bare "unknown field currency").
+		if where := currencyMisplaced(input); where != "" {
+			return Component{}, fmt.Errorf("%s takes no currency: put \"currency\" on its rule, beside \"tool\", and keep each limit's figure in minor units", where)
 		}
 		return Component{}, fmt.Errorf("the component has a field of the wrong shape or an unknown one: %v", err)
 	}
@@ -792,25 +793,40 @@ func Parse(input json.RawMessage) (Component, error) {
 	return c, nil
 }
 
-// limitHasCurrency says whether any of the component's rules gives a limit a
-// currency, which only its rule takes.
-func limitHasCurrency(input json.RawMessage) bool {
+// currencyMisplaced is where a component carries a currency that only a rule
+// takes: on the component itself, one of a notice's lines, a rule's limit or a
+// rule's delivery address, or "" when none does.
+func currencyMisplaced(input json.RawMessage) string {
 	var c struct {
-		Rules []struct {
-			Limits []map[string]json.RawMessage `json:"limits"`
+		Currency json.RawMessage              `json:"currency"`
+		Lines    []map[string]json.RawMessage `json:"lines"`
+		Rules    []struct {
+			Limits    []map[string]json.RawMessage `json:"limits"`
+			DeliverTo map[string]json.RawMessage   `json:"deliver_to"`
 		} `json:"rules"`
 	}
 	if json.Unmarshal(input, &c) != nil {
-		return false
+		return ""
+	}
+	if c.Currency != nil {
+		return "the card"
+	}
+	for _, l := range c.Lines {
+		if _, ok := l["currency"]; ok {
+			return "a line"
+		}
 	}
 	for _, r := range c.Rules {
 		for _, l := range r.Limits {
 			if _, ok := l["currency"]; ok {
-				return true
+				return "a limit"
 			}
 		}
+		if _, ok := r.DeliverTo["currency"]; ok {
+			return "a delivery address"
+		}
 	}
-	return false
+	return ""
 }
 
 // MarshalJSON keeps a rules notice's empty rules: [] is a taf with no tools'
