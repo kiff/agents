@@ -223,6 +223,9 @@ func (t *Tool) Spec() model.ToolSpec {
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
 			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one)}], ` +
 			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\"}. ` +
+			`on_exceed is the Card's one answer past any of its limits: it goes on the Card, never in a grant, a per_action_max or a total. ` +
+			`Where the agreed rules ask past one figure and refuse past another, those are two Cards on the same action: ` +
+			`one with on_exceed \"owner\" and the figures that ask, one with on_exceed \"refuse\" and the figures that refuse. ` +
 			`max and limit are in the argument's own units, as the call sends it: with the tool's amount_scale 2, 50.00 is 5000; with scale 0, 50. ` +
 			`A grant on a tool that pays a checkout (a browser's browse_pay) is a purchase grant: it opens money (opens [{class: \"money\"}]) and carries ` +
 			`purchase {mode: \"ask_each_time\" (each purchase waits for the owner; the default) or \"within_limits\" (KIFF buys inside every limit and holds the rest for the owner; ` +
@@ -313,6 +316,41 @@ func underAgent(agent string, card *contract.Card) (string, bool) {
 	return id, true
 }
 
+// nestedOnExceed says where in raw's Cards on_exceed was put inside a grant,
+// one of its per_action_max or a total, where a Card has no place for it: the
+// agreed rules carry an answer per figure, a Card one answer for all of them.
+func nestedOnExceed(raw json.RawMessage) string {
+	var cards []struct {
+		ID         string                       `json:"id"`
+		Grants     []map[string]json.RawMessage `json:"grants"`
+		Aggregates []map[string]json.RawMessage `json:"aggregates"`
+	}
+	if json.Unmarshal(raw, &cards) != nil {
+		return ""
+	}
+	for _, c := range cards {
+		for _, g := range c.Grants {
+			if _, ok := g["on_exceed"]; ok {
+				return "a grant of Card " + strconv.Quote(c.ID)
+			}
+			var per []map[string]json.RawMessage
+			if json.Unmarshal(g["per_action_max"], &per) == nil {
+				for _, m := range per {
+					if _, ok := m["on_exceed"]; ok {
+						return "a per_action_max of Card " + strconv.Quote(c.ID)
+					}
+				}
+			}
+		}
+		for _, a := range c.Aggregates {
+			if _, ok := a["on_exceed"]; ok {
+				return "a total of Card " + strconv.Quote(c.ID)
+			}
+		}
+	}
+	return ""
+}
+
 // cardsOf reads the model's Cards as KIFF takes them (contract.Card): a field the Card has no place for is refused here,
 // with KIFF's own words for it, rather than by KIFF after the round trip. What's submitted is the Cards as read.
 func cardsOf(raw json.RawMessage) ([]contract.Card, string) {
@@ -320,6 +358,10 @@ func cardsOf(raw json.RawMessage) ([]contract.Card, string) {
 	dec.DisallowUnknownFields()
 	var cards []contract.Card
 	if err := dec.Decode(&cards); err != nil {
+		if where := nestedOnExceed(raw); where != "" {
+			return nil, "Not submitted: on_exceed is in " + where + "; nothing was changed. on_exceed goes on the Card itself, once, as its answer past any of its limits. " +
+				"To ask past one figure and refuse past another, write two Cards on the action: one with on_exceed \"owner\" and the figures that ask, one with on_exceed \"refuse\" and the figures that refuse"
+		}
 		if f, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
 			return nil, "Not submitted: unknown field " + f + " in a Card; nothing was changed. Check the field name against the Card (per-action limits are per_action_max)"
 		}
