@@ -44,7 +44,9 @@ const (
 // figures (limit_lines): Title is the tool in the notice's own words
 // ("replies to customers"), never a figure, which come only from Limits;
 // Currency is the ISO 4217 code of a sum(<arg>) figure's minor units, so a
-// line says €5.00 and not 500. A rule without them is read as before.
+// line says €5.00 and not 500. A rule without them is read as before. A
+// checkout pay's rule carries it with no sum: the currency the owner gave for
+// its purchases, which its Card's purchase rule carries (KIFF's currency).
 //
 // DeliverTo is a checkout pay's only: the one address its purchases are
 // delivered to, as the owner gave it, which its Card's purchase rule carries
@@ -57,19 +59,27 @@ const (
 // signs no paying Card whose agreed rule has none, and checks the draft's
 // against them.
 //
+// Categories are a checkout pay's only as well: the kinds of shop the owner
+// said it may buy from, as the card issuers' merchant category names KIFF's
+// purchase rule holds (stationery_stores_office_and_school_supply_stores),
+// each once, so the notice holds every answer a pay's Card is built from.
+// agents checks their shape only: KIFF refuses a name it doesn't know, on the
+// preview, and people read them in KIFF's own words.
+//
 // Line is the notice's row for this rule, in the owner's words, every limit
 // in digits. When every rule carries one, show writes the notice's text from
 // them, one a row, so the notice can't hold fewer rows than rules however
 // Coach writes (an Eval saw three rules on one line, three rounds running).
 type Rule struct {
-	Tool      string   `json:"tool"`
-	Over      string   `json:"over"`
-	Limits    []Limit  `json:"limits,omitempty"`
-	Title     string   `json:"title,omitempty"`
-	Currency  string   `json:"currency,omitempty"`
-	DeliverTo *Address `json:"deliver_to,omitempty"`
-	Ways      []string `json:"ways,omitempty"`
-	Line      string   `json:"line,omitempty"`
+	Tool       string   `json:"tool"`
+	Over       string   `json:"over"`
+	Limits     []Limit  `json:"limits,omitempty"`
+	Title      string   `json:"title,omitempty"`
+	Currency   string   `json:"currency,omitempty"`
+	DeliverTo  *Address `json:"deliver_to,omitempty"`
+	Ways       []string `json:"ways,omitempty"`
+	Categories []string `json:"categories,omitempty"`
+	Line       string   `json:"line,omitempty"`
 }
 
 // PayWays are the ways a purchase may be paid, as KIFF's Card names them
@@ -215,8 +225,8 @@ func checkRules(rules []Rule) error {
 			if !currencyCode.MatchString(r.Currency) {
 				return fmt.Errorf("rule %d (%s): currency is the ISO 4217 code of its amounts, three capital letters (EUR)", i+1, r.Tool)
 			}
-			if !slices.ContainsFunc(r.Limits, func(l Limit) bool { return sumPattern.MatchString(l.Quantity) }) {
-				return fmt.Errorf("rule %d (%s): currency is for a rule with a sum(<arg>) limit; leave it out otherwise", i+1, r.Tool)
+			if !checkoutPay.MatchString(name) && !slices.ContainsFunc(r.Limits, func(l Limit) bool { return sumPattern.MatchString(l.Quantity) }) {
+				return fmt.Errorf("rule %d (%s): currency is for a rule with a sum(<arg>) limit, or a checkout pay's; leave it out otherwise", i+1, r.Tool)
 			}
 		}
 		if r.DeliverTo != nil {
@@ -229,6 +239,11 @@ func checkRules(rules []Rule) error {
 		}
 		if r.Ways != nil {
 			if err := checkWays(i, r, name); err != nil {
+				return err
+			}
+		}
+		if r.Categories != nil {
+			if err := checkCategories(i, r, name); err != nil {
 				return err
 			}
 		}
@@ -289,6 +304,39 @@ func checkWays(i int, r Rule, name string) error {
 			return fmt.Errorf("%s: ways has each way once, in the owner's order", at)
 		}
 		seen[w] = true
+	}
+	return nil
+}
+
+// MaxRuleCategories is how many kinds of shop a checkout pay's rule names, as
+// many as KIFF's purchase rule takes (MaxPurchaseCategories).
+const MaxRuleCategories = 20
+
+// categoryName is a merchant category's name, as KIFF's purchase rule holds it
+// and tafs cloud reads it ([a-z0-9_]{1,80}).
+var categoryName = regexp.MustCompile(`^[a-z0-9_]{1,80}$`)
+
+// checkCategories: a checkout pay's kinds of shop, 1 to MaxRuleCategories, each
+// once, each a merchant category's name.
+func checkCategories(i int, r Rule, name string) error {
+	at := fmt.Sprintf("rule %d (%s)", i+1, r.Tool)
+	switch {
+	case !checkoutPay.MatchString(name):
+		return fmt.Errorf("%s: categories are a checkout pay's (browse_pay) only: the kinds of shop it may buy from", at)
+	case len(r.Categories) == 0:
+		return fmt.Errorf("%s: categories, when given, has at least one: the kinds of shop the owner named", at)
+	case len(r.Categories) > MaxRuleCategories:
+		return fmt.Errorf("%s: at most %d categories", at, MaxRuleCategories)
+	}
+	seen := map[string]bool{}
+	for _, c := range r.Categories {
+		switch {
+		case !categoryName.MatchString(c):
+			return fmt.Errorf("%s: a category is a merchant category's name as KIFF's purchase rule holds it (stationery_stores_office_and_school_supply_stores), not the owner's words", at)
+		case seen[c]:
+			return fmt.Errorf("%s: categories has each kind of shop once", at)
+		}
+		seen[c] = true
 	}
 	return nil
 }
