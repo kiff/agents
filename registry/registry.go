@@ -803,10 +803,6 @@ type Builder struct {
 	// (kiff_domain_draft) given beside the draft tool, for the same key;
 	// nil when it can't be served.
 	DomainDraft func(key string) tool.Tool
-	// DomainBuilt, when set, returns the built domain tool
-	// (kiff_domain_built) given beside the draft tool, for the same key; nil
-	// when it can't be served.
-	DomainBuilt func(key string) tool.Tool
 	// YourStep returns the your_step tool for an agent whose KIFF key is key.
 	// Nil: the server doesn't offer it.
 	YourStep func(key string) tool.Tool
@@ -909,11 +905,6 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 		if b.DomainDraft != nil {
 			if dt := b.DomainDraft(key); dt != nil {
 				tools = append(tools, dt)
-			}
-		}
-		if b.DomainBuilt != nil {
-			if bt := b.DomainBuilt(key); bt != nil {
-				tools = append(tools, bt)
 			}
 		}
 	}

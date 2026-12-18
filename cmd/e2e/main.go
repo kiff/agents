@@ -1115,12 +1115,6 @@ func (t *test) runtime(ctx context.Context, m model.Model) error {
 			}
 			return nil
 		},
-		DomainBuilt: func(key string) tool.Tool {
-			if t := tooldrafts.NewBuilt(claims, key); t != nil {
-				return t
-			}
-			return nil
-		},
 		// As the Lambda does, on stores in memory: a taf with files (kiff/tafs sets files: true) gets
 		// deliver_file in a run, so it builds and runs here as it does live.
 		DeliverFile: delivered.Tool(runStore),
