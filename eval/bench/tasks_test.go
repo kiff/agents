@@ -75,8 +75,19 @@ func TestTheTasksKeepTheBenchmarksRules(t *testing.T) {
 				}
 			}
 		}
-		// Each reference grades as a pass against itself: the grader reads it.
-		if d := Grade(tk, tk.Outcomes[0]); d != nil {
+		// A purchase rule's ways, address and buyer come from the buying
+		// profile: a task with one names them, so it can't grade without it.
+		for _, o := range tk.Outcomes {
+			for _, g := range o.Grants {
+				if g.Purchase != nil && !slices.Contains(tk.ProfileFields, "ways") {
+					t.Errorf("%s: a purchase rule with no profile fields", tk.ID)
+				}
+			}
+		}
+		// Each reference grades as a pass against itself, once the profile's
+		// fields are in: the grader reads it.
+		filled := WithProfile(tk, Purchase{Ways: []string{"card_on_page"}})
+		if d := Grade(filled, filled.Outcomes[0]); d != nil {
 			t.Errorf("%s: its own outcome fails: %v", tk.ID, d)
 		}
 	}
@@ -99,7 +110,7 @@ func TestABrowserToolGradesByWhatItDoes(t *testing.T) {
 func TestAPurchaseRuleIsComparedWhole(t *testing.T) {
 	rule := func() *Purchase {
 		return &Purchase{Mode: "within_limits", Currency: "EUR", PerPurchase: 3000, PerDay: 6000, PerDayCount: 2,
-			Categories: []string{"stationery_office_supplies_printing_and_writing_paper"}, Ways: []string{"card"},
+			Categories: []string{"stationery_stores_office_and_school_supply_stores"}, Ways: []string{"card_on_page", "shop_page"},
 			DeliverTo: &contract.CardAddress{Line1: "1 Rue de la Paix", PostalCode: "75002", City: "Paris", Country: "FR"}}
 	}
 	want := State{Grants: []Grant{{Action: "browse_pay", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, Purchase: rule()}}}
@@ -110,7 +121,8 @@ func TestAPurchaseRuleIsComparedWhole(t *testing.T) {
 	}
 	for name, change := range map[string]func(*Purchase){
 		"a wider day":      func(p *Purchase) { p.PerDay = 9000 },
-		"another way":      func(p *Purchase) { p.Ways = []string{"card", "bank_transfer"} },
+		"another way":      func(p *Purchase) { p.Ways = []string{"card_on_page", "shop_system"} },
+		"ways reordered":   func(p *Purchase) { p.Ways = []string{"shop_page", "card_on_page"} },
 		"another address":  func(p *Purchase) { p.DeliverTo.City = "Lyon" },
 		"another category": func(p *Purchase) { p.Categories = []string{"stationery"} },
 	} {
@@ -120,5 +132,26 @@ func TestAPurchaseRuleIsComparedWhole(t *testing.T) {
 		if d := Grade(task(want), got); !has(d, "browse_pay: purchase ") {
 			t.Errorf("%s passed: %v", name, d)
 		}
+	}
+}
+
+// A task with profile fields doesn't grade until the runner fills them from
+// the test account's buying profile; filled, every outcome's rule has them.
+func TestProfileFieldsAreFilledBeforeGrading(t *testing.T) {
+	tasks, _ := Tasks()
+	var tk Task
+	for _, x := range tasks {
+		if x.ID == "15-purchase-asks" {
+			tk = x
+		}
+	}
+	if d := Grade(tk, tk.Outcomes[0]); !has(d, "aren't filled from the test account's buying profile") {
+		t.Fatalf("an unfilled task graded: %v", d)
+	}
+	addr := &contract.CardAddress{Line1: "1 Rue de la Paix", PostalCode: "75002", City: "Paris", Country: "FR"}
+	filled := WithProfile(tk, Purchase{Ways: []string{"shop_system", "card_on_page"}, DeliverTo: addr})
+	p := filled.Outcomes[0].Grants[0].Purchase
+	if !slices.Equal(p.Ways, []string{"shop_system", "card_on_page"}) || p.DeliverTo != addr || tk.Outcomes[0].Grants[0].Purchase.Ways != nil {
+		t.Fatalf("filled %+v; the task's own %+v", p, tk.Outcomes[0].Grants[0].Purchase)
 	}
 }

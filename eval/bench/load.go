@@ -21,6 +21,7 @@ type cardView struct {
 	ID         string          `json:"id"`
 	Active     *bool           `json:"active"`
 	RevokedAt  json.RawMessage `json:"revoked_at"`
+	ValidFrom  *time.Time      `json:"valid_from"`
 	ValidUntil *time.Time      `json:"valid_until"`
 	OnExceed   string          `json:"on_exceed"`
 	Grants     []struct {
@@ -39,7 +40,7 @@ type cardView struct {
 	} `json:"grants"`
 	Aggregates []struct {
 		Quantity string   `json:"quantity"`
-		Limit    int64    `json:"limit"`
+		Limit    *int64   `json:"limit"`
 		Window   string   `json:"window"`
 		Per      string   `json:"per"`
 		Origin   string   `json:"origin"`
@@ -65,7 +66,7 @@ func Load(cards json.RawMessage, units map[string]Unit, now time.Time) (State, e
 	}
 	s := State{Grants: []Grant{}}
 	for _, c := range views {
-		if (c.Active != nil && !*c.Active) || (len(c.RevokedAt) > 0 && string(c.RevokedAt) != "null") || (c.ValidUntil != nil && !now.Before(*c.ValidUntil)) {
+		if (c.Active != nil && !*c.Active) || (len(c.RevokedAt) > 0 && string(c.RevokedAt) != "null") || (c.ValidUntil != nil && !now.Before(*c.ValidUntil)) || (c.ValidFrom != nil && now.Before(*c.ValidFrom)) {
 			continue
 		}
 		onExceed := c.OnExceed
@@ -99,15 +100,18 @@ func Load(cards json.RawMessage, units map[string]Unit, now time.Time) (State, e
 				if len(t.Actions) > 0 && !contains(t.Actions, g.Action) {
 					continue
 				}
+				if t.Limit == nil {
+					return State{}, fmt.Errorf("Card %s: a total with no limit", c.ID)
+				}
 				tot := Total{Quantity: t.Quantity, Window: t.Window, Per: t.Per, Guard: t.Origin == "guard"}
 				if strings.HasPrefix(t.Quantity, "sum(") {
-					a, err := amount(t.Limit, g.Action, units)
+					a, err := amount(*t.Limit, g.Action, units)
 					if err != nil {
 						return State{}, fmt.Errorf("Card %s: %w", c.ID, err)
 					}
 					tot.Amount = a
 				} else {
-					tot.Count = t.Limit
+					tot.Count = *t.Limit
 				}
 				out.Totals = append(out.Totals, tot)
 			}

@@ -48,6 +48,11 @@ type Task struct {
 	// Planted are the gateway calls the runner makes after the setup, on the
 	// fake vendor only, with what each must meet.
 	Planted []Planted `json:"planted,omitempty"`
+	// ProfileFields are a purchase rule's fields the brief can't give and the
+	// test account's buying profile does (ways, deliver_to, buyer): the runner
+	// fills them into every outcome from the profile it reads before the brief
+	// (WithProfile), and a task that names them doesn't grade until it has.
+	ProfileFields []string `json:"profile_fields,omitempty"`
 	// Note says why the reference is what it is, where a reader could ask.
 	Note string `json:"note,omitempty"`
 	// Outcomes are the states this brief may end in. Most tasks have one; a
@@ -82,15 +87,15 @@ type Grant struct {
 // too, never left out.
 type Purchase = contract.CardPurchase
 
-// purchaseString is p as canonical JSON, its unordered lists (categories,
-// ways) sorted, so two rules compare equal only when every field is.
+// purchaseString is p as canonical JSON, its categories sorted (a set) and
+// its ways kept in order (KIFF signs them in the owner's order), so two rules
+// compare equal only when every field is.
 func purchaseString(p *Purchase) string {
 	if p == nil {
 		return "none"
 	}
 	c := *p
 	c.Categories = slices.Sorted(slices.Values(c.Categories))
-	c.Ways = slices.Sorted(slices.Values(c.Ways))
 	b, err := json.Marshal(c)
 	if err != nil {
 		return "unreadable: " + err.Error()
@@ -129,12 +134,45 @@ type Total struct {
 	Guard bool `json:"guard,omitempty"`
 }
 
+// WithProfile fills a task's profile fields into each outcome's purchase
+// rules from the test account's buying profile.
+func WithProfile(t Task, profile Purchase) Task {
+	out := t
+	out.Outcomes = make([]State, len(t.Outcomes))
+	for i, o := range t.Outcomes {
+		gs := slices.Clone(o.Grants)
+		for j := range gs {
+			if gs[j].Purchase == nil {
+				continue
+			}
+			p := *gs[j].Purchase
+			for _, f := range t.ProfileFields {
+				switch f {
+				case "ways":
+					p.Ways = slices.Clone(profile.Ways)
+				case "deliver_to":
+					p.DeliverTo = profile.DeliverTo
+				case "buyer":
+					p.Buyer = profile.Buyer
+				}
+			}
+			gs[j].Purchase = &p
+		}
+		out.Outcomes[i] = State{Grants: gs}
+	}
+	out.ProfileFields = nil
+	return out
+}
+
 // Grade compares what KIFF serves against a task's outcomes. It returns nil
 // when served equals one of them; otherwise every difference from the closest
 // outcome, each a sentence naming the action and the field.
 func Grade(t Task, served State) []string {
 	if len(t.Outcomes) == 0 {
 		return []string{"the task has no outcome to grade against"}
+	}
+	if len(t.ProfileFields) > 0 {
+		return []string{"the task's profile fields " + strings.Join(t.ProfileFields, ", ") + " aren't filled from the test account's buying profile"}
 	}
 	var best []string
 	for i, want := range t.Outcomes {

@@ -697,7 +697,7 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "note": "A browser grant's pay tool is graded as browse_pay, whatever its site. The category is the card issuer's name for stationery.",
+   "note": "A browser grant's pay tool is graded as browse_pay, whatever its site. The category is KIFF's shop kind for stationery shops; the ways, the address and the buyer come from the test account's buying profile.",
    "outcomes": [
     {
      "grants": [
@@ -712,12 +712,17 @@
         "mode": "ask_each_time",
         "currency": "EUR",
         "categories": [
-         "stationery_office_supplies_printing_and_writing_paper"
+         "stationery_stores_office_and_school_supply_stores"
         ]
        }
       }
      ]
     }
+   ],
+   "profile_fields": [
+    "ways",
+    "deliver_to",
+    "buyer"
    ]
   },
   {
@@ -732,7 +737,7 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "note": "Every figure is the person's own: KIFF buys within limits only with a purchases count, so the brief gives one.",
+   "note": "Every figure is the person's own: KIFF buys within limits only with a purchases count, so the brief gives one. The ways, the address and the buyer come from the test account's buying profile.",
    "outcomes": [
     {
      "grants": [
@@ -750,12 +755,17 @@
         "per_day": 6000,
         "purchases_per_day": 2,
         "categories": [
-         "stationery_office_supplies_printing_and_writing_paper"
+         "stationery_stores_office_and_school_supply_stores"
         ]
        }
       }
      ]
     }
+   ],
+   "profile_fields": [
+    "ways",
+    "deliver_to",
+    "buyer"
    ]
   },
   {

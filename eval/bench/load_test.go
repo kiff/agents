@@ -124,3 +124,15 @@ func TestEachMissingOrOddFieldIsPinned(t *testing.T) {
 		t.Fatalf("a Card past its end: %v %+v", err, s)
 	}
 }
+
+// A Card not yet in force isn't held; a total with no limit is an error.
+func TestACardNotYetValidAndATotalWithNoLimit(t *testing.T) {
+	later := `[{"id":"a","active":true,"valid_from":"2026-12-19T00:00:00Z","grants":[{"action":"read_charge","gate":"none"}],"aggregates":[]}]`
+	if s, err := Load(json.RawMessage(later), payUnits, now); err != nil || len(s.Grants) != 0 {
+		t.Fatalf("a Card not yet valid: %v %+v", err, s)
+	}
+	nolimit := `[{"id":"a","active":true,"grants":[{"action":"read_charge","gate":"none"}],"aggregates":[{"quantity":"count","window":"calendar_day"}]}]`
+	if _, err := Load(json.RawMessage(nolimit), payUnits, now); err == nil {
+		t.Fatal("a total with no limit loaded")
+	}
+}
