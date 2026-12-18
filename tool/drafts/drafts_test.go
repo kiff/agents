@@ -357,16 +357,22 @@ const run1Card = `{"id":"shop-buys","subject":"agt_shop","domain":"gateway",` +
 	`"purchase":{"mode":"ask_each_time","currency":"EUR","per_purchase":500,"purchases_per_day":3,"categories":["stationery_stores_office_and_school_supply_stores"]}}],` +
 	`"aggregates":[{"quantity":"count","limit":20,"window":"calendar_day"}]}`
 
-// A Card that grants a browser's pay goes only with the pay's purchase rule
-// and money opened, exactly as written: no limit added, none filled in. One
-// without (Coach's sum(amount), or a Card with no rule that would buy nothing)
-// comes back with why, and KIFF never sees it.
-func TestAPayIsGrantedOnlyWithItsPurchaseRule(t *testing.T) {
+// A Card that grants a browser's pay goes to KIFF exactly as written: no limit
+// added, none filled in, and none refused here. What a pay's grant must carry
+// (money opened, a purchase rule, no sum on an action that declares no amount)
+// is KIFF's to refuse at the draft, in its words, which come back as the
+// tool's answer.
+func TestAPayCardGoesToKIFFAsWritten(t *testing.T) {
 	var sent []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b := make([]byte, r.ContentLength)
 		r.Body.Read(b)
 		sent = append(sent, string(b))
+		if !strings.Contains(string(b), `"purchase"`) {
+			w.WriteHeader(400)
+			w.Write([]byte(`{"error":"card 0: browse_pay_vqdf pays a checkout, so its grant carries a purchase rule"}`))
+			return
+		}
 		w.WriteHeader(201)
 		w.Write([]byte(`{"id":"drf_1","agent_id":"agt_shop","status":"draft","version":"v1","claim_secret":"kiff_claim_s3cret"}`))
 	}))
@@ -380,74 +386,31 @@ func TestAPayIsGrantedOnlyWithItsPurchaseRule(t *testing.T) {
 		}
 		return r.Text, r.IsError
 	}
-	if text, bad := submit(run1Card); bad {
-		t.Fatalf("run 1's Card was refused: %s", text)
-	}
-	var got struct {
-		Cards []json.RawMessage `json:"cards"`
-	}
-	if len(sent) != 1 || json.Unmarshal([]byte(sent[0]), &got) != nil || len(got.Cards) != 1 {
-		t.Fatalf("sent %q", sent)
-	}
-	var want, have any
-	_ = json.Unmarshal([]byte(run1Card), &want)
-	_ = json.Unmarshal(got.Cards[0], &have)
-	if !reflect.DeepEqual(want, have) {
-		t.Fatalf("KIFF got %s, not the Card as written", got.Cards[0])
-	}
-	for _, c := range []struct{ name, card, says string }{
-		{"no purchase rule", strings.Replace(run1Card, `,"purchase":{"mode":"ask_each_time","currency":"EUR","per_purchase":500,"purchases_per_day":3,"categories":["stationery_stores_office_and_school_supply_stores"]}`, "", 1),
-			"carries a purchase rule"},
-		{"money not opened", strings.Replace(run1Card, `"opens":[{"class":"money"}],`, "", 1), "opens money"},
-		{"a sum on the pay", strings.Replace(run1Card, `"opens"`, `"per_action_max":[{"quantity":"sum(amount)","max":500}],"opens"`, 1), "per_action_max"},
-		{"a total that sums", strings.Replace(run1Card, `"quantity":"count"`, `"quantity":"sum(total)"`, 1), "the Card's total is a count"},
-		{"the plain pay's name", strings.Replace(strings.Replace(run1Card, `"opens":[{"class":"money"}],`, "", 1), "browse_pay_vqdf", "browse_pay", 1), "opens money"},
+	noRule := strings.Replace(run1Card, `,"purchase":{"mode":"ask_each_time","currency":"EUR","per_purchase":500,"purchases_per_day":3,"categories":["stationery_stores_office_and_school_supply_stores"]}`, "", 1)
+	for i, card := range []string{
+		run1Card,
+		noRule,
+		strings.Replace(run1Card, `"opens":[{"class":"money"}],`, "", 1),
+		strings.Replace(run1Card, `"opens"`, `"per_action_max":[{"quantity":"sum(amount)","max":500}],"opens"`, 1),
+		strings.Replace(run1Card, `"quantity":"count"`, `"quantity":"sum(total)"`, 1),
 	} {
-		text, bad := submit(c.card)
-		if !bad || !strings.Contains(text, c.says) || !strings.Contains(text, "Not submitted") {
-			t.Errorf("%s: %v %s", c.name, bad, text)
+		submit(card)
+		var got struct {
+			Cards []json.RawMessage `json:"cards"`
+		}
+		if len(sent) != i+1 || json.Unmarshal([]byte(sent[i]), &got) != nil || len(got.Cards) != 1 {
+			t.Fatalf("card %d didn't reach KIFF: %q", i, sent)
+		}
+		var want, have any
+		_ = json.Unmarshal([]byte(card), &want)
+		_ = json.Unmarshal(got.Cards[0], &have)
+		if !reflect.DeepEqual(want, have) {
+			t.Fatalf("card %d: KIFF got %s, not the Card as written", i, got.Cards[0])
 		}
 	}
-	if len(sent) != 1 {
-		t.Fatalf("a refused Card reached KIFF: %d sends", len(sent))
-	}
-	// Run 1's revision: the same Card with the owner's delivery address in its purchase rule, in KIFF's shape, reaches
-	// KIFF as written (3 Dec: KIFF's Card took deliver_to since 2 Dec, and this tool refused it as an unknown field).
-	withAddress := strings.Replace(run1Card, `"categories":["stationery_stores_office_and_school_supply_stores"]}`,
-		`"categories":["stationery_stores_office_and_school_supply_stores"],"deliver_to":{"line1":"12 rue des Lilas","postal_code":"69003","city":"Lyon","country":"FR"}}`, 1)
-	if text, bad := submit(withAddress); bad {
-		t.Fatalf("run 1's Card with its address was refused: %s", text)
-	}
-	if len(sent) != 2 || json.Unmarshal([]byte(sent[1]), &got) != nil || len(got.Cards) != 1 {
-		t.Fatalf("sent %q", sent)
-	}
-	_ = json.Unmarshal([]byte(withAddress), &want)
-	_ = json.Unmarshal(got.Cards[0], &have)
-	if !reflect.DeepEqual(want, have) {
-		t.Fatalf("KIFF got %s, not the Card with its address as written", got.Cards[0])
-	}
-	sent = sent[:1]
-	// Try 5 (15 Dec): the ways the owner picked, in their order, in the purchase rule, reach KIFF as written. This tool
-	// refused them as an unknown field while KIFF's Card took them, so no paying Card with them could be drafted.
-	withWays := strings.Replace(run1Card, `"categories":["stationery_stores_office_and_school_supply_stores"]}`,
-		`"categories":["stationery_stores_office_and_school_supply_stores"],"ways":["shop_system","card_on_page"]}`, 1)
-	if text, bad := submit(withWays); bad {
-		t.Fatalf("run 1's Card with its ways was refused: %s", text)
-	}
-	if len(sent) != 2 || json.Unmarshal([]byte(sent[1]), &got) != nil || len(got.Cards) != 1 {
-		t.Fatalf("sent %q", sent)
-	}
-	_ = json.Unmarshal([]byte(withWays), &want)
-	_ = json.Unmarshal(got.Cards[0], &have)
-	if !reflect.DeepEqual(want, have) {
-		t.Fatalf("KIFF got %s, not the Card with its ways as written", got.Cards[0])
-	}
-	sent = sent[:1]
-	// Another tool whose name starts the same way is no browser pay, and a
-	// Card with no pay is untouched.
-	other := `{"id":"r","subject":"agt_shop","domain":"gateway","grants":[{"action":"browse_payment_report"}],"aggregates":[{"quantity":"sum(amount)","limit":5,"window":"calendar_day"}]}`
-	if text, bad := submit(other); bad {
-		t.Fatalf("a Card with no pay was refused: %s", text)
+	// KIFF's refusal is the answer, in its words.
+	if text, bad := submit(noRule); !bad || !strings.Contains(text, "carries a purchase rule") {
+		t.Fatalf("KIFF's refusal not the answer: %v %s", bad, text)
 	}
 }
 

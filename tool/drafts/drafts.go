@@ -41,45 +41,6 @@ type Tool struct {
 // grant for (the setup agent's planque).
 func (t *Tool) CheckGrants(g tool.Granted) { t.granted = g }
 
-// browserPay matches the action of a hosted or Chrome browser's pay, as
-// planque names the grant's tool: browse_pay, or browse_pay_ and its suffix.
-var browserPay = regexp.MustCompile(`^browse_pay(_[a-z0-9]+)?$`)
-
-// payGrantRefusal says why a Card's grant on a browser's pay can't buy, or ""
-// when none of cards grants a pay, or each such grant can. A pay declares no
-// amount argument: KIFF counts its checkout's signed total, and buys only
-// under a grant that opens money and carries a purchase rule, so a pay
-// granted without one would draft a Card that never buys, and a sum on the
-// pay is refused by KIFF. The rule's own limits are KIFF's to check
-// (validatePurchase): nothing here adds or fills one in.
-func payGrantRefusal(cards []contract.Card) string {
-	for i, c := range cards {
-		for _, g := range c.Grants {
-			action := strings.TrimSpace(g.Action)
-			if !browserPay.MatchString(strings.ToLower(action)) {
-				continue
-			}
-			money := false
-			for _, o := range g.Opens {
-				money = money || o.Class == "money"
-			}
-			switch {
-			case g.Purchase == nil || !money:
-				return fmt.Sprintf("Not submitted: card %d grants %s, which pays a checkout, so its grant opens money (opens [{class: \"money\"}]) and carries a purchase rule "+
-					"(purchase {mode, currency, categories, and the limits the owner gave}). Without one KIFF buys nothing under it. Never put a limit in the taf's instructions instead.", i, action)
-			case len(g.PerActionMax) > 0:
-				return fmt.Sprintf("Not submitted: card %d limits %s with per_action_max, but a pay declares no amount argument: its purchase rule's per_purchase is its limit.", i, action)
-			}
-			for _, a := range c.Aggregates {
-				if strings.HasPrefix(strings.ReplaceAll(a.Quantity, " ", ""), "sum(") {
-					return fmt.Sprintf("Not submitted: card %d grants %s and sums %s, but a pay declares no amount argument: the Card's total is a count, and its purchase rule holds the amounts.", i, action, a.Quantity)
-				}
-			}
-		}
-	}
-	return ""
-}
-
 // grantLister is a planque that lists an agent's grants in every state, with
 // their tools' KIFF names (planque.Tool.AgentGrantTools).
 type grantLister interface {
@@ -405,9 +366,6 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds no grant for agent %q, so it has no app to call. "+
 				"A taf's draft is for the agent its planque grant names (the grant's agent): submit it again under that id, unchanged otherwise.", in.AgentID), IsError: true}, nil
 		}
-	}
-	if why := payGrantRefusal(cards); why != "" {
-		return tool.Result{Text: why, IsError: true}, nil
 	}
 	// Each id goes as the model named it, so a Card the agent holds is
 	// revised. An account keeps the Cards of tafs made before (an Eval's
