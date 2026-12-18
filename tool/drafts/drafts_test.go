@@ -347,6 +347,17 @@ func TestADoorOnlyTafIsDraftedWithNoCard(t *testing.T) {
 	if r := call(newTool(none), `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","cards":[{"id":"reads","grants":[{"action":"read_rows"}]}]}`); !r.IsError {
 		t.Fatalf("a Card for an agent with no grant: %+v", r)
 	}
+	// An older skill's lines on the no_tools path are taken and dropped: KIFF draws a draft's lines, so none is sent.
+	n := len(bodies)
+	if r := call(newTool(none), `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[],"lines":["Mail echo answers mail"]}`); r.IsError {
+		t.Fatalf("a door-only taf with lines: %+v", r)
+	}
+	if len(bodies) != n+1 {
+		t.Fatalf("KIFF got %d drafts, want %d", len(bodies), n+1)
+	}
+	if _, sent := bodies[n]["lines"]; sent {
+		t.Fatalf("lines sent on the no_tools path: %v", bodies[n])
+	}
 }
 
 // run1Card is the Card a taf that buys at a test shop drafts: each purchase
