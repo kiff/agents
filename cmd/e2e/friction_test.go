@@ -193,3 +193,18 @@ func TestAResultsToolsAreNotWordsThePersonRead(t *testing.T) {
 		t.Errorf("the result's own text naming a tool: %q, want it counted", terms)
 	}
 }
+
+// A component whose body isn't an object is placed without its id, never a
+// panic: the report runs once, at the end, and a panic there loses it. A
+// card's terms are placed in key order, the same in every run.
+func TestATermIsPlacedWhateverTheCardsShape(t *testing.T) {
+	events := []session.Event{
+		frictionEvent(t, session.Component, []any{"read_charge"}),
+		frictionEvent(t, session.Component, map[string]any{"id": "c", "b": "create_refund", "a": "create_refund"}),
+	}
+	_, terms := termsIn(events)
+	got := strings.Join(termsWhere(events, terms), "; ")
+	if !strings.Contains(got, "read_charge in card  at [0]") || !strings.Contains(got, "create_refund in card c at a") {
+		t.Errorf("placed: %s", got)
+	}
+}

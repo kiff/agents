@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -179,7 +180,8 @@ func termsWhere(events []session.Event, terms []string) []string {
 		case session.Component:
 			var c any
 			if json.Unmarshal(e.Body, &c) == nil {
-				id, _ := c.(map[string]any)["id"].(string)
+				m, _ := c.(map[string]any)
+				id, _ := m["id"].(string)
 				for _, x := range shownTextAt(c, "") {
 					x.where = "card " + id + " at " + x.where
 					at = append(at, x)
@@ -217,8 +219,9 @@ func shownTextAt(v any, path string) []shownAt {
 		}
 		return out
 	case map[string]any:
+		// By key, so a term's place is the same in every run.
 		var out []shownAt
-		for k, x := range t {
+		for _, k := range slices.Sorted(maps.Keys(t)) {
 			if cardMachinery[k] {
 				continue
 			}
@@ -226,7 +229,7 @@ func shownTextAt(v any, path string) []shownAt {
 			if path != "" {
 				at = path + "." + k
 			}
-			out = append(out, shownTextAt(x, at)...)
+			out = append(out, shownTextAt(t[k], at)...)
 		}
 		return out
 	}
