@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -338,6 +339,25 @@ func TestABenchRunOffTheFakeVendorIsRefused(t *testing.T) {
 	for _, args := range [][]string{{"-bench", "05-refund-ask-past"}, {"-bench", "03-desk-reads-flow", "-desk"}} {
 		if err := run(context.Background(), args, &redacting{w: &bytes.Buffer{}}, other); err == nil || !strings.Contains(err.Error(), "runs only on the fake vendor") {
 			t.Errorf("%v off the fake vendor: %v", args, err)
+		}
+	}
+}
+
+// The run's opening and its grade take the owner's facts from one place,
+// recipeOpeningFor: neither builds the desk's itself, so a payments run is
+// never pointed at the desk or graded on words its owner never said.
+func TestTheOpeningAndTheGradeTakeTheRunsOwnFacts(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := string(src)
+	if n := strings.Count(code, "recipeOpeningFor(t.cfg)"); n != 2 {
+		t.Errorf("recipeOpeningFor(t.cfg) is called %d times in main.go, want 2 (the opening and the grade)", n)
+	}
+	for _, own := range []string{"recipeOpening(*t.cfg.recipe", "recipeFacts(deskOf(t.cfg.vendor))"} {
+		if strings.Contains(code, own) {
+			t.Errorf("main.go builds the desk's facts itself (%s)", own)
 		}
 	}
 }

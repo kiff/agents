@@ -2333,9 +2333,9 @@ func (t *test) grade(ctx context.Context, tafAgent string) error {
 	if r := t.cfg.recipe; r != nil {
 		o.taf = "" // the recipe names no taf: Coach does
 		// The limits are the recipe's words, said once at the start; the facts add where the app is.
-		facts := recipeFacts(deskOf(t.cfg.vendor))
+		// The facts the run opened with (recipeOpeningFor), never another app's.
+		_, facts := recipeOpeningFor(t.cfg)
 		if b := t.cfg.bench; b != nil {
-			facts, _ = benchFacts(b.App, t.cfg.vendor)
 			m.none = b.App == "desk" // the desk has no test or live; payments runs in test
 		}
 		o.facts = []string{r.Body + " " + facts[0], facts[1]}
