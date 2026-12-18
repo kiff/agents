@@ -241,8 +241,9 @@ func wroteFirst(theirs, term string) bool {
 // cardMachinery are a shown card's fields the app never draws as words: its
 // ids, its refs, its state, and the limits it words itself.
 var cardMachinery = map[string]bool{"id": true, "type": true, "grant": true, "draft": true, "waits": true, "tool": true,
-	// A result's tools, and a notice line's, are KIFF's names: the app draws
-	// each by its title, never the name (Eval 50221599093 counted both).
+	// A result's tools, and a notice line's, are KIFF's names: the apps draw
+	// each by its title, or its name in words, never as written (Eval
+	// 50221599093 counted both).
 	"tools": true,
 	"over":  true, "value": true, "agrees": true, "taf": true, "tone": true, "improves": true, "repoints": true,
 	// A rules notice's limits and ways are data the app words itself (a
