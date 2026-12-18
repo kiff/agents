@@ -27,6 +27,9 @@ func reportFriction(log, transcript io.Writer, events []session.Event) {
 	fmt.Fprintln(log, termsLine(counts))
 	if transcript != nil && len(terms) > 0 {
 		fmt.Fprintf(transcript, "internal terms that reached the person: %s\n", strings.Join(terms, ", "))
+		// Where each was shown, so a finding names the field to fix: a card's
+		// id and the key path in it, or Coach's message. Private, as the terms.
+		fmt.Fprintf(transcript, "where they were shown: %s\n", strings.Join(termsWhere(events, terms), "; "))
 	}
 }
 
@@ -161,6 +164,75 @@ func termsIn(events []session.Event) (counts map[string]int, terms []string) {
 	return counts, terms
 }
 
+// termsWhere says where each of terms (termsIn's) was first shown: "<term>
+// in card <id> at <key path>", or "<term> in Coach's message". The same walk
+// as shownText, with the path kept.
+func termsWhere(events []session.Event, terms []string) []string {
+	var at []shownAt
+	for _, e := range events {
+		switch e.Kind {
+		case session.AgentMessage:
+			var b agent.TextBody
+			if json.Unmarshal(e.Body, &b) == nil {
+				at = append(at, shownAt{text: b.Text, where: "Coach's message"})
+			}
+		case session.Component:
+			var c any
+			if json.Unmarshal(e.Body, &c) == nil {
+				id, _ := c.(map[string]any)["id"].(string)
+				for _, x := range shownTextAt(c, "") {
+					x.where = "card " + id + " at " + x.where
+					at = append(at, x)
+				}
+			}
+		}
+	}
+	out := make([]string, 0, len(terms))
+	for _, term := range terms {
+		where := "not found"
+		for _, x := range at {
+			if strings.Contains(x.text, term) {
+				where = x.where
+				break
+			}
+		}
+		out = append(out, term+" in "+where)
+	}
+	return out
+}
+
+// shownAt is a string a card or message shows, and where.
+type shownAt struct{ text, where string }
+
+// shownTextAt is shownText with each string's key path in the card
+// ("tools[0].name").
+func shownTextAt(v any, path string) []shownAt {
+	switch t := v.(type) {
+	case string:
+		return []shownAt{{text: t, where: path}}
+	case []any:
+		var out []shownAt
+		for i, x := range t {
+			out = append(out, shownTextAt(x, fmt.Sprintf("%s[%d]", path, i))...)
+		}
+		return out
+	case map[string]any:
+		var out []shownAt
+		for k, x := range t {
+			if cardMachinery[k] {
+				continue
+			}
+			at := k
+			if path != "" {
+				at = path + "." + k
+			}
+			out = append(out, shownTextAt(x, at)...)
+		}
+		return out
+	}
+	return nil
+}
+
 // wroteFirst says the person wrote term, lowercase, as a whole word.
 func wroteFirst(theirs, term string) bool {
 	return regexp.MustCompile(`(^|[^a-z0-9_])` + regexp.QuoteMeta(term) + `($|[^a-z0-9_])`).MatchString(theirs)
@@ -169,7 +241,10 @@ func wroteFirst(theirs, term string) bool {
 // cardMachinery are a shown card's fields the app never draws as words: its
 // ids, its refs, its state, and the limits it words itself.
 var cardMachinery = map[string]bool{"id": true, "type": true, "grant": true, "draft": true, "waits": true, "tool": true,
-	"over": true, "value": true, "agrees": true, "taf": true, "tone": true, "improves": true, "repoints": true,
+	// A result's tools, and a notice line's, are KIFF's names: the app draws
+	// each by its title, never the name (Eval 50221599093 counted both).
+	"tools": true,
+	"over":  true, "value": true, "agrees": true, "taf": true, "tone": true, "improves": true, "repoints": true,
 	// A rules notice's limits and ways are data the app words itself (a
 	// window of calendar_day is "a day"): never shown as they're written.
 	"quantity": true, "window": true, "per": true, "currency": true, "ways": true}
