@@ -279,3 +279,11 @@ func TestTheFakeVendorIsKnownByAFixedKey(t *testing.T) {
 		}
 	}
 }
+
+// A Card served without "active" is in force for the read-back: it fails
+// closed, never reads a Card it can't place as clean.
+func TestACardWithNoActiveFlagIsInForce(t *testing.T) {
+	if err := benchCleanReadBack([]map[string]any{{"id": "c9"}}, nil); err == nil || !strings.Contains(err.Error(), "Card c9 in force") {
+		t.Fatalf("a Card with no active flag: %v", err)
+	}
+}

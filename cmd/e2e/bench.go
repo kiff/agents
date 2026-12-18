@@ -191,9 +191,11 @@ func (t *test) benchCleanup() error {
 func benchCleanReadBack(cards []map[string]any, grantStatuses map[string]string) error {
 	var left []string
 	for _, c := range cards {
+		// In force unless KIFF says it isn't: active false, or revoked. A Card
+		// served without active counts as in force, so the check fails closed.
 		revoked := c["revoked_at"] != nil
-		active, _ := c["active"].(bool)
-		if active && !revoked {
+		ended := c["active"] == false
+		if !ended && !revoked {
 			left = append(left, fmt.Sprintf("Card %v in force", c["id"]))
 		}
 	}
