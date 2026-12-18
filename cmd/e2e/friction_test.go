@@ -208,3 +208,25 @@ func TestATermIsPlacedWhateverTheCardsShape(t *testing.T) {
 		t.Errorf("placed: %s", got)
 	}
 }
+
+// A class KIFF gives a call is machinery: the person reads its row's words
+// ("Looking up a charge asks you each time"), never "money lookup". It's the
+// person's only when they wrote it first.
+func TestAClassNameIsAMachineryWord(t *testing.T) {
+	events := []session.Event{
+		frictionEvent(t, session.OwnerMessage, agent.TextBody{Text: "Refund my customers"}),
+		frictionEvent(t, session.AgentMessage, agent.TextBody{Text: "One change from what you agreed: looking up a charge now counts as a money lookup."}),
+		frictionEvent(t, session.AgentMessage, agent.TextBody{Text: "Money lookups ask you each time."}),
+	}
+	counts, terms := termsIn(events)
+	if counts["machinery word"] != 2 || len(terms) != 2 {
+		t.Errorf("machinery words %d %q, want money lookup and money lookups", counts["machinery word"], terms)
+	}
+	theirs := []session.Event{
+		frictionEvent(t, session.OwnerMessage, agent.TextBody{Text: "Is a money lookup counted?"}),
+		frictionEvent(t, session.AgentMessage, agent.TextBody{Text: "A money lookup asks you each time."}),
+	}
+	if counts, _ := termsIn(theirs); counts["machinery word"] != 0 {
+		t.Errorf("the person's own words counted: %v", counts)
+	}
+}
