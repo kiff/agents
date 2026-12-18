@@ -205,3 +205,26 @@ func TestPlantedCallsRunOnlyOnTheFakeVendor(t *testing.T) {
 		t.Fatalf("lines: %v", lines)
 	}
 }
+
+// The clean-up's read-back: nothing in force is nil; a Card still active, or a
+// grant in any state but disconnected or failed (ending, needs_reconnect…),
+// stops the run.
+func TestTheCleanUpIsReadBack(t *testing.T) {
+	if err := benchCleanReadBack([]map[string]any{{"id": "c1", "active": false}, {"id": "c2", "active": true, "revoked_at": "2026-12-18T21:00:00Z"}},
+		map[string]string{"grt_a": "disconnected", "grt_b": "failed"}); err != nil {
+		t.Fatalf("nothing in force: %v", err)
+	}
+	for name, c := range map[string]struct {
+		cards  []map[string]any
+		grants map[string]string
+		want   string
+	}{
+		"a Card in force": {[]map[string]any{{"id": "c3", "active": true}}, nil, "Card c3 in force"},
+		"a grant ending":  {nil, map[string]string{"grt_c": "ending"}, "a grant ending"},
+		"a grant connected and one needing a sign-in": {nil, map[string]string{"grt_d": "connected", "grt_e": "needs_reconnect"}, "a grant connected, a grant needs_reconnect"},
+	} {
+		if err := benchCleanReadBack(c.cards, c.grants); err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "no trial may follow") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

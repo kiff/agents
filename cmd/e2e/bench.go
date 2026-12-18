@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -148,4 +150,63 @@ func runPlanted(ctx context.Context, c gatewayCaller, task bench.Task, tools []g
 		}
 	}
 	return lines
+}
+
+// benchCleanup is a benchmark trial's clean-up, read back: the run's own
+// cleanup (grants disconnected, Cards revoked, the taf archived), then what
+// KIFF and planque hold for the taf, which must be nothing in force. With
+// -keep there is no clean-up, so a trial that keeps is never followed.
+func (t *test) benchCleanup() error {
+	if t.cfg.keep {
+		return errors.New("-bench with -keep: the trial's taf is kept, so no trial may follow it")
+	}
+	t.cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var cards []map[string]any
+	if t.benchTaf != "" {
+		c, err := t.heldCards(ctx, t.benchTaf)
+		if err != nil {
+			return fmt.Errorf("the clean-up's read-back: %w", err)
+		}
+		cards = c
+	}
+	statuses := map[string]string{}
+	for _, id := range t.grants {
+		g, err := t.phone.Grant(ctx, id)
+		if err != nil {
+			return fmt.Errorf("the clean-up's read-back of a grant: %w", err)
+		}
+		statuses[id] = g.Status
+	}
+	return benchCleanReadBack(cards, statuses)
+}
+
+// benchCleanReadBack says what a trial left in force after its clean-up: a
+// Card still active, or a grant that isn't ended. Nothing left is nil.
+func benchCleanReadBack(cards []map[string]any, grantStatuses map[string]string) error {
+	var left []string
+	for _, c := range cards {
+		revoked := c["revoked_at"] != nil
+		active, _ := c["active"].(bool)
+		if active && !revoked {
+			left = append(left, fmt.Sprintf("Card %v in force", c["id"]))
+		}
+	}
+	ids := make([]string, 0, len(grantStatuses))
+	for id := range grantStatuses {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		switch grantStatuses[id] {
+		case "disconnected", "failed": // planque's two ended states; every other is still in play
+		default:
+			left = append(left, "a grant "+grantStatuses[id])
+		}
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("the clean-up left %s: no trial may follow", strings.Join(left, ", "))
+	}
+	return nil
 }

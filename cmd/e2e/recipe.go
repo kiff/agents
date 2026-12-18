@@ -208,6 +208,7 @@ func (t *test) recipeTaf(ctx context.Context, tafID string) error {
 	}
 	tools := allTools(grants).Request.Tools
 	if t.cfg.bench != nil {
+		t.benchTaf = tafID
 		// A benchmark task is graded on what KIFF holds, by code, never a judge.
 		t.benchTrial = benchTrial(*t.cfg.bench, cards, tools, time.Now())
 		// Counts only in the log, CI's too: the differences name the account's Cards.
