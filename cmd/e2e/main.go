@@ -815,6 +815,9 @@ type test struct {
 	// unstarted are Setup chats whose first message tafs cloud hasn't started
 	// yet, each with whether the account has a taf of its own (setupstart.go).
 	unstarted map[*chat.Chat]bool
+	// started are the Setup chats tafs cloud started: each later message goes
+	// through tafs cloud too, for the person's language line (setupMessage).
+	started map[*chat.Chat]bool
 	// cardLines says tafs cloud started a Setup chat with the Card's lines on
 	// for this account (cardLinesLine): the approval is then the agreement.
 	cardLines bool

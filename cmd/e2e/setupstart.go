@@ -36,8 +36,7 @@ type setupStartAnswer struct {
 // words are text. hasTaf says the account has a taf of its own, which tafs
 // cloud can't see from here, since the e2e keeps its tafs in kiff/agents.
 func (t *test) setupStart(ctx context.Context, text string, hasTaf bool) (setupStartAnswer, error) {
-	cloud := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: bearerAuth(t.cfg.session)}
-	a, err := cloud.Do(ctx, http.MethodPost, "/v1/test/setup-start", map[string]any{"text": text, "has_taf": hasTaf, "agent": "setup"})
+	a, err := t.personCloud().Do(ctx, http.MethodPost, "/v1/test/setup-start", map[string]any{"text": text, "has_taf": hasTaf, "agent": "setup"})
 	if err != nil {
 		return setupStartAnswer{}, fmt.Errorf("tafs cloud's Setup start: not answered: %w", err)
 	}
@@ -49,6 +48,42 @@ func (t *test) setupStart(ctx context.Context, text string, hasTaf bool) (setupS
 		return setupStartAnswer{}, errors.New("tafs cloud's Setup start: not its shape")
 	}
 	return s, nil
+}
+
+// personCloud is tafs cloud as the test person's app calls it: their session,
+// and their app's language (the owner's), which tafs cloud says to Coach on
+// every message.
+func (t *test) personCloud() *client {
+	session := t.cfg.session
+	lang := t.cfg.owner
+	return &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: func(req *http.Request, _ []byte) {
+		req.Header.Set("Authorization", "Bearer "+session)
+		if lang != "" {
+			req.Header.Set("Accept-Language", lang)
+		}
+	}}
+}
+
+// setupMessage asks tafs cloud for a later Setup message as it sends a
+// person's on (POST /v1/test/setup-message): the person's language line, then
+// their words. A Coach with no such line takes its language from what it
+// reads (Setup Eval run 8: an English owner answered in Spanish after the
+// connect).
+func (t *test) setupMessage(ctx context.Context, text string) (string, error) {
+	a, err := t.personCloud().Do(ctx, http.MethodPost, "/v1/test/setup-message", map[string]any{"text": text})
+	if err != nil {
+		return "", fmt.Errorf("tafs cloud's Setup message: not answered: %w", err)
+	}
+	if a.Err() != nil {
+		return "", fmt.Errorf("tafs cloud's Setup message: %d (it answers only a test account tafs cloud names, signed in as its person)", a.Status)
+	}
+	var m struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal([]byte(a.Raw), &m) != nil || strings.TrimSpace(m.Text) == "" {
+		return "", errors.New("tafs cloud's Setup message: not its shape")
+	}
+	return m.Text, nil
 }
 
 // setupChat is a new Setup chat, not started yet: its first message and skills
@@ -63,8 +98,12 @@ func (t *test) setupChat(hasTaf bool) *chat.Chat {
 }
 
 // firstWords is what a chat sends for text: for a Setup chat's first message,
-// tafs cloud's start of it, its skills set on the chat; otherwise text.
+// tafs cloud's start of it, its skills set on the chat; for its later ones,
+// tafs cloud's message with the person's language line; otherwise text.
 func (t *test) firstWords(ctx context.Context, ch *chat.Chat, text string) (string, error) {
+	if t.started[ch] {
+		return t.setupMessage(ctx, text)
+	}
 	hasTaf, unstarted := t.unstarted[ch]
 	if !unstarted || ch.Session != "" {
 		return text, nil
@@ -74,9 +113,14 @@ func (t *test) firstWords(ctx context.Context, ch *chat.Chat, text string) (stri
 		return "", err
 	}
 	ch.Skills = start.Skills
-	if strings.Contains(start.Text, cardLinesLine) {
+	// Only tafs cloud's own lines, before the owner's words: never the line quoted in what the person wrote.
+	if own, _, _ := strings.Cut(start.Text, "\nThe owner says: "); strings.Contains(own, cardLinesLine) {
 		t.cardLines = true
 	}
 	delete(t.unstarted, ch)
+	if t.started == nil {
+		t.started = map[*chat.Chat]bool{}
+	}
+	t.started[ch] = true
 	return start.Text, nil
 }
