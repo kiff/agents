@@ -933,6 +933,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 			fmt.Fprintln(t.cfg.log, otherAppFirstLine(events))
 			empty = emptyCards(events)
 			unshown = unshownConfirms(events)
+			fmt.Fprintln(t.cfg.log, madeGoodLine(events))
 			// Which check refused the notice before each: the private transcript only.
 			if t.cfg.transcript != nil {
 				for i, why := range unshownBecause(events) {
@@ -947,7 +948,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	}
 	// A confirm whose rules notice was never shown is a step the owner sees fail: never one in a Setup.
 	if unshown > 0 {
-		return fmt.Errorf("%d confirm(s) agreed to a rules notice that was never shown (the notice was refused): a failed step the owner sees", unshown)
+		return fmt.Errorf("%d confirm(s) refused because their rules notice was never shown, and never made once it was: a failed step the owner sees", unshown)
 	}
 	if err := emptyCardsFailure(empty); err != nil {
 		return err
@@ -1111,6 +1112,12 @@ func (t *test) runtime(ctx context.Context, m model.Model) error {
 			return planque.New(base, tenant, key, t.hc).ReadThrough(kiff.New(gateway, key, nil))
 		},
 		Drafts: func(tenant, key string) tool.Tool { return tooldrafts.New(claims, tenant, key) },
+		DomainDraft: func(key string) tool.Tool {
+			if t := tooldrafts.NewDomain(claims, key); t != nil {
+				return t
+			}
+			return nil
+		},
 		// As the Lambda does, on stores in memory: a taf with files (kiff/tafs sets files: true) gets
 		// deliver_file in a run, so it builds and runs here as it does live.
 		DeliverFile: delivered.Tool(runStore),
@@ -1831,15 +1838,6 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 		return false, "", fmt.Errorf("the approval shows the owner %s, not words", raw)
 	}
 	switch {
-	case g.SetupReadsAsk != nil:
-		// Setup's reads asked again on a connected grant (readsagain.go):
-		// approved by the re-ask's own digest, with no sign-in.
-		status, err := t.approveReadsAgain(ctx, g)
-		if err != nil {
-			return false, "", fmt.Errorf("the grant %s: %w", g.ID, err)
-		}
-		*approved = g.ID
-		t.logf("grant %s's reads asked again, approved on the phone: %s", g.ID, status)
 	case g.Status == "connected":
 	case g.Status == "listed":
 		// Connected to look, with no tools yet: there is nothing to approve.
@@ -1999,10 +1997,9 @@ func (t *test) readCard(c component, g grant) (seen approvalSeen, newDraft, rere
 	}
 	t.cardsRead[c.ID] = true
 	newDraft = c.Draft != "" && !slices.Contains(t.draftIDs, c.Draft)
-	readsAgain := g.SetupReadsAsk != nil
-	nothingToDo := (g.Status == "connected" || g.Status == "listed") && !newDraft && !readsAgain
+	nothingToDo := (g.Status == "connected" || g.Status == "listed") && !newDraft
 	again := nothingToDo && slices.ContainsFunc(t.approvals, func(a approvalSeen) bool { return a.Grant == c.Grant })
-	return approvalSeen{Grant: c.Grant, Draft: c.Draft, Key: g.Request.Kind == "api_key", Again: again, ReadsAgain: readsAgain, SignIn: g.SignIn}, newDraft, false
+	return approvalSeen{Grant: c.Grant, Draft: c.Draft, Key: g.Request.Kind == "api_key", Again: again, SignIn: g.SignIn}, newDraft, false
 }
 
 // errAPIReadsCapped stops a suite whose Setup can't read a key app's API

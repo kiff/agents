@@ -15,7 +15,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/scheduler v1.25.4
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.50.4
 	github.com/aws/smithy-go v1.28.6
-	github.com/kiff/cloud/contract v0.0.0-20261218003938-f37dcb1c9c9b
+	github.com/kiff/cloud/contract v0.0.0-20261218170830-3f53e25e98bb
 	golang.org/x/text v0.27.0
 )
 

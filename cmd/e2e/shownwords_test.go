@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -73,6 +74,48 @@ func TestUnshownConfirmsAreCounted(t *testing.T) {
 	}
 	if got := unshownBecause(events[1:2]); len(got) != 1 || got[0] != "" {
 		t.Fatalf("with no refused card before it: %q", got)
+	}
+}
+
+// A confirm refused before its notice was shown, then made once Coach showed
+// the notice, isn't counted: the owner agreed to rules they read (Setup Eval
+// 50259639093: a fixed retry stopped the run before its judges). One never
+// made good is, and so is one made good only for another notice.
+func TestAnUnshownConfirmMadeGoodLaterIsNotCounted(t *testing.T) {
+	refused := func(b agent.OwnRefusedBody) session.Event {
+		raw, _ := json.Marshal(b)
+		return session.Event{Kind: session.OwnRefused, Body: raw}
+	}
+	shown := func(c string) session.Event { return session.Event{Kind: session.Component, Body: json.RawMessage(c)} }
+	confirm := `{"type":"confirm","id":"agree1","text":"Agree?","agrees":"rules1"}`
+	unshown := refused(agent.OwnRefusedBody{Tool: "show", Input: json.RawMessage(confirm), Error: agent.UnshownNotice, ID: "agree1"})
+	notice := shown(`{"type":"notice","id":"rules1","text":"Refunds","rules":[]}`)
+	for name, tc := range map[string]struct {
+		events []session.Event
+		want   int
+	}{
+		"refused notice, refused confirm, then both made": {[]session.Event{refused(agent.OwnRefusedBody{Tool: "show", Error: "a limit takes no currency", ID: "rules1"}), unshown, notice, shown(confirm)}, 0},
+		"made under another id, same notice":              {[]session.Event{unshown, notice, shown(`{"type":"confirm","id":"agree2","text":"Agree?","agrees":"rules1"}`)}, 0},
+		"never made good":                                 {[]session.Event{unshown, notice}, 1},
+		"made with no show between":                       {[]session.Event{unshown, shown(confirm)}, 1},
+		"made after a show of it without rules":           {[]session.Event{unshown, notice, shown(`{"type":"notice","id":"rules1","text":"Asking."}`), shown(confirm)}, 1},
+		"its notice's re-show refused between":            {[]session.Event{unshown, notice, refused(agent.OwnRefusedBody{Tool: "show", Error: "a limit takes no currency", ID: "rules1"}), shown(confirm)}, 1},
+		"an unreadable refused card between":              {[]session.Event{unshown, notice, refused(agent.OwnRefusedBody{Tool: "show", Error: "not a card", IDUnread: true}), shown(confirm)}, 1},
+		"another id's show refused between":               {[]session.Event{unshown, notice, refused(agent.OwnRefusedBody{Tool: "show", Error: "a limit takes no currency", ID: "rules2"}), shown(confirm)}, 0},
+		"its notice shown only before the refusal":        {[]session.Event{notice, unshown, shown(confirm)}, 1},
+		"made good only for another notice":               {[]session.Event{unshown, shown(`{"type":"confirm","id":"agree1","text":"Agree?","agrees":"rules2"}`)}, 1},
+		"made before it, not after":                       {[]session.Event{notice, shown(confirm), unshown}, 1},
+		"its input cut, made good by its id":              {[]session.Event{refused(agent.OwnRefusedBody{Tool: "show", Input: json.RawMessage(`"{\"type\":\"confirm\"…"`), Error: agent.UnshownNotice, ID: "agree1"}), notice, shown(confirm)}, 0},
+	} {
+		if got := unshownConfirms(tc.events); got != tc.want {
+			t.Errorf("%s: %d unshown, want %d", name, got, tc.want)
+		}
+		if got := len(unshownBecause(tc.events)); got != tc.want {
+			t.Errorf("%s: %d reasons, want %d", name, got, tc.want)
+		}
+		if got, want := madeGoodLine(tc.events), fmt.Sprintf("setup confirms refused before their notice was shown, then made: %d", 1-tc.want); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
 	}
 }
 
