@@ -2,6 +2,7 @@ package show
 
 import (
 	"fmt"
+	"github.com/kiff/cloud/contract"
 	"regexp"
 	"slices"
 	"strings"
@@ -168,9 +169,10 @@ type Limit struct {
 var (
 	overs       = []string{"ask", "refuse"}
 	ruleWindows = []string{"call", "calendar_day"}
-	// perWindows are a Card aggregate's windows (tool/drafts): a total for
-	// each item may be over any of them.
-	perWindows   = []string{"calendar_day", "rolling_1h", "rolling_24h", "rolling_7d", "lifetime"}
+	// perWindows are a Card aggregate's windows, as KIFF's Card grammar serves
+	// them (contract.CardGrammar): a total for each item may be over any of
+	// them. Read from KIFF, never copied here.
+	perWindows   = grammarWindows()
 	perPattern   = regexp.MustCompile(`^[A-Za-z0-9_.]{1,64}$`)
 	sumPattern   = regexp.MustCompile(`^sum\([A-Za-z0-9_.]{1,64}\)$`)
 	foldRuleTool = func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
@@ -359,4 +361,13 @@ func checkAgrees(agrees string, options []Option) error {
 		return fmt.Errorf("a confirm that agrees has an option with value %q, which the owner taps to agree", Agree)
 	}
 	return nil
+}
+
+// grammarWindows are the window ids of KIFF's Card grammar, in its order.
+func grammarWindows() []string {
+	var ids []string
+	for _, w := range contract.CardGrammar().Windows {
+		ids = append(ids, w.ID)
+	}
+	return ids
 }
