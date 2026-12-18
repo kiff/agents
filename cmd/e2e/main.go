@@ -1829,15 +1829,6 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 		return false, "", fmt.Errorf("the approval shows the owner %s, not words", raw)
 	}
 	switch {
-	case g.SetupReadsAsk != nil:
-		// Setup's reads asked again on a connected grant (readsagain.go):
-		// approved by the re-ask's own digest, with no sign-in.
-		status, err := t.approveReadsAgain(ctx, g)
-		if err != nil {
-			return false, "", fmt.Errorf("the grant %s: %w", g.ID, err)
-		}
-		*approved = g.ID
-		t.logf("grant %s's reads asked again, approved on the phone: %s", g.ID, status)
 	case g.Status == "connected":
 	case g.Status == "listed":
 		// Connected to look, with no tools yet: there is nothing to approve.
@@ -1997,10 +1988,9 @@ func (t *test) readCard(c component, g grant) (seen approvalSeen, newDraft, rere
 	}
 	t.cardsRead[c.ID] = true
 	newDraft = c.Draft != "" && !slices.Contains(t.draftIDs, c.Draft)
-	readsAgain := g.SetupReadsAsk != nil
-	nothingToDo := (g.Status == "connected" || g.Status == "listed") && !newDraft && !readsAgain
+	nothingToDo := (g.Status == "connected" || g.Status == "listed") && !newDraft
 	again := nothingToDo && slices.ContainsFunc(t.approvals, func(a approvalSeen) bool { return a.Grant == c.Grant })
-	return approvalSeen{Grant: c.Grant, Draft: c.Draft, Key: g.Request.Kind == "api_key", Again: again, ReadsAgain: readsAgain, SignIn: g.SignIn}, newDraft, false
+	return approvalSeen{Grant: c.Grant, Draft: c.Draft, Key: g.Request.Kind == "api_key", Again: again, SignIn: g.SignIn}, newDraft, false
 }
 
 // errAPIReadsCapped stops a suite whose Setup can't read a key app's API

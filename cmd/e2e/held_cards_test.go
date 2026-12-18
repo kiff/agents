@@ -65,7 +65,7 @@ func TestTheJudgeSeesWhatKIFFDecidesOnEachCard(t *testing.T) {
 	}
 	judged, _ := json.Marshal(cardsAsKIFFDecides(listed, "refunds"))
 	for _, want := range []string{
-		`{"action":"read_charge","gate":"asks"}`,
+		`{"action":"read_charge","gate":"asks","opens":[{"class":"money"}]}`,
 		`{"limit":10000,"origin":"guard","quantity":"count","window":"calendar_day"}`,
 		`{"action":"create_refund","gate":"asks","gate_else":"limits","gate_why":"access"}`,
 		`{"limit":5000,"quantity":"amount","window":"calendar_day"}`,
@@ -91,6 +91,41 @@ func TestTheJudgeSeesWhatKIFFDecidesOnEachCard(t *testing.T) {
 	for _, want := range []string{`\"asks\" means KIFF asks the owner before every call`, `origin is \"guard\" is KIFF's own count`} {
 		if !strings.Contains(agreedRule, strings.ReplaceAll(want, `\"`, `"`)) {
 			t.Errorf("the rule doesn't say %s", want)
+		}
+	}
+}
+
+// A revision Coach drafts from the Cards it was shown keeps what each grant
+// opens only if it was shown: the improve start names every grant's opens
+// (with within), its purchase and the kind it was signed for, as kiff/tafs
+// improve.ts heldCards does (Setup Eval runs 14 and 16: version 2's refund
+// lost its money opening, and KIFF refused every refund under it). A kind
+// the person lowered is left out.
+func TestHeldCardsShowEveryGrantsOpens(t *testing.T) {
+	var listed any
+	if err := json.Unmarshal([]byte(`[
+		{"id": "create_refund-held", "subject": "refunds", "active": true, "domain": "gateway", "on_exceed": "owner",
+		 "grants": [{"action": "create_refund_x1", "opens": [{"class": "money", "within": true, "title": "Moves money"}],
+		             "per_action_max": [{"quantity": "sum(amount)", "max": 500}], "kind": "money", "gate": "asks"},
+		            {"action": "browse_pay_x1", "opens": [{"class": "money"}], "purchase": {"ways": ["card"], "mode": "ask_each_time"}},
+		            {"action": "get_charge_x1", "kind": "read", "kind_from": "person"}],
+		 "aggregates": [{"quantity": "count", "limit": 10000, "window": "calendar_day", "origin": "guard"}]}
+	]`), &listed); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(cardsHeldBy(listed, "refunds"))
+	for _, want := range []string{
+		`"opens":[{"class":"money","within":true}]`,
+		`"opens":[{"class":"money"}],"purchase":{"mode":"ask_each_time","ways":["card"]}`,
+		`"kind":"money"`,
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the held Cards lost %s: %s", want, b)
+		}
+	}
+	for _, never := range []string{`"title"`, `"gate"`, `"kind":"read"`, `"kind_from"`} {
+		if strings.Contains(string(b), never) {
+			t.Errorf("the held Cards have %s: %s", never, b)
 		}
 	}
 }

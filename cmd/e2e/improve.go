@@ -501,6 +501,25 @@ func cardsListed(mandates any, agentID string, decided bool) []map[string]any {
 			if len(caps) > 0 {
 				gv["per_action_max"] = caps
 			}
+			// What the grant opens, how it buys and the kind it was signed for,
+			// as kiff/tafs improve.ts heldCards gives them: a revision drafted
+			// without them takes them off, and KIFF then closes the grant's
+			// money calls (Setup Eval runs 14 and 16: version 2's refund lost
+			// its money opening and every refund was refused). A kind the
+			// person lowered is theirs to pick again, so it's left out.
+			var opens []map[string]any
+			for _, o := range asList(g["opens"]) {
+				opens = append(opens, only(o, "class", "argument", "value", "within"))
+			}
+			if len(opens) > 0 {
+				gv["opens"] = opens
+			}
+			if p, ok := g["purchase"].(map[string]any); ok {
+				gv["purchase"] = p
+			}
+			if k, _ := g["kind"].(string); k != "" && g["kind_from"] != "person" {
+				gv["kind"] = k
+			}
 			grants = append(grants, gv)
 		}
 		aggs := []map[string]any{}
