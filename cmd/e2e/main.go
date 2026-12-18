@@ -74,6 +74,7 @@ import (
 	"github.com/kiff/agents/drafts"
 	draftsapi "github.com/kiff/agents/drafts/kiffapi"
 	"github.com/kiff/agents/eval"
+	"github.com/kiff/agents/eval/bench"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/model/anthropic"
 	"github.com/kiff/agents/model/bedrock"
@@ -136,9 +137,10 @@ type config struct {
 	plan                                            *plan   // -plan: what Coach says about an app before its sign-in (planwords.go)
 	route                                           bool    // -route: a watch request reaches the one taf whose job it is (route.go)
 	log                                             io.Writer
-	transcript                                      io.Writer // each step's details, also in CI (-transcript); nil: none
-	recipe                                          *recipe   // -recipe: the owner says a recipe's words alone, on the desk, and the taf is graded against its card
-	accountMarked                                   bool      // E2E_ACCOUNT_MARKED=1: the test account has KIFF's mark (K4 and KIFF's default deny), for -describe
+	transcript                                      io.Writer   // each step's details, also in CI (-transcript); nil: none
+	recipe                                          *recipe     // -recipe: the owner says a recipe's words alone, on the desk, and the taf is graded against its card
+	bench                                           *bench.Task // -bench: the owner says a benchmark task's brief, and what KIFF holds is graded against its state (eval/bench)
+	accountMarked                                   bool        // E2E_ACCOUNT_MARKED=1: the test account has KIFF's mark (K4 and KIFF's default deny), for -describe
 }
 
 // redacting writes what the test says with what it learns (the account,
@@ -285,6 +287,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	routeMode := fs.Bool("route", false, "a request spoken on the watch, by its own way into Coach (route.go): ten synthetic tafs, "+
 		"each request handed to the one taf whose job it is, or to none when none or several could, and a phone chat that never reaches the watch skill. "+
 		"Needs only ANTHROPIC_API_KEY: nothing reaches KIFF, planque or an account. -grade judges what it says when it hands nothing")
+	benchID := fs.String("bench", "", "a setup benchmark task (eval/bench), by its id, with -desk: the owner says its brief alone, unchanged, "+
+		"and the taf's Cards as KIFF holds them are graded against the task's state, field by field; a task whose app has no flow of its own here is not measured")
 	recipeFile := fs.String("recipe", "", "a recipe from kiff/tafs (recipes/<id>.md), with -desk: the owner says its words alone, unchanged, "+
 		"then only where the desk is and that Setup may connect; the run goes on to the taf, whose Card -grade checks against the recipe's card")
 	fs.BoolVar(&cfg.improve, "improve", false, "then the improve case (kiff/tafs#107): Setup makes the taf's next version, a trial shows it, the owner switches, and it runs")
@@ -616,6 +620,29 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		}
 		cfg.replay = &r
 	}
+	if *benchID != "" {
+		task, err := benchTaskByID(*benchID)
+		if err != nil {
+			return err
+		}
+		if _, ok := benchFacts(task.App, ""); !ok {
+			return fmt.Errorf("-bench %s: not measured: the %s app has no setup flow here yet (nothing spent)", task.ID, task.App)
+		}
+		switch {
+		case *recipeFile != "":
+			return errors.New("-bench is a case of its own: no -recipe")
+		case !cfg.desk:
+			return errors.New("-bench runs on the fake vendor's desk, for now: add -desk")
+		case cfg.owner != "en":
+			return errors.New("-bench's briefs are in English: -owner en")
+		case cfg.people || cfg.improve:
+			return errors.New("-bench ends at the taf: -people and -improve are the refunds taf's")
+		case cfg.stripeKey != "":
+			return errors.New("-bench runs against the fake vendor; unset E2E_STRIPE_KEY")
+		}
+		cfg.bench = &task
+		cfg.recipe = &recipe{ID: "bench-" + task.ID, Body: task.Brief}
+	}
 	if *recipeFile != "" {
 		switch {
 		case !cfg.desk:
@@ -826,6 +853,8 @@ type test struct {
 	skillMisses []string
 	// recipeRecord is the taf's Cards and tools, as the recipe's check reads them (-recipe).
 	recipeRecord string
+	// benchTrial is a -bench run's trial, graded on what KIFF holds for the taf.
+	benchTrial bench.Trial
 }
 
 // logf is a detail of a step: in the log for a run by hand only (see
@@ -2364,7 +2393,7 @@ func (t *test) grade(ctx context.Context, tafAgent string) error {
 	checks = append(checks, gradeConnectBar(barRun{asks: asks, toolsAsks: t.toolsAsks, approvals: t.approvals,
 		statements: t.said.statements(), errors: t.errors, dials: t.dials})...)
 	checks, err = withRecipe(checks, t.cfg.recipe, func(r recipe) (eval.CheckResult, error) {
-		return gradeRecipe(ctx, t.cfg.judge, r, t.recipeRecord)
+		return t.recipeGate(ctx, r)
 	})
 	if err != nil {
 		return err

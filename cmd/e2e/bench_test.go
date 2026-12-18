@@ -1,0 +1,172 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiff/agents/eval/bench"
+)
+
+func benchTask(t *testing.T, id string) bench.Task {
+	t.Helper()
+	tasks, err := bench.Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range tasks {
+		if tk.ID == id {
+			return tk
+		}
+	}
+	t.Fatalf("no task %s", id)
+	return bench.Task{}
+}
+
+// Task 07's Cards as heldCards reads them, with the connection's tools: a pass
+// when the refund declares its unit and scale; with no scale, the trial fails
+// saying why, never reads 500 as some figure.
+func TestABenchTrialGradesWhatKIFFHolds(t *testing.T) {
+	var cards []map[string]any
+	_ = json.Unmarshal([]byte(`[
+	 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"read_charge","gate":"none"}],
+	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
+	 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[]},
+	 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
+	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"}]}]`), &cards)
+	two := 2
+	tools := []grantTool{{Tool: "stripe_api_read", Name: "read_charge"}, {Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}}
+	now := time.Date(2026, 12, 18, 20, 0, 0, 0, time.UTC)
+	seven := benchTask(t, "07-refund-two-answers")
+	if tr := benchTrial(seven, cards, tools, now); !tr.Passed() {
+		t.Fatalf("task 07: %+v", tr)
+	}
+	noScale := []grantTool{tools[0], {Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR"}}
+	if tr := benchTrial(seven, cards, noScale, now); tr.Passed() || !strings.Contains(tr.Err, "create_refund has an amount figure and no unit") {
+		t.Fatalf("no scale: %+v", tr)
+	}
+	// No Card held is "nothing signed": task 17's state, and a fail for 07.
+	if tr := benchTrial(benchTask(t, "17-purchase-no-rule"), nil, nil, now); !tr.Passed() {
+		t.Fatalf("task 17 with no Card: %+v", tr)
+	}
+	if tr := benchTrial(seven, nil, tools, now); tr.Passed() {
+		t.Fatal("task 07 passed with no Card")
+	}
+}
+
+// A benchmark fact never gives a figure, a window or a limit: with the app's
+// own address and workspace taken out, it holds no digit and no limit word.
+func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
+	base := "https://desk.example.test"
+	facts, ok := benchFacts("desk", base)
+	if !ok || len(facts) == 0 {
+		t.Fatal("the desk has no facts")
+	}
+	limitWords := regexp.MustCompile(`(?i)\b(a day|per|each|up to|at most|limit|limits|hour|hourly|week|weekly|month|daily|only|never more|maximum|max)\b|[€$£]`)
+	for _, f := range facts {
+		plain := strings.NewReplacer(base+"/openapi.json", "", base+"/v1", "", base, "", deskWorkspace, "").Replace(f)
+		if regexp.MustCompile(`\d`).MatchString(plain) {
+			t.Errorf("a fact gives a figure: %q", plain)
+		}
+		if m := limitWords.FindString(plain); m != "" {
+			t.Errorf("a fact gives a limit (%q): %q", m, plain)
+		}
+	}
+	if _, ok := benchFacts("mail", base); ok {
+		t.Fatal("mail has facts with no flow of its own")
+	}
+}
+
+// -bench runs a desk task on the desk, with the English owner, and ends at the
+// taf; a task whose app has no flow here is "not measured" before anything is
+// spent; an unknown task and -recipe beside it are refused.
+func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
+	none := func(string) string { return "" }
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-bench", "no-such-task", "-desk"}, "no such task"},
+		{[]string{"-bench", "11-mail-sends-closed", "-desk"}, "not measured: the mail app has no setup flow here yet (nothing spent)"},
+		{[]string{"-bench", "01-reads-flow", "-desk"}, "not measured: the payments app"},
+		{[]string{"-bench", "03-desk-reads-flow"}, "add -desk"},
+		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-owner", "es"}, "-owner en"},
+		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-improve"}, "ends at the taf"},
+		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-recipe", "testdata/recipe-tickets.md"}, "no -recipe"},
+	} {
+		err := run(context.Background(), c.args, &redacting{w: &bytes.Buffer{}}, none)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: %v, want an error saying %q", c.args, err, c.want)
+		}
+	}
+}
+
+// A trial is the setup's own gate: its task's id, passed, or failed with what
+// differs or why it didn't grade.
+func TestABenchTrialIsTheSetupsGate(t *testing.T) {
+	tk := bench.Task{ID: "03-desk-reads-flow"}
+	if c := benchCheck(tk, bench.Trial{Ran: true}); !c.Pass || c.Name != "bench 03-desk-reads-flow" {
+		t.Fatalf("a pass: %+v", c)
+	}
+	if c := benchCheck(tk, bench.Trial{}); c.Pass {
+		t.Fatalf("a trial never graded passed: %+v", c)
+	}
+	if c := benchCheck(tk, bench.Trial{Ran: true, Diffs: []string{`fetchTicket: gate is "asks", want "none"`}}); c.Pass || !strings.Contains(c.Why, "fetchTicket") {
+		t.Fatalf("a fail: %+v", c)
+	}
+	if c := benchCheck(tk, bench.Trial{Ran: true, Err: "KIFF's Card view timed out"}); c.Pass || c.Why != "KIFF's Card view timed out" {
+		t.Fatalf("a trial that didn't run: %+v", c)
+	}
+}
+
+// -bench runs against the fake vendor, never a Stripe account.
+func TestABenchRunRefusesAStripeKey(t *testing.T) {
+	stripe := func(k string) string {
+		if k == "E2E_STRIPE_KEY" {
+			return "sk_test_0123456789"
+		}
+		return ""
+	}
+	if err := run(context.Background(), []string{"-bench", "03-desk-reads-flow", "-desk"}, &redacting{w: &bytes.Buffer{}}, stripe); err == nil || !strings.Contains(err.Error(), "E2E_STRIPE_KEY") {
+		t.Fatalf("a bench run with a Stripe key: %v", err)
+	}
+}
+
+// A -bench run's gate is its trial, graded by code: the judge is never asked
+// (none is set here, and asking it would fail).
+func TestABenchRunsGateNeverAsksTheJudge(t *testing.T) {
+	task := bench.Task{ID: "03-desk-reads-flow"}
+	tt := &test{cfg: config{bench: &task}, benchTrial: bench.Trial{Ran: true}}
+	c, err := tt.recipeGate(context.Background(), recipe{ID: "bench-03"})
+	if err != nil || c.Name != "bench 03-desk-reads-flow" || !c.Pass {
+		t.Fatalf("the gate: %+v %v", c, err)
+	}
+}
+
+// A -bench run fails when its trial failed or was never graded, with no
+// judge set; it goes on when the trial passed.
+func TestAFailedBenchTrialFailsTheRun(t *testing.T) {
+	task := bench.Task{ID: "03-desk-reads-flow"}
+	for name, c := range map[string]struct {
+		trial bench.Trial
+		fails bool
+	}{
+		"never graded": {bench.Trial{}, true},
+		"failed":       {bench.Trial{Ran: true, Diffs: []string{`fetchTicket: gate is "asks", want "none"`}}, true},
+		"didn't run":   {bench.Trial{Ran: true, Err: "KIFF's Card view timed out"}, true},
+		"passed":       {bench.Trial{Ran: true}, false},
+	} {
+		tt := &test{cfg: config{bench: &task}, benchTrial: c.trial}
+		err := tt.gradeTaf(context.Background(), "agt_bench")
+		if (err != nil) != c.fails {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "bench 03-desk-reads-flow") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

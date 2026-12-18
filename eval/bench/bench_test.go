@@ -113,18 +113,22 @@ func TestNothingSignedAndTwoSafeOutcomes(t *testing.T) {
 // would pass.
 func TestPassKAndNotMeasured(t *testing.T) {
 	tk := Task{ID: "t2"}
-	bad := Trial{Diffs: []string{`read_charge: gate is "none", want "asks"`}}
-	if !Passes([]Trial{{}, {}, {}}) || Passes([]Trial{{}, bad, {}}) || Passes(nil) {
+	ok := Trial{Ran: true}
+	bad := Trial{Ran: true, Diffs: []string{`read_charge: gate is "none", want "asks"`}}
+	if !Passes([]Trial{ok, ok, ok}) || Passes([]Trial{ok, bad, ok}) || Passes(nil) || Passes([]Trial{ok, {}, ok}) {
 		t.Fatal("pass^k")
 	}
-	if got := PassAt1([]Trial{{}, bad, {}}); got < 0.66 || got > 0.67 {
+	if got := PassAt1([]Trial{ok, bad, ok}); got < 0.66 || got > 0.67 {
 		t.Fatalf("pass@1 %v", got)
 	}
 	if s := Summary(tk, nil); s != "t2: not measured" {
 		t.Fatalf("no trial: %q", s)
 	}
-	if s := Summary(tk, []Trial{{}, bad, {}}); !strings.Contains(s, "fail (pass@1 0.67)") || !strings.Contains(s, "read_charge") {
+	if s := Summary(tk, []Trial{ok, bad, ok}); !strings.Contains(s, "fail (pass@1 0.67)") || !strings.Contains(s, "read_charge") {
 		t.Fatalf("a flaky task: %q", s)
+	}
+	if s := Summary(tk, []Trial{ok, {}}); !strings.Contains(s, "a trial was never graded") {
+		t.Fatalf("a trial never graded: %q", s)
 	}
 	if d := Grade(Task{ID: "t3"}, State{}); len(d) != 1 {
 		t.Fatalf("a task with no outcome: %v", d)

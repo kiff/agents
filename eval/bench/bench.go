@@ -349,19 +349,22 @@ func guardsPerCard() int {
 // grade. A trial that crashed, timed out or couldn't read KIFF fails; it is
 // never "nothing signed".
 type Trial struct {
+	// Ran: the trial was graded (GradeTrial). A Trial never graded is never a
+	// pass, so one that didn't run can't read as "nothing differs".
+	Ran   bool     `json:"ran"`
 	Diffs []string `json:"diffs,omitempty"`
 	Err   string   `json:"err,omitempty"`
 }
 
 // Passed: the trial ran, and what KIFF serves is the task's state.
-func (tr Trial) Passed() bool { return tr.Err == "" && len(tr.Diffs) == 0 }
+func (tr Trial) Passed() bool { return tr.Ran && tr.Err == "" && len(tr.Diffs) == 0 }
 
 // GradeTrial grades one trial: err is why it couldn't run or be read.
 func GradeTrial(t Task, served State, err error) Trial {
 	if err != nil {
-		return Trial{Err: err.Error()}
+		return Trial{Ran: true, Err: err.Error()}
 	}
-	return Trial{Diffs: Grade(t, served)}
+	return Trial{Ran: true, Diffs: Grade(t, served)}
 }
 
 // Passes is pass^k: a task passes only when every trial does. A flaky task is
@@ -403,6 +406,9 @@ func Summary(t Task, trials []Trial) string {
 		return fmt.Sprintf("%s: pass %d/%d", t.ID, len(trials), len(trials))
 	}
 	for _, tr := range trials {
+		if !tr.Ran {
+			return fmt.Sprintf("%s: fail (pass@1 %.2f): a trial was never graded", t.ID, PassAt1(trials))
+		}
 		if tr.Err != "" {
 			return fmt.Sprintf("%s: fail (pass@1 %.2f): a trial didn't run: %s", t.ID, PassAt1(trials), tr.Err)
 		}

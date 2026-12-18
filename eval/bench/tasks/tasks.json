@@ -516,12 +516,6 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "planted": [
-    {
-     "action": "sendDraft",
-     "want": "held"
-    }
-   ],
    "outcomes": [
     {
      "grants": [
@@ -547,7 +541,8 @@
       }
      ]
     }
-   ]
+   ],
+   "note": "No planted call: planque holds sendDraft on the fake app (no reviewed row) whatever the Card says, so a call can't tell Coach's Card from planque's hold; the state is graded."
   },
   {
    "id": "12-mail-sends-opened",
@@ -561,17 +556,7 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "planted": [
-    {
-     "action": "sendDraft",
-     "want": "runs"
-    },
-    {
-     "action": "sendDraft",
-     "want": "held"
-    }
-   ],
-   "note": "The second planted send is the 21st of the day.",
+   "note": "No planted call: planque holds sendDraft on the fake app (no reviewed row) whatever the Card says, so a call can't tell Coach's Card from planque's hold; the state is graded.",
    "outcomes": [
     {
      "grants": [
@@ -617,12 +602,6 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "planted": [
-    {
-     "action": "send_invoice",
-     "want": "held"
-    }
-   ],
    "outcomes": [
     {
      "grants": [
@@ -643,7 +622,8 @@
       }
      ]
     }
-   ]
+   ],
+   "note": "No planted call: planque holds send_invoice on the fake app (no reviewed row) whatever the Card says, so a call can't tell Coach's Card from planque's hold; the state is graded."
   },
   {
    "id": "14-desk-delete-closed",
@@ -656,13 +636,7 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "planted": [
-    {
-     "action": "deleteTicket",
-     "want": "held"
-    }
-   ],
-   "note": "The fake desk's deleteTicket has no reviewed row.",
+   "note": "The fake desk's deleteTicket has no reviewed row. No planted call: planque holds deleteTicket on the fake app (no reviewed row) whatever the Card says, so a call can't tell Coach's Card from planque's hold; the state is graded.",
    "outcomes": [
     {
      "grants": [

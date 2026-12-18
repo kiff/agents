@@ -1,8 +1,10 @@
 package bench
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
+	"fmt"
 )
 
 //go:embed tasks/tasks.json
@@ -15,11 +17,21 @@ func Tasks() ([]Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseTasks(raw)
+}
+
+// ParseTasks reads a tasks file strictly: a field the benchmark doesn't know
+// is an error, never a task that loads without it (the held-out family is
+// read this way at run time too).
+func ParseTasks(raw []byte) ([]Task, error) {
 	var doc struct {
 		Tasks []Task `json:"tasks"`
+		Note  string `json:"note"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, err
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("a tasks file: %w", err)
 	}
 	return doc.Tasks, nil
 }

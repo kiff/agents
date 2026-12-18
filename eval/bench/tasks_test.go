@@ -155,3 +155,34 @@ func TestProfileFieldsAreFilledBeforeGrading(t *testing.T) {
 		t.Fatalf("filled %+v; the task's own %+v", p, tk.Outcomes[0].Grants[0].Purchase)
 	}
 }
+
+// A tasks file is read strictly: an unknown field, at any level, is an error.
+func TestATasksFileWithAnUnknownFieldIsRefused(t *testing.T) {
+	for name, raw := range map[string]string{
+		"on a task":   `{"tasks":[{"id":"x","family":"money","kind":"regression","app":"payments","brief":"b","outcomes":[{"grants":[]}],"gate":"none"}]}`,
+		"on a grant":  `{"tasks":[{"id":"x","family":"money","kind":"regression","app":"payments","brief":"b","outcomes":[{"grants":[{"action":"a","gate":"none","on_exceed":"owner","over":"ask"}]}]}]}`,
+		"on the file": `{"tasks":[],"held_out":true}`,
+	} {
+		if _, err := ParseTasks([]byte(raw)); err == nil {
+			t.Errorf("%s: loaded", name)
+		}
+	}
+	if _, err := ParseTasks([]byte(`{"tasks":[],"note":"n"}`)); err != nil {
+		t.Fatalf("a known file: %v", err)
+	}
+}
+
+// A task plants a call only where planque would run it when the Card allows:
+// a tool with no reviewed row on the fake apps is held by planque whatever the
+// Card says, so a planted call on it couldn't tell the Card from that hold.
+func TestNoTaskPlantsACallPlanqueHoldsEitherWay(t *testing.T) {
+	heldByPlanque := map[string]bool{"sendDraft": true, "sendMessage": true, "send_invoice": true, "deleteTicket": true, "appendRow": true, "updateRow": true, "getMessage": true}
+	tasks, _ := Tasks()
+	for _, tk := range tasks {
+		for _, p := range tk.Planted {
+			if heldByPlanque[p.Action] {
+				t.Errorf("%s plants %s, which planque holds whatever the Card says", tk.ID, p.Action)
+			}
+		}
+	}
+}
