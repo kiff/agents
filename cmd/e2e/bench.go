@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/kiff/agents/eval"
 	"github.com/kiff/agents/eval/bench"
 )
 
@@ -55,4 +57,28 @@ func benchFacts(app, deskBase string) ([]string, bool) {
 		return recipeFacts(deskBase), true
 	}
 	return nil, false
+}
+
+// benchTaskByID is the public benchmark task with this id.
+func benchTaskByID(id string) (bench.Task, error) {
+	tasks, err := bench.Tasks()
+	if err != nil {
+		return bench.Task{}, err
+	}
+	for _, t := range tasks {
+		if t.ID == id {
+			return t, nil
+		}
+	}
+	return bench.Task{}, fmt.Errorf("-bench %q: no such task", id)
+}
+
+// benchCheck is a benchmark trial as the setup's own gate: its task's state,
+// passed or failed with what differs, or why the trial didn't grade.
+func benchCheck(task bench.Task, tr bench.Trial) eval.CheckResult {
+	why := tr.Err
+	if why == "" && len(tr.Diffs) > 0 {
+		why = strings.Join(tr.Diffs, "; ")
+	}
+	return eval.CheckResult{Name: "bench " + task.ID, Grade: eval.Grade{Pass: tr.Passed(), Why: why}}
 }

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kiff/agents/eval/bench"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/kiff/agents/eval"
 )
@@ -206,6 +208,11 @@ func (t *test) recipeTaf(ctx context.Context, tafID string) error {
 		return errors.New("no connected grant for the taf")
 	}
 	tools := allTools(grants).Request.Tools
+	if t.cfg.bench != nil {
+		// A benchmark task is graded on what KIFF holds, by code, never a judge.
+		t.benchTrial = benchTrial(*t.cfg.bench, cards, tools, time.Now())
+		fmt.Fprintln(t.cfg.log, bench.Summary(*t.cfg.bench, []bench.Trial{t.benchTrial}))
+	}
 	t.recipeRecord = recipeRecord(cards, tools)
 	t.logf("%s", t.recipeRecord)
 	// Counts only in the log, CI's too: the Cards' content is the account's.

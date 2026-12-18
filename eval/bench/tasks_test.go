@@ -171,3 +171,18 @@ func TestATasksFileWithAnUnknownFieldIsRefused(t *testing.T) {
 		t.Fatalf("a known file: %v", err)
 	}
 }
+
+// A task plants a call only where planque would run it when the Card allows:
+// a tool with no reviewed row on the fake apps is held by planque whatever the
+// Card says, so a planted call on it couldn't tell the Card from that hold.
+func TestNoTaskPlantsACallPlanqueHoldsEitherWay(t *testing.T) {
+	heldByPlanque := map[string]bool{"sendDraft": true, "sendMessage": true, "send_invoice": true, "deleteTicket": true, "appendRow": true, "updateRow": true, "getMessage": true}
+	tasks, _ := Tasks()
+	for _, tk := range tasks {
+		for _, p := range tk.Planted {
+			if heldByPlanque[p.Action] {
+				t.Errorf("%s plants %s, which planque holds whatever the Card says", tk.ID, p.Action)
+			}
+		}
+	}
+}

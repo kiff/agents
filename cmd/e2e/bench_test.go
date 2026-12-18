@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -76,5 +78,44 @@ func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
 	}
 	if _, ok := benchFacts("mail", base); ok {
 		t.Fatal("mail has facts with no flow of its own")
+	}
+}
+
+// -bench runs a desk task on the desk, with the English owner, and ends at the
+// taf; a task whose app has no flow here is "not measured" before anything is
+// spent; an unknown task and -recipe beside it are refused.
+func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
+	none := func(string) string { return "" }
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-bench", "no-such-task", "-desk"}, "no such task"},
+		{[]string{"-bench", "11-mail-sends-closed", "-desk"}, "not measured: the mail app has no setup flow here yet (nothing spent)"},
+		{[]string{"-bench", "01-reads-flow", "-desk"}, "not measured: the payments app"},
+		{[]string{"-bench", "03-desk-reads-flow"}, "add -desk"},
+		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-owner", "es"}, "-owner en"},
+		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-improve"}, "ends at the taf"},
+		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-recipe", "testdata/recipe-tickets.md"}, "no -recipe"},
+	} {
+		err := run(context.Background(), c.args, &redacting{w: &bytes.Buffer{}}, none)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: %v, want an error saying %q", c.args, err, c.want)
+		}
+	}
+}
+
+// A trial is the setup's own gate: its task's id, passed, or failed with what
+// differs or why it didn't grade.
+func TestABenchTrialIsTheSetupsGate(t *testing.T) {
+	tk := bench.Task{ID: "03-desk-reads-flow"}
+	if c := benchCheck(tk, bench.Trial{}); !c.Pass || c.Name != "bench 03-desk-reads-flow" {
+		t.Fatalf("a pass: %+v", c)
+	}
+	if c := benchCheck(tk, bench.Trial{Diffs: []string{`fetchTicket: gate is "asks", want "none"`}}); c.Pass || !strings.Contains(c.Why, "fetchTicket") {
+		t.Fatalf("a fail: %+v", c)
+	}
+	if c := benchCheck(tk, bench.Trial{Err: "KIFF's Card view timed out"}); c.Pass || c.Why != "KIFF's Card view timed out" {
+		t.Fatalf("a trial that didn't run: %+v", c)
 	}
 }
