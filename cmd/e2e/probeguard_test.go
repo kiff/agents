@@ -14,10 +14,11 @@ import (
 	"github.com/kiff/agents/cmd/internal/testaccount"
 )
 
-// guardKIFF is KIFF's draft preview as kiff/cloud's handlers answer the four
+// guardKIFF is KIFF's draft preview as kiff/cloud's handlers answer the five
 // probes at 70ea0e7b, with its ceiling on accept off or on: a Card with no
-// total refused as bounding nothing, then, with the switch on, a guard where
-// KIFF's rules put none refused; otherwise the Card back as sent. It records
+// total refused as bounding nothing, then, with the switch on, the ceiling's
+// shape unmarked refused (422) and a guard where KIFF's rules put none refused
+// (409); otherwise the Card back as sent. It records
 // every call and each preview's body.
 type guardKIFF struct {
 	on     bool
@@ -44,10 +45,14 @@ func (k *guardKIFF) client(t *testing.T) *testaccount.Client {
 			guarded = guarded || a.(map[string]any)["origin"] == "guard"
 		}
 		pay := strings.Contains(card["id"].(string), "-pay-")
+		reads := strings.HasSuffix(card["id"].(string), "-reads")
 		switch {
 		case len(aggs) == 0:
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": refusedUnbound})
+		case k.on && reads && !guarded:
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": refusedUnmarked + ": send it with origin guard, or set a count of your own"})
 		case k.on && guarded != pay:
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": refusedCeiling + " (count, 10000, calendar_day, origin guard, only where they put it): draft them again as KIFF words them, then sign"})
@@ -123,20 +128,21 @@ func TestTheProbeSendsOnlyPreviewsOfTafsShapes(t *testing.T) {
 		}
 		card := b["cards"].([]any)[0].(map[string]any)
 		grants := card["grants"].([]any)
-		if card["subject"] != probeAgent || card["domain"] != "gateway" || card["on_exceed"] != "owner" || len(grants) != 1 {
+		onExceed := map[bool]string{true: "refuse", false: "owner"}[strings.HasSuffix(card["id"].(string), "-reads")]
+		if card["subject"] != probeAgent || card["domain"] != "gateway" || card["on_exceed"] != onExceed || len(grants) != 1 {
 			t.Errorf("preview %d's Card: %v", i+1, card)
 		}
 		g := grants[0].(map[string]any)
-		want := map[string]string{probePay: "money", probeAct: "irreversible"}[g["action"].(string)]
+		want, known := map[string]string{probePay: "money", probeAct: "irreversible", probeRead: ""}[g["action"].(string)]
 		opens, _ := g["opens"].([]any)
-		if want == "" || len(opens) != 1 || opens[0].(map[string]any)["class"] != want {
+		if !known || (want == "") != (len(opens) == 0) || (want != "" && (len(opens) != 1 || opens[0].(map[string]any)["class"] != want)) {
 			t.Errorf("preview %d's grant: %v", i+1, g)
 		}
 		if _, purchase := g["purchase"]; purchase != (g["action"] == probePay) {
 			t.Errorf("preview %d: only the pay carries a purchase rule: %v", i+1, g)
 		}
 	}
-	for _, name := range []string{probePay, probeAct} {
+	for _, name := range []string{probePay, probeAct, probeRead} {
 		if !strings.Contains(probeContract, "  - name: "+name+"\n") {
 			t.Errorf("the contract lacks %s", name)
 		}

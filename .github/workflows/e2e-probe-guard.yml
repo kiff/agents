@@ -1,10 +1,11 @@
 name: E2E probe guard
 # A one-off read of live KIFF's safety ceiling on accept (KIFF_GUARD_ON_ACCEPT)
-# (cmd/e2e -probe-guard, probeguard.go): four Cards, the browser's pay Card
-# and its fill and click Card each with and without KIFF's guard, sent to
+# (cmd/e2e -probe-guard, probeguard.go): five Cards, the browser's pay Card
+# and its fill and click Card each with and without KIFF's guard, and a Card
+# of reads with the guard's shape unmarked, sent to
 # KIFF's draft preview as the test account's owner. The preview stores
 # nothing and confirms nothing, and its Cards are held by an agent that holds
-# none, over two browser tools the preview's own contract names: nothing in
+# none, over the tools the preview's own contract names: nothing in
 # force is read into them or changed.
 #
 # It prints each answer beside the two KIFF gives with the switch off and on,
@@ -12,7 +13,7 @@ name: E2E probe guard
 # Run it with off before the switch goes on, and with on after: a run with on
 # that fails is the sign to turn the switch off again.
 #
-# By hand only. The log is public: it names the four Cards and KIFF's answers
+# By hand only. The log is public: it names the five Cards and KIFF's answers
 # to them, never an id or a word KIFF read from the account.
 on:
   workflow_dispatch:
@@ -37,7 +38,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Preview the four Cards, as the owner's phone
+      - name: Preview the five Cards, as the owner's phone
         env:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
