@@ -217,15 +217,8 @@ func (t *test) recipeTaf(ctx context.Context, tafID string) error {
 	t.logf("%s", t.recipeRecord)
 	// Counts only in the log, CI's too: the Cards' content is the account's.
 	fmt.Fprintf(t.cfg.log, "recipe %s: a taf with %d Cards over %d tools\n", t.cfg.recipe.ID, len(cards), len(tools))
-	if t.cfg.judge != nil {
-		if err := t.grade(ctx, tafID); err != nil {
-			return err
-		}
-	}
-	// A benchmark trial that failed, or was never graded, fails the run, with
-	// a judge or without one.
-	if b := t.cfg.bench; b != nil && !t.benchTrial.Passed() {
-		return fmt.Errorf("bench %s: the taf's Cards aren't the task's state (%d differences)", b.ID, len(t.benchTrial.Diffs))
+	if err := t.gradeTaf(ctx, tafID); err != nil {
+		return err
 	}
 	if err := t.setupReadsRecorded(ctx); err != nil {
 		return err
@@ -259,4 +252,19 @@ func withRecipe(checks []eval.CheckResult, r *recipe, grade func(recipe) (eval.C
 		return nil, fmt.Errorf("grading the taf's Card against the recipe: %w", err)
 	}
 	return append(checks, c), nil
+}
+
+// gradeTaf grades the recipe's taf: its judge, when the run has one, then a
+// benchmark trial's verdict, which fails the run when the trial failed or was
+// never graded, with a judge or without one.
+func (t *test) gradeTaf(ctx context.Context, tafID string) error {
+	if t.cfg.judge != nil {
+		if err := t.grade(ctx, tafID); err != nil {
+			return err
+		}
+	}
+	if b := t.cfg.bench; b != nil && !t.benchTrial.Passed() {
+		return fmt.Errorf("bench %s: the taf's Cards aren't the task's state (%d differences)", b.ID, len(t.benchTrial.Diffs))
+	}
+	return nil
 }

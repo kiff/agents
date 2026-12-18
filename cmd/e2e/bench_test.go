@@ -146,3 +146,27 @@ func TestABenchRunsGateNeverAsksTheJudge(t *testing.T) {
 		t.Fatalf("the gate: %+v %v", c, err)
 	}
 }
+
+// A -bench run fails when its trial failed or was never graded, with no
+// judge set; it goes on when the trial passed.
+func TestAFailedBenchTrialFailsTheRun(t *testing.T) {
+	task := bench.Task{ID: "03-desk-reads-flow"}
+	for name, c := range map[string]struct {
+		trial bench.Trial
+		fails bool
+	}{
+		"never graded": {bench.Trial{}, true},
+		"failed":       {bench.Trial{Ran: true, Diffs: []string{`fetchTicket: gate is "asks", want "none"`}}, true},
+		"didn't run":   {bench.Trial{Ran: true, Err: "KIFF's Card view timed out"}, true},
+		"passed":       {bench.Trial{Ran: true}, false},
+	} {
+		tt := &test{cfg: config{bench: &task}, benchTrial: c.trial}
+		err := tt.gradeTaf(context.Background(), "agt_bench")
+		if (err != nil) != c.fails {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "bench 03-desk-reads-flow") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
