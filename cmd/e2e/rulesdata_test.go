@@ -101,6 +101,19 @@ func TestRulesInWordsOnlyOrUnnamedFail(t *testing.T) {
 	}
 }
 
+// The run's own knowledge that the lines are on reaches the gate: a start
+// that carried the line grades the approval as the agreement.
+func TestTheRunsCardLinesReachTheGate(t *testing.T) {
+	tt := &test{said: rulesSaid([]shownRule{refundRule()}, component{Type: "approval", ID: "approve-card", Draft: "drf_1"})}
+	if r := tt.rulesChecks()[0]; r.Grade.Pass {
+		t.Errorf("lines off: %+v", r.Grade)
+	}
+	tt.cardLines = true
+	if r := tt.rulesChecks()[0]; !r.Grade.Pass || r.Name != rulesAsData {
+		t.Errorf("lines on: %+v", r.Grade)
+	}
+}
+
 // Where the Card's lines are on, the approval after the notice is the
 // agreement (Setup Eval run 8: notice, then the approval, failed here). The
 // rules still have to be data: lines on doesn't excuse a notice in words alone.

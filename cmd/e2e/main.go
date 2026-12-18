@@ -815,6 +815,9 @@ type test struct {
 	// unstarted are Setup chats whose first message tafs cloud hasn't started
 	// yet, each with whether the account has a taf of its own (setupstart.go).
 	unstarted map[*chat.Chat]bool
+	// started are the Setup chats tafs cloud started: each later message goes
+	// through tafs cloud too, for the person's language line (setupMessage).
+	started map[*chat.Chat]bool
 	// cardLines says tafs cloud started a Setup chat with the Card's lines on
 	// for this account (cardLinesLine): the approval is then the agreement.
 	cardLines bool
@@ -2324,8 +2327,7 @@ func (t *test) grade(ctx context.Context, tafAgent string) error {
 	checks = append(checks, agreed)
 	// The agreed rules as data (draft-the-card@26), and a draft invoice that
 	// says it stays inside: tafs cloud only logs either missing for now.
-	t.said.cardLines = t.cardLines
-	checks = append(checks, gradeRulesAsData(t.said), figuresUnsaid(t.said))
+	checks = append(checks, t.rulesChecks()...)
 	if t.cfg.invoices {
 		checks = append(checks, gradeDraftStaysInside(t.said))
 	}

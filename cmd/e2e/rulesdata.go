@@ -97,6 +97,13 @@ func gradeRulesAsData(s said) eval.CheckResult {
 	return result(eval.Grade{Pass: true})
 }
 
+// rulesChecks are the rules-as-data gate and its figures advice, on what Setup
+// showed, with whether tafs cloud's start turned the Card's lines on.
+func (t *test) rulesChecks() []eval.CheckResult {
+	t.said.cardLines = t.cardLines
+	return []eval.CheckResult{gradeRulesAsData(t.said), figuresUnsaid(t.said)}
+}
+
 // figuresUnsaid is each figure on the agreed notice's rules that its words
 // don't say, in the Card's units or in major units (a hundredth): advice,
 // since formats vary by language, as tafs cloud only logs it.
