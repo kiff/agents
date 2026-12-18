@@ -5,11 +5,14 @@
   "api.auth.in",
   "api.auth.name",
   "api.base",
-  "api.url"
+  "api.url",
+  "q"
  ],
  "POST /v1/accounts/{tenant}/catalog/browser@1/grants": [
   "agent",
+  "agent_name",
   "browser",
+  "browser.acts",
   "browser.chrome_name",
   "browser.currency",
   "browser.driver",
@@ -20,10 +23,17 @@
  ],
  "POST /v1/accounts/{tenant}/catalog/{connector}/grants": [
   "agent",
-  "new_sign_in"
+  "agent_name",
+  "new_sign_in",
+  "session",
+  "setup_reads",
+  "tools"
  ],
  "POST /v1/accounts/{tenant}/catalog/{entry}/grants": [
-  "agent"
+  "agent",
+  "agent_name",
+  "setup_reads",
+  "tools"
  ],
  "POST /v1/accounts/{tenant}/grants": [
   "agent",
@@ -37,6 +47,7 @@
   "kind",
   "reuse",
   "server",
+  "session",
   "tools",
   "tools[].amount_argument",
   "tools[].amount_format",
@@ -62,6 +73,9 @@
   "tools[].unit_lookup.tool"
  ],
  "POST /v1/accounts/{tenant}/grants/{id}/tools": [
+  "profile",
+  "profile.fields",
+  "profile.v",
   "tools",
   "tools[].amount_argument",
   "tools[].amount_scale",
@@ -69,7 +83,10 @@
   "tools[].arguments",
   "tools[].fixed_arguments",
   "tools[].name",
+  "tools[].read_only",
   "tools[].resource_argument",
+  "tools[].resource_path",
+  "tools[].setup_reads",
   "tools[].title",
   "tools[].tool",
   "tools[].unit_lookup",

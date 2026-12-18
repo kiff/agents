@@ -1,6 +1,7 @@
 package planque_test
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/tool/planque"
 )
 
@@ -40,8 +42,22 @@ func TestA5WhatTheConnectToolSendsPlanqueIsPinned(t *testing.T) {
 		`{"action":"request","entry":"browser@1","agent":"buyer-k7q3x9xz","browser":{"sites":["shop.example"],"driver":"extension","chrome_name":"Work"},"tools":[{"tool":"browse_read","title":"Read a page"}]}`,
 		`{"action":"describe","api":{"url":"https://desk.example/openapi.json","base":"https://desk.example/v1","auth":{"in":"header","name":"X-Desk-Key"}}}`,
 		`{"action":"tools","grant":"grt_1","tools":[` + full + `]}`,
+		// The paths each one field travels on alone.
+		`{"action":"describe","api":{"url":"https://desk.example/openapi.json","base":"https://desk.example/v1","auth":{"in":"header","name":"X-Desk-Key"}},"q":"refund a duplicate charge"}`,
+		`{"action":"tools","grant":"grt_1","tools":[` + lookup + `],"profile":{"v":"kiff.profile.v1","fields":[]}}`,
+		`{"action":"request","entry":"stripe","name":"Refunds","taf_name":"Refunds","uses":["create_refund"],"setup_reads":["list_charges"]}`,
+		`{"action":"request","entry":"connector:composio:gmail","name":"Mail","taf_name":"Mail","uses":["send_email"],"setup_reads":["list_emails"],"new_sign_in":true}`,
+		`{"action":"request","entry":"browser@1","name":"Buyer","taf_name":"Buyer","browser":{"sites":["shop.example"],"acts":{"shop.example":["sign_in","submit"]},"driver":"extension","chrome_name":"Work"},"tools":[{"tool":"browse_act","title":"Fill in and click"}]}`,
 	} {
 		call(t, tl, in)
+	}
+	// A new grant carries the chat that asked for it, from the runner, never the model.
+	inChat := run.WithRef(context.Background(), run.Ref{Session: "sess_bench_1"})
+	if _, err := tl.Call(inChat, json.RawMessage(`{"action":"request","server":"https://mcp.example","name":"Refunds","taf_name":"Refunds","tools":[`+lookup+`]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tl.Call(inChat, json.RawMessage(`{"action":"request","entry":"connector:composio:gmail","name":"Mail","taf_name":"Mail","new_sign_in":true}`)); err != nil {
+		t.Fatal(err)
 	}
 	got := sentFields(*seen)
 	b, _ := json.MarshalIndent(got, "", " ")
@@ -109,8 +125,8 @@ func sentFields(seen []string) map[string][]string {
 }
 
 // keyPaths adds every key path under v, at prefix: an object's keys, a list's
-// items as "[]". The keys of a free map (fixed_arguments, arguments) are the
-// operation's own, not planque's, so only the map itself is named.
+// items as "[]". The keys of a free map (fixed_arguments, arguments: the
+// operation's own; acts: a site's) aren't planque's, so only the map is named.
 func keyPaths(v any, prefix string, into map[string]bool) {
 	switch x := v.(type) {
 	case map[string]any:
@@ -120,7 +136,7 @@ func keyPaths(v any, prefix string, into map[string]bool) {
 				p = prefix + "." + k
 			}
 			into[p] = true
-			if k == "fixed_arguments" || k == "arguments" {
+			if k == "fixed_arguments" || k == "arguments" || k == "acts" {
 				continue
 			}
 			keyPaths(sub, p, into)
