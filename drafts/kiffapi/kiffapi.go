@@ -27,7 +27,6 @@ type Client struct {
 var _ drafts.KIFF = (*Client)(nil)
 
 var _ drafts.DomainDrafter = (*Client)(nil)
-var _ drafts.DomainBuilder = (*Client)(nil)
 
 // New returns a client for KIFF's API at base.
 func New(base string, hc *http.Client) *Client {
@@ -134,16 +133,6 @@ func (c *Client) Me(ctx context.Context, key string) (drafts.Me, error) {
 func (c *Client) DomainDraft(ctx context.Context, key, slug string) (drafts.DomainDraft, error) {
 	var out drafts.DomainDraft
 	if err := c.do(ctx, http.MethodPut, "/v1/me/domain/draft?template="+url.QueryEscape(slug), key, nil, &out); err != nil {
-		return drafts.DomainDraft{}, err
-	}
-	return out, nil
-}
-
-// DomainBuilt saves the domain KIFF writes from build-a-domain's walk, sent as
-// the body and nothing else (PUT /v1/me/domain/draft/built).
-func (c *Client) DomainBuilt(ctx context.Context, key string, walk json.RawMessage) (drafts.DomainDraft, error) {
-	var out drafts.DomainDraft
-	if err := c.do(ctx, http.MethodPut, "/v1/me/domain/draft/built", key, walk, &out); err != nil {
 		return drafts.DomainDraft{}, err
 	}
 	return out, nil

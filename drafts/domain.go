@@ -21,11 +21,3 @@ type DomainDraft struct {
 type DomainDrafter interface {
 	DomainDraft(ctx context.Context, key, slug string) (DomainDraft, error)
 }
-
-// DomainBuilder saves a domain KIFF writes from build-a-domain's walk (the
-// person's answers, never YAML) with Coach's key, and answers as
-// DomainDrafter does. It grants nothing until the person reads and
-// activates it.
-type DomainBuilder interface {
-	DomainBuilt(ctx context.Context, key string, walk json.RawMessage) (DomainDraft, error)
-}
