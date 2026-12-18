@@ -802,7 +802,7 @@ func currencyMisplaced(input json.RawMessage) string {
 	var c map[string]json.RawMessage
 	_ = json.Unmarshal(input, &c)
 	// Only a rules notice has rules to send it to.
-	if string(c["type"]) != `"notice"` {
+	if _, rules := c["rules"]; string(c["type"]) != `"notice"` || !rules {
 		return ""
 	}
 	if hasCurrency(input) {

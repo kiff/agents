@@ -131,7 +131,8 @@ func madeGoodLine(events []session.Event) string {
 }
 
 // unshownLeft says whether events[i] is a confirm refused as unshown that no
-// later confirm agreeing to the same notice made good. A confirm's agrees is
+// later confirm agreeing to the same notice made good, that notice shown with
+// its rules after the refusal and before it. A confirm's agrees is
 // read from its kept input; one cut too short to read is matched by its id.
 func unshownLeft(events []session.Event, i int, e session.Event) bool {
 	if e.Kind != session.OwnRefused {
@@ -146,12 +147,25 @@ func unshownLeft(events []session.Event, i int, e session.Event) bool {
 	if refused.ID == "" {
 		refused.ID = b.ID
 	}
+	// Its notice shown after the refusal, before the confirm made good: never a
+	// confirm made with no show between, which the grader is there to catch.
+	shown := map[string]bool{}
 	for _, later := range events[i+1:] {
 		if later.Kind != session.Component {
 			continue
 		}
-		var c struct{ Type, ID, Agrees string }
-		if json.Unmarshal(later.Body, &c) != nil || c.Type != "confirm" || c.Agrees == "" {
+		var c struct {
+			Type, ID, Agrees string
+			Rules            []json.RawMessage
+		}
+		if json.Unmarshal(later.Body, &c) != nil {
+			continue
+		}
+		if c.Type == "notice" {
+			shown[c.ID] = c.Rules != nil
+			continue
+		}
+		if c.Type != "confirm" || c.Agrees == "" || !shown[c.Agrees] {
 			continue
 		}
 		if (refused.Agrees != "" && c.Agrees == refused.Agrees) || (refused.Agrees == "" && refused.ID != "" && c.ID == refused.ID) {

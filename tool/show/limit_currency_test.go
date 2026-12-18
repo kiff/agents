@@ -61,4 +61,8 @@ func TestACurrencyAnywhereButItsRuleIsSentToItsRule(t *testing.T) {
 	if _, err := Parse(json.RawMessage(onConfirm)); err == nil || strings.Contains(err.Error(), "on its rule") {
 		t.Fatalf("a currency on a confirm: %v", err)
 	}
+	plain := `{"type":"notice","id":"n1","tone":"info","text":"Asking.","currency":"EUR"}`
+	if _, err := Parse(json.RawMessage(plain)); err == nil || strings.Contains(err.Error(), "on its rule") {
+		t.Fatalf("a currency on a notice with no rules: %v", err)
+	}
 }
