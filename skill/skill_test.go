@@ -162,3 +162,18 @@ func TestInstructionsThatMapEverySkillAreMapped(t *testing.T) {
 		t.Error("no skills: nothing to map")
 	}
 }
+
+// A definition may name 32 skills: Coach adds one per domain, so the cap
+// bounds only a runaway definition. 32 valid refs are taken; 33 are refused.
+func TestADefinitionNamesUpTo32Skills(t *testing.T) {
+	refs := make([]skill.Ref, 33)
+	for i := range refs {
+		refs[i] = skill.Ref{Name: fmt.Sprintf("skill-%d", i), Version: "1"}
+	}
+	if err := skill.CheckRefs(refs[:32]); err != nil {
+		t.Fatalf("32 skills: %v", err)
+	}
+	if err := skill.CheckRefs(refs); err == nil {
+		t.Fatal("33 skills taken")
+	}
+}

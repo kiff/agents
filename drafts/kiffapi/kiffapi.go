@@ -26,6 +26,8 @@ type Client struct {
 
 var _ drafts.KIFF = (*Client)(nil)
 
+var _ drafts.DomainDrafter = (*Client)(nil)
+
 // New returns a client for KIFF's API at base.
 func New(base string, hc *http.Client) *Client {
 	if hc == nil {
@@ -124,4 +126,14 @@ func (c *Client) Me(ctx context.Context, key string) (drafts.Me, error) {
 	var me drafts.Me
 	err := c.do(ctx, http.MethodGet, "/v1/me", key, nil, &me)
 	return me, err
+}
+
+// DomainDraft saves the standard domain slug as the account's draft, from
+// KIFF's catalogue and never a body (PUT /v1/me/domain/draft?template=).
+func (c *Client) DomainDraft(ctx context.Context, key, slug string) (drafts.DomainDraft, error) {
+	var out drafts.DomainDraft
+	if err := c.do(ctx, http.MethodPut, "/v1/me/domain/draft?template="+url.QueryEscape(slug), key, nil, &out); err != nil {
+		return drafts.DomainDraft{}, err
+	}
+	return out, nil
 }

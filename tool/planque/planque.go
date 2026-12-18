@@ -124,6 +124,8 @@ func (t *Tool) Spec() model.ToolSpec {
 			"A limit on what a write touches (one sheet, one column, one folder) is fixed only on a path you read; one you can't fix is said in the rules notice as \"in its instructions\", never as kept by the connection or the Card. " +
 			"unit_lookup {tool, argument, path} names, for a tool that moves money, the read that says its unit: " +
 			"the read's name (not its vendor tool), its argument that takes the same id, and where the unit is in its answer; KIFF refuses a call in another unit than the Card's. " +
+			"A tool that moves money always names its unit_lookup: planque refuses it without one. " +
+			"An operation reached through a vendor's API tool takes its fields at parameters.<field>, each named as that API's details read lists it (an id, not the path's own word for it). " +
 			"When the vendor has both test and live, the grant says which the sign-in acts in; set up in test first when the owner has it. " +
 			`e.g. {"tool":"post_reply","title":"Reply to a ticket","resource_argument":"ticket","fixed_arguments":{"workspace":"w_1"},` +
 			`"arguments":{"ticket":{"path":"ticket","type":"string","required":true},"body":{"path":"body","type":"string","required":true}}} ` +

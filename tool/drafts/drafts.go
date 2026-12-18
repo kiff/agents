@@ -176,15 +176,16 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"agent_id":{"type":"string","description":"the taf's KIFF agent id"},` +
 			`"label":{"type":"string","description":"the taf's name, at most 100 characters"},` +
 			`"no_tools":{"type":"boolean","description":"true for a taf with no app, which works only from its door: cards is [] and planque holds no grant for the agent"},` +
-			`"lines":{"type":"array","items":{"type":"object"},"description":"the Card's lines, when tafs cloud asks for them: one per category the Cards open plus one unclear line, each {group, category, words}. They go to KIFF beside the Cards, as written"},` +
 			`"cards":{"type":"array","items":{"type":"object"},"description":"the taf's Cards, on the gateway domain, each as KIFF issues it: ` +
 			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
 			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
-			`aggregates (at least one): [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
+			`aggregates?: the owner's totals. KIFF adds its own count only to a Card of reads, of money lookups, of a browser pay, or a held money Card another Card's total bounds: those carry no total when the owner set none. Any other Card carries a total of the owner's, and KIFF refuses it without one. Never write KIFF's own count: [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
-			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one), ` +
-			`origin?: \"guard\" on KIFF's own count only (quantity \"count\", limit 10000, window \"calendar_day\", no per), on that total, never on the Card}], ` +
+			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one)}], ` +
 			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\"}. ` +
+			`on_exceed is the Card's one answer past any of its limits: it goes on the Card, never in a grant, a per_action_max or a total. ` +
+			`Where the agreed rules ask past one figure and refuse past another, those are two Cards on the same action: ` +
+			`one with on_exceed \"owner\" and the figures that ask, one with on_exceed \"refuse\" and the figures that refuse. ` +
 			`max and limit are in the argument's own units, as the call sends it: with the tool's amount_scale 2, 50.00 is 5000; with scale 0, 50. ` +
 			`A grant on a tool that pays a checkout (a browser's browse_pay) is a purchase grant: it opens money (opens [{class: \"money\"}]) and carries ` +
 			`purchase {mode: \"ask_each_time\" (each purchase waits for the owner; the default) or \"within_limits\" (KIFF buys inside every limit and holds the rest for the owner; ` +
@@ -194,7 +195,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`deliver_to: the one address its purchases are delivered to, as the owner gave it: {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}; ` +
 			`KIFF refuses a checkout whose delivery address isn't that one, so a Card that buys carries it, never the taf's instructions; ` +
 			`ways: the ways the owner picked, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\"), as their agreed rule has them: KIFF refuses a purchase in any other way}. ` +
-			`A pay declares no amount argument (KIFF counts its checkout's signed total), so its grant has no per_action_max and no total sums one: its Card's total is a count. ` +
+			`A pay declares no amount argument (KIFF counts its checkout's signed total), so its grant has no per_action_max and no total sums one. ` +
 			`A limit goes on the Card, never in the taf's instructions. ` +
 			`Convert what the owner said into those units, and say it back in theirs."}},` +
 			`"required":["action","agent_id","cards"]}`),
@@ -275,6 +276,41 @@ func underAgent(agent string, card *contract.Card) (string, bool) {
 	return id, true
 }
 
+// nestedOnExceed says where in raw's Cards on_exceed was put inside a grant,
+// one of its per_action_max or a total, where a Card has no place for it: the
+// agreed rules carry an answer per figure, a Card one answer for all of them.
+func nestedOnExceed(raw json.RawMessage) string {
+	var cards []struct {
+		ID         string                       `json:"id"`
+		Grants     []map[string]json.RawMessage `json:"grants"`
+		Aggregates []map[string]json.RawMessage `json:"aggregates"`
+	}
+	if json.Unmarshal(raw, &cards) != nil {
+		return ""
+	}
+	for _, c := range cards {
+		for _, g := range c.Grants {
+			if _, ok := g["on_exceed"]; ok {
+				return "a grant of Card " + strconv.Quote(c.ID)
+			}
+			var per []map[string]json.RawMessage
+			if json.Unmarshal(g["per_action_max"], &per) == nil {
+				for _, m := range per {
+					if _, ok := m["on_exceed"]; ok {
+						return "a per_action_max of Card " + strconv.Quote(c.ID)
+					}
+				}
+			}
+		}
+		for _, a := range c.Aggregates {
+			if _, ok := a["on_exceed"]; ok {
+				return "a total of Card " + strconv.Quote(c.ID)
+			}
+		}
+	}
+	return ""
+}
+
 // cardsOf reads the model's Cards as KIFF takes them (contract.Card): a field the Card has no place for is refused here,
 // with KIFF's own words for it, rather than by KIFF after the round trip. What's submitted is the Cards as read.
 func cardsOf(raw json.RawMessage) ([]contract.Card, string) {
@@ -282,38 +318,16 @@ func cardsOf(raw json.RawMessage) ([]contract.Card, string) {
 	dec.DisallowUnknownFields()
 	var cards []contract.Card
 	if err := dec.Decode(&cards); err != nil {
+		if where := nestedOnExceed(raw); where != "" {
+			return nil, "Not submitted: on_exceed is in " + where + "; nothing was changed. on_exceed goes on the Card itself, once, as its answer past any of its limits. " +
+				"To ask past one figure and refuse past another, write two Cards on the action: one with on_exceed \"owner\" and the figures that ask, one with on_exceed \"refuse\" and the figures that refuse"
+		}
 		if f, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
 			return nil, "Not submitted: unknown field " + f + " in a Card; nothing was changed. Check the field name against the Card (per-action limits are per_action_max)"
 		}
 		return nil, "cards is an array of Cards, each an object with its id"
 	}
 	return cards, ""
-}
-
-// linesOf reads the Card's lines: absent, null or [] is none; otherwise an
-// array of objects, kept as written for KIFF. tafs cloud checks what they say
-// at Approve; this only keeps a malformed value from reaching KIFF.
-func linesOf(raw json.RawMessage) (json.RawMessage, string) {
-	if t := bytes.TrimSpace(raw); len(t) == 0 || string(t) == "null" {
-		return nil, ""
-	}
-	var lines []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &lines); err != nil {
-		return nil, "Not submitted: lines is an array of the Card's lines, each an object {group, category, words}; nothing was changed"
-	}
-	if len(lines) == 0 {
-		return nil, ""
-	}
-	return raw, ""
-}
-
-// withLines puts the Card's lines in KIFF's draft body beside the Cards,
-// when there are any.
-func withLines(body map[string]any, lines json.RawMessage) map[string]any {
-	if lines != nil {
-		body["lines"] = lines
-	}
-	return body
 }
 
 // Call submits the draft. What KIFF refuses comes back as a result the
@@ -325,7 +339,10 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		Label   string          `json:"label"`
 		Cards   json.RawMessage `json:"cards"`
 		NoTools bool            `json:"no_tools"`
-		Lines   json.RawMessage `json:"lines"`
+		// Lines were the Card's lines Coach wrote. KIFF draws them from the Cards now (kiff/cloud#802) and reads none
+		// sent, so they're taken and dropped: a conversation still on an older skill may send them, and the decoder
+		// refuses an unknown field.
+		Lines json.RawMessage `json:"lines"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
@@ -339,17 +356,13 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	if why != "" {
 		return tool.Result{Text: why, IsError: true}, nil
 	}
-	lines, why := linesOf(in.Lines)
-	if why != "" {
-		return tool.Result{Text: why, IsError: true}, nil
-	}
 	// A taf with no app (a door-only taf): an agent with no Card at all, which the owner confirms as it is. Only for
 	// an agent planque holds no grant for, whose taf has no tool to cover: KIFF refuses it for an agent holding Cards.
 	// A taf with no app may carry tafs cloud's two item Cards and nothing else (its own items in the person's Activity,
 	// kiff/tafs#3057): drafted as Cards, never as no_tools, which is a draft with no Card at all.
 	items := onlyItemCards(cards)
 	if in.NoTools && !items {
-		return t.submitNoTools(ctx, in.AgentID, in.Label, cards, lines)
+		return t.submitNoTools(ctx, in.AgentID, in.Label, cards)
 	}
 	// Every tool the taf was given goes on a Card: tafs cloud checks that at
 	// Approve (uncoveredTool, with the Cards in force and the taf's other
@@ -374,7 +387,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	// again under the agent's own name, once each, never a Card it accepted.
 	var renamed []string
 	for {
-		body, _ := json.Marshal(withLines(map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards}, lines))
+		body, _ := json.Marshal(map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards})
 		d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, in.Label))
 		if i := refusedCard(err); i >= 0 && i < len(cards) {
 			if was, ok := underAgent(in.AgentID, &cards[i]); ok {
@@ -408,7 +421,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 // submitNoTools submits a draft for an agent with no Card (KIFF's no_tools): a taf with no app, which works only
 // from its door. Its Cards are none, and planque must hold no grant for the agent, so nothing it could call goes
 // uncovered; when planque can't say, it isn't submitted.
-func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards []contract.Card, lines json.RawMessage) (tool.Result, error) {
+func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards []contract.Card) (tool.Result, error) {
 	if len(cards) > 0 {
 		return tool.Result{Text: "Not submitted: no_tools is a draft with no Card, for a taf with no app. Send cards as [], or leave no_tools out to draft Cards.", IsError: true}, nil
 	}
@@ -421,7 +434,7 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: draft its Cards over that app's tools, without no_tools.", agentID), IsError: true}, nil
 		}
 	}
-	body, _ := json.Marshal(withLines(map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true}, lines))
+	body, _ := json.Marshal(map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true})
 	d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
 	var ke *kiffapi.Error
 	if errors.As(err, &ke) {

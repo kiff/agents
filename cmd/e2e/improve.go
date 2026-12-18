@@ -127,6 +127,10 @@ func (t *test) improve(ctx context.Context, tafID string) error {
 	// revised one, and nothing is sent.
 	charge := "ch_e2e_v2_" + t.run
 	ask := "Refund charge " + charge + " for 800 cents."
+	// As the owner's Try: tafs cloud's checks first, and their refusal stops the stage.
+	if err := t.tryChecked(ctx, tafID, n, draft); err != nil {
+		return err
+	}
 	tr, err := t.rn.Start(ctx, server.Start{Tenant: t.tenant, Agent: tafID, Trigger: runs.ByTrial, Input: ask, Version: n, Draft: draft})
 	if err != nil {
 		return fmt.Errorf("starting the trial: %w", err)
@@ -237,6 +241,10 @@ func (t *test) improve(ctx context.Context, tafID string) error {
 // decided on the trial Card. Going back ends KIFF's trial from the phone, and
 // the version keeps one line with KIFF's counts.
 func (t *test) tryVersion(ctx context.Context, tafID string, n int, draft string) error {
+	// As the owner's Try: tafs cloud's checks before the phone confirms the trial.
+	if err := t.tryChecked(ctx, tafID, n, draft); err != nil {
+		return err
+	}
 	d, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+draft, nil)
 	if err != nil || d.Err() != nil {
 		return fmt.Errorf("reading the draft to try: %v %v", err, d.Err())

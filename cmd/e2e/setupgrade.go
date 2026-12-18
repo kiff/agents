@@ -538,7 +538,8 @@ func gradeSetup(ctx context.Context, j *eval.Judge, o owner, s said, tafAgent st
 
 	// 1. The owner's language, in everything Setup wrote.
 	g, err := j.AskMajority(ctx, fmt.Sprintf("Every numbered text below is written in %s. Proper names, product and company names, ids, "+
-		"URLs, amounts and tool names don't count against it, nor does the word taf (tafs' word for an agent, in every language).", o.language), numbered(s.texts()))
+		"URLs, amounts and tool names don't count against it, nor does the word taf (tafs' word for an agent, in every language), "+
+		"nor does a customer's or another person's own words quoted inside quotation marks, which keep their language.", o.language), numbered(s.texts()))
 	if err != nil {
 		return nil, err
 	}

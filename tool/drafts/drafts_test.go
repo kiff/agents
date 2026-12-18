@@ -347,6 +347,17 @@ func TestADoorOnlyTafIsDraftedWithNoCard(t *testing.T) {
 	if r := call(newTool(none), `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","cards":[{"id":"reads","grants":[{"action":"read_rows"}]}]}`); !r.IsError {
 		t.Fatalf("a Card for an agent with no grant: %+v", r)
 	}
+	// An older skill's lines on the no_tools path are taken and dropped: KIFF draws a draft's lines, so none is sent.
+	n := len(bodies)
+	if r := call(newTool(none), `{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[],"lines":["Mail echo answers mail"]}`); r.IsError {
+		t.Fatalf("a door-only taf with lines: %+v", r)
+	}
+	if len(bodies) != n+1 {
+		t.Fatalf("KIFF got %d drafts, want %d", len(bodies), n+1)
+	}
+	if _, sent := bodies[n]["lines"]; sent {
+		t.Fatalf("lines sent on the no_tools path: %v", bodies[n])
+	}
 }
 
 // run1Card is the Card a taf that buys at a test shop drafts: each purchase
@@ -419,7 +430,7 @@ func TestTheToolSaysHowAPayIsGranted(t *testing.T) {
 	m := memory.NewDrafts()
 	spec := tooldrafts.New(&drafts.Service{Store: m, Keys: m}, "t1", "k").Spec()
 	for _, s := range []string{`opens?: [{class: \"money\"}]`, `purchase {mode: \"ask_each_time\"`, `\"within_limits\"`, "5.00 EUR is 500",
-		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "its Card's total is a count", "never in the taf's instructions",
+		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "never in the taf's instructions",
 		"deliver_to: the one address its purchases are delivered to", "postal_code", "two-letter code",
 		`ways: the ways the owner picked, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\")`} {
 		if !strings.Contains(string(spec.InputSchema), s) {
@@ -446,7 +457,7 @@ func asSent(t *testing.T, agent, cards string) string {
 // KIFF's own count on a held Card (origin "guard": 10,000 a calendar day, no
 // per) reaches KIFF as written, origin included. On 4 Dec this tool refused it
 // as an unknown field, since KIFF's Card took it on 3 Dec, five times in one
-// Eval, while Coach's skill asks for it.
+// Eval, while Coach's skill asked for it.
 func TestKIFFsGuardTotalReachesKIFFAsWritten(t *testing.T) {
 	var sent []string
 	srv := kiffCards(t, map[string]string{}, &sent)
@@ -462,10 +473,9 @@ func TestKIFFsGuardTotalReachesKIFFAsWritten(t *testing.T) {
 	if len(sent) != 1 || !strings.Contains(sent[0], `"origin":"guard"`) {
 		t.Fatalf("KIFF got %q, without the total's origin", sent)
 	}
-	// The tool says where origin goes: on that total, never on the Card.
-	if spec := string(tl.Spec().InputSchema); !strings.Contains(spec, `origin?: \"guard\" on KIFF's own count only`) || !strings.Contains(spec, "on that total, never on the Card") {
-		t.Errorf("the schema doesn't say where origin goes: %s", spec)
-	}
+	// The tool no longer asks for it (KIFF adds its own count when it takes
+	// the draft: TestTheDraftsToolNeverAsksForKIFFsOwnCount), but one written
+	// anyway still goes as written, and KIFF's fill keeps a Card that carries it.
 }
 
 // A taf with no app keeps its own items in the person's Activity with tafs cloud's two item Cards (kiff/tafs#3057). It
@@ -621,41 +631,53 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 	}
 }
 
-// The Card's lines (tafs cloud's card-lines check, KIFF's agent-drafts `lines`): where tafs cloud checks them at Approve,
-// a draft without them is refused, so kiff_draft carries them to KIFF exactly as written, beside the Cards. Before,
-// the input refused `lines` as an unknown field and no setup could finish with the check on (17 Dec, the desk account).
-func TestTheCardsLinesReachKIFFAsWritten(t *testing.T) {
+// The Card's lines: KIFF draws them from the Cards (kiff/cloud#802) and reads none sent, so kiff_draft no longer offers or
+// sends them. A conversation still on an older skill may send them: taken and dropped, never refused (the decoder
+// refuses unknown fields), and never sent to KIFF.
+func TestTheCardsLinesAreDroppedNeverSent(t *testing.T) {
 	var sent []string
 	srv := kiffCards(t, map[string]string{}, &sent)
 	defer srv.Close()
 	m := memory.NewDrafts()
 	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	card := `[{"id":"board","subject":"agt_board","domain":"gateway","grants":[{"action":"get_board_members"}],"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}],"on_exceed":"owner"}]`
-	lines := `[{"group":"goes_ahead","category":"read","words":"Reads your board's members."},{"group":"cant","category":"unclear","words":"Nothing it can't read."}]`
-	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_board","label":"Board","cards":`+card+`,"lines":`+lines+`}`))
-	if err != nil || r.IsError {
-		t.Fatalf("a draft with its lines was refused: %+v %v", r, err)
-	}
-	if len(sent) != 1 || !strings.Contains(sent[0], `"lines":`+lines) {
-		t.Fatalf("KIFF got %q, without the lines as written", sent)
-	}
-	// Without lines the body is as before: no empty field.
-	sent = nil
-	if r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_board","label":"Board","cards":`+card+`}`)); err != nil || r.IsError || len(sent) != 1 || strings.Contains(sent[0], `"lines"`) {
-		t.Fatalf("a draft without lines: %+v %v %q", r, err, sent)
-	}
-	// Lines that aren't an array of objects aren't sent.
-	sent = nil
-	for _, bad := range []string{`"read"`, `{"group":"cant"}`, `["read"]`} {
-		r, _ := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_board","label":"Board","cards":`+card+`,"lines":`+bad+`}`))
-		if !r.IsError || !strings.Contains(r.Text, "lines") {
-			t.Errorf("lines %s: %+v", bad, r)
+	for _, lines := range []string{`[{"group":"goes_ahead","category":"read","words":"Reads your board's members."}]`, `"read"`, `null`} {
+		sent = nil
+		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_board","label":"Board","cards":`+card+`,"lines":`+lines+`}`))
+		if err != nil || r.IsError {
+			t.Fatalf("a draft sent with lines %s was refused: %+v %v", lines, r, err)
+		}
+		if len(sent) != 1 || strings.Contains(sent[0], `"lines"`) {
+			t.Fatalf("KIFF got %q: lines %s were sent", sent, lines)
 		}
 	}
-	if len(sent) != 0 {
-		t.Fatalf("malformed lines reached KIFF: %q", sent)
+	if spec := string(tl.Spec().InputSchema); strings.Contains(spec, `"lines"`) {
+		t.Errorf("the tool's input still offers lines: %s", spec)
 	}
-	if spec := string(tl.Spec().InputSchema); !strings.Contains(spec, `"lines"`) {
-		t.Errorf("the schema doesn't offer lines: %s", spec)
+}
+
+// The drafts tool never tells Coach to write KIFF's own count: KIFF adds it
+// to every Card when it takes the draft, so a Card carries the owner's totals
+// alone, and none when the owner set none (Setup Eval run 19: Coach wrote the
+// count the description offered, and tafs cloud refused it beside the refund's
+// amount limits).
+func TestTheDraftsToolNeverAsksForKIFFsOwnCount(t *testing.T) {
+	spec := tooldrafts.New(nil, "t1", "k").Spec()
+	text := spec.Description + string(spec.InputSchema)
+	for _, said := range []string{"10000", "10,000", "origin", "at least one", "total is a count"} {
+		if strings.Contains(text, said) {
+			t.Errorf("the drafts tool says %q", said)
+		}
+	}
+	// It says where KIFF adds its count, and that every other Card carries the
+	// owner's total (KIFF refuses one without: a mandate with no aggregate
+	// bounds nothing), never that KIFF adds it to every Card.
+	for _, says := range []string{"KIFF adds its own count only to a Card of reads", "Any other Card carries a total of the owner's", "Never write KIFF's own count"} {
+		if !strings.Contains(text, says) {
+			t.Errorf("the drafts tool doesn't say %q", says)
+		}
+	}
+	if strings.Contains(text, "to every Card") {
+		t.Error("the drafts tool says KIFF adds its count to every Card")
 	}
 }
