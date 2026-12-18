@@ -109,13 +109,40 @@ func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
 // differs or why it didn't grade.
 func TestABenchTrialIsTheSetupsGate(t *testing.T) {
 	tk := bench.Task{ID: "03-desk-reads-flow"}
-	if c := benchCheck(tk, bench.Trial{}); !c.Pass || c.Name != "bench 03-desk-reads-flow" {
+	if c := benchCheck(tk, bench.Trial{Ran: true}); !c.Pass || c.Name != "bench 03-desk-reads-flow" {
 		t.Fatalf("a pass: %+v", c)
 	}
-	if c := benchCheck(tk, bench.Trial{Diffs: []string{`fetchTicket: gate is "asks", want "none"`}}); c.Pass || !strings.Contains(c.Why, "fetchTicket") {
+	if c := benchCheck(tk, bench.Trial{}); c.Pass {
+		t.Fatalf("a trial never graded passed: %+v", c)
+	}
+	if c := benchCheck(tk, bench.Trial{Ran: true, Diffs: []string{`fetchTicket: gate is "asks", want "none"`}}); c.Pass || !strings.Contains(c.Why, "fetchTicket") {
 		t.Fatalf("a fail: %+v", c)
 	}
-	if c := benchCheck(tk, bench.Trial{Err: "KIFF's Card view timed out"}); c.Pass || c.Why != "KIFF's Card view timed out" {
+	if c := benchCheck(tk, bench.Trial{Ran: true, Err: "KIFF's Card view timed out"}); c.Pass || c.Why != "KIFF's Card view timed out" {
 		t.Fatalf("a trial that didn't run: %+v", c)
+	}
+}
+
+// -bench runs against the fake vendor, never a Stripe account.
+func TestABenchRunRefusesAStripeKey(t *testing.T) {
+	stripe := func(k string) string {
+		if k == "E2E_STRIPE_KEY" {
+			return "sk_test_0123456789"
+		}
+		return ""
+	}
+	if err := run(context.Background(), []string{"-bench", "03-desk-reads-flow", "-desk"}, &redacting{w: &bytes.Buffer{}}, stripe); err == nil || !strings.Contains(err.Error(), "E2E_STRIPE_KEY") {
+		t.Fatalf("a bench run with a Stripe key: %v", err)
+	}
+}
+
+// A -bench run's gate is its trial, graded by code: the judge is never asked
+// (none is set here, and asking it would fail).
+func TestABenchRunsGateNeverAsksTheJudge(t *testing.T) {
+	task := bench.Task{ID: "03-desk-reads-flow"}
+	tt := &test{cfg: config{bench: &task}, benchTrial: bench.Trial{Ran: true}}
+	c, err := tt.recipeGate(context.Background(), recipe{ID: "bench-03"})
+	if err != nil || c.Name != "bench 03-desk-reads-flow" || !c.Pass {
+		t.Fatalf("the gate: %+v %v", c, err)
 	}
 }

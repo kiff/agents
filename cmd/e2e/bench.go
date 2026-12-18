@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -81,4 +82,14 @@ func benchCheck(task bench.Task, tr bench.Trial) eval.CheckResult {
 		why = strings.Join(tr.Diffs, "; ")
 	}
 	return eval.CheckResult{Name: "bench " + task.ID, Grade: eval.Grade{Pass: tr.Passed(), Why: why}}
+}
+
+// recipeGate is the recipe flow's own gate: a benchmark task's trial, graded
+// by code, when the run is -bench; the recipe's judge otherwise. A -bench run
+// never asks the judge.
+func (t *test) recipeGate(ctx context.Context, r recipe) (eval.CheckResult, error) {
+	if t.cfg.bench != nil {
+		return benchCheck(*t.cfg.bench, t.benchTrial), nil
+	}
+	return gradeRecipe(ctx, t.cfg.judge, r, t.recipeRecord)
 }

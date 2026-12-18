@@ -2393,10 +2393,7 @@ func (t *test) grade(ctx context.Context, tafAgent string) error {
 	checks = append(checks, gradeConnectBar(barRun{asks: asks, toolsAsks: t.toolsAsks, approvals: t.approvals,
 		statements: t.said.statements(), errors: t.errors, dials: t.dials})...)
 	checks, err = withRecipe(checks, t.cfg.recipe, func(r recipe) (eval.CheckResult, error) {
-		if t.cfg.bench != nil {
-			return benchCheck(*t.cfg.bench, t.benchTrial), nil
-		}
-		return gradeRecipe(ctx, t.cfg.judge, r, t.recipeRecord)
+		return t.recipeGate(ctx, r)
 	})
 	if err != nil {
 		return err

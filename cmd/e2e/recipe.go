@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kiff/agents/eval/bench"
 	"os"
 	"regexp"
 	"strings"
@@ -211,7 +210,8 @@ func (t *test) recipeTaf(ctx context.Context, tafID string) error {
 	if t.cfg.bench != nil {
 		// A benchmark task is graded on what KIFF holds, by code, never a judge.
 		t.benchTrial = benchTrial(*t.cfg.bench, cards, tools, time.Now())
-		fmt.Fprintln(t.cfg.log, bench.Summary(*t.cfg.bench, []bench.Trial{t.benchTrial}))
+		// Counts only in the log, CI's too: the differences name the account's Cards.
+		fmt.Fprintf(t.cfg.log, "bench %s: passed %v, %d differences, graded %v\n", t.cfg.bench.ID, t.benchTrial.Passed(), len(t.benchTrial.Diffs), t.benchTrial.Ran)
 	}
 	t.recipeRecord = recipeRecord(cards, tools)
 	t.logf("%s", t.recipeRecord)
@@ -221,6 +221,11 @@ func (t *test) recipeTaf(ctx context.Context, tafID string) error {
 		if err := t.grade(ctx, tafID); err != nil {
 			return err
 		}
+	}
+	// A benchmark trial that failed, or was never graded, fails the run, with
+	// a judge or without one.
+	if b := t.cfg.bench; b != nil && !t.benchTrial.Passed() {
+		return fmt.Errorf("bench %s: the taf's Cards aren't the task's state (%d differences)", b.ID, len(t.benchTrial.Diffs))
 	}
 	if err := t.setupReadsRecorded(ctx); err != nil {
 		return err
