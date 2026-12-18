@@ -21,7 +21,8 @@ const BuiltName = "kiff_domain_built"
 // and the one it leads to, the actions that ask the person first, and the
 // person's own names, by language. Nothing else: no slug, amount, limit or
 // window, so Coach can't set a rule the walk didn't ask the person. KIFF
-// checks the rest (identifiers, bounds, that every name words the domain).
+// checks the rest (an empty walk, identifiers, bounds, that every name words
+// the domain).
 type builtWalk struct {
 	Thing   string                     `json:"thing"`
 	States  []string                   `json:"states"`
@@ -82,7 +83,9 @@ func (t *BuiltTool) Call(ctx context.Context, input json.RawMessage) (tool.Resul
 	var walk builtWalk
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&walk); err != nil || walk.Thing == "" || len(walk.States) == 0 || len(walk.Actions) == 0 || len(walk.Names) == 0 {
+	// The walk's shape alone: what it holds is KIFF's to judge (readWalk), in
+	// its own words.
+	if err := dec.Decode(&walk); err != nil || dec.More() {
 		return tool.Result{Text: "the input must be the walk's answers alone: {thing, states, actions: [{name, from, to}], asks, names}, nothing else: " +
 			"KIFF writes the domain from them", IsError: true, Code: tool.CodeCoachRequest}, nil
 	}

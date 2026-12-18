@@ -24,7 +24,7 @@ func TestABuiltDomainIsSavedFromTheWalkAlone(t *testing.T) {
 	kiff := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		asked = append(asked, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery+" "+r.Header.Get("Authorization")+" body="+string(body))
-		if strings.Contains(string(body), `"thing":"unworded"`) {
+		if strings.Contains(string(body), `"thing":"unworded"`) || strings.Contains(string(body), `"thing":""`) {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":"built_walk_invalid","message":"names.fr can't word this domain: no name for CONFIRM; name the thing, every state and every action in the person's words"}`))
 			return
@@ -61,11 +61,8 @@ func TestABuiltDomainIsSavedFromTheWalkAlone(t *testing.T) {
 		`{"thing":"booking","states":["A"],"actions":[{"name":"B","from":["A"]}],"names":{"en":{}},"yaml":"domain: x"}`,
 		`{"thing":"booking","states":["A"],"actions":[{"name":"B","from":["A"],"amount":5}],"names":{"en":{}}}`,
 		`{"template":"card-refund"}`,
-		`{"thing":"","states":["A"],"actions":[{"name":"B","from":["A"]}],"names":{"en":{}}}`,
-		`{"thing":"booking","states":[],"actions":[{"name":"B","from":["A"]}],"names":{"en":{}}}`,
-		`{"thing":"booking","states":["A"],"actions":[],"names":{"en":{}}}`,
-		`{"thing":"booking","states":["A"],"actions":[{"name":"B","from":["A"]}]}`,
-		`{}`,
+		`{"thing":"booking","states":["A"],"actions":[{"name":"B","from":["A"]}],"names":{"en":{}}} {}`,
+		`not json`,
 	} {
 		r, err := bt.Call(ctx, json.RawMessage(in))
 		if err != nil || !r.IsError || r.Code != tool.CodeCoachRequest {
@@ -74,6 +71,12 @@ func TestABuiltDomainIsSavedFromTheWalkAlone(t *testing.T) {
 	}
 	if len(asked) != 2 {
 		t.Fatalf("a refused input reached KIFF: %q", asked)
+	}
+
+	// An empty walk is KIFF's to refuse, in its words: the tool judges the shape alone.
+	r, err = bt.Call(ctx, json.RawMessage(`{"thing":"","states":[],"actions":[],"names":{}}`))
+	if err != nil || !r.IsError || r.Code == tool.CodeCoachRequest || !strings.HasPrefix(r.Text, "not saved: ") || len(asked) != 3 {
+		t.Fatalf("an empty walk: %+v %v %q", r, err, asked)
 	}
 
 	r, err = bt.Call(ctx, json.RawMessage(strings.Replace(walk, `"thing":"booking"`, `"thing":"unworded"`, 1)))
