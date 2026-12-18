@@ -67,8 +67,10 @@ var (
 	}{
 		{regexp.MustCompile(`/accounts/[^/]+`), "/accounts/{tenant}"},
 		{regexp.MustCompile(`/grants/[^/]+`), "/grants/{id}"},
+		// A provider's app (connector:…) is a request of its own, as is the browser's entry.
+		{regexp.MustCompile(`/catalog/connector:[^/]+/grants`), "/catalog/{connector}/grants"},
 		// The browser's entry is planque's own request, apart from every other entry's.
-		{regexp.MustCompile(`/catalog/(?:[^b/][^/]*|b[^r/][^/]*|br[^o/][^/]*)/grants`), "/catalog/{entry}/grants"},
+		{regexp.MustCompile(`/catalog/(?:[^b{/][^/]*|b[^r/][^/]*|br[^o/][^/]*)/grants`), "/catalog/{entry}/grants"},
 	}
 )
 

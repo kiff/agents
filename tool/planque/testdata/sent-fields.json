@@ -18,9 +18,12 @@
   "tools[].title",
   "tools[].tool"
  ],
- "POST /v1/accounts/{tenant}/catalog/{entry}/grants": [
+ "POST /v1/accounts/{tenant}/catalog/{connector}/grants": [
   "agent",
   "new_sign_in"
+ ],
+ "POST /v1/accounts/{tenant}/catalog/{entry}/grants": [
+  "agent"
  ],
  "POST /v1/accounts/{tenant}/grants": [
   "agent",
