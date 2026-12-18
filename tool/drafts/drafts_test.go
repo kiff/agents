@@ -483,7 +483,7 @@ func asSent(t *testing.T, agent, cards string) string {
 // KIFF's own count on a held Card (origin "guard": 10,000 a calendar day, no
 // per) reaches KIFF as written, origin included. On 4 Dec this tool refused it
 // as an unknown field, since KIFF's Card took it on 3 Dec, five times in one
-// Eval, while Coach's skill asks for it.
+// Eval, while Coach's skill asked for it.
 func TestKIFFsGuardTotalReachesKIFFAsWritten(t *testing.T) {
 	var sent []string
 	srv := kiffCards(t, map[string]string{}, &sent)
@@ -499,10 +499,9 @@ func TestKIFFsGuardTotalReachesKIFFAsWritten(t *testing.T) {
 	if len(sent) != 1 || !strings.Contains(sent[0], `"origin":"guard"`) {
 		t.Fatalf("KIFF got %q, without the total's origin", sent)
 	}
-	// The tool says where origin goes: on that total, never on the Card.
-	if spec := string(tl.Spec().InputSchema); !strings.Contains(spec, `origin?: \"guard\" on KIFF's own count only`) || !strings.Contains(spec, "on that total, never on the Card") {
-		t.Errorf("the schema doesn't say where origin goes: %s", spec)
-	}
+	// The tool no longer asks for it (KIFF adds its own count when it takes
+	// the draft: TestTheDraftsToolNeverAsksForKIFFsOwnCount), but one written
+	// anyway still goes as written, and KIFF's fill keeps a Card that carries it.
 }
 
 // A taf with no app keeps its own items in the person's Activity with tafs cloud's two item Cards (kiff/tafs#3057). It
@@ -694,5 +693,23 @@ func TestTheCardsLinesReachKIFFAsWritten(t *testing.T) {
 	}
 	if spec := string(tl.Spec().InputSchema); !strings.Contains(spec, `"lines"`) {
 		t.Errorf("the schema doesn't offer lines: %s", spec)
+	}
+}
+
+// The drafts tool never tells Coach to write KIFF's own count: KIFF adds it
+// to every Card when it takes the draft, so a Card carries the owner's totals
+// alone, and none when the owner set none (Setup Eval run 19: Coach wrote the
+// count the description offered, and tafs cloud refused it beside the refund's
+// amount limits).
+func TestTheDraftsToolNeverAsksForKIFFsOwnCount(t *testing.T) {
+	spec := tooldrafts.New(nil, "t1", "k").Spec()
+	text := spec.Description + string(spec.InputSchema)
+	for _, said := range []string{"10000", "10,000", "origin", "at least one"} {
+		if strings.Contains(text, said) {
+			t.Errorf("the drafts tool says %q", said)
+		}
+	}
+	if !strings.Contains(text, "KIFF adds its own count") {
+		t.Error("the drafts tool doesn't say KIFF adds its own count")
 	}
 }
