@@ -151,6 +151,18 @@ func unshownLeft(events []session.Event, i int, e session.Event) bool {
 	// confirm made with no show between, which the grader is there to catch.
 	shown := map[string]bool{}
 	for _, later := range events[i+1:] {
+		// A refused show of the id since unshows it, as the agent's own guard reads it.
+		if later.Kind == session.OwnRefused {
+			var r agent.OwnRefusedBody
+			if json.Unmarshal(later.Body, &r) == nil && r.Tool == "show" {
+				if r.IDUnread {
+					clear(shown)
+				} else if r.ID != "" {
+					shown[r.ID] = false
+				}
+			}
+			continue
+		}
 		if later.Kind != session.Component {
 			continue
 		}
