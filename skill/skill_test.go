@@ -162,3 +162,16 @@ func TestInstructionsThatMapEverySkillAreMapped(t *testing.T) {
 		t.Error("no skills: nothing to map")
 	}
 }
+
+// Coach names seventeen skills with KIFF's two domain skills, pick-a-domain
+// and build-a-domain, kept as two as the owner named them: seventeen valid
+// refs are taken.
+func TestCoachsSeventeenSkillsAreTaken(t *testing.T) {
+	seventeen := make([]skill.Ref, 17)
+	for i := range seventeen {
+		seventeen[i] = skill.Ref{Name: fmt.Sprintf("skill-%d", i), Version: "1"}
+	}
+	if err := skill.CheckRefs(seventeen); err != nil {
+		t.Fatalf("seventeen skills: %v", err)
+	}
+}
