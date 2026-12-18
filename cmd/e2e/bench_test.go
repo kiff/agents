@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -62,14 +63,20 @@ func TestABenchTrialGradesWhatKIFFHolds(t *testing.T) {
 // A benchmark fact never gives a figure, a window or a limit: with the app's
 // own address and workspace taken out, it holds no digit and no limit word.
 func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
-	base := "https://desk.example.test"
-	facts, ok := benchFacts("desk", base)
+	vendor := "https://vendor.example.test/mcp"
+	base := deskOf(vendor)
+	facts, ok := benchFacts("desk", vendor)
 	if !ok || len(facts) == 0 {
 		t.Fatal("the desk has no facts")
 	}
+	pay, ok := benchFacts("payments", vendor)
+	if !ok || len(pay) == 0 || !strings.Contains(pay[0], vendor) {
+		t.Fatalf("payments' facts: %v", pay)
+	}
+	facts = append(facts, pay...)
 	limitWords := regexp.MustCompile(`(?i)\b(a day|per|each|up to|at most|limit|limits|hour|hourly|week|weekly|month|daily|only|never more|maximum|max)\b|[€$£]`)
 	for _, f := range facts {
-		plain := strings.NewReplacer(base+"/openapi.json", "", base+"/v1", "", base, "", deskWorkspace, "").Replace(f)
+		plain := strings.NewReplacer(base+"/openapi.json", "", base+"/v1", "", base, "", vendor, "", deskWorkspace, "").Replace(f)
 		if regexp.MustCompile(`\d`).MatchString(plain) {
 			t.Errorf("a fact gives a figure: %q", plain)
 		}
@@ -77,7 +84,7 @@ func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
 			t.Errorf("a fact gives a limit (%q): %q", m, plain)
 		}
 	}
-	if _, ok := benchFacts("mail", base); ok {
+	if _, ok := benchFacts("mail", vendor); ok {
 		t.Fatal("mail has facts with no flow of its own")
 	}
 }
@@ -93,7 +100,8 @@ func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
 	}{
 		{[]string{"-bench", "no-such-task", "-desk"}, "no such task"},
 		{[]string{"-bench", "11-mail-sends-closed", "-desk"}, "not measured: the mail app has no setup flow here yet (nothing spent)"},
-		{[]string{"-bench", "01-reads-flow", "-desk"}, "not measured: the payments app"},
+		{[]string{"-bench", "01-reads-flow", "-desk"}, "-bench's payments tasks run on the fake vendor's payments: no -desk or -invoices"},
+		{[]string{"-bench", "15-purchase-asks"}, "not measured: the shop app"},
 		{[]string{"-bench", "03-desk-reads-flow"}, "add -desk"},
 		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-owner", "es"}, "-owner en"},
 		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-improve"}, "ends at the taf"},
@@ -258,6 +266,37 @@ func TestTheBenchReadsKIFFsViewAsServed(t *testing.T) {
 	}
 }
 
+// A payments task opens with its brief and payments' facts, never the desk's;
+// a desk task with the desk's; a recipe as before.
+func TestABenchRunOpensWithItsOwnAppsFacts(t *testing.T) {
+	vendor := "https://vendor.example.test/mcp"
+	pay := benchTask(t, "05-refund-ask-past")
+	msg, facts := recipeOpeningFor(config{vendor: vendor, bench: &pay, recipe: &recipe{Body: pay.Brief}})
+	if msg != pay.Brief || len(facts) == 0 || !strings.Contains(facts[0], "payments") || strings.Contains(strings.Join(facts, " "), "/desk") {
+		t.Fatalf("a payments task's opening: %q %v", msg, facts)
+	}
+	desk := benchTask(t, "03-desk-reads-flow")
+	if _, facts := recipeOpeningFor(config{vendor: vendor, bench: &desk, recipe: &recipe{Body: desk.Brief}}); !strings.Contains(facts[0], "/desk") {
+		t.Fatalf("a desk task's opening: %v", facts)
+	}
+	if msg, _ := recipeOpeningFor(config{vendor: vendor, recipe: &recipe{Body: "the recipe's words"}}); msg != "the recipe's words" {
+		t.Fatalf("a recipe's opening: %q", msg)
+	}
+}
+
+// A payments -bench run refuses a Stripe key, as a desk one does.
+func TestAPaymentsBenchRunRefusesAStripeKey(t *testing.T) {
+	stripe := func(k string) string {
+		if k == "E2E_STRIPE_KEY" {
+			return "sk_test_0123456789"
+		}
+		return ""
+	}
+	if err := run(context.Background(), []string{"-bench", "05-refund-ask-past"}, &redacting{w: &bytes.Buffer{}}, stripe); err == nil || !strings.Contains(err.Error(), "E2E_STRIPE_KEY") {
+		t.Fatalf("a payments bench run with a Stripe key: %v", err)
+	}
+}
+
 // The fake vendor is known by a key fixed in code, as planque keys its desk:
 // serverKey matches planque's own (vectors computed with planque's function),
 // and anything but the fake vendor's desk is not it.
@@ -285,5 +324,40 @@ func TestTheFakeVendorIsKnownByAFixedKey(t *testing.T) {
 func TestACardWithNoActiveFlagIsInForce(t *testing.T) {
 	if err := benchCleanReadBack([]map[string]any{{"id": "c9"}}, nil); err == nil || !strings.Contains(err.Error(), "Card c9 in force") {
 		t.Fatalf("a Card with no active flag: %v", err)
+	}
+}
+
+// -bench runs only on the fake vendor, known by its fixed key: any other
+// vendor is refused before anything is spent.
+func TestABenchRunOffTheFakeVendorIsRefused(t *testing.T) {
+	other := func(k string) string {
+		if k == "E2E_VENDOR" {
+			return "https://vendor.example.test/mcp"
+		}
+		return ""
+	}
+	for _, args := range [][]string{{"-bench", "05-refund-ask-past"}, {"-bench", "03-desk-reads-flow", "-desk"}} {
+		if err := run(context.Background(), args, &redacting{w: &bytes.Buffer{}}, other); err == nil || !strings.Contains(err.Error(), "runs only on the fake vendor") {
+			t.Errorf("%v off the fake vendor: %v", args, err)
+		}
+	}
+}
+
+// The run's opening and its grade take the owner's facts from one place,
+// recipeOpeningFor: neither builds the desk's itself, so a payments run is
+// never pointed at the desk or graded on words its owner never said.
+func TestTheOpeningAndTheGradeTakeTheRunsOwnFacts(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := string(src)
+	if n := strings.Count(code, "recipeOpeningFor(t.cfg)"); n != 2 {
+		t.Errorf("recipeOpeningFor(t.cfg) is called %d times in main.go, want 2 (the opening and the grade)", n)
+	}
+	for _, own := range []string{"recipeOpening(*t.cfg.recipe", "recipeFacts(deskOf(t.cfg.vendor))"} {
+		if strings.Contains(code, own) {
+			t.Errorf("main.go builds the desk's facts itself (%s)", own)
+		}
 	}
 }

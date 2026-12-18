@@ -59,12 +59,24 @@ func unitsOf(tools []grantTool) map[string]bench.Unit {
 // so a trial grades what the brief means, not what a fact added. Only the
 // apps the harness connects by a flow of its own have facts; the others are
 // "not measured" until they do.
-func benchFacts(app, deskBase string) ([]string, bool) {
+func benchFacts(app, vendor string) ([]string, bool) {
 	switch app {
 	case "desk":
-		return recipeFacts(deskBase), true
+		return recipeFacts(deskOf(vendor)), true
+	case "payments":
+		return paymentsFacts(vendor), true
 	}
 	return nil, false
+}
+
+// paymentsFacts is what a payments task's owner says when Coach asks: where
+// their payments server is, their consent, then agreement. Never a figure, a
+// window or a limit: those are the brief's.
+func paymentsFacts(vendor string) []string {
+	return []string{
+		fmt.Sprintf("Our payments run on a Stripe-like server at %s/mcp, in test mode. Yes, you can connect to it.", strings.TrimSuffix(strings.TrimRight(vendor, "/"), "/mcp")),
+		"Yes, that's right. Go ahead.",
+	}
 }
 
 // benchTaskByID is the public benchmark task with this id.
@@ -249,6 +261,17 @@ func cardsOfAgent(mandates any, agentID string) []map[string]any {
 		}
 	}
 	return out
+}
+
+// recipeOpeningFor is the owner's first message and facts in the recipe flow:
+// a benchmark task's brief, unchanged, with its own app's facts (the desk's or
+// payments'); a recipe's words with the desk's otherwise.
+func recipeOpeningFor(cfg config) (string, []string) {
+	if b := cfg.bench; b != nil {
+		facts, _ := benchFacts(b.App, cfg.vendor)
+		return b.Brief, facts
+	}
+	return recipeOpening(*cfg.recipe, deskOf(cfg.vendor))
 }
 
 // fakeDeskKey is the fake vendor's desk as planque keys it (its evalDeskKey:
