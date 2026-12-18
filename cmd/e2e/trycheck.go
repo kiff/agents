@@ -19,16 +19,17 @@ import (
 
 // tryRefusal is tafs cloud's refusal of a version's trial: its code and words.
 type tryRefusal struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code  string `json:"code"`
+	Error string `json:"error"`
 }
 
-// tryChecked asks tafs cloud whether version n of taf, under the KIFF draft,
+// tryChecked asks tafs cloud whether version n of the taf whose agent is
+// agent, under the KIFF draft (its id: tafs cloud reads its Cards from KIFF),
 // may be tried: nil when it may, an error naming tafs cloud's code when it
 // refuses, and an error when tafs cloud doesn't answer.
-func (t *test) tryChecked(ctx context.Context, taf string, n int, draft string) error {
+func (t *test) tryChecked(ctx context.Context, agent string, n int, draft string) error {
 	cloud := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: bearerAuth(t.cfg.session)}
-	a, err := cloud.Do(ctx, http.MethodPost, "/v1/test/try", map[string]any{"taf": taf, "n": n, "draft": draft})
+	a, err := cloud.Do(ctx, http.MethodPost, "/v1/test/try", map[string]any{"agent": agent, "n": n, "draft": draft})
 	if err != nil {
 		return fmt.Errorf("tafs cloud's Try for version %d: not answered: %w", n, err)
 	}
@@ -38,7 +39,7 @@ func (t *test) tryChecked(ctx context.Context, taf string, n int, draft string) 
 		if r.Code == "" {
 			r.Code = "unnamed"
 		}
-		return fmt.Errorf("tafs cloud's Try refused version %d (%s): %s", n, r.Code, r.Message)
+		return fmt.Errorf("tafs cloud's Try refused version %d (%s): %s", n, r.Code, r.Error)
 	}
 	if a.Err() != nil {
 		return fmt.Errorf("tafs cloud's Try for version %d: %d (it answers only a test account tafs cloud names, signed in as its person)", n, a.Status)

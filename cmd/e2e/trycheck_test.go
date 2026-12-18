@@ -31,17 +31,17 @@ func TestATrialAsksTafsCloudsTryFirst(t *testing.T) {
 	tt := &test{tenant: "t1", hc: cloud.Client(), cfg: config{log: io.Discard, cloud: cloud.URL, session: "person-session"}}
 	ctx := context.Background()
 
-	answer = func(w http.ResponseWriter) { _ = json.NewEncoder(w).Encode(map[string]any{"draft": "d_1"}) }
+	answer = func(w http.ResponseWriter) { _ = json.NewEncoder(w).Encode(map[string]any{"ok": true}) }
 	if err := tt.tryChecked(ctx, "taf_1", 2, "d_1"); err != nil {
 		t.Fatalf("tafs cloud's yes: %v", err)
 	}
-	if len(asked) != 1 || asked[0]["taf"] != "taf_1" || asked[0]["n"] != float64(2) || asked[0]["draft"] != "d_1" {
+	if len(asked) != 1 || asked[0]["agent"] != "taf_1" || asked[0]["n"] != float64(2) || asked[0]["draft"] != "d_1" {
 		t.Fatalf("asked tafs cloud: %v", asked)
 	}
 
 	answer = func(w http.ResponseWriter) {
 		w.WriteHeader(http.StatusConflict)
-		_ = json.NewEncoder(w).Encode(map[string]any{"code": "money_write_closed", "message": "the version closes a money write the live Card opens"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": "money_write_closed", "error": "the version closes a money write the live Card opens"})
 	}
 	err := tt.tryChecked(ctx, "taf_1", 2, "d_1")
 	if err == nil || !strings.Contains(err.Error(), "refused version 2 (money_write_closed)") || !strings.Contains(err.Error(), "closes a money write") {
