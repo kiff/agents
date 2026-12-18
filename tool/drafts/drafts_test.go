@@ -658,41 +658,27 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 	}
 }
 
-// The Card's lines (tafs cloud's card-lines check, KIFF's agent-drafts `lines`): where tafs cloud checks them at Approve,
-// a draft without them is refused, so kiff_draft carries them to KIFF exactly as written, beside the Cards. Before,
-// the input refused `lines` as an unknown field and no setup could finish with the check on (17 Dec, the desk account).
-func TestTheCardsLinesReachKIFFAsWritten(t *testing.T) {
+// The Card's lines: KIFF draws them from the Cards (kiff/cloud#802) and reads none sent, so kiff_draft no longer offers or
+// sends them. A conversation still on an older skill may send them: taken and dropped, never refused (the decoder
+// refuses unknown fields), and never sent to KIFF.
+func TestTheCardsLinesAreDroppedNeverSent(t *testing.T) {
 	var sent []string
 	srv := kiffCards(t, map[string]string{}, &sent)
 	defer srv.Close()
 	m := memory.NewDrafts()
 	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	card := `[{"id":"board","subject":"agt_board","domain":"gateway","grants":[{"action":"get_board_members"}],"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}],"on_exceed":"owner"}]`
-	lines := `[{"group":"goes_ahead","category":"read","words":"Reads your board's members."},{"group":"cant","category":"unclear","words":"Nothing it can't read."}]`
-	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_board","label":"Board","cards":`+card+`,"lines":`+lines+`}`))
-	if err != nil || r.IsError {
-		t.Fatalf("a draft with its lines was refused: %+v %v", r, err)
-	}
-	if len(sent) != 1 || !strings.Contains(sent[0], `"lines":`+lines) {
-		t.Fatalf("KIFF got %q, without the lines as written", sent)
-	}
-	// Without lines the body is as before: no empty field.
-	sent = nil
-	if r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_board","label":"Board","cards":`+card+`}`)); err != nil || r.IsError || len(sent) != 1 || strings.Contains(sent[0], `"lines"`) {
-		t.Fatalf("a draft without lines: %+v %v %q", r, err, sent)
-	}
-	// Lines that aren't an array of objects aren't sent.
-	sent = nil
-	for _, bad := range []string{`"read"`, `{"group":"cant"}`, `["read"]`} {
-		r, _ := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_board","label":"Board","cards":`+card+`,"lines":`+bad+`}`))
-		if !r.IsError || !strings.Contains(r.Text, "lines") {
-			t.Errorf("lines %s: %+v", bad, r)
+	for _, lines := range []string{`[{"group":"goes_ahead","category":"read","words":"Reads your board's members."}]`, `"read"`, `null`} {
+		sent = nil
+		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_board","label":"Board","cards":`+card+`,"lines":`+lines+`}`))
+		if err != nil || r.IsError {
+			t.Fatalf("a draft sent with lines %s was refused: %+v %v", lines, r, err)
+		}
+		if len(sent) != 1 || strings.Contains(sent[0], `"lines"`) {
+			t.Fatalf("KIFF got %q: lines %s were sent", sent, lines)
 		}
 	}
-	if len(sent) != 0 {
-		t.Fatalf("malformed lines reached KIFF: %q", sent)
-	}
-	if spec := string(tl.Spec().InputSchema); !strings.Contains(spec, `"lines"`) {
-		t.Errorf("the schema doesn't offer lines: %s", spec)
+	if spec := string(tl.Spec().InputSchema); strings.Contains(spec, `"lines"`) {
+		t.Errorf("the tool's input still offers lines: %s", spec)
 	}
 }
