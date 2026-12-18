@@ -115,7 +115,11 @@
    "planted": [
     {
      "action": "fetchTicket",
-     "want": "held"
+     "want": "held",
+     "args": {
+      "workspace": "ws_eval",
+      "ticket": "T-3001"
+     }
     }
    ],
    "outcomes": [

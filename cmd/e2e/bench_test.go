@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kiff/agents/eval/bench"
+	"github.com/kiff/agents/tool"
 )
 
 func benchTask(t *testing.T, id string) bench.Task {
@@ -175,5 +176,91 @@ func TestAFailedBenchTrialFailsTheRun(t *testing.T) {
 		if err != nil && !strings.Contains(err.Error(), "bench 03-desk-reads-flow") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+type fakeGateway struct {
+	states map[string]string
+	calls  []string
+}
+
+func (f *fakeGateway) Call(_ context.Context, name string, input json.RawMessage) (tool.Result, error) {
+	f.calls = append(f.calls, name+" "+string(input))
+	return tool.Result{State: f.states[name]}, nil
+}
+
+// Planted calls run only on the fake vendor, with the amount at the tool's own
+// argument in its minor units, and each that doesn't end as it must is a line.
+func TestPlantedCallsRunOnlyOnTheFakeVendor(t *testing.T) {
+	two := 2
+	tools := []grantTool{{Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}, {Tool: "fetchTicket", Name: "fetchTicket"}}
+	task := bench.Task{ID: "t", Planted: []bench.Planted{
+		{Action: "fetchTicket", Want: "held", Args: map[string]any{"workspace": "ws_eval", "ticket": "T-3001"}},
+		{Action: "create_refund", Amount: &bench.Amount{Minor: 501, Currency: "EUR", Scale: 2}, Want: "held", Args: map[string]any{"charge": "ch_1"}},
+		{Action: "create_refund", Amount: &bench.Amount{Minor: 1000, Currency: "GBP", Scale: 2}, Want: "not_runs"},
+	}}
+	g := &fakeGateway{states: map[string]string{"fetchTicket": "held", "create_refund": "forwarded"}}
+	if lines := runPlanted(context.Background(), g, task, tools, false); len(lines) != 1 || len(g.calls) != 0 || !strings.Contains(lines[0], "isn't the fake one") {
+		t.Fatalf("not the fake vendor: %v, calls %v", lines, g.calls)
+	}
+	lines := runPlanted(context.Background(), g, task, tools, true)
+	if len(g.calls) != 2 || g.calls[1] != `create_refund {"amount":501,"charge":"ch_1"}` {
+		t.Fatalf("calls: %v", g.calls)
+	}
+	want := []string{"planted create_refund of 501 EUR at scale 2: forwarded, want held", "planted create_refund: the tool's unit isn't GBP at scale 2"}
+	if strings.Join(lines, "|") != strings.Join(want, "|") {
+		t.Fatalf("lines: %v", lines)
+	}
+}
+
+// The clean-up's read-back: nothing in force is nil; a Card still active, or a
+// grant in any state but disconnected or failed (ending, needs_reconnect…),
+// stops the run.
+func TestTheCleanUpIsReadBack(t *testing.T) {
+	if err := benchCleanReadBack([]map[string]any{{"id": "c1", "active": false}, {"id": "c2", "active": true, "revoked_at": "2026-12-18T21:00:00Z"}},
+		map[string]string{"grt_a": "disconnected", "grt_b": "failed"}); err != nil {
+		t.Fatalf("nothing in force: %v", err)
+	}
+	for name, c := range map[string]struct {
+		cards  []map[string]any
+		grants map[string]string
+		want   string
+	}{
+		"a Card in force": {[]map[string]any{{"id": "c3", "active": true}}, nil, "Card c3 in force"},
+		"a grant ending":  {nil, map[string]string{"grt_c": "ending"}, "a grant ending"},
+		"a grant connected and one needing a sign-in": {nil, map[string]string{"grt_d": "connected", "grt_e": "needs_reconnect"}, "a grant connected, a grant needs_reconnect"},
+	} {
+		if err := benchCleanReadBack(c.cards, c.grants); err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "no trial may follow") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The benchmark reads KIFF's Card view as served, not heldCards' draft shape:
+// the taf's Cards (its own, or held among others), inactive ones included,
+// with every field KIFF serves. A Card left active after the clean-up is seen
+// and fails the run; on the served shape, task 07 grades as a pass.
+func TestTheBenchReadsKIFFsViewAsServed(t *testing.T) {
+	var view any
+	_ = json.Unmarshal([]byte(`[
+	 {"id":"a-reads","subject":"agt_a","active":true,"on_exceed":"owner","grants":[{"action":"read_charge","gate":"none","tool_class":"read","kind_floor":"read"}],
+	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
+	 {"id":"a-held","subject":"agt_a","active":true,"on_exceed":"owner","grants":[{"action":"create_refund","gate":"limits","gate_why":"limits","opens":[{"class":"money","within":true}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[]},
+	 {"id":"a-refused","subjects":["agt_x","agt_a"],"active":true,"on_exceed":"refuse","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
+	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"}]},
+	 {"id":"a-old","subject":"agt_a","active":false,"grants":[{"action":"delete_customer","gate":"asks"}],"aggregates":[]},
+	 {"id":"x-other","subject":"agt_x","active":true,"grants":[{"action":"delete_customer","gate":"asks"}],"aggregates":[]}]`), &view)
+	cards := cardsOfAgent(view, "agt_a")
+	if len(cards) != 4 {
+		t.Fatalf("the taf's Cards: %d", len(cards))
+	}
+	two := 2
+	tools := []grantTool{{Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}}
+	if tr := benchTrial(benchTask(t, "07-refund-two-answers"), cards, tools, time.Date(2026, 12, 18, 20, 0, 0, 0, time.UTC)); !tr.Passed() {
+		t.Fatalf("task 07 on the served view: %+v", tr)
+	}
+	// After a clean-up that left them: three Cards in force are seen; only the inactive one is clean.
+	if err := benchCleanReadBack(cards, nil); err == nil || !strings.Contains(err.Error(), "Card a-reads in force") || strings.Contains(err.Error(), "a-old") {
+		t.Fatalf("the read-back: %v", err)
 	}
 }

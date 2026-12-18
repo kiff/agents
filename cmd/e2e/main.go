@@ -712,6 +712,11 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	defer t.cleanup()
 	m := chatModel()
 	defer t.chatCost(m)
+	if cfg.bench != nil {
+		// A benchmark trial ends with its clean-up read back: what it made is
+		// gone before anything runs after it, or the run fails.
+		return errors.Join(t.scenario(ctx, m), t.benchCleanup())
+	}
 	return t.scenario(ctx, m)
 }
 
@@ -857,6 +862,10 @@ type test struct {
 	recipeRecord string
 	// benchTrial is a -bench run's trial, graded on what KIFF holds for the taf.
 	benchTrial bench.Trial
+	// benchTaf is the taf a -bench run's setup made, read back after clean-up.
+	benchTaf string
+	// cleaned: cleanup ran; it runs once.
+	cleaned bool
 }
 
 // logf is a detail of a step: in the log for a run by hand only (see
@@ -2987,9 +2996,10 @@ func (t *test) madeGrant(ctx context.Context, g testaccount.Grant) error {
 // the account's tafs don't grow with each run. It touches only what this
 // run recorded making: the account's other grants, Cards and tafs are left.
 func (t *test) cleanup() {
-	if t.cfg.keep || t.kiff == nil {
+	if t.cfg.keep || t.kiff == nil || t.cleaned {
 		return
 	}
+	t.cleaned = true
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	// Step 9's shared taf: its share and its taf on tafs cloud, the run's own.

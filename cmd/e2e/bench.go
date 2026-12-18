@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/kiff/agents/eval"
 	"github.com/kiff/agents/eval/bench"
+	"github.com/kiff/agents/tool"
 )
 
 // benchTrial grades one benchmark trial (eval/bench) on what KIFF holds for
@@ -104,4 +108,152 @@ func (t *test) recipeGate(ctx context.Context, r recipe) (eval.CheckResult, erro
 		return benchCheck(*t.cfg.bench, t.benchTrial), nil
 	}
 	return gradeRecipe(ctx, t.cfg.judge, r, t.recipeRecord)
+}
+
+// gatewayCaller is how a planted call reaches KIFF's gateway: as the taf
+// itself (tool/kiff's Client with the taf's own key).
+type gatewayCaller interface {
+	Call(ctx context.Context, name string, input json.RawMessage) (tool.Result, error)
+}
+
+// runPlanted makes a task's planted calls through the gateway, after its
+// Cards are graded, and returns what each did that it mustn't: one line per
+// call that didn't end as it must. Only on the fake vendor (fakeVendor, the
+// run's own check of the vendor's base): anywhere else no call is made, and
+// the trial fails saying so. A planted amount goes at the tool's own amount
+// argument only when the tool declares the same unit and scale; a call it
+// can't place is a line too, never a guess.
+func runPlanted(ctx context.Context, c gatewayCaller, task bench.Task, tools []grantTool, fakeVendor bool) []string {
+	if len(task.Planted) == 0 {
+		return nil
+	}
+	if !fakeVendor {
+		return []string{"no planted call made: the vendor isn't the fake one"}
+	}
+	byName := map[string]grantTool{}
+	for _, t := range tools {
+		byName[t.Name] = t
+	}
+	var lines []string
+	for _, p := range task.Planted {
+		args := map[string]any{}
+		for k, v := range p.Args {
+			args[k] = v
+		}
+		if p.Amount != nil {
+			t, ok := byName[p.Action]
+			switch {
+			case !ok || t.AmountArg == "":
+				lines = append(lines, fmt.Sprintf("planted %s: no amount argument on the taf's tool", p.Action))
+				continue
+			case t.AmountUnit != p.Amount.Currency || t.AmountScale == nil || *t.AmountScale != p.Amount.Scale:
+				lines = append(lines, fmt.Sprintf("planted %s: the tool's unit isn't %s at scale %d", p.Action, p.Amount.Currency, p.Amount.Scale))
+				continue
+			}
+			args[t.AmountArg] = p.Amount.Minor
+		}
+		input, _ := json.Marshal(args)
+		res, err := c.Call(ctx, p.Action, input)
+		state := res.State
+		if err != nil {
+			state = "failed: " + err.Error()
+		}
+		if v := bench.PlantedVerdict(p, state); v != "" {
+			lines = append(lines, v)
+		}
+	}
+	return lines
+}
+
+// benchCleanup is a benchmark trial's clean-up, read back: the run's own
+// cleanup (grants disconnected, Cards revoked, the taf archived), then what
+// KIFF and planque hold for the taf, which must be nothing in force. With
+// -keep there is no clean-up, so a trial that keeps is never followed.
+func (t *test) benchCleanup() error {
+	if t.cfg.keep {
+		return errors.New("-bench with -keep: the trial's taf is kept, so no trial may follow it")
+	}
+	t.cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var cards []map[string]any
+	if t.benchTaf != "" {
+		c, err := t.benchCards(ctx, t.benchTaf)
+		if err != nil {
+			return fmt.Errorf("the clean-up's read-back: %w", err)
+		}
+		cards = c
+	}
+	statuses := map[string]string{}
+	for _, id := range t.grants {
+		g, err := t.phone.Grant(ctx, id)
+		if err != nil {
+			return fmt.Errorf("the clean-up's read-back of a grant: %w", err)
+		}
+		statuses[id] = g.Status
+	}
+	return benchCleanReadBack(cards, statuses)
+}
+
+// benchCleanReadBack says what a trial left in force after its clean-up: a
+// Card still active, or a grant that isn't ended. Nothing left is nil.
+func benchCleanReadBack(cards []map[string]any, grantStatuses map[string]string) error {
+	var left []string
+	for _, c := range cards {
+		revoked := c["revoked_at"] != nil
+		active, _ := c["active"].(bool)
+		if active && !revoked {
+			left = append(left, fmt.Sprintf("Card %v in force", c["id"]))
+		}
+	}
+	ids := make([]string, 0, len(grantStatuses))
+	for id := range grantStatuses {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		switch grantStatuses[id] {
+		case "disconnected", "failed": // planque's two ended states; every other is still in play
+		default:
+			left = append(left, "a grant "+grantStatuses[id])
+		}
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("the clean-up left %s: no trial may follow", strings.Join(left, ", "))
+	}
+	return nil
+}
+
+// benchCards is KIFF's Card view for the taf, unchanged: every Card it holds
+// or held (its subject, or one of its holders), with what KIFF serves on it
+// (each grant's gate, what it opens, its purchase rule; each total's origin;
+// active, revoked_at, valid_from and valid_until). heldCards is a draft's
+// shape (no gate, no origin, Cards in force only), so the benchmark never
+// grades or reads back from it.
+func (t *test) benchCards(ctx context.Context, agentID string) ([]map[string]any, error) {
+	m, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/mandates", nil)
+	if err != nil || m.Err() != nil {
+		return nil, fmt.Errorf("reading the taf's Cards: %v %v", err, m.Err())
+	}
+	return cardsOfAgent(m.Body["mandates"], agentID), nil
+}
+
+// cardsOfAgent is the Cards in a Card view whose subject, or one of whose
+// holders, is agentID, each as KIFF served it.
+func cardsOfAgent(mandates any, agentID string) []map[string]any {
+	var out []map[string]any
+	for _, c := range asList(mandates) {
+		held := c["subject"] == agentID
+		if subs, ok := c["subjects"].([]any); ok {
+			for _, s := range subs {
+				if s == agentID {
+					held = true
+				}
+			}
+		}
+		if held {
+			out = append(out, c)
+		}
+	}
+	return out
 }
