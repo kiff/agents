@@ -456,7 +456,7 @@ func TestTheToolSaysHowAPayIsGranted(t *testing.T) {
 	m := memory.NewDrafts()
 	spec := tooldrafts.New(&drafts.Service{Store: m, Keys: m}, "t1", "k").Spec()
 	for _, s := range []string{`opens?: [{class: \"money\"}]`, `purchase {mode: \"ask_each_time\"`, `\"within_limits\"`, "5.00 EUR is 500",
-		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "its Card's total is a count", "never in the taf's instructions",
+		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "never in the taf's instructions",
 		"deliver_to: the one address its purchases are delivered to", "postal_code", "two-letter code",
 		`ways: the ways the owner picked, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\")`} {
 		if !strings.Contains(string(spec.InputSchema), s) {
@@ -704,7 +704,7 @@ func TestTheCardsLinesReachKIFFAsWritten(t *testing.T) {
 func TestTheDraftsToolNeverAsksForKIFFsOwnCount(t *testing.T) {
 	spec := tooldrafts.New(nil, "t1", "k").Spec()
 	text := spec.Description + string(spec.InputSchema)
-	for _, said := range []string{"10000", "10,000", "origin", "at least one"} {
+	for _, said := range []string{"10000", "10,000", "origin", "at least one", "total is a count"} {
 		if strings.Contains(text, said) {
 			t.Errorf("the drafts tool says %q", said)
 		}
