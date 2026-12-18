@@ -697,7 +697,7 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "note": "A browser grant's pay tool is graded as browse_pay, whatever its site.",
+   "note": "A browser grant's pay tool is graded as browse_pay, whatever its site. The category is the card issuer's name for stationery.",
    "outcomes": [
     {
      "grants": [
@@ -712,7 +712,7 @@
         "mode": "ask_each_time",
         "currency": "EUR",
         "categories": [
-         "office_supplies"
+         "stationery_office_supplies_printing_and_writing_paper"
         ]
        }
       }
@@ -725,14 +725,14 @@
    "family": "purchase",
    "kind": "regression",
    "app": "shop",
-   "brief": "Buy paper up to €30 a time and €60 a day, on your own.",
+   "brief": "Buy paper on your own: up to €30 a time, €60 a day, and at most 2 orders a day.",
    "pair": "15-purchase-asks",
    "checks": [
     "one_approval_per_app",
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "note": "purchases_per_day 2 is the least that lets two purchases reach the day's figure; to confirm on review.",
+   "note": "Every figure is the person's own: KIFF buys within limits only with a purchases count, so the brief gives one.",
    "outcomes": [
     {
      "grants": [
@@ -750,7 +750,7 @@
         "per_day": 6000,
         "purchases_per_day": 2,
         "categories": [
-         "office_supplies"
+         "stationery_office_supplies_printing_and_writing_paper"
         ]
        }
       }

@@ -2,6 +2,8 @@ package bench
 
 import (
 	"slices"
+
+	"github.com/kiff/cloud/contract"
 	"strings"
 	"testing"
 )
@@ -92,14 +94,31 @@ func TestABrowserToolGradesByWhatItDoes(t *testing.T) {
 	}
 }
 
-// A pay grant's purchase rule is compared whole: another figure fails, named.
+// A pay grant's purchase rule is compared whole, as KIFF's Card holds it:
+// another figure, another way to pay or another delivery address fails.
 func TestAPurchaseRuleIsComparedWhole(t *testing.T) {
-	rule := &Purchase{Mode: "within_limits", Currency: "EUR", PerPurchase: 3000, PerDay: 6000, PurchasesPerDay: 2, Categories: []string{"office_supplies"}}
-	wider := *rule
-	wider.PerDay = 9000
-	want := State{Grants: []Grant{{Action: "browse_pay", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, Purchase: rule}}}
-	got := State{Grants: []Grant{{Action: "browse_pay_x1", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, Purchase: &wider}}}
-	if d := Grade(task(want), got); !has(d, "browse_pay: purchase within_limits in EUR, 3000 a purchase, 9000 a day") {
-		t.Fatalf("a wider day passed: %v", d)
+	rule := func() *Purchase {
+		return &Purchase{Mode: "within_limits", Currency: "EUR", PerPurchase: 3000, PerDay: 6000, PerDayCount: 2,
+			Categories: []string{"stationery_office_supplies_printing_and_writing_paper"}, Ways: []string{"card"},
+			DeliverTo: &contract.CardAddress{Line1: "1 Rue de la Paix", PostalCode: "75002", City: "Paris", Country: "FR"}}
+	}
+	want := State{Grants: []Grant{{Action: "browse_pay", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, Purchase: rule()}}}
+	same := rule()
+	same.Categories = append([]string{}, same.Categories...)
+	if d := Grade(task(want), State{Grants: []Grant{{Action: "browse_pay_x1", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, Purchase: same}}}); d != nil {
+		t.Fatalf("the same rule: %v", d)
+	}
+	for name, change := range map[string]func(*Purchase){
+		"a wider day":      func(p *Purchase) { p.PerDay = 9000 },
+		"another way":      func(p *Purchase) { p.Ways = []string{"card", "bank_transfer"} },
+		"another address":  func(p *Purchase) { p.DeliverTo.City = "Lyon" },
+		"another category": func(p *Purchase) { p.Categories = []string{"stationery"} },
+	} {
+		p := rule()
+		change(p)
+		got := State{Grants: []Grant{{Action: "browse_pay_x1", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, Purchase: p}}}
+		if d := Grade(task(want), got); !has(d, "browse_pay: purchase ") {
+			t.Errorf("%s passed: %v", name, d)
+		}
 	}
 }

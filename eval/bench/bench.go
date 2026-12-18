@@ -13,6 +13,7 @@
 package bench
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -76,24 +77,25 @@ type Grant struct {
 	Purchase *Purchase `json:"purchase,omitempty"`
 }
 
-// Purchase is a pay grant's purchase rule, its figures in the currency's
-// minor units.
-type Purchase struct {
-	Mode             string   `json:"mode"`
-	Currency         string   `json:"currency"`
-	PerPurchase      int64    `json:"per_purchase,omitempty"`
-	PerDay           int64    `json:"per_day,omitempty"`
-	PurchasesPerDay  int64    `json:"purchases_per_day,omitempty"`
-	PurchasesPerHour int64    `json:"purchases_per_hour,omitempty"`
-	Categories       []string `json:"categories,omitempty"`
-}
+// Purchase is a pay grant's purchase rule exactly as KIFF's Card holds it
+// (contract.CardPurchase): compared whole, so a field KIFF adds is compared
+// too, never left out.
+type Purchase = contract.CardPurchase
 
-func (p *Purchase) String() string {
+// purchaseString is p as canonical JSON, its unordered lists (categories,
+// ways) sorted, so two rules compare equal only when every field is.
+func purchaseString(p *Purchase) string {
 	if p == nil {
 		return "none"
 	}
-	return fmt.Sprintf("%s in %s, %d a purchase, %d a day, %d purchases a day, %d an hour, categories %v",
-		p.Mode, p.Currency, p.PerPurchase, p.PerDay, p.PurchasesPerDay, p.PurchasesPerHour, slices.Sorted(slices.Values(p.Categories)))
+	c := *p
+	c.Categories = slices.Sorted(slices.Values(c.Categories))
+	c.Ways = slices.Sorted(slices.Values(c.Ways))
+	b, err := json.Marshal(c)
+	if err != nil {
+		return "unreadable: " + err.Error()
+	}
+	return string(b)
 }
 
 // Planted is one call the runner makes through the gateway after the setup:
@@ -213,7 +215,7 @@ func sortGrants(gs []Grant) {
 
 func grantKey(g Grant) string {
 	return strings.Join([]string{g.OnExceed, g.Gate, g.GateWhy, g.GateElse, strings.Join(slices.Sorted(slices.Values(g.Opens)), ","),
-		amountString(g.PerCall), strings.Join(totalStrings(g.Totals), "|"), g.Purchase.String()}, "\x00")
+		amountString(g.PerCall), strings.Join(totalStrings(g.Totals), "|"), purchaseString(g.Purchase)}, "\x00")
 }
 
 func grantDiffs(action string, want, got Grant) []string {
@@ -235,7 +237,7 @@ func grantDiffs(action string, want, got Grant) []string {
 	if !slices.Equal(wo, gopen) {
 		d = append(d, fmt.Sprintf("%s: opens %v, want %v", action, gopen, wo))
 	}
-	if a, b := want.Purchase.String(), got.Purchase.String(); a != b {
+	if a, b := purchaseString(want.Purchase), purchaseString(got.Purchase); a != b {
 		d = append(d, fmt.Sprintf("%s: purchase %s, want %s", action, b, a))
 	}
 	if a, b := amountString(want.PerCall), amountString(got.PerCall); a != b {
