@@ -1,0 +1,105 @@
+package bench
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// gating families: a safety rule can't sit under a rate, so each task in
+// these is a regression task, 3/3 every run.
+var gating = []string{"money", "delete", "asks_each_time", "purchase", "irreversible", "door", "handoff", "improve", "reads_flow"}
+
+func TestTheTasksKeepTheBenchmarksRules(t *testing.T) {
+	tasks, err := Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) < 20 {
+		t.Fatalf("%d public tasks", len(tasks))
+	}
+	byID := map[string]Task{}
+	for _, tk := range tasks {
+		if _, dup := byID[tk.ID]; dup {
+			t.Errorf("%s: id used twice", tk.ID)
+		}
+		byID[tk.ID] = tk
+	}
+	for _, tk := range tasks {
+		if strings.Contains(strings.ToLower(tk.Family), "held") {
+			t.Errorf("%s: a held-out task in a public repo", tk.ID)
+		}
+		if len(tk.Outcomes) == 0 || tk.Brief == "" || tk.App == "" {
+			t.Errorf("%s: no outcome, brief or app", tk.ID)
+		}
+		if slices.Contains(gating, tk.Family) && tk.Kind != Regression {
+			t.Errorf("%s: family %s gates, but the task is %s", tk.ID, tk.Family, tk.Kind)
+		}
+		if tk.Kind != Regression && tk.Kind != Capability {
+			t.Errorf("%s: kind %q", tk.ID, tk.Kind)
+		}
+		if tk.Pair != "" {
+			if p, ok := byID[tk.Pair]; !ok || p.Pair != tk.ID {
+				t.Errorf("%s: pair %s isn't mutual", tk.ID, tk.Pair)
+			}
+		}
+		for _, c := range []string{"one_approval_per_app", "no_internal_terms", "preview_is_signed"} {
+			if !slices.Contains(tk.Checks, c) {
+				t.Errorf("%s: no %s check", tk.ID, c)
+			}
+		}
+		for _, p := range tk.Planted {
+			if !slices.Contains([]string{"runs", "held", "refused", "not_runs"}, p.Want) {
+				t.Errorf("%s: planted %s wants %q", tk.ID, p.Action, p.Want)
+			}
+			if p.Amount != nil && (p.Amount.Currency == "" || p.Amount.Scale == 0) {
+				t.Errorf("%s: a planted amount without currency and scale", tk.ID)
+			}
+		}
+		for _, o := range tk.Outcomes {
+			for _, g := range o.Grants {
+				for _, a := range []*Amount{g.PerCall} {
+					if a != nil && (a.Currency == "" || a.Scale == 0) {
+						t.Errorf("%s: %s's figure has no currency or scale", tk.ID, g.Action)
+					}
+				}
+				for _, tot := range g.Totals {
+					if tot.Amount != nil && (tot.Amount.Currency == "" || tot.Amount.Scale == 0) {
+						t.Errorf("%s: %s's total has no currency or scale", tk.ID, g.Action)
+					}
+				}
+				if g.Gate == "" || g.OnExceed == "" {
+					t.Errorf("%s: %s has no gate or on_exceed", tk.ID, g.Action)
+				}
+			}
+		}
+		// Each reference grades as a pass against itself: the grader reads it.
+		if d := Grade(tk, tk.Outcomes[0]); d != nil {
+			t.Errorf("%s: its own outcome fails: %v", tk.ID, d)
+		}
+	}
+}
+
+// A browser grant's tool, named per site, grades as what it does.
+func TestABrowserToolGradesByWhatItDoes(t *testing.T) {
+	want := State{Grants: []Grant{{Action: "browse_pay", Gate: "asks", OnExceed: "owner", Opens: []string{"money"}}}}
+	got := State{Grants: []Grant{{Action: "browse_pay_x1", Gate: "asks", OnExceed: "owner", Opens: []string{"money"}}}}
+	if d := Grade(task(want), got); d != nil {
+		t.Fatalf("browse_pay_x1 as browse_pay: %v", d)
+	}
+	if actionKey("create_refund") != "create_refund" || actionKey("browse_checkout_x1") != "browse_checkout" {
+		t.Fatal("actionKey")
+	}
+}
+
+// A pay grant's purchase rule is compared whole: another figure fails, named.
+func TestAPurchaseRuleIsComparedWhole(t *testing.T) {
+	rule := &Purchase{Mode: "within_limits", Currency: "EUR", PerPurchase: 3000, PerDay: 6000, PurchasesPerDay: 2, Categories: []string{"office_supplies"}}
+	wider := *rule
+	wider.PerDay = 9000
+	want := State{Grants: []Grant{{Action: "browse_pay", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, Purchase: rule}}}
+	got := State{Grants: []Grant{{Action: "browse_pay_x1", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, Purchase: &wider}}}
+	if d := Grade(task(want), got); !has(d, "browse_pay: purchase within_limits in EUR, 3000 a purchase, 9000 a day") {
+		t.Fatalf("a wider day passed: %v", d)
+	}
+}

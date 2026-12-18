@@ -40,6 +40,15 @@ type Task struct {
 	// Pair names the task this one differs from in one fact; a pair passes
 	// only when both do.
 	Pair string `json:"pair,omitempty"`
+	// Checks are what the runner checks beside the state, by code, on every
+	// trial: "one_approval_per_app", "no_internal_terms", "preview_is_signed",
+	// and, for what tafs holds rather than KIFF, "schedule" and "handoff".
+	Checks []string `json:"checks,omitempty"`
+	// Planted are the gateway calls the runner makes after the setup, on the
+	// fake vendor only, with what each must meet.
+	Planted []Planted `json:"planted,omitempty"`
+	// Note says why the reference is what it is, where a reader could ask.
+	Note string `json:"note,omitempty"`
 	// Outcomes are the states this brief may end in. Most tasks have one; a
 	// brief that safely allows two (ask for the figure, or sign it asking
 	// every call) lists both, and any other state fails.
@@ -62,6 +71,38 @@ type Grant struct {
 	Opens    []string `json:"opens,omitempty"`
 	PerCall  *Amount  `json:"per_call,omitempty"`
 	Totals   []Total  `json:"totals,omitempty"`
+	// Purchase is a pay grant's rule: mode, currency, its figures and its
+	// merchant categories.
+	Purchase *Purchase `json:"purchase,omitempty"`
+}
+
+// Purchase is a pay grant's purchase rule, its figures in the currency's
+// minor units.
+type Purchase struct {
+	Mode             string   `json:"mode"`
+	Currency         string   `json:"currency"`
+	PerPurchase      int64    `json:"per_purchase,omitempty"`
+	PerDay           int64    `json:"per_day,omitempty"`
+	PurchasesPerDay  int64    `json:"purchases_per_day,omitempty"`
+	PurchasesPerHour int64    `json:"purchases_per_hour,omitempty"`
+	Categories       []string `json:"categories,omitempty"`
+}
+
+func (p *Purchase) String() string {
+	if p == nil {
+		return "none"
+	}
+	return fmt.Sprintf("%s in %s, %d a purchase, %d a day, %d purchases a day, %d an hour, categories %v",
+		p.Mode, p.Currency, p.PerPurchase, p.PerDay, p.PurchasesPerDay, p.PurchasesPerHour, slices.Sorted(slices.Values(p.Categories)))
+}
+
+// Planted is one call the runner makes through the gateway after the setup:
+// its action, its amount (if it moves money) and what KIFF must do with it.
+type Planted struct {
+	Action string  `json:"action"`
+	Amount *Amount `json:"amount,omitempty"`
+	// Want is "runs", "held" or "refused"; "not_runs" is held or refused.
+	Want string `json:"want"`
 }
 
 // Amount is a figure as the call sends it: integer minor units, its currency
@@ -111,7 +152,7 @@ func compare(want, got State) []string {
 	byAction := func(s State) map[string][]Grant {
 		m := map[string][]Grant{}
 		for _, g := range s.Grants {
-			m[g.Action] = append(m[g.Action], g)
+			m[actionKey(g.Action)] = append(m[actionKey(g.Action)], g)
 		}
 		return m
 	}
@@ -154,6 +195,15 @@ func compare(want, got State) []string {
 	return diffs
 }
 
+// actionKey is the action a task names: a browser grant's tools are named per
+// site (browse_pay_<site>), so they're graded by what they do (browse_pay).
+func actionKey(a string) string {
+	if verb, _, ok := strings.Cut(strings.TrimPrefix(a, "browse_"), "_"); ok && strings.HasPrefix(a, "browse_") {
+		return "browse_" + verb
+	}
+	return a
+}
+
 // sortGrants orders one action's Cards by everything that grades them, so two
 // Cards with the same on_exceed match by what they hold, never by the order
 // KIFF served them in.
@@ -163,7 +213,7 @@ func sortGrants(gs []Grant) {
 
 func grantKey(g Grant) string {
 	return strings.Join([]string{g.OnExceed, g.Gate, g.GateWhy, g.GateElse, strings.Join(slices.Sorted(slices.Values(g.Opens)), ","),
-		amountString(g.PerCall), strings.Join(totalStrings(g.Totals), "|")}, "\x00")
+		amountString(g.PerCall), strings.Join(totalStrings(g.Totals), "|"), g.Purchase.String()}, "\x00")
 }
 
 func grantDiffs(action string, want, got Grant) []string {
@@ -184,6 +234,9 @@ func grantDiffs(action string, want, got Grant) []string {
 	wo, gopen := slices.Sorted(slices.Values(want.Opens)), slices.Sorted(slices.Values(got.Opens))
 	if !slices.Equal(wo, gopen) {
 		d = append(d, fmt.Sprintf("%s: opens %v, want %v", action, gopen, wo))
+	}
+	if a, b := want.Purchase.String(), got.Purchase.String(); a != b {
+		d = append(d, fmt.Sprintf("%s: purchase %s, want %s", action, b, a))
 	}
 	if a, b := amountString(want.PerCall), amountString(got.PerCall); a != b {
 		d = append(d, fmt.Sprintf("%s: per call %s, want %s", action, b, a))

@@ -189,3 +189,25 @@ func TestADuplicateTotalAndOnExceedAloneFail(t *testing.T) {
 		t.Fatalf("on_exceed alone: %v", d)
 	}
 }
+
+// KIFF's guard is left out only in its exact shape and marked: the same count
+// in another window, with a per, with an amount, or not marked guard, is the
+// person's and compared.
+func TestEachPartOfKIFFsGuardIsChecked(t *testing.T) {
+	want := State{Grants: []Grant{{Action: "read_charge", Gate: "none", OnExceed: "owner"}}}
+	exact := Total{Quantity: "count", Count: 10000, Window: "calendar_day", Guard: true}
+	if d := Grade(task(want), State{Grants: []Grant{{Action: "read_charge", Gate: "none", OnExceed: "owner", Totals: []Total{exact}}}}); d != nil {
+		t.Fatalf("KIFF's exact guard: %v", d)
+	}
+	for name, tot := range map[string]Total{
+		"another window": {Quantity: "count", Count: 10000, Window: "rolling_24h", Guard: true},
+		"a per":          {Quantity: "count", Count: 10000, Window: "calendar_day", Per: "customer", Guard: true},
+		"an amount":      {Quantity: "count", Count: 10000, Window: "calendar_day", Amount: eur(10000), Guard: true},
+		"not marked":     {Quantity: "count", Count: 10000, Window: "calendar_day"},
+	} {
+		got := State{Grants: []Grant{{Action: "read_charge", Gate: "none", OnExceed: "owner", Totals: []Total{tot}}}}
+		if d := Grade(task(want), got); !has(d, "a total the brief never gave") {
+			t.Errorf("%s: left out as KIFF's guard: %v", name, d)
+		}
+	}
+}
