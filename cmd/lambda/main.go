@@ -330,6 +330,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		},
 		Drafts:      draftTool(claims),
 		DomainDraft: domainDraftTool(claims),
+		DomainBuilt: domainBuiltTool(claims),
 		// A taf hands its owner a step it may never take, with its own key.
 		YourStep: func(key string) tool.Tool { return runYourStep(kiffAPI, key) },
 		Planques: planques,
@@ -598,6 +599,19 @@ func domainDraftTool(claims *drafts.Service) func(key string) tool.Tool {
 	}
 	return func(key string) tool.Tool {
 		if t := tooldrafts.NewDomain(claims, key); t != nil {
+			return t
+		}
+		return nil
+	}
+}
+
+// domainBuiltTool is the built domain tool's maker, as domainDraftTool's.
+func domainBuiltTool(claims *drafts.Service) func(key string) tool.Tool {
+	if claims == nil {
+		return nil
+	}
+	return func(key string) tool.Tool {
+		if t := tooldrafts.NewBuilt(claims, key); t != nil {
 			return t
 		}
 		return nil

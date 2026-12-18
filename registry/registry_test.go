@@ -796,3 +796,41 @@ func TestBuildCarriesTheDefinitionsTrace(t *testing.T) {
 		t.Fatalf("built trace %+v, want the definition's %+v", a.Trace, d.Trace)
 	}
 }
+
+// The domain tools come with the draft tool, for the same key: a definition
+// that drafts gets the standard domain's and the built domain's beside
+// kiff_draft, and one that doesn't gets neither.
+func TestTheDomainToolsComeWithTheDraftTool(t *testing.T) {
+	f := newFixture(t)
+	var keys []string
+	f.b.Drafts = func(tenant, key string) tool.Tool { return stub{name: "kiff_draft", access: tool.Own} }
+	f.b.DomainDraft = func(key string) tool.Tool {
+		keys = append(keys, "draft "+key)
+		return stub{name: "kiff_domain_draft", access: tool.Own}
+	}
+	f.b.DomainBuilt = func(key string) tool.Tool {
+		keys = append(keys, "built "+key)
+		return stub{name: "kiff_domain_built", access: tool.Own}
+	}
+	names := func() []string {
+		a, _, err := f.b.Build(ctx, "t1", "payouts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, tl := range a.Tools {
+			out = append(out, tl.Spec().Name)
+		}
+		return out
+	}
+	if got := names(); slices.Contains(got, "kiff_domain_draft") || slices.Contains(got, "kiff_domain_built") || len(keys) != 0 {
+		t.Fatalf("a definition that doesn't draft: %v, built with %v", got, keys)
+	}
+	d := registrytest.Definition("t1", "payouts")
+	d.Drafts = true
+	_ = f.agents.Put(ctx, d)
+	if got := names(); !slices.Contains(got, "kiff_draft") || !slices.Contains(got, "kiff_domain_draft") || !slices.Contains(got, "kiff_domain_built") ||
+		strings.Join(keys, ",") != "draft key-t1,built key-t1" {
+		t.Fatalf("a definition that drafts: %v, built with %v", got, keys)
+	}
+}
