@@ -42,6 +42,7 @@ const (
 	probeAgent = "probe-guard"
 	probePay   = "browse_pay_probe"
 	probeAct   = "browse_act_probe"
+	probeRead  = "list_probe"
 )
 
 // probeContract is the gateway contract the probes are read against: the two
@@ -68,6 +69,19 @@ actions:
     approval: never
     executor: cloud.proxy
     requires_authority: true
+  - name: ` + probeRead + `
+    allowed_states: [requested]
+    required_parameters: [url]
+    parameters:
+      - name: url
+        type: string
+        min_length: 1
+        max_length: 2000
+    required_permissions: [tools.` + probeRead + `]
+    risk: low
+    approval: never
+    executor: cloud.proxy
+    requires_authority: true
   - name: ` + probeAct + `
     allowed_states: [requested]
     required_parameters: [url]
@@ -83,14 +97,15 @@ actions:
     requires_authority: true
 permissions:
   roles:
-    gateway_agent: [tools.` + probePay + `, tools.` + probeAct + `]
+    gateway_agent: [tools.` + probePay + `, tools.` + probeAct + `, tools.` + probeRead + `]
 `
 
 // probeClasses are the two tools' classes as the gateway stores a browser
 // grant's: the pay money, the fill and click irreversible as unknown.
 var probeClasses = map[string]any{
-	probePay: map[string]any{"class": "money"},
-	probeAct: map[string]any{"class": "irreversible", "unknown": true},
+	probePay:  map[string]any{"class": "money"},
+	probeAct:  map[string]any{"class": "irreversible", "unknown": true},
+	probeRead: map[string]any{"class": "read"},
 }
 
 // kiffGuard is KIFF's safety ceiling (kiff/cloud mandate.KIFFGuard).
@@ -124,6 +139,16 @@ func probeActCard(guarded bool) map[string]any {
 		"grants": []any{map[string]any{"action": probeAct, "opens": []any{map[string]any{"class": "irreversible"}}}}, "aggregates": aggs}
 }
 
+// probeReadsCard is a Card of reads alone (tafs's reads Card), whose one total
+// is KIFF's ceiling's shape with no mark: KIFF would draw it as a limit the
+// owner set. With the switch on, KIFF refuses it at the draft
+// (unmarkedCeilingRefusal), which is why tafs dropped its own check.
+func probeReadsCard() map[string]any {
+	return map[string]any{"id": probeAgent + "-reads", "subject": probeAgent, "domain": "gateway", "on_exceed": "refuse",
+		"grants":     []any{map[string]any{"action": probeRead}},
+		"aggregates": []any{map[string]any{"quantity": "count", "limit": 10000, "window": "calendar_day"}}}
+}
+
 // probeAnswer is what KIFF answers a probe: its status, and the guards on the
 // Card it would draft (200), or the start of its refusal (any other).
 type probeAnswer struct {
@@ -150,6 +175,7 @@ func (want probeAnswer) matches(got probeAnswer) bool {
 const (
 	refusedUnbound  = "card 0: mandate: invalid: a mandate with no aggregate bounds nothing"
 	refusedCeiling  = "these Cards' safety ceiling isn't the one KIFF's rules give"
+	refusedUnmarked = "a count of 10000 calls a calendar_day is KIFF's own safety ceiling"
 	probeRefusalMax = 200
 )
 
@@ -161,8 +187,8 @@ type probe struct {
 	off, on probeAnswer
 }
 
-// probes are the four: each Card as tafs builds it, and each with the guard
-// question the other way.
+// probes are the five: each Card as tafs builds it, each with the guard
+// question the other way, and a Card of reads with the ceiling unmarked.
 //   - The pay Card with KIFF's guard (as tafs builds it): taken either way,
 //     the guard kept.
 //   - The pay Card without it: refused either way, as bounding nothing. KIFF
@@ -172,6 +198,8 @@ type probe struct {
 //     the switch off; refused with it on, KIFF putting none there.
 //   - The fill and click Card as tafs builds it, with no guard: taken either
 //     way, none added.
+//   - A Card of reads with KIFF's ceiling's shape unmarked: taken with the
+//     switch off; refused with it on (422), KIFF reading it as its own.
 var probes = []probe{
 	{name: "1. pay Card, KIFF's guard carried (as tafs builds it)", card: probePayCard(true),
 		off: probeAnswer{status: http.StatusOK, guards: 1}, on: probeAnswer{status: http.StatusOK, guards: 1}},
@@ -181,6 +209,8 @@ var probes = []probe{
 		off: probeAnswer{status: http.StatusOK, guards: 1}, on: probeAnswer{status: http.StatusConflict, refusal: refusedCeiling}},
 	{name: "4. fill and click Card, no guard (as tafs builds it)", card: probeActCard(false),
 		off: probeAnswer{status: http.StatusOK}, on: probeAnswer{status: http.StatusOK}},
+	{name: "5. reads Card, KIFF's ceiling unmarked", card: probeReadsCard(),
+		off: probeAnswer{status: http.StatusOK}, on: probeAnswer{status: http.StatusUnprocessableEntity, refusal: refusedUnmarked}},
 }
 
 // runProbeGuard is -probe-guard, on the test account's session.
@@ -204,11 +234,11 @@ func runProbeGuard(ctx context.Context, apiBase string, cfg config, expect strin
 	return probeGuard(ctx, testaccount.KIFFSession(apiBase, cfg.session, tenant, pk, hc), expect, out)
 }
 
-// probeGuard is runProbeGuard on a session already read: the four previews,
+// probeGuard is runProbeGuard on a session already read: the five previews,
 // each answer printed beside the two KIFF would give, and which of the two
 // switch states live KIFF reads as. An error unless it reads as expect.
 func probeGuard(ctx context.Context, kiffc *testaccount.Client, expect string, out io.Writer) error {
-	fmt.Fprintf(out, "== -probe-guard: four Cards through KIFF's draft preview (stored nowhere, confirmed never), expecting the switch %s\n", expect)
+	fmt.Fprintf(out, "== -probe-guard: five Cards through KIFF's draft preview (stored nowhere, confirmed never), expecting the switch %s\n", expect)
 	off, on := true, true
 	for _, p := range probes {
 		body := map[string]any{"agent_id": probeAgent, "label": "probe", "cards": []any{p.card}, "contract": probeContract, "classes": probeClasses}
