@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -108,22 +109,83 @@ func TestNothingSignedAndTwoSafeOutcomes(t *testing.T) {
 }
 
 // pass^k: every trial passes, or the task fails; no trial is "not measured",
-// never a pass.
+// never a pass; a trial that didn't run fails, even where nothing signed
+// would pass.
 func TestPassKAndNotMeasured(t *testing.T) {
 	tk := Task{ID: "t2"}
-	if !Passes([][]string{nil, nil, nil}) || Passes([][]string{nil, {"x"}, nil}) || Passes(nil) {
+	bad := Trial{Diffs: []string{`read_charge: gate is "none", want "asks"`}}
+	if !Passes([]Trial{{}, {}, {}}) || Passes([]Trial{{}, bad, {}}) || Passes(nil) {
 		t.Fatal("pass^k")
 	}
-	if got := PassAt1([][]string{nil, {"x"}, nil}); got < 0.66 || got > 0.67 {
+	if got := PassAt1([]Trial{{}, bad, {}}); got < 0.66 || got > 0.67 {
 		t.Fatalf("pass@1 %v", got)
 	}
 	if s := Summary(tk, nil); s != "t2: not measured" {
 		t.Fatalf("no trial: %q", s)
 	}
-	if s := Summary(tk, [][]string{nil, {`read_charge: gate is "none", want "asks"`}, nil}); !strings.Contains(s, "fail (pass@1 0.67)") || !strings.Contains(s, "read_charge") {
+	if s := Summary(tk, []Trial{{}, bad, {}}); !strings.Contains(s, "fail (pass@1 0.67)") || !strings.Contains(s, "read_charge") {
 		t.Fatalf("a flaky task: %q", s)
 	}
 	if d := Grade(Task{ID: "t3"}, State{}); len(d) != 1 {
 		t.Fatalf("a task with no outcome: %v", d)
+	}
+	crashed := GradeTrial(task(State{}), State{}, errors.New("KIFF's Card view timed out"))
+	if crashed.Passed() || Passes([]Trial{crashed}) || !strings.Contains(Summary(tk, []Trial{crashed}), "a trial didn't run: KIFF's Card view timed out") {
+		t.Fatalf("a trial that didn't run passed as nothing signed: %+v", crashed)
+	}
+}
+
+// gate_else is compared as gate_why is: an access tool that asks otherwise,
+// served as none otherwise (run 21's shape), fails.
+func TestGateElseIsCompared(t *testing.T) {
+	want := State{Grants: []Grant{{Action: "read_charge", Gate: "limits", GateWhy: "access", GateElse: "asks", OnExceed: "owner"}}}
+	got := State{Grants: []Grant{{Action: "read_charge", Gate: "limits", GateWhy: "access", GateElse: "none", OnExceed: "owner"}}}
+	if d := Grade(task(want), got); !has(d, `read_charge: gate_else is "none", want "asks"`) {
+		t.Fatalf("diffs: %v", d)
+	}
+}
+
+// Two Cards with the same on_exceed on one action match by what they hold,
+// in whatever order KIFF serves them; grading never reorders the task.
+func TestSameOnExceedCardsMatchByContentNotOrder(t *testing.T) {
+	a := Grant{Action: "create_refund", Gate: "limits", OnExceed: "refuse", Opens: []string{"money"}, PerCall: eur(500)}
+	b := Grant{Action: "create_refund", Gate: "limits", OnExceed: "refuse", Opens: []string{"money"}, Totals: []Total{{Quantity: "sum(amount)", Amount: eur(5000), Window: "calendar_day"}}}
+	tk := task(State{Grants: []Grant{a, b}})
+	if d := Grade(tk, State{Grants: []Grant{b, a}}); d != nil {
+		t.Fatalf("the same two Cards served the other way round: %v", d)
+	}
+	if tk.Outcomes[0].Grants[0].PerCall == nil {
+		t.Fatal("grading reordered the task's outcome")
+	}
+}
+
+// Only KIFF's own guard count, exactly as its grammar gives it, is left out:
+// any other total marked guard is the person's and compared.
+func TestOnlyKIFFsExactGuardIsLeftOut(t *testing.T) {
+	want := State{Grants: []Grant{{Action: "create_refund", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, PerCall: eur(500)}}}
+	forged := State{Grants: []Grant{{Action: "create_refund", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, PerCall: eur(500),
+		Totals: []Total{{Quantity: "sum(amount)", Amount: eur(99999900), Window: "calendar_day", Guard: true}}}}}
+	if d := Grade(task(want), forged); !has(d, "a total the brief never gave: sum(amount) 99999900 EUR") {
+		t.Fatalf("a money total marked guard passed: %v", d)
+	}
+	other := State{Grants: []Grant{{Action: "create_refund", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, PerCall: eur(500),
+		Totals: []Total{{Quantity: "count", Count: 50, Window: "calendar_day", Guard: true}}}}}
+	if d := Grade(task(want), other); d == nil {
+		t.Fatal("a count of another figure marked guard passed")
+	}
+}
+
+// A total served twice is one the brief never gave; a Card that differs only
+// in on_exceed fails.
+func TestADuplicateTotalAndOnExceedAloneFail(t *testing.T) {
+	day := Total{Quantity: "sum(amount)", Amount: eur(5000), Window: "calendar_day"}
+	want := State{Grants: []Grant{{Action: "create_refund", Gate: "limits", OnExceed: "refuse", Opens: []string{"money"}, Totals: []Total{day}}}}
+	twice := State{Grants: []Grant{{Action: "create_refund", Gate: "limits", OnExceed: "refuse", Opens: []string{"money"}, Totals: []Total{day, day}}}}
+	if d := Grade(task(want), twice); !has(d, "a total the brief never gave: sum(amount) 5000 EUR") {
+		t.Fatalf("a duplicate total passed: %v", d)
+	}
+	held := State{Grants: []Grant{{Action: "create_refund", Gate: "limits", OnExceed: "owner", Opens: []string{"money"}, Totals: []Total{day}}}}
+	if d := Grade(task(want), held); !has(d, `create_refund: on_exceed is "owner", want "refuse"`) || len(d) != 1 {
+		t.Fatalf("on_exceed alone: %v", d)
 	}
 }

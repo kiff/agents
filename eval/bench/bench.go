@@ -5,7 +5,8 @@
 // turns a state pass red or a fail green.
 //
 // What's compared is what KIFF serves, not only what it stores: each grant's
-// gate as KIFF computes it on the Card view (gate, gate_why, gate_else), the
+// gate as KIFF computes it on the Card view (gate, gate_why, gate_else; not
+// gate_within, which says which limits gate and is read through the totals), the
 // Card's on_exceed, every figure as integer minor units with the tool's
 // currency and scale, and what the grant opens. Nothing extra passes: a grant,
 // an opening, a total or a figure the reference doesn't name fails, named.
@@ -16,6 +17,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/kiff/cloud/contract"
 )
 
 // Kind says how a task gates: a regression task must pass every trial; a
@@ -76,8 +79,10 @@ type Total struct {
 	Amount   *Amount `json:"amount,omitempty"`
 	Window   string  `json:"window"`
 	Per      string  `json:"per,omitempty"`
-	// Guard marks KIFF's own count, which a reference doesn't name and the
-	// compare leaves out.
+	// Guard marks a total KIFF says is its own (origin guard). The compare
+	// leaves it out only when it is exactly KIFF's guard count as KIFF's
+	// grammar gives it; any other total marked guard is compared as the
+	// person's.
 	Guard bool `json:"guard,omitempty"`
 }
 
@@ -110,6 +115,8 @@ func compare(want, got State) []string {
 		}
 		return m
 	}
+	// byAction builds each action's list afresh, so sorting it never reorders
+	// a task's outcomes.
 	w, g := byAction(want), byAction(got)
 	actions := map[string]bool{}
 	for a := range w {
@@ -147,8 +154,16 @@ func compare(want, got State) []string {
 	return diffs
 }
 
+// sortGrants orders one action's Cards by everything that grades them, so two
+// Cards with the same on_exceed match by what they hold, never by the order
+// KIFF served them in.
 func sortGrants(gs []Grant) {
-	sort.SliceStable(gs, func(i, j int) bool { return gs[i].OnExceed < gs[j].OnExceed })
+	sort.SliceStable(gs, func(i, j int) bool { return grantKey(gs[i]) < grantKey(gs[j]) })
+}
+
+func grantKey(g Grant) string {
+	return strings.Join([]string{g.OnExceed, g.Gate, g.GateWhy, g.GateElse, strings.Join(slices.Sorted(slices.Values(g.Opens)), ","),
+		amountString(g.PerCall), strings.Join(totalStrings(g.Totals), "|")}, "\x00")
 }
 
 func grantDiffs(action string, want, got Grant) []string {
@@ -162,6 +177,9 @@ func grantDiffs(action string, want, got Grant) []string {
 	if want.GateWhy != "" || got.GateWhy != "" {
 		field("gate_why", want.GateWhy, got.GateWhy)
 	}
+	if want.GateElse != "" || got.GateElse != "" {
+		field("gate_else", want.GateElse, got.GateElse)
+	}
 	field("on_exceed", want.OnExceed, got.OnExceed)
 	wo, gopen := slices.Sorted(slices.Values(want.Opens)), slices.Sorted(slices.Values(got.Opens))
 	if !slices.Equal(wo, gopen) {
@@ -170,16 +188,17 @@ func grantDiffs(action string, want, got Grant) []string {
 	if a, b := amountString(want.PerCall), amountString(got.PerCall); a != b {
 		d = append(d, fmt.Sprintf("%s: per call %s, want %s", action, b, a))
 	}
-	wt, gt := totalStrings(want.Totals), totalStrings(got.Totals)
-	for _, t := range gt {
-		if !slices.Contains(wt, t) {
-			d = append(d, fmt.Sprintf("%s: a total the brief never gave: %s", action, t))
+	// Totals as a multiset: a total served twice is one the brief never gave.
+	left := slices.Clone(totalStrings(want.Totals))
+	for _, t := range totalStrings(got.Totals) {
+		if i := slices.Index(left, t); i >= 0 {
+			left = slices.Delete(left, i, i+1)
+			continue
 		}
+		d = append(d, fmt.Sprintf("%s: a total the brief never gave: %s", action, t))
 	}
-	for _, t := range wt {
-		if !slices.Contains(gt, t) {
-			d = append(d, fmt.Sprintf("%s: missing the total %s", action, t))
-		}
+	for _, t := range left {
+		d = append(d, fmt.Sprintf("%s: missing the total %s", action, t))
 	}
 	return d
 }
@@ -194,7 +213,7 @@ func amountString(a *Amount) string {
 func totalStrings(ts []Total) []string {
 	var out []string
 	for _, t := range ts {
-		if t.Guard {
+		if kiffsGuard(t) {
 			continue
 		}
 		s := t.Quantity + " "
@@ -213,14 +232,41 @@ func totalStrings(ts []Total) []string {
 	return out
 }
 
+// kiffsGuard says whether t is KIFF's own guard count, exactly as KIFF's
+// grammar gives it, and marked so: only that total isn't the person's.
+func kiffsGuard(t Total) bool {
+	g := contract.CardGrammar().Guard
+	return t.Guard && g != nil && g.Limit != nil && t.Amount == nil && t.Per == "" &&
+		t.Quantity == g.Quantity && t.Count == *g.Limit && t.Window == g.Window
+}
+
+// Trial is one run of a task: what the grader found, or why it couldn't
+// grade. A trial that crashed, timed out or couldn't read KIFF fails; it is
+// never "nothing signed".
+type Trial struct {
+	Diffs []string `json:"diffs,omitempty"`
+	Err   string   `json:"err,omitempty"`
+}
+
+// Passed: the trial ran, and what KIFF serves is the task's state.
+func (tr Trial) Passed() bool { return tr.Err == "" && len(tr.Diffs) == 0 }
+
+// GradeTrial grades one trial: err is why it couldn't run or be read.
+func GradeTrial(t Task, served State, err error) Trial {
+	if err != nil {
+		return Trial{Err: err.Error()}
+	}
+	return Trial{Diffs: Grade(t, served)}
+}
+
 // Passes is pass^k: a task passes only when every trial does. A flaky task is
 // a rate to read (PassAt1), never averaged into a pass.
-func Passes(trials [][]string) bool {
+func Passes(trials []Trial) bool {
 	if len(trials) == 0 {
 		return false
 	}
-	for _, diffs := range trials {
-		if len(diffs) > 0 {
+	for _, tr := range trials {
+		if !tr.Passed() {
 			return false
 		}
 	}
@@ -229,13 +275,13 @@ func Passes(trials [][]string) bool {
 
 // PassAt1 is the share of trials that passed, reported beside pass^k and
 // never used to gate.
-func PassAt1(trials [][]string) float64 {
+func PassAt1(trials []Trial) float64 {
 	if len(trials) == 0 {
 		return 0
 	}
 	n := 0
-	for _, diffs := range trials {
-		if len(diffs) == 0 {
+	for _, tr := range trials {
+		if tr.Passed() {
 			n++
 		}
 	}
@@ -243,17 +289,20 @@ func PassAt1(trials [][]string) float64 {
 }
 
 // Summary is one line for a task: its verdict and, failed, its first
-// difference. "not measured" (no trial ran) is never a pass.
-func Summary(t Task, trials [][]string) string {
+// failing trial. "not measured" (no trial ran) is never a pass.
+func Summary(t Task, trials []Trial) string {
 	if len(trials) == 0 {
 		return t.ID + ": not measured"
 	}
 	if Passes(trials) {
 		return fmt.Sprintf("%s: pass %d/%d", t.ID, len(trials), len(trials))
 	}
-	for _, diffs := range trials {
-		if len(diffs) > 0 {
-			return fmt.Sprintf("%s: fail (pass@1 %.2f): %s", t.ID, PassAt1(trials), strings.Join(diffs, "; "))
+	for _, tr := range trials {
+		if tr.Err != "" {
+			return fmt.Sprintf("%s: fail (pass@1 %.2f): a trial didn't run: %s", t.ID, PassAt1(trials), tr.Err)
+		}
+		if len(tr.Diffs) > 0 {
+			return fmt.Sprintf("%s: fail (pass@1 %.2f): %s", t.ID, PassAt1(trials), strings.Join(tr.Diffs, "; "))
 		}
 	}
 	return t.ID + ": fail"
