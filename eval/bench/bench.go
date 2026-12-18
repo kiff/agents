@@ -295,10 +295,14 @@ func grantDiffs(action string, want, got Grant) []string {
 		}
 	}
 	field("gate", want.Gate, got.Gate)
-	if want.GateWhy != "" || got.GateWhy != "" {
+	// The gate itself is always graded. Why it is that gate, and what it does
+	// otherwise, are graded where the reference names them (a task about an
+	// access tool's "otherwise"): KIFF serves them on most grants, and a
+	// reference that doesn't care leaves them out.
+	if want.GateWhy != "" {
 		field("gate_why", want.GateWhy, got.GateWhy)
 	}
-	if want.GateElse != "" || got.GateElse != "" {
+	if want.GateElse != "" {
 		field("gate_else", want.GateElse, got.GateElse)
 	}
 	field("on_exceed", want.OnExceed, got.OnExceed)

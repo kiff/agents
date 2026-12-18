@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -165,7 +166,7 @@ func (t *test) benchCleanup() error {
 	defer cancel()
 	var cards []map[string]any
 	if t.benchTaf != "" {
-		c, err := t.heldCards(ctx, t.benchTaf)
+		c, err := t.benchCards(ctx, t.benchTaf)
 		if err != nil {
 			return fmt.Errorf("the clean-up's read-back: %w", err)
 		}
@@ -209,4 +210,38 @@ func benchCleanReadBack(cards []map[string]any, grantStatuses map[string]string)
 		return fmt.Errorf("the clean-up left %s: no trial may follow", strings.Join(left, ", "))
 	}
 	return nil
+}
+
+// benchCards is KIFF's Card view for the taf, unchanged: every Card it holds
+// or held (its subject, or one of its holders), with what KIFF serves on it
+// (each grant's gate, what it opens, its purchase rule; each total's origin;
+// active, revoked_at, valid_from and valid_until). heldCards is a draft's
+// shape (no gate, no origin, Cards in force only), so the benchmark never
+// grades or reads back from it.
+func (t *test) benchCards(ctx context.Context, agentID string) ([]map[string]any, error) {
+	m, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/mandates", nil)
+	if err != nil || m.Err() != nil {
+		return nil, fmt.Errorf("reading the taf's Cards: %v %v", err, m.Err())
+	}
+	return cardsOfAgent(m.Body["mandates"], agentID), nil
+}
+
+// cardsOfAgent is the Cards in a Card view whose subject, or one of whose
+// holders, is agentID, each as KIFF served it.
+func cardsOfAgent(mandates any, agentID string) []map[string]any {
+	var out []map[string]any
+	for _, c := range asList(mandates) {
+		held := c["subject"] == agentID
+		if subs, ok := c["subjects"].([]any); ok {
+			for _, s := range subs {
+				if s == agentID {
+					held = true
+				}
+			}
+		}
+		if held {
+			out = append(out, c)
+		}
+	}
+	return out
 }
