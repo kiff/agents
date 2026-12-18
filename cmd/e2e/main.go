@@ -1600,7 +1600,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 	// when Coach asks, so it's typed at the first card too, before connecting.
 	fromRecipe := t.cfg.recipe != nil
 	if fromRecipe {
-		msg, facts = recipeOpening(*t.cfg.recipe, deskOf(t.cfg.vendor))
+		msg, facts = recipeOpeningFor(t.cfg)
 	}
 	if r := t.cfg.replay; r != nil {
 		msg, facts = r.ask(vendorRoot(t.cfg.vendor)), r.facts

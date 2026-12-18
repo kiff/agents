@@ -257,3 +257,14 @@ func cardsOfAgent(mandates any, agentID string) []map[string]any {
 	}
 	return out
 }
+
+// recipeOpeningFor is the owner's first message and facts in the recipe flow:
+// a benchmark task's brief, unchanged, with its own app's facts (the desk's or
+// payments'); a recipe's words with the desk's otherwise.
+func recipeOpeningFor(cfg config) (string, []string) {
+	if b := cfg.bench; b != nil {
+		facts, _ := benchFacts(b.App, cfg.vendor)
+		return b.Brief, facts
+	}
+	return recipeOpening(*cfg.recipe, deskOf(cfg.vendor))
+}

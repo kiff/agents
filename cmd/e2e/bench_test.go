@@ -264,3 +264,34 @@ func TestTheBenchReadsKIFFsViewAsServed(t *testing.T) {
 		t.Fatalf("the read-back: %v", err)
 	}
 }
+
+// A payments task opens with its brief and payments' facts, never the desk's;
+// a desk task with the desk's; a recipe as before.
+func TestABenchRunOpensWithItsOwnAppsFacts(t *testing.T) {
+	vendor := "https://vendor.example.test/mcp"
+	pay := benchTask(t, "05-refund-ask-past")
+	msg, facts := recipeOpeningFor(config{vendor: vendor, bench: &pay, recipe: &recipe{Body: pay.Brief}})
+	if msg != pay.Brief || len(facts) == 0 || !strings.Contains(facts[0], "payments") || strings.Contains(strings.Join(facts, " "), "/desk") {
+		t.Fatalf("a payments task's opening: %q %v", msg, facts)
+	}
+	desk := benchTask(t, "03-desk-reads-flow")
+	if _, facts := recipeOpeningFor(config{vendor: vendor, bench: &desk, recipe: &recipe{Body: desk.Brief}}); !strings.Contains(facts[0], "/desk") {
+		t.Fatalf("a desk task's opening: %v", facts)
+	}
+	if msg, _ := recipeOpeningFor(config{vendor: vendor, recipe: &recipe{Body: "the recipe's words"}}); msg != "the recipe's words" {
+		t.Fatalf("a recipe's opening: %q", msg)
+	}
+}
+
+// A payments -bench run refuses a Stripe key, as a desk one does.
+func TestAPaymentsBenchRunRefusesAStripeKey(t *testing.T) {
+	stripe := func(k string) string {
+		if k == "E2E_STRIPE_KEY" {
+			return "sk_test_0123456789"
+		}
+		return ""
+	}
+	if err := run(context.Background(), []string{"-bench", "05-refund-ask-past"}, &redacting{w: &bytes.Buffer{}}, stripe); err == nil || !strings.Contains(err.Error(), "E2E_STRIPE_KEY") {
+		t.Fatalf("a payments bench run with a Stripe key: %v", err)
+	}
+}
