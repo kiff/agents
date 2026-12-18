@@ -328,7 +328,8 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		Own: func(tenant, agent string, version int) []tool.Tool {
 			return []tool.Tool{toolmemory.New(store, tenant, agent, version)}
 		},
-		Drafts: draftTool(claims),
+		Drafts:      draftTool(claims),
+		DomainDraft: domainDraftTool(claims),
 		// A taf hands its owner a step it may never take, with its own key.
 		YourStep: func(key string) tool.Tool { return runYourStep(kiffAPI, key) },
 		Planques: planques,
@@ -587,6 +588,20 @@ func draftTool(claims *drafts.Service) func(tenant, key string) tool.Tool {
 		return nil
 	}
 	return func(tenant, key string) tool.Tool { return tooldrafts.New(claims, tenant, key) }
+}
+
+// domainDraftTool is the standard domain draft tool on claims, or nil when
+// drafts are off or its KIFF can't save one.
+func domainDraftTool(claims *drafts.Service) func(key string) tool.Tool {
+	if claims == nil {
+		return nil
+	}
+	return func(key string) tool.Tool {
+		if t := tooldrafts.NewDomain(claims, key); t != nil {
+			return t
+		}
+		return nil
+	}
 }
 
 // claimsOrNil keeps a nil service a nil interface, so the claim route is
