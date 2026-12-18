@@ -315,6 +315,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"KIFF asks the owner on each call of an opened irreversible class unless the Card also counts its calls")
 	cardClassWindow := fs.String("window", "", "-card-class -count: the count total's window, e.g. calendar_day")
 	cardClassReadBack := fs.Bool("readback", false, "-card-class: read the Card in force and print it, its words and hold; nothing previewed or submitted")
+	probeGuardExpect := fs.String("probe-guard", "", "only this, by hand (probeguard.go): four Cards, the browser's pay Card and its fill and click Card each with and without "+
+		"KIFF's guard, through KIFF's draft preview (stored nowhere, confirmed never), each answer beside KIFF's with its ceiling on accept off and on; "+
+		"holds when live KIFF reads as this one, off or on. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	exportMineRead := fs.Bool("export-mine", false, "only this, and free: read what Download my data gives the test account's owner at KIFF "+
 		"(GET /v1/me/export/mine, exportmine.go) and check it holds their own answers and devices only, with no key or signature; "+
 		"counts printed, nothing sent. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
@@ -543,6 +546,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	if *exportMineRead {
 		return runExportMine(ctx, kiff.APIURL, cfg, stdout)
+	}
+	if *probeGuardExpect != "" {
+		return runProbeGuard(ctx, kiff.APIURL, cfg, *probeGuardExpect, stdout)
 	}
 	if *cardClassID != "" {
 		return runCardClass(ctx, kiff.APIURL, cfg, *cardClassID, *cardClassTool, *cardClassClass, countTotal{Limit: *cardClassCount, Window: *cardClassWindow}, *cardClassDigest, *cardClassContract, *cardClassReadBack, stdout)
