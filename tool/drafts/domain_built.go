@@ -63,8 +63,8 @@ func (t *BuiltTool) Spec() model.ToolSpec {
 		Name: BuiltName,
 		Description: "Save the domain the person built with you, as build-a-domain's walk asked it, as the account's domain draft. " +
 			"Send their answers only: KIFF writes the domain from them, never from YAML or words of yours. It grants nothing until the person reads it " +
-			"and activates it with their signature. Returns KIFF's own lines for what it would hold, to show the person as they are; or why it wasn't saved, " +
-			"to ask the person again.",
+			"and activates it with their signature. Returns KIFF's own lines for what it would hold, for the person to agree to as they are, never your summary; " +
+			"or why it wasn't saved, for you: ask the person again in your own words about the one thing KIFF named, never pasting its keys (names.<lang>, a state's identifier).",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"thing":{"type":"string","description":"the record the job acts on, in the person's words"},` +
 			`"states":{"type":"array","items":{"type":"string"},"description":"the thing's states in order, each an identifier in capitals (REQUESTED)"},` +
