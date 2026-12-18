@@ -7,17 +7,20 @@
   "api.base",
   "api.url"
  ],
- "POST /v1/accounts/{tenant}/catalog/{entry}/grants": [
+ "POST /v1/accounts/{tenant}/catalog/browser@1/grants": [
   "agent",
   "browser",
   "browser.chrome_name",
   "browser.currency",
   "browser.driver",
   "browser.sites",
-  "new_sign_in",
   "tools",
   "tools[].title",
   "tools[].tool"
+ ],
+ "POST /v1/accounts/{tenant}/catalog/{entry}/grants": [
+  "agent",
+  "new_sign_in"
  ],
  "POST /v1/accounts/{tenant}/grants": [
   "agent",

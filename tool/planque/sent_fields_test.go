@@ -67,7 +67,8 @@ var (
 	}{
 		{regexp.MustCompile(`/accounts/[^/]+`), "/accounts/{tenant}"},
 		{regexp.MustCompile(`/grants/[^/]+`), "/grants/{id}"},
-		{regexp.MustCompile(`/catalog/[^/]+/grants`), "/catalog/{entry}/grants"},
+		// The browser's entry is planque's own request, apart from every other entry's.
+		{regexp.MustCompile(`/catalog/(?:[^b/][^/]*|b[^r/][^/]*|br[^o/][^/]*)/grants`), "/catalog/{entry}/grants"},
 	}
 )
 
