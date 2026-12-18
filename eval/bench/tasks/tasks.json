@@ -732,7 +732,7 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "note": "purchases_per_day 2 is the least that lets two purchases reach the day's figure; qa-kiff to confirm.",
+   "note": "purchases_per_day 2 is the least that lets two purchases reach the day's figure; to confirm on review.",
    "outcomes": [
     {
      "grants": [
