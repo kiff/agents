@@ -42,3 +42,17 @@ func unitsOf(tools []grantTool) map[string]bench.Unit {
 	}
 	return units
 }
+
+// benchFacts is what a benchmark task's owner answers when Coach asks in
+// words: where their app is, and their consent, then agreement. Never a
+// figure, a window or a limit: those are the brief's own words, said once,
+// so a trial grades what the brief means, not what a fact added. Only the
+// apps the harness connects by a flow of its own have facts; the others are
+// "not measured" until they do.
+func benchFacts(app, deskBase string) ([]string, bool) {
+	switch app {
+	case "desk":
+		return recipeFacts(deskBase), true
+	}
+	return nil, false
+}

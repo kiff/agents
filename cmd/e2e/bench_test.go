@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -52,5 +53,28 @@ func TestABenchTrialGradesWhatKIFFHolds(t *testing.T) {
 	}
 	if tr := benchTrial(seven, nil, tools, now); tr.Passed() {
 		t.Fatal("task 07 passed with no Card")
+	}
+}
+
+// A benchmark fact never gives a figure, a window or a limit: with the app's
+// own address and workspace taken out, it holds no digit and no limit word.
+func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
+	base := "https://desk.example.test"
+	facts, ok := benchFacts("desk", base)
+	if !ok || len(facts) == 0 {
+		t.Fatal("the desk has no facts")
+	}
+	limitWords := regexp.MustCompile(`(?i)\b(a day|per|each|up to|at most|limit|limits|hour|hourly|week|weekly|month|daily|only|never more|maximum|max)\b|[€$£]`)
+	for _, f := range facts {
+		plain := strings.NewReplacer(base+"/openapi.json", "", base+"/v1", "", base, "", deskWorkspace, "").Replace(f)
+		if regexp.MustCompile(`\d`).MatchString(plain) {
+			t.Errorf("a fact gives a figure: %q", plain)
+		}
+		if m := limitWords.FindString(plain); m != "" {
+			t.Errorf("a fact gives a limit (%q): %q", m, plain)
+		}
+	}
+	if _, ok := benchFacts("mail", base); ok {
+		t.Fatal("mail has facts with no flow of its own")
 	}
 }
