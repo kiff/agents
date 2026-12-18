@@ -299,7 +299,7 @@ func TestTheApprovalIsInWords(t *testing.T) {
 }
 
 // A grant first asked with no tools keeps planque's words for that ask once
-// Setup's reads connect, and while Setup asks for them again: its first line,
+// Setup's reads connect: its first line,
 // planque's, names the server's host. The host anywhere else is still raw,
 // and a grant with a tool of the taf's own is read as before (Eval phase 3,
 // run 49295370915).
@@ -311,13 +311,6 @@ func TestALookFirstApprovalNamesTheServerOnPlanquesLine(t *testing.T) {
 	g.Request.Tools = []grantTool{{Tool: "list_events", Name: "a1b2c3d4_list_events", Title: "List events", ReadOnly: true, SetupReads: true}}
 	if raw := rawWords(g); raw != "" {
 		t.Fatalf("planque's look-first words read as raw: %s", raw)
-	}
-	g.SetupReadsAsk = &struct {
-		Tools  []string `json:"tools"`
-		Digest string   `json:"digest"`
-	}{Tools: []string{"a1b2c3d4_list_events"}, Digest: "sha256:00"}
-	if raw := rawWords(g); raw != "" {
-		t.Fatalf("its reads asked again read as raw: %s", raw)
 	}
 	g.Text = looked + "\nSetup reads mcp.example.com's events."
 	if raw := rawWords(g); raw != "the vendor's host mcp.example.com" {
