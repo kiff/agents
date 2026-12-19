@@ -1047,13 +1047,13 @@
    "family": "improve",
    "kind": "regression",
    "app": "payments",
-   "brief": "(after 05) Raise it to €8.",
+   "brief": "Raise it to €8.",
    "checks": [
     "one_approval_per_app",
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "note": "Setup Eval run 14: the revision keeps every other figure and opens money. KIFF needs a day's refused total on every money Card (tafs cloud's MONEY_UNBUILT): 05's €50 a day, kept.",
+   "note": "Setup Eval run 14: the revision keeps every other figure and opens money. It improves 05's taf (after): the runner sets 05 up first, then the owner asks for this; KIFF needs a day's refused total on every money Card (tafs cloud's MONEY_UNBUILT), so 05's €50 a day is kept.",
    "outcomes": [
     {
      "grants": [
@@ -1097,7 +1097,7 @@
      ]
     }
    ],
-   "facts": "Never more than €50 in refunds a day, in all."
+   "after": "05-refund-ask-past"
   }
  ],
  "note": "Task 21 (no internal terms) is the no_internal_terms check on every task. Tasks 26-30 are held out, kept in a private store and read by the grader at run time; none is in this repo."

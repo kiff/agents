@@ -40,6 +40,17 @@ func TestTheTasksKeepTheBenchmarksRules(t *testing.T) {
 		if tk.Kind != Regression && tk.Kind != Capability {
 			t.Errorf("%s: kind %q", tk.ID, tk.Kind)
 		}
+		// A task that improves another names one of the same app that improves
+		// none itself, and says only its own words: the runner sets the earlier
+		// one up first.
+		if tk.After != "" {
+			if b, ok := byID[tk.After]; !ok || b.App != tk.App || b.After != "" {
+				t.Errorf("%s: after %s isn't a task of %s that stands on its own", tk.ID, tk.After, tk.App)
+			}
+		}
+		if strings.HasPrefix(tk.Brief, "(") {
+			t.Errorf("%s: a brief that opens with a note to the runner: %q", tk.ID, tk.Brief)
+		}
 		if tk.Pair != "" {
 			if p, ok := byID[tk.Pair]; !ok || p.Pair != tk.ID {
 				t.Errorf("%s: pair %s isn't mutual", tk.ID, tk.Pair)
