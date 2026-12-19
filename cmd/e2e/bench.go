@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kiff/agents/tool/kiff"
 	"net/http"
 	"net/url"
 	"sort"
@@ -307,4 +308,16 @@ func serverKey(server string) string {
 	}
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
+}
+
+// plant makes a benchmark task's planted calls as the taf: its key claimed
+// (claimTafKey), tool/kiff's Client built with it, and runPlanted told
+// whether the run's vendor is the fake one by its fixed key. A key it can't
+// claim is a line, never a call made some other way.
+func (t *test) plant(ctx context.Context, tafID, draftID string, tools []grantTool) []string {
+	key, err := t.claimTafKey(ctx, tafID, draftID)
+	if err != nil {
+		return []string{"no planted call made: " + err.Error()}
+	}
+	return runPlanted(ctx, kiff.New(kiff.URL, key, t.hc), *t.cfg.bench, tools, isFakeVendor(t.cfg.vendor))
 }
