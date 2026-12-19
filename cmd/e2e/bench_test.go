@@ -6,6 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/kiff/agents/eval"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -532,5 +536,41 @@ func TestABenchListRunsEachTaskInTurn(t *testing.T) {
 		return nil
 	}); err == nil || len(ran) != 0 {
 		t.Fatalf("an unknown task: ran %d, %v", len(ran), err)
+	}
+}
+
+// The planted calls' gate is pinned where they're made: plant hands
+// runPlanted isFakeVendor(t.cfg.vendor), the fixed key's answer, and nothing
+// else, so no planted call can reach a vendor that isn't the fake one.
+func TestPlantGatesTheCallsOnTheFakeVendor(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "bench.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	for _, d := range file.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "plant" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := c.Fun.(*ast.Ident); !ok || id.Name != "runPlanted" {
+				return true
+			}
+			calls++
+			gate, ok := c.Args[len(c.Args)-1].(*ast.CallExpr)
+			name, _ := gate.Fun.(*ast.Ident)
+			if !ok || name == nil || name.Name != "isFakeVendor" || len(gate.Args) != 1 || types.ExprString(gate.Args[0]) != "t.cfg.vendor" {
+				t.Errorf("plant gates runPlanted on %s, not isFakeVendor(t.cfg.vendor)", types.ExprString(c.Args[len(c.Args)-1]))
+			}
+			return true
+		})
+	}
+	if calls != 1 {
+		t.Fatalf("plant calls runPlanted %d times, want once", calls)
 	}
 }
