@@ -276,8 +276,8 @@ func TestAKeyMadeFirstIsTheOneSignedInWith(t *testing.T) {
 	}
 }
 
-// The account's setup agent already holds Cards (an app's Coach): the test stops and says so, writes nothing, and makes
-// no second agent to work around it.
+// The account's setup agent already holds Cards (an app's Coach): the test stops and says so, mints no Setup key and
+// makes no second agent to work around it. The session the person approved is kept (line 2 empty).
 func TestTheTestsSignInStopsWhenTheAccountsSetupHoldsCards(t *testing.T) {
 	devicePoll = time.Millisecond
 	draftConflict = true
@@ -285,12 +285,14 @@ func TestTheTestsSignInStopsWhenTheAccountsSetupHoldsCards(t *testing.T) {
 	srv, drafts, _ := fakeSignInKIFF(t, "t-test")
 	var out, say bytes.Buffer
 	err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, nil, false, srv.Client(), &out, &say)
-	if err == nil || !strings.Contains(err.Error(), "already holds Cards") || out.Len() != 0 || *drafts != 0 {
+	if err == nil || !strings.Contains(err.Error(), "already holds Cards") || *drafts != 0 ||
+		!strings.HasPrefix(out.String(), "sess-e2e\n\n") {
 		t.Fatalf("err %v, wrote %q, drafts %d", err, out.String(), *drafts)
 	}
 }
 
-// A key KIFF claims without Setup's role alone (none, or a taf's) isn't Setup's: the test stops and writes nothing.
+// A key KIFF claims without Setup's role alone (none, or a taf's) isn't Setup's: the test stops with no Setup key, and
+// keeps the session the person approved (line 2 empty), so the claim can be tried again without a second approval.
 func TestTheTestsSignInRefusesAKeyWithoutSetupsRole(t *testing.T) {
 	devicePoll = time.Millisecond
 	for _, roles := range [][]any{{}, {"gateway_agent"}, {"setup_reader", "gateway_agent"}} {
@@ -298,8 +300,13 @@ func TestTheTestsSignInRefusesAKeyWithoutSetupsRole(t *testing.T) {
 		srv, _, _ := fakeSignInKIFF(t, "t-test")
 		var out, say bytes.Buffer
 		err := kiffSignIn(context.Background(), srv.URL, "t-test", setupAgentID, nil, nil, false, srv.Client(), &out, &say)
-		if err == nil || !strings.Contains(err.Error(), "setup_reader alone") || out.Len() != 0 {
+		lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+		if err == nil || !strings.Contains(err.Error(), "setup_reader alone") || !strings.Contains(err.Error(), "-setup-key") ||
+			len(lines) != 3 || lines[0] != "sess-e2e" || lines[1] != "" {
 			t.Errorf("roles %v: err %v, wrote %q", roles, err, out.String())
+		}
+		if strings.Contains(out.String(), "setup-key\n") {
+			t.Errorf("roles %v: a key without Setup's role was written", roles)
 		}
 	}
 	claimRoles = []any{"setup_reader"}
