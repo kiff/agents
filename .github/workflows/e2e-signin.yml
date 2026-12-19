@@ -54,7 +54,7 @@ jobs:
           ACTORS: ${{ vars.E2E_SIGNIN_ACTORS }}
           ACTOR: ${{ github.actor }}
           TRIGGERING: ${{ github.triggering_actor }}
-          RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
+          RECIPIENT: ${{ secrets.E2E_SIGNIN_RECIPIENT }}
         run: |
           # Both who dispatched it and who started this attempt: a re-run keeps the dispatcher as actor.
           [[ -n "${ACTORS// }" && " $ACTORS " == *" $ACTOR "* && " $ACTORS " == *" $TRIGGERING "* ]] || { echo "::error::only a login in E2E_SIGNIN_ACTORS runs the E2E sign-in"; exit 1; }
@@ -76,7 +76,7 @@ jobs:
           E2E_PHONE_KEY: ${{ inputs.mode != 'approval-key' && secrets.E2E_PHONE_KEY || '' }}
           # signin only: the sign-in carries the approval key, which KIFF binds to the new session.
           E2E_APPROVAL_KEY: ${{ inputs.mode == 'signin' && secrets.E2E_APPROVAL_KEY || '' }}
-          RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
+          RECIPIENT: ${{ secrets.E2E_SIGNIN_RECIPIENT }}
         run: |
           umask 077
           mkdir -p "$RUNNER_TEMP/out"
