@@ -418,7 +418,13 @@ func TestTheTestStackSeedsOnlyItsOwnNamedStripeAccount(t *testing.T) {
 			t.Errorf("%s: the test stack's Stripe guard isn't before the run", name)
 		}
 	}
-	if sweep := steps["The sweep, the test account's open disputes"]; !strings.Contains(sweep, "(inputs.stack != 'test' || vars.TEST_EVAL_STRIPE_ACCOUNT != '')") {
+	sweep := steps["The sweep, the test account's open disputes"]
+	if guard, run := strings.Index(sweep, `if [ "$E2E_STACK" = test ] && { [ -z "$STRIPE_API_KEY" ] || [ -z "$EVAL_STRIPE_ACCOUNT" ]; }; then`), strings.Index(sweep, "go run ./cmd/eval seed -close-all"); guard < 0 || run < 0 || guard > run {
 		t.Error("the sweep runs on the test stack with no account of its own")
+	}
+	// The account is a secret, masked in the public log, like the key: a variable prints in clear.
+	_, all := evalSteps(t)
+	if strings.Contains(all, "vars.TEST_EVAL_STRIPE_ACCOUNT") || !strings.Contains(all, "inputs.stack == 'test' && secrets.TEST_EVAL_STRIPE_ACCOUNT ||") {
+		t.Error("the test stack's Stripe account isn't read from its secret")
 	}
 }
