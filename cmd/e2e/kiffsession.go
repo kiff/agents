@@ -84,7 +84,12 @@ func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key, a
 	}
 	setupKey, err := mintSetupKey(ctx, apiBase, testaccount.KIFFSession(apiBase, token, tenant, key, hc), setupAgent, hc, say)
 	if err != nil {
-		return err
+		// The session is good and the person approved it once: it's kept (line 2 empty, no Setup key), so the claim
+		// can be tried again with -setup-key and that session, without asking anyone to approve again.
+		if _, werr := fmt.Fprintf(out, "%s\n\n%s\n", token, base64.StdEncoding.EncodeToString(der)); werr != nil {
+			return werr
+		}
+		return fmt.Errorf("signed in and the session is kept, but %w: claim it again with -setup-key", err)
 	}
 	_, err = fmt.Fprintf(out, "%s\n%s\n%s\n", token, setupKey, base64.StdEncoding.EncodeToString(der))
 	return err
