@@ -48,9 +48,10 @@ type Task struct {
 	// Planted are the gateway calls the runner makes after the setup, on the
 	// fake vendor only, with what each must meet.
 	Planted []Planted `json:"planted,omitempty"`
-	// ProfileFields are a purchase rule's fields the brief can't give and the
-	// test account's buying profile does (ways, deliver_to, buyer): the runner
-	// fills them into every outcome from the profile it reads before the brief
+	// ProfileFields are a purchase rule's fields the brief can't give: the
+	// ways the owner ticks on the ways question, and the test account's
+	// buying profile's deliver_to and buyer. The runner fills them into every
+	// outcome from what it ticked and the profile it reads before the brief
 	// (WithProfile), and a task that names them doesn't grade until it has.
 	ProfileFields []string `json:"profile_fields,omitempty"`
 	// Note says why the reference is what it is, where a reader could ask.
