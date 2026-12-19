@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -384,3 +385,44 @@ func sheetsFacts(vendor string) []string {
 
 // sheetsDemo is the fake vendor's spreadsheet that Setup connects.
 const sheetsDemo = "sh_demo"
+
+// benchList is -bench-list: one line per task of the public set, or of the
+// held-out file, saying how the Eval runs it. A task whose app has a flow
+// here reads "<id> run <flags>" (the desk's needs -desk); any other reads
+// "<id> not-measured <app>", so the step can count it as not measured and
+// never as a pass. From code: the step never names a task itself.
+func benchList(file string, out io.Writer) error {
+	tasks, err := bench.Tasks()
+	if err != nil {
+		return err
+	}
+	if file != "" {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return fmt.Errorf("-bench-tasks: %w", err)
+		}
+		held, err := bench.ParseTasks(raw)
+		if err != nil {
+			return fmt.Errorf("-bench-tasks: %w", err)
+		}
+		if err := heldOutApart(tasks, held); err != nil {
+			return err
+		}
+		tasks = held
+	}
+	for _, t := range tasks {
+		if _, ok := benchFacts(t.App, ""); !ok {
+			fmt.Fprintf(out, "%s not-measured %s\n", t.ID, t.App)
+			continue
+		}
+		flags := "-bench " + t.ID
+		if t.App == "desk" {
+			flags += " -desk"
+		}
+		if file != "" {
+			flags += " -bench-tasks " + file
+		}
+		fmt.Fprintf(out, "%s run %s\n", t.ID, flags)
+	}
+	return nil
+}

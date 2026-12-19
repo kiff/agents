@@ -455,3 +455,27 @@ func heldSheets(t *testing.T) string {
 	}
 	return f
 }
+
+// -bench-list says, from code, how the Eval runs each task: a desk task with
+// -desk, a payments one alone, one with no flow here as not measured; a
+// held-out file's tasks with the file.
+func TestBenchListSaysHowEachTaskRuns(t *testing.T) {
+	var out bytes.Buffer
+	if err := benchList("", &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"03-desk-reads-flow run -bench 03-desk-reads-flow -desk\n", "07-refund-two-answers run -bench 07-refund-two-answers\n", "15-purchase-asks not-measured shop\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("-bench-list lacks %q:\n%s", want, out.String())
+		}
+	}
+	tasks, _ := bench.Tasks()
+	if n := strings.Count(out.String(), "\n"); n != len(tasks) {
+		t.Errorf("%d lines for %d tasks", n, len(tasks))
+	}
+	held := heldSheets(t)
+	out.Reset()
+	if err := benchList(held, &out); err != nil || !strings.Contains(out.String(), "h1-sheet-reads run -bench h1-sheet-reads -bench-tasks "+held+"\n") {
+		t.Fatalf("the held-out list: %v\n%s", err, out.String())
+	}
+}
