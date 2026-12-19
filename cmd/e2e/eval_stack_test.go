@@ -60,7 +60,9 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 	_, needs, _ := strings.Cut(guard, "          NEEDS: ")
 	needs, _, _ = strings.Cut(needs, "\n")
 	names := strings.Fields(needs)
-	if len(names) < 10 || slices.Contains(names, "ANTHROPIC_API_KEY") || !slices.Contains(names, "AWS_EVAL_ROLE") {
+	// The Eval agent's key and the Waits connector's are optional: their steps end not measured without them.
+	if len(names) < 8 || slices.Contains(names, "ANTHROPIC_API_KEY") || !slices.Contains(names, "AWS_EVAL_ROLE") ||
+		slices.Contains(names, "KIFF_AGENT_KEY") || slices.Contains(names, "E2E_CONNECT_KEY") {
 		t.Fatalf("the secrets a test run needs: %v", names)
 	}
 	for _, n := range names {
@@ -353,6 +355,27 @@ func TestOnlyAProductionRunCarriesOrStandsForProduction(t *testing.T) {
 		got, err := cmd.Output()
 		if err != nil || strings.TrimSpace(string(got)) != c.want {
 			t.Errorf("%s: %q %v; want %s", name, got, err, c.want)
+		}
+	}
+}
+
+// A step that reads the Eval agent's key ends not measured without it, never as a pass, so a test stack with no Eval
+// agent yet still runs everything else.
+func TestAStepWithNoEvalAgentKeyIsNotMeasured(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/eval.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, step := range []string{"API doors, a request from another application", "Chargebacks, two seeded runs", "Hand-offs between tafs, a sender and a receiver"} {
+		i := strings.Index(s, "      - name: "+step+"\n")
+		if i < 0 {
+			t.Fatalf("no step %q", step)
+		}
+		j := strings.Index(s[i:], "go run ./cmd/eval")
+		want := `if [ -z "$KIFF_AGENT_KEY" ]; then` + "\n" + `            infra/eval-verdict.sh not-measured "` + step + `" "no KIFF_AGENT_KEY`
+		if j < 0 || !strings.Contains(s[i:i+j], want) {
+			t.Errorf("%q doesn't end not measured before its run when KIFF_AGENT_KEY is empty", step)
 		}
 	}
 }
