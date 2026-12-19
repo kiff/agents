@@ -111,7 +111,7 @@ on:
       # agents commit, so the same eval/tafs.ref) is queued or running, or started spending in the last 24
       # hours. Set this to run the same plan again on purpose: a re-run is a new spend, so it needs its own yes.
       bench:
-        description: "The bench step's tasks: their ids, comma-separated, or all (every task cmd/e2e -bench-list can run). Empty: the step's own four. Each list is its own plan"
+        description: "The bench step's tasks: their ids, comma-separated, all (every task cmd/e2e -bench-list can run), or heldout (the held-out tasks, from the E2E_BENCH_HELDOUT secret). Empty: the step's own four. Each list is its own plan"
         required: false
         default: ""
       again:
@@ -133,6 +133,9 @@ concurrency:
 jobs:
   eval:
     runs-on: ubuntu-latest
+    # A held-out bench only: its secret lives in the bench environment, which only main may use, so no branch's copy of
+    # this file can read it. Every other run names no environment.
+    environment: ${{ inputs.bench == 'heldout' && 'bench' || '' }}
     # Only this job may ask GitHub for an OIDC token, to assume the AWS role
     # its Bedrock turns and its report use.
     permissions:
@@ -608,6 +611,19 @@ jobs:
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-tickets.json -report report-tickets.md tickets || status=$?
           infra/eval-verdict.sh measured "$step" "$status" "$(jq length results-tickets.json 2>/dev/null)"
+      - name: Bench, the held-out tasks written apart
+        # The held-out tasks (bench: heldout) are kept apart from the public set, never in this repository. This step
+        # alone holds the secret: it writes the tasks to a file only this job's runner can read, and masks each id
+        # for every step after it. The bench step gets the file, never the secret.
+        if: inputs.bench == 'heldout'
+        env:
+          E2E_BENCH_HELDOUT: ${{ secrets.E2E_BENCH_HELDOUT }}
+        run: |
+          [ -n "$E2E_BENCH_HELDOUT" ] || { echo "::error::bench heldout: the E2E_BENCH_HELDOUT secret isn't set. Nothing was spent."; exit 1; }
+          umask 077
+          printf '%s' "$E2E_BENCH_HELDOUT" > "$RUNNER_TEMP/bench-heldout.json"
+          # Their ids say what they test, and this log is public.
+          for id in $(jq -r '.tasks[].id' "$RUNNER_TEMP/bench-heldout.json"); do echo "::add-mask::$id"; done
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
@@ -651,8 +667,14 @@ jobs:
           step="Bench, the setup benchmark's measurable tasks"
           status=0
           list=07-refund-two-answers,05-refund-ask-past,03-desk-reads-flow,18-refund-no-figure
+          tasks=()
           case "$BENCH" in
             "") ;;
+            heldout)
+              # Written by the step before, which masked each id; only the runner reads it (-bench-tasks), never a trial.
+              [ -s "$RUNNER_TEMP/bench-heldout.json" ] || { echo "::error::bench heldout: no held-out tasks were written. Nothing was spent."; exit 1; }
+              tasks=(-bench-tasks "$RUNNER_TEMP/bench-heldout.json")
+              list=all ;;
             all) list=$(go run ./cmd/e2e -bench-list | awk '$1 ~ /^[0-9][0-9]-[a-z0-9-]+$/ && $2 == "run" {print $1}' | paste -sd, -) ;;
             *)
               printf '%s' "$BENCH" | grep -Eq '^[0-9a-z-]+(,[0-9a-z-]+)*$' || { echo "::error::bench: task ids, comma-separated, or all. Nothing was spent."; exit 1; }
@@ -672,12 +694,12 @@ jobs:
             copies=$(go run ./cmd/evalvendor -planque planque-eval-apps.go -copies |
               awk -F': ' '$2 == "equal" { split($1, w, " copy "); c[w[1]] = c[w[1]] (c[w[1]] ? "," : "") w[2] } END { for (a in c) printf "%s:%s ", a, c[a] }')
             echo "Copies live planque reviews: ${copies:-none}"
-            if ! plan=$(./e2e-bench -bench-legs "$list" -copies "$copies"); then
+            if ! plan=$(./e2e-bench -bench-legs "$list" -copies "$copies" "${tasks[@]}"); then
               echo "::error::bench: every id must be one public task (eval/bench/tasks/tasks.json), once. Nothing was spent."; exit 1
             fi
-            legs=$(printf '%s\n' "$plan" | grep -E '^(-|[0-9]+) [0-9][0-9]-[a-z0-9,-]+$')
+            legs=$(printf '%s\n' "$plan" | grep -E '^(-|[0-9]+) [0-9a-z][0-9a-z]?[0-9]?-[a-z0-9,-]+$')
             # -max-cost is each chat's runaway stop (an agent run must have one), not a budget: the step has none.
-            common=(-budget "${BUDGET:-0}" -setup defs/setup.json -max-cost 3 -owner-turns 14 -repeat "$QUALITY_REPEAT")
+            common=(-budget "${BUDGET:-0}" -setup defs/setup.json -max-cost 3 -owner-turns 14 -repeat "$QUALITY_REPEAT" "${tasks[@]}")
             [ -d defs/skills ] && common+=(-skills defs/skills)
             if ! ./e2e-bench "${common[@]}" -clear-earlier > bench-clear.log 2>&1; then
               cat bench-clear.log; echo "::error::Ending earlier runs' grants failed: no leg started."; exit 1
@@ -703,8 +725,17 @@ jobs:
             # must have one), not a budget: the step has none.
             go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -bench "$list" -max-cost 3 -owner-turns 14 -repeat "$QUALITY_REPEAT" -transcript bench.md > bench.log 2>&1 || status=$?
           fi
-          cat bench.log
-          infra/eval-verdict.sh measured "$step" "$status" "$(grep -c '^bench task [0-9]* of ' bench.log)"
+          if [ "$BENCH" = heldout ]; then
+            # A held-out task's turns, goal and outcomes never reach the public log or the summary: its whole log is
+            # kept as bench-heldout-log.md, which only the private report holds.
+            mv bench.log bench-heldout-log.md
+            grep -E '^bench task [0-9]+ of [0-9]+: ' bench-heldout-log.md || true
+            echo "The held-out tasks' log is in the private report only."
+            infra/eval-verdict.sh measured "$step" "$status" "$(grep -c '^bench task [0-9]* of ' bench-heldout-log.md)"
+          else
+            cat bench.log
+            infra/eval-verdict.sh measured "$step" "$status" "$(grep -c '^bench task [0-9]* of ' bench.log)"
+          fi
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:

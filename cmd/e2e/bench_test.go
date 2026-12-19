@@ -873,3 +873,37 @@ func TestTheFakeVendorsCopiesArePlanques(t *testing.T) {
 		}
 	}
 }
+
+// A held-out file's bench is planned from its own tasks, only those a flow
+// here can measure, and never from a file that shares an id with the public
+// set (heldOutApart).
+func TestAHeldOutBenchIsPlannedFromItsOwnMeasurableTasks(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	task := func(id, app string) string {
+		return `{"id":"` + id + `","app":"` + app + `","family":"held-` + id + `","brief":"b","outcomes":[{"grants":[]}]}`
+	}
+	held := write("held.json", `{"tasks":[`+task("h1-a", "sheets")+`,`+task("h2-b", "billing+sheets")+`]}`)
+	tasks, err := benchSet(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 || tasks[0].ID != "h1-a" {
+		t.Fatalf("planned from %v, want the one measurable task", tasks)
+	}
+	legs, err := planLegs("all", tasks, "")
+	if err != nil || len(legs) != 1 || strings.Join(legs[0].ids, ",") != "h1-a" {
+		t.Fatalf("legs %+v %v", legs, err)
+	}
+	public, _ := bench.Tasks()
+	clash := write("clash.json", `{"tasks":[`+task(public[0].ID, "sheets")+`]}`)
+	if _, err := benchSet(clash); err == nil {
+		t.Fatal("a held-out file sharing a public id was planned")
+	}
+}

@@ -802,3 +802,32 @@ func planLegs(list string, tasks []bench.Task, copies string) ([]leg, error) {
 	}
 	return legs, nil
 }
+
+// benchSet is the tasks a bench list is planned from: the public set, or a
+// held-out file's (-bench-tasks), held apart from the public set by id and
+// family (heldOutApart). With a file, only the tasks a flow here can measure
+// are in it, so "all" never plans one that would only end not measured.
+func benchSet(file string) ([]bench.Task, error) {
+	public, err := bench.Tasks()
+	if err != nil || file == "" {
+		return public, err
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("-bench-tasks: %w", err)
+	}
+	held, err := bench.ParseTasks(raw)
+	if err != nil {
+		return nil, fmt.Errorf("-bench-tasks: %w", err)
+	}
+	if err := heldOutApart(public, held); err != nil {
+		return nil, err
+	}
+	var out []bench.Task
+	for _, t := range held {
+		if _, ok := benchFacts(t.App, ""); ok {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
