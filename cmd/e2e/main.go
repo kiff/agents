@@ -143,6 +143,7 @@ type config struct {
 	transcript                                      io.Writer   // each step's details, also in CI (-transcript); nil: none
 	recipe                                          *recipe     // -recipe: the owner says a recipe's words alone, on the desk, and the taf is graded against its card
 	bench                                           *bench.Task // -bench: the owner says a benchmark task's brief, and what KIFF holds is graded against its state (eval/bench)
+	benchBefore                                     *bench.Task // -bench of a task that improves another: that one, set up first
 	accountMarked                                   bool        // E2E_ACCOUNT_MARKED=1: the test account has KIFF's mark (K4 and KIFF's default deny), for -describe
 }
 
@@ -694,6 +695,15 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		case !isFakeVendor(cfg.vendor):
 			// Known by a key fixed in code, never a setting: no task runs, nothing is spent, anywhere else.
 			return errors.New("-bench runs only on the fake vendor, and E2E_VENDOR isn't it (nothing spent)")
+		}
+		if task.After != "" {
+			// The task it improves, from the same set: one that isn't there starts nothing, never a setup from
+			// this task's own brief.
+			before, err := benchBeforeOf(task, *benchTasks)
+			if err != nil {
+				return err
+			}
+			cfg.benchBefore = before
 		}
 		cfg.bench = &task
 		cfg.recipe = &recipe{ID: "bench-" + task.ID, Body: task.Brief}

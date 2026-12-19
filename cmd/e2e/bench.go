@@ -370,11 +370,9 @@ func cardsOfAgent(mandates any, agentID string) []map[string]any {
 // payments'); a recipe's words with the desk's otherwise.
 func recipeOpeningFor(cfg config) (string, []string) {
 	if b := cfg.bench; b != nil {
-		// A task that improves another sets the taf up as that one does first.
-		if b.After != "" {
-			if before, err := benchTaskByID(b.After); err == nil {
-				b = &before
-			}
+		// A task that improves another sets the taf up as that one does first (read when -bench was).
+		if b.After != "" && cfg.benchBefore != nil {
+			b = cfg.benchBefore
 		}
 		at := cfg.vendor
 		if b.App == "shop" {
