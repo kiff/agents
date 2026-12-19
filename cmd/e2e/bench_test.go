@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -477,5 +478,37 @@ func TestBenchListSaysHowEachTaskRuns(t *testing.T) {
 	out.Reset()
 	if err := benchList(held, &out); err != nil || !strings.Contains(out.String(), "h1-sheet-reads run -bench h1-sheet-reads -bench-tasks "+held+"\n") {
 		t.Fatalf("the held-out list: %v\n%s", err, out.String())
+	}
+}
+
+// -bench a,b,c runs each task in turn, with its own flags: a desk task gets
+// -desk, a payments one never; every other flag is kept. An unknown task
+// fails the list before anything runs; a failed task is named.
+func TestABenchListRunsEachTaskInTurn(t *testing.T) {
+	desk, pay := benchTask(t, "03-desk-reads-flow"), benchTask(t, "07-refund-two-answers")
+	args := []string{"-setup", "defs/setup.json", "-bench", "07-refund-two-answers,03-desk-reads-flow", "-desk", "-repeat", "3", "-max-cost", "0.75"}
+	if got := strings.Join(benchRunArgs(args, pay), " "); got != "-setup defs/setup.json -repeat 3 -max-cost 0.75 -bench 07-refund-two-answers" {
+		t.Errorf("a payments task's args: %s", got)
+	}
+	if got := strings.Join(benchRunArgs(args, desk), " "); got != "-setup defs/setup.json -repeat 3 -max-cost 0.75 -bench 03-desk-reads-flow -desk" {
+		t.Errorf("a desk task's args: %s", got)
+	}
+	var ran []string
+	err := benchTasksInTurn(context.Background(), args, "07-refund-two-answers,03-desk-reads-flow", "", &bytes.Buffer{}, func(_ context.Context, a []string) error {
+		ran = append(ran, strings.Join(a, " "))
+		if slices.Contains(a, "03-desk-reads-flow") {
+			return errors.New("trial failed")
+		}
+		return nil
+	})
+	if len(ran) != 2 || err == nil || !strings.Contains(err.Error(), "bench 03-desk-reads-flow: trial failed") || strings.Contains(err.Error(), "07-refund") {
+		t.Fatalf("in turn: %v %v", ran, err)
+	}
+	ran = nil
+	if err := benchTasksInTurn(context.Background(), args, "07-refund-two-answers,no-such-task", "", &bytes.Buffer{}, func(_ context.Context, a []string) error {
+		ran = append(ran, "x")
+		return nil
+	}); err == nil || len(ran) != 0 {
+		t.Fatalf("an unknown task: ran %d, %v", len(ran), err)
 	}
 }

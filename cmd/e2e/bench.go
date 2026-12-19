@@ -426,3 +426,51 @@ func benchList(file string, out io.Writer) error {
 	}
 	return nil
 }
+
+// benchTasksInTurn is -bench a,b,c: each task run in turn (with -repeat, k
+// trials each), as once would run one -bench task; the run fails when any
+// task fails, naming each, and a task it can't find fails it before anything
+// is spent.
+func benchTasksInTurn(ctx context.Context, args []string, list, file string, log io.Writer, once func(context.Context, []string) error) error {
+	ids := strings.Split(list, ",")
+	tasks := make([]bench.Task, 0, len(ids))
+	for _, id := range ids {
+		t, err := benchTaskIn(strings.TrimSpace(id), file)
+		if err != nil {
+			return err
+		}
+		tasks = append(tasks, t)
+	}
+	var failed []error
+	for i, t := range tasks {
+		fmt.Fprintf(log, "bench task %d of %d: %s\n", i+1, len(tasks), t.ID)
+		if err := once(ctx, benchRunArgs(args, t)); err != nil {
+			failed = append(failed, fmt.Errorf("bench %s: %w", t.ID, err))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// benchRunArgs are args with -bench naming this one task, and -desk added
+// for a desk task (the only flag a task's own flow needs); every other flag
+// is kept as given.
+func benchRunArgs(args []string, t bench.Task) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "-bench" || a == "--bench":
+			i++
+			continue
+		case strings.HasPrefix(a, "-bench=") || strings.HasPrefix(a, "--bench="):
+			continue
+		case a == "-desk" || a == "--desk":
+			continue
+		}
+		out = append(out, args[i])
+	}
+	out = append(out, "-bench", t.ID)
+	if t.App == "desk" {
+		out = append(out, "-desk")
+	}
+	return out
+}

@@ -385,6 +385,13 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	if *benchListOnly {
 		return benchList(*benchTasks, stdout)
 	}
+	if strings.Contains(*benchID, ",") {
+		// A list of tasks: each in turn, in this process, so they share the
+		// step's budget (-budget), each with its own flags (benchRunArgs).
+		return benchTasksInTurn(ctx, args, *benchID, *benchTasks, stdout, func(ctx context.Context, a []string) error {
+			return run(ctx, a, stdout, env)
+		})
+	}
 	if *weeklySheetsRun {
 		return runWeeklySheets(ctx, stdout, env)
 	}
