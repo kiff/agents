@@ -1,0 +1,68 @@
+# E2E enrol: enrols the test stack's phone with planque-test on a connector key
+# an admin minted on KIFF's dashboard (API keys, Connector key (for planque)).
+# KIFF refuses that mint to the phone's own session, which holds a test key, so
+# a person mints it; and the session, phone key and approval key the enrolment
+# signs with stay in this environment's secrets, never copied to a machine.
+#
+# The person, in this order, within 15 minutes of the mint (an unused connector
+# key stops working after that):
+#   1. saves the key as the test environment's secret TEST_E2E_ENROL_KEY, by
+#      their own paste into GitHub's secret form (or pbpaste | gh secret set
+#      TEST_E2E_ENROL_KEY --repo kiff/agents --env test), never into a chat, a
+#      thread or a workflow input (inputs show on the run's page);
+#   2. dispatches this workflow on main;
+#   3. deletes the secret once it ends (gh secret delete TEST_E2E_ENROL_KEY
+#      --repo kiff/agents --env test). This job can't: its token has no right
+#      to the repository's secrets. Once enrolled, the key is planque's own
+#      credential, so the copy goes.
+# The key reaches cmd/e2e -enrol on a pipe and is masked in the log.
+name: E2E enrol (test stack)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# Its own group, never the Eval's (one pending run per group: it would push out
+# a queued Eval); it refuses to start while an Eval runs instead.
+concurrency:
+  group: e2e-enrol
+  cancel-in-progress: false
+
+jobs:
+  enrol:
+    runs-on: ubuntu-latest
+    environment: test
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: No Eval is running
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow eval.yml --json status --jq '[.[] | select(.status != "completed")] | length')
+          [ "$n" = 0 ] || { echo "an Eval is running or queued: the test account changes never during one; dispatch again after it" >&2; exit 1; }
+      - name: Enrol the phone with planque-test
+        env:
+          E2E_STACK: test
+          E2E_PLANQUE: ${{ vars.E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ vars.E2E_TAFS_CLOUD }}
+          E2E_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
+          E2E_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
+          ENROL_KEY: ${{ secrets.TEST_E2E_ENROL_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$ENROL_KEY" ] || { echo "no TEST_E2E_ENROL_KEY in the test environment: mint the key, save it there, then dispatch" >&2; exit 1; }
+          printf '%s\n' "$ENROL_KEY" | go run ./cmd/e2e -enrol
+      - name: Delete the key's copy now
+        if: always()
+        run: echo "Delete TEST_E2E_ENROL_KEY now - gh secret delete TEST_E2E_ENROL_KEY --repo kiff/agents --env test" >> "$GITHUB_STEP_SUMMARY"

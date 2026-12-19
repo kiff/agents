@@ -138,3 +138,55 @@ func TestEnrolRefusesATerminal(t *testing.T) {
 		t.Error("-enrol doesn't refuse a terminal before reading the key")
 	}
 }
+
+// -enrol enrols only over https with the planque named, and on production's planque only when the run says production:
+// each refusal comes before the key is read or anything is asked.
+func TestEnrolNamesAnHTTPSPlanqueAndProductionOnlyByName(t *testing.T) {
+	for _, c := range []struct{ planque, stack, want string }{
+		{"", "", "https address"},
+		{"http://planque-test.example", "", "https address"},
+		{"planque-test.example", "", "https address"},
+		{"http://planque-test.example", "test", "https address"},
+		{"https://planque.kiff.dev", "", "needs E2E_STACK=production"},
+		{"https://planque.kiff.dev", "test", "production's host"},
+	} {
+		env := map[string]string{"E2E_PLANQUE": c.planque, "E2E_STACK": c.stack, "E2E_TAFS_CLOUD": "https://tafs-test.example"}
+		err := run(context.Background(), []string{"-enrol"}, &redacting{w: &bytes.Buffer{}}, func(k string) string { return env[k] })
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("planque %q, stack %q: err %v, want %q", c.planque, c.stack, err, c.want)
+		}
+	}
+}
+
+// The enrol job runs on a person's dispatch alone, with no inputs (an input shows on the run's page), in the test
+// environment, never while an Eval runs and never in the Eval's concurrency group. The connector key comes only from
+// the test environment's secret, on a pipe into -enrol, and the session and both keys only from that environment's
+// own secrets.
+func TestTheEnrolJobTakesTheKeyFromASecretOnAPipe(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/e2e-enrol.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		"on:\n  workflow_dispatch:\n\npermissions:",
+		"    environment: test\n",
+		"concurrency:\n  group: e2e-enrol\n",
+		"--workflow eval.yml",
+		"          ENROL_KEY: ${{ secrets.TEST_E2E_ENROL_KEY }}\n",
+		"          E2E_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}\n",
+		"          E2E_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}\n",
+		"          E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}\n",
+		"          E2E_STACK: test\n",
+		`printf '%s\n' "$ENROL_KEY" | go run ./cmd/e2e -enrol`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("e2e-enrol.yml is missing %q", want)
+		}
+	}
+	for _, never := range []string{"inputs:", "test-account-2", "echo \"$ENROL_KEY", "-enrol <<<"} {
+		if strings.Contains(s, never) {
+			t.Errorf("e2e-enrol.yml has %q", never)
+		}
+	}
+}

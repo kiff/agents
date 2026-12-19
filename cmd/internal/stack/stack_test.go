@@ -52,3 +52,20 @@ func TestARunStartsOnlyOnTheStackItNames(t *testing.T) {
 		}
 	}
 }
+
+func TestOnProduction(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"https://planque.kiff.dev":       true,
+		"https://planque.kiff.dev./v1":   true,
+		"https://eu.planque.kiff.dev":    true,
+		"https://cloud.tafs.kiff.dev":    true,
+		"https://planque-test.kiff.dev":  false,
+		"https://planque.kiff.dev.other": false,
+		"planque.kiff.dev":               false,
+		"":                               false,
+	} {
+		if got := OnProduction(addr); got != want {
+			t.Errorf("OnProduction(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}
