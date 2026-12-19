@@ -10,12 +10,14 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -720,5 +722,87 @@ func TestEachTaskOfABenchListKeepsItsOwnTranscript(t *testing.T) {
 	}
 	if got := transcriptOf("", "x"); got != "" {
 		t.Errorf("no transcript became %q", got)
+	}
+}
+
+// A -bench list gives each of its tasks a run's limit: the process has one for
+// each task, and each task has its own, so one that hangs can't take the time
+// of those after it.
+func TestEachTaskOfABenchListHasItsOwnLimit(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want time.Duration
+	}{
+		{nil, taskLimit},
+		{[]string{"-bench", "07-refund-two-answers"}, taskLimit},
+		{[]string{"-repeat", "3", "-bench", "a,b,c"}, 3 * taskLimit},
+		{[]string{"-bench=a,b"}, 2 * taskLimit},
+	} {
+		if got := processLimit(c.args); got != c.want {
+			t.Errorf("%v: %v, want %v", c.args, got, c.want)
+		}
+	}
+	var left []time.Duration
+	once := func(ctx context.Context, _ []string) error {
+		d, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("a task ran with no limit of its own")
+		}
+		left = append(left, time.Until(d))
+		time.Sleep(20 * time.Millisecond)
+		return nil
+	}
+	parent, cancel := context.WithTimeout(context.Background(), 10*taskLimit)
+	defer cancel()
+	if err := benchTasksInTurn(parent, nil, "07-refund-two-answers,05-refund-ask-past", "", io.Discard, once); err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 2 || left[0] > taskLimit || left[1] > taskLimit || left[1] < taskLimit-time.Minute {
+		t.Fatalf("each task's time left at its start: %v, want each its own %v", left, taskLimit)
+	}
+}
+
+// The bench's legs fit the step: the app with the most public tasks, at
+// -repeat 3 and about 8 minutes a trial, fits the step's limit for a bench
+// list and the process's limit for that leg; and no leg keeps the tafs it makes
+// in a file of its own, which a cut-off step would never hand to the sweep.
+func TestTheBenchLegsFitTheStep(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := string(b)
+	m := regexp.MustCompile(`timeout-minutes: \$\{\{ inputs\.bench != '' && (\d+) \|\| \d+ \}\}`).FindStringSubmatch(wf)
+	if m == nil {
+		t.Fatal("the bench step has no limit of its own for a bench list")
+	}
+	step, _ := strconv.Atoi(m[1])
+	tasks, err := bench.Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	per := map[string]int{}
+	most := 0
+	for _, task := range tasks {
+		per[task.App]++
+		most = max(most, per[task.App])
+	}
+	leg := time.Duration(most*3*8) * time.Minute
+	if leg+10*time.Minute > time.Duration(step)*time.Minute {
+		t.Errorf("the longest leg (%d tasks, about %v at -repeat 3) doesn't fit the step's %d minutes", most, leg, step)
+	}
+	ids := make([]string, most)
+	for i := range ids {
+		ids[i] = "x"
+	}
+	if processLimit([]string{"-bench", strings.Join(ids, ",")}) < leg {
+		t.Errorf("the longest leg's process stops before its %v", leg)
+	}
+	i := strings.Index(wf, "-keep-earlier -bench \"$leg\"")
+	if i < 0 {
+		t.Fatal("no leg's command in the bench step")
+	}
+	if line := wf[i : i+strings.Index(wf[i:], "\n")]; strings.Contains(line, "-made") {
+		t.Errorf("a leg keeps its tafs in a file of its own: %s", line)
 	}
 }

@@ -477,7 +477,11 @@ func benchTasksInTurn(ctx context.Context, args []string, list, file string, log
 	var failed []error
 	for i, t := range tasks {
 		fmt.Fprintf(log, "bench task %d of %d: %s\n", i+1, len(tasks), t.ID)
-		if err := once(ctx, benchRunArgs(args, t)); err != nil {
+		// Each task its own limit: one that hangs can't take the time of those after it.
+		tctx, cancel := context.WithTimeout(ctx, taskLimit)
+		err := once(tctx, benchRunArgs(args, t))
+		cancel()
+		if err != nil {
 			failed = append(failed, fmt.Errorf("bench %s: %w", t.ID, err))
 		}
 	}
@@ -686,4 +690,29 @@ func transcriptOf(name, id string) string {
 		return name[:i] + "-" + id + name[i:]
 	}
 	return name + "-" + id
+}
+
+// taskLimit is one run's limit, with its -repeat: a task of a -bench list has
+// it on its own.
+const taskLimit = 70 * time.Minute
+
+// processLimit is how long the process may run: taskLimit, or taskLimit for
+// each task of a -bench list, so a list's later tasks aren't cut off by its
+// earlier ones' time.
+func processLimit(args []string) time.Duration {
+	for i, a := range args {
+		v, ok := "", false
+		switch {
+		case (a == "-bench" || a == "--bench") && i+1 < len(args):
+			v, ok = args[i+1], true
+		case strings.HasPrefix(a, "-bench=") || strings.HasPrefix(a, "--bench="):
+			_, v, ok = strings.Cut(a, "=")
+		}
+		if ok {
+			if n := len(strings.Split(v, ",")); n > 1 {
+				return time.Duration(n) * taskLimit
+			}
+		}
+	}
+	return taskLimit
 }

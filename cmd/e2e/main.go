@@ -94,8 +94,9 @@ import (
 )
 
 func main() {
-	// Each run has its own 20 minutes (run); -repeat runs them one after another.
-	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Minute)
+	// Each run has its own 20 minutes (run); -repeat runs them one after another. A -bench list gives each of
+	// its tasks that limit (processLimit).
+	ctx, cancel := context.WithTimeout(context.Background(), processLimit(os.Args[1:]))
 	defer cancel()
 	out := &redacting{w: os.Stdout}
 	if err := capped(run(ctx, os.Args[1:], out, os.Getenv)); err != nil {
