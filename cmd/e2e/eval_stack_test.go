@@ -187,7 +187,7 @@ func TestOnTheTestStackWhatsDeployedIsReadFromEachService(t *testing.T) {
 	// gh must never be asked on test: production's deploy runs aren't this stack's.
 	tool("gh", "echo gh was asked >&2; exit 1\n")
 	tool("curl", `case "$*" in *-D*) [ -n "$CLOUD" ] && printf 'HTTP/2 404\r\ntafs-commit: %s\r\n\r\n' "$CLOUD" ;; *) [ -n "$PLANQUE" ] && printf '{"commit":"%s"}' "$PLANQUE" || exit 22 ;; esac`+"\n")
-	tool("aws", `[ -n "$TAG" ] && echo "$TAG" || echo None`+"\n")
+	tool("aws", `case "$*" in *get-caller-identity*) echo 123456789012 ;; *list-tags*) [ -n "$TAG" ] && echo "$TAG" || echo None ;; *) exit 1 ;; esac`+"\n")
 	tool("sleep", "exit 0\n")
 	snap := func(t *testing.T, cloud, planque, tag string) string {
 		t.Helper()
