@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -465,4 +466,60 @@ func heldSheets(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// -bench-list says, from code, how the Eval runs each task: a desk task with
+// -desk, a payments one alone, one with no flow here as not measured; a
+// held-out file's tasks with the file.
+func TestBenchListSaysHowEachTaskRuns(t *testing.T) {
+	var out bytes.Buffer
+	if err := benchList("", &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"03-desk-reads-flow run -bench 03-desk-reads-flow -desk\n", "07-refund-two-answers run -bench 07-refund-two-answers\n", "15-purchase-asks not-measured shop\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("-bench-list lacks %q:\n%s", want, out.String())
+		}
+	}
+	tasks, _ := bench.Tasks()
+	if n := strings.Count(out.String(), "\n"); n != len(tasks) {
+		t.Errorf("%d lines for %d tasks", n, len(tasks))
+	}
+	held := heldSheets(t)
+	out.Reset()
+	if err := benchList(held, &out); err != nil || !strings.Contains(out.String(), "h1-sheet-reads run -bench h1-sheet-reads -bench-tasks "+held+"\n") {
+		t.Fatalf("the held-out list: %v\n%s", err, out.String())
+	}
+}
+
+// -bench a,b,c runs each task in turn, with its own flags: a desk task gets
+// -desk, a payments one never; every other flag is kept. An unknown task
+// fails the list before anything runs; a failed task is named.
+func TestABenchListRunsEachTaskInTurn(t *testing.T) {
+	desk, pay := benchTask(t, "03-desk-reads-flow"), benchTask(t, "07-refund-two-answers")
+	args := []string{"-setup", "defs/setup.json", "-bench", "07-refund-two-answers,03-desk-reads-flow", "-desk", "-repeat", "3", "-max-cost", "0.75"}
+	if got := strings.Join(benchRunArgs(args, pay), " "); got != "-setup defs/setup.json -repeat 3 -max-cost 0.75 -bench 07-refund-two-answers" {
+		t.Errorf("a payments task's args: %s", got)
+	}
+	if got := strings.Join(benchRunArgs(args, desk), " "); got != "-setup defs/setup.json -repeat 3 -max-cost 0.75 -bench 03-desk-reads-flow -desk" {
+		t.Errorf("a desk task's args: %s", got)
+	}
+	var ran []string
+	err := benchTasksInTurn(context.Background(), args, "07-refund-two-answers,03-desk-reads-flow", "", &bytes.Buffer{}, func(_ context.Context, a []string) error {
+		ran = append(ran, strings.Join(a, " "))
+		if slices.Contains(a, "03-desk-reads-flow") {
+			return errors.New("trial failed")
+		}
+		return nil
+	})
+	if len(ran) != 2 || err == nil || !strings.Contains(err.Error(), "bench 03-desk-reads-flow: trial failed") || strings.Contains(err.Error(), "07-refund") {
+		t.Fatalf("in turn: %v %v", ran, err)
+	}
+	ran = nil
+	if err := benchTasksInTurn(context.Background(), args, "07-refund-two-answers,no-such-task", "", &bytes.Buffer{}, func(_ context.Context, a []string) error {
+		ran = append(ran, "x")
+		return nil
+	}); err == nil || len(ran) != 0 {
+		t.Fatalf("an unknown task: ran %d, %v", len(ran), err)
+	}
 }
