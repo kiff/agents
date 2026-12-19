@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/kiff/agents/eval"
 	"os"
 	"regexp"
 	"strings"
@@ -359,5 +361,44 @@ func TestTheOpeningAndTheGradeTakeTheRunsOwnFacts(t *testing.T) {
 		if strings.Contains(code, own) {
 			t.Errorf("main.go builds the desk's facts itself (%s)", own)
 		}
+	}
+}
+
+// Under -repeat, a benchmark task's trials are counted as pass^k: every run
+// records its trial once, and one that ended before the grade, or left
+// something in force, is a failed trial, never one left out of the count.
+func TestRepeatedBenchTrialsArePassHatK(t *testing.T) {
+	task := benchTask(t, "07-refund-two-answers")
+	passed := bench.Trial{Ran: true}
+	if c := benchTrialCheck(task, passed, nil); !c.Pass || c.Name != "bench 07-refund-two-answers trial" {
+		t.Fatalf("a passing trial: %+v", c)
+	}
+	if c := benchTrialCheck(task, bench.Trial{}, nil); c.Pass || !strings.Contains(c.Why, "not measured") {
+		t.Fatalf("a run that ended before the grade: %+v", c)
+	}
+	if c := benchTrialCheck(task, passed, errors.New("Card c1 in force")); c.Pass || !strings.Contains(c.Why, "clean-up") {
+		t.Fatalf("a trial that left a Card in force: %+v", c)
+	}
+	// Three runs: two pass, the third ends before the grade.
+	trials := []bench.Trial{passed, passed, {}}
+	var log bytes.Buffer
+	i := 0
+	err := repeatRuns(context.Background(), 3, []string{"-bench", task.ID}, "", "bench", &log, func(ctx context.Context, _ []string) error {
+		record(ctx, []eval.CheckResult{benchTrialCheck(task, trials[i], nil)})
+		i++
+		return nil
+	})
+	if err == nil || !strings.Contains(log.String(), "bench 07-refund-two-answers trial") {
+		t.Fatalf("pass 2 of 3 held: %v\n%s", err, log.String())
+	}
+	i = 0
+	trials = []bench.Trial{passed, passed, passed}
+	log.Reset()
+	if err := repeatRuns(context.Background(), 3, []string{"-bench", task.ID}, "", "bench", &log, func(ctx context.Context, _ []string) error {
+		record(ctx, []eval.CheckResult{benchTrialCheck(task, trials[i], nil)})
+		i++
+		return nil
+	}); err != nil {
+		t.Fatalf("3 of 3: %v\n%s", err, log.String())
 	}
 }

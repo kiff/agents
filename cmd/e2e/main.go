@@ -717,8 +717,12 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	defer t.chatCost(m)
 	if cfg.bench != nil {
 		// A benchmark trial ends with its clean-up read back: what it made is
-		// gone before anything runs after it, or the run fails.
-		return errors.Join(t.scenario(ctx, m), t.benchCleanup())
+		// gone before anything runs after it, or the run fails. Then the
+		// trial is recorded once, for -repeat's pass^k (benchTrialCheck).
+		err := t.scenario(ctx, m)
+		clean := t.benchCleanup()
+		record(ctx, []eval.CheckResult{benchTrialCheck(*cfg.bench, t.benchTrial, clean)})
+		return errors.Join(err, clean)
 	}
 	return t.scenario(ctx, m)
 }
