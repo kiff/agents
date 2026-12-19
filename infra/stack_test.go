@@ -236,3 +236,20 @@ func TestProductionAccountPin(t *testing.T) {
 		t.Errorf("sha256_of: got %q, want %x", h, sum)
 	}
 }
+
+// The test stack's eval role may read its own agents function (for its commit
+// tag) and nothing else of Lambda; production's eval role gets nothing more.
+func TestEvalRoleReadsOnlyItsFunctionOnTest(t *testing.T) {
+	b, err := os.ReadFile("aws.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	want := `[ "$STACK" = production ] || EVAL_READS=',{"Effect":"Allow","Action":"lambda:GetFunction","Resource":"'"$ARN_FN"'"}'`
+	if !strings.Contains(s, want) {
+		t.Error("aws.sh doesn't limit the test eval role's Lambda read to its own function, on test only")
+	}
+	if !strings.Contains(s, "EVAL_READS=\"\"\n") {
+		t.Error("the eval role's extra reads don't start empty, so production's would get them")
+	}
+}
