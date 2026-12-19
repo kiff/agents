@@ -352,7 +352,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"for the private reports bucket, never the public log")
 	enrol := fs.Bool("enrol", false, "only this: enrol the test phone with planque (E2E_PLANQUE) on a connector key a person minted, read "+
 		"from standard input and never printed or kept, with the session and phone key the test holds (E2E_KIFF_SESSION, E2E_PHONE_KEY, "+
-		"E2E_APPROVAL_KEY). KIFF refuses the mint to a test key's session, and an unused connector key lapses in 15 minutes: run it right after")
+		"E2E_APPROVAL_KEY). KIFF refuses the mint to a test key's session, and an unused connector key lapses in 15 minutes: run it right after, "+
+		"as pbpaste | go run ./cmd/e2e -enrol, then clear the clipboard (pbcopy </dev/null)")
 	setupKeyFile := fs.String("setup-key", "", "mint Setup's key again into this file (0600), with the session and phone key the test holds (E2E_KIFF_SESSION, E2E_PHONE_KEY): no sign-in, no one's approval. Writes -signin's three lines")
 	signin := fs.String("signin", "", "once, before the test runs: sign a new phone key in to KIFF on the test's own -account (a person approves in a browser), "+
 		"make the setup agent, and write the session's token, the setup agent's key and the phone key to this file (0600)")
@@ -558,10 +559,14 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	cfg.phone = env("E2E_PHONE_KEY")
 	cfg.approvalKey = env("E2E_APPROVAL_KEY")
 	if *enrol {
-		// Never production's planque by default: the phone enrols with the one named.
+		// Never production's planque by default: the phone enrols with the one named, over https (the key goes in the
+		// body), and production's only when the run says production.
 		pl := env("E2E_PLANQUE")
-		if pl == "" {
-			return errors.New("-enrol: set E2E_PLANQUE, the planque the phone enrols with")
+		if u, err := url.Parse(pl); pl == "" || err != nil || u.Scheme != "https" || u.Host == "" {
+			return errors.New("-enrol: set E2E_PLANQUE to the https address of the planque the phone enrols with")
+		}
+		if stack.OnProduction(pl) && env("E2E_STACK") != "production" {
+			return errors.New("-enrol on production's planque needs E2E_STACK=production; for the test stack, E2E_STACK=test and its own planque")
 		}
 		// Typed or pasted at a terminal, the key would show on screen and stay in its scrollback: only a pipe.
 		if fi, err := os.Stdin.Stat(); err != nil || fi.Mode()&os.ModeCharDevice != 0 {

@@ -56,6 +56,17 @@ func Check(env func(string) string) error {
 	return nil
 }
 
+// OnProduction says whether addr is on one of production's own hosts.
+func OnProduction(addr string) bool {
+	h := hostOf(addr)
+	for _, p := range productionHosts {
+		if h != "" && (h == p || strings.HasSuffix(h, "."+p)) {
+			return true
+		}
+	}
+	return false
+}
+
 // hostOf is an address's host, lowercased, with no port and no closing dot
 // (planque.kiff.dev. is planque.kiff.dev); "" when it has none.
 func hostOf(addr string) string {
