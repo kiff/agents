@@ -48,6 +48,17 @@ set -eu
 cd "$(dirname "$0")/.."
 step=${1:-}
 case $step in key | signin) ;; *) echo "first: key, then signin (see the top of this file)" >&2; exit 2 ;; esac
+# The test stack's account (E2E_SECRETS_ENV=test): its secrets go to the test environment under their TEST_ names,
+# which a test-stack Eval reads alone; production's, under their own names, are never touched. Nothing else is taken.
+case "${E2E_SECRETS_ENV:-}" in
+"") prefix="" where="--repo kiff/agents" ;;
+test)
+	prefix="TEST_" where="--repo kiff/agents --env test"
+	# Its own key, never production's: a key file already in the default folder is production's phone.
+	[ -n "${E2E_KEYS:-}" ] || { echo "a test-stack account keeps its keys apart: set E2E_KEYS to a folder of its own" >&2; exit 1; }
+	;;
+*) echo "E2E_SECRETS_ENV is test or unset; no secret changed" >&2; exit 1 ;;
+esac
 keys=${E2E_KEYS:-$HOME/.kiff-e2e}
 umask 077
 mkdir -p "$keys"
@@ -70,9 +81,12 @@ trap 'rm -f "$f"' EXIT INT TERM
 echo "(if KIFF answers test_tenant_key in the browser, the key isn't on its test keys yet: add it and deploy first)"
 go run ./cmd/e2e -signin "$f" -key "$keys/phone.key" -account "$account"
 [ "$(wc -l <"$f")" -eq 3 ] || { echo "the sign-in wrote nothing; no secret changed" >&2; exit 1; }
-sed -n 1p "$f" | tr -d '\n' | gh secret set E2E_KIFF_SESSION --repo kiff/agents
-sed -n 2p "$f" | tr -d '\n' | gh secret set E2E_SETUP_KEY --repo kiff/agents
-sed -n 3p "$f" | tr -d '\n' | gh secret set E2E_PHONE_KEY --repo kiff/agents
+# shellcheck disable=SC2086 # $where is two or four words, never a value
+sed -n 1p "$f" | tr -d '\n' | gh secret set "${prefix}E2E_KIFF_SESSION" $where
+# shellcheck disable=SC2086
+sed -n 2p "$f" | tr -d '\n' | gh secret set "${prefix}E2E_SETUP_KEY" $where
+# shellcheck disable=SC2086
+sed -n 3p "$f" | tr -d '\n' | gh secret set "${prefix}E2E_PHONE_KEY" $where
 rm -f "$f" "$keys/phone.key"
-echo "E2E_KIFF_SESSION, E2E_SETUP_KEY and E2E_PHONE_KEY are set."
+echo "${prefix}E2E_KIFF_SESSION, ${prefix}E2E_SETUP_KEY and ${prefix}E2E_PHONE_KEY are set${E2E_SECRETS_ENV:+ in the $E2E_SECRETS_ENV environment}."
 echo "Next, in this order and never during an Eval: delete the old phone's device from the test's account, then (only then) take its fingerprint off KIFF_PROOF_TEST_KEYS."
