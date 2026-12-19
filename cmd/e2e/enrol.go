@@ -13,6 +13,9 @@ import (
 	"github.com/kiff/agents/cmd/internal/testaccount"
 )
 
+// enrolMost is the longest line -enrol reads as a connector key.
+const enrolMost = 4096
+
 // enrolWith enrols the test phone with planque on a connector key a person minted. KIFF refuses the mint to a session
 // that holds a test key (test_key_route), so on a proof test account a person mints it, as an admin, and hands it
 // straight to this on standard input. The key is checked with KIFF to be a connector key alone, on the phone's own
@@ -20,9 +23,13 @@ import (
 // connector key stops working after 15 minutes, so this runs right after the mint. A phone planque already takes uses
 // nothing: the key is left unused, to lapse.
 func enrolWith(ctx context.Context, kiffAPI string, p *testaccount.Phone, in io.Reader, hc *http.Client, say io.Writer) error {
-	line, err := bufio.NewReader(io.LimitReader(in, 4096)).ReadString('\n')
+	// One line of at most 4 KiB: a longer one is refused whole, never sent to KIFF cut short.
+	line, err := bufio.NewReader(io.LimitReader(in, enrolMost+1)).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("reading the connector key: %v", err)
+	}
+	if len(line) > enrolMost {
+		return errors.New("the line on standard input is longer than a connector key: nothing is sent")
 	}
 	key := strings.TrimSpace(line)
 	if key == "" || strings.ContainsAny(key, " \t") {

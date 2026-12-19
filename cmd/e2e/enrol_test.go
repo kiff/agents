@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -109,10 +110,31 @@ func TestEnrolLeavesAnEnrolledPhone(t *testing.T) {
 	}
 }
 
-// The key is read from one line of standard input at most 4 KiB long: a longer read stops there.
-func TestEnrolReadsOneBoundedLine(t *testing.T) {
-	err, _, calls, _ := enrolOn(t, false, strings.Repeat("k", 5000))
-	if err == nil || calls != 0 {
-		t.Errorf("an overlong line went on: err %v, calls %d", err, calls)
+// The key is one line of standard input at most 4 KiB long: a longer one is refused before KIFF or planque is asked,
+// never sent cut short.
+func TestEnrolRefusesAnOverlongLineBeforeAnyRequest(t *testing.T) {
+	for _, in := range []string{strings.Repeat("k", 5000), strings.Repeat("k", 4097) + "\n"} {
+		_, p, calls, _ := fakeEnrol(t, false)
+		asked := 0
+		kiff := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { asked++ }))
+		err := enrolWith(context.Background(), kiff.URL, p, strings.NewReader(in), http.DefaultClient, &bytes.Buffer{})
+		kiff.Close()
+		if err == nil || !strings.Contains(err.Error(), "longer than a connector key") || asked != 0 || *calls != 0 {
+			t.Errorf("%d bytes: err %v, KIFF asked %d, planque %d", len(in), err, asked, *calls)
+		}
+	}
+	if err, _, _, sent := enrolOn(t, false, "kc"); err != nil || sent != "kc" {
+		t.Errorf("a key with no newline at all: err %v, sent %q", err, sent)
+	}
+}
+
+// -enrol never reads a terminal, where the key would show as it's typed: only a pipe.
+func TestEnrolRefusesATerminal(t *testing.T) {
+	b, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "fi.Mode()&os.ModeCharDevice != 0 {\n\t\t\treturn errors.New(\"-enrol takes the connector key on a pipe") {
+		t.Error("-enrol doesn't refuse a terminal before reading the key")
 	}
 }

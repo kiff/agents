@@ -563,6 +563,10 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		if pl == "" {
 			return errors.New("-enrol: set E2E_PLANQUE, the planque the phone enrols with")
 		}
+		// Typed or pasted at a terminal, the key would show on screen and stay in its scrollback: only a pipe.
+		if fi, err := os.Stdin.Stat(); err != nil || fi.Mode()&os.ModeCharDevice != 0 {
+			return errors.New("-enrol takes the connector key on a pipe, never typed at a terminal where it shows: copy it, then pbpaste | go run ./cmd/e2e -enrol")
+		}
 		hc := &http.Client{Timeout: 30 * time.Second}
 		owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, pl, env("E2E_KIFF_SESSION"), cfg.phone, cfg.approvalKey, hc)
 		if err != nil {
