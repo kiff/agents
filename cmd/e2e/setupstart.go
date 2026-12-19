@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,7 +37,13 @@ type setupStartAnswer struct {
 // words are text. hasTaf says the account has a taf of its own, which tafs
 // cloud can't see from here, since the e2e keeps its tafs in kiff/agents.
 func (t *test) setupStart(ctx context.Context, text string, hasTaf bool) (setupStartAnswer, error) {
-	a, err := t.personCloud().Do(ctx, http.MethodPost, "/v1/test/setup-start", map[string]any{"text": text, "has_taf": hasTaf, "agent": "setup"})
+	body := map[string]any{"text": text, "has_taf": hasTaf, "agent": "setup"}
+	// The kiff/tafs commit this run measures: tafs cloud refuses a start when it isn't the one deployed, so a run never
+	// starts Setup with another commit's skills and grades them as this one's.
+	if t.cfg.tafsRef != "" {
+		body["tafs_ref"] = t.cfg.tafsRef
+	}
+	a, err := t.personCloud().Do(ctx, http.MethodPost, "/v1/test/setup-start", body)
 	if err != nil {
 		return setupStartAnswer{}, fmt.Errorf("tafs cloud's Setup start: not answered: %w", err)
 	}
@@ -113,6 +120,8 @@ func (t *test) firstWords(ctx context.Context, ch *chat.Chat, text string) (stri
 		return "", err
 	}
 	ch.Skills = start.Skills
+	// What the start loads, per chat, so a skill missing from the start is read in the log before any grade.
+	fmt.Fprintf(t.cfg.log, "setup start skills: %d: %s\n", len(start.Skills), cmp.Or(strings.Join(start.Skills, ", "), "none"))
 	// Only tafs cloud's own lines, before the owner's words: never the line quoted in what the person wrote.
 	if own, _, _ := strings.Cut(start.Text, "\nThe owner says: "); strings.Contains(own, cardLinesLine) {
 		t.cardLines = true

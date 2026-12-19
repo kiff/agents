@@ -241,6 +241,8 @@ jobs:
           fi
           git -C tafs checkout --quiet "$ref"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          # Every later step's e2e sends it with each Setup start: tafs cloud refuses one that isn't the commit deployed.
+          echo "E2E_TAFS_REF=$ref" >> "$GITHUB_ENV"
           [ -n "$TAFS_REF" ] && from="tafs_ref" || from="eval/tafs.ref"
           echo "Measures kiff/tafs at \`${ref:0:12}\` (from $from)." >> "$GITHUB_STEP_SUMMARY"
           infra/eval-definitions.sh tafs defs
