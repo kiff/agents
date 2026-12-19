@@ -119,7 +119,6 @@ type config struct {
 	deskKey                                         string
 	keepEarlier, clearOnly                          bool   // -keep-earlier, -clear-earlier
 	shop                                            string // the fake shop's address, for -bench's shop tasks (E2E_SHOP)
-	tafsRef                                         string // the kiff/tafs commit this run measures (E2E_TAFS_REF), sent with each Setup start
 	cloud                                           string // tafs cloud, for -people
 	stripeKey, signInFile                           string
 	phone                                           string
@@ -601,7 +600,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		return runDisconnect(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, *disconnect, stdout)
 	}
 	cfg.vendor, cfg.vendorToken = env("E2E_VENDOR"), env("E2E_VENDOR_TOKEN")
-	cfg.tafsRef = env("E2E_TAFS_REF")
 	if cfg.shop = env("E2E_SHOP"); cfg.shop != "" {
 		stdout.hide(cfg.shop, "<the fake shop>")
 	}

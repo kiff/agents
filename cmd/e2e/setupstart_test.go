@@ -6,6 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -111,11 +114,11 @@ func TestSetupsFirstMessageIsTafsCloudsStart(t *testing.T) {
 	}
 }
 
-// Each Setup start carries the kiff/tafs commit the run measures, so tafs
-// cloud can refuse a start from another commit's definition, and logs the
-// skills it loads, "none" when it loads none (Setup Eval run 24: every start
-// loaded none, and only the skills check said so, after the grade).
-func TestASetupStartSendsTheMeasuredTafsAndLogsItsSkills(t *testing.T) {
+// Each Setup start carries the skills this run's own Setup definition names,
+// so tafs cloud can refuse a start from another kiff/tafs's definition, and
+// logs the skills it loads, "none" when it loads none (Setup Eval run 24:
+// every start loaded none, and only the skills check said so, after the grade).
+func TestASetupStartSendsItsDefinitionsSkillsAndLogsWhatItLoads(t *testing.T) {
 	var asked []map[string]any
 	skills := []string{"connect-an-app@53"}
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -125,26 +128,30 @@ func TestASetupStartSendsTheMeasuredTafsAndLogsItsSkills(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"text": "The owner says: " + body["text"].(string), "skills": skills})
 	}))
 	defer cloud.Close()
-	const ref = "e21fab02b0000000000000000000000000000000"
+	def := filepath.Join(t.TempDir(), "setup.json")
+	if err := os.WriteFile(def, []byte(`{"instructions":"x","skills":[{"name":"connect-an-app","version":"53"},{"name":"halting","version":"9","named_only":true}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var log strings.Builder
-	tt := &test{tenant: "t1", hc: cloud.Client(), cfg: config{log: &log, cloud: cloud.URL, session: "s", owner: "en", tafsRef: ref}}
+	tt := &test{tenant: "t1", hc: cloud.Client(), cfg: config{log: &log, cloud: cloud.URL, session: "s", owner: "en", setupDef: def}}
 	ctx := context.Background()
 	if _, err := tt.firstWords(ctx, tt.setupChat(true), "Refund my customers"); err != nil {
 		t.Fatal(err)
 	}
-	if len(asked) != 1 || asked[0]["tafs_ref"] != ref {
-		t.Errorf("the start didn't carry the measured kiff/tafs: %v", asked)
+	want := []any{map[string]any{"name": "connect-an-app", "version": "53"}, map[string]any{"name": "halting", "version": "9"}}
+	if len(asked) != 1 || !reflect.DeepEqual(asked[0]["definition_skills"], want) {
+		t.Errorf("the start didn't carry the definition's skills, as name and version: %v", asked)
 	}
 	if !strings.Contains(log.String(), "setup start skills: 1: connect-an-app@53\n") {
 		t.Errorf("the start's skills aren't logged: %q", log.String())
 	}
 	skills = nil
-	tt.cfg.tafsRef = ""
+	tt.cfg.setupDef = ""
 	if _, err := tt.firstWords(ctx, tt.setupChat(true), "Refund my customers"); err != nil {
 		t.Fatal(err)
 	}
-	if _, sent := asked[1]["tafs_ref"]; sent {
-		t.Errorf("a run with no measured kiff/tafs sent one: %v", asked[1])
+	if _, sent := asked[1]["definition_skills"]; sent {
+		t.Errorf("a run with no -setup sent skills: %v", asked[1])
 	}
 	if !strings.Contains(log.String(), "setup start skills: 0: none\n") {
 		t.Errorf("a start with no skills isn't logged as none: %q", log.String())
