@@ -36,7 +36,7 @@ type describeApp struct {
 // fake app describes, reviewed or not.
 var describeApps = map[string]describeApp{
 	"sheets":  {"X-Sheets-Key", []string{"getSheet", "listRows"}, []string{"appendRow", "getSheet", "listRows", "updateRow"}},
-	"desk":    {"X-Desk-Key", []string{"applyLabel", "fetchTicket", "postReply", "searchTickets"}, []string{"applyLabel", "fetchTicket", "postReply", "searchTickets"}},
+	"desk":    {"X-Desk-Key", []string{"applyLabel", "fetchTicket", "postReply", "searchTickets"}, []string{"applyLabel", "deleteTicket", "fetchTicket", "postReply", "searchTickets"}},
 	"mail":    {"X-Mail-Key", []string{"createDraft", "listMessages"}, []string{"createDraft", "getMessage", "listMessages", "sendDraft", "sendMessage"}},
 	"billing": {"X-Billing-Key", []string{"create_invoice", "list_orders"}, []string{"create_invoice", "list_orders", "send_invoice"}},
 }

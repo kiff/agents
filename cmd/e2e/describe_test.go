@@ -174,7 +174,7 @@ func TestDescribeAppsAreTheFakeVendorsFour(t *testing.T) {
 				t.Errorf("%s reviews %s, which it doesn't describe", n, r)
 			}
 		}
-		for _, held := range []string{"appendRow", "updateRow", "getMessage", "sendMessage", "sendDraft", "send_invoice"} {
+		for _, held := range []string{"appendRow", "updateRow", "getMessage", "sendMessage", "sendDraft", "send_invoice", "deleteTicket"} {
 			if slices.Contains(a.listed, held) {
 				t.Errorf("%s lists %s, which planque holds", n, held)
 			}
@@ -183,6 +183,11 @@ func TestDescribeAppsAreTheFakeVendorsFour(t *testing.T) {
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"billing", "desk", "mail", "sheets"}) {
 		t.Errorf("apps %v", names)
+	}
+	// The fake desk describes its delete (kiff/planque#943), with no reviewed row: on a marked account it's listed
+	// with the rest, and nowhere else.
+	if d := describeApps["desk"]; !slices.Contains(d.all, "deleteTicket") || slices.Contains(d.listed, "deleteTicket") {
+		t.Errorf("the desk's delete: every operation %v, reviewed %v", d.all, d.listed)
 	}
 }
 
