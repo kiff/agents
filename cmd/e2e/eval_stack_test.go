@@ -25,8 +25,8 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 	}
 	for _, line := range []string{
 		"      E2E_STACK: ${{ inputs.stack || 'production' }}",
-		"      E2E_PLANQUE: ${{ inputs.stack == 'test' && vars.E2E_PLANQUE || '' }}",
-		"      E2E_TAFS_CLOUD: ${{ inputs.stack == 'test' && vars.E2E_TAFS_CLOUD || '' }}",
+		"      E2E_PLANQUE: ${{ inputs.stack == 'test' && secrets.TEST_E2E_PLANQUE || '' }}",
+		"      E2E_TAFS_CLOUD: ${{ inputs.stack == 'test' && secrets.TEST_E2E_TAFS_CLOUD || '' }}",
 		"      REPORTS: ${{ inputs.stack == 'test' && vars.EVAL_REPORTS || 'kiff-agents-eval-reports' }}",
 	} {
 		if !strings.Contains(all, "\n"+line+"\n") {
@@ -45,7 +45,10 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 	at := strings.Index(all, "      - name: The stack this run reads")
 	suites := strings.Index(all, "      - name: The suites to run")
 	next := strings.Index(all[suites+1:], "      - name: ") + suites + 1
-	if s := strings.Index(all, "secrets."); s < at || next != at {
+	// The job's two addresses are secrets only to keep them out of the public log: no credential is read before it.
+	credentials := regexp.MustCompile(`(?m)^      E2E_(PLANQUE|TAFS_CLOUD): .*$`).ReplaceAllString(all, "")
+	at = strings.Index(credentials, "      - name: The stack this run reads")
+	if s := strings.Index(credentials, "secrets."); s < at || next != strings.Index(all, "      - name: The stack this run reads") {
 		t.Error("the stack isn't checked right after the suites, before every secret")
 	}
 	_, script, ok := strings.Cut(guard, "run: |\n")
@@ -376,6 +379,24 @@ func TestAStepWithNoEvalAgentKeyIsNotMeasured(t *testing.T) {
 		want := `if [ -z "$KIFF_AGENT_KEY" ]; then` + "\n" + `            infra/eval-verdict.sh not-measured "` + step + `" "no KIFF_AGENT_KEY`
 		if j < 0 || !strings.Contains(s[i:i+j], want) {
 			t.Errorf("%q doesn't end not measured before its run when KIFF_AGENT_KEY is empty", step)
+		}
+	}
+}
+
+// The test stack's addresses reach every workflow as secrets, masked in the public log, never as variables, which
+// GitHub prints in clear in each step's environment.
+func TestTheTestStacksAddressesAreNeverVariables(t *testing.T) {
+	for _, wf := range []string{"eval.yml", "e2e-enrol.yml", "e2e-eval-cards.yml"} {
+		b, err := os.ReadFile("../../.github/workflows/" + wf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		if strings.Contains(s, "vars.E2E_PLANQUE") || strings.Contains(s, "vars.E2E_TAFS_CLOUD") {
+			t.Errorf("%s reads a test stack address from a variable", wf)
+		}
+		if !strings.Contains(s, "secrets.TEST_E2E_PLANQUE") || !strings.Contains(s, "secrets.TEST_E2E_TAFS_CLOUD") {
+			t.Errorf("%s doesn't read the test stack's addresses from their secrets", wf)
 		}
 	}
 }
