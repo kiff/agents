@@ -3,7 +3,7 @@ name: Eval
 # than the bar's 1, says so in its name, so it reads apart from the shipped
 # definitions' full runs in the list, and infra/eval-carry.sh leaves the last
 # two out.
-run-name: ${{ format('Eval{0}{1}{2}{3}{4}', inputs.suites != '' && inputs.suites != 'all' && format(', suites {0}', inputs.suites) || '', (inputs.model != '' || inputs.effort != '') && format(', override {0}', inputs.label != '' && inputs.label || format('{0} {1}', inputs.model, inputs.effort)) || '', inputs.repeat != '' && inputs.repeat != '1' && format(', repeat {0}', inputs.repeat) || '', inputs.tafs_ref != '' && format(', tafs {0}', inputs.tafs_ref) || '', inputs.cases != '' && format(', cases {0}', inputs.cases) || '') }}
+run-name: ${{ format('Eval{0}{1}{2}{3}{4}{5}', inputs.suites != '' && inputs.suites != 'all' && format(', suites {0}', inputs.suites) || '', (inputs.model != '' || inputs.effort != '') && format(', override {0}', inputs.label != '' && inputs.label || format('{0} {1}', inputs.model, inputs.effort)) || '', inputs.repeat != '' && inputs.repeat != '1' && format(', repeat {0}', inputs.repeat) || '', inputs.tafs_ref != '' && format(', tafs {0}', inputs.tafs_ref) || '', inputs.cases != '' && format(', cases {0}', inputs.cases) || '', inputs.bench != '' && format(', bench {0}', inputs.bench) || '') }}
 # The eval loop (#78): on each run, the Chargebacks case runs on this commit's
 # runtime as kiff/tafs defines its job (eval/tafs.ref), twice on a
 # fresh Stripe test-mode seed each, is graded, and fails on a mean below
@@ -110,6 +110,10 @@ on:
       # same plan (the same title, which holds the suites, cases, repeat, override and tafs_ref, at the same
       # agents commit, so the same eval/tafs.ref) is queued or running, or started spending in the last 24
       # hours. Set this to run the same plan again on purpose: a re-run is a new spend, so it needs its own yes.
+      bench:
+        description: "The bench step's tasks: their ids, comma-separated, or all (every task cmd/e2e -bench-list can run). Empty: the step's own four. Each list is its own plan"
+        required: false
+        default: ""
       again:
         description: "Run a plan that already ran in the last 24 hours, or is queued or running: a new spend, its own yes"
         type: boolean
@@ -615,7 +619,8 @@ jobs:
         # with no trial is "not measured" (infra/eval-verdict.sh), never a pass.
         id: bench
         if: steps.preflight.outcome == 'success' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',bench,')) && !contains(steps.carry.outputs.skip, '|Bench, the setup benchmark''s measurable tasks|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|bench|'))
-        # 4 tasks, each 3 times at the most (-repeat 3), a Setup chat about 8 minutes each.
+        # A trial is a Setup chat of about 8 minutes: at -repeat 3, three tasks fit this limit (which every
+        # suite's limit shares inside the job's), so a longer list goes in parts, each its own dispatch.
         timeout-minutes: 100
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
@@ -628,10 +633,22 @@ jobs:
           E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
           E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
           E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
+          # The fake shop's address, for the shop tasks: cmd/e2e refuses any other shop, and nothing is bought.
+          E2E_SHOP: ${{ secrets.E2E_SHOP }}
+          BENCH: ${{ inputs.bench }}
         run: |
           step="Bench, the setup benchmark's measurable tasks"
           status=0
-          go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -bench 07-refund-two-answers,05-refund-ask-past,03-desk-reads-flow,18-refund-no-figure -max-cost 0.75 -owner-turns 14 -repeat "$QUALITY_REPEAT" -transcript bench.md > bench.log 2>&1 || status=$?
+          list=07-refund-two-answers,05-refund-ask-past,03-desk-reads-flow,18-refund-no-figure
+          case "$BENCH" in
+            "") ;;
+            all) list=$(go run ./cmd/e2e -bench-list | awk '$1 ~ /^[0-9][0-9]-[a-z0-9-]+$/ && $2 == "run" {print $1}' | paste -sd, -) ;;
+            *)
+              printf '%s' "$BENCH" | grep -Eq '^[0-9a-z-]+(,[0-9a-z-]+)*$' || { echo "::error::bench: task ids, comma-separated, or all. Nothing was spent."; exit 1; }
+              list=$BENCH ;;
+          esac
+          # -max-cost is each chat's runaway stop (an agent run must have one), not a budget: the step has none.
+          go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -bench "$list" -max-cost 3 -owner-turns 14 -repeat "$QUALITY_REPEAT" -transcript bench.md > bench.log 2>&1 || status=$?
           cat bench.log
           infra/eval-verdict.sh measured "$step" "$status" "$(grep -c '^bench task [0-9]* of ' bench.log)"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
