@@ -26,10 +26,11 @@ github_subject() {
   esac
 }
 
-# host_of <url>: the URL's host, lower case, with no port or trailing dot.
+# host_of <url>: the URL's host, lower case, with no path, query, fragment,
+# userinfo, port or trailing dot.
 host_of() {
   local h=${1#*://}
-  h=${h%%/*}
+  h=${h%%[/?#]*}
   h=${h##*@}
   h=${h%%:*}
   h=${h%.}
