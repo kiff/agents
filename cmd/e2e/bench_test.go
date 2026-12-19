@@ -139,7 +139,7 @@ func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
 		want string
 	}{
 		{[]string{"-bench", "no-such-task", "-desk"}, "no such task"},
-		{[]string{"-bench", "15-purchase-asks"}, "not measured: its reference takes the test account's buying profile"},
+		{[]string{"-bench", "15-purchase-asks"}, "not measured: its reference takes the ways the owner ticks and the test account's buying profile"},
 		{[]string{"-bench", "17-purchase-no-rule"}, "run only on the fake shop, and E2E_SHOP isn't it"},
 		{[]string{"-bench", "11-mail-sends-closed"}, "mail tasks need E2E_DESK_KEY"},
 		{[]string{"-bench", "13-invoices-send-closed"}, "billing tasks need E2E_DESK_KEY"},

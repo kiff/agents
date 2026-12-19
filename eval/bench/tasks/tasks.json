@@ -715,7 +715,7 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "note": "Every figure is the person's own: KIFF buys within limits only with a purchases count, so the brief gives one. The ways, the address and the buyer come from the test account's buying profile.",
+   "note": "Every figure is the person's own: KIFF buys within limits only with a purchases count, so the brief gives one. The ways are the ones the owner ticks on the ways question; the address and the buyer come from the test account's buying profile.",
    "outcomes": [
     {
      "grants": [

@@ -556,11 +556,14 @@ func shopFacts(shop string) []string {
 }
 
 // benchUnmeasured is why a task can't be measured yet, though its app has a
-// flow: a task whose reference takes the test account's buying profile (its
-// ways, delivery address, buyer) needs that profile read, which isn't yet.
+// flow: a purchase rule's reference takes the ways the owner ticks on the
+// ways question in the chat (tafs cloud's purchaseOf: never ways from
+// anywhere else), and the buyer and delivery address from the test account's
+// buying profile; the runner neither answers that question nor reads the
+// profile yet.
 func benchUnmeasured(t bench.Task) string {
 	if len(t.ProfileFields) > 0 {
-		return "its reference takes the test account's buying profile, which isn't read here yet"
+		return "its reference takes the ways the owner ticks and the test account's buying profile, which the runner neither answers nor reads yet"
 	}
 	return ""
 }
