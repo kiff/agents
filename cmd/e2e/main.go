@@ -116,6 +116,7 @@ var opusPrice = model.Price{Input: 4_000_000, Output: 20_000_000, CacheRead: 200
 type config struct {
 	session, setupKey, vendor, vendorToken, planque string
 	deskKey                                         string
+	keepEarlier, clearOnly                          bool   // -keep-earlier, -clear-earlier
 	shop                                            string // the fake shop's address, for -bench's shop tasks (E2E_SHOP)
 	cloud                                           string // tafs cloud, for -people
 	stripeKey, signInFile                           string
@@ -303,6 +304,10 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"(disconnect.go), a one-off for a grant an earlier run left. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	describe := fs.String("describe", "", "only this, and free: what live planque's describe lists for one of the fake vendor's apps (sheets, desk, mail or billing), "+
 		"asked as the test account's setup agent; it holds when that is exactly the operations planque reviewed for the app. Needs E2E_KIFF_SESSION, E2E_PHONE_KEY, E2E_SETUP_KEY and E2E_VENDOR")
+	fs.BoolVar(&cfg.keepEarlier, "keep-earlier", false, "don't end earlier runs' grants as the run starts: another process of this run ended them "+
+		"(-clear-earlier), and the grants of its legs running beside this one are live")
+	fs.BoolVar(&cfg.clearOnly, "clear-earlier", false, "only this: end earlier runs' grants, as every run does when it starts, then stop: "+
+		"before legs run side by side with -keep-earlier. Needs what a run needs")
 	finishedGrants := fs.Bool("finished-grants", false, "only this: delete the test account's finished grants (disconnected or failed) with their own records, as the owner's phone "+
 		"(finished.go), counted before and after; planque keeps one that still holds a secret. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	runsRead := fs.Bool("runs-read", false, "only this: the test account's own tafs and their runs of the last 72 h, read through tafs cloud's API "+
@@ -583,6 +588,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	if *archive != "" {
 		return runArchive(ctx, kiff.APIURL, cfg, *archive, stdout)
+	}
+	if cfg.clearOnly && (cfg.keepEarlier || *benchID != "") {
+		return errors.New("-clear-earlier runs alone: no -keep-earlier, no -bench (nothing spent)")
 	}
 	if *finishedGrants {
 		return runFinishedGrants(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, stdout)
@@ -954,8 +962,14 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	if err := t.enrol(ctx); err != nil {
 		return err
 	}
-	if err := t.clearEarlierRuns(ctx); err != nil {
+	if t.cfg.keepEarlier {
+		t.logf("earlier runs' grants left as they are (-keep-earlier): this run's legs beside it hold theirs")
+	} else if err := t.clearEarlierRuns(ctx); err != nil {
 		return err
+	}
+	if t.cfg.clearOnly {
+		t.logf("earlier runs' grants ended; nothing else runs (-clear-earlier)")
+		return nil
 	}
 	setupKey := t.cfg.setupKey
 	if err := t.runtime(ctx, m); err != nil {

@@ -189,12 +189,19 @@ jobs:
         env:
           ASKED: ${{ inputs.suites }}
           CASES: ${{ inputs.cases }}
+          BENCH: ${{ inputs.bench }}
         run: |
           if [ -z "${ASKED//[[:space:],]/}" ] && [ -z "${CASES//[[:space:],]/}" ]; then
             echo "::error::Not started: name the suites (all, or some) or the cases. A run of every suite is never a default. Nothing was spent."
             exit 1
           fi
           list=$(go run ./cmd/evalsuites -check -asked "$ASKED")
+          # A bench list runs its legs side by side, with a limit of its own: alone, so that limit never adds to
+          # another suite's inside the job's.
+          if [ -n "$BENCH" ] && { [ "$list" != ",bench," ] || [ -n "${CASES//[[:space:],]/}" ]; }; then
+            echo "::error::Not started: a bench list runs with suites bench alone and no cases. Nothing was spent."
+            exit 1
+          fi
           echo "list=$list" >> "$GITHUB_OUTPUT"
           [ "$list" = ",all," ] || echo "Suites **${list:1:-1}** only: it doesn't count for the Upgrade gate." >> "$GITHUB_STEP_SUMMARY"
       - name: The cases to run and their caps
@@ -619,9 +626,11 @@ jobs:
         # with no trial is "not measured" (infra/eval-verdict.sh), never a pass.
         id: bench
         if: steps.preflight.outcome == 'success' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',bench,')) && !contains(steps.carry.outputs.skip, '|Bench, the setup benchmark''s measurable tasks|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|bench|'))
-        # A trial is a Setup chat of about 8 minutes: at -repeat 3, three tasks fit this limit (which every
-        # suite's limit shares inside the job's), so a longer list goes in parts, each its own dispatch.
-        timeout-minutes: 100
+        # A trial is a Setup chat of about 8 minutes. The step's own four fit 100 minutes, which every suite's
+        # limit shares inside the job's. A bench list runs alone (the suites step refuses it beside another
+        # suite), one leg per app side by side, so its limit is the longest leg's: 11 payments tasks at
+        # -repeat 3 take about 4.4 hours, inside a hosted job's 6.
+        timeout-minutes: ${{ inputs.bench != '' && 330 || 100 }}
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
           BUDGET: ${{ steps.plan.outputs.budget_bench }}
@@ -647,8 +656,37 @@ jobs:
               printf '%s' "$BENCH" | grep -Eq '^[0-9a-z-]+(,[0-9a-z-]+)*$' || { echo "::error::bench: task ids, comma-separated, or all. Nothing was spent."; exit 1; }
               list=$BENCH ;;
           esac
-          # -max-cost is each chat's runaway stop (an agent run must have one), not a budget: the step has none.
-          go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -bench "$list" -max-cost 3 -owner-turns 14 -repeat "$QUALITY_REPEAT" -transcript bench.md > bench.log 2>&1 || status=$?
+          if [ -n "$BENCH" ]; then
+            # One leg per app, side by side. Two legs never share an app: a Coach reuses a live grant to the same
+            # vendor, so tasks of one app run in turn, in one leg. Earlier runs' grants are ended once, first, and
+            # each leg then keeps them as they are (-keep-earlier), so no leg ends another's.
+            legs=$(printf '%s' "$list" | jq -Rr --slurpfile t eval/bench/tasks/tasks.json \
+              'split(",") as $ids | [$t[0].tasks[] | select(.id as $i | $ids | index($i))] | group_by(.app)[] | map(.id) | join(",")')
+            if [ "$(printf '%s\n' "$list" | tr ',' '\n' | grep -c .)" -ne "$(printf '%s\n' "$legs" | tr ',' '\n' | grep -c .)" ]; then
+              echo "::error::bench: every id must be one public task (eval/bench/tasks/tasks.json), once. Nothing was spent."; exit 1
+            fi
+            go build -o e2e-bench ./cmd/e2e
+            # -max-cost is each chat's runaway stop (an agent run must have one), not a budget: the step has none.
+            common=(-budget "${BUDGET:-0}" -setup defs/setup.json -max-cost 3 -owner-turns 14 -repeat "$QUALITY_REPEAT")
+            [ -d defs/skills ] && common+=(-skills defs/skills)
+            if ! ./e2e-bench "${common[@]}" -clear-earlier > bench-clear.log 2>&1; then
+              cat bench-clear.log; echo "::error::Ending earlier runs' grants failed: no leg started."; exit 1
+            fi
+            pids=() n=0
+            while IFS= read -r leg; do
+              n=$((n + 1))
+              echo "Leg $n: $leg"
+              ./e2e-bench "${common[@]}" -keep-earlier -bench "$leg" -made "e2e-made-$n.txt" -transcript "bench-$n.md" > "bench-$n.log" 2>&1 &
+              pids+=("$!")
+            done <<< "$legs"
+            for p in "${pids[@]}"; do wait "$p" || status=$?; done
+            cat bench-clear.log $(ls bench-[0-9]*.log | sort -V) > bench.log
+            cat e2e-made-*.txt >> "$E2E_MADE" 2>/dev/null || true
+          else
+            # The step's own four, in turn, as before. -max-cost is each chat's runaway stop (an agent run
+            # must have one), not a budget: the step has none.
+            go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -bench "$list" -max-cost 3 -owner-turns 14 -repeat "$QUALITY_REPEAT" -transcript bench.md > bench.log 2>&1 || status=$?
+          fi
           cat bench.log
           infra/eval-verdict.sh measured "$step" "$status" "$(grep -c '^bench task [0-9]* of ' bench.log)"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
@@ -940,12 +978,12 @@ jobs:
             key="reports/branches/${GITHUB_REF_NAME}/$run"
           fi
           # -repeat writes each setup's runs after the first as setup-2.md, setup-3.md, …
-          for f in report.md report-handoff.md report-doors.md report-tickets.md report-waits.md verdicts.md setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md; do
+          for f in report.md report-handoff.md report-doors.md report-tickets.md report-waits.md verdicts.md setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md bench*.md; do
             if [ -f "$f" ] && [ -n "$LABEL" ]; then
               { echo "Run: $LABEL (Coach and the tafs on ${MODEL:-their own model}, effort ${EFFORT:-their own})"; echo; cat "$f"; } > "$f.labelled" && mv "$f.labelled" "$f"
             fi
           done
-          for f in report.md results.json report-handoff.md results-handoff.json report-doors.md results-doors.json report-tickets.md results-tickets.json report-waits.md results-waits.json verdicts.md setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md spent.md deployed.md; do
+          for f in report.md results.json report-handoff.md results-handoff.json report-doors.md results-doors.json report-tickets.md results-tickets.json report-waits.md results-waits.json verdicts.md setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md bench*.md spent.md deployed.md; do
             [ -f "$f" ] && aws s3 cp --only-show-errors "$f" "s3://$REPORTS/$key/$f"
           done
           echo "report: s3://$REPORTS/$key/"

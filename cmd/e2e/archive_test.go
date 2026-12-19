@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,10 +111,19 @@ func TestEachEvalSuiteStopsOnItsOwnLimit(t *testing.T) {
 	} else {
 		t.Fatal("eval.yml has no eval job")
 	}
+	// A step's limit is a number, or, for the bench, its limit when it runs a list alone and its own
+	// otherwise: ${{ inputs.bench != '' && <alone> || <own> }}. The own one counts in the sum below.
+	alone := regexp.MustCompile(`^\$\{\{ inputs\.bench != '' && (\d+) \|\| (\d+) \}\}$`)
+	benchAlone := 0
 	limit := func(block string) int {
 		for _, l := range strings.Split(block, "\n") {
 			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "timeout-minutes:"); ok {
-				n, err := strconv.Atoi(strings.TrimSpace(v))
+				v = strings.TrimSpace(v)
+				if m := alone.FindStringSubmatch(v); m != nil {
+					benchAlone, _ = strconv.Atoi(m[1])
+					v = m[2]
+				}
+				n, err := strconv.Atoi(v)
 				if err != nil {
 					t.Fatalf("timeout-minutes %q", v)
 				}
@@ -143,6 +153,16 @@ func TestEachEvalSuiteStopsOnItsOwnLimit(t *testing.T) {
 	// Ten minutes for the checkout, the definitions, the sweep and the report.
 	if job < sum+10 {
 		t.Fatalf("the job's limit (%d) doesn't leave the sweep room after the suites' (%d in all)", job, sum)
+	}
+	// A bench list's limit holds because it runs alone: the suites step refuses it beside any other suite,
+	// and it leaves the same room inside a hosted job's six hours.
+	if benchAlone > 0 {
+		if !strings.Contains(s, `if [ -n "$BENCH" ] && { [ "$list" != ",bench," ]`) {
+			t.Error("a bench list has a limit of its own, but nothing refuses it beside another suite")
+		}
+		if benchAlone+10 > 360 {
+			t.Errorf("a bench list's limit (%d) leaves no room inside a hosted job's 360 minutes", benchAlone)
+		}
 	}
 }
 

@@ -485,8 +485,9 @@ func benchTasksInTurn(ctx context.Context, args []string, list, file string, log
 }
 
 // benchRunArgs are args with -bench naming this one task, and -desk added
-// for a desk task (the only flag a task's own flow needs); every other flag
-// is kept as given.
+// for a desk task (the only flag a task's own flow needs). The transcript
+// takes the task's id (bench.md → bench-07-refund-two-answers.md), so each
+// task in a list keeps its own; every other flag is kept as given.
 func benchRunArgs(args []string, t bench.Task) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
@@ -497,6 +498,14 @@ func benchRunArgs(args []string, t bench.Task) []string {
 		case strings.HasPrefix(a, "-bench=") || strings.HasPrefix(a, "--bench="):
 			continue
 		case a == "-desk" || a == "--desk":
+			continue
+		case (a == "-transcript" || a == "--transcript") && i+1 < len(args):
+			i++
+			out = append(out, a, transcriptOf(args[i], t.ID))
+			continue
+		case strings.HasPrefix(a, "-transcript=") || strings.HasPrefix(a, "--transcript="):
+			name, value, _ := strings.Cut(a, "=")
+			out = append(out, name+"="+transcriptOf(value, t.ID))
 			continue
 		}
 		out = append(out, args[i])
@@ -665,4 +674,16 @@ func countTerms(counts *map[string]int) int {
 		n += c
 	}
 	return n
+}
+
+// transcriptOf is a list's transcript name for one of its tasks: the task's
+// id before the extension. None stays none.
+func transcriptOf(name, id string) string {
+	if name == "" {
+		return ""
+	}
+	if i := strings.LastIndex(name, "."); i > 0 && !strings.Contains(name[i:], "/") {
+		return name[:i] + "-" + id + name[i:]
+	}
+	return name + "-" + id
 }
