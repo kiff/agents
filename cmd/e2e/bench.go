@@ -658,7 +658,9 @@ func isFakeShop(shop string) bool {
 	return k == fakeShopKey || k == testShopKey
 }
 
-// testShopKey is the test stack's fake shop, keyed the same way.
+// testShopKey is the test stack's fake shop, keyed the same way: the
+// planque-fakeshop function in the test stack's own AWS account, at its
+// function URL's root (planque's shop for the test stack's planque).
 const testShopKey = "076beae3a55c37001150c11e98163483217efd8f59eed3a8acac20a8dc546e5c"
 
 // shopFacts is what a shop task's owner says when Coach asks: the shop's
