@@ -247,8 +247,9 @@ func TestOnTheTestStackWhatsDeployedIsReadFromEachService(t *testing.T) {
 }
 
 // A test-stack run never counts for production's Upgrade gate, and nothing
-// carries from it: its title says the stack, the gate's step is skipped on
-// it, and the carry leaves out every run whose title says so. A secret read
+// carries from it: the gate's step is skipped on it, and it ends red in a step
+// of its own, by which the carry and the follow pass it over (its jobs, never
+// its title). A secret read
 // any other way than by name (an index, the whole set) would slip past the
 // stack's switch: the file has none.
 func TestATestRunNeverCountsForProductionsGate(t *testing.T) {
@@ -269,16 +270,17 @@ func TestATestRunNeverCountsForProductionsGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(carry), `contains(\", stack test\")`) {
-		t.Error("the carry reads runs on the test stack")
+	// By the run's own step, read from its jobs: never by its title, which is made from dispatch inputs.
+	if !strings.Contains(string(carry), `--arg s "A run on the test stack doesn't count for the Upgrade gate"`) || strings.Contains(string(carry), "stack test") {
+		t.Error("the carry doesn't pass test runs over by their own step, or reads their title")
 	}
 	for _, form := range []string{"secrets[", "toJSON(secrets"} {
 		if strings.Contains(all, form) {
 			t.Errorf("a secret is read as %q, past the stack's switch", form)
 		}
 	}
-	// The test stack's own "doesn't count" step ends a test run red, and the follow passes test runs over by title
-	// and by that step, so a test run on main never stands for what production measured.
+	// The test stack's own "doesn't count" step ends a test run red, and the follow passes test runs over by that
+	// step, so a test run on main never stands for what production measured.
 	if !strings.Contains(steps["A run on the test stack doesn't count for the Upgrade gate"], "if: always() && inputs.stack == 'test'") {
 		t.Error("no step ends a test run as not counting")
 	}
@@ -286,10 +288,8 @@ func TestATestRunNeverCountsForProductionsGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`contains(", stack test")`, `.name == "A run on the test stack doesn't count for the Upgrade gate"`} {
-		if !strings.Contains(string(follow), want) {
-			t.Errorf("the follow doesn't pass test runs over by %s", want)
-		}
+	if !strings.Contains(string(follow), `.name == "A run on the test stack doesn't count for the Upgrade gate"`) || strings.Contains(string(follow), "stack test") {
+		t.Error("the follow doesn't pass test runs over by their own step, or reads their title")
 	}
 	// The test role answers for the test stack's account before anything spends.
 	if !strings.Contains(steps["The test role is the test stack's account"], "aws sts get-caller-identity") {
