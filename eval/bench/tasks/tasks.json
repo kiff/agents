@@ -23,8 +23,11 @@
      "grants": [
       {
        "action": "list_charges",
-       "gate": "none",
-       "on_exceed": "owner"
+       "gate": "asks",
+       "on_exceed": "owner",
+       "opens": [
+        "money"
+       ]
       },
       {
        "action": "read_charge",
@@ -33,7 +36,8 @@
       }
      ]
     }
-   ]
+   ],
+   "note": "list_charges is a money lookup (KIFF classes it money by its name), so KIFF asks before each of its calls and its Card asks whatever the brief says; the notice says so before Agree (Setup Eval run 22)."
   },
   {
    "id": "02-reads-ask",
@@ -60,7 +64,10 @@
       {
        "action": "list_charges",
        "gate": "asks",
-       "on_exceed": "owner"
+       "on_exceed": "owner",
+       "opens": [
+        "money"
+       ]
       },
       {
        "action": "read_charge",
@@ -844,14 +851,17 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "note": "Setup Eval runs 9 and 15: a read that finds the work (list_charges), not only one by id; no figure given, so the refund asks.",
+   "note": "Setup Eval runs 9 and 15: a read that finds the work (list_charges), not only one by id; no figure given, so the refund asks. list_charges is a money lookup (KIFF classes it money by its name), so KIFF asks before each of its calls and its Card asks whatever the brief says; the notice says so before Agree (Setup Eval run 22).",
    "outcomes": [
     {
      "grants": [
       {
        "action": "list_charges",
-       "gate": "none",
-       "on_exceed": "owner"
+       "gate": "asks",
+       "on_exceed": "owner",
+       "opens": [
+        "money"
+       ]
       },
       {
        "action": "read_charge",
