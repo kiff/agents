@@ -350,6 +350,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	fs.StringVar(&cfg.signInFile, "stripe-signin", "/tmp/e2e-signin", "with E2E_STRIPE_KEY: the file a person writes the tafs:// link to after signing in at Stripe")
 	transcript := fs.String("transcript", "", "write each step's details (what the owner and the agents said) to this file, in CI too: "+
 		"for the private reports bucket, never the public log")
+	enrol := fs.Bool("enrol", false, "only this: enrol the test phone with planque (E2E_PLANQUE) on a connector key a person minted, read "+
+		"from standard input and never printed or kept, with the session and phone key the test holds (E2E_KIFF_SESSION, E2E_PHONE_KEY, "+
+		"E2E_APPROVAL_KEY). KIFF refuses the mint to a test key's session, and an unused connector key lapses in 15 minutes: run it right after")
 	setupKeyFile := fs.String("setup-key", "", "mint Setup's key again into this file (0600), with the session and phone key the test holds (E2E_KIFF_SESSION, E2E_PHONE_KEY): no sign-in, no one's approval. Writes -signin's three lines")
 	signin := fs.String("signin", "", "once, before the test runs: sign a new phone key in to KIFF on the test's own -account (a person approves in a browser), "+
 		"make the setup agent, and write the session's token, the setup agent's key and the phone key to this file (0600)")
@@ -554,6 +557,23 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	cfg.phone = env("E2E_PHONE_KEY")
 	cfg.approvalKey = env("E2E_APPROVAL_KEY")
+	if *enrol {
+		// Never production's planque by default: the phone enrols with the one named.
+		pl := env("E2E_PLANQUE")
+		if pl == "" {
+			return errors.New("-enrol: set E2E_PLANQUE, the planque the phone enrols with")
+		}
+		// Typed or pasted at a terminal, the key would show on screen and stay in its scrollback: only a pipe.
+		if fi, err := os.Stdin.Stat(); err != nil || fi.Mode()&os.ModeCharDevice != 0 {
+			return errors.New("-enrol takes the connector key on a pipe, never typed at a terminal where it shows: copy it, then pbpaste | go run ./cmd/e2e -enrol")
+		}
+		hc := &http.Client{Timeout: 30 * time.Second}
+		owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, pl, env("E2E_KIFF_SESSION"), cfg.phone, cfg.approvalKey, hc)
+		if err != nil {
+			return err
+		}
+		return enrolWith(ctx, kiff.APIURL, owner.Phone, os.Stdin, hc, stdout)
+	}
 	if *setupKeyFile != "" {
 		f, err := os.OpenFile(*setupKeyFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
