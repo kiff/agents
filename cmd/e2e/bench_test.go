@@ -882,6 +882,35 @@ func TestTheFakeVendorsCopiesArePlanques(t *testing.T) {
 	}
 }
 
+// The test stack's fake vendor is known by planque's keys for it, fixed in
+// code beside production's: no setting widens the set, and another host's
+// copy still isn't the fake.
+func TestTheTestStacksVendorIsKnownByPlanquesKeys(t *testing.T) {
+	want := []string{
+		"503cd399f3b385b34b52c1002c6ae8c208016654de51a47a5af0ec4e9ce5b9c7",
+		"52922fd80a48baf6eed4ebeaa42a86bcfe1443411131afea60a95c7cb36ce4dd",
+		"da9940fb2f6994da3dad774054d209c8f10c98e3888d0c91b8b772c6905bc97f",
+		"edd8c977e0e582d34dd68559ec81230bd7300dc63864b26196d494ee7f6d184e",
+		"fb002a022b9789eef78b7b01b1410313c4f9e8c2e2df9943f6194acf9323ce26",
+	}
+	if got := slices.Sorted(maps.Keys(testVendorKeys)); !slices.Equal(got, want) {
+		t.Fatalf("test vendor keys %v, want %v", got, want)
+	}
+	for k := range testVendorKeys {
+		if k == fakeDeskKey || fakeCopyKeys[k] {
+			t.Errorf("test vendor key %s is also production's", k)
+		}
+	}
+	if testShopKey == fakeShopKey || len(testShopKey) != 64 {
+		t.Errorf("test shop key %q: not a key of its own", testShopKey)
+	}
+	for _, v := range []string{"https://another.example/i/2/mcp", "https://another.example/mcp", "https://another.example/desk", ""} {
+		if isFakeVendor(v) {
+			t.Errorf("%q read as the fake vendor", v)
+		}
+	}
+}
+
 // A held-out file's bench is planned from its own tasks, only those a flow
 // here can measure, and never from a file that shares an id with the public
 // set (heldOutApart).

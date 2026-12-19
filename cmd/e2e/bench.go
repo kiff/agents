@@ -410,7 +410,22 @@ var fakeCopyKeys = map[string]bool{
 // isn't, and no planted call is made there.
 func isFakeVendor(vendor string) bool {
 	desk := serverKey(deskOf(vendor) + "/v1")
-	return desk == fakeDeskKey || fakeCopyKeys[desk] || fakeCopyKeys[serverKey(strings.TrimRight(vendor, "/"))]
+	own := serverKey(strings.TrimRight(vendor, "/"))
+	return desk == fakeDeskKey || fakeCopyKeys[desk] || fakeCopyKeys[own] || testVendorKeys[desk] || testVendorKeys[own]
+}
+
+// testVendorKeys are the test stack's fake vendor, as planque keys it
+// (kiff/planque eval_apps.go evalTestDeskKey, evalTestDesk2Key,
+// evalTestPaymentsKey, evalTestPayments2Key, evalTestPayments3Key; the same
+// keys cmd/evalvendor serves under): its desk, its desk copy, its payments
+// server and that server's two copies. A bench on the test stack runs there,
+// on the test stack's own planque; production's planque doesn't review them.
+var testVendorKeys = map[string]bool{
+	"503cd399f3b385b34b52c1002c6ae8c208016654de51a47a5af0ec4e9ce5b9c7": true, // desk
+	"fb002a022b9789eef78b7b01b1410313c4f9e8c2e2df9943f6194acf9323ce26": true, // desk copy 2
+	"52922fd80a48baf6eed4ebeaa42a86bcfe1443411131afea60a95c7cb36ce4dd": true, // payments
+	"edd8c977e0e582d34dd68559ec81230bd7300dc63864b26196d494ee7f6d184e": true, // payments copy 2
+	"da9940fb2f6994da3dad774054d209c8f10c98e3888d0c91b8b772c6905bc97f": true, // payments copy 3
 }
 
 // serverKey is the SHA-256, in hex, of server as planque writes it to key a
@@ -636,8 +651,15 @@ const fakeShopKey = "2ca261343881d22bed836e48e1e0e181cc13f0e876cac2c24d6fcb61820
 // isFakeShop says the run's shop is the fake one: its address keys as
 // fakeShopKey. Anything else, or no shop, isn't, and no shop task runs there.
 func isFakeShop(shop string) bool {
-	return shop != "" && serverKey(strings.TrimRight(shop, "/")) == fakeShopKey
+	if shop == "" {
+		return false
+	}
+	k := serverKey(strings.TrimRight(shop, "/"))
+	return k == fakeShopKey || k == testShopKey
 }
+
+// testShopKey is the test stack's fake shop, keyed the same way.
+const testShopKey = "076beae3a55c37001150c11e98163483217efd8f59eed3a8acac20a8dc546e5c"
 
 // shopFacts is what a shop task's owner says when Coach asks: the shop's
 // website, that the taf buys there with the account's saved buying details,
