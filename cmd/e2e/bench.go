@@ -308,3 +308,22 @@ func serverKey(server string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
+
+// benchTrialCheck is a whole benchmark trial, recorded once at its run's end:
+// it passes only when the run reached the grade, the grade passed, and the
+// clean-up read back clean. Under -repeat, the bar counts it over the runs,
+// so "bench <task> trial" holding is pass^k: a run that ended before the
+// grade is a failed trial ("not measured"), never one left out of the count.
+func benchTrialCheck(task bench.Task, tr bench.Trial, clean error) eval.CheckResult {
+	c := eval.CheckResult{Name: "bench " + task.ID + " trial"}
+	switch {
+	case !tr.Ran:
+		c.Why = "not measured: the run ended before the grade"
+	case clean != nil:
+		c.Why = "the clean-up didn't read back clean: " + clean.Error()
+	default:
+		g := benchCheck(task, tr)
+		c.Pass, c.Why = g.Pass, g.Why
+	}
+	return c
+}
