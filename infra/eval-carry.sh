@@ -94,11 +94,12 @@ while read -r id sha started; do
   # success, success over skipped.
   steps=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$id/jobs" --jq '[.jobs[].steps[] | {name, c: (.conclusion // "")}]
     | group_by(.name) | map({(.[0].name): ([.[].c] | if any(. != "success" and . != "skipped" and . != "") then (map(select(. != "success" and . != "skipped" and . != ""))[0]) elif any(. == "success") then "success" else "skipped" end)}) | add // {}')
-  # A run on the test stack measured its services, not production's: it ends red in a step of its own, and
-  # nothing carries from it.
-  if [ "$(jq -r --arg s "A run on the test stack doesn't count for the Upgrade gate" '.[$s] // ""' <<<"$steps")" = failure ]; then
-    continue
-  fi
+  # Only production's runs carry, by positive evidence from the run's own steps (eval.yml's "This run is on
+  # production"): a test run, or one cut off before that step, carries nothing. A run from before there were stacks
+  # has no "The stack this run reads" at all, and counts as production's.
+  production=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$id/jobs" --jq '[.jobs[].steps[] | {name, conclusion}]
+    | (([.[] | select(.name == "This run is on production" and .conclusion == "success")] | length > 0) or ([.[] | select(.name == "The stack this run reads")] | length == 0))') || exit 1
+  [ "$production" = true ] || continue
   # Its steps that ended as not measured (infra/eval-verdict.sh's annotation: title "not measured", the step's
   # name before the first ": "). Such a step has no verdict, whatever its conclusion reads, so its suite carries
   # nothing from this run. A job list or any job's annotations that can't be read fail this script, and the run

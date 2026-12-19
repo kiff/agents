@@ -297,6 +297,12 @@ jobs:
               ;;
           esac
           echo "stack: $STACK"
+      - name: This run is on production
+        # Positive evidence for what reads earlier runs (infra/eval-carry.sh, eval-follow.yml): a run counts as production's
+        # only when this step succeeded, or when it has no "The stack this run reads" at all (it ran before there were
+        # stacks). A test run, or one cut off before here, never has it, so it never carries or stands for production.
+        if: inputs.stack != 'test'
+        run: echo "production"
       - name: The cases to run and their caps
         # A run of some cases (the cases, caps and ceiling inputs) is checked here, before anything is spent
         # (eval.Suites.Plan): each case a step of the suites asked, each with a cap no more than its step's ceiling

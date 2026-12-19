@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -270,9 +271,9 @@ func TestATestRunNeverCountsForProductionsGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// By the run's own step, read from its jobs: never by its title, which is made from dispatch inputs.
-	if !strings.Contains(string(carry), `--arg s "A run on the test stack doesn't count for the Upgrade gate"`) || strings.Contains(string(carry), "stack test") {
-		t.Error("the carry doesn't pass test runs over by their own step, or reads their title")
+	// By the run's own steps, read from its jobs (TestOnlyAProductionRunCarriesOrStandsForProduction): never its title.
+	if !strings.Contains(string(carry), `"This run is on production"`) || strings.Contains(string(carry), "stack test") {
+		t.Error("the carry doesn't read production from the run's own steps, or reads its title")
 	}
 	for _, form := range []string{"secrets[", "toJSON(secrets"} {
 		if strings.Contains(all, form) {
@@ -294,5 +295,54 @@ func TestATestRunNeverCountsForProductionsGate(t *testing.T) {
 	// The test role answers for the test stack's account before anything spends.
 	if !strings.Contains(steps["The test role is the test stack's account"], "aws sts get-caller-identity") {
 		t.Error("no read-back of the test role's account")
+	}
+}
+
+// The carry and the follow take a run as production's only on positive
+// evidence from its own steps: "This run is on production" succeeded, or the
+// run has no "The stack this run reads" at all (from before there were
+// stacks). A test run, whatever became of it after its stack was read, never
+// counts: its last step may never have run (a lost runner).
+func TestOnlyAProductionRunCarriesOrStandsForProduction(t *testing.T) {
+	steps, _ := evalSteps(t)
+	if !strings.Contains(steps["This run is on production"], "if: inputs.stack != 'test'") {
+		t.Fatal("no step says a run is on production, and only then")
+	}
+	carry, err := os.ReadFile("../../infra/eval-carry.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	follow, err := os.ReadFile("../../.github/workflows/eval-follow.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`\| (\(\(\[\.\[\] \| select\(\.name == "This run is on production".*\| length == 0\)\))'`)
+	m := re.FindStringSubmatch(string(carry))
+	f := re.FindStringSubmatch(string(follow))
+	if m == nil || f == nil || m[1] != f[1] {
+		t.Fatalf("the carry and the follow don't read production the same way:\n%v\n%v", m, f)
+	}
+	type step struct{ Name, Conclusion string }
+	for name, c := range map[string]struct {
+		steps []step
+		want  string
+	}{
+		"production":                    {[]step{{"The stack this run reads", "success"}, {"This run is on production", "success"}}, "true"},
+		"from before there were stacks": {[]step{{"The suites to run", "success"}}, "true"},
+		"a test run":                    {[]step{{"The stack this run reads", "success"}, {"This run is on production", "skipped"}, {"A run on the test stack doesn't count for the Upgrade gate", "failure"}}, "false"},
+		"a test run cut off":            {[]step{{"The stack this run reads", "success"}, {"This run is on production", "skipped"}}, "false"},
+		"a test run cut off early":      {[]step{{"The stack this run reads", "success"}}, "false"},
+	} {
+		var fixed []map[string]string
+		for _, s := range c.steps {
+			fixed = append(fixed, map[string]string{"name": s.Name, "conclusion": s.Conclusion})
+		}
+		raw, _ := json.Marshal(fixed)
+		cmd := exec.Command("jq", "-r", m[1])
+		cmd.Stdin = strings.NewReader(string(raw))
+		got, err := cmd.Output()
+		if err != nil || strings.TrimSpace(string(got)) != c.want {
+			t.Errorf("%s: %q %v; want %s", name, got, err, c.want)
+		}
 	}
 }

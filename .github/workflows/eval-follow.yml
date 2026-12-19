@@ -102,6 +102,11 @@ jobs:
                   or .name == "A run on the test stack doesn't count for the Upgrade gate")
                   and .conclusion == "failure") then "no" else "yes" end')
             [ "$counts" = yes ] || continue
+            # Production's runs only, by positive evidence (eval.yml's "This run is on production", or a run from before
+            # there were stacks): a test run, or one cut off before that step, never stands for what production measured.
+            production=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$rid/jobs" --jq '[.jobs[].steps[] | {name, conclusion}]
+              | (([.[] | select(.name == "This run is on production" and .conclusion == "success")] | length > 0) or ([.[] | select(.name == "The stack this run reads")] | length == 0))')
+            [ "$production" = true ] || continue
             checked=$((checked + 1))
             measured=$(infra/eval-ref.sh "$rid" "$rsha" 2>/dev/null || true)
             git -C tafs cat-file -e "$measured^{commit}" 2>/dev/null || measured=""
