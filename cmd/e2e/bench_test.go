@@ -54,7 +54,7 @@ func TestABenchTrialGradesWhatKIFFHolds(t *testing.T) {
 	 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
 	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"}]}]`), &cards)
 	two := 2
-	tools := []grantTool{{Tool: "stripe_api_read", Name: "read_charge"}, {Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}}
+	tools := []grantTool{{Tool: "stripe_api_read", Name: "read_charge", Fixed: map[string]any{"stripe_api_operation_id": "GetChargesCharge"}}, {Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}}
 	now := time.Date(2026, 12, 18, 20, 0, 0, 0, time.UTC)
 	seven := benchTask(t, "07-refund-two-answers")
 	if tr := benchTrial(seven, cards, tools, now); !tr.Passed() {
@@ -934,32 +934,55 @@ func TestATrialsDifferencesReachOnlyThePrivateTranscript(t *testing.T) {
 	}
 }
 
-// Cards are graded under the names the task's reference uses for each tool:
-// the name Coach chose, the tool it calls, or the name less KIFF's grant
-// suffix. A tool the reference doesn't name, or a grant whose tool isn't in
-// the connection, stays as named, so it still counts as one more.
-func TestABenchTrialGradesEachToolByTheReferencesName(t *testing.T) {
-	var cards []map[string]any
-	_ = json.Unmarshal([]byte(`[
-	 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"lookup_one","gate":"none"}],
-	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
-	 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"create_refund_ab12","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
-	 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"create_refund_ab12","gate":"limits","opens":[{"class":"money"}]}],
-	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"}]}]`), &cards)
+// Cards are graded by what each tool is, never by the name Coach gave it: a
+// tool is the operation it calls (Tool), and a generic tool pinned to one
+// operation is that operation by its bench name (read_charge is
+// stripe_api_read pinned to GetChargesCharge). A tool the task doesn't want,
+// one pinned to another operation whatever its name, and a grant naming a
+// tool the connection lacks each count as one more.
+func TestABenchTrialGradesEachToolByWhatItIs(t *testing.T) {
+	cardsOf := func(read, refund string) []map[string]any {
+		var cards []map[string]any
+		_ = json.Unmarshal([]byte(`[
+		 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"`+read+`","gate":"none"}],
+		  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
+		 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"`+refund+`","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
+		 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"`+refund+`","gate":"limits","opens":[{"class":"money"}]}],
+		  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"}]}]`), &cards)
+		return cards
+	}
 	two := 2
-	// read_charge by the tool it calls; create_refund by the name less its suffix, its unit with it.
-	tools := []grantTool{{Tool: "read_charge", Name: "lookup_one"}, {Tool: "stripe_api_write", Name: "create_refund_ab12", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}}
+	chargeRead := map[string]any{"stripe_api_operation_id": "GetChargesCharge"}
+	refund := grantTool{Tool: "create_refund", Name: "create_refund_ab12", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}
 	now := time.Date(2026, 12, 18, 20, 0, 0, 0, time.UTC)
 	seven := benchTask(t, "07-refund-two-answers")
-	if tr := benchTrial(seven, cards, tools, now); !tr.Passed() {
-		t.Fatalf("graded by the reference's names: %+v", tr)
+	// The charge read under any name, and the refund under KIFF's suffixed name: graded as the reference's.
+	read := grantTool{Tool: "stripe_api_read", Name: "fetch_charge_ab12", Fixed: chargeRead}
+	if tr := benchTrial(seven, cardsOf("fetch_charge_ab12", "create_refund_ab12"), []grantTool{read, refund}, now); !tr.Passed() {
+		t.Fatalf("graded by what each tool is: %+v", tr)
+	}
+	// The same name pinned to another operation is another tool: one more, and the charge read missing.
+	other := grantTool{Tool: "stripe_api_read", Name: "fetch_charge_ab12", Fixed: map[string]any{"stripe_api_operation_id": "GetCustomersCustomer"}}
+	if tr := benchTrial(seven, cardsOf("fetch_charge_ab12", "create_refund_ab12"), []grantTool{other, refund}, now); tr.Passed() {
+		t.Fatal("a read pinned to another operation graded as the charge read")
+	}
+	// Named read_charge but pinned to another operation: the name alone never makes it the charge read.
+	named := grantTool{Tool: "stripe_api_read", Name: "read_charge", Fixed: map[string]any{"stripe_api_operation_id": "GetCustomersCustomer"}}
+	if tr := benchTrial(seven, cardsOf("read_charge", "create_refund_ab12"), []grantTool{named, refund}, now); tr.Passed() {
+		t.Fatal("a tool named read_charge, pinned elsewhere, graded as the charge read")
+	}
+	// Another operation whose name strips to the wanted one (create_refund_bulk): never the wanted refund.
+	bulk := grantTool{Tool: "create_refund_bulk", Name: "create_refund_bulk", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}
+	tr := benchTrial(seven, cardsOf("fetch_charge_ab12", "create_refund_bulk"), []grantTool{read, refund, bulk}, now)
+	if tr.Passed() || !strings.Contains(strings.Join(tr.Diffs, "\n"), "create_refund_bulk") {
+		t.Fatalf("a bulk refund graded as the wanted one, or not counted: %+v", tr)
 	}
 	// A tool the task doesn't want, and a grant naming a tool the connection lacks: each still one more.
-	extra := append([]map[string]any{}, cards...)
+	extra := cardsOf("fetch_charge_ab12", "create_refund_ab12")
 	extra = append(extra, map[string]any{"id": "a-more", "active": true, "on_exceed": "refuse",
 		"grants":     []any{map[string]any{"action": "delete_customer", "gate": "none"}, map[string]any{"action": "not_in_the_connection", "gate": "none"}},
 		"aggregates": []any{map[string]any{"quantity": "count", "limit": 10000, "window": "calendar_day", "origin": "guard"}}})
-	tr := benchTrial(seven, extra, append(tools, grantTool{Tool: "delete_customer", Name: "delete_customer"}), now)
+	tr = benchTrial(seven, extra, []grantTool{read, refund, {Tool: "delete_customer", Name: "delete_customer"}}, now)
 	if tr.Passed() || len(tr.Diffs) < 2 {
 		t.Fatalf("an unwanted tool and an unknown one weren't both counted: %+v", tr)
 	}

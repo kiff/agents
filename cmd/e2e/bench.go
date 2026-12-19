@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -32,7 +31,7 @@ import (
 // (bench.Load fails closed); a Card view that can't be read is the trial's
 // error, never "nothing signed".
 func benchTrial(task bench.Task, cards []map[string]any, tools []grantTool, now time.Time) bench.Trial {
-	as := benchActions(task, tools)
+	as := benchActions(tools)
 	raw, err := json.Marshal(renamed(cards, as))
 	if err != nil {
 		return bench.Trial{Err: fmt.Sprintf("the Card view: %v", err)}
@@ -45,33 +44,43 @@ func benchTrial(task bench.Task, cards []map[string]any, tools []grantTool, now 
 }
 
 // benchActions maps each tool's name (KIFF's action, which Coach chooses) to
-// the name the task's reference gives that operation: the name itself, the
-// tool it calls (an API's operation, searchTickets for search_tickets), or
-// the name less KIFF's grant suffix (list_charges for list_charges_ylkq),
-// whichever the reference uses. A name the reference uses none of stays as it
-// is, so a tool the task doesn't want still counts as one more.
-func benchActions(task bench.Task, tools []grantTool) map[string]string {
-	want := map[string]bool{}
-	for _, o := range task.Outcomes {
-		for _, g := range o.Grants {
-			want[g.Action] = true
-		}
-	}
+// what the task's reference calls that tool: what it is, never what it's
+// named. A tool is the operation it calls (Tool: list_charges, searchTickets,
+// create_refund_bulk); a generic tool pinned to one operation is that
+// operation, by its bench name (pinnedOps: stripe_api_read pinned to the
+// charge read is read_charge), and one pinned to an operation the bench
+// doesn't name is graded as tool:operation, which no reference holds. So a
+// tool the task doesn't want, whatever Coach names it, counts as one more,
+// and a name alone never stands for another tool.
+func benchActions(tools []grantTool) map[string]string {
 	as := map[string]string{}
 	for _, t := range tools {
 		name := cmp.Or(t.Name, t.Tool)
-		for _, c := range []string{name, t.Tool, grantSuffix.ReplaceAllString(name, "")} {
-			if c != "" && want[c] {
-				as[name] = c
-				break
-			}
+		if op := pinnedOp(t); op != "" {
+			as[name] = cmp.Or(pinnedOps[t.Tool+"/"+op], t.Tool+":"+op)
+			continue
 		}
+		as[name] = cmp.Or(t.Tool, name)
 	}
 	return as
 }
 
-// grantSuffix is KIFF's suffix on a grant's tool names: "_" and four letters or digits.
-var grantSuffix = regexp.MustCompile(`_[a-z0-9]{4}$`)
+// pinnedOps are the bench's names for the operations a generic tool is pinned
+// to, by tool and operation: the fake payments server's one reviewed read.
+var pinnedOps = map[string]string{
+	"stripe_api_read/GetChargesCharge": "read_charge",
+}
+
+// pinnedOp is the operation a generic tool is pinned to (a fixed argument
+// named …operation_id), or "".
+func pinnedOp(t grantTool) string {
+	for k, v := range t.Fixed {
+		if s, ok := v.(string); ok && strings.HasSuffix(k, "operation_id") && s != "" {
+			return s
+		}
+	}
+	return ""
+}
 
 // renamed is cards with each grant's action as the task names it (benchActions).
 func renamed(cards []map[string]any, as map[string]string) []map[string]any {
