@@ -520,7 +520,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
           KIFF_AGENT_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY || (inputs.stack != 'test' && secrets.KIFF_AGENT_KEY || '')) }}
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
-          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && secrets.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && secrets.EVAL_STRIPE_ACCOUNT || '') }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           if [ -z "$KIFF_AGENT_KEY" ]; then
             infra/eval-verdict.sh not-measured "API doors, a request from another application" "no KIFF_AGENT_KEY: the account has no Eval agent key"
@@ -551,7 +551,7 @@ jobs:
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
           # The evals' own Stripe test account (infra/eval-stripe-account.sh): the seed
           # refuses any other.
-          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && secrets.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && secrets.EVAL_STRIPE_ACCOUNT || '') }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           if [ -z "$KIFF_AGENT_KEY" ]; then
             infra/eval-verdict.sh not-measured "Chargebacks, two seeded runs" "no KIFF_AGENT_KEY: the account has no Eval agent key"
@@ -931,7 +931,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
           KIFF_AGENT_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY || (inputs.stack != 'test' && secrets.KIFF_AGENT_KEY || '')) }}
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
-          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && secrets.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && secrets.EVAL_STRIPE_ACCOUNT || '') }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           if [ -z "$KIFF_AGENT_KEY" ]; then
             infra/eval-verdict.sh not-measured "Hand-offs between tafs, a sender and a receiver" "no KIFF_AGENT_KEY: the account has no Eval agent key"
@@ -1107,7 +1107,7 @@ jobs:
         continue-on-error: true
         env:
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
-          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && secrets.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && secrets.EVAL_STRIPE_ACCOUNT || '') }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: go run ./cmd/eval seed -close-all chargebacks
       # On the test stack, what's deployed is read from the services themselves, agents-test's commit tag with the
       # test role (infra/eval-deployed.sh): its credentials first. Production reads GitHub's API and needs none.

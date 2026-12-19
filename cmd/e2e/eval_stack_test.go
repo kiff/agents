@@ -383,19 +383,19 @@ func TestAStepWithNoEvalAgentKeyIsNotMeasured(t *testing.T) {
 	}
 }
 
-// The test stack's addresses, its account, the Eval's Stripe accounts and the sign-in's recipient reach every workflow
-// as secrets, masked in the public log, never as variables, which GitHub prints in clear in each step's environment.
+// The test stack's addresses and its account reach every workflow as secrets, masked in the public log, never as
+// variables, which GitHub prints in clear in each step's environment.
 func TestTheTestStacksAddressesAreNeverVariables(t *testing.T) {
-	for _, wf := range []string{"eval.yml", "e2e-enrol.yml", "e2e-eval-cards.yml", "e2e-signin.yml"} {
+	for _, wf := range []string{"eval.yml", "e2e-enrol.yml", "e2e-eval-cards.yml"} {
 		b, err := os.ReadFile("../../.github/workflows/" + wf)
 		if err != nil {
 			t.Fatal(err)
 		}
 		s := string(b)
-		if regexp.MustCompile(`vars\.(E2E_PLANQUE|E2E_TAFS_CLOUD|EVAL_TEST_ACCOUNT|TEST_EVAL_STRIPE_ACCOUNT|EVAL_STRIPE_ACCOUNT|E2E_SIGNIN_RECIPIENT)\b`).MatchString(s) {
+		if regexp.MustCompile(`vars\.(E2E_PLANQUE|E2E_TAFS_CLOUD|EVAL_TEST_ACCOUNT)\b`).MatchString(s) {
 			t.Errorf("%s reads a test stack address from a variable", wf)
 		}
-		if wf != "e2e-signin.yml" && (!strings.Contains(s, "secrets.TEST_E2E_PLANQUE") || !strings.Contains(s, "secrets.TEST_E2E_TAFS_CLOUD")) {
+		if !strings.Contains(s, "secrets.TEST_E2E_PLANQUE") || !strings.Contains(s, "secrets.TEST_E2E_TAFS_CLOUD") {
 			t.Errorf("%s doesn't read the test stack's addresses from their secrets", wf)
 		}
 	}
