@@ -116,6 +116,7 @@ var opusPrice = model.Price{Input: 4_000_000, Output: 20_000_000, CacheRead: 200
 type config struct {
 	session, setupKey, vendor, vendorToken, planque string
 	deskKey                                         string
+	shop                                            string // the fake shop's address, for -bench's shop tasks (E2E_SHOP)
 	cloud                                           string // tafs cloud, for -people
 	stripeKey, signInFile                           string
 	phone                                           string
@@ -590,6 +591,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		return runDisconnect(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, *disconnect, stdout)
 	}
 	cfg.vendor, cfg.vendorToken = env("E2E_VENDOR"), env("E2E_VENDOR_TOKEN")
+	if cfg.shop = env("E2E_SHOP"); cfg.shop != "" {
+		stdout.hide(cfg.shop, "<the fake shop>")
+	}
 	if cfg.deskKey = env("E2E_DESK_KEY"); cfg.deskKey != "" {
 		stdout.hide(cfg.deskKey, "<the desk's key>")
 	}
@@ -641,6 +645,13 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		}
 		if _, ok := benchFacts(task.App, ""); !ok {
 			return fmt.Errorf("-bench %s: not measured: the %s app has no setup flow here yet (nothing spent)", task.ID, task.App)
+		}
+		if why := benchUnmeasured(task); why != "" {
+			return fmt.Errorf("-bench %s: not measured: %s (nothing spent)", task.ID, why)
+		}
+		if task.App == "shop" && !isFakeShop(cfg.shop) {
+			// Known by a key fixed in code, never a setting: no shop task runs anywhere else.
+			return errors.New("-bench's shop tasks run only on the fake shop, and E2E_SHOP isn't it (nothing spent)")
 		}
 		switch {
 		case *recipeFile != "":
