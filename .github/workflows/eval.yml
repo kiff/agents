@@ -660,6 +660,8 @@ jobs:
               [ -n "$E2E_BENCH_HELDOUT" ] || { echo "::error::bench heldout: the E2E_BENCH_HELDOUT secret isn't set. Nothing was spent."; exit 1; }
               heldout=$(mktemp)
               printf '%s' "$E2E_BENCH_HELDOUT" > "$heldout"
+              # Out of every leg's environment: only the runner reads the file (-bench-tasks), never a trial.
+              unset E2E_BENCH_HELDOUT
               # Their ids say what they test, and this log is public: each is masked before anything prints it.
               for id in $(jq -r '.tasks[].id' "$heldout"); do echo "::add-mask::$id"; done
               tasks=(-bench-tasks "$heldout")
