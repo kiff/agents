@@ -84,8 +84,14 @@ header_commit() { # header_commit <url>: the tafs-commit header tafs cloud answe
 }
 
 tag_commit() { # tag_commit <function>: the commit tag on the function, as the test role reads it
+	# With lambda:ListTags on that one function, which takes its ARN: built from the role's own account and
+	# the region, so the role needs no read of the function's settings or code.
 	[ -n "$1" ] || return 0
-	commit_of "$(aws lambda get-function --function-name "$1" --query 'Tags.commit' --output text 2>/dev/null </dev/null || true)"
+	local account arn
+	account=$(aws sts get-caller-identity --query Account --output text 2>/dev/null </dev/null || true)
+	case "$account" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) return 0 ;; esac
+	arn="arn:aws:lambda:${AWS_REGION:-${AWS_DEFAULT_REGION:-eu-west-1}}:$account:function:$1"
+	commit_of "$(aws lambda list-tags --resource "$arn" --query 'Tags.commit' --output text 2>/dev/null </dev/null || true)"
 }
 
 test_snapshot() {
