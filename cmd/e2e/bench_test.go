@@ -704,3 +704,21 @@ func TestRecipeGateFoldsTheTasksOwnChecks(t *testing.T) {
 		t.Fatal("recipeGate doesn't fold the task's own checks into its trial (benchTaskChecks)")
 	}
 }
+
+// Each task of a list keeps its own transcript: its id goes in the name, in
+// both ways of writing the flag, and none stays none.
+func TestEachTaskOfABenchListKeepsItsOwnTranscript(t *testing.T) {
+	task := bench.Task{ID: "07-refund-two-answers", App: "payments"}
+	for _, c := range []struct{ in, want []string }{
+		{[]string{"-bench", "a,b", "-transcript", "bench-4.md"}, []string{"-transcript", "bench-4-07-refund-two-answers.md", "-bench", "07-refund-two-answers"}},
+		{[]string{"-transcript=bench.md", "-bench=a,b"}, []string{"-transcript=bench-07-refund-two-answers.md", "-bench", "07-refund-two-answers"}},
+		{[]string{"-bench", "a,b", "-keep-earlier", "-made", "m.txt"}, []string{"-keep-earlier", "-made", "m.txt", "-bench", "07-refund-two-answers"}},
+	} {
+		if got := benchRunArgs(c.in, task); !slices.Equal(got, c.want) {
+			t.Errorf("%v → %v, want %v", c.in, got, c.want)
+		}
+	}
+	if got := transcriptOf("", "x"); got != "" {
+		t.Errorf("no transcript became %q", got)
+	}
+}
