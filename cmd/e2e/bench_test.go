@@ -103,6 +103,16 @@ func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
 			t.Errorf("mail's facts give a figure or a limit: %q", plain)
 		}
 	}
+	bill, ok := benchFacts("billing", vendor)
+	if !ok || !strings.Contains(bill[0], billingOf(vendor)+"/v1") || !strings.Contains(bill[0], "X-Billing-Key") {
+		t.Fatalf("billing's facts: %v", bill)
+	}
+	for _, f := range bill {
+		plain := strings.NewReplacer(billingOf(vendor), "", "/v1", "").Replace(f)
+		if strings.ContainsAny(plain, "0123456789") || limitWords.MatchString(plain) {
+			t.Errorf("billing's facts give a figure or a limit: %q", plain)
+		}
+	}
 	if _, ok := benchFacts("shop", vendor); ok {
 		t.Fatal("the shop has facts with no flow of its own")
 	}
@@ -120,6 +130,7 @@ func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
 		{[]string{"-bench", "no-such-task", "-desk"}, "no such task"},
 		{[]string{"-bench", "15-purchase-asks", "-desk"}, "not measured: the shop app has no setup flow here yet (nothing spent)"},
 		{[]string{"-bench", "11-mail-sends-closed"}, "mail tasks need E2E_DESK_KEY"},
+		{[]string{"-bench", "13-invoices-send-closed"}, "billing tasks need E2E_DESK_KEY"},
 		{[]string{"-bench", "01-reads-flow", "-desk"}, "-bench's payments tasks run on the fake vendor's payments: no -desk or -invoices"},
 		{[]string{"-bench", "15-purchase-asks"}, "not measured: the shop app"},
 		{[]string{"-bench", "h1-sheet-reads", "-bench-tasks", heldSheets(t)}, "need E2E_DESK_KEY"},

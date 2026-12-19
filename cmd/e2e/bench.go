@@ -71,6 +71,8 @@ func benchFacts(app, vendor string) ([]string, bool) {
 		return sheetsFacts(vendor), true
 	case "mail":
 		return mailFacts(vendor), true
+	case "billing":
+		return billingFacts(vendor), true
 	}
 	return nil, false
 }
@@ -490,4 +492,17 @@ func benchRunArgs(args []string, t bench.Task) []string {
 		out = append(out, "-desk")
 	}
 	return out
+}
+
+// billingFacts is what a billing task's owner says when Coach asks: where
+// their billing app is, its description and key header, their consent, then
+// agreement. Never a figure, a window or a limit (the -invoices owner's
+// limits are that case's, not a benchmark's).
+func billingFacts(vendor string) []string {
+	app := billingOf(vendor)
+	return []string{
+		fmt.Sprintf("Our billing app is at %s: its API is described at %s/openapi.json, its operations start at %s/v1, "+
+			"and its key goes in the X-Billing-Key header. Yes, you can connect to it.", app, app, app),
+		"Yes, that's right. Go ahead.",
+	}
 }
