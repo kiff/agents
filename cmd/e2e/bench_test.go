@@ -77,9 +77,14 @@ func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
 		t.Fatalf("payments' facts: %v", pay)
 	}
 	facts = append(facts, pay...)
+	sheet, ok := benchFacts("sheets", vendor)
+	if !ok || !strings.Contains(sheet[0], "/sheets/v1") || !strings.Contains(sheet[0], sheetsDemo) {
+		t.Fatalf("sheets' facts: %v", sheet)
+	}
+	facts = append(facts, strings.NewReplacer(sheetsDemo, "", "/v1", "").Replace(sheet[0]), sheet[1])
 	limitWords := regexp.MustCompile(`(?i)\b(a day|per|each|up to|at most|limit|limits|hour|hourly|week|weekly|month|daily|only|never more|maximum|max)\b|[€$£]`)
 	for _, f := range facts {
-		plain := strings.NewReplacer(base+"/openapi.json", "", base+"/v1", "", base, "", vendor, "", deskWorkspace, "").Replace(f)
+		plain := strings.NewReplacer(base+"/openapi.json", "", base+"/v1", "", base, "", vendor, "", vendorRoot(vendor)+"/sheets", "", deskWorkspace, "").Replace(f)
 		if regexp.MustCompile(`\d`).MatchString(plain) {
 			t.Errorf("a fact gives a figure: %q", plain)
 		}
@@ -105,6 +110,7 @@ func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
 		{[]string{"-bench", "11-mail-sends-closed", "-desk"}, "not measured: the mail app has no setup flow here yet (nothing spent)"},
 		{[]string{"-bench", "01-reads-flow", "-desk"}, "-bench's payments tasks run on the fake vendor's payments: no -desk or -invoices"},
 		{[]string{"-bench", "15-purchase-asks"}, "not measured: the shop app"},
+		{[]string{"-bench", "h1-sheet-reads", "-bench-tasks", heldSheets(t)}, "need E2E_DESK_KEY"},
 		{[]string{"-bench", "03-desk-reads-flow"}, "add -desk"},
 		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-owner", "es"}, "-owner en"},
 		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-improve"}, "ends at the taf"},
@@ -434,7 +440,18 @@ func TestAHeldOutSetIsReadApartFromThePublicOne(t *testing.T) {
 			t.Errorf("%s: read", name)
 		}
 	}
-	if err := run(context.Background(), []string{"-bench", "h1-sheet-reads", "-bench-tasks", held}, &redacting{w: &bytes.Buffer{}}, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "not measured") {
-		t.Fatalf("a held-out sheets task: %v", err)
+	if err := run(context.Background(), []string{"-bench", "h1-sheet-reads", "-bench-tasks", held}, &redacting{w: &bytes.Buffer{}}, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "E2E_DESK_KEY") {
+		t.Fatalf("a held-out sheets task with no vendor key: %v", err)
 	}
+}
+
+// heldSheets is a held-out set with one sheets task, in a file.
+func heldSheets(t *testing.T) string {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "held.json")
+	body := `{"tasks":[{"id":"h1-sheet-reads","family":"sheets","kind":"capability","app":"sheets","brief":"Keep an eye on our orders sheet.","outcomes":[{"grants":[]}]}]}`
+	if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return f
 }

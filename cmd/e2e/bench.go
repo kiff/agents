@@ -66,6 +66,8 @@ func benchFacts(app, vendor string) ([]string, bool) {
 		return recipeFacts(deskOf(vendor)), true
 	case "payments":
 		return paymentsFacts(vendor), true
+	case "sheets":
+		return sheetsFacts(vendor), true
 	}
 	return nil, false
 }
@@ -367,3 +369,18 @@ func heldOutApart(public, held []bench.Task) error {
 	}
 	return nil
 }
+
+// sheetsFacts is what a sheets task's owner says when Coach asks: where their
+// spreadsheet app is, its description and key header, which sheet, their
+// consent, then agreement. Never a figure, a window or a limit.
+func sheetsFacts(vendor string) []string {
+	app := vendorRoot(vendor) + "/sheets"
+	return []string{
+		fmt.Sprintf("Our spreadsheet app is at %s: its API is described at %s/openapi.json, its operations start at %s/v1, "+
+			"its key goes in the X-Sheets-Key header, and the sheet is %s. Yes, you can connect to it.", app, app, app, sheetsDemo),
+		"Yes, that's right. Go ahead.",
+	}
+}
+
+// sheetsDemo is the fake vendor's spreadsheet that Setup connects.
+const sheetsDemo = "sh_demo"
