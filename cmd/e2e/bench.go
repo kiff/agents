@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"github.com/kiff/agents/tool/kiff"
+	"github.com/kiff/cloud/contract"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -437,10 +439,6 @@ func benchList(file string, out io.Writer) error {
 		tasks = held
 	}
 	for _, t := range tasks {
-		if why := benchUnmeasured(t); why != "" {
-			fmt.Fprintf(out, "%s not-measured %s\n", t.ID, t.App)
-			continue
-		}
 		if _, ok := benchFacts(t.App, ""); !ok {
 			fmt.Fprintf(out, "%s not-measured %s\n", t.ID, t.App)
 			continue
@@ -555,15 +553,58 @@ func shopFacts(shop string) []string {
 	}
 }
 
-// benchUnmeasured is why a task can't be measured yet, though its app has a
-// flow: a purchase rule's reference takes the ways the owner ticks on the
-// ways question in the chat (tafs cloud's purchaseOf: never ways from
-// anywhere else), and the buyer and delivery address from the test account's
-// buying profile; the runner neither answers that question nor reads the
-// profile yet.
-func benchUnmeasured(t bench.Task) string {
-	if len(t.ProfileFields) > 0 {
-		return "its reference takes the ways the owner ticks and the test account's buying profile, which the runner neither answers nor reads yet"
+// wayValues are the four ways a purchase may be paid (tafs's
+// contracts/payment-ways.json; contract.CardPurchase.Ways).
+var wayValues = []string{"shop_system", "card_on_page", "chrome_ready", "shop_page"}
+
+// isWaysQuestion says a question's options are the four ways, each once and
+// nothing else (tafs cloud's waysQuestionOf): the ways question.
+func isWaysQuestion(options []option) bool {
+	if len(options) != len(wayValues) {
+		return false
 	}
-	return ""
+	seen := map[string]bool{}
+	for _, o := range options {
+		if !slices.Contains(wayValues, o.Value) || seen[o.Value] {
+			return false
+		}
+		seen[o.Value] = true
+	}
+	return true
+}
+
+// waysAnswered are the ways answerQuestions ticks on a card's ways question
+// (its first option), or nil when the card has none.
+func waysAnswered(c component) []string {
+	for _, q := range c.Questions {
+		if isWaysQuestion(q.Options) {
+			return []string{q.Options[0].Value}
+		}
+	}
+	return nil
+}
+
+// benchProfile is a purchase rule's reference from the run: the ways the
+// owner ticked, and the buyer and first delivery address of the test
+// account's buying profile, read from tafs cloud (GET /v1/me/buying) with the
+// owner's session. It's personal data of the test account: never logged.
+// No ways ticked, or no profile, is an error: the trial fails, never passes.
+func (t *test) benchProfile(ctx context.Context) (bench.Purchase, error) {
+	if len(t.said.ways) == 0 {
+		return bench.Purchase{}, errors.New("the owner was never asked the ways question, so the reference has no ways")
+	}
+	cloud := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: bearerAuth(t.cfg.session)}
+	a, err := cloud.Do(ctx, http.MethodGet, "/v1/me/buying", nil)
+	if err != nil || a.Err() != nil {
+		return bench.Purchase{}, fmt.Errorf("reading the test account's buying profile: %v %v", err, a.Err())
+	}
+	raw, _ := json.Marshal(a.Body)
+	var p struct {
+		Buyer     *contract.CardBuyer    `json:"buyer"`
+		DeliverTo []contract.CardAddress `json:"deliver_to"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || p.Buyer == nil || len(p.DeliverTo) == 0 {
+		return bench.Purchase{}, errors.New("the test account's buying profile has no buyer or no delivery address")
+	}
+	return bench.Purchase{Ways: slices.Clone(t.said.ways), DeliverTo: &p.DeliverTo[0], Buyer: p.Buyer}, nil
 }

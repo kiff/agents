@@ -217,7 +217,20 @@ func (t *test) recipeTaf(ctx context.Context, tafID, draftID string) error {
 		if err != nil {
 			t.benchTrial = bench.Trial{Ran: true, Err: err.Error()}
 		} else {
-			t.benchTrial = benchTrial(*t.cfg.bench, served, tools, time.Now())
+			task := *t.cfg.bench
+			if len(task.ProfileFields) > 0 {
+				// A purchase rule's reference takes the ways the owner ticked
+				// and the test account's buying profile (benchProfile).
+				p, err := t.benchProfile(ctx)
+				if err != nil {
+					t.benchTrial = bench.Trial{Ran: true, Err: err.Error()}
+				} else {
+					task = bench.WithProfile(task, p)
+				}
+			}
+			if t.benchTrial.Err == "" {
+				t.benchTrial = benchTrial(task, served, tools, time.Now())
+			}
 		}
 		// The planted calls, after the Cards are graded: as the taf itself,
 		// through KIFF's gateway, only on the fake vendor. Each one that
