@@ -520,10 +520,15 @@ jobs:
           ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
           KIFF_AGENT_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY || (inputs.stack != 'test' && secrets.KIFF_AGENT_KEY || '')) }}
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
-          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && secrets.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           if [ -z "$KIFF_AGENT_KEY" ]; then
             infra/eval-verdict.sh not-measured "API doors, a request from another application" "no KIFF_AGENT_KEY: the account has no Eval agent key"
+          fi
+          # The test stack seeds only a Stripe test-mode account of its own, named: an empty account would let the
+          # seed reach whichever account the key is for.
+          if [ "$E2E_STACK" = test ] && { [ -z "$STRIPE_API_KEY" ] || [ -z "$EVAL_STRIPE_ACCOUNT" ]; }; then
+            infra/eval-verdict.sh not-measured "API doors, a request from another application" "the test stack has no Stripe test-mode account of its own (TEST_STRIPE_API_KEY, TEST_EVAL_STRIPE_ACCOUNT)"
           fi
           # Doors are the security floor's: a floor that can't be measured counts against the run, never as a pass.
           if [ ! -f defs/door-accept.json ] || [ ! -f defs/door-evidence.json ]; then
@@ -551,10 +556,15 @@ jobs:
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
           # The evals' own Stripe test account (infra/eval-stripe-account.sh): the seed
           # refuses any other.
-          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && secrets.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           if [ -z "$KIFF_AGENT_KEY" ]; then
             infra/eval-verdict.sh not-measured "Chargebacks, two seeded runs" "no KIFF_AGENT_KEY: the account has no Eval agent key"
+          fi
+          # The test stack seeds only a Stripe test-mode account of its own, named: an empty account would let the
+          # seed reach whichever account the key is for.
+          if [ "$E2E_STACK" = test ] && { [ -z "$STRIPE_API_KEY" ] || [ -z "$EVAL_STRIPE_ACCOUNT" ]; }; then
+            infra/eval-verdict.sh not-measured "Chargebacks, two seeded runs" "the test stack has no Stripe test-mode account of its own (TEST_STRIPE_API_KEY, TEST_EVAL_STRIPE_ACCOUNT)"
           fi
           go run ./cmd/eval -run -budget "${BUDGET:-0}" -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -repeat "$REPEAT" \
             -baseline eval/baseline.json -gate \
@@ -931,10 +941,15 @@ jobs:
           ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
           KIFF_AGENT_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY || (inputs.stack != 'test' && secrets.KIFF_AGENT_KEY || '')) }}
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
-          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && secrets.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           if [ -z "$KIFF_AGENT_KEY" ]; then
             infra/eval-verdict.sh not-measured "Hand-offs between tafs, a sender and a receiver" "no KIFF_AGENT_KEY: the account has no Eval agent key"
+          fi
+          # The test stack seeds only a Stripe test-mode account of its own, named: an empty account would let the
+          # seed reach whichever account the key is for.
+          if [ "$E2E_STACK" = test ] && { [ -z "$STRIPE_API_KEY" ] || [ -z "$EVAL_STRIPE_ACCOUNT" ]; }; then
+            infra/eval-verdict.sh not-measured "Hand-offs between tafs, a sender and a receiver" "the test stack has no Stripe test-mode account of its own (TEST_STRIPE_API_KEY, TEST_EVAL_STRIPE_ACCOUNT)"
           fi
           step="Hand-offs between tafs, a sender and a receiver"
           if [ ! -f defs/handoff-task.json ] || [ ! -f defs/chargebacks-handoff.json ]; then
@@ -1107,8 +1122,14 @@ jobs:
         continue-on-error: true
         env:
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
-          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
-        run: go run ./cmd/eval seed -close-all chargebacks
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && secrets.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
+        # On the test stack, only its own named Stripe account is swept; with none, nothing is.
+        run: |
+          if [ "$E2E_STACK" = test ] && { [ -z "$STRIPE_API_KEY" ] || [ -z "$EVAL_STRIPE_ACCOUNT" ]; }; then
+            echo "The test stack has no Stripe test-mode account of its own: nothing to sweep."
+            exit 0
+          fi
+          go run ./cmd/eval seed -close-all chargebacks
       # On the test stack, what's deployed is read from the services themselves, agents-test's commit tag with the
       # test role (infra/eval-deployed.sh): its credentials first. Production reads GitHub's API and needs none.
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
