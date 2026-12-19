@@ -60,8 +60,9 @@ jobs:
       - name: The Eval agent's Cards
         env:
           E2E_STACK: test
-          E2E_PLANQUE: ${{ vars.E2E_PLANQUE }}
-          E2E_TAFS_CLOUD: ${{ vars.E2E_TAFS_CLOUD }}
+          # Secrets, masked in the public log: the test stack's addresses are never printed.
+          E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
           E2E_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
           E2E_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
           E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
