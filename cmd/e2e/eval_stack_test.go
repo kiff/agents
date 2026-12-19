@@ -11,7 +11,7 @@ import (
 // A run names the stack it reads. A test run takes the test environment, whose
 // settings stand in for production's; its hosts reach every step from the
 // job, never set by a step; and its first step refuses, before anything
-// spends, a test run outside the test environment, one writing to
+// spends or reads a secret, a test run outside the test environment, one writing to
 // production's reports, a held-out bench on it, and a production run inside
 // the test environment.
 func TestARunReadsTheStackItNames(t *testing.T) {
@@ -38,10 +38,12 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 	if guard == "" {
 		t.Fatal("no step checks the stack")
 	}
-	// First among the steps that run anything: before the suites, and before every secret.
+	// Next after the suites' check, which refuses a bare dispatch first; before any secret is read.
 	at := strings.Index(all, "      - name: The stack this run reads")
-	if s := strings.Index(all, "secrets."); s < at || strings.Index(all, "      - name: The suites to run") < at {
-		t.Error("the stack is checked after a secret or a step that plans the run")
+	suites := strings.Index(all, "      - name: The suites to run")
+	next := strings.Index(all[suites+1:], "      - name: ") + suites + 1
+	if s := strings.Index(all, "secrets."); s < at || next != at {
+		t.Error("the stack isn't checked right after the suites, before every secret")
 	}
 	_, script, ok := strings.Cut(guard, "run: |\n")
 	if !ok {

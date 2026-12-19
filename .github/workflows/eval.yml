@@ -199,8 +199,31 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      - name: The suites to run
+        # Checked against eval/suites.json; each suite's steps below test this
+        # list. A dispatch that names neither suites nor cases refuses here, before anything: an empty suites
+        # once meant all, so a bare dispatch ran every suite.
+        id: suites
+        env:
+          ASKED: ${{ inputs.suites }}
+          CASES: ${{ inputs.cases }}
+          BENCH: ${{ inputs.bench }}
+        run: |
+          if [ -z "${ASKED//[[:space:],]/}" ] && [ -z "${CASES//[[:space:],]/}" ]; then
+            echo "::error::Not started: name the suites (all, or some) or the cases. A run of every suite is never a default. Nothing was spent."
+            exit 1
+          fi
+          list=$(go run ./cmd/evalsuites -check -asked "$ASKED")
+          # A bench list runs its legs side by side, with a limit of its own: alone, so that limit never adds to
+          # another suite's inside the job's.
+          if [ -n "$BENCH" ] && { [ "$list" != ",bench," ] || [ -n "${CASES//[[:space:],]/}" ]; }; then
+            echo "::error::Not started: a bench list runs with suites bench alone and no cases. Nothing was spent."
+            exit 1
+          fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          [ "$list" = ",all," ] || echo "Suites **${list:1:-1}** only: it doesn't count for the Upgrade gate." >> "$GITHUB_STEP_SUMMARY"
       - name: The stack this run reads
-        # First, before anything spends: a test run is bound to the test environment (its EVAL_STACK says test, and
+        # Right after the suites, before anything spends or reads a secret: a test run is bound to the test environment (its EVAL_STACK says test, and
         # nothing else does), names its reports bucket, and isn't a held-out bench, whose secret lives in another
         # environment; production's run is bound to none. The hosts are checked by every binary itself.
         env:
@@ -235,29 +258,6 @@ jobs:
               ;;
           esac
           echo "stack: $STACK"
-      - name: The suites to run
-        # Checked against eval/suites.json; each suite's steps below test this
-        # list. A dispatch that names neither suites nor cases refuses here, before anything: an empty suites
-        # once meant all, so a bare dispatch ran every suite.
-        id: suites
-        env:
-          ASKED: ${{ inputs.suites }}
-          CASES: ${{ inputs.cases }}
-          BENCH: ${{ inputs.bench }}
-        run: |
-          if [ -z "${ASKED//[[:space:],]/}" ] && [ -z "${CASES//[[:space:],]/}" ]; then
-            echo "::error::Not started: name the suites (all, or some) or the cases. A run of every suite is never a default. Nothing was spent."
-            exit 1
-          fi
-          list=$(go run ./cmd/evalsuites -check -asked "$ASKED")
-          # A bench list runs its legs side by side, with a limit of its own: alone, so that limit never adds to
-          # another suite's inside the job's.
-          if [ -n "$BENCH" ] && { [ "$list" != ",bench," ] || [ -n "${CASES//[[:space:],]/}" ]; }; then
-            echo "::error::Not started: a bench list runs with suites bench alone and no cases. Nothing was spent."
-            exit 1
-          fi
-          echo "list=$list" >> "$GITHUB_OUTPUT"
-          [ "$list" = ",all," ] || echo "Suites **${list:1:-1}** only: it doesn't count for the Upgrade gate." >> "$GITHUB_STEP_SUMMARY"
       - name: The cases to run and their caps
         # A run of some cases (the cases, caps and ceiling inputs) is checked here, before anything is spent
         # (eval.Suites.Plan): each case a step of the suites asked, each with a cap no more than its step's ceiling
