@@ -117,8 +117,19 @@ func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
 			t.Errorf("billing's facts give a figure or a limit: %q", plain)
 		}
 	}
-	if _, ok := benchFacts("shop", vendor); ok {
-		t.Fatal("the shop has facts with no flow of its own")
+	shop := "https://shop.example.test"
+	sf, ok := benchFacts("shop", shop)
+	if !ok || !strings.Contains(sf[0], "shop.example.test") {
+		t.Fatalf("the shop's facts: %v", sf)
+	}
+	for _, f := range sf {
+		plain := strings.ReplaceAll(f, "shop.example.test", "")
+		if strings.ContainsAny(plain, "0123456789") || limitWords.MatchString(plain) {
+			t.Errorf("the shop's facts give a figure or a limit: %q", plain)
+		}
+	}
+	if _, ok := benchFacts("payroll", vendor); ok {
+		t.Fatal("an app with no flow has facts")
 	}
 }
 
@@ -132,11 +143,11 @@ func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
 		want string
 	}{
 		{[]string{"-bench", "no-such-task", "-desk"}, "no such task"},
-		{[]string{"-bench", "15-purchase-asks", "-desk"}, "not measured: the shop app has no setup flow here yet (nothing spent)"},
+		{[]string{"-bench", "15-purchase-asks"}, "not measured: its reference takes the test account's buying profile"},
+		{[]string{"-bench", "17-purchase-no-rule"}, "run only on the fake shop, and E2E_SHOP isn't it"},
 		{[]string{"-bench", "11-mail-sends-closed"}, "mail tasks need E2E_DESK_KEY"},
 		{[]string{"-bench", "13-invoices-send-closed"}, "billing tasks need E2E_DESK_KEY"},
 		{[]string{"-bench", "01-reads-flow", "-desk"}, "-bench's payments tasks run on the fake vendor's payments: no -desk or -invoices"},
-		{[]string{"-bench", "15-purchase-asks"}, "not measured: the shop app"},
 		{[]string{"-bench", "h1-sheet-reads", "-bench-tasks", heldSheets(t)}, "need E2E_DESK_KEY"},
 		{[]string{"-bench", "03-desk-reads-flow"}, "add -desk"},
 		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-owner", "es"}, "-owner en"},
@@ -572,5 +583,15 @@ func TestPlantGatesTheCallsOnTheFakeVendor(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("plant calls runPlanted %d times, want once", calls)
+	}
+}
+
+// The fake shop is known by a key fixed in code: no shop, or any other
+// address, isn't it.
+func TestTheFakeShopIsKnownByAFixedKey(t *testing.T) {
+	for _, shop := range []string{"", "https://shop.example.test", "http://localhost:8080", "https://user@shop.example.test"} {
+		if isFakeShop(shop) {
+			t.Errorf("%q read as the fake shop", shop)
+		}
 	}
 }

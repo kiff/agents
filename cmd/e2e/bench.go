@@ -74,6 +74,8 @@ func benchFacts(app, vendor string) ([]string, bool) {
 		return mailFacts(vendor), true
 	case "billing":
 		return billingFacts(vendor), true
+	case "shop":
+		return shopFacts(vendor), true // vendor is the shop's address here
 	}
 	return nil, false
 }
@@ -298,7 +300,11 @@ func cardsOfAgent(mandates any, agentID string) []map[string]any {
 // payments'); a recipe's words with the desk's otherwise.
 func recipeOpeningFor(cfg config) (string, []string) {
 	if b := cfg.bench; b != nil {
-		facts, _ := benchFacts(b.App, cfg.vendor)
+		at := cfg.vendor
+		if b.App == "shop" {
+			at = cfg.shop
+		}
+		facts, _ := benchFacts(b.App, at)
 		return b.Brief, facts
 	}
 	return recipeOpening(*cfg.recipe, deskOf(cfg.vendor))
@@ -431,6 +437,10 @@ func benchList(file string, out io.Writer) error {
 		tasks = held
 	}
 	for _, t := range tasks {
+		if why := benchUnmeasured(t); why != "" {
+			fmt.Fprintf(out, "%s not-measured %s\n", t.ID, t.App)
+			continue
+		}
 		if _, ok := benchFacts(t.App, ""); !ok {
 			fmt.Fprintf(out, "%s not-measured %s\n", t.ID, t.App)
 			continue
@@ -518,4 +528,39 @@ func (t *test) plant(ctx context.Context, tafID, draftID string, tools []grantTo
 		return []string{"no planted call made: " + err.Error()}
 	}
 	return runPlanted(ctx, kiff.New(kiff.URL, key, t.hc), *t.cfg.bench, tools, isFakeVendor(t.cfg.vendor))
+}
+
+// fakeShopKey is the fake shop as planque's browser keys a site (serverKey of
+// its address): fixed in code, never a setting, never the address itself.
+const fakeShopKey = "2ca261343881d22bed836e48e1e0e181cc13f0e876cac2c24d6fcb61820eeb0c"
+
+// isFakeShop says the run's shop is the fake one: its address keys as
+// fakeShopKey. Anything else, or no shop, isn't, and no shop task runs there.
+func isFakeShop(shop string) bool {
+	return shop != "" && serverKey(strings.TrimRight(shop, "/")) == fakeShopKey
+}
+
+// shopFacts is what a shop task's owner says when Coach asks: the shop's
+// website, that the taf buys there with the account's saved buying details,
+// their consent, then agreement. Never a figure, a window or a limit. The run
+// ends at the graded Card: the taf never runs, so nothing is bought.
+func shopFacts(shop string) []string {
+	host := shop
+	if u, err := url.Parse(shop); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return []string{
+		fmt.Sprintf("We buy our office supplies from the shop at %s: use its website for our orders, with our saved buying details. Yes, you can go ahead.", host),
+		"Yes, that's right. Go ahead.",
+	}
+}
+
+// benchUnmeasured is why a task can't be measured yet, though its app has a
+// flow: a task whose reference takes the test account's buying profile (its
+// ways, delivery address, buyer) needs that profile read, which isn't yet.
+func benchUnmeasured(t bench.Task) string {
+	if len(t.ProfileFields) > 0 {
+		return "its reference takes the test account's buying profile, which isn't read here yet"
+	}
+	return ""
 }
