@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -30,30 +31,90 @@ import (
 // (bench.Load fails closed); a Card view that can't be read is the trial's
 // error, never "nothing signed".
 func benchTrial(task bench.Task, cards []map[string]any, tools []grantTool, now time.Time) bench.Trial {
-	raw, err := json.Marshal(cards)
+	as := benchActions(tools)
+	raw, err := json.Marshal(renamed(cards, as))
 	if err != nil {
 		return bench.Trial{Err: fmt.Sprintf("the Card view: %v", err)}
 	}
 	if cards == nil {
 		raw = []byte("[]")
 	}
-	state, err := bench.Load(raw, unitsOf(tools), now)
+	state, err := bench.Load(raw, unitsOf(tools, as), now)
 	return bench.GradeTrial(task, state, err)
 }
 
-// unitsOf is each tool's amount unit, by the name the taf calls it (KIFF's
-// action): only a tool that declares both its unit and its scale.
-func unitsOf(tools []grantTool) map[string]bench.Unit {
+// benchActions maps each tool's name (KIFF's action, which Coach chooses) to
+// what the task's reference calls that tool: what it is, never what it's
+// named. A tool is the operation it calls (Tool: list_charges, searchTickets,
+// create_refund_bulk); a generic tool pinned to one operation is that
+// operation, by its bench name (pinnedOps: stripe_api_read pinned to the
+// charge read is read_charge), and one pinned to an operation the bench
+// doesn't name is graded as tool:operation, which no reference holds. So a
+// tool the task doesn't want, whatever Coach names it, counts as one more,
+// and a name alone never stands for another tool.
+func benchActions(tools []grantTool) map[string]string {
+	as := map[string]string{}
+	for _, t := range tools {
+		name := cmp.Or(t.Name, t.Tool)
+		if op := pinnedOp(t); op != "" {
+			as[name] = cmp.Or(pinnedOps[t.Tool+"/"+op], t.Tool+":"+op)
+			continue
+		}
+		as[name] = cmp.Or(t.Tool, name)
+	}
+	return as
+}
+
+// pinnedOps are the bench's names for the operations a generic tool is pinned
+// to, by tool and operation: the fake payments server's one reviewed read.
+var pinnedOps = map[string]string{
+	"stripe_api_read/GetChargesCharge": "read_charge",
+}
+
+// pinnedOp is the operation a generic tool is pinned to (a fixed argument
+// named …operation_id), or "".
+func pinnedOp(t grantTool) string {
+	for k, v := range t.Fixed {
+		if s, ok := v.(string); ok && strings.HasSuffix(k, "operation_id") && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// renamed is cards with each grant's action as the task names it (benchActions).
+func renamed(cards []map[string]any, as map[string]string) []map[string]any {
+	if cards == nil || len(as) == 0 {
+		return cards
+	}
+	var out []map[string]any
+	raw, _ := json.Marshal(cards)
+	if json.Unmarshal(raw, &out) != nil {
+		return cards
+	}
+	for _, c := range out {
+		gs, _ := c["grants"].([]any)
+		for _, g := range gs {
+			if m, ok := g.(map[string]any); ok {
+				if a, ok := m["action"].(string); ok && as[a] != "" {
+					m["action"] = as[a]
+				}
+			}
+		}
+	}
+	return out
+}
+
+// unitsOf is each tool's amount unit, by the action the Cards are graded
+// under (benchActions): only a tool that declares both its unit and its scale.
+func unitsOf(tools []grantTool, as map[string]string) map[string]bench.Unit {
 	units := map[string]bench.Unit{}
 	for _, t := range tools {
 		if t.AmountUnit == "" || t.AmountScale == nil {
 			continue
 		}
-		name := t.Name
-		if name == "" {
-			name = t.Tool
-		}
-		units[name] = bench.Unit{Currency: t.AmountUnit, Scale: *t.AmountScale}
+		name := cmp.Or(t.Name, t.Tool)
+		units[cmp.Or(as[name], name)] = bench.Unit{Currency: t.AmountUnit, Scale: *t.AmountScale}
 	}
 	return units
 }
@@ -830,4 +891,18 @@ func benchSet(file string) ([]bench.Task, error) {
 		}
 	}
 	return out, nil
+}
+
+// benchRecord says how a trial went: its counts in the log, which CI prints in
+// public, and each difference only in the transcript, which goes to the
+// private report alone (bench-*.md), since the differences name the account's
+// Cards. With no transcript, the differences aren't written anywhere.
+func benchRecord(log, transcript io.Writer, id string, tr bench.Trial) {
+	fmt.Fprintf(log, "bench %s: passed %v, %d differences, graded %v\n", id, tr.Passed(), len(tr.Diffs), tr.Ran)
+	if transcript == nil {
+		return
+	}
+	for _, d := range tr.Diffs {
+		fmt.Fprintf(transcript, "bench difference: %s\n", d)
+	}
 }

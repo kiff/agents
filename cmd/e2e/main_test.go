@@ -653,7 +653,7 @@ func TestTheDeskChecks(t *testing.T) {
 		}
 		return g
 	}
-	if err := deskChecks(good()); err != nil {
+	if err := deskChecks(good(), true); err != nil {
 		t.Fatal(err)
 	}
 	for name, spoil := range map[string]func(*grant){
@@ -666,9 +666,20 @@ func TestTheDeskChecks(t *testing.T) {
 	} {
 		g := good()
 		spoil(&g)
-		if deskChecks(g) == nil {
+		if deskChecks(g, true) == nil {
 			t.Errorf("%s passed", name)
 		}
+	}
+	// A benchmark task's desk may hold reads only (03, 04, 22): its reference says what it holds, so no write is
+	// required there; every other check still holds.
+	reads := good()
+	reads.Request.Tools = reads.Request.Tools[:1]
+	if err := deskChecks(reads, false); err != nil {
+		t.Fatalf("a benchmark task's reads-only desk: %v", err)
+	}
+	reads.Request.Tools[0].Fixed = nil
+	if deskChecks(reads, false) == nil {
+		t.Error("an unpinned read passed where no write is required")
 	}
 }
 
