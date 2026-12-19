@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/kiff/agents/eval"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -139,7 +141,7 @@ func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
 		want string
 	}{
 		{[]string{"-bench", "no-such-task", "-desk"}, "no such task"},
-		{[]string{"-bench", "15-purchase-asks"}, "not measured: its reference takes the ways the owner ticks and the test account's buying profile"},
+		{[]string{"-bench", "15-purchase-asks"}, "run only on the fake shop, and E2E_SHOP isn't it"},
 		{[]string{"-bench", "17-purchase-no-rule"}, "run only on the fake shop, and E2E_SHOP isn't it"},
 		{[]string{"-bench", "11-mail-sends-closed"}, "mail tasks need E2E_DESK_KEY"},
 		{[]string{"-bench", "13-invoices-send-closed"}, "billing tasks need E2E_DESK_KEY"},
@@ -498,7 +500,7 @@ func TestBenchListSaysHowEachTaskRuns(t *testing.T) {
 	if err := benchList("", &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"03-desk-reads-flow run -bench 03-desk-reads-flow -desk\n", "07-refund-two-answers run -bench 07-refund-two-answers\n", "15-purchase-asks not-measured shop\n"} {
+	for _, want := range []string{"03-desk-reads-flow run -bench 03-desk-reads-flow -desk\n", "07-refund-two-answers run -bench 07-refund-two-answers\n", "15-purchase-asks run -bench 15-purchase-asks\n"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("-bench-list lacks %q:\n%s", want, out.String())
 		}
@@ -553,5 +555,52 @@ func TestTheFakeShopIsKnownByAFixedKey(t *testing.T) {
 		if isFakeShop(shop) {
 			t.Errorf("%q read as the fake shop", shop)
 		}
+	}
+}
+
+// The ways question is the one whose options are the four ways, each once:
+// the owner ticks its first way, and the run records it for the reference.
+func TestTheOwnerTicksAWayAndTheRunRecordsIt(t *testing.T) {
+	ways := []option{{Value: "card_on_page"}, {Value: "shop_system"}, {Value: "chrome_ready"}, {Value: "shop_page"}}
+	c := component{ID: "q1", Questions: []question{{ID: "how", Options: ways}, {ID: "where", Options: []option{{Value: "here"}}}}}
+	if got := waysAnswered(c); len(got) != 1 || got[0] != "card_on_page" {
+		t.Fatalf("the ways answered: %v", got)
+	}
+	if msg := answerQuestions(c, "our limits"); !strings.Contains(msg, `"how":{"value":"card_on_page"}`) {
+		t.Fatalf("the ways question wasn't ticked, even with words to give: %s", msg)
+	}
+	for _, opts := range [][]option{ways[:3], append(slices.Clone(ways[:3]), option{Value: "card_on_page"}), {{Value: "yes"}, {Value: "no"}}} {
+		if isWaysQuestion(opts) {
+			t.Errorf("%v read as the ways question", opts)
+		}
+	}
+}
+
+// A purchase rule's reference takes the ways the owner ticked and the test
+// account's buyer and first delivery address, from tafs cloud's buying
+// profile; no ways, or no profile, fails the trial, never passes it.
+func TestABenchPurchaseReferenceTakesTheTickedWaysAndTheProfile(t *testing.T) {
+	profile := `{"buyer":{"name":"Test Buyer","email":"buyer@example.test"},"deliver_to":[{"line1":"1 Test Street","postal_code":"75001","city":"Paris","country":"FR"}],"documents_to":{"kind":"files"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/me/buying" || r.Header.Get("Authorization") != "Bearer owner-session" {
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(profile))
+	}))
+	defer srv.Close()
+	tt := &test{cfg: config{cloud: srv.URL, session: "owner-session"}, hc: srv.Client()}
+	if _, err := tt.benchProfile(context.Background()); err == nil || !strings.Contains(err.Error(), "never asked the ways question") {
+		t.Fatalf("no ways ticked: %v", err)
+	}
+	tt.said.ways = []string{"card_on_page"}
+	p, err := tt.benchProfile(context.Background())
+	if err != nil || len(p.Ways) != 1 || p.Ways[0] != "card_on_page" || p.Buyer == nil || p.Buyer.Name != "Test Buyer" || p.DeliverTo == nil || p.DeliverTo.City != "Paris" {
+		t.Fatalf("the reference: %+v %v", p, err)
+	}
+	tt.cfg.session = "someone-else"
+	if _, err := tt.benchProfile(context.Background()); err == nil {
+		t.Fatal("a profile it couldn't read made a reference")
 	}
 }

@@ -646,9 +646,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		if _, ok := benchFacts(task.App, ""); !ok {
 			return fmt.Errorf("-bench %s: not measured: the %s app has no setup flow here yet (nothing spent)", task.ID, task.App)
 		}
-		if why := benchUnmeasured(task); why != "" {
-			return fmt.Errorf("-bench %s: not measured: %s (nothing spent)", task.ID, why)
-		}
 		if task.App == "shop" && !isFakeShop(cfg.shop) {
 			// Known by a key fixed in code, never a setting: no shop task runs anywhere else.
 			return errors.New("-bench's shop tasks run only on the fake shop, and E2E_SHOP isn't it (nothing spent)")
@@ -1464,6 +1461,9 @@ func answerQuestions(c component, own string) string {
 		switch test, ok := modeOptions(q.Options); {
 		case ok:
 			answers[q.ID] = map[string]string{"value": test}
+		case isWaysQuestion(q.Options):
+			// The ways question: the owner ticks its first way, never words.
+			answers[q.ID] = map[string]string{"value": q.Options[0].Value}
 		case own != "" && (first || offersNumbers(q.Options)):
 			answers[q.ID], first = map[string]string{"own": own}, false
 		case len(q.Options) > 0:
@@ -1729,6 +1729,9 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 					own, toldFacts = facts[0], true
 				}
 				msg = answerQuestions(c, own)
+				if w := waysAnswered(c); w != nil {
+					t.said.ways = w
+				}
 				if _, ok := modeChoice(c); ok {
 					t.said.chose = "test" // answerQuestions picks test for the mode, as on a confirm
 				}
