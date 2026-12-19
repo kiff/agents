@@ -1,6 +1,8 @@
 package infra
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"strings"
@@ -64,6 +66,11 @@ func TestAwsShTakesEverySubjectFromTheStack(t *testing.T) {
 			t.Errorf("aws.sh doesn't take the %s role's subject from github_subject", role)
 		}
 	}
+	for _, v := range []string{`"$DEPLOY_SUB"`, `"$EVAL_SUB"`, `"$BRANCH_SUB"`} {
+		if !strings.Contains(s, `token.actions.githubusercontent.com:sub":`+v) {
+			t.Errorf("aws.sh's trust doesn't use %s", v)
+		}
+	}
 	if strings.Contains(s, `$SUB:ref:`) {
 		t.Error("aws.sh still writes a subject by hand")
 	}
@@ -94,9 +101,11 @@ func TestStackCheck(t *testing.T) {
 		rep   = "kiff-agents-eval-reports-test"
 		other = "222222222222"
 	)
+	// Production's account stands in as 222222222222 here: its hash replaces
+	// the pinned one for these rows.
 	call := func(stack, account, want, planques, notify, attachments, reports string) bool {
 		q := func(v string) string { return "'" + v + "'" }
-		_, ok := stackSh(t, nil, "stack_check "+strings.Join([]string{q(stack), q(account), q(want), q(planques), q(notify), q(attachments), q(reports)}, " "))
+		_, ok := stackSh(t, nil, `PRODUCTION_ACCOUNT_SHA256=$(sha256_of `+other+`) && stack_check `+strings.Join([]string{q(stack), q(account), q(want), q(planques), q(notify), q(attachments), q(reports)}, " "))
 		return ok
 	}
 	cases := []struct {
@@ -120,6 +129,13 @@ func TestStackCheck(t *testing.T) {
 		{"production planque with a fragment", "test", acct, acct, "https://planque.kiff.dev#a", "", att, rep, false},
 		{"production tafs cloud as a notify URL", "test", acct, acct, pq, "https://cloud.tafs.kiff.dev/v1/runs/ended", att, rep, false},
 		{"production tafs cloud with a query", "test", acct, acct, pq, "https://cloud.tafs.kiff.dev?r=1", att, rep, false},
+		{"test in production's account, named as expected", "test", other, other, pq, "", att, rep, false},
+		{"any kiff.dev host", "test", acct, acct, "https://planque-test.kiff.dev", "", att, rep, false},
+		{"kiff.dev itself as a notify URL", "test", acct, acct, pq, "https://kiff.dev/x", att, rep, false},
+		{"an address by number", "test", acct, acct, "https://10.0.0.1", "", att, rep, false},
+		{"an IPv6 address", "test", acct, acct, "https://[::1]/", "", att, rep, false},
+		{"no host at all", "test", acct, acct, "https://", "", att, rep, false},
+		{"an empty entry beside a good one", "test", acct, acct, pq + ",", "", att, rep, true},
 		{"production's attachments bucket", "test", acct, acct, pq, "", "kiff-agents-attachments", rep, false},
 		{"production's reports bucket", "test", acct, acct, pq, "", att, "kiff-agents-eval-reports", false},
 		{"no attachments bucket", "test", acct, acct, pq, "", "", rep, false},
@@ -128,5 +144,95 @@ func TestStackCheck(t *testing.T) {
 		if got := call(c.stack, c.account, c.want, c.pq, c.notify, c.attachments, c.reports); got != c.pass {
 			t.Errorf("%s: passed %v, want %v", c.name, got, c.pass)
 		}
+	}
+}
+
+// Every name the stack makes ends with its suffix: none on production, -test
+// on the test stack.
+func TestStackSuffix(t *testing.T) {
+	for stack, want := range map[string]string{"production": "", "test": "-test"} {
+		got, ok := stackSh(t, nil, "stack_suffix "+stack)
+		if !ok || got != want {
+			t.Errorf("%s: got %q (ok %v), want %q", stack, got, ok, want)
+		}
+	}
+	if _, ok := stackSh(t, nil, "stack_suffix staging"); ok {
+		t.Error("stack_suffix staging: want a refusal")
+	}
+}
+
+// aws.sh names nothing it makes without the suffix, so a test run never
+// writes to a production name, in whichever account it runs.
+func TestAwsShSuffixesEveryName(t *testing.T) {
+	b, err := os.ReadFile("aws.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"TABLE": "agents$S", "FN": "agents$S", "ALERTS_FN": "agents$S-kiffalerts",
+		"ROLE": "agents$S-lambda", "ALERTS_ROLE": "agents$S-kiffalerts", "SCHED_ROLE": "agents$S-scheduler",
+		"GROUP": "agents$S", "SWEEP": "agents$S-sweep",
+		"SECRETS_PREFIX": "agents$S/", "ACCOUNTS_PREFIX": "agents$S-accounts/",
+		"DRAFTS_PREFIX": "agents$S-drafts/", "SEALING_PREFIX": "agents$S-sealing/",
+		"DRAFTS_KEY_ALIAS": "alias/agents$S-drafts", "KEYS_KEY_ALIAS": "alias/agents$S-keys",
+		"MODEL_SECRET": "${AGENTS_MODEL_KEY_SECRET:-agents$S-model/anthropic}",
+		"DEPLOY_ROLE":  "agents$S-github-deploy", "EVAL_ROLE": "agents$S-github-eval",
+	}
+	lines := strings.Split(string(b), "\n")
+	for name, value := range want {
+		found := false
+		for _, l := range lines {
+			if strings.TrimSpace(l) == name+"="+value {
+				found = true
+			}
+			if strings.HasPrefix(strings.TrimSpace(l), name+"=agents-") || strings.HasPrefix(strings.TrimSpace(l), name+"=alias/agents-") {
+				t.Errorf("aws.sh sets %s without the suffix: %q", name, l)
+			}
+		}
+		if !found {
+			t.Errorf("aws.sh doesn't set %s=%s", name, value)
+		}
+	}
+	// The stack is known before the first name, so the suffix is set when it's used.
+	s := string(b)
+	if i, j := strings.Index(s, `S=$(stack_suffix "$STACK")`), strings.Index(s, "TABLE=agents$S"); i < 0 || j < 0 || i > j {
+		t.Error("aws.sh sets the names before the stack's suffix")
+	}
+}
+
+// The test environment admits main alone.
+func TestEnvMainOnly(t *testing.T) {
+	cases := []struct {
+		protection, policies string
+		pass                 bool
+	}{
+		{"[false,true]", "branch:main", true},
+		{"[false,true]", "branch:main,branch:dev", false},
+		{"[false,true]", "branch:*", false},
+		{"[false,true]", "tag:main", false},
+		{"[false,true]", "", false},
+		{"[true,false]", "", false},
+		{"null", "", false},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		_, ok := stackSh(t, nil, "env_main_only '"+c.protection+"' '"+c.policies+"'")
+		if ok != c.pass {
+			t.Errorf("env_main_only %q %q: passed %v, want %v", c.protection, c.policies, ok, c.pass)
+		}
+	}
+}
+
+// The pinned hash is a SHA-256 (64 hex digits), and sha256_of gives the same
+// digits as Go does.
+func TestProductionAccountPin(t *testing.T) {
+	got, ok := stackSh(t, nil, `printf '%s' "$PRODUCTION_ACCOUNT_SHA256"`)
+	if !ok || len(got) != 64 || strings.Trim(got, "0123456789abcdef") != "" {
+		t.Fatalf("PRODUCTION_ACCOUNT_SHA256 isn't 64 hex digits: %q", got)
+	}
+	h, ok := stackSh(t, nil, "sha256_of 111111111111")
+	sum := sha256.Sum256([]byte("111111111111"))
+	if !ok || h != hex.EncodeToString(sum[:]) {
+		t.Errorf("sha256_of: got %q, want %x", h, sum)
 	}
 }

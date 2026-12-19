@@ -75,49 +75,56 @@
 # AGENTS_STACK (unset: production, as before; or test) and, on test,
 # AGENTS_EXPECT_ACCOUNT, the test account's id: on the test stack the GitHub
 # roles trust only kiff/agents' protected "test" environment (no branch role),
-# and the run stops before any change unless the account is that one and no
-# planque, notify URL or bucket is production's (infra/stack.sh). On test, also
-# give AGENTS_PLANQUES, AGENTS_ATTACHMENTS_BUCKET and AGENTS_EVAL_BUCKET.
+# and the run stops before any change unless the account is that one and not
+# production's, the "test" environment admits main alone, and no planque or
+# notify URL is a kiff.dev host or an address by number, and no bucket is
+# production's (infra/stack.sh). On test every name this script makes ends in
+# -test (agents-test, agents-test-lambda, agents-test/, alias/agents-test-keys,
+# ...), so neither stack can write over the other's. On test, also give
+# AGENTS_PLANQUES, AGENTS_ATTACHMENTS_BUCKET and AGENTS_EVAL_BUCKET.
 set -euo pipefail
 . "$(dirname "$0")/bedrock-policy.sh"
 
 REGION=${AGENTS_REGION:-eu-west-1}
 CALLER_ROLE=${AGENTS_CALLER_ROLE:-tafs-cloud-lambda}
-TABLE=agents
-FN=agents
-ALERTS_FN=agents-kiffalerts
-ROLE=agents-lambda
-ALERTS_ROLE=agents-kiffalerts
-SCHED_ROLE=agents-scheduler
-GROUP=agents
-SWEEP=agents-sweep
-SECRETS_PREFIX=agents/
-ACCOUNTS_PREFIX=agents-accounts/
+# Which stack this run builds (infra/stack.sh): unset is production, as before.
+# Every name below ends with the stack's suffix: none on production, -test on
+# the test stack, so neither can write over the other's.
+. "$(dirname "$0")/stack.sh"
+STACK=$(stack_name) || exit 1
+S=$(stack_suffix "$STACK") || exit 1
+TABLE=agents$S
+FN=agents$S
+ALERTS_FN=agents$S-kiffalerts
+ROLE=agents$S-lambda
+ALERTS_ROLE=agents$S-kiffalerts
+SCHED_ROLE=agents$S-scheduler
+GROUP=agents$S
+SWEEP=agents$S-sweep
+SECRETS_PREFIX=agents$S/
+ACCOUNTS_PREFIX=agents$S-accounts/
 # Claim secrets of taf drafts the setup agent submits (#91): outside the agents'
 # key prefix, so no key reference can name one.
-DRAFTS_PREFIX=agents-drafts/
+DRAFTS_PREFIX=agents$S-drafts/
 # Each tenant's key for what its chats keep of their reads (#172): outside the
 # agents' key prefix too.
-SEALING_PREFIX=agents-sealing/
+SEALING_PREFIX=agents$S-sealing/
 # The one KMS key draft records are sealed with in the table: a record costs
 # nothing of its own, where a secret per draft cost $0.40 a month for as long
 # as it was kept.
-DRAFTS_KEY_ALIAS=alias/agents-drafts
+DRAFTS_KEY_ALIAS=alias/agents$S-drafts
 # The one KMS key the tafs' KIFF keys are sealed with in the table, another
 # than the drafts' one: a role that may open drafts may not open keys, and
 # the reverse. tafs cloud writes keys through the API (AGENTS_KEY_WRITERS),
 # never this key or the table.
-KEYS_KEY_ALIAS=alias/agents-keys
+KEYS_KEY_ALIAS=alias/agents$S-keys
 PLANQUES=${AGENTS_PLANQUES:-https://planque.kiff.dev}
 NOTIFY_URLS=${AGENTS_NOTIFY_URLS:-}
-MODEL_SECRET=${AGENTS_MODEL_KEY_SECRET:-agents-model/anthropic}
+MODEL_SECRET=${AGENTS_MODEL_KEY_SECRET:-agents$S-model/anthropic}
 RUN_GRANTS=${AGENTS_RUN_GRANTS:-}
 TOTALS=${AGENTS_TOTALS:-}
 ATTACHMENTS=${AGENTS_ATTACHMENTS_BUCKET:-kiff-agents-attachments}
 REPORTS=${AGENTS_EVAL_BUCKET:-kiff-agents-eval-reports}
-# Which stack this run builds (infra/stack.sh): unset is production, as before.
-. "$(dirname "$0")/stack.sh"
-STACK=$(stack_name) || exit 1
 
 # The aws binary by its path, not `command aws`: macOS's bash 3.2 exits under
 # set -e when a `command` call fails, even on the left of `|| true`.
@@ -210,7 +217,13 @@ done
 ACCOUNT=$(aws sts get-caller-identity --query Account)
 # The test stack stops here unless the account and every pointer are its own.
 stack_check "$STACK" "$ACCOUNT" "${AGENTS_EXPECT_ACCOUNT:-}" "$PLANQUES" "$NOTIFY_URLS" "$ATTACHMENTS" "$REPORTS" || exit 1
-[ "$STACK" = production ] || say "building the $STACK stack"
+if [ "$STACK" != production ]; then
+  # The GitHub environment its roles trust must admit main alone.
+  env_main_only \
+    "$(gh api repos/kiff/agents/environments/test --jq '[.deployment_branch_policy.protected_branches, .deployment_branch_policy.custom_branch_policies]|tojson' 2>/dev/null || true)" \
+    "$(gh api repos/kiff/agents/environments/test/deployment-branch-policies --jq '[.branch_policies[]|"\(.type // "branch"):\(.name)"]|join(",")' 2>/dev/null || true)" || exit 1
+  say "building the $STACK stack (names end in $S)"
+fi
 ARN_FN="arn:aws:lambda:$REGION:$ACCOUNT:function:$FN"
 ARN_TABLE="arn:aws:dynamodb:$REGION:$ACCOUNT:table/$TABLE"
 ARN_SECRET="arn:aws:secretsmanager:$REGION:$ACCOUNT:secret"
@@ -546,12 +559,16 @@ fi
 # GitHub's immutable subject (owner and repository by id), so a renamed or
 # recreated repository can't take the role over. The OIDC provider is the
 # account's one for token.actions.githubusercontent.com.
-DEPLOY_ROLE=agents-github-deploy
+DEPLOY_ROLE=agents$S-github-deploy
 SUB=$(gh api repos/kiff/agents/actions/oidc/customization/sub --jq .sub_claim_prefix)
 OIDC="arn:aws:iam::$ACCOUNT:oidc-provider/token.actions.githubusercontent.com"
+# Each role's subject, computed first so an unknown one stops the run here.
+DEPLOY_SUB="$SUB:$(github_subject "$STACK" deploy)" || exit 1
+EVAL_SUB="$SUB:$(github_subject "$STACK" eval)" || exit 1
+if [ "$STACK" = production ]; then BRANCH_SUB="$SUB:$(github_subject "$STACK" eval-branches)" || exit 1; fi
 role "$DEPLOY_ROLE" "$(cat <<EOF
 {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"$OIDC"},"Action":"sts:AssumeRoleWithWebIdentity",
- "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$SUB:$(github_subject "$STACK" deploy)"}}}]}
+ "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$DEPLOY_SUB"}}}]}
 EOF
 )"
 aws iam put-role-policy --role-name "$DEPLOY_ROLE" --policy-name deploy-agents --policy-document \
@@ -566,7 +583,7 @@ echo "deploy role: set it as the secret AWS_DEPLOY_ROLE: aws iam get-role --role
 # why, with the run's ids) goes to this bucket instead: private, encrypted,
 # kept 90 days. Its role may only write reports, from main's workflow runs;
 # a branch's runs have their own, below.
-EVAL_ROLE=agents-github-eval
+EVAL_ROLE=agents$S-github-eval
 if ! aws s3api head-bucket --bucket "$REPORTS" >/dev/null 2>&1; then
   aws s3api create-bucket --bucket "$REPORTS" --create-bucket-configuration LocationConstraint="$REGION" >/dev/null
   say "created bucket $REPORTS"
@@ -579,7 +596,7 @@ aws s3api put-bucket-lifecycle-configuration --bucket "$REPORTS" --lifecycle-con
   '{"Rules":[{"ID":"reports-90-days","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":90}}]}'
 role "$EVAL_ROLE" "$(cat <<EOF
 {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"$OIDC"},"Action":"sts:AssumeRoleWithWebIdentity",
- "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$SUB:$(github_subject "$STACK" eval)"}}}]}
+ "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$EVAL_SUB"}}}]}
 EOF
 )"
 aws iam put-role-policy --role-name "$EVAL_ROLE" --policy-name eval-reports --policy-document \
@@ -597,7 +614,7 @@ if [ "$STACK" = production ]; then
 EVAL_BRANCH_ROLE=agents-github-eval-branches
 role "$EVAL_BRANCH_ROLE" "$(cat <<EOF
 {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"$OIDC"},"Action":"sts:AssumeRoleWithWebIdentity",
- "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com"},"StringLike":{"token.actions.githubusercontent.com:sub":"$SUB:$(github_subject "$STACK" eval-branches)"}}}]}
+ "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com"},"StringLike":{"token.actions.githubusercontent.com:sub":"$BRANCH_SUB"}}}]}
 EOF
 )"
 aws iam put-role-policy --role-name "$EVAL_BRANCH_ROLE" --policy-name eval-branch-reports --policy-document \
