@@ -1,14 +1,17 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/kiff/agents/chat"
+	"github.com/kiff/agents/skill"
 )
 
 // Setup's start, as tafs cloud makes it: the e2e drives Setup in kiff/agents
@@ -36,7 +39,17 @@ type setupStartAnswer struct {
 // words are text. hasTaf says the account has a taf of its own, which tafs
 // cloud can't see from here, since the e2e keeps its tafs in kiff/agents.
 func (t *test) setupStart(ctx context.Context, text string, hasTaf bool) (setupStartAnswer, error) {
-	a, err := t.personCloud().Do(ctx, http.MethodPost, "/v1/test/setup-start", map[string]any{"text": text, "has_taf": hasTaf, "agent": "setup"})
+	body := map[string]any{"text": text, "has_taf": hasTaf, "agent": "setup"}
+	// The skills this run's own Setup definition names (-setup, kiff/tafs' setupdef.ts as JSON): tafs cloud refuses a start
+	// when they aren't its own, saying both, so a run never grades Setup with another kiff/tafs's skills.
+	named, err := t.definitionSkills()
+	if err != nil {
+		return setupStartAnswer{}, err
+	}
+	if named != nil {
+		body["definition_skills"] = named
+	}
+	a, err := t.personCloud().Do(ctx, http.MethodPost, "/v1/test/setup-start", body)
 	if err != nil {
 		return setupStartAnswer{}, fmt.Errorf("tafs cloud's Setup start: not answered: %w", err)
 	}
@@ -48,6 +61,29 @@ func (t *test) setupStart(ctx context.Context, text string, hasTaf bool) (setupS
 		return setupStartAnswer{}, errors.New("tafs cloud's Setup start: not its shape")
 	}
 	return s, nil
+}
+
+// definitionSkills are the skills -setup's definition names, as name and
+// version; nil with no -setup (a run with no Setup of kiff/tafs' to check).
+func (t *test) definitionSkills() ([]skill.Ref, error) {
+	if t.cfg.setupDef == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(t.cfg.setupDef)
+	if err != nil {
+		return nil, fmt.Errorf("-setup: %w", err)
+	}
+	var d struct {
+		Skills []skill.Ref `json:"skills"`
+	}
+	if err := json.Unmarshal(b, &d); err != nil {
+		return nil, fmt.Errorf("-setup: %w", err)
+	}
+	named := make([]skill.Ref, 0, len(d.Skills))
+	for _, s := range d.Skills {
+		named = append(named, skill.Ref{Name: s.Name, Version: s.Version})
+	}
+	return named, nil
 }
 
 // personCloud is tafs cloud as the test person's app calls it: their session,
@@ -113,6 +149,8 @@ func (t *test) firstWords(ctx context.Context, ch *chat.Chat, text string) (stri
 		return "", err
 	}
 	ch.Skills = start.Skills
+	// What the start loads, per chat, so a skill missing from the start is read in the log before any grade.
+	fmt.Fprintf(t.cfg.log, "setup start skills: %d: %s\n", len(start.Skills), cmp.Or(strings.Join(start.Skills, ", "), "none"))
 	// Only tafs cloud's own lines, before the owner's words: never the line quoted in what the person wrote.
 	if own, _, _ := strings.Cut(start.Text, "\nThe owner says: "); strings.Contains(own, cardLinesLine) {
 		t.cardLines = true
