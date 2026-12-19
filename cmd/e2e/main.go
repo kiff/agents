@@ -754,6 +754,11 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 // test is one run of the scenario, and what it must clean up.
 type test struct {
 	cfg config
+	// setupChecks are the setup's graded checks, and termsShown the internal
+	// terms that reached the person by kind (nil: the setup's events weren't
+	// read): a benchmark task's own checks are read from them.
+	setupChecks []eval.CheckResult
+	termsShown  *map[string]int
 	// setupWording are the setup definition's wording rules, read by the plan gate.
 	setupWording []show.Wording
 	out          *redacting
@@ -1001,6 +1006,8 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 			fmt.Fprintln(t.cfg.log, wordingLine(events))
 			fmt.Fprintln(t.cfg.log, emptyCardsLine(events))
 			reportFriction(t.cfg.log, t.cfg.transcript, events)
+			counts, _ := termsIn(events)
+			t.termsShown = &counts
 			fmt.Fprintln(t.cfg.log, otherAppFirstLine(events))
 			empty = emptyCards(events)
 			unshown = unshownConfirms(events)
@@ -2444,6 +2451,7 @@ func (t *test) grade(ctx context.Context, tafAgent string) error {
 	// Card, no raw error shown, no loop, counted from the run.
 	checks = append(checks, gradeConnectBar(barRun{asks: asks, toolsAsks: t.toolsAsks, approvals: t.approvals,
 		statements: t.said.statements(), errors: t.errors, dials: t.dials})...)
+	t.setupChecks = checks // a benchmark task's own checks read them (benchTaskChecks)
 	checks, err = withRecipe(checks, t.cfg.recipe, func(r recipe) (eval.CheckResult, error) {
 		return t.recipeGate(ctx, r)
 	})

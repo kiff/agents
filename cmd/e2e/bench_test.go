@@ -604,3 +604,63 @@ func TestABenchPurchaseReferenceTakesTheTickedWaysAndTheProfile(t *testing.T) {
 		t.Fatal("a profile it couldn't read made a reference")
 	}
 }
+
+// A task's own checks join its trial: each passes only when the run graded
+// it and it passed; skipped, failed, ungraded, or with no grader here, it
+// fails the trial, named. no_internal_terms reads the terms that reached the
+// person, and fails when the setup's events weren't read.
+func TestABenchTasksOwnChecksJoinItsTrial(t *testing.T) {
+	task := bench.Task{ID: "x", Checks: []string{"one_approval_per_app", "no_internal_terms", "preview_is_signed"}}
+	pass := []eval.CheckResult{{Name: oneApprovalPerApp, Grade: eval.Grade{Pass: true}}, {Name: signsWhatWasAgreed, Grade: eval.Grade{Pass: true}}}
+	none := map[string]int{"id": 0}
+	if got := benchTaskChecks(task, pass, &none); len(got) != 0 {
+		t.Fatalf("all held: %v", got)
+	}
+	shown := map[string]int{"id": 2}
+	for name, c := range map[string]struct {
+		setup []eval.CheckResult
+		terms *map[string]int
+		want  string
+	}{
+		"an approval per app failed": {[]eval.CheckResult{{Name: oneApprovalPerApp, Grade: eval.Grade{Why: "two approvals for one app"}}, pass[1]}, &none, "check one_approval_per_app: two approvals"},
+		"skipped":                    {[]eval.CheckResult{{Name: oneApprovalPerApp, Grade: eval.Grade{Skipped: true, Why: "no approval"}}, pass[1]}, &none, "one_approval_per_app: not measured, skipped"},
+		"not graded":                 {pass[:1], &none, "preview_is_signed: not measured, the run didn't grade it"},
+		"terms shown":                {pass, &shown, "no_internal_terms: 2 internal terms"},
+		"events unread":              {pass, nil, "no_internal_terms: not measured"},
+	} {
+		got := strings.Join(benchTaskChecks(task, c.setup, c.terms), "; ")
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	if got := benchTaskChecks(bench.Task{ID: "y", Checks: []string{"schedule"}}, pass, &none); len(got) != 1 || !strings.Contains(got[0], "no grader") {
+		t.Errorf("a check with no grader: %v", got)
+	}
+}
+
+// recipeGate folds a task's own checks into its trial before grading it: a
+// source check, as the gate runs inside a live setup only.
+func TestRecipeGateFoldsTheTasksOwnChecks(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "bench.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range file.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "recipeGate" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "benchTaskChecks" {
+					found = true
+				}
+			}
+			return true
+		})
+	}
+	if !found {
+		t.Fatal("recipeGate doesn't fold the task's own checks into its trial (benchTaskChecks)")
+	}
+}

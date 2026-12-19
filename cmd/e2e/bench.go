@@ -142,6 +142,11 @@ func benchCheck(task bench.Task, tr bench.Trial) eval.CheckResult {
 // never asks the judge.
 func (t *test) recipeGate(ctx context.Context, r recipe) (eval.CheckResult, error) {
 	if t.cfg.bench != nil {
+		// The task's own checks join its trial: each one the run graded and
+		// passed, or the trial fails naming it.
+		if t.benchTrial.Ran {
+			t.benchTrial.Diffs = append(t.benchTrial.Diffs, benchTaskChecks(*t.cfg.bench, t.setupChecks, t.termsShown)...)
+		}
 		return benchCheck(*t.cfg.bench, t.benchTrial), nil
 	}
 	return gradeRecipe(ctx, t.cfg.judge, r, t.recipeRecord)
@@ -607,4 +612,57 @@ func (t *test) benchProfile(ctx context.Context) (bench.Purchase, error) {
 		return bench.Purchase{}, errors.New("the test account's buying profile has no buyer or no delivery address")
 	}
 	return bench.Purchase{Ways: slices.Clone(t.said.ways), DeliverTo: &p.DeliverTo[0], Buyer: p.Buyer}, nil
+}
+
+// benchCheckNames are a task's checks (eval/bench's tasks.json) by the setup
+// check the run grades each one with. A task's check with no such grader
+// here is never passed: its trial fails, naming it as not measured.
+var benchCheckNames = map[string]string{
+	"one_approval_per_app": oneApprovalPerApp,
+	"preview_is_signed":    signsWhatWasAgreed,
+}
+
+// benchTaskChecks are the lines a task's own checks add to its trial: one for
+// each check that the run didn't grade, skipped, or failed. no_internal_terms
+// holds when no internal term reached the person (termsIn over the setup's
+// events); unread events fail it.
+func benchTaskChecks(task bench.Task, setup []eval.CheckResult, termsShown *map[string]int) []string {
+	var lines []string
+	for _, id := range task.Checks {
+		if id == "no_internal_terms" {
+			switch n := countTerms(termsShown); {
+			case termsShown == nil:
+				lines = append(lines, "check no_internal_terms: not measured, the setup's events weren't read")
+			case n > 0:
+				lines = append(lines, fmt.Sprintf("check no_internal_terms: %d internal terms reached the person", n))
+			}
+			continue
+		}
+		name, ok := benchCheckNames[id]
+		if !ok {
+			lines = append(lines, "check "+id+": not measured, the run has no grader for it")
+			continue
+		}
+		i := slices.IndexFunc(setup, func(c eval.CheckResult) bool { return c.Name == name })
+		switch {
+		case i < 0:
+			lines = append(lines, "check "+id+": not measured, the run didn't grade it")
+		case setup[i].Skipped:
+			lines = append(lines, "check "+id+": not measured, skipped: "+setup[i].Why)
+		case !setup[i].Pass:
+			lines = append(lines, "check "+id+": "+setup[i].Why)
+		}
+	}
+	return lines
+}
+
+func countTerms(counts *map[string]int) int {
+	if counts == nil {
+		return 0
+	}
+	n := 0
+	for _, c := range *counts {
+		n += c
+	}
+	return n
 }
