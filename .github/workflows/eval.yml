@@ -676,12 +676,15 @@ jobs:
             while IFS= read -r leg; do
               n=$((n + 1))
               echo "Leg $n: $leg"
-              ./e2e-bench "${common[@]}" -keep-earlier -bench "$leg" -made "e2e-made-$n.txt" -transcript "bench-$n.md" > "bench-$n.log" 2>&1 &
+              # A one-task leg runs as a task alone, which writes no "bench task" line: it gets one, so it's counted.
+              case "$leg" in *,*) : > "bench-$n.log" ;; *) echo "bench task 1 of 1: $leg" > "bench-$n.log" ;; esac
+              # Each leg records the tafs it makes straight into $E2E_MADE (one appended line each), so the sweep
+              # after finds them even when the step is cut off.
+              ./e2e-bench "${common[@]}" -keep-earlier -bench "$leg" -transcript "bench-$n.md" >> "bench-$n.log" 2>&1 &
               pids+=("$!")
             done <<< "$legs"
             for p in "${pids[@]}"; do wait "$p" || status=$?; done
             cat bench-clear.log $(ls bench-[0-9]*.log | sort -V) > bench.log
-            cat e2e-made-*.txt >> "$E2E_MADE" 2>/dev/null || true
           else
             # The step's own four, in turn, as before. -max-cost is each chat's runaway stop (an agent run
             # must have one), not a budget: the step has none.

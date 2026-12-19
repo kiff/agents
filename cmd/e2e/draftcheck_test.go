@@ -847,3 +847,30 @@ func TestTheSameRefusalAfterARedraftFailsTheRun(t *testing.T) {
 		t.Fatal("rules_unagreed twice with no tool didn't fail the run")
 	}
 }
+
+// A notice's rules print beside its words, as data, in the transcript only:
+// what tafs cloud's checks hold the Cards to shows next to what the owner read
+// (Eval run 22: words with no ask, an ask in the data). The same words over
+// other rules are another notice, and print again.
+func TestANoticesRulesPrintAsDataBesideItsWords(t *testing.T) {
+	tr := &strings.Builder{}
+	pub := &strings.Builder{}
+	tt := &test{out: &redacting{w: pub, ci: true}, cfg: config{log: pub, transcript: tr}}
+	five := int64(500)
+	notice := component{Type: "notice", ID: "rules", Text: "Looks up charges to find the one to refund.",
+		Rules: []shownRule{{Tool: "list_charges"}, {Tool: "create_refund", Over: "owner", Limits: []shownLimit{{Quantity: "sum(amount)", Window: "call", Limit: &five}}}}}
+	tt.noteRead(notice)
+	tt.noteRead(notice)
+	notice.Rules[0].Over = "ask"
+	tt.noteRead(notice)
+	got := tr.String()
+	if n := strings.Count(got, "its rules, as data: "); n != 2 {
+		t.Fatalf("the rules printed %d times, want twice (once, then again when they changed):\n%s", n, got)
+	}
+	if !strings.Contains(got, `"tool":"list_charges","over":"ask"`) || !strings.Contains(got, `"quantity":"sum(amount)","window":"call","limit":500`) {
+		t.Fatalf("the rules' data isn't whole:\n%s", got)
+	}
+	if strings.Contains(pub.String(), "list_charges") || strings.Contains(pub.String(), "sum(amount)") {
+		t.Fatalf("the public log has the rules: %s", pub.String())
+	}
+}
