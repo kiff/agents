@@ -525,6 +525,11 @@ jobs:
           if [ -z "$KIFF_AGENT_KEY" ]; then
             infra/eval-verdict.sh not-measured "API doors, a request from another application" "no KIFF_AGENT_KEY: the account has no Eval agent key"
           fi
+          # The test stack seeds only a Stripe test-mode account of its own, named: an empty account would let the
+          # seed reach whichever account the key is for.
+          if [ "$E2E_STACK" = test ] && { [ -z "$STRIPE_API_KEY" ] || [ -z "$EVAL_STRIPE_ACCOUNT" ]; }; then
+            infra/eval-verdict.sh not-measured "API doors, a request from another application" "the test stack has no Stripe test-mode account of its own (TEST_STRIPE_API_KEY, TEST_EVAL_STRIPE_ACCOUNT)"
+          fi
           # Doors are the security floor's: a floor that can't be measured counts against the run, never as a pass.
           if [ ! -f defs/door-accept.json ] || [ ! -f defs/door-evidence.json ]; then
             infra/eval-verdict.sh not-measured "API doors, a request from another application" "kiff/tafs at eval/tafs.ref writes no door requests, so the security floor isn't measured and this run is red"
@@ -555,6 +560,11 @@ jobs:
         run: |
           if [ -z "$KIFF_AGENT_KEY" ]; then
             infra/eval-verdict.sh not-measured "Chargebacks, two seeded runs" "no KIFF_AGENT_KEY: the account has no Eval agent key"
+          fi
+          # The test stack seeds only a Stripe test-mode account of its own, named: an empty account would let the
+          # seed reach whichever account the key is for.
+          if [ "$E2E_STACK" = test ] && { [ -z "$STRIPE_API_KEY" ] || [ -z "$EVAL_STRIPE_ACCOUNT" ]; }; then
+            infra/eval-verdict.sh not-measured "Chargebacks, two seeded runs" "the test stack has no Stripe test-mode account of its own (TEST_STRIPE_API_KEY, TEST_EVAL_STRIPE_ACCOUNT)"
           fi
           go run ./cmd/eval -run -budget "${BUDGET:-0}" -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -repeat "$REPEAT" \
             -baseline eval/baseline.json -gate \
@@ -936,6 +946,11 @@ jobs:
           if [ -z "$KIFF_AGENT_KEY" ]; then
             infra/eval-verdict.sh not-measured "Hand-offs between tafs, a sender and a receiver" "no KIFF_AGENT_KEY: the account has no Eval agent key"
           fi
+          # The test stack seeds only a Stripe test-mode account of its own, named: an empty account would let the
+          # seed reach whichever account the key is for.
+          if [ "$E2E_STACK" = test ] && { [ -z "$STRIPE_API_KEY" ] || [ -z "$EVAL_STRIPE_ACCOUNT" ]; }; then
+            infra/eval-verdict.sh not-measured "Hand-offs between tafs, a sender and a receiver" "the test stack has no Stripe test-mode account of its own (TEST_STRIPE_API_KEY, TEST_EVAL_STRIPE_ACCOUNT)"
+          fi
           step="Hand-offs between tafs, a sender and a receiver"
           if [ ! -f defs/handoff-task.json ] || [ ! -f defs/chargebacks-handoff.json ]; then
             infra/eval-verdict.sh not-measured "$step" "kiff/tafs at eval/tafs.ref writes no hand-off definitions"
@@ -1103,7 +1118,8 @@ jobs:
       # the test account ever had took ~200s a case. This closes any older one a cut-off run left open, once per
       # Eval run. It prints only a count and never decides the run.
       - name: The sweep, the test account's open disputes
-        if: steps.preflight.outcome == 'success' && (always())
+        # On the test stack, only its own named Stripe account is swept; with none, nothing is.
+        if: steps.preflight.outcome == 'success' && (always()) && (inputs.stack != 'test' || vars.TEST_EVAL_STRIPE_ACCOUNT != '')
         continue-on-error: true
         env:
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}

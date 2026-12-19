@@ -400,3 +400,25 @@ func TestTheTestStacksAddressesAreNeverVariables(t *testing.T) {
 		}
 	}
 }
+
+// On the test stack, the three suites that seed Stripe end as not measured unless the stack has a Stripe test-mode
+// account of its own, named, and the sweep sweeps none without it: an empty account never means whichever the key
+// is for.
+func TestTheTestStackSeedsOnlyItsOwnNamedStripeAccount(t *testing.T) {
+	steps, _ := evalSteps(t)
+	for _, name := range []string{"API doors, a request from another application", "Chargebacks, two seeded runs", "Hand-offs between tafs, a sender and a receiver"} {
+		step := steps[name]
+		if step == "" {
+			t.Fatalf("no step %q", name)
+		}
+		guard := `if [ "$E2E_STACK" = test ] && { [ -z "$STRIPE_API_KEY" ] || [ -z "$EVAL_STRIPE_ACCOUNT" ]; }; then
+            infra/eval-verdict.sh not-measured "` + name + `"`
+		at, run := strings.Index(step, guard), strings.Index(step, "go run ./cmd/eval -run")
+		if at < 0 || run < 0 || at > run {
+			t.Errorf("%s: the test stack's Stripe guard isn't before the run", name)
+		}
+	}
+	if sweep := steps["The sweep, the test account's open disputes"]; !strings.Contains(sweep, "(inputs.stack != 'test' || vars.TEST_EVAL_STRIPE_ACCOUNT != '')") {
+		t.Error("the sweep runs on the test stack with no account of its own")
+	}
+}
