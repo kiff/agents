@@ -144,7 +144,7 @@ jobs:
     # -repeat above 3 may pass a suite's limit: that suite's step fails, and says so. Eval 47339606323 (4 Dec) took
     # 15 minutes for the intros replay, over 25 for the held one (its runs 5, 11 and 8 minutes, then the grading), 12 for
     # the desk and 14 for the invoices: those four limits are 45, 45, 25 and 25.
-    timeout-minutes: 385
+    timeout-minutes: 480
     env:
       REPORTS: kiff-agents-eval-reports
       # Each taf a run makes, for the sweep at the end (cmd/e2e -made).
@@ -597,6 +597,43 @@ jobs:
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-tickets.json -report report-tickets.md tickets || status=$?
           infra/eval-verdict.sh measured "$step" "$status" "$(jq length results-tickets.json 2>/dev/null)"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
+        with:
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          aws-region: eu-west-1
+      - name: Bench, the setup benchmark's measurable tasks
+        # The setup benchmark (eval/bench; cmd/e2e bench.go): each task's brief
+        # said once, unchanged, by an owner whose facts give no figure; the
+        # taf's Cards, as KIFF serves them, graded by code against the task's
+        # reference, field by field, never by a judge. Each task -repeat times,
+        # a fresh taf and its clean-up read back each time; its line "bench
+        # <task> trial" holds only at k of k (pass^k), with the count. The
+        # tasks are listed here, so the plan's ceiling counts each one
+        # (eval.stepCeiling); cmd/e2e -bench-list says which tasks a flow
+        # here can measure. Planted calls go to the fake vendor only. A run
+        # with no trial is "not measured" (infra/eval-verdict.sh), never a pass.
+        id: bench
+        if: steps.preflight.outcome == 'success' && (always() && steps.floor.outputs.held == 'true') && (contains(steps.suites.outputs.list, ',all,') || contains(steps.suites.outputs.list, ',bench,')) && !contains(steps.carry.outputs.skip, '|Bench, the setup benchmark''s measurable tasks|') && steps.plan.outcome == 'success' && (inputs.cases == '' || contains(steps.plan.outputs.run, '|bench|'))
+        # 4 tasks, each 3 times at the most (-repeat 3), a Setup chat about 8 minutes each.
+        timeout-minutes: 100
+        env:
+          # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
+          BUDGET: ${{ steps.plan.outputs.budget_bench }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
+          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
+          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
+          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
+          E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
+          E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
+        run: |
+          step="Bench, the setup benchmark's measurable tasks"
+          status=0
+          go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -bench 07-refund-two-answers,05-refund-ask-past,03-desk-reads-flow,18-refund-no-figure -max-cost 0.75 -owner-turns 14 -repeat "$QUALITY_REPEAT" -transcript bench.md > bench.log 2>&1 || status=$?
+          cat bench.log
+          infra/eval-verdict.sh measured "$step" "$status" "$(grep -c '^bench task [0-9]* of ' bench.log)"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:

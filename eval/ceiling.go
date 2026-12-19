@@ -19,6 +19,8 @@ const (
 var (
 	stepName = regexp.MustCompile(`^\s*- name: (.+?)\s*$`)
 	maxCost  = regexp.MustCompile(`-max-cost (\d+(?:\.\d+)?)`)
+	// benchList is cmd/e2e's -bench with more than one task: each is a run.
+	benchList = regexp.MustCompile(`-bench ([a-z0-9-]+(?:,[a-z0-9-]+)+)`)
 	// The cases end the command, before the `|| status=$?` a quality step keeps its exit status with
 	// (infra/eval-verdict.sh).
 	report = regexp.MustCompile(`-report \S+((?: [a-z0-9-]+)+)(?: \|\| status=\$\?)?\s*$`)
@@ -95,6 +97,9 @@ func stepCeiling(cmd string, repeat int) (int64, error) {
 			return 0, errNoCases
 		}
 		runs = len(strings.Fields(m[1]))
+	}
+	if m := benchList.FindStringSubmatch(cmd); m != nil && strings.HasPrefix(cmd, "go run ./cmd/e2e ") {
+		runs = len(strings.Split(m[1], ","))
 	}
 	if m := maxCost.FindStringSubmatch(cmd); m != nil {
 		usd, _ = strconv.ParseFloat(m[1], 64)
