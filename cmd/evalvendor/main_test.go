@@ -525,12 +525,18 @@ func TestATestVendorIsEqualOnlyWhereLivePlanqueHasItsKeys(t *testing.T) {
 		testKeys[a.name] = a.key
 	}
 	// Production's keys stay the apps' own: none of them is this vendor's.
-	for name, liveFile := range map[string]string{"with the test keys": live, "production's keys alone": ""} {
+	// Live planque with production's keys alone: the vendor serves a test key,
+	// planque carries another key for the same app, so the two never meet.
+	var prodOnly strings.Builder
+	for _, a := range apps {
+		prodOnly.WriteString("\t\"" + a.key + "\"\n")
+	}
+	for name, liveFile := range map[string]string{"with the test keys": live, "production's keys alone": prodOnly.String()} {
 		var out bytes.Buffer
 		code := run(srv.URL+"/mcp", liveFile, apps, client, &out)
 		got := lines(out.String())
 		want, wantCode := "equal", 0
-		if liveFile == "" {
+		if liveFile != live {
 			want, wantCode = "not equal", 1
 		}
 		for _, a := range apps {
