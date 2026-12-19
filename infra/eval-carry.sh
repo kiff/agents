@@ -51,7 +51,8 @@ go build -o "$bin" ./cmd/evalsuites
 
 # Earlier runs on main of the last 7 days, newest first: never this one, an
 # override, or a run at another repeat than the bar's (their titles say so,
-# eval.yml's run-name).
+# eval.yml's run-name). A run on the test stack is passed over below, by its
+# own step, read from its jobs.
 runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&status=completed&per_page=20" \
   --jq ".workflow_runs[] | select(.id != ${GITHUB_RUN_ID}) | select((.created_at | fromdateiso8601) > (now - 7 * 86400))
     | select(.display_title | (contains(\", override \") or contains(\", repeat \")) | not) | \"\(.id) \(.head_sha) \(.created_at)\"")
@@ -93,6 +94,12 @@ while read -r id sha started; do
   # success, success over skipped.
   steps=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$id/jobs" --jq '[.jobs[].steps[] | {name, c: (.conclusion // "")}]
     | group_by(.name) | map({(.[0].name): ([.[].c] | if any(. != "success" and . != "skipped" and . != "") then (map(select(. != "success" and . != "skipped" and . != ""))[0]) elif any(. == "success") then "success" else "skipped" end)}) | add // {}')
+  # Only production's runs carry, by positive evidence from the run's own steps (eval.yml's "This run is on
+  # production"): a test run, or one cut off before that step, carries nothing. A run from before there were stacks
+  # has no "The stack this run reads" at all, and counts as production's.
+  production=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$id/jobs" --jq '[.jobs[].steps[] | {name, conclusion}]
+    | (([.[] | select(.name == "This run is on production" and .conclusion == "success")] | length > 0) or ([.[] | select(.name == "The stack this run reads")] | length == 0))') || exit 1
+  [ "$production" = true ] || continue
   # Its steps that ended as not measured (infra/eval-verdict.sh's annotation: title "not measured", the step's
   # name before the first ": "). Such a step has no verdict, whatever its conclusion reads, so its suite carries
   # nothing from this run. A job list or any job's annotations that can't be read fail this script, and the run

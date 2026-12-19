@@ -162,7 +162,7 @@ func TestTheHeldOutTasksStayOutOfTheBenchStepAndThePublicLog(t *testing.T) {
 	if !ok || strings.Contains(heldout, "cat bench") || !strings.Contains(heldout, "mv bench.log bench-heldout-log.md") {
 		t.Error("a held-out run's log isn't kept apart from the public log")
 	}
-	if !regexp.MustCompile(`(?m)^    environment: \$\{\{ inputs\.bench == 'heldout' && 'bench' \|\| '' \}\}$`).MatchString(all) {
+	if !regexp.MustCompile(`(?m)^    environment: \$\{\{ inputs\.stack == 'test' && 'test' \|\| \(inputs\.bench == 'heldout' && 'bench' \|\| ''\) \}\}$`).MatchString(all) {
 		t.Error("a held-out run doesn't name the bench environment, or every run does")
 	}
 	if !strings.Contains(all, " bench*.md; do") {

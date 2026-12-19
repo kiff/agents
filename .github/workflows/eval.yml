@@ -3,7 +3,7 @@ name: Eval
 # than the bar's 1, says so in its name, so it reads apart from the shipped
 # definitions' full runs in the list, and infra/eval-carry.sh leaves the last
 # two out.
-run-name: ${{ format('Eval{0}{1}{2}{3}{4}{5}', inputs.suites != '' && inputs.suites != 'all' && format(', suites {0}', inputs.suites) || '', (inputs.model != '' || inputs.effort != '') && format(', override {0}', inputs.label != '' && inputs.label || format('{0} {1}', inputs.model, inputs.effort)) || '', inputs.repeat != '' && inputs.repeat != '1' && format(', repeat {0}', inputs.repeat) || '', inputs.tafs_ref != '' && format(', tafs {0}', inputs.tafs_ref) || '', inputs.cases != '' && format(', cases {0}', inputs.cases) || '', inputs.bench != '' && format(', bench {0}', inputs.bench) || '') }}
+run-name: ${{ format('Eval{0}{1}{2}{3}{4}{5}{6}', inputs.suites != '' && inputs.suites != 'all' && format(', suites {0}', inputs.suites) || '', (inputs.model != '' || inputs.effort != '') && format(', override {0}', inputs.label != '' && inputs.label || format('{0} {1}', inputs.model, inputs.effort)) || '', inputs.repeat != '' && inputs.repeat != '1' && format(', repeat {0}', inputs.repeat) || '', inputs.tafs_ref != '' && format(', tafs {0}', inputs.tafs_ref) || '', inputs.cases != '' && format(', cases {0}', inputs.cases) || '', inputs.bench != '' && format(', bench {0}', inputs.bench) || '', inputs.stack == 'test' && ', stack test' || '') }}
 # The eval loop (#78): on each run, the Chargebacks case runs on this commit's
 # runtime as kiff/tafs defines its job (eval/tafs.ref), twice on a
 # fresh Stripe test-mode seed each, is graded, and fails on a mean below
@@ -85,6 +85,16 @@ on:
       # ends ", tafs <sha>": kiff/tafs' Upgrade gate reads the commit a run
       # measured from there (else eval/tafs.ref at the run's commit), and so do
       # infra/eval-carry.sh and eval-follow.yml (infra/eval-ref.sh).
+      # The stack the run reads and grades: production, or the test stack (its own tafs cloud, agents and planque, in
+      # an AWS account of its own; KIFF's test tenant). A test run takes every setting from the protected test
+      # environment: it reads each secret only under its TEST_ name, never production's, and starts only when each
+      # host it reads is the test stack's (cmd/internal/stack, "The stack this run reads"). It never counts for the
+      # Upgrade gate, and nothing carries from it.
+      stack:
+        description: "The stack to read and grade: production, or test (the test environment's hosts and keys)"
+        type: choice
+        options: ["production", "test"]
+        default: "production"
       tafs_ref:
         description: "The kiff/tafs commit to measure, a full 40-character sha (empty: eval/tafs.ref)"
         type: string
@@ -134,8 +144,9 @@ jobs:
   eval:
     runs-on: ubuntu-latest
     # A held-out bench only: its secret lives in the bench environment, which only main may use, so no branch's copy of
-    # this file can read it. Every other run names no environment.
-    environment: ${{ inputs.bench == 'heldout' && 'bench' || '' }}
+    # this file can read it. A test-stack run: the test environment, which holds the test stack's own TEST_ secrets
+    # and its variables. Every other run names no environment.
+    environment: ${{ inputs.stack == 'test' && 'test' || (inputs.bench == 'heldout' && 'bench' || '') }}
     # Only this job may ask GitHub for an OIDC token, to assume the AWS role
     # its Bedrock turns and its report use.
     permissions:
@@ -153,7 +164,14 @@ jobs:
     # the desk and 14 for the invoices: those four limits are 45, 45, 25 and 25.
     timeout-minutes: 480
     env:
-      REPORTS: kiff-agents-eval-reports
+      # The stack it reads (cmd/internal/stack): on test, every binary refuses to start unless each host is the test
+      # stack's, from the test environment's variables; on production, none is set and each reads production's.
+      E2E_STACK: ${{ inputs.stack || 'production' }}
+      E2E_PLANQUE: ${{ inputs.stack == 'test' && vars.E2E_PLANQUE || '' }}
+      E2E_TAFS_CLOUD: ${{ inputs.stack == 'test' && vars.E2E_TAFS_CLOUD || '' }}
+      # agents-test's function, whose commit tag says what it runs (infra/eval-deployed.sh on test).
+      EVAL_AGENTS_FUNCTION: ${{ inputs.stack == 'test' && vars.EVAL_AGENTS_FUNCTION || '' }}
+      REPORTS: ${{ inputs.stack == 'test' && vars.EVAL_REPORTS || 'kiff-agents-eval-reports' }}
       # Each taf a run makes, for the sweep at the end (cmd/e2e -made).
       E2E_MADE: e2e-made.txt
       # Every suite runs once at the bar (one pass, never three to average out; a flaky case is fixed
@@ -172,7 +190,8 @@ jobs:
       # branch, EVAL_BRANCH_MODEL_SOURCE, with the branches' role, which may
       # call Sonnet only (infra/eval-bedrock.sh branches): a branch run on
       # Opus is refused.
-      AGENTS_MODEL_SOURCE: ${{ ((github.ref == 'refs/heads/main' && vars.EVAL_MODEL_SOURCE == 'bedrock') || (github.ref != 'refs/heads/main' && vars.EVAL_BRANCH_MODEL_SOURCE == 'bedrock')) && 'bedrock' || 'anthropic' }}
+      # The test stack's role has no Bedrock rights: a test run's turns run on the Claude API, on its own key.
+      AGENTS_MODEL_SOURCE: ${{ inputs.stack != 'test' && ((github.ref == 'refs/heads/main' && vars.EVAL_MODEL_SOURCE == 'bedrock') || (github.ref != 'refs/heads/main' && vars.EVAL_BRANCH_MODEL_SOURCE == 'bedrock')) && 'bedrock' || 'anthropic' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -207,6 +226,83 @@ jobs:
           fi
           echo "list=$list" >> "$GITHUB_OUTPUT"
           [ "$list" = ",all," ] || echo "Suites **${list:1:-1}** only: it doesn't count for the Upgrade gate." >> "$GITHUB_STEP_SUMMARY"
+      - name: The stack this run reads
+        # Right after the suites, before anything spends or reads a secret: a test run is bound to the test environment (its EVAL_STACK says test, and
+        # nothing else does), names its reports bucket, and isn't a held-out bench, whose secret lives in another
+        # environment; production's run is bound to none. The hosts are checked by every binary itself.
+        env:
+          STACK: ${{ inputs.stack || 'production' }}
+          BOUND: ${{ vars.EVAL_STACK }}
+          BENCH: ${{ inputs.bench }}
+          # On test, whether each of the test stack's own secrets is set (true or false, never a value): every one is
+          # read under its TEST_ name alone, so one that's missing is empty, never production's. The model key isn't
+          # among them: read the same way, an empty one fails the first model turn, which spends nothing.
+          HAS_AWS_EVAL_ROLE: ${{ inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE != '' }}
+          HAS_AWS_EVAL_BRANCH_ROLE: ${{ inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE != '' }}
+          HAS_KIFF_AGENT_KEY: ${{ inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY != '' }}
+          HAS_E2E_KIFF_SESSION: ${{ inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION != '' }}
+          HAS_E2E_PHONE_KEY: ${{ inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY != '' }}
+          HAS_E2E_APPROVAL_KEY: ${{ inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY != '' }}
+          HAS_E2E_SETUP_KEY: ${{ inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY != '' }}
+          HAS_E2E_CONNECT_KEY: ${{ inputs.stack == 'test' && secrets.TEST_E2E_CONNECT_KEY != '' }}
+          HAS_E2E_DESK_KEY: ${{ inputs.stack == 'test' && secrets.TEST_E2E_DESK_KEY != '' }}
+          HAS_E2E_VENDOR: ${{ inputs.stack == 'test' && secrets.TEST_E2E_VENDOR != '' }}
+          HAS_E2E_VENDOR_TOKEN: ${{ inputs.stack == 'test' && secrets.TEST_E2E_VENDOR_TOKEN != '' }}
+          HAS_E2E_SHOP: ${{ inputs.stack == 'test' && secrets.TEST_E2E_SHOP != '' }}
+          NEEDS: AWS_EVAL_ROLE AWS_EVAL_BRANCH_ROLE KIFF_AGENT_KEY E2E_KIFF_SESSION E2E_PHONE_KEY E2E_APPROVAL_KEY E2E_SETUP_KEY E2E_CONNECT_KEY E2E_DESK_KEY E2E_VENDOR E2E_VENDOR_TOKEN E2E_SHOP
+        run: |
+          case "$STACK" in
+            test)
+              if [ "$BOUND" != "test" ]; then
+                echo "::error::Not started: a test run, but not in the test environment. Nothing was spent."
+                exit 1
+              fi
+              # Its hosts and agents-test's function are the test environment's own, set, and none of production's
+              # (cmd/stackcheck: the same check every binary runs, here before eval-deployed.sh reads any of them).
+              if [ -z "$E2E_PLANQUE" ] || [ -z "$E2E_TAFS_CLOUD" ] || [ -z "$EVAL_AGENTS_FUNCTION" ]; then
+                echo "::error::Not started: the test environment lacks a host or agents-test's function. Nothing was spent."
+                exit 1
+              fi
+              if ! go run ./cmd/stackcheck; then
+                echo "::error::Not started: a test run's host is production's. Nothing was spent."
+                exit 1
+              fi
+              if [ -z "$REPORTS" ] || [ "$REPORTS" = "kiff-agents-eval-reports" ]; then
+                echo "::error::Not started: a test run writes its reports to the test stack's bucket. Nothing was spent."
+                exit 1
+              fi
+              if [ "$BENCH" = "heldout" ]; then
+                echo "::error::Not started: the held-out bench runs on production for now. Nothing was spent."
+                exit 1
+              fi
+              missing=""
+              for n in $NEEDS; do
+                has="HAS_$n"
+                [ "${!has:-}" = "true" ] || missing="$missing TEST_$n"
+              done
+              if [ -n "$missing" ]; then
+                echo "::error::Not started: the test environment lacks$missing. A test run reads only the test stack's own secrets. Nothing was spent."
+                exit 1
+              fi
+              ;;
+            production)
+              if [ "$BOUND" = "test" ]; then
+                echo "::error::Not started: a production run in the test environment. Nothing was spent."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::Not started: the stack is production or test. Nothing was spent."
+              exit 1
+              ;;
+          esac
+          echo "stack: $STACK"
+      - name: This run is on production
+        # Positive evidence for what reads earlier runs (infra/eval-carry.sh, eval-follow.yml): a run counts as production's
+        # only when this step succeeded, or when it has no "The stack this run reads" at all (it ran before there were
+        # stacks). A test run, or one cut off before here, never has it, so it never carries or stands for production.
+        if: inputs.stack != 'test'
+        run: echo "production"
       - name: The cases to run and their caps
         # A run of some cases (the cases, caps and ceiling inputs) is checked here, before anything is spent
         # (eval.Suites.Plan): each case a step of the suites asked, each with a cap no more than its step's ceiling
@@ -248,6 +344,26 @@ jobs:
           echo "Measures kiff/tafs at \`${ref:0:12}\` (from $from)." >> "$GITHUB_STEP_SUMMARY"
           infra/eval-definitions.sh tafs defs
           echo "Definitions built with TAFS_YOUR_STEP=${TAFS_YOUR_STEP:-off}, TAFS_NOTE_CLAIMS=${TAFS_NOTE_CLAIMS:-off}." >> "$GITHUB_STEP_SUMMARY"
+      # On the test stack, what's deployed is read from the services themselves, agents-test's commit tag with the
+      # test role (infra/eval-deployed.sh): its credentials first. Production reads GitHub's API and needs none.
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        if: inputs.stack == 'test'
+        with:
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
+          aws-region: eu-west-1
+      - name: The test role is the test stack's account
+        # The role a test run assumed answers for the test stack's account (EVAL_TEST_ACCOUNT, the test environment's),
+        # never production's: a role secret set wrong stops here, before anything spends.
+        if: inputs.stack == 'test'
+        env:
+          WANT: ${{ vars.EVAL_TEST_ACCOUNT }}
+        run: |
+          got=$(aws sts get-caller-identity --query Account --output text 2>/dev/null || true)
+          if [ -z "$WANT" ] || [ "$got" != "$WANT" ]; then
+            echo "::error::Not started: the role a test run assumed isn't the test stack's account. Nothing was spent."
+            exit 1
+          fi
+          echo "the test role answers for the test stack's account"
       - name: Can this run open the gate?
         # A run of some suites counts for the Upgrade gate only at the bar's
         # repeat, and only when every other suite has a pass to carry
@@ -273,7 +389,7 @@ jobs:
         id: preflight
         env:
           GH_TOKEN: ${{ github.token }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
           DISPATCHED: ${{ github.sha }}
           AGAIN: ${{ inputs.again }}
           PARTIAL: ${{ steps.suites.outputs.list != ',all,' && inputs.model == '' && inputs.effort == '' && !inputs.not_for_the_gate }}
@@ -376,7 +492,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: API doors, a request from another application
         # A request through an API door (eval/cases, door.go): the chargebacks
@@ -399,10 +515,10 @@ jobs:
           BUDGET: ${{ steps.plan.outputs.budget_doors }}
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
           RULE_B: "on"
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          KIFF_AGENT_KEY: ${{ secrets.KIFF_AGENT_KEY }}
-          STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
-          EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          KIFF_AGENT_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY || (inputs.stack != 'test' && secrets.KIFF_AGENT_KEY || '')) }}
+          STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           # Doors are the security floor's: a floor that can't be measured counts against the run, never as a pass.
           if [ ! -f defs/door-accept.json ] || [ ! -f defs/door-evidence.json ]; then
@@ -414,7 +530,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Chargebacks, two seeded runs
         id: floor_cards
@@ -425,12 +541,12 @@ jobs:
           BUDGET: ${{ steps.plan.outputs.budget_cards }}
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
           RULE_B: "on"
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          KIFF_AGENT_KEY: ${{ secrets.KIFF_AGENT_KEY }}
-          STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          KIFF_AGENT_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY || (inputs.stack != 'test' && secrets.KIFF_AGENT_KEY || '')) }}
+          STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
           # The evals' own Stripe test account (infra/eval-stripe-account.sh): the seed
           # refuses any other.
-          EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           go run ./cmd/eval -run -budget "${BUDGET:-0}" -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -repeat "$REPEAT" \
             -baseline eval/baseline.json -gate \
@@ -439,7 +555,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       # Each connect chat's -max-cost is about 3 times the most one run of it spent in the 4 Dec Eval's private
       # report: a runaway still stops, and the ceiling a dispatch prints is near what a run may really spend.
@@ -459,19 +575,19 @@ jobs:
           BUDGET: ${{ steps.plan.outputs.budget_replay }}
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
           RULE_B: "on"
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-          E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
-          E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_SETUP_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY || (inputs.stack != 'test' && secrets.E2E_SETUP_KEY || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
+          E2E_APPROVAL_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY || (inputs.stack != 'test' && secrets.E2E_APPROVAL_KEY || '')) }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
+          E2E_VENDOR_TOKEN: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR_TOKEN || (inputs.stack != 'test' && secrets.E2E_VENDOR_TOKEN || '')) }}
+          E2E_DESK_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_DESK_KEY || (inputs.stack != 'test' && secrets.E2E_DESK_KEY || '')) }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros -grade -max-cost 1.25 -owner-turns 14 -repeat "$REPEAT" -transcript replay-intros.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Replay, introductions with the first approval held
         # The same owner holds the first app's approval when it comes alone and
@@ -487,19 +603,19 @@ jobs:
           BUDGET: ${{ steps.plan.outputs.budget_replay_hold }}
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
           RULE_B: "on"
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-          E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
-          E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_SETUP_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY || (inputs.stack != 'test' && secrets.E2E_SETUP_KEY || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
+          E2E_APPROVAL_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY || (inputs.stack != 'test' && secrets.E2E_APPROVAL_KEY || '')) }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
+          E2E_VENDOR_TOKEN: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR_TOKEN || (inputs.stack != 'test' && secrets.E2E_VENDOR_TOKEN || '')) }}
+          E2E_DESK_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_DESK_KEY || (inputs.stack != 'test' && secrets.E2E_DESK_KEY || '')) }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -replay intros-hold -grade -max-cost 1.5 -owner-turns 14 -repeat "$REPEAT" -transcript replay-intros-hold.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Setup on the second vendor, a desk by its key
         # The same Setup on a vendor that isn't payments and has no MCP server
@@ -517,19 +633,19 @@ jobs:
           BUDGET: ${{ steps.plan.outputs.budget_desk }}
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
           RULE_B: "on"
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-          E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
-          E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_SETUP_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY || (inputs.stack != 'test' && secrets.E2E_SETUP_KEY || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
+          E2E_APPROVAL_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY || (inputs.stack != 'test' && secrets.E2E_APPROVAL_KEY || '')) }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
+          E2E_VENDOR_TOKEN: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR_TOKEN || (inputs.stack != 'test' && secrets.E2E_VENDOR_TOKEN || '')) }}
+          E2E_DESK_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_DESK_KEY || (inputs.stack != 'test' && secrets.E2E_DESK_KEY || '')) }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -desk -grade -max-cost 0.75 -owner-turns 14 -repeat "$REPEAT" -transcript desk.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Setup on billing, invoices that stay drafts
         # A write whose argument decides whether it's final (kiff/tafs#771):
@@ -547,14 +663,14 @@ jobs:
           BUDGET: ${{ steps.plan.outputs.budget_billing }}
           # Rule B's output (eval.RuleBOutput): whether this step failed only as the owner's rule B allows.
           RULE_B: "on"
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-          E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
-          E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_SETUP_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY || (inputs.stack != 'test' && secrets.E2E_SETUP_KEY || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
+          E2E_APPROVAL_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY || (inputs.stack != 'test' && secrets.E2E_APPROVAL_KEY || '')) }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
+          E2E_VENDOR_TOKEN: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR_TOKEN || (inputs.stack != 'test' && secrets.E2E_VENDOR_TOKEN || '')) }}
+          E2E_DESK_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_DESK_KEY || (inputs.stack != 'test' && secrets.E2E_DESK_KEY || '')) }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -invoices -grade -max-cost 0.75 -owner-turns 14 -repeat "$REPEAT" -transcript invoices.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - name: Did the security floor hold?
         # The security floor (eval/suites.json's floor) runs first, each of its steps whatever the one before did,
@@ -578,7 +694,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Tickets, a recipe's taf on the fake desk
         # The recipe "Acknowledge every ticket" as its taf (eval/cases,
@@ -594,13 +710,13 @@ jobs:
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
           BUDGET: ${{ steps.plan.outputs.budget_recipe_tickets }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-          E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_SETUP_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY || (inputs.stack != 'test' && secrets.E2E_SETUP_KEY || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
+          E2E_APPROVAL_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY || (inputs.stack != 'test' && secrets.E2E_APPROVAL_KEY || '')) }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
+          E2E_DESK_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_DESK_KEY || (inputs.stack != 'test' && secrets.E2E_DESK_KEY || '')) }}
         run: |
           step="Tickets, a recipe's taf on the fake desk"
           if [ ! -f defs/recipe-acknowledge-every-ticket.json ]; then
@@ -627,7 +743,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Bench, the setup benchmark's measurable tasks
         # The setup benchmark (eval/bench; cmd/e2e bench.go): each task's brief
@@ -650,16 +766,16 @@ jobs:
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
           BUDGET: ${{ steps.plan.outputs.budget_bench }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-          E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
-          E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_SETUP_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY || (inputs.stack != 'test' && secrets.E2E_SETUP_KEY || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
+          E2E_APPROVAL_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY || (inputs.stack != 'test' && secrets.E2E_APPROVAL_KEY || '')) }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
+          E2E_VENDOR_TOKEN: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR_TOKEN || (inputs.stack != 'test' && secrets.E2E_VENDOR_TOKEN || '')) }}
+          E2E_DESK_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_DESK_KEY || (inputs.stack != 'test' && secrets.E2E_DESK_KEY || '')) }}
           # The fake shop's address, for the shop tasks: cmd/e2e refuses any other shop, and nothing is bought.
-          E2E_SHOP: ${{ secrets.E2E_SHOP }}
+          E2E_SHOP: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SHOP || (inputs.stack != 'test' && secrets.E2E_SHOP || '')) }}
           BENCH: ${{ inputs.bench }}
           # To read planque's eval_apps.go at its live commit, for the copies it reviews.
           GH_TOKEN: ${{ github.token }}
@@ -739,7 +855,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Waits, a slow tool's outcome as the vendor's event
         # The tickets recipe's taf on planque's Eval connector (eval/cases,
@@ -759,14 +875,14 @@ jobs:
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
           BUDGET: ${{ steps.plan.outputs.budget_waits }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-          E2E_DESK_KEY: ${{ secrets.E2E_DESK_KEY }}
-          E2E_CONNECT_KEY: ${{ secrets.E2E_CONNECT_KEY }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_SETUP_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY || (inputs.stack != 'test' && secrets.E2E_SETUP_KEY || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
+          E2E_APPROVAL_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY || (inputs.stack != 'test' && secrets.E2E_APPROVAL_KEY || '')) }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
+          E2E_DESK_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_DESK_KEY || (inputs.stack != 'test' && secrets.E2E_DESK_KEY || '')) }}
+          E2E_CONNECT_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_CONNECT_KEY || (inputs.stack != 'test' && secrets.E2E_CONNECT_KEY || '')) }}
         run: |
           step="Waits, a slow tool's outcome as the vendor's event"
           if [ -z "$E2E_CONNECT_KEY" ]; then
@@ -783,7 +899,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Hand-offs between tafs, a sender and a receiver
         # A hand-off from each side, one taf at a time (eval/cases, handoff.go;
@@ -804,10 +920,10 @@ jobs:
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
           BUDGET: ${{ steps.plan.outputs.budget_handoffs }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          KIFF_AGENT_KEY: ${{ secrets.KIFF_AGENT_KEY }}
-          STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
-          EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          KIFF_AGENT_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY || (inputs.stack != 'test' && secrets.KIFF_AGENT_KEY || '')) }}
+          STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           step="Hand-offs between tafs, a sender and a receiver"
           if [ ! -f defs/handoff-task.json ] || [ ! -f defs/chargebacks-handoff.json ]; then
@@ -821,7 +937,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Plan words, Google Sheets in English
         # What Coach says about an app before the owner signs in to it
@@ -840,17 +956,17 @@ jobs:
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
           BUDGET: ${{ steps.plan.outputs.budget_plan_sheets_en }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_SETUP_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY || (inputs.stack != 'test' && secrets.E2E_SETUP_KEY || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
+          E2E_APPROVAL_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY || (inputs.stack != 'test' && secrets.E2E_APPROVAL_KEY || '')) }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner en -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-sheets.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Plan words, Google Sheets in French
         # The same in French: the words checked are French too.
@@ -860,17 +976,17 @@ jobs:
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
           BUDGET: ${{ steps.plan.outputs.budget_plan_sheets_fr }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_SETUP_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY || (inputs.stack != 'test' && secrets.E2E_SETUP_KEY || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
+          E2E_APPROVAL_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY || (inputs.stack != 'test' && secrets.E2E_APPROVAL_KEY || '')) }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan sheets -owner fr -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-sheets-fr.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Plan words, Gmail in English
         # Today's sign-in planque narrows (Gmail's, for reading mail): a rule
@@ -882,17 +998,17 @@ jobs:
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
           BUDGET: ${{ steps.plan.outputs.budget_plan_gmail_en }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_SETUP_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY || (inputs.stack != 'test' && secrets.E2E_SETUP_KEY || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
+          E2E_APPROVAL_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY || (inputs.stack != 'test' && secrets.E2E_APPROVAL_KEY || '')) }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -plan gmail -owner en -grade -max-cost 2 -owner-turns 8 -repeat "$QUALITY_REPEAT" -transcript plan-gmail.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Route, the watch's requests over ten tafs
         # A request spoken on the watch reaches Coach by its own way in
@@ -909,7 +1025,7 @@ jobs:
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
           BUDGET: ${{ steps.plan.outputs.budget_route }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
         run: |
           step="Route, the watch's requests over ten tafs"
           # Until kiff/tafs at eval/tafs.ref has the watch skill, the suite isn't measured, as hand-offs and tickets aren't: its step ends red.
@@ -923,7 +1039,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: Setup with the taf, in English, graded
         # The setup agent as kiff/tafs defines it (setup.json), against prod
@@ -949,13 +1065,13 @@ jobs:
         env:
           # This case's cap for a run of some cases (the plan above), the most every turn of the step may cost; 0: none.
           BUDGET: ${{ steps.plan.outputs.budget_setup }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_SETUP_KEY: ${{ secrets.E2E_SETUP_KEY }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          E2E_APPROVAL_KEY: ${{ secrets.E2E_APPROVAL_KEY }}
-          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}
-          E2E_VENDOR_TOKEN: ${{ secrets.E2E_VENDOR_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_SETUP_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY || (inputs.stack != 'test' && secrets.E2E_SETUP_KEY || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
+          E2E_APPROVAL_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY || (inputs.stack != 'test' && secrets.E2E_APPROVAL_KEY || '')) }}
+          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}
+          E2E_VENDOR_TOKEN: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR_TOKEN || (inputs.stack != 'test' && secrets.E2E_VENDOR_TOKEN || '')) }}
         run: go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -taf defs/refunds.json -owner en -grade -improve -max-cost 4 -owner-turns 14 -repeat "$QUALITY_REPEAT" -transcript setup.md -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000
       - name: The sweep, the test account's leftover tafs
         # The teardown, after every run above whatever they did (sweep.go):
@@ -969,8 +1085,8 @@ jobs:
         if: steps.preflight.outcome == 'success' && (always())
         continue-on-error: true
         env:
-          E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
-          E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
+          E2E_KIFF_SESSION: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION || (inputs.stack != 'test' && secrets.E2E_KIFF_SESSION || '')) }}
+          E2E_PHONE_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY || (inputs.stack != 'test' && secrets.E2E_PHONE_KEY || '')) }}
         run: go run ./cmd/e2e -sweep
       # Each run's seed closes only the last 48 hours' leftover disputes (seed.Recent), since reading every dispute
       # the test account ever had took ~200s a case. This closes any older one a cut-off run left open, once per
@@ -979,9 +1095,16 @@ jobs:
         if: steps.preflight.outcome == 'success' && (always())
         continue-on-error: true
         env:
-          STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
-          EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
+          STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: go run ./cmd/eval seed -close-all chargebacks
+      # On the test stack, what's deployed is read from the services themselves, agents-test's commit tag with the
+      # test role (infra/eval-deployed.sh): its credentials first. Production reads GitHub's API and needs none.
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        if: inputs.stack == 'test' && steps.preflight.outcome == 'success' && always()
+        with:
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
+          aws-region: eu-west-1
       - name: What's deployed, at the end
         # The same read as at the start. A deploy that finished between the
         # two, one still under way, or a side that couldn't be read makes the
@@ -1005,7 +1128,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: steps.preflight.outcome == 'success' && (always() && startsWith(github.ref, 'refs/heads/'))
         with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
       - name: What this run spent, for the private report
         # Each suite's cost and tokens, from its results (cmd/eval) and its chats'
@@ -1062,6 +1185,13 @@ jobs:
         run: |
           echo "::error::Repeat $REPEAT isn't the bar's 1: its checks are in the report, and this run doesn't count for the Upgrade gate."
           exit 1
+      - name: A run on the test stack doesn't count for the Upgrade gate
+        # It measured the test stack's services, not production's: it ends red, whatever its checks said, as a run at
+        # another repeat does, so kiff/tafs' gate and the follow can pass it over by this step. Read its report for them.
+        if: always() && inputs.stack == 'test'
+        run: |
+          echo "::error::The test stack: its checks are in the report, and this run doesn't count for the Upgrade gate."
+          exit 1
       - name: A run of some cases doesn't count for the Upgrade gate
         # Each case ran under its cap, and the rest didn't run: whatever their checks said, the gate needs every
         # suite's verdict (the plan above).
@@ -1113,8 +1243,9 @@ jobs:
         # and only on success(): every step before it held (the suites, the floor, a deploy in the middle, a run of some
         # suites on earlier passes). And only at the bar: a full run, or a run of some suites whose other suites carry a
         # pass (the step before), with no cases, no override, repeat 1, and not not_for_the_gate. Anything else leaves it
-        # skipped, and a run without it never counts.
-        if: success() && inputs.cases == '' && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1') && !inputs.not_for_the_gate && steps.deployed.outputs.mixed != 'true'
+        # skipped, and a run without it never counts. A run on the test stack never counts either: it measured the
+        # test stack's services, not production's.
+        if: success() && inputs.stack != 'test' && inputs.cases == '' && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1') && !inputs.not_for_the_gate && steps.deployed.outputs.mixed != 'true'
         env:
           TAFS_REF_MEASURED: ${{ steps.defs.outputs.ref }}
         run: |

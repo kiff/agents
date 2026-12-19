@@ -27,7 +27,15 @@
 #	    which deploy the run waits for. eval.yml's preflight refuses to start
 #	    on it, so a run never starts before its own commit's deploy has landed.
 #
-# Needs GH_TOKEN for the first form.
+# On the test stack (E2E_STACK=test), no service has deploy runs to read: each
+# is deployed by hand from a pinned commit. So each one's live commit is read
+# from the service itself, and one that can't be read is "unknown", never a
+# guess and never production's: planque's /healthz at E2E_PLANQUE, the
+# tafs-commit header tafs cloud puts on every answer at E2E_TAFS_CLOUD, and the
+# commit tag agents-test's function (EVAL_AGENTS_FUNCTION) is given once its
+# code is live, read with the test role's credentials.
+#
+# Needs GH_TOKEN for the first form on production.
 set -euo pipefail
 
 # service repository workflow deploy-job live-commit-URL ("-": none)
@@ -56,7 +64,52 @@ live() { # live <url>: the commit the service's live answer names, three tries; 
 	done
 }
 
+commit_of() { # commit_of <text>: a 40-character commit, alone; empty otherwise
+	[[ "$1" =~ ^[0-9a-f]{40}$ ]] && echo "$1" || true
+}
+
+header_commit() { # header_commit <url>: the tafs-commit header tafs cloud answers with, three tries: its commit's
+	# first 12 characters (kiff/tafs commit.ts), all it serves, so a prefix stands for it here and in the report
+	local i got
+	for i in 1 2 3; do
+		got=$(curl -s -o /dev/null -D - --max-time 20 "$1" </dev/null | tr -d '\r' |
+			awk 'tolower($1) == "tafs-commit:" { print $2; exit }' || true)
+		[[ "$got" =~ ^[0-9a-f]{12}$ ]] || got=$(commit_of "$got")
+		if [ -n "$got" ]; then
+			echo "$got"
+			return 0
+		fi
+		[ "$i" = 3 ] || sleep $((i * 5))
+	done
+}
+
+tag_commit() { # tag_commit <function>: the commit tag on the function, as the test role reads it
+	[ -n "$1" ] || return 0
+	commit_of "$(aws lambda get-function --function-name "$1" --query 'Tags.commit' --output text 2>/dev/null </dev/null || true)"
+}
+
+test_snapshot() {
+	local service now
+	for service in tafs-cloud planque agents; do
+		case $service in
+		tafs-cloud) now=$([ -n "${E2E_TAFS_CLOUD:-}" ] && header_commit "${E2E_TAFS_CLOUD%/}/healthz" || true) ;;
+		planque) now=$([ -n "${E2E_PLANQUE:-}" ] && live "${E2E_PLANQUE%/}/healthz" || true) ;;
+		agents) now=$(tag_commit "${EVAL_AGENTS_FUNCTION:-}") ;;
+		esac
+		if [ -n "$now" ]; then
+			echo "$service $now - live"
+		else
+			echo "eval-deployed: the test stack's $service: its live commit couldn't be read" >&2
+			echo "$service unknown"
+		fi
+	done
+}
+
 snapshot() {
+	if [ "${E2E_STACK:-production}" = test ]; then
+		test_snapshot
+		return
+	fi
 	local service repo workflow job url runs id jobs found now
 	while read -r service repo workflow job url; do
 		now=""
@@ -102,7 +155,11 @@ compare() { # compare <start> <end>
 	local start=$1 end=$2 mixed="" service a b
 	echo "## Deployed"
 	echo
-	echo "What each service ran at the run's start and end: the commit its live answer names (planque's /healthz), else its newest successful deploy on main, from GitHub's API."
+	if [ "${E2E_STACK:-production}" = test ]; then
+		echo "What each service of the test stack ran at the run's start and end, read from the service itself: tafs cloud's tafs-commit header (its commit's first 12 characters), planque's /healthz, and agents-test's commit tag. A service not read is unknown."
+	else
+		echo "What each service ran at the run's start and end: the commit its live answer names (planque's /healthz), else its newest successful deploy on main, from GitHub's API."
+	fi
 	echo
 	echo "| service | at the start | at the end |"
 	echo "|---|---|---|"
