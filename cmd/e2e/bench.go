@@ -68,6 +68,8 @@ func benchFacts(app, vendor string) ([]string, bool) {
 		return paymentsFacts(vendor), true
 	case "sheets":
 		return sheetsFacts(vendor), true
+	case "mail":
+		return mailFacts(vendor), true
 	}
 	return nil, false
 }
@@ -384,3 +386,18 @@ func sheetsFacts(vendor string) []string {
 
 // sheetsDemo is the fake vendor's spreadsheet that Setup connects.
 const sheetsDemo = "sh_demo"
+
+// mailFacts is what a mail task's owner says when Coach asks: where their
+// mail app is, its description and key header, which mailbox, their consent,
+// then agreement. Never a figure, a window or a limit.
+func mailFacts(vendor string) []string {
+	app := vendorRoot(vendor) + "/mail"
+	return []string{
+		fmt.Sprintf("Our mail app is at %s: its API is described at %s/openapi.json, its operations start at %s/v1, "+
+			"its key goes in the X-Mail-Key header, and the mailbox is %s. Yes, you can connect to it.", app, app, app, mailDemo),
+		"Yes, that's right. Go ahead.",
+	}
+}
+
+// mailDemo is the fake vendor's mailbox that Setup connects.
+const mailDemo = "mb_demo"

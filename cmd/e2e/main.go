@@ -635,8 +635,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			return errors.New("-bench is a case of its own: no -recipe")
 		case task.App == "desk" && !cfg.desk:
 			return errors.New("-bench's desk tasks run on the fake vendor's desk: add -desk")
-		case task.App == "sheets" && cfg.deskKey == "":
-			return errors.New("-bench's sheets tasks need E2E_DESK_KEY: the fake vendor's key, which its spreadsheet takes")
+		case (task.App == "sheets" || task.App == "mail") && cfg.deskKey == "":
+			return fmt.Errorf("-bench's %s tasks need E2E_DESK_KEY: the fake vendor's key, which its %s app takes", task.App, task.App)
 		case task.App != "desk" && (cfg.desk || cfg.invoices):
 			return fmt.Errorf("-bench's %s tasks run on the fake vendor's %s: no -desk or -invoices", task.App, task.App)
 		case cfg.owner != "en":
