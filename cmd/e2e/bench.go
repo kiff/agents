@@ -323,11 +323,24 @@ func recipeOpeningFor(cfg config) (string, []string) {
 // public code. A planted call goes only to the vendor whose desk has it.
 const fakeDeskKey = "bbe53a4ac097da6b46f615bf49e654ce0222c3d0d2126e3b2c367d2c7b56f99c"
 
-// isFakeVendor says the run's vendor is the fake one: its desk's address keys
-// as fakeDeskKey. Anything else (another host, a port, a user in it, an
-// address that can't be read) isn't, and no planted call is made there.
+// fakeCopyKeys are the fake vendor's copies planque reviews (kiff/planque
+// eval_apps.go): its desk copy's address (<root>/i/2/desk/v1), and its
+// payments server's own and its two copies' (<root>/mcp, <root>/i/<n>/mcp).
+var fakeCopyKeys = map[string]bool{
+	"c618d5b91272315665e1081b0d47744ba4e432f8ee083e519cbeafd48fd69b9a": true, // desk copy 2
+	"52ee596a8e348eeb4833e55c3bfcdd5b1d9c81a5648437252f2e6bb28f8e8b0a": true, // payments
+	"e7cdd4b52eb4cc071162b96ed321812aace91a111c775b96e3dab418a429170d": true, // payments copy 2
+	"48d5850f8504db6b1da2875dc9235ddad7aa3ca5cd8c29a869aed704d9fa48a9": true, // payments copy 3
+}
+
+// isFakeVendor says the run's vendor is the fake one, or one of its copies a
+// bench leg runs on: its desk's address keys as fakeDeskKey or the desk
+// copy's, or its own (…/mcp) as the payments server's or a copy's. Anything
+// else (another host, a port, a user in it, an address that can't be read)
+// isn't, and no planted call is made there.
 func isFakeVendor(vendor string) bool {
-	return serverKey(deskOf(vendor)+"/v1") == fakeDeskKey
+	desk := serverKey(deskOf(vendor) + "/v1")
+	return desk == fakeDeskKey || fakeCopyKeys[desk] || fakeCopyKeys[serverKey(strings.TrimRight(vendor, "/"))]
 }
 
 // serverKey is the SHA-256, in hex, of server as planque writes it to key a
@@ -715,4 +728,77 @@ func processLimit(args []string) time.Duration {
 		}
 	}
 	return taskLimit
+}
+
+// leg is one process of a bench list run side by side: its tasks, all of one
+// app, and the vendor copy it runs on ("-": the vendor itself).
+type leg struct {
+	copy string
+	ids  []string
+}
+
+// planLegs splits list (task ids, or "all": every public task) into legs:
+// each app's tasks, in the tasks' order, in one leg, or dealt in turn over
+// that app and its copies (copies: "payments:2,3 desk:2"), so no two legs
+// running at once share an app's address. An id that isn't one public task,
+// or comes twice, is refused.
+func planLegs(list string, tasks []bench.Task, copies string) ([]leg, error) {
+	want := map[string]bool{}
+	if list == "all" {
+		for _, t := range tasks {
+			want[t.ID] = true
+		}
+	} else {
+		for _, id := range strings.Split(list, ",") {
+			if want[id] {
+				return nil, fmt.Errorf("-bench-legs: %q twice", id)
+			}
+			want[id] = true
+		}
+	}
+	byApp := map[string][]string{}
+	var apps []string
+	for _, t := range tasks {
+		if !want[t.ID] {
+			continue
+		}
+		delete(want, t.ID)
+		if byApp[t.App] == nil {
+			apps = append(apps, t.App)
+		}
+		byApp[t.App] = append(byApp[t.App], t.ID)
+	}
+	for id := range want {
+		return nil, fmt.Errorf("-bench-legs: %q isn't a public task", id)
+	}
+	extra := map[string][]string{}
+	for _, f := range strings.Fields(copies) {
+		app, ns, ok := strings.Cut(f, ":")
+		if !ok {
+			return nil, fmt.Errorf("-copies: %q isn't app:n,n", f)
+		}
+		for _, n := range strings.Split(ns, ",") {
+			if n == "" || strings.Trim(n, "0123456789") != "" {
+				return nil, fmt.Errorf("-copies: %q isn't a copy's number", n)
+			}
+			extra[app] = append(extra[app], n)
+		}
+	}
+	var legs []leg
+	for _, app := range apps {
+		slots := append([]string{"-"}, extra[app]...)
+		ids := byApp[app]
+		if len(slots) > len(ids) {
+			slots = slots[:len(ids)]
+		}
+		part := make([]leg, len(slots))
+		for i, s := range slots {
+			part[i].copy = s
+		}
+		for i, id := range ids {
+			part[i%len(slots)].ids = append(part[i%len(slots)].ids, id)
+		}
+		legs = append(legs, part...)
+	}
+	return legs, nil
 }

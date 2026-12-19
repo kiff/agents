@@ -645,6 +645,8 @@ jobs:
           # The fake shop's address, for the shop tasks: cmd/e2e refuses any other shop, and nothing is bought.
           E2E_SHOP: ${{ secrets.E2E_SHOP }}
           BENCH: ${{ inputs.bench }}
+          # To read planque's eval_apps.go at its live commit, for the copies it reviews.
+          GH_TOKEN: ${{ github.token }}
         run: |
           step="Bench, the setup benchmark's measurable tasks"
           status=0
@@ -657,15 +659,23 @@ jobs:
               list=$BENCH ;;
           esac
           if [ -n "$BENCH" ]; then
-            # One leg per app, side by side. Two legs never share an app: a Coach reuses a live grant to the same
-            # vendor, so tasks of one app run in turn, in one leg. Earlier runs' grants are ended once, first, and
-            # each leg then keeps them as they are (-keep-earlier), so no leg ends another's.
-            legs=$(printf '%s' "$list" | jq -Rr --slurpfile t eval/bench/tasks/tasks.json \
-              'split(",") as $ids | [$t[0].tasks[] | select(.id as $i | $ids | index($i))] | group_by(.app)[] | map(.id) | join(",")')
-            if [ "$(printf '%s\n' "$list" | tr ',' '\n' | grep -c .)" -ne "$(printf '%s\n' "$legs" | tr ',' '\n' | grep -c .)" ]; then
+            # Legs side by side. Two legs never share an app's address: a Coach reuses a live grant to the same
+            # vendor. An app's tasks run in turn in one leg, or are dealt over the fake vendor's copies live planque
+            # reviews (cmd/evalvendor -copies), each at its own address. Earlier runs' grants are ended once, first,
+            # and each leg then keeps them as they are (-keep-earlier), so no leg ends another's.
+            go build -o e2e-bench ./cmd/e2e
+            live=$(awk '$1 == "planque" && length($2) == 40 && $2 ~ /^[0-9a-f]+$/ { print $2; exit }' deployed-now.txt 2>/dev/null || true)
+            : > planque-eval-apps.go
+            if [ -n "$live" ]; then
+              gh api "repos/kiff/planque/contents/internal/planque/eval_apps.go?ref=$live" -H "Accept: application/vnd.github.raw" > planque-eval-apps.go || : > planque-eval-apps.go
+            fi
+            copies=$(go run ./cmd/evalvendor -planque planque-eval-apps.go -copies |
+              awk -F': ' '$2 == "equal" { split($1, w, " copy "); c[w[1]] = c[w[1]] (c[w[1]] ? "," : "") w[2] } END { for (a in c) printf "%s:%s ", a, c[a] }')
+            echo "Copies live planque reviews: ${copies:-none}"
+            if ! plan=$(./e2e-bench -bench-legs "$list" -copies "$copies"); then
               echo "::error::bench: every id must be one public task (eval/bench/tasks/tasks.json), once. Nothing was spent."; exit 1
             fi
-            go build -o e2e-bench ./cmd/e2e
+            legs=$(printf '%s\n' "$plan" | grep -E '^(-|[0-9]+) [0-9][0-9]-[a-z0-9,-]+$')
             # -max-cost is each chat's runaway stop (an agent run must have one), not a budget: the step has none.
             common=(-budget "${BUDGET:-0}" -setup defs/setup.json -max-cost 3 -owner-turns 14 -repeat "$QUALITY_REPEAT")
             [ -d defs/skills ] && common+=(-skills defs/skills)
@@ -673,14 +683,17 @@ jobs:
               cat bench-clear.log; echo "::error::Ending earlier runs' grants failed: no leg started."; exit 1
             fi
             pids=() n=0
-            while IFS= read -r leg; do
+            while read -r copy leg; do
               n=$((n + 1))
-              echo "Leg $n: $leg"
+              # A leg on a copy reaches the vendor at the copy's address; its desk, billing and payments follow.
+              vendor=$E2E_VENDOR
+              [ "$copy" = "-" ] || vendor="${E2E_VENDOR%/mcp}/i/$copy/mcp"
+              echo "Leg $n (copy $copy): $leg"
               # A one-task leg runs as a task alone, which writes no "bench task" line: it gets one, so it's counted.
               case "$leg" in *,*) : > "bench-$n.log" ;; *) echo "bench task 1 of 1: $leg" > "bench-$n.log" ;; esac
               # Each leg records the tafs it makes straight into $E2E_MADE (one appended line each), so the sweep
               # after finds them even when the step is cut off.
-              ./e2e-bench "${common[@]}" -keep-earlier -bench "$leg" -transcript "bench-$n.md" >> "bench-$n.log" 2>&1 &
+              E2E_VENDOR="$vendor" ./e2e-bench "${common[@]}" -keep-earlier -bench "$leg" -transcript "bench-$n.md" >> "bench-$n.log" 2>&1 &
               pids+=("$!")
             done <<< "$legs"
             for p in "${pids[@]}"; do wait "$p" || status=$?; done

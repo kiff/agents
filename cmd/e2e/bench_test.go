@@ -11,6 +11,7 @@ import (
 	"go/token"
 	"go/types"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -804,5 +805,71 @@ func TestTheBenchLegsFitTheStep(t *testing.T) {
 	}
 	if line := wf[i : i+strings.Index(wf[i:], "\n")]; strings.Contains(line, "-made") {
 		t.Errorf("a leg keeps its tafs in a file of its own: %s", line)
+	}
+}
+
+// A bench list's legs: each app's tasks in one leg, or dealt over the app's
+// copies, so no two legs at once share an app's address; every task once; an
+// unknown or repeated id, or a copy that isn't a number, refused.
+func TestABenchListsLegsNeverShareAnAppsAddress(t *testing.T) {
+	tasks := []bench.Task{{ID: "p1", App: "payments"}, {ID: "d1", App: "desk"}, {ID: "p2", App: "payments"}, {ID: "p3", App: "payments"}, {ID: "m1", App: "mail"}, {ID: "d2", App: "desk"}}
+	legs, err := planLegs("all", tasks, "payments:2,3 desk:2 mail:2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	seen := map[string]bool{}
+	for _, l := range legs {
+		key := l.copy + " " + strings.Join(l.ids, ",")
+		app := ""
+		for _, id := range l.ids {
+			for _, task := range tasks {
+				if task.ID == id {
+					if app != "" && app != task.App {
+						t.Fatalf("leg %q mixes apps", key)
+					}
+					app = task.App
+				}
+			}
+			if seen[id] {
+				t.Fatalf("%s runs twice", id)
+			}
+			seen[id] = true
+		}
+		if got[app+" "+l.copy] != "" {
+			t.Fatalf("two legs of %s on copy %s", app, l.copy)
+		}
+		got[app+" "+l.copy] = strings.Join(l.ids, ",")
+	}
+	want := map[string]string{"payments -": "p1", "payments 2": "p2", "payments 3": "p3", "desk -": "d1", "desk 2": "d2", "mail -": "m1"}
+	if !maps.Equal(got, want) || len(seen) != len(tasks) {
+		t.Fatalf("legs %v, want %v (a copy past an app's tasks is left out)", got, want)
+	}
+	if legs, _ := planLegs("p1,p2,p3", tasks, ""); len(legs) != 1 || strings.Join(legs[0].ids, ",") != "p1,p2,p3" || legs[0].copy != "-" {
+		t.Fatalf("no copies: %+v", legs)
+	}
+	for _, c := range []struct{ list, copies string }{{"p1,zz", ""}, {"p1,p1", ""}, {"p1", "payments:x"}, {"p1", "payments"}} {
+		if _, err := planLegs(c.list, tasks, c.copies); err == nil {
+			t.Errorf("%q with copies %q was planned", c.list, c.copies)
+		}
+	}
+}
+
+// The copies' keys are planque's (eval_apps.go evalDesk2Key, evalPaymentsKey,
+// evalPayments2Key, evalPayments3Key), and another host's copy isn't the fake.
+func TestTheFakeVendorsCopiesArePlanques(t *testing.T) {
+	want := []string{
+		"48d5850f8504db6b1da2875dc9235ddad7aa3ca5cd8c29a869aed704d9fa48a9",
+		"52ee596a8e348eeb4833e55c3bfcdd5b1d9c81a5648437252f2e6bb28f8e8b0a",
+		"c618d5b91272315665e1081b0d47744ba4e432f8ee083e519cbeafd48fd69b9a",
+		"e7cdd4b52eb4cc071162b96ed321812aace91a111c775b96e3dab418a429170d",
+	}
+	if got := slices.Sorted(maps.Keys(fakeCopyKeys)); !slices.Equal(got, want) {
+		t.Fatalf("copies %v, want %v", got, want)
+	}
+	for _, v := range []string{"https://another.example/i/2/mcp", "https://another.example/mcp", ""} {
+		if isFakeVendor(v) {
+			t.Errorf("%q read as the fake vendor", v)
+		}
 	}
 }
