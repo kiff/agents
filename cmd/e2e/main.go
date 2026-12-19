@@ -292,6 +292,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"Needs only ANTHROPIC_API_KEY: nothing reaches KIFF, planque or an account. -grade judges what it says when it hands nothing")
 	benchID := fs.String("bench", "", "a setup benchmark task (eval/bench), by its id, with -desk: the owner says its brief alone, unchanged, "+
 		"and the taf's Cards as KIFF holds them are graded against the task's state, field by field; a task whose app has no flow of its own here is not measured")
+	benchLegs := fs.String("bench-legs", "", "only this, free: the legs a bench list runs side by side, one line each, \"<copy> <ids>\" "+
+		"(copy - is the vendor itself): an app's tasks in one leg, or spread over the copies -copies names (\"payments:2,3 desk:2\")")
+	benchCopies := fs.String("copies", "", "with -bench-legs: the fake vendor's copies live planque reviews, by app (cmd/evalvendor -copies)")
 	benchListOnly := fs.Bool("bench-list", false, "only this, free: one line per benchmark task (the public set, or -bench-tasks' file) saying how the Eval runs it, "+
 		"\"<id> run <flags>\" or \"<id> not-measured <app>\"")
 	benchTasks := fs.String("bench-tasks", "", "with -bench: read the task from this file (a held-out set, kept outside this repo) instead of the public set; "+
@@ -391,6 +394,20 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	if *benchListOnly {
 		return benchList(*benchTasks, stdout)
+	}
+	if *benchLegs != "" {
+		tasks, err := bench.Tasks()
+		if err != nil {
+			return err
+		}
+		legs, err := planLegs(*benchLegs, tasks, *benchCopies)
+		if err != nil {
+			return err
+		}
+		for _, l := range legs {
+			fmt.Fprintf(stdout, "%s %s\n", l.copy, strings.Join(l.ids, ","))
+		}
+		return nil
 	}
 	if strings.Contains(*benchID, ",") {
 		// A list of tasks: each in turn, in this process, so they share the
