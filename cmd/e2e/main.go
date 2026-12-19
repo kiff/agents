@@ -328,6 +328,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"improve route as the apps do, and nothing reads the chat; it holds when tafs cloud makes the version by itself (handover.go). Needs E2E_KIFF_SESSION")
 	archive := fs.String("archive", "", "only this: archive the test account's one taf whose id starts with this (agt_ and at least 4 more), as the owner's phone "+
 		"(archive.go), a one-off for a taf a run made but never recorded for the sweep. Never Setup's agent. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
+	evalCardsMode := fs.Bool("eval-cards", false, "only this, by hand, on the test stack (E2E_STACK=test): issue the Eval agent's four Cards, "+
+		"production's, pinned in evalcards.go, to chargebacks-eval, an agent holding none; step 1 previews, step 2 (-digest, -contract) submits")
 	cardClassID := fs.String("card-class", "", "only this, by hand (cardclass.go): revise the test account's one Card with this id, in force and held by one agent, "+
 		"to open -class on its -tool grant and change nothing else, as the owner's phone. Without -digest it previews and submits nothing; "+
 		"with -digest and -contract (the two digests the preview printed) it submits exactly that. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
@@ -622,6 +624,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	if *probeGuardExpect != "" {
 		return runProbeGuard(ctx, kiff.APIURL, cfg, *probeGuardExpect, stdout)
+	}
+	if *evalCardsMode {
+		return runEvalCards(ctx, kiff.APIURL, cfg, env("E2E_STACK"), *cardClassDigest, *cardClassContract, stdout)
 	}
 	if *cardClassID != "" {
 		return runCardClass(ctx, kiff.APIURL, cfg, *cardClassID, *cardClassTool, *cardClassClass, countTotal{Limit: *cardClassCount, Window: *cardClassWindow}, *cardClassDigest, *cardClassContract, *cardClassReadBack, stdout)
