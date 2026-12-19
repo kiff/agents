@@ -289,6 +289,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"Needs only ANTHROPIC_API_KEY: nothing reaches KIFF, planque or an account. -grade judges what it says when it hands nothing")
 	benchID := fs.String("bench", "", "a setup benchmark task (eval/bench), by its id, with -desk: the owner says its brief alone, unchanged, "+
 		"and the taf's Cards as KIFF holds them are graded against the task's state, field by field; a task whose app has no flow of its own here is not measured")
+	benchTasks := fs.String("bench-tasks", "", "with -bench: read the task from this file (a held-out set, kept outside this repo) instead of the public set; "+
+		"refused when it shares a task id or a family with the public tasks")
 	recipeFile := fs.String("recipe", "", "a recipe from kiff/tafs (recipes/<id>.md), with -desk: the owner says its words alone, unchanged, "+
 		"then only where the desk is and that Setup may connect; the run goes on to the taf, whose Card -grade checks against the recipe's card")
 	fs.BoolVar(&cfg.improve, "improve", false, "then the improve case (kiff/tafs#107): Setup makes the taf's next version, a trial shows it, the owner switches, and it runs")
@@ -621,7 +623,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		cfg.replay = &r
 	}
 	if *benchID != "" {
-		task, err := benchTaskByID(*benchID)
+		task, err := benchTaskIn(*benchID, *benchTasks)
 		if err != nil {
 			return err
 		}
