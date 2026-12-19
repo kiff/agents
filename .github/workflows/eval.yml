@@ -167,8 +167,9 @@ jobs:
       # The stack it reads (cmd/internal/stack): on test, every binary refuses to start unless each host is the test
       # stack's, from the test environment's variables; on production, none is set and each reads production's.
       E2E_STACK: ${{ inputs.stack || 'production' }}
-      E2E_PLANQUE: ${{ inputs.stack == 'test' && vars.E2E_PLANQUE || '' }}
-      E2E_TAFS_CLOUD: ${{ inputs.stack == 'test' && vars.E2E_TAFS_CLOUD || '' }}
+      # The test stack's addresses are secrets, masked in the public log, never variables.
+      E2E_PLANQUE: ${{ inputs.stack == 'test' && secrets.TEST_E2E_PLANQUE || '' }}
+      E2E_TAFS_CLOUD: ${{ inputs.stack == 'test' && secrets.TEST_E2E_TAFS_CLOUD || '' }}
       # agents-test's function, whose commit tag says what it runs (infra/eval-deployed.sh on test).
       EVAL_AGENTS_FUNCTION: ${{ inputs.stack == 'test' && vars.EVAL_AGENTS_FUNCTION || '' }}
       REPORTS: ${{ inputs.stack == 'test' && vars.EVAL_REPORTS || 'kiff-agents-eval-reports' }}
@@ -357,7 +358,7 @@ jobs:
         # never production's: a role secret set wrong stops here, before anything spends.
         if: inputs.stack == 'test'
         env:
-          WANT: ${{ vars.EVAL_TEST_ACCOUNT }}
+          WANT: ${{ inputs.stack == 'test' && secrets.TEST_EVAL_TEST_ACCOUNT || '' }}
         run: |
           got=$(aws sts get-caller-identity --query Account --output text 2>/dev/null || true)
           if [ -z "$WANT" ] || [ "$got" != "$WANT" ]; then
