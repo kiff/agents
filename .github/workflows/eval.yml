@@ -1179,6 +1179,13 @@ jobs:
         run: |
           echo "::error::Repeat $REPEAT isn't the bar's 1: its checks are in the report, and this run doesn't count for the Upgrade gate."
           exit 1
+      - name: A run on the test stack doesn't count for the Upgrade gate
+        # It measured the test stack's services, not production's: it ends red, whatever its checks said, as a run at
+        # another repeat does, so kiff/tafs' gate and the follow can pass it over by this step. Read its report for them.
+        if: always() && inputs.stack == 'test'
+        run: |
+          echo "::error::The test stack: its checks are in the report, and this run doesn't count for the Upgrade gate."
+          exit 1
       - name: A run of some cases doesn't count for the Upgrade gate
         # Each case ran under its cap, and the rest didn't run: whatever their checks said, the gate needs every
         # suite's verdict (the plan above).

@@ -277,6 +277,20 @@ func TestATestRunNeverCountsForProductionsGate(t *testing.T) {
 			t.Errorf("a secret is read as %q, past the stack's switch", form)
 		}
 	}
+	// The test stack's own "doesn't count" step ends a test run red, and the follow passes test runs over by title
+	// and by that step, so a test run on main never stands for what production measured.
+	if !strings.Contains(steps["A run on the test stack doesn't count for the Upgrade gate"], "if: always() && inputs.stack == 'test'") {
+		t.Error("no step ends a test run as not counting")
+	}
+	follow, err := os.ReadFile("../../.github/workflows/eval-follow.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`contains(", stack test")`, `.name == "A run on the test stack doesn't count for the Upgrade gate"`} {
+		if !strings.Contains(string(follow), want) {
+			t.Errorf("the follow doesn't pass test runs over by %s", want)
+		}
+	}
 	// The test role answers for the test stack's account before anything spends.
 	if !strings.Contains(steps["The test role is the test stack's account"], "aws sts get-caller-identity") {
 		t.Error("no read-back of the test role's account")
