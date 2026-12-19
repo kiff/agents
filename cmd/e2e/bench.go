@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kiff/agents/tool/kiff"
 	"io"
 	"net/http"
 	"net/url"
@@ -69,6 +70,10 @@ func benchFacts(app, vendor string) ([]string, bool) {
 		return paymentsFacts(vendor), true
 	case "sheets":
 		return sheetsFacts(vendor), true
+	case "mail":
+		return mailFacts(vendor), true
+	case "billing":
+		return billingFacts(vendor), true
 	}
 	return nil, false
 }
@@ -386,6 +391,21 @@ func sheetsFacts(vendor string) []string {
 // sheetsDemo is the fake vendor's spreadsheet that Setup connects.
 const sheetsDemo = "sh_demo"
 
+// mailFacts is what a mail task's owner says when Coach asks: where their
+// mail app is, its description and key header, which mailbox, their consent,
+// then agreement. Never a figure, a window or a limit.
+func mailFacts(vendor string) []string {
+	app := vendorRoot(vendor) + "/mail"
+	return []string{
+		fmt.Sprintf("Our mail app is at %s: its API is described at %s/openapi.json, its operations start at %s/v1, "+
+			"its key goes in the X-Mail-Key header, and the mailbox is %s. Yes, you can connect to it.", app, app, app, mailDemo),
+		"Yes, that's right. Go ahead.",
+	}
+}
+
+// mailDemo is the fake vendor's mailbox that Setup connects.
+const mailDemo = "mb_demo"
+
 // benchList is -bench-list: one line per task of the public set, or of the
 // held-out file, saying how the Eval runs it. A task whose app has a flow
 // here reads "<id> run <flags>" (the desk's needs -desk); any other reads
@@ -473,4 +493,29 @@ func benchRunArgs(args []string, t bench.Task) []string {
 		out = append(out, "-desk")
 	}
 	return out
+}
+
+// billingFacts is what a billing task's owner says when Coach asks: where
+// their billing app is, its description and key header, their consent, then
+// agreement. Never a figure, a window or a limit (the -invoices owner's
+// limits are that case's, not a benchmark's).
+func billingFacts(vendor string) []string {
+	app := billingOf(vendor)
+	return []string{
+		fmt.Sprintf("Our billing app is at %s: its API is described at %s/openapi.json, its operations start at %s/v1, "+
+			"and its key goes in the X-Billing-Key header. Yes, you can connect to it.", app, app, app),
+		"Yes, that's right. Go ahead.",
+	}
+}
+
+// plant makes a benchmark task's planted calls as the taf: its key claimed
+// (claimTafKey), tool/kiff's Client built with it, and runPlanted told
+// whether the run's vendor is the fake one by its fixed key. A key it can't
+// claim is a line, never a call made some other way.
+func (t *test) plant(ctx context.Context, tafID, draftID string, tools []grantTool) []string {
+	key, err := t.claimTafKey(ctx, tafID, draftID)
+	if err != nil {
+		return []string{"no planted call made: " + err.Error()}
+	}
+	return runPlanted(ctx, kiff.New(kiff.URL, key, t.hc), *t.cfg.bench, tools, isFakeVendor(t.cfg.vendor))
 }

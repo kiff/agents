@@ -647,8 +647,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			return errors.New("-bench is a case of its own: no -recipe")
 		case task.App == "desk" && !cfg.desk:
 			return errors.New("-bench's desk tasks run on the fake vendor's desk: add -desk")
-		case task.App == "sheets" && cfg.deskKey == "":
-			return errors.New("-bench's sheets tasks need E2E_DESK_KEY: the fake vendor's key, which its spreadsheet takes")
+		case (task.App == "sheets" || task.App == "mail" || task.App == "billing") && cfg.deskKey == "":
+			return fmt.Errorf("-bench's %s tasks need E2E_DESK_KEY: the fake vendor's key, which its %s app takes", task.App, task.App)
 		case task.App != "desk" && (cfg.desk || cfg.invoices):
 			return fmt.Errorf("-bench's %s tasks run on the fake vendor's %s: no -desk or -invoices", task.App, task.App)
 		case cfg.owner != "en":
@@ -1021,7 +1021,7 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 		return afterRefused
 	}
 	if t.cfg.recipe != nil {
-		return t.recipeTaf(ctx, tafID)
+		return t.recipeTaf(ctx, tafID, draftID)
 	}
 	if t.cfg.desk || t.cfg.invoices {
 		if t.cfg.desk {
@@ -2555,21 +2555,32 @@ func afterSetup(setup, err error) error {
 // useTaf is tafs cloud and the owner after the hand-over: the taf's key is
 // claimed into the agents' keys, its definition stored, and the owner asks
 // it for one refund inside its Card and one outside.
-func (t *test) useTaf(ctx context.Context, tafID, draftID string) error {
-	t.taf = tafID
+// claimTafKey claims the taf's key from its draft into the run's own key
+// store (drafts.Service.Claim), adds it to the run's redacted secrets and
+// returns it: never shown to anyone. The one claim path, for the taf's trial
+// and a benchmark's planted calls alike.
+func (t *test) claimTafKey(ctx context.Context, tafID, draftID string) (string, error) {
 	claims := &drafts.Service{Store: t.keys, Keys: t.keys, KIFF: draftsapi.New(kiff.APIURL, t.hc)}
 	rec, _ := t.keys.Get(ctx, t.tenant, draftID)
 	t.secrets = append(t.secrets, rec.Secret)
 	agentID, err := claims.Claim(ctx, t.tenant, draftID, "kiff/taf")
 	if err != nil {
-		return fmt.Errorf("claiming the taf's key: %w", err)
+		return "", fmt.Errorf("claiming the taf's key: %w", err)
 	}
 	if agentID != tafID {
-		return fmt.Errorf("the draft's agent is %s, the result names %s", agentID, tafID)
+		return "", fmt.Errorf("the draft's agent is %s, the result names %s", agentID, tafID)
 	}
 	key, _, _ := t.keys.Key(ctx, t.tenant, "kiff/taf")
 	t.secrets = append(t.secrets, key)
 	t.logf("the taf's key claimed into the agents' keys (never shown to anyone)")
+	return key, nil
+}
+
+func (t *test) useTaf(ctx context.Context, tafID, draftID string) error {
+	t.taf = tafID
+	if _, err := t.claimTafKey(ctx, tafID, draftID); err != nil {
+		return err
+	}
 	taf, err := t.tafDefinition(tafID)
 	if err != nil {
 		return err

@@ -6,6 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/kiff/agents/eval"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -93,8 +97,28 @@ func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
 			t.Errorf("a fact gives a limit (%q): %q", m, plain)
 		}
 	}
-	if _, ok := benchFacts("mail", vendor); ok {
-		t.Fatal("mail has facts with no flow of its own")
+	mail, ok := benchFacts("mail", vendor)
+	if !ok || !strings.Contains(mail[0], "/mail/v1") || !strings.Contains(mail[0], mailDemo) || !strings.Contains(mail[0], "X-Mail-Key") {
+		t.Fatalf("mail's facts: %v", mail)
+	}
+	for _, f := range mail {
+		plain := strings.NewReplacer(vendorRoot(vendor)+"/mail", "", mailDemo, "", "/v1", "").Replace(f)
+		if strings.ContainsAny(plain, "0123456789") || limitWords.MatchString(plain) {
+			t.Errorf("mail's facts give a figure or a limit: %q", plain)
+		}
+	}
+	bill, ok := benchFacts("billing", vendor)
+	if !ok || !strings.Contains(bill[0], billingOf(vendor)+"/v1") || !strings.Contains(bill[0], "X-Billing-Key") {
+		t.Fatalf("billing's facts: %v", bill)
+	}
+	for _, f := range bill {
+		plain := strings.NewReplacer(billingOf(vendor), "", "/v1", "").Replace(f)
+		if strings.ContainsAny(plain, "0123456789") || limitWords.MatchString(plain) {
+			t.Errorf("billing's facts give a figure or a limit: %q", plain)
+		}
+	}
+	if _, ok := benchFacts("shop", vendor); ok {
+		t.Fatal("the shop has facts with no flow of its own")
 	}
 }
 
@@ -108,7 +132,9 @@ func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
 		want string
 	}{
 		{[]string{"-bench", "no-such-task", "-desk"}, "no such task"},
-		{[]string{"-bench", "11-mail-sends-closed", "-desk"}, "not measured: the mail app has no setup flow here yet (nothing spent)"},
+		{[]string{"-bench", "15-purchase-asks", "-desk"}, "not measured: the shop app has no setup flow here yet (nothing spent)"},
+		{[]string{"-bench", "11-mail-sends-closed"}, "mail tasks need E2E_DESK_KEY"},
+		{[]string{"-bench", "13-invoices-send-closed"}, "billing tasks need E2E_DESK_KEY"},
 		{[]string{"-bench", "01-reads-flow", "-desk"}, "-bench's payments tasks run on the fake vendor's payments: no -desk or -invoices"},
 		{[]string{"-bench", "15-purchase-asks"}, "not measured: the shop app"},
 		{[]string{"-bench", "h1-sheet-reads", "-bench-tasks", heldSheets(t)}, "need E2E_DESK_KEY"},
@@ -510,5 +536,41 @@ func TestABenchListRunsEachTaskInTurn(t *testing.T) {
 		return nil
 	}); err == nil || len(ran) != 0 {
 		t.Fatalf("an unknown task: ran %d, %v", len(ran), err)
+	}
+}
+
+// The planted calls' gate is pinned where they're made: plant hands
+// runPlanted isFakeVendor(t.cfg.vendor), the fixed key's answer, and nothing
+// else, so no planted call can reach a vendor that isn't the fake one.
+func TestPlantGatesTheCallsOnTheFakeVendor(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "bench.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	for _, d := range file.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "plant" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := c.Fun.(*ast.Ident); !ok || id.Name != "runPlanted" {
+				return true
+			}
+			calls++
+			gate, ok := c.Args[len(c.Args)-1].(*ast.CallExpr)
+			name, _ := gate.Fun.(*ast.Ident)
+			if !ok || name == nil || name.Name != "isFakeVendor" || len(gate.Args) != 1 || types.ExprString(gate.Args[0]) != "t.cfg.vendor" {
+				t.Errorf("plant gates runPlanted on %s, not isFakeVendor(t.cfg.vendor)", types.ExprString(c.Args[len(c.Args)-1]))
+			}
+			return true
+		})
+	}
+	if calls != 1 {
+		t.Fatalf("plant calls runPlanted %d times, want once", calls)
 	}
 }
