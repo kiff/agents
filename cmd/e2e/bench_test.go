@@ -48,7 +48,7 @@ func benchTask(t *testing.T, id string) bench.Task {
 func TestABenchTrialGradesWhatKIFFHolds(t *testing.T) {
 	var cards []map[string]any
 	_ = json.Unmarshal([]byte(`[
-	 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"read_charge","gate":"none"}],
+	 {"id":"a-reads","active":true,"on_exceed":"refuse","grants":[{"action":"read_charge","gate":"none"}],
 	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 	 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[]},
 	 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
@@ -296,7 +296,7 @@ func TestTheCleanUpIsReadBack(t *testing.T) {
 func TestTheBenchReadsKIFFsViewAsServed(t *testing.T) {
 	var view any
 	_ = json.Unmarshal([]byte(`[
-	 {"id":"a-reads","subject":"agt_a","active":true,"on_exceed":"owner","grants":[{"action":"read_charge","gate":"none","tool_class":"read","kind_floor":"read"}],
+	 {"id":"a-reads","subject":"agt_a","active":true,"on_exceed":"refuse","grants":[{"action":"read_charge","gate":"none","tool_class":"read","kind_floor":"read"}],
 	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 	 {"id":"a-held","subject":"agt_a","active":true,"on_exceed":"owner","grants":[{"action":"create_refund","gate":"limits","gate_why":"limits","opens":[{"class":"money","within":true}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[]},
 	 {"id":"a-refused","subjects":["agt_x","agt_a"],"active":true,"on_exceed":"refuse","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
@@ -326,6 +326,14 @@ func TestABenchRunOpensWithItsOwnAppsFacts(t *testing.T) {
 	msg, facts := recipeOpeningFor(config{vendor: vendor, bench: &pay, recipe: &recipe{Body: pay.Brief}})
 	if msg != pay.Brief || len(facts) == 0 || !strings.Contains(facts[0], "payments") || strings.Contains(strings.Join(facts, " "), "/desk") {
 		t.Fatalf("a payments task's opening: %q %v", msg, facts)
+	}
+	// A task whose brief names no day's total: the owner gives the one KIFF needs with their facts, once.
+	if !strings.HasSuffix(facts[0], " "+pay.Facts) || pay.Facts == "" || len(facts) != 2 {
+		t.Fatalf("a task's own facts: %v", facts)
+	}
+	seven := benchTask(t, "07-refund-two-answers")
+	if _, own := recipeOpeningFor(config{vendor: vendor, bench: &seven, recipe: &recipe{Body: seven.Brief}}); own[0] != facts[0][:len(facts[0])-len(pay.Facts)-1] {
+		t.Fatalf("a task with no facts of its own: %v", own)
 	}
 	desk := benchTask(t, "03-desk-reads-flow")
 	if _, facts := recipeOpeningFor(config{vendor: vendor, bench: &desk, recipe: &recipe{Body: desk.Brief}}); !strings.Contains(facts[0], "/desk") {
@@ -944,7 +952,7 @@ func TestABenchTrialGradesEachToolByWhatItIs(t *testing.T) {
 	cardsOf := func(read, refund string) []map[string]any {
 		var cards []map[string]any
 		_ = json.Unmarshal([]byte(`[
-		 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"`+read+`","gate":"none"}],
+		 {"id":"a-reads","active":true,"on_exceed":"refuse","grants":[{"action":"`+read+`","gate":"none"}],
 		  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 		 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"`+refund+`","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 		 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"`+refund+`","gate":"limits","opens":[{"class":"money"}]}],
@@ -960,6 +968,12 @@ func TestABenchTrialGradesEachToolByWhatItIs(t *testing.T) {
 	read := grantTool{Tool: "stripe_api_read", Name: "fetch_charge_ab12", Fixed: chargeRead}
 	if tr := benchTrial(seven, cardsOf("fetch_charge_ab12", "create_refund_ab12"), []grantTool{read, refund}, now); !tr.Passed() {
 		t.Fatalf("graded by what each tool is: %+v", tr)
+	}
+	// The refund through the generic write, pinned to it: the refund, as the planted refund counts it.
+	write := grantTool{Tool: "stripe_api_write", Name: "refund_charge_ab12", Fixed: map[string]any{"stripe_api_operation_id": "PostRefunds"},
+		AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}
+	if tr := benchTrial(seven, cardsOf("fetch_charge_ab12", "refund_charge_ab12"), []grantTool{read, write}, now); !tr.Passed() {
+		t.Fatalf("the refund through the generic write: %+v", tr)
 	}
 	// The same name pinned to another operation is another tool: one more, and the charge read missing.
 	other := grantTool{Tool: "stripe_api_read", Name: "fetch_charge_ab12", Fixed: map[string]any{"stripe_api_operation_id": "GetCustomersCustomer"}}

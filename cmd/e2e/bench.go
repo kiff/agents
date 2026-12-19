@@ -66,9 +66,11 @@ func benchActions(tools []grantTool) map[string]string {
 }
 
 // pinnedOps are the bench's names for the operations a generic tool is pinned
-// to, by tool and operation: the fake payments server's one reviewed read.
+// to, by tool and operation: the fake payments server's one reviewed read,
+// and its refund through the generic write (as the planted refund counts it).
 var pinnedOps = map[string]string{
 	"stripe_api_read/GetChargesCharge": "read_charge",
+	"stripe_api_write/PostRefunds":     "create_refund",
 }
 
 // pinnedOp is the operation a generic tool is pinned to (a fixed argument
@@ -373,6 +375,9 @@ func recipeOpeningFor(cfg config) (string, []string) {
 			at = cfg.shop
 		}
 		facts, _ := benchFacts(b.App, at)
+		if b.Facts != "" && len(facts) > 0 {
+			facts = append([]string{facts[0] + " " + b.Facts}, facts[1:]...)
+		}
 		return b.Brief, facts
 	}
 	return recipeOpening(*cfg.recipe, deskOf(cfg.vendor))
