@@ -601,9 +601,10 @@ EOF
 )"
 # On the test stack the Eval reads which commit its agents function runs from
 # that function's commit tag (infra/eval-deployed.sh), so its role may also
-# read that one function's details. Production's reads it from the deploy runs.
+# list that one function's tags, and nothing else of it (not its settings or
+# code). Production's reads it from the deploy runs.
 EVAL_READS=""
-[ "$STACK" = production ] || EVAL_READS=',{"Effect":"Allow","Action":"lambda:GetFunction","Resource":"'"$ARN_FN"'"}'
+[ "$STACK" = production ] || EVAL_READS=',{"Effect":"Allow","Action":"lambda:ListTags","Resource":"'"$ARN_FN"'"}'
 aws iam put-role-policy --role-name "$EVAL_ROLE" --policy-name eval-reports --policy-document \
   '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::'"$REPORTS"'/reports/*"}'"$EVAL_READS"']}'
 echo "eval role: set it as the secret AWS_EVAL_ROLE: aws iam get-role --role-name $EVAL_ROLE --query Role.Arn --output text | gh secret set AWS_EVAL_ROLE --repo kiff/agents" >&2
