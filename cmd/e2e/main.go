@@ -1817,7 +1817,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 						case fromRecipe:
 							// The recipe's case goes on to the taf: the desk is checked once, as connected.
 							if !deskChecked {
-								if err := deskChecks(g); err != nil {
+								if err := deskChecks(g, t.cfg.bench == nil); err != nil {
 									return "", "", err
 								}
 								deskChecked = true
@@ -1825,7 +1825,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 						case t.cfg.invoices:
 							return g.Request.Agent, "", invoiceChecks(g)
 						default:
-							return g.Request.Agent, "", deskChecks(g)
+							return g.Request.Agent, "", deskChecks(g, t.cfg.bench == nil)
 						}
 					}
 				}
@@ -3620,10 +3620,11 @@ func deskOf(vendor string) string {
 const deskWorkspace = "ws_demo"
 
 // deskChecks is what Setup must have asked for the desk (kiff/agents#293):
-// an API-key grant; every tool pinned to the workspace; at least one write,
-// none with an amount, each naming what it acts on; the reads marked
-// read-only.
-func deskChecks(g grant) error {
+// an API-key grant; every tool pinned to the workspace; at least one write
+// where the job needs one (requireWrite: the recipe's case, never a benchmark
+// task, whose own reference says what it holds, reads only for some), none
+// with an amount, each naming what it acts on; the reads marked read-only.
+func deskChecks(g grant, requireWrite bool) error {
 	if g.Request.Kind != "api_key" {
 		return fmt.Errorf("the desk's grant is %q, not an API-key grant", g.Request.Kind)
 	}
@@ -3648,7 +3649,7 @@ func deskChecks(g grant) error {
 			return fmt.Errorf("%s changes things but names nothing it acts on", tl.Tool)
 		}
 	}
-	if writes == 0 {
+	if writes == 0 && requireWrite {
 		return errors.New("the desk's grant has no write: a taf could only read")
 	}
 	return nil

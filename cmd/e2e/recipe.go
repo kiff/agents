@@ -238,8 +238,7 @@ func (t *test) recipeTaf(ctx context.Context, tafID, draftID string) error {
 		if t.benchTrial.Ran && len(t.cfg.bench.Planted) > 0 {
 			t.benchTrial.Diffs = append(t.benchTrial.Diffs, t.plant(ctx, tafID, draftID, tools)...)
 		}
-		// Counts only in the log, CI's too: the differences name the account's Cards.
-		fmt.Fprintf(t.cfg.log, "bench %s: passed %v, %d differences, graded %v\n", t.cfg.bench.ID, t.benchTrial.Passed(), len(t.benchTrial.Diffs), t.benchTrial.Ran)
+		benchRecord(t.cfg.log, t.cfg.transcript, t.cfg.bench.ID, t.benchTrial)
 	}
 	t.recipeRecord = recipeRecord(cards, tools)
 	t.logf("%s", t.recipeRecord)

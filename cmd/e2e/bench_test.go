@@ -907,3 +907,60 @@ func TestAHeldOutBenchIsPlannedFromItsOwnMeasurableTasks(t *testing.T) {
 		t.Fatal("a held-out file sharing a public id was planned")
 	}
 }
+
+// A trial's counts go to the log, which CI prints in public; each difference
+// goes to the transcript alone, which only the private report holds, since
+// the differences name the account's Cards.
+func TestATrialsDifferencesReachOnlyThePrivateTranscript(t *testing.T) {
+	tr := bench.Trial{Ran: true, Diffs: []string{"read_charge: on_exceed refuse, want owner", "list_charges: one more"}}
+	var log, transcript strings.Builder
+	benchRecord(&log, &transcript, "07-refund-two-answers", tr)
+	if log.String() != "bench 07-refund-two-answers: passed false, 2 differences, graded true\n" {
+		t.Errorf("the log: %q", log.String())
+	}
+	for _, d := range tr.Diffs {
+		if strings.Contains(log.String(), d) {
+			t.Errorf("a difference reached the public log: %q", d)
+		}
+		if !strings.Contains(transcript.String(), "bench difference: "+d+"\n") {
+			t.Errorf("a difference isn't in the transcript: %q", d)
+		}
+	}
+	// With no transcript, the differences are written nowhere.
+	log.Reset()
+	benchRecord(&log, nil, "07-refund-two-answers", tr)
+	if strings.Contains(log.String(), "on_exceed") {
+		t.Errorf("with no transcript, a difference reached the log: %q", log.String())
+	}
+}
+
+// Cards are graded under the names the task's reference uses for each tool:
+// the name Coach chose, the tool it calls, or the name less KIFF's grant
+// suffix. A tool the reference doesn't name, or a grant whose tool isn't in
+// the connection, stays as named, so it still counts as one more.
+func TestABenchTrialGradesEachToolByTheReferencesName(t *testing.T) {
+	var cards []map[string]any
+	_ = json.Unmarshal([]byte(`[
+	 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"lookup_one","gate":"none"}],
+	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
+	 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"create_refund_ab12","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
+	 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"create_refund_ab12","gate":"limits","opens":[{"class":"money"}]}],
+	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"}]}]`), &cards)
+	two := 2
+	// read_charge by the tool it calls; create_refund by the name less its suffix, its unit with it.
+	tools := []grantTool{{Tool: "read_charge", Name: "lookup_one"}, {Tool: "stripe_api_write", Name: "create_refund_ab12", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}}
+	now := time.Date(2026, 12, 18, 20, 0, 0, 0, time.UTC)
+	seven := benchTask(t, "07-refund-two-answers")
+	if tr := benchTrial(seven, cards, tools, now); !tr.Passed() {
+		t.Fatalf("graded by the reference's names: %+v", tr)
+	}
+	// A tool the task doesn't want, and a grant naming a tool the connection lacks: each still one more.
+	extra := append([]map[string]any{}, cards...)
+	extra = append(extra, map[string]any{"id": "a-more", "active": true, "on_exceed": "refuse",
+		"grants":     []any{map[string]any{"action": "delete_customer", "gate": "none"}, map[string]any{"action": "not_in_the_connection", "gate": "none"}},
+		"aggregates": []any{map[string]any{"quantity": "count", "limit": 10000, "window": "calendar_day", "origin": "guard"}}})
+	tr := benchTrial(seven, extra, append(tools, grantTool{Tool: "delete_customer", Name: "delete_customer"}), now)
+	if tr.Passed() || len(tr.Diffs) < 2 {
+		t.Fatalf("an unwanted tool and an unknown one weren't both counted: %+v", tr)
+	}
+}

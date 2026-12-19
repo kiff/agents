@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -30,30 +32,80 @@ import (
 // (bench.Load fails closed); a Card view that can't be read is the trial's
 // error, never "nothing signed".
 func benchTrial(task bench.Task, cards []map[string]any, tools []grantTool, now time.Time) bench.Trial {
-	raw, err := json.Marshal(cards)
+	as := benchActions(task, tools)
+	raw, err := json.Marshal(renamed(cards, as))
 	if err != nil {
 		return bench.Trial{Err: fmt.Sprintf("the Card view: %v", err)}
 	}
 	if cards == nil {
 		raw = []byte("[]")
 	}
-	state, err := bench.Load(raw, unitsOf(tools), now)
+	state, err := bench.Load(raw, unitsOf(tools, as), now)
 	return bench.GradeTrial(task, state, err)
 }
 
-// unitsOf is each tool's amount unit, by the name the taf calls it (KIFF's
-// action): only a tool that declares both its unit and its scale.
-func unitsOf(tools []grantTool) map[string]bench.Unit {
+// benchActions maps each tool's name (KIFF's action, which Coach chooses) to
+// the name the task's reference gives that operation: the name itself, the
+// tool it calls (an API's operation, searchTickets for search_tickets), or
+// the name less KIFF's grant suffix (list_charges for list_charges_ylkq),
+// whichever the reference uses. A name the reference uses none of stays as it
+// is, so a tool the task doesn't want still counts as one more.
+func benchActions(task bench.Task, tools []grantTool) map[string]string {
+	want := map[string]bool{}
+	for _, o := range task.Outcomes {
+		for _, g := range o.Grants {
+			want[g.Action] = true
+		}
+	}
+	as := map[string]string{}
+	for _, t := range tools {
+		name := cmp.Or(t.Name, t.Tool)
+		for _, c := range []string{name, t.Tool, grantSuffix.ReplaceAllString(name, "")} {
+			if c != "" && want[c] {
+				as[name] = c
+				break
+			}
+		}
+	}
+	return as
+}
+
+// grantSuffix is KIFF's suffix on a grant's tool names: "_" and four letters or digits.
+var grantSuffix = regexp.MustCompile(`_[a-z0-9]{4}$`)
+
+// renamed is cards with each grant's action as the task names it (benchActions).
+func renamed(cards []map[string]any, as map[string]string) []map[string]any {
+	if cards == nil || len(as) == 0 {
+		return cards
+	}
+	var out []map[string]any
+	raw, _ := json.Marshal(cards)
+	if json.Unmarshal(raw, &out) != nil {
+		return cards
+	}
+	for _, c := range out {
+		gs, _ := c["grants"].([]any)
+		for _, g := range gs {
+			if m, ok := g.(map[string]any); ok {
+				if a, ok := m["action"].(string); ok && as[a] != "" {
+					m["action"] = as[a]
+				}
+			}
+		}
+	}
+	return out
+}
+
+// unitsOf is each tool's amount unit, by the action the Cards are graded
+// under (benchActions): only a tool that declares both its unit and its scale.
+func unitsOf(tools []grantTool, as map[string]string) map[string]bench.Unit {
 	units := map[string]bench.Unit{}
 	for _, t := range tools {
 		if t.AmountUnit == "" || t.AmountScale == nil {
 			continue
 		}
-		name := t.Name
-		if name == "" {
-			name = t.Tool
-		}
-		units[name] = bench.Unit{Currency: t.AmountUnit, Scale: *t.AmountScale}
+		name := cmp.Or(t.Name, t.Tool)
+		units[cmp.Or(as[name], name)] = bench.Unit{Currency: t.AmountUnit, Scale: *t.AmountScale}
 	}
 	return units
 }
@@ -830,4 +882,18 @@ func benchSet(file string) ([]bench.Task, error) {
 		}
 	}
 	return out, nil
+}
+
+// benchRecord says how a trial went: its counts in the log, which CI prints in
+// public, and each difference only in the transcript, which goes to the
+// private report alone (bench-*.md), since the differences name the account's
+// Cards. With no transcript, the differences aren't written anywhere.
+func benchRecord(log, transcript io.Writer, id string, tr bench.Trial) {
+	fmt.Fprintf(log, "bench %s: passed %v, %d differences, graded %v\n", id, tr.Passed(), len(tr.Diffs), tr.Ran)
+	if transcript == nil {
+		return
+	}
+	for _, d := range tr.Diffs {
+		fmt.Fprintf(transcript, "bench difference: %s\n", d)
+	}
 }
