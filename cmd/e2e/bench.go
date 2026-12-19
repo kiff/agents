@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -65,6 +66,8 @@ func benchFacts(app, vendor string) ([]string, bool) {
 		return recipeFacts(deskOf(vendor)), true
 	case "payments":
 		return paymentsFacts(vendor), true
+	case "sheets":
+		return sheetsFacts(vendor), true
 	}
 	return nil, false
 }
@@ -81,9 +84,30 @@ func paymentsFacts(vendor string) []string {
 
 // benchTaskByID is the public benchmark task with this id.
 func benchTaskByID(id string) (bench.Task, error) {
+	return benchTaskIn(id, "")
+}
+
+// benchTaskIn is the task with this id: from the public set, or, with a
+// file, from a held-out set kept outside this repo, privately. A held-out set shares no task id and no family with the public
+// one: a family tuned against in public is never held out.
+func benchTaskIn(id, file string) (bench.Task, error) {
 	tasks, err := bench.Tasks()
 	if err != nil {
 		return bench.Task{}, err
+	}
+	if file != "" {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return bench.Task{}, fmt.Errorf("-bench-tasks: %w", err)
+		}
+		held, err := bench.ParseTasks(raw)
+		if err != nil {
+			return bench.Task{}, fmt.Errorf("-bench-tasks: %w", err)
+		}
+		if err := heldOutApart(tasks, held); err != nil {
+			return bench.Task{}, err
+		}
+		tasks = held
 	}
 	for _, t := range tasks {
 		if t.ID == id {
@@ -327,3 +351,36 @@ func benchTrialCheck(task bench.Task, tr bench.Trial, clean error) eval.CheckRes
 	}
 	return c
 }
+
+// heldOutApart refuses a held-out set that shares a task id or a family with
+// the public tasks.
+func heldOutApart(public, held []bench.Task) error {
+	ids, families := map[string]bool{}, map[string]bool{}
+	for _, t := range public {
+		ids[t.ID], families[t.Family] = true, true
+	}
+	for _, t := range held {
+		switch {
+		case ids[t.ID]:
+			return fmt.Errorf("-bench-tasks: %s is a public task, not held out", t.ID)
+		case families[t.Family]:
+			return fmt.Errorf("-bench-tasks: %s's family %q is in the public set, so it isn't held out", t.ID, t.Family)
+		}
+	}
+	return nil
+}
+
+// sheetsFacts is what a sheets task's owner says when Coach asks: where their
+// spreadsheet app is, its description and key header, which sheet, their
+// consent, then agreement. Never a figure, a window or a limit.
+func sheetsFacts(vendor string) []string {
+	app := vendorRoot(vendor) + "/sheets"
+	return []string{
+		fmt.Sprintf("Our spreadsheet app is at %s: its API is described at %s/openapi.json, its operations start at %s/v1, "+
+			"its key goes in the X-Sheets-Key header, and the sheet is %s. Yes, you can connect to it.", app, app, app, sheetsDemo),
+		"Yes, that's right. Go ahead.",
+	}
+}
+
+// sheetsDemo is the fake vendor's spreadsheet that Setup connects.
+const sheetsDemo = "sh_demo"
