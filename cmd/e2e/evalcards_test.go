@@ -36,12 +36,19 @@ func fakeEvalCardsKIFF(t *testing.T, held bool) (*testaccount.Client, *int, *int
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"mandates": list})
 		case "POST /v1/me/agent-drafts/preview":
+			var b map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			if !namesTheAgent(b) {
+				// As KIFF: "card 0: subject: agents: agent id must be 1–200 characters".
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			*previews++
 			_ = json.NewEncoder(w).Encode(map[string]any{"cards": evalCards, "openings_digest": "open-digest-1", "contract_digest": "contract-digest-1"})
 		case "POST /v1/me/agent-drafts":
 			var b map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&b)
-			if b["openings_digest"] != "open-digest-1" || b["contract_digest"] != "contract-digest-1" || b["agent_id"] != evalCardsAgent {
+			if b["openings_digest"] != "open-digest-1" || b["contract_digest"] != "contract-digest-1" || b["agent_id"] != evalCardsAgent || !namesTheAgent(b) {
 				w.WriteHeader(http.StatusConflict)
 				return
 			}
@@ -147,4 +154,18 @@ func TestTheEvalCardsJobRunsOnTheTestStack(t *testing.T) {
 	if strings.Contains(s, "test-account-2") || strings.Count(s, "type: string") != 2 {
 		t.Error("e2e-eval-cards.yml shares the Eval's group, or takes inputs beyond the two digests")
 	}
+}
+
+// namesTheAgent says whether every Card of a draft body names chargebacks-eval as its subject, as KIFF requires.
+func namesTheAgent(b map[string]any) bool {
+	cards, _ := b["cards"].([]any)
+	if len(cards) == 0 {
+		return false
+	}
+	for _, c := range cards {
+		if m, _ := c.(map[string]any); m == nil || m["subject"] != evalCardsAgent {
+			return false
+		}
+	}
+	return true
 }

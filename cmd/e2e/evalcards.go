@@ -103,9 +103,12 @@ func evalCardsOn(ctx context.Context, kiffc *testaccount.Client, digest, contrac
 			return fmt.Errorf("%s already holds Card %v: -eval-cards issues to an agent with none, and changes nothing it holds", evalCardsAgent, c["id"])
 		}
 	}
+	// Each Card names the agent it's for, as KIFF's draft takes it.
 	cards := make([]any, len(evalCards))
 	for i, c := range evalCards {
-		cards[i] = c
+		card := asJSON(c).(map[string]any)
+		card["subject"] = evalCardsAgent
+		cards[i] = card
 	}
 	body := map[string]any{"agent_id": evalCardsAgent, "label": "Eval (test stack)", "cards": cards}
 	p, err := kiffc.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/preview", body)
