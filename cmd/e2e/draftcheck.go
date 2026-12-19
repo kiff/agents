@@ -329,15 +329,35 @@ func (t *test) noteRead(c component) {
 		return
 	}
 	said := readWords(c)
+	rules := rulesData(c)
 	if t.noticesRead == nil {
 		t.noticesRead = map[string]string{}
 	}
-	// Unchanged, or no words at all (the map's zero value): nothing to print.
-	if t.noticesRead[c.ID] == said {
+	// Unchanged, or no words at all (the map's zero value): nothing to print. Its rules count too: the
+	// same words over other rules are another notice.
+	if t.noticesRead[c.ID] == said+rules {
 		return
 	}
-	t.noticesRead[c.ID] = said
+	t.noticesRead[c.ID] = said + rules
 	t.logf("the owner reads the %s %s: %s", c.Type, c.ID, said)
+	if rules != "" {
+		// What the notice's rules hold, as data: what tafs cloud's checks and the Cards are held to, beside
+		// the words the owner read, so a run whose two differ shows it.
+		t.logf("  its rules, as data: %s", rules)
+	}
+}
+
+// rulesData is a notice's rules as data on one line (each tool, its over and its
+// limits), or "" when it has none.
+func rulesData(c component) string {
+	if len(c.Rules) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(c.Rules)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // readWords is a card's title and text on one line, whole, as the owner reads
