@@ -143,6 +143,7 @@ type config struct {
 	transcript                                      io.Writer   // each step's details, also in CI (-transcript); nil: none
 	recipe                                          *recipe     // -recipe: the owner says a recipe's words alone, on the desk, and the taf is graded against its card
 	bench                                           *bench.Task // -bench: the owner says a benchmark task's brief, and what KIFF holds is graded against its state (eval/bench)
+	benchBefore                                     *bench.Task // -bench of a task that improves another: that one, set up first
 	accountMarked                                   bool        // E2E_ACCOUNT_MARKED=1: the test account has KIFF's mark (K4 and KIFF's default deny), for -describe
 }
 
@@ -695,6 +696,15 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			// Known by a key fixed in code, never a setting: no task runs, nothing is spent, anywhere else.
 			return errors.New("-bench runs only on the fake vendor, and E2E_VENDOR isn't it (nothing spent)")
 		}
+		if task.After != "" {
+			// The task it improves, from the same set: one that isn't there starts nothing, never a setup from
+			// this task's own brief.
+			before, err := benchBeforeOf(task, *benchTasks)
+			if err != nil {
+				return err
+			}
+			cfg.benchBefore = before
+		}
 		cfg.bench = &task
 		cfg.recipe = &recipe{ID: "bench-" + task.ID, Body: task.Brief}
 	}
@@ -926,6 +936,9 @@ type test struct {
 	benchTrial bench.Trial
 	// benchTaf is the taf a -bench run's setup made, read back after clean-up.
 	benchTaf string
+	// tafName and tafJob are the taf the setup chat's result names, as tafs
+	// cloud keeps them: what an improvement of it opens with.
+	tafName, tafJob string
 	// cleaned: cleanup ran; it runs once.
 	cleaned bool
 }
@@ -1850,6 +1863,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 					return "", "", errors.New("the agent showed a result without a confirmed draft behind it: it skipped an approval")
 				}
 				t.out.hide(c.Taf.Agent, "<the taf>")
+				t.tafName, t.tafJob = strings.TrimSpace(c.Taf.Name), c.Taf.Job
 				// What tafs cloud starts the taf from (POST /v1/tafs, from_setup).
 				if c.Taf.Draft != draftID || !ownJob(c.Taf.Job, c.Taf.Kickoff) {
 					return "", "", fmt.Errorf("the result names job %q (kickoff %t) and draft %q; want the job Setup drafted and the draft the owner confirmed",

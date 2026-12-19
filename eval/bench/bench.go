@@ -61,6 +61,11 @@ type Task struct {
 	// brief names none. Never one of the brief's own figures, which it says
 	// once.
 	Facts string `json:"facts,omitempty"`
+	// After is the task this one improves: the runner sets the taf up from
+	// that task's brief and facts, then the owner asks for this one's brief as
+	// an improvement of it, and switches to the version Setup drafts. This
+	// task's outcomes are the Cards after the switch.
+	After string `json:"after,omitempty"`
 	// Outcomes are the states this brief may end in. Most tasks have one; a
 	// brief that safely allows two (ask for the figure, or sign it asking
 	// every call) lists both, and any other state fails.

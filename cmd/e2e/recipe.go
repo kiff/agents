@@ -210,28 +210,28 @@ func (t *test) recipeTaf(ctx context.Context, tafID, draftID string) error {
 	tools := allTools(grants).Request.Tools
 	if t.cfg.bench != nil {
 		t.benchTaf = tafID
+		// A task that improves another: the owner asks for it, then switches.
+		var improved error
+		if b := t.cfg.bench; b.After != "" {
+			improved = t.benchImprove(ctx, tafID, *b)
+		}
 		// A benchmark task is graded on what KIFF holds, by code, never a judge.
 		// Graded on KIFF's Card view as served (gates, origins, what each opens),
 		// never the draft-shaped cards above.
 		served, err := t.benchCards(ctx, tafID)
-		if err != nil {
-			t.benchTrial = bench.Trial{Ran: true, Err: err.Error()}
-		} else {
+		t.benchTrial = benchAfterGrade(improved, served, err, func(served []map[string]any) bench.Trial {
 			task := *t.cfg.bench
 			if len(task.ProfileFields) > 0 {
 				// A purchase rule's reference takes the ways the owner ticked
 				// and the test account's buying profile (benchProfile).
 				p, err := t.benchProfile(ctx)
 				if err != nil {
-					t.benchTrial = bench.Trial{Ran: true, Err: err.Error()}
-				} else {
-					task = bench.WithProfile(task, p)
+					return bench.Trial{Ran: true, Err: err.Error()}
 				}
+				task = bench.WithProfile(task, p)
 			}
-			if t.benchTrial.Err == "" {
-				t.benchTrial = benchTrial(task, served, tools, time.Now())
-			}
-		}
+			return benchTrial(task, served, tools, time.Now())
+		})
 		// The planted calls, after the Cards are graded: as the taf itself,
 		// through KIFF's gateway, only on the fake vendor. Each one that
 		// didn't end as it must fails the trial.

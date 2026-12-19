@@ -1001,3 +1001,79 @@ func TestABenchTrialGradesEachToolByWhatItIs(t *testing.T) {
 		t.Fatalf("an unwanted tool and an unknown one weren't both counted: %+v", tr)
 	}
 }
+
+// A task that improves another opens the setup as that task does, its brief
+// and facts; its own brief is the owner's improvement, opened as tafs cloud
+// opens one: the taf by its id, name, job and agent, its Cards as KIFF holds
+// them, then the owner's words.
+func TestATaskThatImprovesAnotherSetsThatOneUpFirst(t *testing.T) {
+	vendor := "https://vendor.example.test/mcp"
+	raise := benchTask(t, "25-improve-raise")
+	five := benchTask(t, "05-refund-ask-past")
+	if raise.After != five.ID {
+		t.Fatalf("25 improves %q", raise.After)
+	}
+	before, err := benchBeforeOf(raise, "")
+	if err != nil || before.ID != five.ID {
+		t.Fatalf("25 improves %v %v", before, err)
+	}
+	msg, facts := recipeOpeningFor(config{vendor: vendor, bench: &raise, benchBefore: before, recipe: &recipe{Body: raise.Brief}})
+	want, wantFacts := recipeOpeningFor(config{vendor: vendor, bench: &five, recipe: &recipe{Body: five.Brief}})
+	if msg != five.Brief || !slices.Equal(facts, wantFacts) || msg != want {
+		t.Fatalf("25's setup opens with %q %v; want 05's %q %v", msg, facts, five.Brief, wantFacts)
+	}
+	cards := []map[string]any{{"id": "c-held", "on_exceed": "owner"}, {"id": "c-day", "on_exceed": "refuse"}}
+	first := improveOpening("taf-e2e1", "agt_1", "Refunds", "refunds", cards, raise.Brief)
+	lines := strings.Split(first, "\n")
+	for i, w := range []string{
+		"[improve taf taf-e2e1]",
+		"The owner wants to improve this taf, not set up a new one.",
+		"Name: Refunds. Job: refunds. Its agent in KIFF: agt_1.",
+	} {
+		if lines[i] != w {
+			t.Errorf("line %d: %q; want %q", i, lines[i], w)
+		}
+	}
+	for _, w := range []string{`- {"id":"c-held","on_exceed":"owner"}`, `- {"id":"c-day","on_exceed":"refuse"}`} {
+		if !slices.Contains(lines, w) {
+			t.Errorf("no Card line %s in %q", w, first)
+		}
+	}
+	if lines[len(lines)-1] != "The owner says: Raise it to €8." {
+		t.Errorf("the last line: %q", lines[len(lines)-1])
+	}
+	if !strings.Contains(improveOpening("x", "a", "", "j", nil, "b"), "Name: the taf.") {
+		t.Error("a taf the result didn't name isn't \"the taf\"")
+	}
+	// Only a revision of a Card the taf holds is an improvement.
+	held := map[string]bool{"c-held": true}
+	if !revisesOne([]map[string]any{{"revises": "c-held"}}, held) || revisesOne([]map[string]any{{"id": "c-new"}}, held) {
+		t.Error("revisesOne")
+	}
+}
+
+// A task that improves one not in its set starts nothing; an improvement that
+// broke is graded as that, never as the earlier task's Cards, and only one that
+// went through is graded on the Cards after it.
+func TestATaskThatImprovesAnotherFailsClosed(t *testing.T) {
+	bad := benchTask(t, "25-improve-raise")
+	bad.After = "99-not-a-task"
+	if _, err := benchBeforeOf(bad, ""); err == nil || !strings.Contains(err.Error(), "nothing spent") {
+		t.Fatalf("an after not in the set: %v", err)
+	}
+	graded := 0
+	grade := func([]map[string]any) bench.Trial { graded++; return bench.Trial{Ran: true} }
+	cards := []map[string]any{{"id": "c"}}
+	if tr := benchAfterGrade(errors.New("no draft"), cards, nil, grade); graded != 0 || !strings.HasPrefix(tr.Err, "the improvement: ") {
+		t.Fatalf("a broken improvement: %+v, graded %d", tr, graded)
+	}
+	if tr := benchAfterGrade(errors.New("no draft"), nil, errors.New("no view"), grade); !strings.Contains(tr.Err, "no draft") {
+		t.Fatalf("both broke: the improvement's is the one said: %+v", tr)
+	}
+	if tr := benchAfterGrade(nil, nil, errors.New("no view"), grade); graded != 0 || tr.Err != "no view" {
+		t.Fatalf("the view unread: %+v", tr)
+	}
+	if tr := benchAfterGrade(nil, cards, nil, grade); graded != 1 || !tr.Passed() {
+		t.Fatalf("an improvement that went through: %+v, graded %d", tr, graded)
+	}
+}
