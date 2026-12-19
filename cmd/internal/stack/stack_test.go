@@ -30,6 +30,7 @@ func TestARunStartsOnlyOnTheStackItNames(t *testing.T) {
 		"no tafs cloud":               func(m map[string]string) { m["E2E_TAFS_CLOUD"] = "" },
 		"production's planque":        func(m map[string]string) { m["E2E_PLANQUE"] = Planque },
 		"production's tafs cloud":     func(m map[string]string) { m["E2E_TAFS_CLOUD"] = "https://CLOUD.tafs.kiff.dev:443/" },
+		"production's, fully written": func(m map[string]string) { m["E2E_PLANQUE"] = "https://planque.kiff.dev./" },
 		"the vendor on production":    func(m map[string]string) { m["E2E_VENDOR"] = "https://planque.kiff.dev/fake/mcp" },
 		"the shop under production's": func(m map[string]string) { m["E2E_SHOP"] = "https://shop.planque.kiff.dev" },
 		"a host that isn't one":       func(m map[string]string) { m["E2E_PLANQUE"] = "planque.test.example" },

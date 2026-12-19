@@ -3,7 +3,9 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,6 +55,35 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 	for _, l := range strings.Split(script, "\n") {
 		lines = append(lines, strings.TrimPrefix(l, "          "))
 	}
+	// The test stack's own secrets the step asks after, by name: every one set, or one missing.
+	_, needs, _ := strings.Cut(guard, "          NEEDS: ")
+	needs, _, _ = strings.Cut(needs, "\n")
+	names := strings.Fields(needs)
+	if len(names) < 10 || slices.Contains(names, "ANTHROPIC_API_KEY") {
+		t.Fatalf("the secrets a test run needs: %v", names)
+	}
+	for _, n := range names {
+		if !strings.Contains(guard, "          HAS_"+n+": ${{ inputs.stack == 'test' && secrets.TEST_"+n+" != '' }}\n") {
+			t.Errorf("the step doesn't ask whether TEST_%s is set", n)
+		}
+	}
+	withSecrets := func(missing string) []string {
+		env := []string{"NEEDS=" + needs}
+		for _, n := range names {
+			if n != missing {
+				env = append(env, "HAS_"+n+"=true")
+			}
+		}
+		return env
+	}
+	for _, missing := range []string{names[0], "E2E_KIFF_SESSION", "E2E_VENDOR"} {
+		cmd := exec.Command("bash", "-c", strings.Join(lines, "\n"))
+		cmd.Env = append(append(os.Environ(), "STACK=test", "BOUND=test", "REPORTS=kiff-test-reports"), withSecrets(missing)...)
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "TEST_"+missing) || !strings.Contains(string(out), "Nothing was spent.") {
+			t.Errorf("a test run without TEST_%s: %v %s", missing, err, out)
+		}
+	}
 	for _, c := range []struct {
 		stack, bound, reports, bench string
 		starts                       bool
@@ -68,7 +99,7 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 		{"staging", "", "kiff-agents-eval-reports", "", false},
 	} {
 		cmd := exec.Command("bash", "-c", strings.Join(lines, "\n"))
-		cmd.Env = append(os.Environ(), "STACK="+c.stack, "BOUND="+c.bound, "REPORTS="+c.reports, "BENCH="+c.bench)
+		cmd.Env = append(append(os.Environ(), "STACK="+c.stack, "BOUND="+c.bound, "REPORTS="+c.reports, "BENCH="+c.bench), withSecrets("")...)
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != c.starts {
 			t.Errorf("%+v: started %v; want %v (%s)", c, err == nil, c.starts, out)
@@ -76,5 +107,79 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 		if !c.starts && !strings.Contains(string(out), "Nothing was spent.") {
 			t.Errorf("%+v: refused without saying nothing was spent: %s", c, out)
 		}
+	}
+}
+
+// Every secret a run reads, it reads by the stack: on test the TEST_ name
+// alone, on production its own name alone, so a secret the test environment
+// lacks is empty, never production's. The held-out bench's secret is the one
+// exception: a test run refuses the held-out bench first.
+func TestATestRunReadsOnlyTheTestStacksSecrets(t *testing.T) {
+	_, all := evalSteps(t)
+	for _, m := range regexp.MustCompile(`(.{0,40})\bsecrets\.([A-Z0-9_]+)`).FindAllStringSubmatch(all, -1) {
+		before, name := m[1], m[2]
+		switch {
+		case name == "E2E_BENCH_HELDOUT":
+		case strings.HasPrefix(name, "TEST_"):
+			if !strings.HasSuffix(before, "inputs.stack == 'test' && ") {
+				t.Errorf("secrets.%s is read outside a test run's branch: %q", name, before)
+			}
+		default:
+			if !strings.HasSuffix(before, "inputs.stack != 'test' && ") {
+				t.Errorf("secrets.%s is read where a test run could reach it: %q", name, before)
+			}
+		}
+	}
+}
+
+// On the test stack, what's deployed is each service's live commit, read from
+// the service itself: tafs cloud's tafs-commit header, planque's /healthz, and
+// agents-test's commit tag. One not read is unknown, never production's, and
+// the run starts only when agents-test runs the dispatched commit.
+func TestOnTheTestStackWhatsDeployedIsReadFromEachService(t *testing.T) {
+	const a, b, c = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccccccccccc"
+	bin := t.TempDir()
+	tool := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/usr/bin/env bash\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// gh must never be asked on test: production's deploy runs aren't this stack's.
+	tool("gh", "echo gh was asked >&2; exit 1\n")
+	tool("curl", `case "$*" in *-D*) [ -n "$CLOUD" ] && printf 'HTTP/2 404\r\ntafs-commit: %s\r\n\r\n' "$CLOUD" ;; *) [ -n "$PLANQUE" ] && printf '{"commit":"%s"}' "$PLANQUE" || exit 22 ;; esac`+"\n")
+	tool("aws", `[ -n "$TAG" ] && echo "$TAG" || echo None`+"\n")
+	tool("sleep", "exit 0\n")
+	snap := func(t *testing.T, cloud, planque, tag string) string {
+		t.Helper()
+		cmd := exec.Command("bash", "../../infra/eval-deployed.sh")
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "E2E_STACK=test",
+			"E2E_TAFS_CLOUD=https://cloud.test.example", "E2E_PLANQUE=https://planque.test.example", "EVAL_AGENTS_FUNCTION=agents-test",
+			"CLOUD="+cloud, "PLANQUE="+planque, "TAG="+tag)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil || strings.Contains(stderr.String(), "gh was asked") {
+			t.Fatalf("snapshot: %v %s", err, stderr.String())
+		}
+		return string(out)
+	}
+	if got, want := snap(t, a, b, c), "tafs-cloud "+a+" - live\nplanque "+b+" - live\nagents "+c+" - live\n"; got != want {
+		t.Fatalf("read from each service:\n%s\nwant\n%s", got, want)
+	}
+	if got := snap(t, "", "", "short"); got != "tafs-cloud unknown\nplanque unknown\nagents unknown\n" {
+		t.Fatalf("none read: unknown, never a guess:\n%s", got)
+	}
+	file := filepath.Join(t.TempDir(), "now.txt")
+	is := func(commit, snapshot string) error {
+		if err := os.WriteFile(file, []byte(snapshot), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return exec.Command("bash", "../../infra/eval-deployed.sh", "is", "agents", commit, file).Run()
+	}
+	if err := is(c, snap(t, a, b, c)); err != nil {
+		t.Errorf("agents-test at the dispatched commit: %v", err)
+	}
+	if is(a, snap(t, a, b, c)) == nil || is(c, snap(t, a, b, "")) == nil {
+		t.Error("agents-test at another commit, or unread, started")
 	}
 }

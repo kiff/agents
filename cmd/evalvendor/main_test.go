@@ -351,7 +351,7 @@ func TestTheEvalChecksTheVendorBeforeItSpends(t *testing.T) {
 	}
 	p := steps[pre]
 	_, run, _ := strings.Cut(p, "\n        run: |\n")
-	if !strings.Contains(p, "\n          E2E_VENDOR: ${{ secrets.E2E_VENDOR }}\n") {
+	if !strings.Contains(p, "\n          E2E_VENDOR: ${{ (inputs.stack == 'test' && secrets.TEST_E2E_VENDOR || (inputs.stack != 'test' && secrets.E2E_VENDOR || '')) }}\n") {
 		t.Error("the preflight doesn't take E2E_VENDOR from its env")
 	}
 	// The check, for the connect suite, refuses the run and stops on "not

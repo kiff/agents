@@ -56,11 +56,12 @@ func Check(env func(string) string) error {
 	return nil
 }
 
-// hostOf is an address's host, lowercased, with no port; "" when it has none.
+// hostOf is an address's host, lowercased, with no port and no closing dot
+// (planque.kiff.dev. is planque.kiff.dev); "" when it has none.
 func hostOf(addr string) string {
 	u, err := url.Parse(strings.TrimSpace(addr))
 	if err != nil || u.Scheme == "" {
 		return ""
 	}
-	return strings.ToLower(u.Hostname())
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
