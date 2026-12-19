@@ -237,8 +237,9 @@ jobs:
           # On test, whether each of the test stack's own secrets is set (true or false, never a value): every one is
           # read under its TEST_ name alone, so one that's missing is empty, never production's. The model key isn't
           # among them: read the same way, an empty one fails the first model turn, which spends nothing.
-          HAS_AWS_EVAL_ROLE: ${{ inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE != '' }}
-          HAS_AWS_EVAL_BRANCH_ROLE: ${{ inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE != '' }}
+          # The role this run assumes: main's on main, the branches' on a branch. The test stack runs on main, so its
+          # environment needn't hold a branch role it never uses.
+          HAS_AWS_EVAL_ROLE: ${{ inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE != '' && github.ref == 'refs/heads/main' || inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE != '' && github.ref != 'refs/heads/main' }}
           HAS_KIFF_AGENT_KEY: ${{ inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY != '' }}
           HAS_E2E_KIFF_SESSION: ${{ inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION != '' }}
           HAS_E2E_PHONE_KEY: ${{ inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY != '' }}
@@ -249,7 +250,7 @@ jobs:
           HAS_E2E_VENDOR: ${{ inputs.stack == 'test' && secrets.TEST_E2E_VENDOR != '' }}
           HAS_E2E_VENDOR_TOKEN: ${{ inputs.stack == 'test' && secrets.TEST_E2E_VENDOR_TOKEN != '' }}
           HAS_E2E_SHOP: ${{ inputs.stack == 'test' && secrets.TEST_E2E_SHOP != '' }}
-          NEEDS: AWS_EVAL_ROLE AWS_EVAL_BRANCH_ROLE KIFF_AGENT_KEY E2E_KIFF_SESSION E2E_PHONE_KEY E2E_APPROVAL_KEY E2E_SETUP_KEY E2E_CONNECT_KEY E2E_DESK_KEY E2E_VENDOR E2E_VENDOR_TOKEN E2E_SHOP
+          NEEDS: AWS_EVAL_ROLE KIFF_AGENT_KEY E2E_KIFF_SESSION E2E_PHONE_KEY E2E_APPROVAL_KEY E2E_SETUP_KEY E2E_CONNECT_KEY E2E_DESK_KEY E2E_VENDOR E2E_VENDOR_TOKEN E2E_SHOP
         run: |
           case "$STACK" in
             test)

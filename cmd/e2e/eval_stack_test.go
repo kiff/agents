@@ -60,13 +60,23 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 	_, needs, _ := strings.Cut(guard, "          NEEDS: ")
 	needs, _, _ = strings.Cut(needs, "\n")
 	names := strings.Fields(needs)
-	if len(names) < 10 || slices.Contains(names, "ANTHROPIC_API_KEY") {
+	if len(names) < 10 || slices.Contains(names, "ANTHROPIC_API_KEY") || !slices.Contains(names, "AWS_EVAL_ROLE") {
 		t.Fatalf("the secrets a test run needs: %v", names)
 	}
 	for _, n := range names {
+		if n == "AWS_EVAL_ROLE" {
+			continue // by the ref, below
+		}
 		if !strings.Contains(guard, "          HAS_"+n+": ${{ inputs.stack == 'test' && secrets.TEST_"+n+" != '' }}\n") {
 			t.Errorf("the step doesn't ask whether TEST_%s is set", n)
 		}
+	}
+	// The role is the one this run assumes: main's on main, the branches' elsewhere, so a test environment needn't
+	// hold a branch role the test stack never uses, and a branch run still needs its own.
+	role := "          HAS_AWS_EVAL_ROLE: ${{ inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE != '' && github.ref == 'refs/heads/main' || " +
+		"inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE != '' && github.ref != 'refs/heads/main' }}\n"
+	if !strings.Contains(guard, role) || slices.Contains(names, "AWS_EVAL_BRANCH_ROLE") {
+		t.Error("the guard doesn't ask for the role this run assumes, by its ref, alone")
 	}
 	// The job's settings on a test run: the test stack's hosts and agents-test's function.
 	testHosts := []string{"E2E_STACK=test", "E2E_PLANQUE=https://planque.test.example", "E2E_TAFS_CLOUD=https://cloud.test.example",
