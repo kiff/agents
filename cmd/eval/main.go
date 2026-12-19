@@ -86,6 +86,7 @@ import (
 
 	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/cmd/internal/delivered"
+	"github.com/kiff/agents/cmd/internal/stack"
 	"github.com/kiff/agents/eval"
 	"github.com/kiff/agents/eval/cases"
 	"github.com/kiff/agents/eval/managed"
@@ -715,6 +716,10 @@ func (rt *runtime) clearPending(name, when string) {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string) (err error) {
+	// Before anything else: a test run reads the test stack's hosts alone, or nothing starts.
+	if err := stack.Check(env); err != nil {
+		return err
+	}
 	if len(args) > 0 && args[0] == "seed" {
 		return runSeed(ctx, args[1:], stdout, stderr, env)
 	}

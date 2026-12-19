@@ -71,6 +71,7 @@ import (
 	"github.com/kiff/agents/attach"
 	"github.com/kiff/agents/chat"
 	"github.com/kiff/agents/cmd/internal/delivered"
+	"github.com/kiff/agents/cmd/internal/stack"
 	"github.com/kiff/agents/drafts"
 	draftsapi "github.com/kiff/agents/drafts/kiffapi"
 	"github.com/kiff/agents/eval"
@@ -255,6 +256,10 @@ func useModelSource(ctx context.Context, source string) (needsKey bool, err erro
 }
 
 func run(ctx context.Context, args []string, stdout *redacting, env func(string) string) error {
+	// Before anything else: a test run reads the test stack's hosts alone, or nothing starts.
+	if err := stack.Check(env); err != nil {
+		return err
+	}
 	fs := flag.NewFlagSet("e2e", flag.ContinueOnError)
 	stdout.ci = env("CI") == "true"
 	cfg := config{log: stdout}

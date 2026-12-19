@@ -85,6 +85,15 @@ on:
       # ends ", tafs <sha>": kiff/tafs' Upgrade gate reads the commit a run
       # measured from there (else eval/tafs.ref at the run's commit), and so do
       # infra/eval-carry.sh and eval-follow.yml (infra/eval-ref.sh).
+      # The stack the run reads and grades: production, or the test stack (its own tafs cloud, agents and planque, in
+      # an AWS account of its own; KIFF's test tenant). A test run takes every setting from the protected test
+      # environment, whose secrets and variables stand in for production's under the same names, and starts only when
+      # each host it reads is the test stack's (cmd/internal/stack, "The stack this run reads").
+      stack:
+        description: "The stack to read and grade: production, or test (the test environment's hosts and keys)"
+        type: choice
+        options: ["production", "test"]
+        default: "production"
       tafs_ref:
         description: "The kiff/tafs commit to measure, a full 40-character sha (empty: eval/tafs.ref)"
         type: string
@@ -134,8 +143,9 @@ jobs:
   eval:
     runs-on: ubuntu-latest
     # A held-out bench only: its secret lives in the bench environment, which only main may use, so no branch's copy of
-    # this file can read it. Every other run names no environment.
-    environment: ${{ inputs.bench == 'heldout' && 'bench' || '' }}
+    # this file can read it. A test-stack run: the test environment, whose settings stand in for production's. Every
+    # other run names no environment.
+    environment: ${{ inputs.stack == 'test' && 'test' || (inputs.bench == 'heldout' && 'bench' || '') }}
     # Only this job may ask GitHub for an OIDC token, to assume the AWS role
     # its Bedrock turns and its report use.
     permissions:
@@ -153,7 +163,12 @@ jobs:
     # the desk and 14 for the invoices: those four limits are 45, 45, 25 and 25.
     timeout-minutes: 480
     env:
-      REPORTS: kiff-agents-eval-reports
+      # The stack it reads (cmd/internal/stack): on test, every binary refuses to start unless each host is the test
+      # stack's, from the test environment's variables; on production, none is set and each reads production's.
+      E2E_STACK: ${{ inputs.stack || 'production' }}
+      E2E_PLANQUE: ${{ inputs.stack == 'test' && vars.E2E_PLANQUE || '' }}
+      E2E_TAFS_CLOUD: ${{ inputs.stack == 'test' && vars.E2E_TAFS_CLOUD || '' }}
+      REPORTS: ${{ inputs.stack == 'test' && vars.EVAL_REPORTS || 'kiff-agents-eval-reports' }}
       # Each taf a run makes, for the sweep at the end (cmd/e2e -made).
       E2E_MADE: e2e-made.txt
       # Every suite runs once at the bar (one pass, never three to average out; a flaky case is fixed
@@ -184,6 +199,42 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      - name: The stack this run reads
+        # First, before anything spends: a test run is bound to the test environment (its EVAL_STACK says test, and
+        # nothing else does), names its reports bucket, and isn't a held-out bench, whose secret lives in another
+        # environment; production's run is bound to none. The hosts are checked by every binary itself.
+        env:
+          STACK: ${{ inputs.stack || 'production' }}
+          BOUND: ${{ vars.EVAL_STACK }}
+          BENCH: ${{ inputs.bench }}
+        run: |
+          case "$STACK" in
+            test)
+              if [ "$BOUND" != "test" ]; then
+                echo "::error::Not started: a test run, but not in the test environment. Nothing was spent."
+                exit 1
+              fi
+              if [ -z "$REPORTS" ] || [ "$REPORTS" = "kiff-agents-eval-reports" ]; then
+                echo "::error::Not started: a test run writes its reports to the test stack's bucket. Nothing was spent."
+                exit 1
+              fi
+              if [ "$BENCH" = "heldout" ]; then
+                echo "::error::Not started: the held-out bench runs on production for now. Nothing was spent."
+                exit 1
+              fi
+              ;;
+            production)
+              if [ "$BOUND" = "test" ]; then
+                echo "::error::Not started: a production run in the test environment. Nothing was spent."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::Not started: the stack is production or test. Nothing was spent."
+              exit 1
+              ;;
+          esac
+          echo "stack: $STACK"
       - name: The suites to run
         # Checked against eval/suites.json; each suite's steps below test this
         # list. A dispatch that names neither suites nor cases refuses here, before anything: an empty suites
