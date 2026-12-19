@@ -396,7 +396,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		return benchList(*benchTasks, stdout)
 	}
 	if *benchLegs != "" {
-		tasks, err := bench.Tasks()
+		tasks, err := benchSet(*benchTasks)
 		if err != nil {
 			return err
 		}
