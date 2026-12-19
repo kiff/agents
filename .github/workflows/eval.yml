@@ -611,11 +611,6 @@ jobs:
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
             -out results-tickets.json -report report-tickets.md tickets || status=$?
           infra/eval-verdict.sh measured "$step" "$status" "$(jq length results-tickets.json 2>/dev/null)"
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
-        with:
-          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
-          aws-region: eu-west-1
       - name: Bench, the held-out tasks written apart
         # The held-out tasks (bench: heldout) are kept apart from the public set, never in this repository. This step
         # alone holds the secret: it writes the tasks to a file only this job's runner can read, and masks each id
@@ -629,6 +624,11 @@ jobs:
           printf '%s' "$E2E_BENCH_HELDOUT" > "$RUNNER_TEMP/bench-heldout.json"
           # Their ids say what they test, and this log is public.
           for id in $(jq -r '.tasks[].id' "$RUNNER_TEMP/bench-heldout.json"); do echo "::add-mask::$id"; done
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
+        with:
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
+          aws-region: eu-west-1
       - name: Bench, the setup benchmark's measurable tasks
         # The setup benchmark (eval/bench; cmd/e2e bench.go): each task's brief
         # said once, unchanged, by an owner whose facts give no figure; the
