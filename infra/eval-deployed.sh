@@ -68,12 +68,13 @@ commit_of() { # commit_of <text>: a 40-character commit, alone; empty otherwise
 	[[ "$1" =~ ^[0-9a-f]{40}$ ]] && echo "$1" || true
 }
 
-header_commit() { # header_commit <url>: the tafs-commit header tafs cloud answers with, three tries
+header_commit() { # header_commit <url>: the tafs-commit header tafs cloud answers with, three tries: its commit's
+	# first 12 characters (kiff/tafs commit.ts), all it serves, so a prefix stands for it here and in the report
 	local i got
 	for i in 1 2 3; do
 		got=$(curl -s -o /dev/null -D - --max-time 20 "$1" </dev/null | tr -d '\r' |
 			awk 'tolower($1) == "tafs-commit:" { print $2; exit }' || true)
-		got=$(commit_of "$got")
+		[[ "$got" =~ ^[0-9a-f]{12}$ ]] || got=$(commit_of "$got")
 		if [ -n "$got" ]; then
 			echo "$got"
 			return 0
@@ -154,7 +155,11 @@ compare() { # compare <start> <end>
 	local start=$1 end=$2 mixed="" service a b
 	echo "## Deployed"
 	echo
-	echo "What each service ran at the run's start and end: the commit its live answer names (planque's /healthz), else its newest successful deploy on main, from GitHub's API."
+	if [ "${E2E_STACK:-production}" = test ]; then
+		echo "What each service of the test stack ran at the run's start and end, read from the service itself: tafs cloud's tafs-commit header (its commit's first 12 characters), planque's /healthz, and agents-test's commit tag. A service not read is unknown."
+	else
+		echo "What each service ran at the run's start and end: the commit its live answer names (planque's /healthz), else its newest successful deploy on main, from GitHub's API."
+	fi
 	echo
 	echo "| service | at the start | at the end |"
 	echo "|---|---|---|"

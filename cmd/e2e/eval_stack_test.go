@@ -166,6 +166,13 @@ func TestOnTheTestStackWhatsDeployedIsReadFromEachService(t *testing.T) {
 	if got, want := snap(t, a, b, c), "tafs-cloud "+a+" - live\nplanque "+b+" - live\nagents "+c+" - live\n"; got != want {
 		t.Fatalf("read from each service:\n%s\nwant\n%s", got, want)
 	}
+	// tafs cloud serves its commit's first 12 characters: that prefix stands for it, nothing shorter or longer.
+	if got := snap(t, a[:12], b, c); !strings.HasPrefix(got, "tafs-cloud "+a[:12]+" - live\n") {
+		t.Fatalf("tafs cloud's 12-character header:\n%s", got)
+	}
+	if got := snap(t, a[:11], b, c); !strings.HasPrefix(got, "tafs-cloud unknown\n") {
+		t.Fatalf("an 11-character header read as a commit:\n%s", got)
+	}
 	if got := snap(t, "", "", "short"); got != "tafs-cloud unknown\nplanque unknown\nagents unknown\n" {
 		t.Fatalf("none read: unknown, never a guess:\n%s", got)
 	}
@@ -181,5 +188,21 @@ func TestOnTheTestStackWhatsDeployedIsReadFromEachService(t *testing.T) {
 	}
 	if is(a, snap(t, a, b, c)) == nil || is(c, snap(t, a, b, "")) == nil {
 		t.Error("agents-test at another commit, or unread, started")
+	}
+	// The same reads at both ends: unchanged, with tafs cloud's prefix; one side unread is mixed.
+	start, end := filepath.Join(t.TempDir(), "start"), filepath.Join(t.TempDir(), "end")
+	compare := func(s, e string) error {
+		_ = os.WriteFile(start, []byte(s), 0o644)
+		_ = os.WriteFile(end, []byte(e), 0o644)
+		cmd := exec.Command("bash", "../../infra/eval-deployed.sh", "compare", start, end)
+		cmd.Env = append(os.Environ(), "E2E_STACK=test")
+		return cmd.Run()
+	}
+	same := snap(t, a[:12], b, c)
+	if err := compare(same, same); err != nil {
+		t.Errorf("the test stack unchanged, tafs cloud by its prefix: %v", err)
+	}
+	if compare(same, snap(t, "", b, c)) == nil {
+		t.Error("tafs cloud unread at the end, and the run isn't mixed")
 	}
 }
