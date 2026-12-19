@@ -480,3 +480,66 @@ func TestACopyIsEqualOnlyWhereLivePlanqueReviewsIt(t *testing.T) {
 		t.Fatalf("another vendor's copies: %v", got)
 	}
 }
+
+// The test stack's keys are planque's (eval_apps.go at 0eeaf36,
+// evalTestSheetsKey … evalTestDesk2Key): one per app and copy, each a SHA-256
+// key, none of them production's.
+func TestTheTestKeysArePlanques(t *testing.T) {
+	hexKey := regexp.MustCompile(`^[0-9a-f]{64}$`)
+	prod := map[string]bool{}
+	for _, a := range apps {
+		prod[a.key] = true
+		if !hexKey.MatchString(testKeys[a.name]) {
+			t.Errorf("%s: test key %q", a.name, testKeys[a.name])
+		}
+	}
+	for _, cp := range copies {
+		prod[cp.key] = true
+		if !hexKey.MatchString(testCopyKeys[cp.name+" "+cp.n]) {
+			t.Errorf("%s copy %s: test key %q", cp.name, cp.n, testCopyKeys[cp.name+" "+cp.n])
+		}
+	}
+	if len(testKeys) != len(apps) || len(testCopyKeys) != len(copies) {
+		t.Fatalf("%d test keys for %d apps, %d for %d copies", len(testKeys), len(apps), len(testCopyKeys), len(copies))
+	}
+	seen := map[string]bool{}
+	for _, m := range []map[string]string{testKeys, testCopyKeys} {
+		for name, k := range m {
+			if prod[k] || seen[k] {
+				t.Errorf("%s: its test key is production's or another's", name)
+			}
+			seen[k] = true
+		}
+	}
+}
+
+// A vendor whose addresses have only the test keys is equal when live planque
+// carries those keys, and not equal when it carries production's alone.
+func TestATestVendorIsEqualOnlyWhereLivePlanqueHasItsKeys(t *testing.T) {
+	srv := vendor(t, nil)
+	keys, live := keysOf(srv.URL)
+	was := testKeys
+	t.Cleanup(func() { testKeys = was })
+	testKeys = map[string]string{}
+	for _, a := range keys {
+		testKeys[a.name] = a.key
+	}
+	// Production's keys stay the apps' own: none of them is this vendor's.
+	for name, liveFile := range map[string]string{"with the test keys": live, "production's keys alone": ""} {
+		var out bytes.Buffer
+		code := run(srv.URL+"/mcp", liveFile, apps, client, &out)
+		got := lines(out.String())
+		want, wantCode := "equal", 0
+		if liveFile == "" {
+			want, wantCode = "not equal", 1
+		}
+		for _, a := range apps {
+			if got[a.name] != want {
+				t.Errorf("%s, %s: %q, want %q", name, a.name, got[a.name], want)
+			}
+		}
+		if code != wantCode {
+			t.Errorf("%s: exit %d, want %d", name, code, wantCode)
+		}
+	}
+}
