@@ -926,6 +926,9 @@ type test struct {
 	benchTrial bench.Trial
 	// benchTaf is the taf a -bench run's setup made, read back after clean-up.
 	benchTaf string
+	// tafName and tafJob are the taf the setup chat's result names, as tafs
+	// cloud keeps them: what an improvement of it opens with.
+	tafName, tafJob string
 	// cleaned: cleanup ran; it runs once.
 	cleaned bool
 }
@@ -1850,6 +1853,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 					return "", "", errors.New("the agent showed a result without a confirmed draft behind it: it skipped an approval")
 				}
 				t.out.hide(c.Taf.Agent, "<the taf>")
+				t.tafName, t.tafJob = strings.TrimSpace(c.Taf.Name), c.Taf.Job
 				// What tafs cloud starts the taf from (POST /v1/tafs, from_setup).
 				if c.Taf.Draft != draftID || !ownJob(c.Taf.Job, c.Taf.Kickoff) {
 					return "", "", fmt.Errorf("the result names job %q (kickoff %t) and draft %q; want the job Setup drafted and the draft the owner confirmed",

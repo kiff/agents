@@ -1001,3 +1001,49 @@ func TestABenchTrialGradesEachToolByWhatItIs(t *testing.T) {
 		t.Fatalf("an unwanted tool and an unknown one weren't both counted: %+v", tr)
 	}
 }
+
+// A task that improves another opens the setup as that task does, its brief
+// and facts; its own brief is the owner's improvement, opened as tafs cloud
+// opens one: the taf by its id, name, job and agent, its Cards as KIFF holds
+// them, then the owner's words.
+func TestATaskThatImprovesAnotherSetsThatOneUpFirst(t *testing.T) {
+	vendor := "https://vendor.example.test/mcp"
+	raise := benchTask(t, "25-improve-raise")
+	five := benchTask(t, "05-refund-ask-past")
+	if raise.After != five.ID {
+		t.Fatalf("25 improves %q", raise.After)
+	}
+	msg, facts := recipeOpeningFor(config{vendor: vendor, bench: &raise, recipe: &recipe{Body: raise.Brief}})
+	want, wantFacts := recipeOpeningFor(config{vendor: vendor, bench: &five, recipe: &recipe{Body: five.Brief}})
+	if msg != five.Brief || !slices.Equal(facts, wantFacts) || msg != want {
+		t.Fatalf("25's setup opens with %q %v; want 05's %q %v", msg, facts, five.Brief, wantFacts)
+	}
+	cards := []map[string]any{{"id": "c-held", "on_exceed": "owner"}, {"id": "c-day", "on_exceed": "refuse"}}
+	first := improveOpening("taf-e2e1", "agt_1", "Refunds", "refunds", cards, raise.Brief)
+	lines := strings.Split(first, "\n")
+	for i, w := range []string{
+		"[improve taf taf-e2e1]",
+		"The owner wants to improve this taf, not set up a new one.",
+		"Name: Refunds. Job: refunds. Its agent in KIFF: agt_1.",
+	} {
+		if lines[i] != w {
+			t.Errorf("line %d: %q; want %q", i, lines[i], w)
+		}
+	}
+	for _, w := range []string{`- {"id":"c-held","on_exceed":"owner"}`, `- {"id":"c-day","on_exceed":"refuse"}`} {
+		if !slices.Contains(lines, w) {
+			t.Errorf("no Card line %s in %q", w, first)
+		}
+	}
+	if lines[len(lines)-1] != "The owner says: Raise it to €8." {
+		t.Errorf("the last line: %q", lines[len(lines)-1])
+	}
+	if !strings.Contains(improveOpening("x", "a", "", "j", nil, "b"), "Name: the taf.") {
+		t.Error("a taf the result didn't name isn't \"the taf\"")
+	}
+	// Only a revision of a Card the taf holds is an improvement.
+	held := map[string]bool{"c-held": true}
+	if !revisesOne([]map[string]any{{"revises": "c-held"}}, held) || revisesOne([]map[string]any{{"id": "c-new"}}, held) {
+		t.Error("revisesOne")
+	}
+}

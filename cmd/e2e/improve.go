@@ -174,41 +174,9 @@ func (t *test) improve(ctx context.Context, tafID string) error {
 		return fmt.Errorf("reading the version's draft after its trial: %v %v", err, d.Err())
 	}
 
-	// The switch, through kiff/agents' own routes as tafs cloud calls them: begun
-	// (refused while a run goes), the Card confirmed on the phone (the version
-	// shown), then live with the Card revisions it now runs under.
-	// A switch begins only while no run of the taf is going or waiting: the run
-	// whose hold the owner refused earlier goes on to its end first, as the
-	// alert and the sweep do in production.
-	if err := t.finishAnswered(ctx, tafID); err != nil {
+	if err := t.switchVersion(ctx, tafID, n, draft, d.Body); err != nil {
 		return err
 	}
-	api := t.api()
-	defer api.Close()
-	pending := fmt.Sprintf("/agents/%s/versions/%d/pending", tafID, n)
-	if status, body := t.agentsCall(api, http.MethodPost, pending, map[string]any{"draft": draft}); status != http.StatusOK {
-		return fmt.Errorf("beginning the switch: %d %v", status, body)
-	}
-	c, err := t.confirmChecked(ctx, draft, d.Body, "")
-	if err != nil || c.Err() != nil {
-		return fmt.Errorf("confirming the version's Card: %v %v", err, c.Err())
-	}
-	revs, err := t.cardRevisions(ctx, tafID)
-	if err != nil {
-		return err
-	}
-	live := fmt.Sprintf("/agents/%s/versions/%d/live", tafID, n)
-	if status, body := t.agentsCall(api, http.MethodPost, live, map[string]any{"cards": revs}); status != http.StatusOK {
-		return fmt.Errorf("making version %d live: %d %v", n, status, body)
-	}
-	vs, err := t.agents.Versions(ctx, t.tenant, tafID)
-	if err != nil {
-		return err
-	}
-	if sw, on, _ := t.agents.Switching(ctx, t.tenant, tafID); on || !vs[n-1].Live || len(vs[n-1].Cards) == 0 {
-		return fmt.Errorf("after the switch: version %d live %v, its Cards %v, still switching %v (%+v)", n, vs[n-1].Live, vs[n-1].Cards, on, sw)
-	}
-	t.logf("the owner switched to version %d: its Card confirmed once, then live, its Cards recorded %v", n, vs[n-1].Cards)
 
 	// The same refund, for real: no hold now.
 	ch := &chat.Chat{Runner: t.rn, Tenant: t.tenant, Agent: tafID}
@@ -231,6 +199,45 @@ func (t *test) improve(ctx context.Context, tafID string) error {
 		return fmt.Errorf("on version %d the vendor didn't receive the refund of %s for 800", n, charge)
 	}
 	fmt.Fprintf(t.cfg.log, "improve  version %d: Card revised, trial allowed with nothing sent, tried for real and back, switched, refund done\n", n)
+	return nil
+}
+
+// switchVersion is the owner switching the taf to version n, through kiff/agents'
+// own routes as tafs cloud calls them: begun (refused while a run goes), the
+// Card confirmed on the phone (the version shown), then live with the Card
+// revisions it now runs under. A switch begins only while no run of the taf is
+// going or waiting: a run whose hold the owner refused goes on to its end first,
+// as the alert and the sweep do in production.
+func (t *test) switchVersion(ctx context.Context, tafID string, n int, draft string, body map[string]any) error {
+	if err := t.finishAnswered(ctx, tafID); err != nil {
+		return err
+	}
+	api := t.api()
+	defer api.Close()
+	pending := fmt.Sprintf("/agents/%s/versions/%d/pending", tafID, n)
+	if status, body := t.agentsCall(api, http.MethodPost, pending, map[string]any{"draft": draft}); status != http.StatusOK {
+		return fmt.Errorf("beginning the switch: %d %v", status, body)
+	}
+	c, err := t.confirmChecked(ctx, draft, body, "")
+	if err != nil || c.Err() != nil {
+		return fmt.Errorf("confirming the version's Card: %v %v", err, c.Err())
+	}
+	revs, err := t.cardRevisions(ctx, tafID)
+	if err != nil {
+		return err
+	}
+	live := fmt.Sprintf("/agents/%s/versions/%d/live", tafID, n)
+	if status, body := t.agentsCall(api, http.MethodPost, live, map[string]any{"cards": revs}); status != http.StatusOK {
+		return fmt.Errorf("making version %d live: %d %v", n, status, body)
+	}
+	vs, err := t.agents.Versions(ctx, t.tenant, tafID)
+	if err != nil {
+		return err
+	}
+	if sw, on, _ := t.agents.Switching(ctx, t.tenant, tafID); on || !vs[n-1].Live || len(vs[n-1].Cards) == 0 {
+		return fmt.Errorf("after the switch: version %d live %v, its Cards %v, still switching %v (%+v)", n, vs[n-1].Live, vs[n-1].Cards, on, sw)
+	}
+	t.logf("the owner switched to version %d: its Card confirmed once, then live, its Cards recorded %v", n, vs[n-1].Cards)
 	return nil
 }
 

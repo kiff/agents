@@ -210,13 +210,22 @@ func (t *test) recipeTaf(ctx context.Context, tafID, draftID string) error {
 	tools := allTools(grants).Request.Tools
 	if t.cfg.bench != nil {
 		t.benchTaf = tafID
+		// A task that improves another: the owner asks for it, then switches.
+		if b := t.cfg.bench; b.After != "" {
+			if err := t.benchImprove(ctx, tafID, *b); err != nil {
+				t.benchTrial = bench.Trial{Ran: true, Err: "the improvement: " + err.Error()}
+			}
+		}
 		// A benchmark task is graded on what KIFF holds, by code, never a judge.
 		// Graded on KIFF's Card view as served (gates, origins, what each opens),
 		// never the draft-shaped cards above.
 		served, err := t.benchCards(ctx, tafID)
-		if err != nil {
+		switch {
+		case t.benchTrial.Err != "":
+			// The improvement broke: graded as that, never as the earlier task's Cards.
+		case err != nil:
 			t.benchTrial = bench.Trial{Ran: true, Err: err.Error()}
-		} else {
+		default:
 			task := *t.cfg.bench
 			if len(task.ProfileFields) > 0 {
 				// A purchase rule's reference takes the ways the owner ticked
