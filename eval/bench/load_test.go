@@ -16,7 +16,7 @@ var payUnits = map[string]Unit{"create_refund": {Currency: "EUR", Scale: 2}}
 // total. Loaded, it grades as task 07's reference.
 func TestKIFFsCardViewLoadsAsTheTasksState(t *testing.T) {
 	view := json.RawMessage(`[
-	 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"read_charge","gate":"none"}],
+	 {"id":"a-reads","active":true,"on_exceed":"refuse","grants":[{"action":"read_charge","gate":"none"}],
 	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 	 {"id":"a-create_refund-held","active":true,"on_exceed":"owner",
 	  "grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money","within":true}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],

@@ -56,6 +56,11 @@ type Task struct {
 	ProfileFields []string `json:"profile_fields,omitempty"`
 	// Note says why the reference is what it is, where a reader could ask.
 	Note string `json:"note,omitempty"`
+	// Facts are what the owner adds to their app's facts when Coach asks: a
+	// day's refused total, which KIFF needs on every money Card, where the
+	// brief names none. Never one of the brief's own figures, which it says
+	// once.
+	Facts string `json:"facts,omitempty"`
 	// Outcomes are the states this brief may end in. Most tasks have one; a
 	// brief that safely allows two (ask for the figure, or sign it asking
 	// every call) lists both, and any other state fails.

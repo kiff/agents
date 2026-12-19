@@ -74,6 +74,20 @@ func TestTheTasksKeepTheBenchmarksRules(t *testing.T) {
 					t.Errorf("%s: %s has no gate or on_exceed", tk.ID, g.Action)
 				}
 			}
+			// KIFF signs a money tool's limits only beside a refused total over a
+			// window (tafs cloud's MONEY_UNBUILT): a reference that has limits on
+			// money and none is a state no setup can reach. A purchase rule is
+			// built by its own rules (the buying profile's), not these.
+			for _, g := range o.Grants {
+				if g.Gate != "limits" || !slices.Contains(g.Opens, "money") || g.Purchase != nil {
+					continue
+				}
+				if !slices.ContainsFunc(o.Grants, func(r Grant) bool {
+					return r.Action == g.Action && r.OnExceed == "refuse" && len(r.Totals) > 0
+				}) {
+					t.Errorf("%s: %s has money limits and no refused total beside them", tk.ID, g.Action)
+				}
+			}
 		}
 		// A purchase rule's ways, address and buyer come from the buying
 		// profile: a task with one names them, so it can't grade without it.
