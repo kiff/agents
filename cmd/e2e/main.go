@@ -289,6 +289,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"Needs only ANTHROPIC_API_KEY: nothing reaches KIFF, planque or an account. -grade judges what it says when it hands nothing")
 	benchID := fs.String("bench", "", "a setup benchmark task (eval/bench), by its id, with -desk: the owner says its brief alone, unchanged, "+
 		"and the taf's Cards as KIFF holds them are graded against the task's state, field by field; a task whose app has no flow of its own here is not measured")
+	benchListOnly := fs.Bool("bench-list", false, "only this, free: one line per benchmark task (the public set, or -bench-tasks' file) saying how the Eval runs it, "+
+		"\"<id> run <flags>\" or \"<id> not-measured <app>\"")
 	benchTasks := fs.String("bench-tasks", "", "with -bench: read the task from this file (a held-out set, kept outside this repo) instead of the public set; "+
 		"refused when it shares a task id or a family with the public tasks")
 	recipeFile := fs.String("recipe", "", "a recipe from kiff/tafs (recipes/<id>.md), with -desk: the owner says its words alone, unchanged, "+
@@ -379,6 +381,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	modelKey := map[string]string{}
 	if needsKey {
 		modelKey["ANTHROPIC_API_KEY"] = env("ANTHROPIC_API_KEY")
+	}
+	if *benchListOnly {
+		return benchList(*benchTasks, stdout)
 	}
 	if *weeklySheetsRun {
 		return runWeeklySheets(ctx, stdout, env)
