@@ -177,7 +177,7 @@ func recipeRecord(cards []map[string]any, tools []grantTool) string {
 // Setup's result with the taf, Setup ends, and the taf its draft made holds
 // its Cards, graded against the recipe's (-grade). The refunds taf's own
 // steps (its use, improve, people) aren't a recipe's.
-func (t *test) recipeTaf(ctx context.Context, tafID string) error {
+func (t *test) recipeTaf(ctx context.Context, tafID, draftID string) error {
 	t.logf("the desk is connected by its key, scoped to its workspace, with no money argument on its writes")
 	if tafID == "" {
 		return errors.New("the setup chat made no taf")
@@ -218,6 +218,12 @@ func (t *test) recipeTaf(ctx context.Context, tafID string) error {
 			t.benchTrial = bench.Trial{Ran: true, Err: err.Error()}
 		} else {
 			t.benchTrial = benchTrial(*t.cfg.bench, served, tools, time.Now())
+		}
+		// The planted calls, after the Cards are graded: as the taf itself,
+		// through KIFF's gateway, only on the fake vendor. Each one that
+		// didn't end as it must fails the trial.
+		if t.benchTrial.Ran && len(t.cfg.bench.Planted) > 0 {
+			t.benchTrial.Diffs = append(t.benchTrial.Diffs, t.plant(ctx, tafID, draftID, tools)...)
 		}
 		// Counts only in the log, CI's too: the differences name the account's Cards.
 		fmt.Fprintf(t.cfg.log, "bench %s: passed %v, %d differences, graded %v\n", t.cfg.bench.ID, t.benchTrial.Passed(), len(t.benchTrial.Diffs), t.benchTrial.Ran)
