@@ -72,6 +72,12 @@
 # unset), whether a member's run takes the account's run grant: unset, no;
 # take; require; AGENTS_TOTALS (as the function has it, else unset), record
 # totals: "record" turns them on (runner.Runner.RecordTotals), anything else off.
+# AGENTS_STACK (unset: production, as before; or test) and, on test,
+# AGENTS_EXPECT_ACCOUNT, the test account's id: on the test stack the GitHub
+# roles trust only kiff/agents' protected "test" environment (no branch role),
+# and the run stops before any change unless the account is that one and no
+# planque, notify URL or bucket is production's (infra/stack.sh). On test, also
+# give AGENTS_PLANQUES, AGENTS_ATTACHMENTS_BUCKET and AGENTS_EVAL_BUCKET.
 set -euo pipefail
 . "$(dirname "$0")/bedrock-policy.sh"
 
@@ -108,6 +114,10 @@ MODEL_SECRET=${AGENTS_MODEL_KEY_SECRET:-agents-model/anthropic}
 RUN_GRANTS=${AGENTS_RUN_GRANTS:-}
 TOTALS=${AGENTS_TOTALS:-}
 ATTACHMENTS=${AGENTS_ATTACHMENTS_BUCKET:-kiff-agents-attachments}
+REPORTS=${AGENTS_EVAL_BUCKET:-kiff-agents-eval-reports}
+# Which stack this run builds (infra/stack.sh): unset is production, as before.
+. "$(dirname "$0")/stack.sh"
+STACK=$(stack_name) || exit 1
 
 # The aws binary by its path, not `command aws`: macOS's bash 3.2 exits under
 # set -e when a `command` call fails, even on the left of `|| true`.
@@ -198,6 +208,9 @@ for k in AGENTS_MODEL_SOURCE AGENTS_BEDROCK_FALLBACK AGENTS_BEDROCK_DAILY_USD AG
 done
 
 ACCOUNT=$(aws sts get-caller-identity --query Account)
+# The test stack stops here unless the account and every pointer are its own.
+stack_check "$STACK" "$ACCOUNT" "${AGENTS_EXPECT_ACCOUNT:-}" "$PLANQUES" "$NOTIFY_URLS" "$ATTACHMENTS" "$REPORTS" || exit 1
+[ "$STACK" = production ] || say "building the $STACK stack"
 ARN_FN="arn:aws:lambda:$REGION:$ACCOUNT:function:$FN"
 ARN_TABLE="arn:aws:dynamodb:$REGION:$ACCOUNT:table/$TABLE"
 ARN_SECRET="arn:aws:secretsmanager:$REGION:$ACCOUNT:secret"
@@ -538,7 +551,7 @@ SUB=$(gh api repos/kiff/agents/actions/oidc/customization/sub --jq .sub_claim_pr
 OIDC="arn:aws:iam::$ACCOUNT:oidc-provider/token.actions.githubusercontent.com"
 role "$DEPLOY_ROLE" "$(cat <<EOF
 {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"$OIDC"},"Action":"sts:AssumeRoleWithWebIdentity",
- "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$SUB:ref:refs/heads/main"}}}]}
+ "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$SUB:$(github_subject "$STACK" deploy)"}}}]}
 EOF
 )"
 aws iam put-role-policy --role-name "$DEPLOY_ROLE" --policy-name deploy-agents --policy-document \
@@ -553,7 +566,6 @@ echo "deploy role: set it as the secret AWS_DEPLOY_ROLE: aws iam get-role --role
 # why, with the run's ids) goes to this bucket instead: private, encrypted,
 # kept 90 days. Its role may only write reports, from main's workflow runs;
 # a branch's runs have their own, below.
-REPORTS=${AGENTS_EVAL_BUCKET:-kiff-agents-eval-reports}
 EVAL_ROLE=agents-github-eval
 if ! aws s3api head-bucket --bucket "$REPORTS" >/dev/null 2>&1; then
   aws s3api create-bucket --bucket "$REPORTS" --create-bucket-configuration LocationConstraint="$REGION" >/dev/null
@@ -567,7 +579,7 @@ aws s3api put-bucket-lifecycle-configuration --bucket "$REPORTS" --lifecycle-con
   '{"Rules":[{"ID":"reports-90-days","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":90}}]}'
 role "$EVAL_ROLE" "$(cat <<EOF
 {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"$OIDC"},"Action":"sts:AssumeRoleWithWebIdentity",
- "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$SUB:ref:refs/heads/main"}}}]}
+ "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$SUB:$(github_subject "$STACK" eval)"}}}]}
 EOF
 )"
 aws iam put-role-policy --role-name "$EVAL_ROLE" --policy-name eval-reports --policy-document \
@@ -581,15 +593,19 @@ echo "eval role: set it as the secret AWS_EVAL_ROLE: aws iam get-role --role-nam
 # pull request's run (refs/pull/*), a fork's included, doesn't match. Only
 # people who may push to kiff/agents push its branches. The reports hold the
 # eval account's test data only.
+if [ "$STACK" = production ]; then
 EVAL_BRANCH_ROLE=agents-github-eval-branches
 role "$EVAL_BRANCH_ROLE" "$(cat <<EOF
 {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"$OIDC"},"Action":"sts:AssumeRoleWithWebIdentity",
- "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com"},"StringLike":{"token.actions.githubusercontent.com:sub":"$SUB:ref:refs/heads/*"}}}]}
+ "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com"},"StringLike":{"token.actions.githubusercontent.com:sub":"$SUB:$(github_subject "$STACK" eval-branches)"}}}]}
 EOF
 )"
 aws iam put-role-policy --role-name "$EVAL_BRANCH_ROLE" --policy-name eval-branch-reports --policy-document \
   '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::'"$REPORTS"'/reports/branches/*"}]}'
 echo "eval branch role: set it as the secret AWS_EVAL_BRANCH_ROLE: aws iam get-role --role-name $EVAL_BRANCH_ROLE --query Role.Arn --output text | gh secret set AWS_EVAL_BRANCH_ROLE --repo kiff/agents" >&2
+else
+  say "no branch eval role on the $STACK stack: a branch never reaches it"
+fi
 
 # --- It checks itself ------------------------------------------------------
 # A setting that's empty or wrong fails here, not on a person's device:
@@ -600,10 +616,14 @@ expect_notify=${AGENTS_EXPECT_NOTIFY_URL:-https://cloud.tafs.kiff.dev/v1/runs/en
 expect_grants=${AGENTS_EXPECT_RUN_GRANTS-require}
 setting() { aws lambda get-function-configuration --function-name "$FN" --query "Environment.Variables.$1"; }
 failed=0
-case ",$(setting AGENTS_NOTIFY_URLS)," in
-  *",$expect_notify,"*) ;;
-  *) echo "check: AGENTS_NOTIFY_URLS doesn't include $expect_notify" >&2; failed=1 ;;
-esac
+if [ "$STACK" != production ] && [ -z "$NOTIFY_URLS" ] && [ -z "${AGENTS_EXPECT_NOTIFY_URL:-}" ]; then
+  say "check: no notify URL on the $STACK stack yet (its tafs cloud comes after); runs are refused until one is set"
+else
+  case ",$(setting AGENTS_NOTIFY_URLS)," in
+    *",$expect_notify,"*) ;;
+    *) echo "check: AGENTS_NOTIFY_URLS doesn't include $expect_notify" >&2; failed=1 ;;
+  esac
+fi
 [ "$(setting AGENTS_ATTACHMENTS_BUCKET)" = "$ATTACHMENTS" ] || { echo "check: AGENTS_ATTACHMENTS_BUCKET isn't $ATTACHMENTS" >&2; failed=1; }
 if [ -n "$expect_grants" ] && [ "$(setting AGENTS_RUN_GRANTS)" != "$expect_grants" ]; then
   echo "check: AGENTS_RUN_GRANTS isn't $expect_grants" >&2; failed=1
