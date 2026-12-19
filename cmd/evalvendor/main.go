@@ -68,6 +68,22 @@ var apps = []app{
 	{payments, "52ee596a8e348eeb4833e55c3bfcdd5b1d9c81a5648437252f2e6bb28f8e8b0a"},
 }
 
+// copies are the fake vendor's copies planque reviews (kiff/planque
+// eval_apps.go, evalPayments2Key, evalPayments3Key, evalDesk2Key): an app at
+// <root>/i/<n>, the same app at another address, so Eval runs side by side
+// never share one. Their lines name the app and the copy: "payments copy 2".
+var copies = []copyApp{
+	{app{payments, "e7cdd4b52eb4cc071162b96ed321812aace91a111c775b96e3dab418a429170d"}, "2"},
+	{app{payments, "48d5850f8504db6b1da2875dc9235ddad7aa3ca5cd8c29a869aed704d9fa48a9"}, "3"},
+	{app{"desk", "c618d5b91272315665e1081b0d47744ba4e432f8ee083e519cbeafd48fd69b9a"}, "2"},
+}
+
+// copyApp is an app's copy at <root>/i/<n>, by its key.
+type copyApp struct {
+	app
+	n string
+}
+
 // client reads the descriptions: one try, a short wait, no redirect.
 var client = &http.Client{
 	Timeout:       20 * time.Second,
@@ -76,6 +92,8 @@ var client = &http.Client{
 
 func main() {
 	planque := flag.String("planque", "", "planque's internal/planque/eval_apps.go at its live commit")
+	onlyCopies := flag.Bool("copies", false, "only the copies (payments copy 2, …): one line each, equal or not, and exit 0, since a run "+
+		"needs none of them")
 	flag.Parse()
 	code := 1
 	func() {
@@ -86,6 +104,11 @@ func main() {
 			}
 		}()
 		live, _ := os.ReadFile(*planque)
+		if *onlyCopies {
+			runCopies(os.Getenv("E2E_VENDOR"), string(live), copies, client, os.Stdout)
+			code = 0
+			return
+		}
 		code = run(os.Getenv("E2E_VENDOR"), string(live), apps, client, os.Stdout)
 	}()
 	os.Exit(code)
@@ -111,6 +134,27 @@ func run(vendor, live string, apps []app, c *http.Client, out io.Writer) int {
 		}
 	}
 	return code
+}
+
+// runCopies writes each copy's line to out: equal when live planque reviews
+// its key and the copy's own addresses have it, as run checks an app.
+func runCopies(vendor, live string, cs []copyApp, c *http.Client, out io.Writer) {
+	root := vendorRoot(vendor)
+	for _, cp := range cs {
+		at := root + "/i/" + cp.n
+		equal := root != "" && strings.Contains(live, `"`+cp.key+`"`)
+		if cp.name == payments {
+			equal = equal && serverKey(at+"/mcp") == cp.key
+		} else {
+			equal = equal && serverKey(at+"/"+cp.name+"/v1") == cp.key &&
+				serverKey(described(c, at+"/"+cp.name+"/openapi.json")) == cp.key
+		}
+		word := "not equal"
+		if equal {
+			word = "equal"
+		}
+		fmt.Fprintf(out, "%s copy %s: %s\n", cp.name, cp.n, word)
+	}
 }
 
 // vendorRoot is the fake vendor's root, from its MCP server's address (…/mcp),

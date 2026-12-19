@@ -431,3 +431,52 @@ func TestTheFreeKeysRunChecksLivePlanque(t *testing.T) {
 		t.Error("describe runs for keys too")
 	}
 }
+
+// The copies' keys are planque's (eval_apps.go evalPayments2Key,
+// evalPayments3Key, evalDesk2Key).
+func TestTheCopiesKeysArePlanques(t *testing.T) {
+	want := []copyApp{
+		{app{"payments", "e7cdd4b52eb4cc071162b96ed321812aace91a111c775b96e3dab418a429170d"}, "2"},
+		{app{"payments", "48d5850f8504db6b1da2875dc9235ddad7aa3ca5cd8c29a869aed704d9fa48a9"}, "3"},
+		{app{"desk", "c618d5b91272315665e1081b0d47744ba4e432f8ee083e519cbeafd48fd69b9a"}, "2"},
+	}
+	if !slices.Equal(copies, want) {
+		t.Fatalf("copies %v, want %v", copies, want)
+	}
+}
+
+// A copy is equal only when live planque has its key and its own addresses
+// have it: its MCP address for payments, its API and its description's
+// server for the desk. A copy live planque doesn't review is not equal, and
+// the line never names an address.
+func TestACopyIsEqualOnlyWhereLivePlanqueReviewsIt(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/i/2/desk/openapi.json" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"servers": [{"url": "` + srv.URL + `/i/2/desk/v1"}]}`))
+	}))
+	defer srv.Close()
+	cs := []copyApp{
+		{app{payments, serverKey(srv.URL + "/i/2/mcp")}, "2"},
+		{app{payments, serverKey(srv.URL + "/i/3/mcp")}, "3"},
+		{app{"desk", serverKey(srv.URL + "/i/2/desk/v1")}, "2"},
+	}
+	live := `"` + cs[0].key + `" "` + cs[2].key + `"`
+	var out strings.Builder
+	runCopies(srv.URL+"/mcp", live, cs, srv.Client(), &out)
+	got := lines(out.String())
+	if got["payments copy 2"] != "equal" || got["payments copy 3"] != "not equal" || got["desk copy 2"] != "equal" || len(got) != 3 {
+		t.Fatalf("lines: %v", got)
+	}
+	if strings.Contains(out.String(), srv.URL) || strings.Contains(out.String(), cs[0].key) {
+		t.Fatal("a line names an address or a key")
+	}
+	out.Reset()
+	runCopies("https://another.example/mcp", live, cs, srv.Client(), &out)
+	if got := lines(out.String()); got["payments copy 2"] != "not equal" || got["desk copy 2"] != "not equal" {
+		t.Fatalf("another vendor's copies: %v", got)
+	}
+}
