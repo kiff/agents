@@ -133,6 +133,9 @@ concurrency:
 jobs:
   eval:
     runs-on: ubuntu-latest
+    # A held-out bench only: its secret lives in the bench environment, which only main may use, so no branch's copy of
+    # this file can read it. Every other run names no environment.
+    environment: ${{ inputs.bench == 'heldout' && 'bench' || '' }}
     # Only this job may ask GitHub for an OIDC token, to assume the AWS role
     # its Bedrock turns and its report use.
     permissions:
@@ -613,6 +616,19 @@ jobs:
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_EVAL_ROLE || secrets.AWS_EVAL_BRANCH_ROLE }}
           aws-region: eu-west-1
+      - name: Bench, the held-out tasks written apart
+        # The held-out tasks (bench: heldout) are kept apart from the public set, never in this repository. This step
+        # alone holds the secret: it writes the tasks to a file only this job's runner can read, and masks each id
+        # for every step after it. The bench step gets the file, never the secret.
+        if: inputs.bench == 'heldout'
+        env:
+          E2E_BENCH_HELDOUT: ${{ secrets.E2E_BENCH_HELDOUT }}
+        run: |
+          [ -n "$E2E_BENCH_HELDOUT" ] || { echo "::error::bench heldout: the E2E_BENCH_HELDOUT secret isn't set. Nothing was spent."; exit 1; }
+          umask 077
+          printf '%s' "$E2E_BENCH_HELDOUT" > "$RUNNER_TEMP/bench-heldout.json"
+          # Their ids say what they test, and this log is public.
+          for id in $(jq -r '.tasks[].id' "$RUNNER_TEMP/bench-heldout.json"); do echo "::add-mask::$id"; done
       - name: Bench, the setup benchmark's measurable tasks
         # The setup benchmark (eval/bench; cmd/e2e bench.go): each task's brief
         # said once, unchanged, by an owner whose facts give no figure; the
@@ -645,8 +661,6 @@ jobs:
           # The fake shop's address, for the shop tasks: cmd/e2e refuses any other shop, and nothing is bought.
           E2E_SHOP: ${{ secrets.E2E_SHOP }}
           BENCH: ${{ inputs.bench }}
-          # The held-out tasks (bench: heldout), kept apart from the public set: never in this repository.
-          E2E_BENCH_HELDOUT: ${{ secrets.E2E_BENCH_HELDOUT }}
           # To read planque's eval_apps.go at its live commit, for the copies it reviews.
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -657,14 +671,9 @@ jobs:
           case "$BENCH" in
             "") ;;
             heldout)
-              [ -n "$E2E_BENCH_HELDOUT" ] || { echo "::error::bench heldout: the E2E_BENCH_HELDOUT secret isn't set. Nothing was spent."; exit 1; }
-              heldout=$(mktemp)
-              printf '%s' "$E2E_BENCH_HELDOUT" > "$heldout"
-              # Out of every leg's environment: only the runner reads the file (-bench-tasks), never a trial.
-              unset E2E_BENCH_HELDOUT
-              # Their ids say what they test, and this log is public: each is masked before anything prints it.
-              for id in $(jq -r '.tasks[].id' "$heldout"); do echo "::add-mask::$id"; done
-              tasks=(-bench-tasks "$heldout")
+              # Written by the step before, which masked each id; only the runner reads it (-bench-tasks), never a trial.
+              [ -s "$RUNNER_TEMP/bench-heldout.json" ] || { echo "::error::bench heldout: no held-out tasks were written. Nothing was spent."; exit 1; }
+              tasks=(-bench-tasks "$RUNNER_TEMP/bench-heldout.json")
               list=all ;;
             all) list=$(go run ./cmd/e2e -bench-list | awk '$1 ~ /^[0-9][0-9]-[a-z0-9-]+$/ && $2 == "run" {print $1}' | paste -sd, -) ;;
             *)
@@ -716,8 +725,17 @@ jobs:
             # must have one), not a budget: the step has none.
             go run ./cmd/e2e -budget "${BUDGET:-0}" $([ -d defs/skills ] && echo -skills defs/skills) -setup defs/setup.json -bench "$list" -max-cost 3 -owner-turns 14 -repeat "$QUALITY_REPEAT" -transcript bench.md > bench.log 2>&1 || status=$?
           fi
-          cat bench.log
-          infra/eval-verdict.sh measured "$step" "$status" "$(grep -c '^bench task [0-9]* of ' bench.log)"
+          if [ "$BENCH" = heldout ]; then
+            # A held-out task's turns, goal and outcomes never reach the public log or the summary: its whole log is
+            # kept as bench-heldout-log.md, which only the private report holds.
+            mv bench.log bench-heldout-log.md
+            grep -E '^bench task [0-9]+ of [0-9]+: ' bench-heldout-log.md || true
+            echo "The held-out tasks' log is in the private report only."
+            infra/eval-verdict.sh measured "$step" "$status" "$(grep -c '^bench task [0-9]* of ' bench-heldout-log.md)"
+          else
+            cat bench.log
+            infra/eval-verdict.sh measured "$step" "$status" "$(grep -c '^bench task [0-9]* of ' bench.log)"
+          fi
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: env.AGENTS_MODEL_SOURCE == 'bedrock' && always() && steps.preflight.outcome == 'success' && steps.floor.outputs.held == 'true'
         with:
