@@ -42,6 +42,10 @@
 #
 #	E2E_KIFF_SESSION  E2E_SETUP_KEY  E2E_PHONE_KEY
 #
+# or, with E2E_SECRETS_ENV=test (the test stack's account), the same three as
+# TEST_E2E_KIFF_SESSION, TEST_E2E_SETUP_KEY and TEST_E2E_PHONE_KEY in the test
+# environment, which only a test-stack Eval reads.
+#
 # The session lasts 14 days (a test key's): sign in again before then, from
 # step 1, so the key changes each time.
 set -eu

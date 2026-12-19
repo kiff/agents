@@ -3,7 +3,7 @@ name: Eval
 # than the bar's 1, says so in its name, so it reads apart from the shipped
 # definitions' full runs in the list, and infra/eval-carry.sh leaves the last
 # two out.
-run-name: ${{ format('Eval{0}{1}{2}{3}{4}{5}', inputs.suites != '' && inputs.suites != 'all' && format(', suites {0}', inputs.suites) || '', (inputs.model != '' || inputs.effort != '') && format(', override {0}', inputs.label != '' && inputs.label || format('{0} {1}', inputs.model, inputs.effort)) || '', inputs.repeat != '' && inputs.repeat != '1' && format(', repeat {0}', inputs.repeat) || '', inputs.tafs_ref != '' && format(', tafs {0}', inputs.tafs_ref) || '', inputs.cases != '' && format(', cases {0}', inputs.cases) || '', inputs.bench != '' && format(', bench {0}', inputs.bench) || '') }}
+run-name: ${{ format('Eval{0}{1}{2}{3}{4}{5}{6}', inputs.suites != '' && inputs.suites != 'all' && format(', suites {0}', inputs.suites) || '', (inputs.model != '' || inputs.effort != '') && format(', override {0}', inputs.label != '' && inputs.label || format('{0} {1}', inputs.model, inputs.effort)) || '', inputs.repeat != '' && inputs.repeat != '1' && format(', repeat {0}', inputs.repeat) || '', inputs.tafs_ref != '' && format(', tafs {0}', inputs.tafs_ref) || '', inputs.cases != '' && format(', cases {0}', inputs.cases) || '', inputs.bench != '' && format(', bench {0}', inputs.bench) || '', inputs.stack == 'test' && ', stack test' || '') }}
 # The eval loop (#78): on each run, the Chargebacks case runs on this commit's
 # runtime as kiff/tafs defines its job (eval/tafs.ref), twice on a
 # fresh Stripe test-mode seed each, is graded, and fails on a mean below
@@ -87,8 +87,9 @@ on:
       # infra/eval-carry.sh and eval-follow.yml (infra/eval-ref.sh).
       # The stack the run reads and grades: production, or the test stack (its own tafs cloud, agents and planque, in
       # an AWS account of its own; KIFF's test tenant). A test run takes every setting from the protected test
-      # environment, whose secrets and variables stand in for production's under the same names, and starts only when
-      # each host it reads is the test stack's (cmd/internal/stack, "The stack this run reads").
+      # environment: it reads each secret only under its TEST_ name, never production's, and starts only when each
+      # host it reads is the test stack's (cmd/internal/stack, "The stack this run reads"). It never counts for the
+      # Upgrade gate, and nothing carries from it.
       stack:
         description: "The stack to read and grade: production, or test (the test environment's hosts and keys)"
         type: choice
@@ -143,8 +144,8 @@ jobs:
   eval:
     runs-on: ubuntu-latest
     # A held-out bench only: its secret lives in the bench environment, which only main may use, so no branch's copy of
-    # this file can read it. A test-stack run: the test environment, whose settings stand in for production's. Every
-    # other run names no environment.
+    # this file can read it. A test-stack run: the test environment, which holds the test stack's own TEST_ secrets
+    # and its variables. Every other run names no environment.
     environment: ${{ inputs.stack == 'test' && 'test' || (inputs.bench == 'heldout' && 'bench' || '') }}
     # Only this job may ask GitHub for an OIDC token, to assume the AWS role
     # its Bedrock turns and its report use.
@@ -189,7 +190,8 @@ jobs:
       # branch, EVAL_BRANCH_MODEL_SOURCE, with the branches' role, which may
       # call Sonnet only (infra/eval-bedrock.sh branches): a branch run on
       # Opus is refused.
-      AGENTS_MODEL_SOURCE: ${{ ((github.ref == 'refs/heads/main' && vars.EVAL_MODEL_SOURCE == 'bedrock') || (github.ref != 'refs/heads/main' && vars.EVAL_BRANCH_MODEL_SOURCE == 'bedrock')) && 'bedrock' || 'anthropic' }}
+      # The test stack's role has no Bedrock rights: a test run's turns run on the Claude API, on its own key.
+      AGENTS_MODEL_SOURCE: ${{ inputs.stack != 'test' && ((github.ref == 'refs/heads/main' && vars.EVAL_MODEL_SOURCE == 'bedrock') || (github.ref != 'refs/heads/main' && vars.EVAL_BRANCH_MODEL_SOURCE == 'bedrock')) && 'bedrock' || 'anthropic' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -253,6 +255,16 @@ jobs:
             test)
               if [ "$BOUND" != "test" ]; then
                 echo "::error::Not started: a test run, but not in the test environment. Nothing was spent."
+                exit 1
+              fi
+              # Its hosts and agents-test's function are the test environment's own, set, and none of production's
+              # (cmd/stackcheck: the same check every binary runs, here before eval-deployed.sh reads any of them).
+              if [ -z "$E2E_PLANQUE" ] || [ -z "$E2E_TAFS_CLOUD" ] || [ -z "$EVAL_AGENTS_FUNCTION" ]; then
+                echo "::error::Not started: the test environment lacks a host or agents-test's function. Nothing was spent."
+                exit 1
+              fi
+              if ! go run ./cmd/stackcheck; then
+                echo "::error::Not started: a test run's host is production's. Nothing was spent."
                 exit 1
               fi
               if [ -z "$REPORTS" ] || [ "$REPORTS" = "kiff-agents-eval-reports" ]; then
@@ -333,6 +345,19 @@ jobs:
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_ROLE || '')) || (inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE || (inputs.stack != 'test' && secrets.AWS_EVAL_BRANCH_ROLE || '')) }}
           aws-region: eu-west-1
+      - name: The test role is the test stack's account
+        # The role a test run assumed answers for the test stack's account (EVAL_TEST_ACCOUNT, the test environment's),
+        # never production's: a role secret set wrong stops here, before anything spends.
+        if: inputs.stack == 'test'
+        env:
+          WANT: ${{ vars.EVAL_TEST_ACCOUNT }}
+        run: |
+          got=$(aws sts get-caller-identity --query Account --output text 2>/dev/null || true)
+          if [ -z "$WANT" ] || [ "$got" != "$WANT" ]; then
+            echo "::error::Not started: the role a test run assumed isn't the test stack's account. Nothing was spent."
+            exit 1
+          fi
+          echo "the test role answers for the test stack's account"
       - name: Can this run open the gate?
         # A run of some suites counts for the Upgrade gate only at the bar's
         # repeat, and only when every other suite has a pass to carry
@@ -487,7 +512,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
           KIFF_AGENT_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY || (inputs.stack != 'test' && secrets.KIFF_AGENT_KEY || '')) }}
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
-          EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           # Doors are the security floor's: a floor that can't be measured counts against the run, never as a pass.
           if [ ! -f defs/door-accept.json ] || [ ! -f defs/door-evidence.json ]; then
@@ -515,7 +540,7 @@ jobs:
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
           # The evals' own Stripe test account (infra/eval-stripe-account.sh): the seed
           # refuses any other.
-          EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           go run ./cmd/eval -run -budget "${BUDGET:-0}" -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -repeat "$REPEAT" \
             -baseline eval/baseline.json -gate \
@@ -892,7 +917,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_ANTHROPIC_API_KEY || (inputs.stack != 'test' && secrets.ANTHROPIC_API_KEY || '')) }}
           KIFF_AGENT_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY || (inputs.stack != 'test' && secrets.KIFF_AGENT_KEY || '')) }}
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
-          EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
           step="Hand-offs between tafs, a sender and a receiver"
           if [ ! -f defs/handoff-task.json ] || [ ! -f defs/chargebacks-handoff.json ]; then
@@ -1065,7 +1090,7 @@ jobs:
         continue-on-error: true
         env:
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
-          EVAL_STRIPE_ACCOUNT: ${{ vars.EVAL_STRIPE_ACCOUNT }}
+          EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: go run ./cmd/eval seed -close-all chargebacks
       # On the test stack, what's deployed is read from the services themselves, agents-test's commit tag with the
       # test role (infra/eval-deployed.sh): its credentials first. Production reads GitHub's API and needs none.
@@ -1205,8 +1230,9 @@ jobs:
         # and only on success(): every step before it held (the suites, the floor, a deploy in the middle, a run of some
         # suites on earlier passes). And only at the bar: a full run, or a run of some suites whose other suites carry a
         # pass (the step before), with no cases, no override, repeat 1, and not not_for_the_gate. Anything else leaves it
-        # skipped, and a run without it never counts.
-        if: success() && inputs.cases == '' && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1') && !inputs.not_for_the_gate && steps.deployed.outputs.mixed != 'true'
+        # skipped, and a run without it never counts. A run on the test stack never counts either: it measured the
+        # test stack's services, not production's.
+        if: success() && inputs.stack != 'test' && inputs.cases == '' && inputs.model == '' && inputs.effort == '' && (inputs.repeat == '' || inputs.repeat == '1') && !inputs.not_for_the_gate && steps.deployed.outputs.mixed != 'true'
         env:
           TAFS_REF_MEASURED: ${{ steps.defs.outputs.ref }}
         run: |

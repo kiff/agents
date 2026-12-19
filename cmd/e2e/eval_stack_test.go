@@ -67,6 +67,9 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 			t.Errorf("the step doesn't ask whether TEST_%s is set", n)
 		}
 	}
+	// The job's settings on a test run: the test stack's hosts and agents-test's function.
+	testHosts := []string{"E2E_STACK=test", "E2E_PLANQUE=https://planque.test.example", "E2E_TAFS_CLOUD=https://cloud.test.example",
+		"EVAL_AGENTS_FUNCTION=agents-test"}
 	withSecrets := func(missing string) []string {
 		env := []string{"NEEDS=" + needs}
 		for _, n := range names {
@@ -78,7 +81,9 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 	}
 	for _, missing := range []string{names[0], "E2E_KIFF_SESSION", "E2E_VENDOR"} {
 		cmd := exec.Command("bash", "-c", strings.Join(lines, "\n"))
+		cmd.Dir = "../.."
 		cmd.Env = append(append(os.Environ(), "STACK=test", "BOUND=test", "REPORTS=kiff-test-reports"), withSecrets(missing)...)
+		cmd.Env = append(cmd.Env, testHosts...)
 		out, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(out), "TEST_"+missing) || !strings.Contains(string(out), "Nothing was spent.") {
 			t.Errorf("a test run without TEST_%s: %v %s", missing, err, out)
@@ -99,13 +104,47 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 		{"staging", "", "kiff-agents-eval-reports", "", false},
 	} {
 		cmd := exec.Command("bash", "-c", strings.Join(lines, "\n"))
+		cmd.Dir = "../.."
 		cmd.Env = append(append(os.Environ(), "STACK="+c.stack, "BOUND="+c.bound, "REPORTS="+c.reports, "BENCH="+c.bench), withSecrets("")...)
+		if c.stack == "test" {
+			cmd.Env = append(cmd.Env, testHosts...)
+		}
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != c.starts {
 			t.Errorf("%+v: started %v; want %v (%s)", c, err == nil, c.starts, out)
 		}
 		if !c.starts && !strings.Contains(string(out), "Nothing was spent.") {
 			t.Errorf("%+v: refused without saying nothing was spent: %s", c, out)
+		}
+	}
+}
+
+// The guard reads a test run's hosts itself, before anything reads them: one
+// missing, or on production's host, starts nothing.
+func TestTheGuardChecksATestRunsHosts(t *testing.T) {
+	steps, _ := evalSteps(t)
+	_, script, _ := strings.Cut(steps["The stack this run reads"], "run: |\n")
+	var lines []string
+	for _, l := range strings.Split(script, "\n") {
+		lines = append(lines, strings.TrimPrefix(l, "          "))
+	}
+	_, needs, _ := strings.Cut(steps["The stack this run reads"], "          NEEDS: ")
+	needs, _, _ = strings.Cut(needs, "\n")
+	base := []string{"STACK=test", "BOUND=test", "REPORTS=kiff-test-reports", "NEEDS=" + needs, "E2E_STACK=test"}
+	for _, n := range strings.Fields(needs) {
+		base = append(base, "HAS_"+n+"=true")
+	}
+	for name, hosts := range map[string][]string{
+		"no planque":              {"E2E_TAFS_CLOUD=https://cloud.test.example", "EVAL_AGENTS_FUNCTION=agents-test"},
+		"no agents function":      {"E2E_PLANQUE=https://planque.test.example", "E2E_TAFS_CLOUD=https://cloud.test.example"},
+		"production's planque":    {"E2E_PLANQUE=https://planque.kiff.dev", "E2E_TAFS_CLOUD=https://cloud.test.example", "EVAL_AGENTS_FUNCTION=agents-test"},
+		"production's tafs cloud": {"E2E_PLANQUE=https://planque.test.example", "E2E_TAFS_CLOUD=https://cloud.tafs.kiff.dev", "EVAL_AGENTS_FUNCTION=agents-test"},
+	} {
+		cmd := exec.Command("bash", "-c", strings.Join(lines, "\n"))
+		cmd.Dir = "../.."
+		cmd.Env = append(append(os.Environ(), base...), hosts...)
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "Nothing was spent.") {
+			t.Errorf("%s: %v %s", name, err, out)
 		}
 	}
 }
@@ -204,5 +243,42 @@ func TestOnTheTestStackWhatsDeployedIsReadFromEachService(t *testing.T) {
 	}
 	if compare(same, snap(t, "", b, c)) == nil {
 		t.Error("tafs cloud unread at the end, and the run isn't mixed")
+	}
+}
+
+// A test-stack run never counts for production's Upgrade gate, and nothing
+// carries from it: its title says the stack, the gate's step is skipped on
+// it, and the carry leaves out every run whose title says so. A secret read
+// any other way than by name (an index, the whole set) would slip past the
+// stack's switch: the file has none.
+func TestATestRunNeverCountsForProductionsGate(t *testing.T) {
+	steps, all := evalSteps(t)
+	if !strings.Contains(all, "inputs.stack == 'test' && ', stack test' || ''") {
+		t.Error("the run's title doesn't say the test stack")
+	}
+	gate := ""
+	for name, body := range steps {
+		if strings.HasPrefix(name, "Counts for the Upgrade gate") {
+			gate = body
+		}
+	}
+	if !strings.Contains(gate, "if: success() && inputs.stack != 'test' && ") {
+		t.Error("the gate's step can run on the test stack")
+	}
+	carry, err := os.ReadFile("../../infra/eval-carry.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(carry), `contains(\", stack test\")`) {
+		t.Error("the carry reads runs on the test stack")
+	}
+	for _, form := range []string{"secrets[", "toJSON(secrets"} {
+		if strings.Contains(all, form) {
+			t.Errorf("a secret is read as %q, past the stack's switch", form)
+		}
+	}
+	// The test role answers for the test stack's account before anything spends.
+	if !strings.Contains(steps["The test role is the test stack's account"], "aws sts get-caller-identity") {
+		t.Error("no read-back of the test role's account")
 	}
 }

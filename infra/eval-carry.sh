@@ -50,11 +50,12 @@ tafs_main=$(git -C tafs rev-parse --verify origin/main)
 go build -o "$bin" ./cmd/evalsuites
 
 # Earlier runs on main of the last 7 days, newest first: never this one, an
-# override, or a run at another repeat than the bar's (their titles say so,
+# override, a run at another repeat than the bar's, or a run on the test stack,
+# which measured its services, not production's (their titles say so,
 # eval.yml's run-name).
 runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eval.yml/runs?branch=main&status=completed&per_page=20" \
   --jq ".workflow_runs[] | select(.id != ${GITHUB_RUN_ID}) | select((.created_at | fromdateiso8601) > (now - 7 * 86400))
-    | select(.display_title | (contains(\", override \") or contains(\", repeat \")) | not) | \"\(.id) \(.head_sha) \(.created_at)\"")
+    | select(.display_title | (contains(\", override \") or contains(\", repeat \") or contains(\", stack test\")) | not) | \"\(.id) \(.head_sha) \(.created_at)\"")
 
 earlier='[]'
 while read -r id sha started; do
