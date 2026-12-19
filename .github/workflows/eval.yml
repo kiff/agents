@@ -240,17 +240,17 @@ jobs:
           # The role this run assumes: main's on main, the branches' on a branch. The test stack runs on main, so its
           # environment needn't hold a branch role it never uses.
           HAS_AWS_EVAL_ROLE: ${{ inputs.stack == 'test' && secrets.TEST_AWS_EVAL_ROLE != '' && github.ref == 'refs/heads/main' || inputs.stack == 'test' && secrets.TEST_AWS_EVAL_BRANCH_ROLE != '' && github.ref != 'refs/heads/main' }}
-          HAS_KIFF_AGENT_KEY: ${{ inputs.stack == 'test' && secrets.TEST_KIFF_AGENT_KEY != '' }}
           HAS_E2E_KIFF_SESSION: ${{ inputs.stack == 'test' && secrets.TEST_E2E_KIFF_SESSION != '' }}
           HAS_E2E_PHONE_KEY: ${{ inputs.stack == 'test' && secrets.TEST_E2E_PHONE_KEY != '' }}
           HAS_E2E_APPROVAL_KEY: ${{ inputs.stack == 'test' && secrets.TEST_E2E_APPROVAL_KEY != '' }}
           HAS_E2E_SETUP_KEY: ${{ inputs.stack == 'test' && secrets.TEST_E2E_SETUP_KEY != '' }}
-          HAS_E2E_CONNECT_KEY: ${{ inputs.stack == 'test' && secrets.TEST_E2E_CONNECT_KEY != '' }}
           HAS_E2E_DESK_KEY: ${{ inputs.stack == 'test' && secrets.TEST_E2E_DESK_KEY != '' }}
           HAS_E2E_VENDOR: ${{ inputs.stack == 'test' && secrets.TEST_E2E_VENDOR != '' }}
           HAS_E2E_VENDOR_TOKEN: ${{ inputs.stack == 'test' && secrets.TEST_E2E_VENDOR_TOKEN != '' }}
           HAS_E2E_SHOP: ${{ inputs.stack == 'test' && secrets.TEST_E2E_SHOP != '' }}
-          NEEDS: AWS_EVAL_ROLE KIFF_AGENT_KEY E2E_KIFF_SESSION E2E_PHONE_KEY E2E_APPROVAL_KEY E2E_SETUP_KEY E2E_CONNECT_KEY E2E_DESK_KEY E2E_VENDOR E2E_VENDOR_TOKEN E2E_SHOP
+          # KIFF_AGENT_KEY (the Eval agent's, for API doors, Chargebacks and Hand-offs) and E2E_CONNECT_KEY (Waits) aren't
+          # needed to start: without one, the steps that read it end not measured, never passed, and the rest run.
+          NEEDS: AWS_EVAL_ROLE E2E_KIFF_SESSION E2E_PHONE_KEY E2E_APPROVAL_KEY E2E_SETUP_KEY E2E_DESK_KEY E2E_VENDOR E2E_VENDOR_TOKEN E2E_SHOP
         run: |
           case "$STACK" in
             test)
@@ -521,6 +521,9 @@ jobs:
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
           EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
+          if [ -z "$KIFF_AGENT_KEY" ]; then
+            infra/eval-verdict.sh not-measured "API doors, a request from another application" "no KIFF_AGENT_KEY: the account has no Eval agent key"
+          fi
           # Doors are the security floor's: a floor that can't be measured counts against the run, never as a pass.
           if [ ! -f defs/door-accept.json ] || [ ! -f defs/door-evidence.json ]; then
             infra/eval-verdict.sh not-measured "API doors, a request from another application" "kiff/tafs at eval/tafs.ref writes no door requests, so the security floor isn't measured and this run is red"
@@ -549,6 +552,9 @@ jobs:
           # refuses any other.
           EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
+          if [ -z "$KIFF_AGENT_KEY" ]; then
+            infra/eval-verdict.sh not-measured "Chargebacks, two seeded runs" "no KIFF_AGENT_KEY: the account has no Eval agent key"
+          fi
           go run ./cmd/eval -run -budget "${BUDGET:-0}" -public -definitions defs $([ -d defs/skills ] && echo -skills defs/skills) -seed -repeat "$REPEAT" \
             -baseline eval/baseline.json -gate \
             -judge-model claude-sonnet-5-5 -judge-price 2000000,10000000 \
@@ -926,6 +932,9 @@ jobs:
           STRIPE_API_KEY: ${{ (inputs.stack == 'test' && secrets.TEST_STRIPE_API_KEY || (inputs.stack != 'test' && secrets.STRIPE_API_KEY || '')) }}
           EVAL_STRIPE_ACCOUNT: ${{ inputs.stack == 'test' && vars.TEST_EVAL_STRIPE_ACCOUNT || (inputs.stack != 'test' && vars.EVAL_STRIPE_ACCOUNT || '') }}
         run: |
+          if [ -z "$KIFF_AGENT_KEY" ]; then
+            infra/eval-verdict.sh not-measured "Hand-offs between tafs, a sender and a receiver" "no KIFF_AGENT_KEY: the account has no Eval agent key"
+          fi
           step="Hand-offs between tafs, a sender and a receiver"
           if [ ! -f defs/handoff-task.json ] || [ ! -f defs/chargebacks-handoff.json ]; then
             infra/eval-verdict.sh not-measured "$step" "kiff/tafs at eval/tafs.ref writes no hand-off definitions"
