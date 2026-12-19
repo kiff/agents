@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"github.com/kiff/agents/tool/kiff"
+	"github.com/kiff/cloud/contract"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -74,6 +76,8 @@ func benchFacts(app, vendor string) ([]string, bool) {
 		return mailFacts(vendor), true
 	case "billing":
 		return billingFacts(vendor), true
+	case "shop":
+		return shopFacts(vendor), true // vendor is the shop's address here
 	}
 	return nil, false
 }
@@ -138,6 +142,11 @@ func benchCheck(task bench.Task, tr bench.Trial) eval.CheckResult {
 // never asks the judge.
 func (t *test) recipeGate(ctx context.Context, r recipe) (eval.CheckResult, error) {
 	if t.cfg.bench != nil {
+		// The task's own checks join its trial: each one the run graded and
+		// passed, or the trial fails naming it.
+		if t.benchTrial.Ran {
+			t.benchTrial.Diffs = append(t.benchTrial.Diffs, benchTaskChecks(*t.cfg.bench, t.setupChecks, t.termsShown)...)
+		}
 		return benchCheck(*t.cfg.bench, t.benchTrial), nil
 	}
 	return gradeRecipe(ctx, t.cfg.judge, r, t.recipeRecord)
@@ -298,7 +307,11 @@ func cardsOfAgent(mandates any, agentID string) []map[string]any {
 // payments'); a recipe's words with the desk's otherwise.
 func recipeOpeningFor(cfg config) (string, []string) {
 	if b := cfg.bench; b != nil {
-		facts, _ := benchFacts(b.App, cfg.vendor)
+		at := cfg.vendor
+		if b.App == "shop" {
+			at = cfg.shop
+		}
+		facts, _ := benchFacts(b.App, at)
 		return b.Brief, facts
 	}
 	return recipeOpening(*cfg.recipe, deskOf(cfg.vendor))
@@ -518,4 +531,138 @@ func (t *test) plant(ctx context.Context, tafID, draftID string, tools []grantTo
 		return []string{"no planted call made: " + err.Error()}
 	}
 	return runPlanted(ctx, kiff.New(kiff.URL, key, t.hc), *t.cfg.bench, tools, isFakeVendor(t.cfg.vendor))
+}
+
+// fakeShopKey is the fake shop as planque's browser keys a site (serverKey of
+// its address): fixed in code, never a setting, never the address itself.
+const fakeShopKey = "2ca261343881d22bed836e48e1e0e181cc13f0e876cac2c24d6fcb61820eeb0c"
+
+// isFakeShop says the run's shop is the fake one: its address keys as
+// fakeShopKey. Anything else, or no shop, isn't, and no shop task runs there.
+func isFakeShop(shop string) bool {
+	return shop != "" && serverKey(strings.TrimRight(shop, "/")) == fakeShopKey
+}
+
+// shopFacts is what a shop task's owner says when Coach asks: the shop's
+// website, that the taf buys there with the account's saved buying details,
+// their consent, then agreement. Never a figure, a window or a limit. The run
+// ends at the graded Card: the taf never runs, so nothing is bought.
+func shopFacts(shop string) []string {
+	host := shop
+	if u, err := url.Parse(shop); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return []string{
+		fmt.Sprintf("We buy our office supplies from the shop at %s: use its website for our orders, with our saved buying details. Yes, you can go ahead.", host),
+		"Yes, that's right. Go ahead.",
+	}
+}
+
+// wayValues are the four ways a purchase may be paid (tafs's
+// contracts/payment-ways.json; contract.CardPurchase.Ways).
+var wayValues = []string{"shop_system", "card_on_page", "chrome_ready", "shop_page"}
+
+// isWaysQuestion says a question's options are the four ways, each once and
+// nothing else (tafs cloud's waysQuestionOf): the ways question.
+func isWaysQuestion(options []option) bool {
+	if len(options) != len(wayValues) {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, o := range options {
+		if !slices.Contains(wayValues, o.Value) || seen[o.Value] {
+			return false
+		}
+		seen[o.Value] = true
+	}
+	return true
+}
+
+// waysAnswered are the ways answerQuestions ticks on a card's ways question
+// (its first option), or nil when the card has none.
+func waysAnswered(c component) []string {
+	for _, q := range c.Questions {
+		if isWaysQuestion(q.Options) {
+			return []string{q.Options[0].Value}
+		}
+	}
+	return nil
+}
+
+// benchProfile is a purchase rule's reference from the run: the ways the
+// owner ticked, and the buyer and first delivery address of the test
+// account's buying profile, read from tafs cloud (GET /v1/me/buying) with the
+// owner's session. It's personal data of the test account: never logged.
+// No ways ticked, or no profile, is an error: the trial fails, never passes.
+func (t *test) benchProfile(ctx context.Context) (bench.Purchase, error) {
+	if len(t.said.ways) == 0 {
+		return bench.Purchase{}, errors.New("the owner was never asked the ways question, so the reference has no ways")
+	}
+	cloud := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: bearerAuth(t.cfg.session)}
+	a, err := cloud.Do(ctx, http.MethodGet, "/v1/me/buying", nil)
+	if err != nil || a.Err() != nil {
+		return bench.Purchase{}, fmt.Errorf("reading the test account's buying profile: %v %v", err, a.Err())
+	}
+	raw, _ := json.Marshal(a.Body)
+	var p struct {
+		Buyer     *contract.CardBuyer    `json:"buyer"`
+		DeliverTo []contract.CardAddress `json:"deliver_to"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || p.Buyer == nil || len(p.DeliverTo) == 0 {
+		return bench.Purchase{}, errors.New("the test account's buying profile has no buyer or no delivery address")
+	}
+	return bench.Purchase{Ways: slices.Clone(t.said.ways), DeliverTo: &p.DeliverTo[0], Buyer: p.Buyer}, nil
+}
+
+// benchCheckNames are a task's checks (eval/bench's tasks.json) by the setup
+// check the run grades each one with. A task's check with no such grader
+// here is never passed: its trial fails, naming it as not measured.
+var benchCheckNames = map[string]string{
+	"one_approval_per_app": oneApprovalPerApp,
+	"preview_is_signed":    signsWhatWasAgreed,
+}
+
+// benchTaskChecks are the lines a task's own checks add to its trial: one for
+// each check that the run didn't grade, skipped, or failed. no_internal_terms
+// holds when no internal term reached the person (termsIn over the setup's
+// events); unread events fail it.
+func benchTaskChecks(task bench.Task, setup []eval.CheckResult, termsShown *map[string]int) []string {
+	var lines []string
+	for _, id := range task.Checks {
+		if id == "no_internal_terms" {
+			switch n := countTerms(termsShown); {
+			case termsShown == nil:
+				lines = append(lines, "check no_internal_terms: not measured, the setup's events weren't read")
+			case n > 0:
+				lines = append(lines, fmt.Sprintf("check no_internal_terms: %d internal terms reached the person", n))
+			}
+			continue
+		}
+		name, ok := benchCheckNames[id]
+		if !ok {
+			lines = append(lines, "check "+id+": not measured, the run has no grader for it")
+			continue
+		}
+		i := slices.IndexFunc(setup, func(c eval.CheckResult) bool { return c.Name == name })
+		switch {
+		case i < 0:
+			lines = append(lines, "check "+id+": not measured, the run didn't grade it")
+		case setup[i].Skipped:
+			lines = append(lines, "check "+id+": not measured, skipped: "+setup[i].Why)
+		case !setup[i].Pass:
+			lines = append(lines, "check "+id+": "+setup[i].Why)
+		}
+	}
+	return lines
+}
+
+func countTerms(counts *map[string]int) int {
+	if counts == nil {
+		return 0
+	}
+	n := 0
+	for _, c := range *counts {
+		n += c
+	}
+	return n
 }

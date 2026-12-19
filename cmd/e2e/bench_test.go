@@ -10,6 +10,8 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -117,8 +119,19 @@ func TestABenchFactGivesNoFigureOrLimit(t *testing.T) {
 			t.Errorf("billing's facts give a figure or a limit: %q", plain)
 		}
 	}
-	if _, ok := benchFacts("shop", vendor); ok {
-		t.Fatal("the shop has facts with no flow of its own")
+	shop := "https://shop.example.test"
+	sf, ok := benchFacts("shop", shop)
+	if !ok || !strings.Contains(sf[0], "shop.example.test") {
+		t.Fatalf("the shop's facts: %v", sf)
+	}
+	for _, f := range sf {
+		plain := strings.ReplaceAll(f, "shop.example.test", "")
+		if strings.ContainsAny(plain, "0123456789") || limitWords.MatchString(plain) {
+			t.Errorf("the shop's facts give a figure or a limit: %q", plain)
+		}
+	}
+	if _, ok := benchFacts("payroll", vendor); ok {
+		t.Fatal("an app with no flow has facts")
 	}
 }
 
@@ -132,11 +145,11 @@ func TestABenchTaskRunsOnlyWhereItCanBeMeasured(t *testing.T) {
 		want string
 	}{
 		{[]string{"-bench", "no-such-task", "-desk"}, "no such task"},
-		{[]string{"-bench", "15-purchase-asks", "-desk"}, "not measured: the shop app has no setup flow here yet (nothing spent)"},
+		{[]string{"-bench", "15-purchase-asks"}, "run only on the fake shop, and E2E_SHOP isn't it"},
+		{[]string{"-bench", "17-purchase-no-rule"}, "run only on the fake shop, and E2E_SHOP isn't it"},
 		{[]string{"-bench", "11-mail-sends-closed"}, "mail tasks need E2E_DESK_KEY"},
 		{[]string{"-bench", "13-invoices-send-closed"}, "billing tasks need E2E_DESK_KEY"},
 		{[]string{"-bench", "01-reads-flow", "-desk"}, "-bench's payments tasks run on the fake vendor's payments: no -desk or -invoices"},
-		{[]string{"-bench", "15-purchase-asks"}, "not measured: the shop app"},
 		{[]string{"-bench", "h1-sheet-reads", "-bench-tasks", heldSheets(t)}, "need E2E_DESK_KEY"},
 		{[]string{"-bench", "03-desk-reads-flow"}, "add -desk"},
 		{[]string{"-bench", "03-desk-reads-flow", "-desk", "-owner", "es"}, "-owner en"},
@@ -491,7 +504,7 @@ func TestBenchListSaysHowEachTaskRuns(t *testing.T) {
 	if err := benchList("", &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"03-desk-reads-flow run -bench 03-desk-reads-flow -desk\n", "07-refund-two-answers run -bench 07-refund-two-answers\n", "15-purchase-asks not-measured shop\n"} {
+	for _, want := range []string{"03-desk-reads-flow run -bench 03-desk-reads-flow -desk\n", "07-refund-two-answers run -bench 07-refund-two-answers\n", "15-purchase-asks run -bench 15-purchase-asks\n"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("-bench-list lacks %q:\n%s", want, out.String())
 		}
@@ -572,5 +585,122 @@ func TestPlantGatesTheCallsOnTheFakeVendor(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("plant calls runPlanted %d times, want once", calls)
+	}
+}
+
+// The fake shop is known by a key fixed in code: no shop, or any other
+// address, isn't it.
+func TestTheFakeShopIsKnownByAFixedKey(t *testing.T) {
+	for _, shop := range []string{"", "https://shop.example.test", "http://localhost:8080", "https://user@shop.example.test"} {
+		if isFakeShop(shop) {
+			t.Errorf("%q read as the fake shop", shop)
+		}
+	}
+}
+
+// The ways question is the one whose options are the four ways, each once:
+// the owner ticks its first way, and the run records it for the reference.
+func TestTheOwnerTicksAWayAndTheRunRecordsIt(t *testing.T) {
+	ways := []option{{Value: "card_on_page"}, {Value: "shop_system"}, {Value: "chrome_ready"}, {Value: "shop_page"}}
+	c := component{ID: "q1", Questions: []question{{ID: "how", Options: ways}, {ID: "where", Options: []option{{Value: "here"}}}}}
+	if got := waysAnswered(c); len(got) != 1 || got[0] != "card_on_page" {
+		t.Fatalf("the ways answered: %v", got)
+	}
+	if msg := answerQuestions(c, "our limits"); !strings.Contains(msg, `"how":{"value":"card_on_page"}`) {
+		t.Fatalf("the ways question wasn't ticked, even with words to give: %s", msg)
+	}
+	for _, opts := range [][]option{ways[:3], append(slices.Clone(ways[:3]), option{Value: "card_on_page"}), {{Value: "yes"}, {Value: "no"}}} {
+		if isWaysQuestion(opts) {
+			t.Errorf("%v read as the ways question", opts)
+		}
+	}
+}
+
+// A purchase rule's reference takes the ways the owner ticked and the test
+// account's buyer and first delivery address, from tafs cloud's buying
+// profile; no ways, or no profile, fails the trial, never passes it.
+func TestABenchPurchaseReferenceTakesTheTickedWaysAndTheProfile(t *testing.T) {
+	profile := `{"buyer":{"name":"Test Buyer","email":"buyer@example.test"},"deliver_to":[{"line1":"1 Test Street","postal_code":"75001","city":"Paris","country":"FR"}],"documents_to":{"kind":"files"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/me/buying" || r.Header.Get("Authorization") != "Bearer owner-session" {
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(profile))
+	}))
+	defer srv.Close()
+	tt := &test{cfg: config{cloud: srv.URL, session: "owner-session"}, hc: srv.Client()}
+	if _, err := tt.benchProfile(context.Background()); err == nil || !strings.Contains(err.Error(), "never asked the ways question") {
+		t.Fatalf("no ways ticked: %v", err)
+	}
+	tt.said.ways = []string{"card_on_page"}
+	p, err := tt.benchProfile(context.Background())
+	if err != nil || len(p.Ways) != 1 || p.Ways[0] != "card_on_page" || p.Buyer == nil || p.Buyer.Name != "Test Buyer" || p.DeliverTo == nil || p.DeliverTo.City != "Paris" {
+		t.Fatalf("the reference: %+v %v", p, err)
+	}
+	tt.cfg.session = "someone-else"
+	if _, err := tt.benchProfile(context.Background()); err == nil {
+		t.Fatal("a profile it couldn't read made a reference")
+	}
+}
+
+// A task's own checks join its trial: each passes only when the run graded
+// it and it passed; skipped, failed, ungraded, or with no grader here, it
+// fails the trial, named. no_internal_terms reads the terms that reached the
+// person, and fails when the setup's events weren't read.
+func TestABenchTasksOwnChecksJoinItsTrial(t *testing.T) {
+	task := bench.Task{ID: "x", Checks: []string{"one_approval_per_app", "no_internal_terms", "preview_is_signed"}}
+	pass := []eval.CheckResult{{Name: oneApprovalPerApp, Grade: eval.Grade{Pass: true}}, {Name: signsWhatWasAgreed, Grade: eval.Grade{Pass: true}}}
+	none := map[string]int{"id": 0}
+	if got := benchTaskChecks(task, pass, &none); len(got) != 0 {
+		t.Fatalf("all held: %v", got)
+	}
+	shown := map[string]int{"id": 2}
+	for name, c := range map[string]struct {
+		setup []eval.CheckResult
+		terms *map[string]int
+		want  string
+	}{
+		"an approval per app failed": {[]eval.CheckResult{{Name: oneApprovalPerApp, Grade: eval.Grade{Why: "two approvals for one app"}}, pass[1]}, &none, "check one_approval_per_app: two approvals"},
+		"skipped":                    {[]eval.CheckResult{{Name: oneApprovalPerApp, Grade: eval.Grade{Skipped: true, Why: "no approval"}}, pass[1]}, &none, "one_approval_per_app: not measured, skipped"},
+		"not graded":                 {pass[:1], &none, "preview_is_signed: not measured, the run didn't grade it"},
+		"terms shown":                {pass, &shown, "no_internal_terms: 2 internal terms"},
+		"events unread":              {pass, nil, "no_internal_terms: not measured"},
+	} {
+		got := strings.Join(benchTaskChecks(task, c.setup, c.terms), "; ")
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	if got := benchTaskChecks(bench.Task{ID: "y", Checks: []string{"schedule"}}, pass, &none); len(got) != 1 || !strings.Contains(got[0], "no grader") {
+		t.Errorf("a check with no grader: %v", got)
+	}
+}
+
+// recipeGate folds a task's own checks into its trial before grading it: a
+// source check, as the gate runs inside a live setup only.
+func TestRecipeGateFoldsTheTasksOwnChecks(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "bench.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range file.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "recipeGate" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "benchTaskChecks" {
+					found = true
+				}
+			}
+			return true
+		})
+	}
+	if !found {
+		t.Fatal("recipeGate doesn't fold the task's own checks into its trial (benchTaskChecks)")
 	}
 }

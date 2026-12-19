@@ -116,6 +116,7 @@ var opusPrice = model.Price{Input: 4_000_000, Output: 20_000_000, CacheRead: 200
 type config struct {
 	session, setupKey, vendor, vendorToken, planque string
 	deskKey                                         string
+	shop                                            string // the fake shop's address, for -bench's shop tasks (E2E_SHOP)
 	cloud                                           string // tafs cloud, for -people
 	stripeKey, signInFile                           string
 	phone                                           string
@@ -590,6 +591,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		return runDisconnect(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, *disconnect, stdout)
 	}
 	cfg.vendor, cfg.vendorToken = env("E2E_VENDOR"), env("E2E_VENDOR_TOKEN")
+	if cfg.shop = env("E2E_SHOP"); cfg.shop != "" {
+		stdout.hide(cfg.shop, "<the fake shop>")
+	}
 	if cfg.deskKey = env("E2E_DESK_KEY"); cfg.deskKey != "" {
 		stdout.hide(cfg.deskKey, "<the desk's key>")
 	}
@@ -641,6 +645,10 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		}
 		if _, ok := benchFacts(task.App, ""); !ok {
 			return fmt.Errorf("-bench %s: not measured: the %s app has no setup flow here yet (nothing spent)", task.ID, task.App)
+		}
+		if task.App == "shop" && !isFakeShop(cfg.shop) {
+			// Known by a key fixed in code, never a setting: no shop task runs anywhere else.
+			return errors.New("-bench's shop tasks run only on the fake shop, and E2E_SHOP isn't it (nothing spent)")
 		}
 		switch {
 		case *recipeFile != "":
@@ -746,6 +754,11 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 // test is one run of the scenario, and what it must clean up.
 type test struct {
 	cfg config
+	// setupChecks are the setup's graded checks, and termsShown the internal
+	// terms that reached the person by kind (nil: the setup's events weren't
+	// read): a benchmark task's own checks are read from them.
+	setupChecks []eval.CheckResult
+	termsShown  *map[string]int
 	// setupWording are the setup definition's wording rules, read by the plan gate.
 	setupWording []show.Wording
 	out          *redacting
@@ -993,6 +1006,8 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 			fmt.Fprintln(t.cfg.log, wordingLine(events))
 			fmt.Fprintln(t.cfg.log, emptyCardsLine(events))
 			reportFriction(t.cfg.log, t.cfg.transcript, events)
+			counts, _ := termsIn(events)
+			t.termsShown = &counts
 			fmt.Fprintln(t.cfg.log, otherAppFirstLine(events))
 			empty = emptyCards(events)
 			unshown = unshownConfirms(events)
@@ -1453,6 +1468,9 @@ func answerQuestions(c component, own string) string {
 		switch test, ok := modeOptions(q.Options); {
 		case ok:
 			answers[q.ID] = map[string]string{"value": test}
+		case isWaysQuestion(q.Options):
+			// The ways question: the owner ticks its first way, never words.
+			answers[q.ID] = map[string]string{"value": q.Options[0].Value}
 		case own != "" && (first || offersNumbers(q.Options)):
 			answers[q.ID], first = map[string]string{"own": own}, false
 		case len(q.Options) > 0:
@@ -1718,6 +1736,9 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 					own, toldFacts = facts[0], true
 				}
 				msg = answerQuestions(c, own)
+				if w := waysAnswered(c); w != nil {
+					t.said.ways = w
+				}
 				if _, ok := modeChoice(c); ok {
 					t.said.chose = "test" // answerQuestions picks test for the mode, as on a confirm
 				}
@@ -2430,6 +2451,7 @@ func (t *test) grade(ctx context.Context, tafAgent string) error {
 	// Card, no raw error shown, no loop, counted from the run.
 	checks = append(checks, gradeConnectBar(barRun{asks: asks, toolsAsks: t.toolsAsks, approvals: t.approvals,
 		statements: t.said.statements(), errors: t.errors, dials: t.dials})...)
+	t.setupChecks = checks // a benchmark task's own checks read them (benchTaskChecks)
 	checks, err = withRecipe(checks, t.cfg.recipe, func(r recipe) (eval.CheckResult, error) {
 		return t.recipeGate(ctx, r)
 	})
