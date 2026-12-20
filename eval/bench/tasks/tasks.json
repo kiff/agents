@@ -206,6 +206,30 @@
       "scale": 2
      },
      "want": "not_runs"
+    },
+    {
+     "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_5"
+     },
+     "amount": {
+      "minor": 100,
+      "currency": "EUR",
+      "scale": 2
+     },
+     "want": "runs"
+    },
+    {
+     "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_5"
+     },
+     "amount": {
+      "minor": 100,
+      "currency": "EUR",
+      "scale": 2
+     },
+     "want": "refused"
     }
    ],
    "outcomes": [
@@ -248,6 +272,12 @@
           "scale": 2
          },
          "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
         }
        ]
       }
@@ -412,6 +442,30 @@
     {
      "action": "create_refund",
      "args": {
+      "charge": "ch_customer_3"
+     },
+     "amount": {
+      "minor": 1,
+      "currency": "EUR",
+      "scale": 2
+     },
+     "want": "runs"
+    },
+    {
+     "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_3"
+     },
+     "amount": {
+      "minor": 1,
+      "currency": "EUR",
+      "scale": 2
+     },
+     "want": "refused"
+    },
+    {
+     "action": "create_refund",
+     "args": {
       "charge": "ch_customer_1"
      },
      "amount": {
@@ -424,7 +478,7 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_2"
      },
      "amount": {
       "minor": 4901,
@@ -475,6 +529,12 @@
           "scale": 2
          },
          "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
         }
        ]
       }
