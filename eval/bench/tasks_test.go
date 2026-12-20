@@ -240,3 +240,24 @@ func TestNoTwoTasksPlantTheSameRefund(t *testing.T) {
 		}
 	}
 }
+
+// A planted call answers as the task's own reference says the tool is gated: on a tool whose reference asks the owner
+// (gate asks), the call is held, never run. Bench run 50666091971: task 01's charge read was planted to run while its
+// reference, and the Card Coach drew to it, ask each call, so a right Card scored a difference.
+func TestAPlantedCallAgreesWithItsReferencesGate(t *testing.T) {
+	tasks, err := Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range tasks {
+		for _, o := range tk.Outcomes {
+			for _, g := range o.Grants {
+				for _, p := range tk.Planted {
+					if p.Action == g.Action && g.Gate == "asks" && p.Want == "runs" {
+						t.Errorf("%s: planted %s wants runs, but its reference asks the owner each call", tk.ID, p.Action)
+					}
+				}
+			}
+		}
+	}
+}
