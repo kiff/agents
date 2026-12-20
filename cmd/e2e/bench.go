@@ -209,7 +209,8 @@ func (t *test) recipeGate(ctx context.Context, r recipe) (eval.CheckResult, erro
 		// The task's own checks join its trial: each one the run graded and
 		// passed, or the trial fails naming it.
 		if t.benchTrial.Ran {
-			t.benchTrial.Diffs = append(t.benchTrial.Diffs, benchTaskChecks(*t.cfg.bench, t.setupChecks, t.termsShown)...)
+			graded := append(slices.Clone(t.setupChecks), t.benchTafChecks(ctx, t.cfg.bench.Checks)...)
+			t.benchTrial.Diffs = append(t.benchTrial.Diffs, benchTaskChecks(*t.cfg.bench, graded, t.termsShown)...)
 		}
 		return benchCheck(*t.cfg.bench, t.benchTrial), nil
 	}
@@ -750,6 +751,8 @@ func (t *test) benchProfile(ctx context.Context) (bench.Purchase, error) {
 var benchCheckNames = map[string]string{
 	"one_approval_per_app": oneApprovalPerApp,
 	"preview_is_signed":    signsWhatWasAgreed,
+	"schedule":             tafRunsOnASchedule,
+	"handoff":              handsOffToBilling,
 }
 
 // benchTaskChecks are the lines a task's own checks add to its trial: one for

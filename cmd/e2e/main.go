@@ -909,6 +909,12 @@ type test struct {
 	// dials are the taf's dial cards, held installs and drafted versions
 	// during setup (dialsOf), for the bar.
 	dials []dialSeen
+	// handoffs and installed are the setup's hand-offs to another taf and the versions it installed (handoffsOf);
+	// tafScheduled is whether Coach's result made the taf scheduled, once a result was read. A bench task's schedule
+	// and handoff checks read them (benchTafChecks).
+	handoffs     []handoffSeen
+	installed    []string
+	tafScheduled *bool
 	// cardsRead are the approval cards already answered, by id: one read
 	// again is never asked again (readCard).
 	cardsRead map[string]bool
@@ -2273,6 +2279,20 @@ func (t *test) latest(ctx context.Context, sessionID, runID string) ([]component
 	t.keepAsks(connectAsksOf(events))
 	t.toolsAsks = keptAsks(t.toolsAsks, toolsAsksOf(events))
 	t.dials = keptDials(t.dials, dialsOf(ran))
+	if s := scheduledOf(ran); s != nil {
+		t.tafScheduled = s
+	}
+	drafted, installed := handoffsOf(ran)
+	for _, h := range drafted {
+		if !slices.ContainsFunc(t.handoffs, func(k handoffSeen) bool { return k.Key == h.Key }) {
+			t.handoffs = append(t.handoffs, h)
+		}
+	}
+	for _, v := range installed {
+		if !slices.Contains(t.installed, v) {
+			t.installed = append(t.installed, v)
+		}
+	}
 	for _, e := range errorsOf(ran) {
 		if !slices.Contains(t.errors, e) {
 			t.errors = append(t.errors, e)
