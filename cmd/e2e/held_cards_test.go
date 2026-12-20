@@ -80,12 +80,16 @@ func TestTheJudgeSeesWhatKIFFDecidesOnEachCard(t *testing.T) {
 			t.Errorf("the judge's Cards have the view's %s: %s", extra, judged)
 		}
 	}
-	// A redraft's Cards carry neither.
+	// A redraft's Cards carry no gate, but keep a total's origin, as a draft takes it (kiff/tafs improve.ts): KIFF
+	// refused a revision that copied its guard count without origin "guard" (bench 50576092825, task 25).
 	held, _ := json.Marshal(cardsHeldBy(listed, "refunds"))
-	for _, k := range append(append([]string{}, decidedGrantKeys...), decidedAggregateKeys...) {
+	for _, k := range decidedGrantKeys {
 		if strings.Contains(string(held), `"`+k+`"`) {
 			t.Errorf("a redraft's Cards have %s: %s", k, held)
 		}
+	}
+	if !strings.Contains(string(held), `{"limit":10000,"origin":"guard","quantity":"count","window":"calendar_day"}`) {
+		t.Errorf("a redraft's Cards lost KIFF's guard's origin: %s", held)
 	}
 	// And the judge is told what they mean.
 	for _, want := range []string{`\"asks\" means KIFF asks the owner before every call`, `origin is \"guard\" is KIFF's own count`} {
