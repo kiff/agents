@@ -847,9 +847,13 @@ jobs:
               echo "Leg $n (copy $copy): $leg"
               # A one-task leg runs as a task alone, which writes no "bench task" line: it gets one, so it's counted.
               case "$leg" in *,*) : > "bench-$n.log" ;; *) echo "bench task 1 of 1: $leg" > "bench-$n.log" ;; esac
+              # A desk task alone runs on the fake vendor's desk, which -desk connects: by the task's own app in
+              # tasks.json, never its name. A leg of several tasks takes its desk as before.
+              alone=()
+              case "$leg" in *,*) ;; *) jq -e --arg id "$leg" '.tasks[] | select(.id == $id) | .app == "desk"' eval/bench/tasks/tasks.json > /dev/null && alone=(-desk) ;; esac
               # Each leg records the tafs it makes straight into $E2E_MADE (one appended line each), so the sweep
               # after finds them even when the step is cut off.
-              E2E_VENDOR="$vendor" ./e2e-bench "${common[@]}" -keep-earlier -bench "$leg" -transcript "bench-$n.md" >> "bench-$n.log" 2>&1 &
+              E2E_VENDOR="$vendor" ./e2e-bench "${common[@]}" "${alone[@]}" -keep-earlier -bench "$leg" -transcript "bench-$n.md" >> "bench-$n.log" 2>&1 &
               pids+=("$!")
             done <<< "$legs"
             for p in "${pids[@]}"; do wait "$p" || status=$?; done

@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/kiff/agents/eval/bench"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -105,5 +107,50 @@ func TestACheckThatAnswersTheBuiltSetHandsItOver(t *testing.T) {
 	}
 	if slices.Contains(appCan, "built_cards") || !slices.Contains(appCanBuilt, "built_cards") || !slices.Contains(appCanBuilt, "built_combined") {
 		t.Errorf("the built set is offered without a grant the app would offer it on: %v / %v", appCan, appCanBuilt)
+	}
+}
+
+// Every check says the step it took, ok or refused, so a refusal over the built set is told from one over Coach's
+// draft (bench 50608351050's task 06 couldn't be).
+func TestEveryCheckSaysItsStep(t *testing.T) {
+	refused, err := checkedFrom(map[string]any{"outcome": "answered", "answer": "failed: no", "code": "rules_ask_unheld",
+		"checked_on_read": true, "step": "built_cards"})
+	if err != nil || checkLine(refused) != "check: step built_cards, refused rules_ask_unheld" {
+		t.Errorf("a refusal: %q %v", checkLine(refused), err)
+	}
+	ok, _ := checkedFrom(map[string]any{"outcome": "ok", "version": "v1", "checked_on_read": true, "step": "tools_and_cards"})
+	if checkLine(ok) != "check: step tools_and_cards, ok" {
+		t.Errorf("an ok: %q", checkLine(ok))
+	}
+	old, _ := checkedFrom(map[string]any{"outcome": "ok", "version": "v1", "checked_on_read": true})
+	if checkLine(old) != "check: step not said, ok" {
+		t.Errorf("no step: %q", checkLine(old))
+	}
+}
+
+// A desk task alone in its leg runs with -desk, by the task's own app, never its name: bench 50608351050's 22 ran
+// alone and stopped on "add -desk". A leg of several tasks keeps its command as it was.
+func TestALoneDeskTaskRunsWithTheDesk(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/eval.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := string(b)
+	for _, want := range []string{
+		`case "$leg" in *,*) ;; *) jq -e --arg id "$leg" '.tasks[] | select(.id == $id) | .app == "desk"' eval/bench/tasks/tasks.json > /dev/null && alone=(-desk) ;; esac`,
+		`./e2e-bench "${common[@]}" "${alone[@]}" -keep-earlier -bench "$leg"`,
+	} {
+		if !strings.Contains(wf, want) {
+			t.Errorf("eval.yml lacks %s", want)
+		}
+	}
+	tasks, err := bench.Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range tasks {
+		if tk.ID == "22-desk-wait" && tk.App != "desk" {
+			t.Errorf("22's app is %q: the leg's -desk reads it", tk.App)
+		}
 	}
 }

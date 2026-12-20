@@ -39,6 +39,9 @@ type draftChecked struct {
 	// Built is the Card set tafs cloud built from the agreed rules, when the check answers the built step for a
 	// phone that can sign it (appCan): the owner's app signs that set, never Coach's draft.
 	Built *builtAsk
+	// Step is the step the check took for the card (tafs cloud's stepFor: tools_and_cards, built_cards…), on
+	// every outcome, so the log says which path a refusal came from: Coach's draft or the built set.
+	Step string
 }
 
 // appCan is what the owner's app says it can sign as it reads the chat
@@ -88,7 +91,23 @@ func (t *test) checkDraft(ctx context.Context, grant, draft, version string) (dr
 	if err := a.Err(); err != nil {
 		return draftChecked{}, fmt.Errorf("tafs cloud's check of the draft: %w", err)
 	}
-	return checkedFrom(a.Body)
+	checked, err := checkedFrom(a.Body)
+	if err == nil {
+		t.logf("%s", checkLine(checked))
+	}
+	return checked, err
+}
+
+// checkLine is the log's line for one check: the step it took and its outcome, names and codes only.
+func checkLine(c draftChecked) string {
+	step := c.Step
+	if step == "" {
+		step = "not said"
+	}
+	if c.OK {
+		return "check: step " + step + ", ok"
+	}
+	return "check: step " + step + ", refused " + cmp.Or(c.Code, "with no code")
 }
 
 // checkConversation is the conversation a draft check shows tafs cloud: the
@@ -141,6 +160,7 @@ func checkedFrom(body map[string]any) (draftChecked, error) {
 	}
 	checked, err := outcomeFrom(body)
 	checked.CheckedOnRead = onRead
+	checked.Step = str("step")
 	if checked.OK {
 		checked.Built = builtFrom(body)
 	}
