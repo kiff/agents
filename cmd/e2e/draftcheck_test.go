@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -588,8 +589,8 @@ func TestAnotherTafsGrantIsNeverTheRuns(t *testing.T) {
 // Eval 45028072347: the harness's check read no chat, so it confirmed drafts
 // the phone's read of the chat refuses for their rules (a confirm skipped, a
 // notice whose words gave no figures). While the setup chat's cards are
-// answered, each check shows tafs cloud that chat's cards and answers, in
-// order, and nothing else; outside it, none.
+// answered, each check shows tafs cloud that chat's own messages from the
+// person, cards and answers, in order, and nothing else; outside it, none.
 func TestADraftsCheckShowsTheChatsCardsAndAnswers(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
@@ -622,7 +623,7 @@ func TestADraftsCheckShowsTheChatsCardsAndAnswers(t *testing.T) {
 	if _, sent := f.asked["conversation"]; sent {
 		t.Fatalf("a check outside the setup's chat sent a conversation: %v", f.asked)
 	}
-	// In it: its cards and answers, in order, nothing else.
+	// In it: the person's words, its cards and answers, in order, nothing else.
 	tt.cardSession = "s1"
 	if _, err := tt.checkDraft(ctx, "grt_1", "drf_1", "v3"); err != nil {
 		t.Fatal(err)
@@ -632,9 +633,9 @@ func TestADraftsCheckShowsTheChatsCardsAndAnswers(t *testing.T) {
 	for _, e := range shown {
 		m := e.(map[string]any)
 		body, _ := m["body"].(map[string]any)
-		got = append(got, fmt.Sprintf("%v %v %v", m["kind"], m["run"], body["id"]))
+		got = append(got, fmt.Sprintf("%v %v %v", m["kind"], m["run"], cmp.Or(body["id"], body["text"])))
 	}
-	if want := []string{"component r1 rules-1", "component r1 agree-1", "answered r1 agree-1"}; !slices.Equal(got, want) {
+	if want := []string{"owner_message r1 refund customers", "component r1 rules-1", "component r1 agree-1", "answered r1 agree-1"}; !slices.Equal(got, want) {
 		t.Fatalf("the conversation shown: %q, want %q", got, want)
 	}
 	// A chat it can't read fails the step rather than check without it.
@@ -872,5 +873,42 @@ func TestANoticesRulesPrintAsDataBesideItsWords(t *testing.T) {
 	}
 	if strings.Contains(pub.String(), "list_charges") || strings.Contains(pub.String(), "sum(amount)") {
 		t.Fatalf("the public log has the rules: %s", pub.String())
+	}
+}
+
+// Bench tasks 13 and 22 (runs 50657483799, and 22's after it): tafs cloud's check refused every tool as unjustified,
+// twice each, since the conversation the harness showed it had none of the person's words for a line to quote. Each
+// task's own brief, as the person wrote it, now reaches the check.
+func TestTheChecksConversationCarriesThePersonsOwnWords(t *testing.T) {
+	for _, brief := range []string{"Draft invoices for new orders.", "If a ticket waits a day, remind me."} {
+		tt, f := checkWorld(t, map[string]any{"outcome": "ok", "version": "v3"})
+		ctx := context.Background()
+		sessions := memory.New()
+		now := time.Now()
+		if err := sessions.Create(ctx, session.Session{ID: "s1", Tenant: "tnt", Agent: "setup", Started: now, Updated: now}); err != nil {
+			t.Fatal(err)
+		}
+		if err := sessions.Begin(ctx, "tnt", "s1", "r1", now); err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(map[string]string{"text": brief})
+		if err := sessions.Append(ctx, "tnt", "s1", "r1", []session.Event{
+			{Session: "s1", Run: "r1", Seq: 1, Time: now, Kind: session.OwnerMessage, Body: body},
+			{Session: "s1", Run: "r1", Seq: 2, Time: now, Kind: session.AgentMessage, Body: json.RawMessage(`{"text":"setting it up"}`)},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tt.tenant, tt.sessions, tt.cardSession = "tnt", sessions, "s1"
+		if _, err := tt.checkDraft(ctx, "grt_1", "drf_1", "v3"); err != nil {
+			t.Fatal(err)
+		}
+		shown, _ := f.asked["conversation"].([]any)
+		if len(shown) != 1 {
+			t.Fatalf("%q: the conversation shown: %v", brief, shown)
+		}
+		m := shown[0].(map[string]any)
+		if b, _ := m["body"].(map[string]any); m["kind"] != "owner_message" || b["text"] != brief {
+			t.Fatalf("%q: shown %v", brief, m)
+		}
 	}
 }
