@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -37,7 +38,7 @@ func TestABuiltSetIsCheckedAsTheAppChecksIt(t *testing.T) {
 	}
 }
 
-// A built set is created and confirmed only once KIFF's own preview words it whole; an unworded preview creates
+// A built set is created only once KIFF's own preview words it whole; an unworded preview creates
 // nothing.
 func TestABuiltSetIsConfirmedOnlyOnKIFFsWords(t *testing.T) {
 	for _, c := range []struct {
@@ -68,14 +69,36 @@ func TestABuiltSetIsConfirmedOnlyOnKIFFsWords(t *testing.T) {
 				_, _ = w.Write([]byte(`{"status":"confirmed"}`))
 			}
 		}))
-		id, err := confirmBuilt(context.Background(), &client{Base: srv.URL, HTTP: srv.Client()}, builtFixture("refunds-x"), "refunds-x")
+		id, _, err := createBuilt(context.Background(), &client{Base: srv.URL, HTTP: srv.Client()}, builtFixture("refunds-x"), "refunds-x")
 		srv.Close()
 		if c.created {
-			if err != nil || id != "drf_1" || strings.Join(calls, ",") != "POST /v1/me/agent-drafts/preview,POST /v1/me/agent-drafts,POST /v1/me/agent-drafts/drf_1/confirm" {
+			if err != nil || id != "drf_1" || strings.Join(calls, ",") != "POST /v1/me/agent-drafts/preview,POST /v1/me/agent-drafts" {
 				t.Errorf("%s: %q %v %v", c.name, id, err, calls)
 			}
 		} else if err == nil || len(calls) != 1 {
 			t.Errorf("%s: created anyway: %v %v", c.name, err, calls)
 		}
+	}
+}
+
+// A check that answers the built step hands the bench the built set; one that answers Coach's step hands none, and
+// the bench confirms Coach's draft as before.
+func TestACheckThatAnswersTheBuiltSetHandsItOver(t *testing.T) {
+	built, err := checkedFrom(map[string]any{"outcome": "ok", "version": "v1", "checked_on_read": true, "step": "built_cards",
+		"request": map[string]any{"id": "draft", "method": "POST", "path": "/v1/me/agent-drafts", "body": map[string]any{"agent_id": "refunds-x"}}})
+	if err != nil || built.Built == nil || built.Built.Path != "/v1/me/agent-drafts" || built.Built.Body["agent_id"] != "refunds-x" {
+		t.Fatalf("the built step: %+v %v", built, err)
+	}
+	coach, err := checkedFrom(map[string]any{"outcome": "ok", "version": "v1", "checked_on_read": true, "step": "tools_and_cards"})
+	if err != nil || coach.Built != nil {
+		t.Errorf("Coach's step handed a built set: %+v %v", coach, err)
+	}
+	refused, _ := checkedFrom(map[string]any{"outcome": "answered", "answer": "failed: no", "checked_on_read": true, "step": "built_cards",
+		"request": map[string]any{"path": "/v1/me/agent-drafts"}})
+	if refused.Built != nil {
+		t.Error("a refusal handed a built set")
+	}
+	if slices.Contains(appCan, "built_cards") || !slices.Contains(appCanBuilt, "built_cards") || !slices.Contains(appCanBuilt, "built_combined") {
+		t.Errorf("the built set is offered without a grant the app would offer it on: %v / %v", appCan, appCanBuilt)
 	}
 }

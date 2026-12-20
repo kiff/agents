@@ -2072,6 +2072,20 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 		t.logf("draft refused by tafs cloud's check (%s, %s): Coach hears its answer", checkRoute, checked.Code)
 		return false, checked.Answer, nil
 	}
+	if checked.Built != nil {
+		// The built set, as the owner's app signs it in Coach's draft's place.
+		agent, err := t.draftAgent(ctx, c.Draft)
+		if err != nil {
+			return false, "", err
+		}
+		built, version, err := createBuilt(ctx, t.kiff, *checked.Built, agent)
+		if err != nil {
+			return false, "", fmt.Errorf("the built set: %w", err)
+		}
+		t.out.hide(built, "<a draft>")
+		t.logf("draft passed tafs cloud's check (%s); the Cards tafs cloud built were checked, worded by KIFF and confirmed in its place", checkRoute)
+		return false, "", t.confirmDraft(ctx, built, version)
+	}
 	t.logf("draft passed tafs cloud's check (%s), then confirmed in KIFF", checkRoute)
 	return false, "", t.confirmDraft(ctx, c.Draft, checked.Version)
 }

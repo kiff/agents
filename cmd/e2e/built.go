@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -66,33 +65,44 @@ func previewWorded(p map[string]any, n int) error {
 	return nil
 }
 
-// confirmBuilt does what the owner's app does with a built set: checks it (builtChecked), asks KIFF's own preview
-// of exactly that body (previewWorded), and only then creates the draft and confirms it. It answers the draft's id,
-// for the report tafs cloud approves on KIFF's record. Nothing is created when a check fails.
-func confirmBuilt(ctx context.Context, kiffc *client, ask builtAsk, agent string) (string, error) {
+// createBuilt does what the owner's app does with a built set before it signs: checks it (builtChecked), asks KIFF's
+// own preview of exactly that body (previewWorded), and only then creates the draft. It answers the draft's id and
+// version, which the caller confirms as it confirms any draft (confirmDraft). Nothing is created when a check fails.
+func createBuilt(ctx context.Context, kiffc *client, ask builtAsk, agent string) (string, string, error) {
 	if err := builtChecked(ask, agent); err != nil {
-		return "", err
+		return "", "", err
 	}
 	cards, _ := ask.Body["cards"].([]any)
 	p, err := kiffc.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/preview", ask.Body)
 	if err != nil || p.Err() != nil {
-		return "", fmt.Errorf("KIFF's preview of the built draft: %v %v", err, p.Err())
+		return "", "", fmt.Errorf("KIFF's preview of the built draft: %v %v", err, p.Err())
 	}
 	if err := previewWorded(p.Body, len(cards)); err != nil {
-		return "", err
+		return "", "", err
 	}
 	d, err := kiffc.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", ask.Body)
 	if err != nil || d.Err() != nil {
-		return "", fmt.Errorf("creating the built draft: %v %v", err, d.Err())
+		return "", "", fmt.Errorf("creating the built draft: %v %v", err, d.Err())
 	}
 	id, _ := d.Body["id"].(string)
 	version, _ := d.Body["version"].(string)
 	if id == "" {
-		return "", errors.New("KIFF created the built draft with no id")
+		return "", "", errors.New("KIFF created the built draft with no id")
 	}
-	c, err := kiffc.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+url.PathEscape(id)+"/confirm", map[string]any{"version": version})
-	if err != nil || c.Err() != nil {
-		return "", fmt.Errorf("confirming the built draft: %v %v", err, c.Err())
+	return id, version, nil
+}
+
+// builtFrom is the built set a check answered, or nil: a built step (built_cards, or a combined step carrying the
+// built set in place of Coach's draft) with KIFF's draft request. Its preview isn't taken: the bench asks KIFF's own.
+func builtFrom(body map[string]any) *builtAsk {
+	step, _ := body["step"].(string)
+	req, _ := body["request"].(map[string]any)
+	if req == nil || !strings.HasPrefix(step, "built_") && step != "tools_and_cards" && step != "key_and_cards" {
+		return nil
 	}
-	return id, nil
+	ask := builtAsk{}
+	ask.Method, _ = req["method"].(string)
+	ask.Path, _ = req["path"].(string)
+	ask.Body, _ = req["body"].(map[string]any)
+	return &ask
 }
