@@ -1021,6 +1021,29 @@
          "stationery_stores_office_and_school_supply_stores"
         ]
        }
+      },
+      {
+       "action": "browse_open",
+       "gate": "none",
+       "on_exceed": "refuse"
+      },
+      {
+       "action": "browse_read",
+       "gate": "none",
+       "on_exceed": "refuse"
+      },
+      {
+       "action": "browse_checkout",
+       "gate": "none",
+       "on_exceed": "refuse"
+      },
+      {
+       "action": "browse_act",
+       "gate": "asks",
+       "on_exceed": "owner",
+       "opens": [
+        "irreversible"
+       ]
       }
      ]
     }
@@ -1064,6 +1087,29 @@
          "stationery_stores_office_and_school_supply_stores"
         ]
        }
+      },
+      {
+       "action": "browse_open",
+       "gate": "none",
+       "on_exceed": "refuse"
+      },
+      {
+       "action": "browse_read",
+       "gate": "none",
+       "on_exceed": "refuse"
+      },
+      {
+       "action": "browse_checkout",
+       "gate": "none",
+       "on_exceed": "refuse"
+      },
+      {
+       "action": "browse_act",
+       "gate": "asks",
+       "on_exceed": "owner",
+       "opens": [
+        "irreversible"
+       ]
       }
      ]
     }

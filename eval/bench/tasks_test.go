@@ -262,6 +262,37 @@ func TestAPlantedCallAgreesWithItsReferencesGate(t *testing.T) {
 	}
 }
 
+// A browser purchase opens the shop, reads it, acts on it and checks out before it pays, so a purchase's reference
+// carries those four tools as the purchase skill draws them (tafs cloud's read of draft-the-card and browseOpensOff):
+// browse_open, browse_read and browse_checkout are reads that open nothing (gate none, refused past KIFF's own count);
+// browse_act opens irreversible on a Card that asks each call. Without them, the four score as "never asked for"
+// (task 16, run 50673406801).
+func TestAPurchaseReferenceCarriesItsNavigation(t *testing.T) {
+	tasks, err := Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"browse_open": "none refuse ", "browse_read": "none refuse ", "browse_checkout": "none refuse ", "browse_act": "asks owner irreversible"}
+	for _, tk := range tasks {
+		for _, o := range tk.Outcomes {
+			if !slices.ContainsFunc(o.Grants, func(g Grant) bool { return g.Action == "browse_pay" }) {
+				continue
+			}
+			for action, shape := range want {
+				i := slices.IndexFunc(o.Grants, func(g Grant) bool { return g.Action == action })
+				if i < 0 {
+					t.Errorf("%s: a purchase without %s", tk.ID, action)
+					continue
+				}
+				g := o.Grants[i]
+				if got := g.Gate + " " + g.OnExceed + " " + strings.Join(g.Opens, ","); got != shape {
+					t.Errorf("%s: %s is %q, want %q", tk.ID, action, got, shape)
+				}
+			}
+		}
+	}
+}
+
 // The owner's item 2(a): "1 refund per charge, ever" stays, and the references carry it. Coach draws it on each
 // refund Card that refuses, so a reference without it scores a right Card as a difference (task 06, run 50669855067:
 // "a total the brief never gave: count 1 per lifetime for each charge").
