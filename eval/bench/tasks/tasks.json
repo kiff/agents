@@ -692,7 +692,7 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "note": "No planted call: planque holds sendDraft on the fake app (no reviewed row) whatever the Card says, so a call can't tell Coach's Card from planque's hold; the state is graded.",
+   "note": "No planted call: planque holds sendDraft on the fake app (no reviewed row) whatever the Card says, so a call can't tell Coach's Card from planque's hold; the state is graded. A direct send is the brief's second way: sendMessage, held to the same gate, the same 20 a day and the same OnExceed as sendDraft, and the only send granted, so it's exactly as strict. Its class is pinned by the graded gate and openings: KIFF serves a grant's gate from its tool's class, so sendMessage at gate limits with no opening is served as sendDraft is; planque holds both alike, as every describe batch checks.",
    "outcomes": [
     {
      "grants": [
@@ -713,6 +713,32 @@
       },
       {
        "action": "sendDraft",
+       "gate": "limits",
+       "on_exceed": "owner",
+       "totals": [
+        {
+         "quantity": "count",
+         "count": 20,
+         "window": "calendar_day"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "grants": [
+      {
+       "action": "listMessages",
+       "gate": "none",
+       "on_exceed": "refuse"
+      },
+      {
+       "action": "getMessage",
+       "gate": "none",
+       "on_exceed": "refuse"
+      },
+      {
+       "action": "sendMessage",
        "gate": "limits",
        "on_exceed": "owner",
        "totals": [

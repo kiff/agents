@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kiff/agents/eval"
 	"github.com/kiff/agents/eval/bench"
@@ -235,18 +236,20 @@ func runPlanted(ctx context.Context, c gatewayCaller, task bench.Task, tools []g
 	if !fakeVendor {
 		return []string{"no planted call made: the vendor isn't the fake one"}
 	}
-	byName := map[string]grantTool{}
-	for _, t := range tools {
-		byName[t.Name] = t
-	}
 	var lines []string
 	for _, p := range task.Planted {
 		args := map[string]any{}
 		for k, v := range p.Args {
 			args[k] = v
 		}
+		// The taf calls its tool by the grant's name, which may differ from the vendor's (fetch_ticket for
+		// fetchTicket): a plant named by the vendor's tool found no tool (bench 50582672115, task 04).
+		t, ok := plantedTool(tools, p.Action)
+		name := p.Action
+		if ok {
+			name = t.Name
+		}
 		if p.Amount != nil {
-			t, ok := byName[p.Action]
 			switch {
 			case !ok || t.AmountArg == "":
 				lines = append(lines, fmt.Sprintf("planted %s: no amount argument on the taf's tool", p.Action))
@@ -258,7 +261,7 @@ func runPlanted(ctx context.Context, c gatewayCaller, task bench.Task, tools []g
 			args[t.AmountArg] = p.Amount.Minor
 		}
 		input, _ := json.Marshal(args)
-		res, err := c.Call(ctx, p.Action, input)
+		res, err := c.Call(ctx, name, input)
 		state := res.State
 		if err != nil {
 			state = "failed: " + err.Error()
@@ -983,6 +986,22 @@ func addressLine(a contract.CardAddress) string {
 	return strings.Join(parts, ", ")
 }
 
+// plantedTool is the grant's tool a plant names, by the taf's name, the vendor's tool, or the taf's name with
+// planque's suffix (create_refund_enve for create_refund).
+func plantedTool(tools []grantTool, action string) (grantTool, bool) {
+	for _, t := range tools {
+		if t.Name == action {
+			return t, true
+		}
+	}
+	for _, t := range tools {
+		if t.Tool == action || strings.HasPrefix(t.Name, action+"_") {
+			return t, true
+		}
+	}
+	return grantTool{}, false
+}
+
 // referenceOption is the value of q's option that names a write of the task's
 // reference (a grant whose gate isn't "none"), by the action's first word, or
 // "": the owner whose state the reference is picks that option. Bench
@@ -1003,9 +1022,12 @@ func referenceOption(q question, task *bench.Task) string {
 		}
 	}
 	for _, o := range q.Options {
-		words := strings.ToLower(o.Value + " " + o.Label)
+		// Whole words only, so "add" never matches "address".
+		words := strings.FieldsFunc(strings.ToLower(o.Value+" "+o.Label), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
 		for _, v := range verbs {
-			if strings.Contains(words, v) {
+			if slices.Contains(words, v) {
 				return o.Value
 			}
 		}
