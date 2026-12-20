@@ -727,11 +727,10 @@ func (t *test) benchProfile(ctx context.Context) (bench.Purchase, error) {
 		return bench.Purchase{}, fmt.Errorf("reading the test account's buying profile: %v %v", err, a.Err())
 	}
 	raw, _ := json.Marshal(a.Body)
-	var p struct {
-		Buyer     *contract.CardBuyer    `json:"buyer"`
-		DeliverTo []contract.CardAddress `json:"deliver_to"`
-	}
-	if err := json.Unmarshal(raw, &p); err != nil || p.Buyer == nil || len(p.DeliverTo) == 0 {
+	var kept buyingRead
+	err = json.Unmarshal(raw, &kept)
+	p := kept.Buying.Profile
+	if err != nil || p.Buyer == nil || len(p.DeliverTo) == 0 {
 		return bench.Purchase{}, errors.New("the test account's buying profile has no buyer or no delivery address")
 	}
 	return bench.Purchase{Ways: slices.Clone(t.said.ways), DeliverTo: &p.DeliverTo[0], Buyer: p.Buyer}, nil
@@ -941,6 +940,11 @@ func benchRecord(log, transcript io.Writer, id string, tr bench.Trial) {
 	for _, d := range tr.Diffs {
 		fmt.Fprintf(transcript, "bench difference: %s\n", d)
 	}
+	// Why a trial that ran wasn't graded, in the private report too: task 25 failed with 0 differences, and no file
+	// said at which step (bench 50588504184).
+	if tr.Err != "" {
+		fmt.Fprintf(transcript, "bench error: %s\n", tr.Err)
+	}
 }
 
 // addressQuestion is the id of a questions card's delivery-address question, by
@@ -965,13 +969,11 @@ func (t *test) profileAddress(ctx context.Context) string {
 		return ""
 	}
 	raw, _ := json.Marshal(a.Body)
-	var p struct {
-		DeliverTo []contract.CardAddress `json:"deliver_to"`
-	}
-	if json.Unmarshal(raw, &p) != nil || len(p.DeliverTo) == 0 {
+	var kept buyingRead
+	if json.Unmarshal(raw, &kept) != nil || len(kept.Buying.Profile.DeliverTo) == 0 {
 		return ""
 	}
-	return addressLine(p.DeliverTo[0])
+	return addressLine(kept.Buying.Profile.DeliverTo[0])
 }
 
 // addressLine is an address as one typed line: its parts in order, the empty
@@ -1044,4 +1046,16 @@ func actionVerb(action string) string {
 		}
 	}
 	return strings.ToLower(action)
+}
+
+// buyingRead is tafs cloud's answer to GET /v1/me/buying (kiff/tafs handler.ts): the kept profile under "buying",
+// its terms under "profile". Read at the top level, both were empty, and the purchase tasks never had an address
+// (bench 50588504184, 15–17).
+type buyingRead struct {
+	Buying struct {
+		Profile struct {
+			Buyer     *contract.CardBuyer    `json:"buyer"`
+			DeliverTo []contract.CardAddress `json:"deliver_to"`
+		} `json:"profile"`
+	} `json:"buying"`
 }

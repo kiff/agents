@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiff/agents/eval/bench"
 	"github.com/kiff/cloud/contract"
 )
 
@@ -41,5 +42,32 @@ func TestADeliveryAddressQuestionIsAnsweredWithTheProfilesAddress(t *testing.T) 
 	}
 	if addressQuestion(component{Questions: []question{{ID: "cadence", Text: "How often?"}}}) != "" {
 		t.Error("a card with no address question has one")
+	}
+}
+
+// The buying profile is read as tafs cloud answers it, {"buying": {"profile": {...}}}: read at the top level, it was
+// empty, and the purchase tasks had no address to give.
+func TestTheBuyingProfileIsReadAsTafsCloudAnswersIt(t *testing.T) {
+	raw := []byte(`{"buying":{"version":1,"profile":{"buyer":{"name":"Test Buyer","email":"buyer@example.test"},` +
+		`"deliver_to":[{"name":"Test Buyer","line1":"1 Test Street","postal_code":"75001","city":"Paris","country":"FR"}]}}}`)
+	var kept buyingRead
+	if err := json.Unmarshal(raw, &kept); err != nil {
+		t.Fatal(err)
+	}
+	p := kept.Buying.Profile
+	if p.Buyer == nil || len(p.DeliverTo) != 1 || addressLine(p.DeliverTo[0]) != "Test Buyer, 1 Test Street, 75001 Paris, FR" {
+		t.Fatalf("read %+v", p)
+	}
+}
+
+// A trial that ran with an error says why in the private transcript, never in the public log.
+func TestATrialsErrorIsInTheTranscriptOnly(t *testing.T) {
+	var log, transcript strings.Builder
+	benchRecord(&log, &transcript, "25-improve-raise", bench.Trial{Ran: true, Err: "Setup's draft revises none of the taf's Cards"})
+	if !strings.Contains(transcript.String(), "bench error: Setup's draft revises none") {
+		t.Errorf("the transcript: %q", transcript.String())
+	}
+	if strings.Contains(log.String(), "revises") {
+		t.Errorf("the public log has the error: %q", log.String())
 	}
 }
