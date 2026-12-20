@@ -121,31 +121,34 @@ type config struct {
 	keepEarlier, clearOnly                          bool   // -keep-earlier, -clear-earlier
 	shop                                            string // the fake shop's address, for -bench's shop tasks (E2E_SHOP)
 	cloud                                           string // tafs cloud, for -people
-	stripeKey, signInFile                           string
-	phone                                           string
-	approvalKey                                     string // E2E_APPROVAL_KEY: the phone's approval key (testaccount.ApprovalKeyReady)
-	setupDef                                        string
-	tafDef                                          string
-	skillsDir                                       string      // the skills the definitions may name (-skills); empty: none
-	owner                                           string      // the owner's language: "en" or "es"
-	judge                                           *eval.Judge // grades the setup chat (-grade); nil: not graded
-	maxTurns                                        int
-	maxCost                                         int64
-	keep                                            bool
-	made                                            string  // -made: the file each taf this run makes is added to, for -sweep
-	improve                                         bool    // the improve case, after the taf
-	desk                                            bool    // the second vendor: a desk by its key, Setup's connection only
-	invoices                                        bool    // billing by its key, for drafts only: Setup's connection only
-	people                                          bool    // step 9's people on a shared taf, instead of the taf's own checks
-	replay                                          *replay // -replay: a setup that failed an owner, run again (replay.go)
-	plan                                            *plan   // -plan: what Coach says about an app before its sign-in (planwords.go)
-	route                                           bool    // -route: a watch request reaches the one taf whose job it is (route.go)
-	log                                             io.Writer
-	transcript                                      io.Writer   // each step's details, also in CI (-transcript); nil: none
-	recipe                                          *recipe     // -recipe: the owner says a recipe's words alone, on the desk, and the taf is graded against its card
-	bench                                           *bench.Task // -bench: the owner says a benchmark task's brief, and what KIFF holds is graded against its state (eval/bench)
-	benchBefore                                     *bench.Task // -bench of a task that improves another: that one, set up first
-	accountMarked                                   bool        // E2E_ACCOUNT_MARKED=1: the test account has KIFF's mark (K4 and KIFF's default deny), for -describe
+	// stackName is the stack the run says it reads (E2E_STACK): the built set is tapped through tafs cloud's
+	// test-only route on "test" alone (tapBuilt).
+	stackName             string
+	stripeKey, signInFile string
+	phone                 string
+	approvalKey           string // E2E_APPROVAL_KEY: the phone's approval key (testaccount.ApprovalKeyReady)
+	setupDef              string
+	tafDef                string
+	skillsDir             string      // the skills the definitions may name (-skills); empty: none
+	owner                 string      // the owner's language: "en" or "es"
+	judge                 *eval.Judge // grades the setup chat (-grade); nil: not graded
+	maxTurns              int
+	maxCost               int64
+	keep                  bool
+	made                  string  // -made: the file each taf this run makes is added to, for -sweep
+	improve               bool    // the improve case, after the taf
+	desk                  bool    // the second vendor: a desk by its key, Setup's connection only
+	invoices              bool    // billing by its key, for drafts only: Setup's connection only
+	people                bool    // step 9's people on a shared taf, instead of the taf's own checks
+	replay                *replay // -replay: a setup that failed an owner, run again (replay.go)
+	plan                  *plan   // -plan: what Coach says about an app before its sign-in (planwords.go)
+	route                 bool    // -route: a watch request reaches the one taf whose job it is (route.go)
+	log                   io.Writer
+	transcript            io.Writer   // each step's details, also in CI (-transcript); nil: none
+	recipe                *recipe     // -recipe: the owner says a recipe's words alone, on the desk, and the taf is graded against its card
+	bench                 *bench.Task // -bench: the owner says a benchmark task's brief, and what KIFF holds is graded against its state (eval/bench)
+	benchBefore           *bench.Task // -bench of a task that improves another: that one, set up first
+	accountMarked         bool        // E2E_ACCOUNT_MARKED=1: the test account has KIFF's mark (K4 and KIFF's default deny), for -describe
 }
 
 // redacting writes what the test says with what it learns (the account,
@@ -780,6 +783,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	if cfg.cloud = env("E2E_TAFS_CLOUD"); cfg.cloud == "" {
 		cfg.cloud = "https://cloud.tafs.kiff.dev"
 	}
+	cfg.stackName = env("E2E_STACK")
 	required := map[string]string{"E2E_KIFF_SESSION": cfg.session,
 		"E2E_SETUP_KEY": cfg.setupKey, "E2E_PHONE_KEY": cfg.phone, "E2E_VENDOR": cfg.vendor}
 	if cfg.route {
@@ -927,6 +931,9 @@ type test struct {
 	said      said   // what Setup wrote, for -grade
 	// cardAnswers is this turn's answer to each card shown, by its id.
 	cardAnswers map[string]string
+	// tapAnswers are tafs cloud's answers to Coach for the built sets tapped through its test-only route (tapBuilt),
+	// by card: what Coach hears in place of "approved, signed in".
+	tapAnswers map[string]string
 	// held is the grant whose first approval the owner held (a replay's hold), "" before.
 	held string
 	// heldReached: the held app's approval came back beside the Card's, and
@@ -1908,6 +1915,10 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 					}
 				}
 				msg = fmt.Sprintf("[%s %s] approved, signed in", c.Type, c.ID)
+				if answer, ok := t.tapAnswers[c.ID]; ok {
+					// A built set's tap: Coach hears tafs cloud's own answer to its report, as the app relays it.
+					msg = fmt.Sprintf("[%s %s] %s", c.Type, c.ID, answer)
+				}
 			case "result":
 				if c.Taf != nil && c.Taf.Draft != "" && !slices.Contains(t.draftIDs, c.Taf.Draft) {
 					// A result over a draft this run never confirmed, with no approval of
@@ -2086,10 +2097,20 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 		if err != nil {
 			return false, "", err
 		}
-		if err := t.confirmBuiltSet(ctx, *checked.Built, agent); err != nil {
+		answer, err := t.tapBuilt(ctx, c, agent)
+		if err != nil {
 			return false, "", err
 		}
-		t.logf("draft passed tafs cloud's check (%s); the Cards tafs cloud built were checked, worded by KIFF and confirmed in its place", checkRoute)
+		if strings.HasPrefix(answer, "failed") {
+			// tafs cloud's tap refused the set: Coach hears it, as on a refused check, and nothing was confirmed.
+			t.logf("the built set was refused by tafs cloud's tap: Coach hears its answer")
+			return false, answer, nil
+		}
+		if t.tapAnswers == nil {
+			t.tapAnswers = map[string]string{}
+		}
+		t.tapAnswers[c.ID] = answer
+		t.logf("draft passed tafs cloud's check (%s); the Cards tafs cloud built were tapped through its test route, worded by KIFF, confirmed in its place and reported", checkRoute)
 		return false, "", nil
 	}
 	t.logf("draft passed tafs cloud's check (%s), then confirmed in KIFF", checkRoute)
@@ -2156,6 +2177,13 @@ func (t *test) confirmDraft(ctx context.Context, draft, version string) error {
 func (t *test) keepConfirmed(draft string, answer map[string]any) {
 	d := struct{ Body map[string]any }{answer}
 	t.draftIDs = append(t.draftIDs, draft)
+	// A built set that replaced the asking agent's waiting draft settles that draft, on KIFF's word (its view's
+	// replaces): the result names it, and the taf's key is claimed by it, one hop to this one.
+	if rp, ok := d.Body["replaces"].(map[string]any); ok {
+		if old, _ := rp["draft"].(string); old != "" && !slices.Contains(t.draftIDs, old) {
+			t.draftIDs = append(t.draftIDs, old)
+		}
+	}
 	if a, ok := d.Body["agent_id"].(string); ok && a != "" && !slices.Contains(t.tafAgents, a) {
 		t.tafAgents = append(t.tafAgents, a)
 		if err := testaccount.RecordMade(t.cfg.made, a); err != nil {
@@ -3224,6 +3252,11 @@ func (t *test) cleanup() {
 		}
 	}
 	for _, id := range t.builtDrafts {
+		// One the taf claimed (it replaced the asking agent's draft) is the taf's own now: its Cards are revoked and
+		// its agent archived below, as any taf's are.
+		if d, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(id), nil); err == nil && d.Err() == nil && d.Body["status"] == "claimed" {
+			continue
+		}
 		if a, err := t.kiff.Do(ctx, http.MethodDelete, "/v1/me/agent-drafts/"+url.PathEscape(id), nil); err != nil || a.Err() != nil {
 			t.logf("cleanup: discarding a built set: %v %v", err, a.Err())
 		}
