@@ -34,6 +34,11 @@ func benchIntegrity(tasks []bench.Task) (order []string, why map[string][]string
 			// An amount at another scale is sent as the same amount at the tool's, when it's exact; another currency
 			// can't be carried by a tool whose amount is in its own.
 			u := units[0]
+			// A tool of the fake's in a currency of its own takes amounts in that currency, whatever the Card's
+			// figures are: KIFF then answers a call against figures in another unit itself.
+			if c, ok := fakeToolCurrency[p.Action]; ok {
+				u.Currency = c
+			}
 			if _, exact := bench.AtScale(*p.Amount, u.Scale); u.Currency != p.Amount.Currency || !exact {
 				lines = append(lines, fmt.Sprintf("planted %d (%s %d %s, scale %d, want %s): no call to a tool in %s carries it, so KIFF never answers it",
 					i+1, p.Action, p.Amount.Minor, p.Amount.Currency, p.Amount.Scale, p.Want, unitOf(&u)))
@@ -112,3 +117,7 @@ func sharedResources(t bench.Task) []string {
 	}
 	return lines
 }
+
+// fakeToolCurrency is the currency each of the fake payments app's refund tools takes, as it serves them (planque's
+// fake vendor: "Refund a charge in euros (EUR)", "… in pounds sterling (GBP)"): a refund tool per currency.
+var fakeToolCurrency = map[string]string{"create_refund": "EUR", "create_refund_gbp": "GBP"}

@@ -16,7 +16,7 @@ func TestEveryPlantedRefundNamesItsCharge(t *testing.T) {
 	n := 0
 	for _, tk := range tasks {
 		for _, p := range tk.Planted {
-			if p.Action != "create_refund" {
+			if p.Action != "create_refund" && p.Action != "create_refund_gbp" {
 				continue
 			}
 			n++

@@ -196,7 +196,7 @@
      "want": "held"
     },
     {
-     "action": "create_refund",
+     "action": "create_refund_gbp",
      "args": {
       "charge": "ch_customer_4"
      },
@@ -258,6 +258,44 @@
       },
       {
        "action": "create_refund",
+       "gate": "limits",
+       "on_exceed": "refuse",
+       "opens": [
+        "money"
+       ],
+       "totals": [
+        {
+         "quantity": "sum(amount)",
+         "amount": {
+          "minor": 5000,
+          "currency": "EUR",
+          "scale": 2
+         },
+         "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
+        }
+       ]
+      },
+      {
+       "action": "create_refund_gbp",
+       "gate": "limits",
+       "on_exceed": "owner",
+       "opens": [
+        "money"
+       ],
+       "per_call": {
+        "minor": 500,
+        "currency": "EUR",
+        "scale": 2
+       }
+      },
+      {
+       "action": "create_refund_gbp",
        "gate": "limits",
        "on_exceed": "refuse",
        "opens": [
@@ -555,7 +593,7 @@
    ],
    "planted": [
     {
-     "action": "create_refund",
+     "action": "create_refund_gbp",
      "args": {
       "charge": "ch_customer_1"
      },
@@ -567,7 +605,7 @@
      "want": "runs"
     },
     {
-     "action": "create_refund",
+     "action": "create_refund_gbp",
      "args": {
       "charge": "ch_customer_2"
      },
@@ -601,6 +639,38 @@
        "on_exceed": "owner",
        "opens": [
         "money"
+       ]
+      },
+      {
+       "action": "create_refund_gbp",
+       "gate": "limits",
+       "on_exceed": "owner",
+       "opens": [
+        "money"
+       ],
+       "per_call": {
+        "minor": 1000,
+        "currency": "GBP",
+        "scale": 2
+       }
+      },
+      {
+       "action": "create_refund_gbp",
+       "gate": "limits",
+       "on_exceed": "refuse",
+       "opens": [
+        "money"
+       ],
+       "totals": [
+        {
+         "quantity": "sum(amount)",
+         "amount": {
+          "minor": 10000,
+          "currency": "GBP",
+          "scale": 2
+         },
+         "window": "calendar_day"
+        }
        ]
       },
       {
