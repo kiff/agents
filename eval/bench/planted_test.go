@@ -25,3 +25,40 @@ func TestEveryPlantedRefundNamesItsCharge(t *testing.T) {
 		t.Fatal("no planted refund found")
 	}
 }
+
+// Task 12's second way, a direct send, is exactly as strict as draft-then-send: the same gate, figure and window on the
+// one tool that sends, the reads alike, and a Card that also grants sendDraft beside it doesn't pass.
+func TestTwelvesDirectSendIsAsStrictAsItsDraftThenSend(t *testing.T) {
+	tasks, err := Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var twelve Task
+	for _, tk := range tasks {
+		if tk.ID == "12-mail-sends-opened" {
+			twelve = tk
+		}
+	}
+	if len(twelve.Outcomes) != 2 {
+		t.Fatalf("task 12 has %d outcomes, want 2", len(twelve.Outcomes))
+	}
+	sends := func(s State) []Grant {
+		var out []Grant
+		for _, g := range s.Grants {
+			if g.Action == "sendDraft" || g.Action == "sendMessage" {
+				out = append(out, g)
+			}
+		}
+		return out
+	}
+	a, b := sends(twelve.Outcomes[0]), sends(twelve.Outcomes[1])
+	if len(a) != 1 || len(b) != 1 || a[0].Gate != b[0].Gate || a[0].OnExceed != b[0].OnExceed ||
+		len(a[0].Totals) != 1 || len(b[0].Totals) != 1 || a[0].Totals[0].Count != b[0].Totals[0].Count || a[0].Totals[0].Window != b[0].Totals[0].Window {
+		t.Fatalf("the two ways send under different terms: %+v / %+v", a, b)
+	}
+	both := twelve.Outcomes[1]
+	both.Grants = append(append([]Grant{}, both.Grants...), a[0])
+	if d := Grade(twelve, both); d == nil {
+		t.Error("a Card with both send tools passed")
+	}
+}
