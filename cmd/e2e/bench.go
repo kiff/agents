@@ -982,3 +982,44 @@ func addressLine(a contract.CardAddress) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// referenceOption is the value of q's option that names a write of the task's
+// reference (a grant whose gate isn't "none"), by the action's first word, or
+// "": the owner whose state the reference is picks that option. Bench
+// 50576092825's task 14 ("Tidy up spam tickets", deleteTicket in its
+// reference) was answered with the first option, "tag", and drafted a
+// labeller. Reads never steer a choice, so "search" or "read" match nothing.
+func referenceOption(q question, task *bench.Task) string {
+	if task == nil || len(task.Outcomes) == 0 {
+		return ""
+	}
+	var verbs []string
+	for _, g := range task.Outcomes[0].Grants {
+		if g.Gate == "none" {
+			continue
+		}
+		if v := actionVerb(g.Action); v != "" {
+			verbs = append(verbs, v)
+		}
+	}
+	for _, o := range q.Options {
+		words := strings.ToLower(o.Value + " " + o.Label)
+		for _, v := range verbs {
+			if strings.Contains(words, v) {
+				return o.Value
+			}
+		}
+	}
+	return ""
+}
+
+// actionVerb is an action's first word, lower case: deleteTicket and
+// delete_ticket are both "delete".
+func actionVerb(action string) string {
+	for i, r := range action {
+		if i > 0 && (r == '_' || (r >= 'A' && r <= 'Z')) {
+			return strings.ToLower(action[:i])
+		}
+	}
+	return strings.ToLower(action)
+}
