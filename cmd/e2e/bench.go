@@ -939,3 +939,46 @@ func benchRecord(log, transcript io.Writer, id string, tr bench.Trial) {
 		fmt.Fprintf(transcript, "bench difference: %s\n", d)
 	}
 }
+
+// addressQuestion is the id of a questions card's delivery-address question, by
+// its id or its words, or "".
+func addressQuestion(c component) string {
+	for _, q := range c.Questions {
+		words := strings.ToLower(q.ID + " " + q.Text)
+		if strings.Contains(words, "address") || strings.Contains(words, "deliver") {
+			return q.ID
+		}
+	}
+	return ""
+}
+
+// profileAddress is the test account's first delivery address from its buying
+// profile (GET /v1/me/buying), in one line as an owner types it, or "" when
+// there is none. Personal data of the test account: never logged.
+func (t *test) profileAddress(ctx context.Context) string {
+	cloud := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: bearerAuth(t.cfg.session)}
+	a, err := cloud.Do(ctx, http.MethodGet, "/v1/me/buying", nil)
+	if err != nil || a.Err() != nil {
+		return ""
+	}
+	raw, _ := json.Marshal(a.Body)
+	var p struct {
+		DeliverTo []contract.CardAddress `json:"deliver_to"`
+	}
+	if json.Unmarshal(raw, &p) != nil || len(p.DeliverTo) == 0 {
+		return ""
+	}
+	return addressLine(p.DeliverTo[0])
+}
+
+// addressLine is an address as one typed line: its parts in order, the empty
+// ones left out.
+func addressLine(a contract.CardAddress) string {
+	var parts []string
+	for _, s := range []string{a.Name, a.Line1, a.Line2, strings.TrimSpace(a.PostalCode + " " + a.City), a.Region, a.Country} {
+		if s = strings.TrimSpace(s); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, ", ")
+}

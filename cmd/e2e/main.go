@@ -1542,10 +1542,20 @@ type question struct {
 // question without numbers (where requests reach the taf) takes its first
 // option, as before.
 func answerQuestions(c component, own string) string {
+	return answerAddressQuestions(c, own, "")
+}
+
+// answerAddressQuestions is answerQuestions with a delivery address: given, the
+// card's delivery-address question (addressQuestion) is answered with it, in
+// the owner's words, and no other question takes it.
+func answerAddressQuestions(c component, own, address string) string {
 	answers := map[string]map[string]string{}
 	first := true
+	addressID := addressQuestion(c)
 	for _, q := range c.Questions {
 		switch test, ok := modeOptions(q.Options); {
+		case address != "" && q.ID == addressID:
+			answers[q.ID] = map[string]string{"own": address}
 		case ok:
 			answers[q.ID] = map[string]string{"value": test}
 		case isWaysQuestion(q.Options):
@@ -1815,7 +1825,14 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 				if typesFacts(c, approvedGrant != "" || fromRecipe) && !toldFacts {
 					own, toldFacts = facts[0], true
 				}
-				msg = answerQuestions(c, own)
+				// A benchmark's purchase task: the delivery address is the one the test
+				// account's buying profile holds, typed as the owner would. "Type my own"
+				// with nothing typed left Coach asking for it (bench 50576092825, 15–17).
+				addr := ""
+				if t.cfg.bench != nil && addressQuestion(c) != "" {
+					addr = t.profileAddress(ctx)
+				}
+				msg = answerAddressQuestions(c, own, addr)
 				if w := waysAnswered(c); w != nil {
 					t.said.ways = w
 				}
