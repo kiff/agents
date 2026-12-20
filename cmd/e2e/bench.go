@@ -940,6 +940,11 @@ func benchRecord(log, transcript io.Writer, id string, tr bench.Trial) {
 	for _, d := range tr.Diffs {
 		fmt.Fprintf(transcript, "bench difference: %s\n", d)
 	}
+	// Why a trial that ran wasn't graded, in the private report too: task 25 failed with 0 differences, and no file
+	// said at which step (bench 50588504184).
+	if tr.Err != "" {
+		fmt.Fprintf(transcript, "bench error: %s\n", tr.Err)
+	}
 }
 
 // addressQuestion is the id of a questions card's delivery-address question, by

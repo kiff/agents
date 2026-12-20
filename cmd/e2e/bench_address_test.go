@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiff/agents/eval/bench"
 	"github.com/kiff/cloud/contract"
 )
 
@@ -56,5 +57,17 @@ func TestTheBuyingProfileIsReadAsTafsCloudAnswersIt(t *testing.T) {
 	p := kept.Buying.Profile
 	if p.Buyer == nil || len(p.DeliverTo) != 1 || addressLine(p.DeliverTo[0]) != "Test Buyer, 1 Test Street, 75001 Paris, FR" {
 		t.Fatalf("read %+v", p)
+	}
+}
+
+// A trial that ran with an error says why in the private transcript, never in the public log.
+func TestATrialsErrorIsInTheTranscriptOnly(t *testing.T) {
+	var log, transcript strings.Builder
+	benchRecord(&log, &transcript, "25-improve-raise", bench.Trial{Ran: true, Err: "Setup's draft revises none of the taf's Cards"})
+	if !strings.Contains(transcript.String(), "bench error: Setup's draft revises none") {
+		t.Errorf("the transcript: %q", transcript.String())
+	}
+	if strings.Contains(log.String(), "revises") {
+		t.Errorf("the public log has the error: %q", log.String())
 	}
 }
