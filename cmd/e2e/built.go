@@ -108,3 +108,21 @@ func builtFrom(body map[string]any) *builtAsk {
 	ask.Body, _ = req["body"].(map[string]any)
 	return &ask
 }
+
+// confirmBuiltSet is what approve does with a built set: creates it (createBuilt) and, as the owner's app does
+// (cardsTogether), keeps it when KIFF took it as confirmed at once, a body carrying the openings it previewed, or
+// confirms it otherwise. Never a second confirm (bench 50613035915: one answered 409, "already confirmed").
+func (t *test) confirmBuiltSet(ctx context.Context, ask builtAsk, agent string) error {
+	created, err := createBuilt(ctx, t.kiff, ask, agent)
+	if err != nil {
+		return fmt.Errorf("the built set: %w", err)
+	}
+	built, _ := created["id"].(string)
+	version, _ := created["version"].(string)
+	t.out.hide(built, "<a draft>")
+	if created["status"] == "confirmed" {
+		t.keepConfirmed(built, created)
+		return nil
+	}
+	return t.confirmDraft(ctx, built, version)
+}

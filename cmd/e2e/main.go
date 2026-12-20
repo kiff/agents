@@ -2078,18 +2078,7 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 		if err != nil {
 			return false, "", err
 		}
-		created, err := createBuilt(ctx, t.kiff, *checked.Built, agent)
-		if err != nil {
-			return false, "", fmt.Errorf("the built set: %w", err)
-		}
-		built, _ := created["id"].(string)
-		version, _ := created["version"].(string)
-		t.out.hide(built, "<a draft>")
-		// KIFF takes a built set that carries the openings it previewed as confirmed at once: it's confirmed no second
-		// time (bench 50613035915: a second confirm answered 409, "already confirmed").
-		if created["status"] == "confirmed" {
-			t.keepConfirmed(built, created)
-		} else if err := t.confirmDraft(ctx, built, version); err != nil {
+		if err := t.confirmBuiltSet(ctx, *checked.Built, agent); err != nil {
 			return false, "", err
 		}
 		t.logf("draft passed tafs cloud's check (%s); the Cards tafs cloud built were checked, worded by KIFF and confirmed in its place", checkRoute)

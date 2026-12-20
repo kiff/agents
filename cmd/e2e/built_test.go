@@ -165,3 +165,33 @@ func TestABuiltSetKIFFConfirmedAtOnceIsKeptNotConfirmedAgain(t *testing.T) {
 		t.Errorf("kept: drafts %v agents %v cards %v", tt.draftIDs, tt.tafAgents, tt.cardIDs)
 	}
 }
+
+// approve's path for a built set, through a fake KIFF: a create KIFF answers confirmed makes no /confirm and keeps the
+// draft, its agent and Cards; one it answers as a draft is confirmed exactly once.
+func TestApproveConfirmsABuiltSetOnceAtMost(t *testing.T) {
+	for _, status := range []string{"confirmed", "draft"} {
+		var confirms int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/v1/me/agent-drafts/preview":
+				_, _ = w.Write([]byte(`{"card_title":"Refunds","cards":[{"lines":["a"]},{"lines":["b"]}]}`))
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/me/agent-drafts":
+				_, _ = w.Write([]byte(`{"id":"drf_1","version":"v1","status":"` + status + `","agent_id":"refunds-x","card_ids":["c-1","c-2"]}`))
+			case strings.HasSuffix(r.URL.Path, "/confirm"):
+				confirms++
+				_, _ = w.Write([]byte(`{"status":"confirmed","agent_id":"refunds-x","card_ids":["c-1","c-2"]}`))
+			default:
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		var log strings.Builder
+		tt := &test{out: &redacting{w: &strings.Builder{}}, cfg: config{log: &log}, kiff: &client{Base: srv.URL, HTTP: srv.Client()}}
+		err := tt.confirmBuiltSet(context.Background(), builtFixture("refunds-x"), "refunds-x")
+		srv.Close()
+		want := map[string]int{"confirmed": 0, "draft": 1}[status]
+		if err != nil || confirms != want || !slices.Contains(tt.draftIDs, "drf_1") || !slices.Contains(tt.tafAgents, "refunds-x") || len(tt.cardIDs) != 2 {
+			t.Errorf("%s: err %v, confirms %d (want %d), drafts %v, agents %v, cards %v", status, err, confirms, want, tt.draftIDs, tt.tafAgents, tt.cardIDs)
+		}
+	}
+}
