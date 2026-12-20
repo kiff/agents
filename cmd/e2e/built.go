@@ -186,13 +186,16 @@ func (t *test) tapBuilt(ctx context.Context, c component, agent string) (string,
 	if g, err := t.phone.Grant(ctx, c.Grant); err == nil && g.Digest != "" {
 		body["shown_digest"] = g.Digest
 	}
+	// The test tap reads the card from the conversation the caller shows, as /check does: with no chat of the card's,
+	// there's nothing for it to read, and nothing is asked.
 	conversation, err := t.checkConversation(ctx)
 	if err != nil {
 		return "", err
 	}
-	if conversation != nil {
-		body["conversation"] = conversation
+	if len(conversation) == 0 {
+		return "", errors.New("the card's chat isn't read here, so tafs cloud's test tap has no card to read: nothing asked or signed")
 	}
+	body["conversation"] = conversation
 	d, err := t.tap(ctx, testTap, body, false)
 	if err != nil {
 		return "", fmt.Errorf("tafs cloud's test tap: %w", err)
@@ -215,7 +218,8 @@ func (t *test) tapBuilt(ctx context.Context, c component, agent string) (string,
 	if err := builtChecked(ask, agent); err != nil {
 		return "", fmt.Errorf("the built set: %w: nothing signed", err)
 	}
-	report := map[string]any{}
+	// The report names the card, which tafs cloud keys the ask by.
+	report := map[string]any{"component": c.ID}
 	built, made := t.confirmBuiltSet(ctx, ask, agent)
 	if made != nil {
 		report["result"], report["why"] = "failed", scrubWhy(made.Error())

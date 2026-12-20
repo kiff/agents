@@ -12,8 +12,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
+	"github.com/kiff/agents/session"
+	"github.com/kiff/agents/store/memory"
 )
 
 // tapWorld is the test tap's world: planque's grants, tafs cloud's test tap answering ask with sign, and KIFF's draft
@@ -35,7 +38,18 @@ func (w *tapWorld) test(t *testing.T, stackName string) *test {
 	}))
 	cloud := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		note("cloud " + r.URL.Path)
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		// As tafs cloud's test tap: the card is read from the conversation shown, and the ask is kept by its card.
+		if body["component"] != tapCard.ID {
+			http.Error(rw, `{"error":"no card of yours by that id"}`, http.StatusNotFound)
+			return
+		}
 		if r.URL.Path == testTap {
+			if events, _ := body["conversation"].([]any); len(events) == 0 {
+				http.Error(rw, `{"error":"no card of yours by that id"}`, http.StatusNotFound)
+				return
+			}
 			w.mu.Lock()
 			w.askSign = r.Header.Get("KIFF-Device-Signature") != ""
 			w.mu.Unlock()
@@ -43,7 +57,7 @@ func (w *tapWorld) test(t *testing.T, stackName string) *test {
 			return
 		}
 		w.mu.Lock()
-		_ = json.NewDecoder(r.Body).Decode(&w.reported)
+		w.reported = body
 		w.signed = strings.HasPrefix(r.Header.Get("KIFF-Device-Signature"), "t=")
 		w.mu.Unlock()
 		_ = json.NewEncoder(rw).Encode(map[string]any{"outcome": "answered", "answer": "approved: the Refunds Cards are in force"})
@@ -62,9 +76,23 @@ func (w *tapWorld) test(t *testing.T, stackName string) *test {
 	t.Cleanup(planque.Close)
 	t.Cleanup(cloud.Close)
 	t.Cleanup(kiff.Close)
+	// The card's chat, where it was shown: what the test tap reads the card from.
+	ctx, now := context.Background(), time.Now()
+	sessions := memory.New()
+	if err := sessions.Create(ctx, session.Session{ID: "s1", Tenant: "tnt", Agent: "setup", Started: now, Updated: now}); err != nil {
+		t.Fatal(err)
+	}
+	card, _ := json.Marshal(map[string]any{"id": tapCard.ID, "type": "approval", "grant": tapCard.Grant, "draft": tapCard.Draft})
+	if err := sessions.Begin(ctx, "tnt", "s1", "r1", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessions.Append(ctx, "tnt", "s1", "r1", []session.Event{{Session: "s1", Run: "r1", Seq: 1, Time: now, Kind: session.Component, Body: card}}); err != nil {
+		t.Fatal(err)
+	}
 	out := &redacting{w: &strings.Builder{}}
 	return &test{out: out, cfg: config{cloud: cloud.URL, planque: planque.URL, session: "session", log: out, stackName: stackName}, hc: cloud.Client(),
-		pk: key, tenant: "tnt", phone: testaccount.NewPhone(key, planque.URL, "tnt", planque.Client()), kiff: &client{Base: kiff.URL, HTTP: kiff.Client()}}
+		pk: key, tenant: "tnt", phone: testaccount.NewPhone(key, planque.URL, "tnt", planque.Client()), kiff: &client{Base: kiff.URL, HTTP: kiff.Client()},
+		sessions: sessions, cardSession: "s1"}
 }
 
 func builtTapAsk(body map[string]any, previewed int) map[string]any {
@@ -88,7 +116,7 @@ func TestABuiltSetIsTappedAndReportedThroughTafsCloudsTestRoute(t *testing.T) {
 	if err != nil || answer != "approved: the Refunds Cards are in force" {
 		t.Fatalf("answer %q, err %v, calls %v", answer, err, w.calls)
 	}
-	if w.reported["result"] != "confirmed" || w.reported["draft"] != "drf_built" || !w.signed || w.askSign {
+	if w.reported["result"] != "confirmed" || w.reported["draft"] != "drf_built" || w.reported["component"] != tapCard.ID || !w.signed || w.askSign {
 		t.Errorf("report %v, signed %v, ask signed %v", w.reported, w.signed, w.askSign)
 	}
 	if !slices.Contains(w.calls, "cloud "+testTap+"/ask_1") || !slices.Contains(tt.builtDrafts, "drf_built") {
@@ -132,5 +160,15 @@ func TestAProductionRunTapsNothing(t *testing.T) {
 		if _, err := tt.tapBuilt(context.Background(), tapCard, "refunds-x"); err == nil || len(w.calls) > 0 {
 			t.Errorf("stack %q: err %v, calls %v", stackName, err, w.calls)
 		}
+	}
+}
+
+// With no chat of the card's read here, the test tap has no card to read: nothing is asked or signed.
+func TestATapWithNoCardChatAsksNothing(t *testing.T) {
+	w := &tapWorld{ask: builtTapAsk(builtFixture("refunds-x").Body, 2)}
+	tt := w.test(t, "test")
+	tt.cardSession = ""
+	if _, err := tt.tapBuilt(context.Background(), tapCard, "refunds-x"); err == nil || slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "cloud ") }) {
+		t.Errorf("err %v, calls %v", err, w.calls)
 	}
 }
