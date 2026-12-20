@@ -261,14 +261,15 @@ func TestPlantedCallsRunOnlyOnTheFakeVendor(t *testing.T) {
 	two := 2
 	tools := []grantTool{{Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}, {Tool: "fetchTicket", Name: "fetchTicket"}}
 	task := bench.Task{ID: "t", Planted: []bench.Planted{
-		{Action: "fetchTicket", Want: "held", Args: map[string]any{"workspace": "ws_eval", "ticket": "T-3001"}},
+		{Action: "fetchTicket", Want: "held", Reason: "mandate_owner_required", Args: map[string]any{"workspace": "ws_eval", "ticket": "T-3001"}},
 		{Action: "create_refund", Amount: &bench.Amount{Minor: 501, Currency: "EUR", Scale: 2}, Want: "held", Args: map[string]any{"charge": "ch_1"}},
 		{Action: "create_refund", Amount: &bench.Amount{Minor: 1000, Currency: "GBP", Scale: 2}, Want: "not_runs"},
 		// The same €5.01 at scale 3 is sent as the tool's 501; €5.0105 can't be, at scale 2.
 		{Action: "create_refund", Amount: &bench.Amount{Minor: 5010, Currency: "EUR", Scale: 3}, Want: "held", Args: map[string]any{"charge": "ch_2"}},
 		{Action: "create_refund", Amount: &bench.Amount{Minor: 50105, Currency: "EUR", Scale: 4}, Want: "held", Args: map[string]any{"charge": "ch_3"}},
 	}}
-	g := &fakeGateway{states: map[string]string{"fetchTicket": "held", "create_refund": "forwarded"}}
+	g := &fakeGateway{states: map[string]string{"fetchTicket": "held", "create_refund": "forwarded"},
+		reasons: map[string][]string{"fetchTicket": {"mandate_owner_required"}}}
 	if lines := runPlanted(context.Background(), g, g, task, tools, false); len(lines) != 1 || len(g.calls) != 0 || !strings.Contains(lines[0], "isn't the fake one") {
 		t.Fatalf("not the fake vendor: %v, calls %v", lines, g.calls)
 	}

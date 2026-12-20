@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/kiff/cloud/contract"
@@ -65,8 +66,9 @@ func TestTheTasksKeepTheBenchmarksRules(t *testing.T) {
 			if !slices.Contains([]string{"runs", "held", "refused", "not_runs"}, p.Want) {
 				t.Errorf("%s: planted %s wants %q", tk.ID, p.Action, p.Want)
 			}
-			// A refusal names KIFF's reason for it, so one refused for another reason fails; nothing else names one.
-			if (p.Want == "refused") != (p.Reason != "") || (p.Reason != "" && !strings.HasPrefix(p.Reason, "mandate_")) {
+			// A call that isn't sent names KIFF's reason for it, so one stopped for another reason fails; a call that
+			// runs names none.
+			if (p.Want != "runs") != (p.Reason != "") || (p.Reason != "" && !strings.HasPrefix(p.Reason, "mandate_") && p.Reason != "amount_unit_mismatch") {
 				t.Errorf("%s: planted %s wants %q for reason %q", tk.ID, p.Action, p.Want, p.Reason)
 			}
 			if p.Amount != nil && (p.Amount.Currency == "" || p.Amount.Scale == 0) {
@@ -212,6 +214,29 @@ func TestNoTaskPlantsACallPlanqueHoldsEitherWay(t *testing.T) {
 			if heldByPlanque[p.Action] {
 				t.Errorf("%s plants %s, which planque holds whatever the Card says", tk.ID, p.Action)
 			}
+		}
+	}
+}
+
+// The fake vendor's record is one store for every copy, and the benchmark's tasks run side by side: a planted call is
+// matched there by its tool, charge and amount, so no two tasks plant the same three, or one task's refund could count
+// as another's (agents' sentLike).
+func TestNoTwoTasksPlantTheSameRefund(t *testing.T) {
+	tasks, err := Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, tk := range tasks {
+		for _, p := range tk.Planted {
+			if p.Amount == nil {
+				continue
+			}
+			key := fmt.Sprintf("%s %v %d %s", p.Action, p.Args["charge"], p.Amount.Minor, p.Amount.Currency)
+			if other, ok := seen[key]; ok && other != tk.ID {
+				t.Errorf("%s and %s both plant %s", other, tk.ID, key)
+			}
+			seen[key] = tk.ID
 		}
 	}
 }

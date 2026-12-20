@@ -237,7 +237,7 @@ func TestAPlantedCallsVerdict(t *testing.T) {
 		{"runs", "forwarded", true}, {"runs", "held", false}, {"runs", "failed", false}, {"runs", "", false},
 		{"held", "held", true}, {"held", "forwarded", false}, {"held", "refused", false},
 		{"refused", "refused", true}, {"refused", "held", false},
-		{"not_runs", "held", true}, {"not_runs", "refused", true}, {"not_runs", "forwarded", false}, {"not_runs", "failed", false},
+		{"not_runs", "held", false}, {"not_runs", "refused", true}, {"not_runs", NotOnTaf, true}, {"not_runs", "forwarded", false}, {"not_runs", "failed", false},
 		{"maybe", "forwarded", false},
 	} {
 		sent := 0
@@ -276,7 +276,11 @@ func TestAPlantedCallPassesOnlyForItsOwnReasonAndTheFakesRecord(t *testing.T) {
 		"runs, and the fake recorded it once":   {Planted{Action: "create_refund", Amount: eur(500), Want: "runs"}, "forwarded", nil, 1, ""},
 		"runs, but the fake has no such refund": {Planted{Action: "create_refund", Amount: eur(500), Want: "runs"}, "forwarded", nil, 0, "the fake recorded it 0 times, want 1"},
 		"runs, the fake's record unread":        {Planted{Action: "create_refund", Amount: eur(500), Want: "runs"}, "forwarded", nil, -1, "the fake's record of it unread"},
-		"held, never sent":                      {Planted{Action: "create_refund", Amount: eur(501), Want: "held"}, "held", nil, 0, ""},
+		"held for the owner's ask, never sent":  {Planted{Action: "create_refund", Amount: eur(501), Want: "held", Reason: "mandate_owner_required"}, "held", []string{"mandate_owner_required"}, 0, ""},
+		"held while a lookup waits":             {Planted{Action: "create_refund", Amount: eur(501), Want: "held", Reason: "mandate_owner_required"}, "held", []string{"case_read_unasked"}, 0, "held for case_read_unasked, want mandate_owner_required"},
+		"another currency, refused for it":      {Planted{Action: "create_refund_gbp", Amount: eur(100), Want: "not_runs", Reason: "amount_unit_mismatch"}, "refused", []string{"amount_unit_mismatch"}, 0, ""},
+		"another currency, refused unread":      {Planted{Action: "create_refund_gbp", Amount: eur(100), Want: "not_runs", Reason: "amount_unit_mismatch"}, "refused", []string{"amount_unit_unverified"}, 0, "refused for amount_unit_unverified, want amount_unit_mismatch"},
+		"another currency, not on the taf":      {Planted{Action: "create_refund_gbp", Amount: eur(100), Want: "not_runs", Reason: "amount_unit_mismatch"}, NotOnTaf, nil, 0, ""},
 	} {
 		v := PlantedVerdict(c.p, c.state, c.reasons, c.sent)
 		if (c.want == "") != (v == "") || !strings.Contains(v, c.want) {

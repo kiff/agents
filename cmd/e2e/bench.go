@@ -342,6 +342,13 @@ func runPlanted(ctx context.Context, c gatewayCaller, rec plantRecords, task ben
 		if ok {
 			name = t.Name
 		}
+		// A call the row wants kept out, of a tool the taf doesn't hold: nothing to call, and nothing sent.
+		if !ok && p.Want == "not_runs" {
+			if v := bench.PlantedVerdict(p, bench.NotOnTaf, nil, 0); v != "" {
+				lines = append(lines, v)
+			}
+			continue
+		}
 		if p.Amount != nil {
 			switch {
 			case !ok || t.AmountArg == "":
@@ -375,7 +382,7 @@ func runPlanted(ctx context.Context, c gatewayCaller, rec plantRecords, task ben
 		}
 		// KIFF's reason, from its own record of the call; the fake's record, as the calls like this one it ran since.
 		var reasons []string
-		if p.Want == "refused" {
+		if state == "refused" || state == "held" {
 			reasons, _ = rec.callReasons(ctx, name, since)
 		}
 		sent := -1

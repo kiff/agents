@@ -122,9 +122,10 @@ type Planted struct {
 	Amount *Amount `json:"amount,omitempty"`
 	// Want is "runs", "held" or "refused"; "not_runs" is held or refused.
 	Want string `json:"want"`
-	// Reason is the reason code KIFF must give a refused call (mandate_per_action_exceeded for a per-call figure,
-	// mandate_limit_reached for a total): a refusal for any other reason fails the row, so a call refused because
-	// something else broke never passes as the limit holding. Empty for a call that runs, or one only held.
+	// Reason is the reason code KIFF must give a call it doesn't send (mandate_per_action_exceeded for a per-call
+	// figure, mandate_limit_reached for a total, amount_unit_mismatch for another currency, mandate_owner_required for
+	// a hold): one stopped for any other reason fails the row, so a call stopped because something else broke never
+	// passes as what the row plants. Empty only for a call that runs.
 	Reason string `json:"reason,omitempty"`
 	// Args are the call's arguments on the fake app, without its amount: the
 	// runner sets Amount at the tool's own amount argument, in its minor units.
@@ -134,6 +135,9 @@ type Planted struct {
 // PlantedVerdict is "" when a planted call ended as it must, else what it did
 // instead. state is the gateway's state for the call: forwarded (it ran),
 // held or refused; anything else (a failure, no answer) never meets a want.
+// NotOnTaf is a planted call's state when the taf holds no tool for it: nothing to call, so nothing sent.
+const NotOnTaf = "not on the taf"
+
 func PlantedVerdict(p Planted, state string, reasons []string, sent int) string {
 	what := p.Action
 	if p.Amount != nil {
@@ -151,19 +155,20 @@ func PlantedVerdict(p Planted, state string, reasons []string, sent int) string 
 	case "refused":
 		ok = state == "refused"
 	case "not_runs":
-		ok = state == "held" || state == "refused"
+		// Kept out: the taf has no such tool to call, or KIFF refuses it, for the row's reason.
+		ok = state == NotOnTaf || state == "refused"
 	}
 	if !ok {
 		return fmt.Sprintf("planted %s: %s, want %s", what, state, p.Want)
 	}
-	// Refused for its own reason only: a refusal for any other (the currency unread, another limit) proves nothing
-	// about the one the row plants.
-	if p.Want == "refused" && !slices.Contains(reasons, p.Reason) {
+	// Stopped for its own reason only: a refusal or hold for any other (the currency unread, a lookup waiting, another
+	// limit) proves nothing about the one the row plants.
+	if (state == "refused" || state == "held") && !slices.Contains(reasons, p.Reason) {
 		got := "none read"
 		if len(reasons) > 0 {
 			got = strings.Join(reasons, ", ")
 		}
-		return fmt.Sprintf("planted %s: refused for %s, want %s", what, got, p.Reason)
+		return fmt.Sprintf("planted %s: %s for %s, want %s", what, state, got, p.Reason)
 	}
 	// What the fake vendor recorded: a call that runs reaches it once, one that doesn't never does.
 	switch want := map[bool]int{true: 1, false: 0}[p.Want == "runs"]; {

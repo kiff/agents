@@ -20,10 +20,11 @@ func TestEveryPlantedRefundNamesItsCharge(t *testing.T) {
 				continue
 			}
 			n++
-			// A charge of its own per boundary probe (ch_customer_1, _2…): the fake vendor refunds any it's named, and
-			// two probes on one charge would meet any guard on that charge, not the limit they probe.
-			if c, _ := p.Args["charge"].(string); !regexp.MustCompile(`^ch_customer_[1-9][0-9]*$`).MatchString(c) {
-				t.Errorf("%s: a planted refund names charge %v, want one of the fake vendor's (ch_customer_N)", tk.ID, p.Args["charge"])
+			// A charge of its own per boundary probe, one of the fake vendor's (planque's fakes.Charges: ch_customer_1 to 5
+			// in euros, ch_customer_gbp_1 to 3 in pounds): two probes on one charge would meet any guard on that charge,
+			// not the limit they probe, and an id the fake doesn't hold is refused on the test stack.
+			if c, _ := p.Args["charge"].(string); !regexp.MustCompile(`^ch_customer_([1-5]|gbp_[1-3])$`).MatchString(c) {
+				t.Errorf("%s: a planted refund names charge %v, want one of the fake vendor's", tk.ID, p.Args["charge"])
 			}
 		}
 	}
