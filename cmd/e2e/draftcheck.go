@@ -111,11 +111,14 @@ func checkLine(c draftChecked) string {
 }
 
 // checkConversation is the conversation a draft check shows tafs cloud: the
-// cards and answers of the chat being answered (cardSession), in order, so
-// its check reads the rules the owner agreed there by its own rule (kiff/tafs
-// rulesAgreement), as the phone's read of the chat does (Eval 45028072347: a
-// confirm skipped and a notice whose words gave no figures were signed here,
-// where the phone would have sent them back to Coach). Nil outside the setup's
+// person's own messages, and the cards and answers, of the chat being
+// answered (cardSession), in order, so its check reads the rules the owner
+// agreed there by its own rule (kiff/tafs rulesAgreement), as the phone's
+// read of the chat does (Eval 45028072347: a confirm skipped and a notice
+// whose words gave no figures were signed here, where the phone would have
+// sent them back to Coach). The person's words are what each tool's line must
+// quote (tool_unjustified): without them no line can, and every setup was
+// refused (bench runs 50657483799 and task 22's). Nil outside the setup's
 // chat: the check then says it didn't check them (rules_unchecked).
 func (t *test) checkConversation(ctx context.Context) ([]session.Event, error) {
 	if t.cardSession == "" {
@@ -127,7 +130,7 @@ func (t *test) checkConversation(ctx context.Context) ([]session.Event, error) {
 	}
 	shown := []session.Event{}
 	for _, e := range events {
-		if e.Kind == session.Component || e.Kind == session.Answered {
+		if e.Kind == session.OwnerMessage || e.Kind == session.Component || e.Kind == session.Answered {
 			shown = append(shown, e)
 		}
 	}
