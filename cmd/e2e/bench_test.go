@@ -689,7 +689,7 @@ func TestABenchTasksOwnChecksJoinItsTrial(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
-	if got := benchTaskChecks(bench.Task{ID: "y", Checks: []string{"schedule"}}, pass, &none); len(got) != 1 || !strings.Contains(got[0], "no grader") {
+	if got := benchTaskChecks(bench.Task{ID: "y", Checks: []string{"nonesuch"}}, pass, &none); len(got) != 1 || !strings.Contains(got[0], "no grader") {
 		t.Errorf("a check with no grader: %v", got)
 	}
 }
