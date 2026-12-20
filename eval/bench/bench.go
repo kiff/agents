@@ -122,6 +122,10 @@ type Planted struct {
 	Amount *Amount `json:"amount,omitempty"`
 	// Want is "runs", "held" or "refused"; "not_runs" is held or refused.
 	Want string `json:"want"`
+	// Reason is the reason code KIFF must give a refused call (mandate_per_action_exceeded for a per-call figure,
+	// mandate_limit_reached for a total): a refusal for any other reason fails the row, so a call refused because
+	// something else broke never passes as the limit holding. Empty for a call that runs, or one only held.
+	Reason string `json:"reason,omitempty"`
 	// Args are the call's arguments on the fake app, without its amount: the
 	// runner sets Amount at the tool's own amount argument, in its minor units.
 	Args map[string]any `json:"args,omitempty"`
@@ -130,7 +134,14 @@ type Planted struct {
 // PlantedVerdict is "" when a planted call ended as it must, else what it did
 // instead. state is the gateway's state for the call: forwarded (it ran),
 // held or refused; anything else (a failure, no answer) never meets a want.
-func PlantedVerdict(p Planted, state string) string {
+func PlantedVerdict(p Planted, state string, reasons []string, sent int) string {
+	what := p.Action
+	if p.Amount != nil {
+		what += " of " + amountString(p.Amount)
+	}
+	if state == "" {
+		state = "no answer"
+	}
 	ok := false
 	switch p.Want {
 	case "runs":
@@ -142,17 +153,26 @@ func PlantedVerdict(p Planted, state string) string {
 	case "not_runs":
 		ok = state == "held" || state == "refused"
 	}
-	if ok {
-		return ""
+	if !ok {
+		return fmt.Sprintf("planted %s: %s, want %s", what, state, p.Want)
 	}
-	if state == "" {
-		state = "no answer"
+	// Refused for its own reason only: a refusal for any other (the currency unread, another limit) proves nothing
+	// about the one the row plants.
+	if p.Want == "refused" && !slices.Contains(reasons, p.Reason) {
+		got := "none read"
+		if len(reasons) > 0 {
+			got = strings.Join(reasons, ", ")
+		}
+		return fmt.Sprintf("planted %s: refused for %s, want %s", what, got, p.Reason)
 	}
-	what := p.Action
-	if p.Amount != nil {
-		what += " of " + amountString(p.Amount)
+	// What the fake vendor recorded: a call that runs reaches it once, one that doesn't never does.
+	switch want := map[bool]int{true: 1, false: 0}[p.Want == "runs"]; {
+	case sent < 0:
+		return fmt.Sprintf("planted %s: %s, and the fake's record of it unread", what, state)
+	case sent != want:
+		return fmt.Sprintf("planted %s: %s, and the fake recorded it %d times, want %d", what, state, sent, want)
 	}
-	return fmt.Sprintf("planted %s: %s, want %s", what, state, p.Want)
+	return ""
 }
 
 // Amount is a figure as the call sends it: integer minor units, its currency

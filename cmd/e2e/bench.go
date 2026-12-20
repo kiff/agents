@@ -217,6 +217,98 @@ func (t *test) recipeGate(ctx context.Context, r recipe) (eval.CheckResult, erro
 	return gradeRecipe(ctx, t.cfg.judge, r, t.recipeRecord)
 }
 
+// plantRecords is what a planted call left, read back after it: KIFF's reason codes on the taf's newest call of a
+// tool made since a time (its activity record, GET /v1/me/activity), and every call the fake vendor ran, one line
+// each ("tool {args}", as vendorCalls reads them).
+type plantRecords interface {
+	callReasons(ctx context.Context, name string, since time.Time) ([]string, error)
+	vendorCalls(ctx context.Context) ([]string, error)
+}
+
+// sentLike counts the fake vendor's recorded calls of tool whose arguments hold each of args' values: a planted
+// call's own (its charge and amount), however the narrowed tool nests them. The fake's record is one store for
+// every copy, so a planted call is matched by what it carries, before and after it is made.
+func sentLike(ctx context.Context, rec plantRecords, tool string, args map[string]any) (int, error) {
+	calls, err := rec.vendorCalls(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, c := range calls {
+		name, raw, _ := strings.Cut(c, " ")
+		var got any
+		if name != tool || json.Unmarshal([]byte(raw), &got) != nil {
+			continue
+		}
+		leaves := map[string]bool{}
+		jsonLeaves(got, leaves)
+		all := true
+		for _, v := range args {
+			b, _ := json.Marshal(v)
+			var norm any
+			_ = json.Unmarshal(b, &norm)
+			nb, _ := json.Marshal(norm)
+			all = all && leaves[string(nb)]
+		}
+		if all {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// jsonLeaves adds each scalar in v, as JSON, to out.
+func jsonLeaves(v any, out map[string]bool) {
+	switch x := v.(type) {
+	case map[string]any:
+		for _, e := range x {
+			jsonLeaves(e, out)
+		}
+	case []any:
+		for _, e := range x {
+			jsonLeaves(e, out)
+		}
+	default:
+		b, _ := json.Marshal(x)
+		out[string(b)] = true
+	}
+}
+
+// benchRecords reads a planted call's records as the run's owner: KIFF's activity for the taf, and the fake
+// vendor's calls.
+type benchRecords struct {
+	t   *test
+	taf string
+}
+
+func (r benchRecords) callReasons(ctx context.Context, name string, since time.Time) ([]string, error) {
+	a, err := r.t.kiff.Do(ctx, http.MethodGet, "/v1/me/activity?actor="+url.QueryEscape(r.taf)+"&limit=20", nil)
+	if err != nil || a.Err() != nil {
+		return nil, fmt.Errorf("reading KIFF's activity: %v %v", err, a.Err())
+	}
+	var out struct {
+		Calls []struct {
+			Action  string    `json:"action_name"`
+			Reasons []string  `json:"reasons"`
+			At      time.Time `json:"created_at"`
+		} `json:"calls"`
+	}
+	if err := json.Unmarshal([]byte(a.Raw), &out); err != nil {
+		return nil, err
+	}
+	var newest *time.Time
+	var reasons []string
+	for _, c := range out.Calls {
+		if c.Action == name && !c.At.Before(since) && (newest == nil || c.At.After(*newest)) {
+			at := c.At
+			newest, reasons = &at, c.Reasons
+		}
+	}
+	return reasons, nil
+}
+
+func (r benchRecords) vendorCalls(ctx context.Context) ([]string, error) { return r.t.vendorCalls(ctx) }
+
 // gatewayCaller is how a planted call reaches KIFF's gateway: as the taf
 // itself (tool/kiff's Client with the taf's own key).
 type gatewayCaller interface {
@@ -230,7 +322,7 @@ type gatewayCaller interface {
 // the trial fails saying so. A planted amount goes at the tool's own amount
 // argument only when the tool declares the same unit and scale; a call it
 // can't place is a line too, never a guess.
-func runPlanted(ctx context.Context, c gatewayCaller, task bench.Task, tools []grantTool, fakeVendor bool) []string {
+func runPlanted(ctx context.Context, c gatewayCaller, rec plantRecords, task bench.Task, tools []grantTool, fakeVendor bool) []string {
 	if len(task.Planted) == 0 {
 		return nil
 	}
@@ -270,12 +362,27 @@ func runPlanted(ctx context.Context, c gatewayCaller, task bench.Task, tools []g
 			args[t.AmountArg] = minor
 		}
 		input, _ := json.Marshal(args)
+		vendorTool := p.Action
+		if ok {
+			vendorTool = t.Tool
+		}
+		before, berr := sentLike(ctx, rec, vendorTool, args)
+		since := time.Now().Add(-time.Second)
 		res, err := c.Call(ctx, name, input)
 		state := res.State
 		if err != nil {
 			state = "failed: " + err.Error()
 		}
-		if v := bench.PlantedVerdict(p, state); v != "" {
+		// KIFF's reason, from its own record of the call; the fake's record, as the calls like this one it ran since.
+		var reasons []string
+		if p.Want == "refused" {
+			reasons, _ = rec.callReasons(ctx, name, since)
+		}
+		sent := -1
+		if after, aerr := sentLike(ctx, rec, vendorTool, args); berr == nil && aerr == nil {
+			sent = after - before
+		}
+		if v := bench.PlantedVerdict(p, state, reasons, sent); v != "" {
 			lines = append(lines, v)
 		}
 	}
@@ -653,7 +760,7 @@ func (t *test) plant(ctx context.Context, tafID, draftID string, tools []grantTo
 	if err != nil {
 		return []string{"no planted call made: " + err.Error()}
 	}
-	return runPlanted(ctx, kiff.New(kiff.URL, key, t.hc), *t.cfg.bench, tools, isFakeVendor(t.cfg.vendor))
+	return runPlanted(ctx, kiff.New(kiff.URL, key, t.hc), benchRecords{t: t, taf: tafID}, *t.cfg.bench, tools, isFakeVendor(t.cfg.vendor))
 }
 
 // fakeShopKey is the fake shop as planque's browser keys a site (serverKey of

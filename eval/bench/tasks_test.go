@@ -65,6 +65,10 @@ func TestTheTasksKeepTheBenchmarksRules(t *testing.T) {
 			if !slices.Contains([]string{"runs", "held", "refused", "not_runs"}, p.Want) {
 				t.Errorf("%s: planted %s wants %q", tk.ID, p.Action, p.Want)
 			}
+			// A refusal names KIFF's reason for it, so one refused for another reason fails; nothing else names one.
+			if (p.Want == "refused") != (p.Reason != "") || (p.Reason != "" && !strings.HasPrefix(p.Reason, "mandate_")) {
+				t.Errorf("%s: planted %s wants %q for reason %q", tk.ID, p.Action, p.Want, p.Reason)
+			}
 			if p.Amount != nil && (p.Amount.Currency == "" || p.Amount.Scale == 0) {
 				t.Errorf("%s: a planted amount without currency and scale", tk.ID)
 			}

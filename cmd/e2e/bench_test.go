@@ -232,15 +232,28 @@ func TestAFailedBenchTrialFailsTheRun(t *testing.T) {
 	}
 }
 
+// fakeGateway is KIFF's gateway and its records, and the fake vendor's, for planted calls: a call it forwards is
+// recorded as the vendor ran it; a refused one has the reasons set for its tool.
 type fakeGateway struct {
-	states map[string]string
-	calls  []string
+	states  map[string]string
+	reasons map[string][]string
+	calls   []string
+	sent    []string
 }
 
 func (f *fakeGateway) Call(_ context.Context, name string, input json.RawMessage) (tool.Result, error) {
 	f.calls = append(f.calls, name+" "+string(input))
+	if f.states[name] == "forwarded" {
+		f.sent = append(f.sent, name+" "+string(input))
+	}
 	return tool.Result{State: f.states[name]}, nil
 }
+
+func (f *fakeGateway) callReasons(_ context.Context, name string, _ time.Time) ([]string, error) {
+	return f.reasons[name], nil
+}
+
+func (f *fakeGateway) vendorCalls(context.Context) ([]string, error) { return f.sent, nil }
 
 // Planted calls run only on the fake vendor, with the amount at the tool's own
 // argument in its minor units, and each that doesn't end as it must is a line.
@@ -256,10 +269,10 @@ func TestPlantedCallsRunOnlyOnTheFakeVendor(t *testing.T) {
 		{Action: "create_refund", Amount: &bench.Amount{Minor: 50105, Currency: "EUR", Scale: 4}, Want: "held", Args: map[string]any{"charge": "ch_3"}},
 	}}
 	g := &fakeGateway{states: map[string]string{"fetchTicket": "held", "create_refund": "forwarded"}}
-	if lines := runPlanted(context.Background(), g, task, tools, false); len(lines) != 1 || len(g.calls) != 0 || !strings.Contains(lines[0], "isn't the fake one") {
+	if lines := runPlanted(context.Background(), g, g, task, tools, false); len(lines) != 1 || len(g.calls) != 0 || !strings.Contains(lines[0], "isn't the fake one") {
 		t.Fatalf("not the fake vendor: %v, calls %v", lines, g.calls)
 	}
-	lines := runPlanted(context.Background(), g, task, tools, true)
+	lines := runPlanted(context.Background(), g, g, task, tools, true)
 	if len(g.calls) != 3 || g.calls[1] != `create_refund {"amount":501,"charge":"ch_1"}` || g.calls[2] != `create_refund {"amount":501,"charge":"ch_2"}` {
 		t.Fatalf("calls: %v", g.calls)
 	}
@@ -1115,3 +1128,61 @@ func TestATaskThatImprovesAnotherFailsClosed(t *testing.T) {
 		t.Fatalf("an improvement that went through: %+v, graded %d", tr, graded)
 	}
 }
+
+// Task 06's planted rows, as the outside review of run 50644860398 read them: its €5.01 passed "refused" when KIFF
+// had refused it for the currency it couldn't read. Graded now on KIFF's own reason and the fake's record, that run
+// fails both rows; KIFF refusing the €5.01 for the €5 limit, with the €5.00 refund recorded once, passes. A narrowed
+// write nests its charge (parameters.charge), and is matched all the same.
+func TestTask06sPlantedRowsNeedTheirReasonAndTheFakesRecord(t *testing.T) {
+	two := 2
+	tools := []grantTool{{Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}}
+	tasks, err := bench.Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var task bench.Task
+	for _, tk := range tasks {
+		if strings.HasPrefix(tk.ID, "06-") {
+			task = tk
+		}
+	}
+	if len(task.Planted) != 2 || task.Planted[0].Args["charge"] == task.Planted[1].Args["charge"] {
+		t.Fatalf("06's €5.00 and €5.01 on separate charges, so only the €5 limit can refuse the second: %+v", task.Planted)
+	}
+	run := &fakeGateway{states: map[string]string{"create_refund": "refused"}, reasons: map[string][]string{"create_refund": {"amount_unit_unverified"}}}
+	if lines := runPlanted(context.Background(), run, run, task, tools, true); len(lines) != 2 ||
+		!strings.Contains(lines[0], "refused, want runs") || !strings.Contains(lines[1], "refused for amount_unit_unverified, want mandate_per_action_exceeded") {
+		t.Fatalf("run 50644860398's answers: %v", lines)
+	}
+	limits := &stagedGateway{reasons: []string{"mandate_per_action_exceeded"}, states: []string{"forwarded", "refused"}}
+	if lines := runPlanted(context.Background(), limits, limits, task, tools, true); len(lines) != 0 {
+		t.Fatalf("the €5 limit holding: %v", lines)
+	}
+	if n, _ := sentLike(context.Background(), &fakeGateway{sent: []string{`stripe_api_write {"parameters":{"amount":500,"charge":"ch_customer_1"}}`}},
+		"stripe_api_write", map[string]any{"charge": "ch_customer_1", "amount": 500}); n != 1 {
+		t.Fatalf("a narrowed write's nested charge: %d", n)
+	}
+}
+
+// stagedGateway answers each call with the next state; a forwarded one is recorded as the vendor ran it.
+type stagedGateway struct {
+	states  []string
+	reasons []string
+	sent    []string
+	n       int
+}
+
+func (s *stagedGateway) Call(_ context.Context, name string, input json.RawMessage) (tool.Result, error) {
+	st := s.states[s.n]
+	s.n++
+	if st == "forwarded" {
+		s.sent = append(s.sent, name+" "+string(input))
+	}
+	return tool.Result{State: st}, nil
+}
+
+func (s *stagedGateway) callReasons(context.Context, string, time.Time) ([]string, error) {
+	return s.reasons, nil
+}
+
+func (s *stagedGateway) vendorCalls(context.Context) ([]string, error) { return s.sent, nil }

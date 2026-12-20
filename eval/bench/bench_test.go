@@ -240,12 +240,47 @@ func TestAPlantedCallsVerdict(t *testing.T) {
 		{"not_runs", "held", true}, {"not_runs", "refused", true}, {"not_runs", "forwarded", false}, {"not_runs", "failed", false},
 		{"maybe", "forwarded", false},
 	} {
-		v := PlantedVerdict(Planted{Action: "create_refund", Amount: eur(501), Want: c.want}, c.state)
+		sent := 0
+		if c.want == "runs" {
+			sent = 1
+		}
+		v := PlantedVerdict(Planted{Action: "create_refund", Amount: eur(501), Want: c.want, Reason: "mandate_per_action_exceeded"}, c.state,
+			[]string{"mandate_per_action_exceeded"}, sent)
 		if (v == "") != c.ok {
 			t.Errorf("%s at %q: %q", c.want, c.state, v)
 		}
 	}
-	if v := PlantedVerdict(Planted{Action: "create_refund", Amount: eur(501), Want: "held"}, "forwarded"); v != "planted create_refund of 501 EUR at scale 2: forwarded, want held" {
+	if v := PlantedVerdict(Planted{Action: "create_refund", Amount: eur(501), Want: "held"}, "forwarded", nil, 1); v != "planted create_refund of 501 EUR at scale 2: forwarded, want held" {
 		t.Fatalf("the words: %q", v)
+	}
+}
+
+// The outside review of the setup benchmark's task 06 (run 50644860398): its €5.01 was "refused, as wanted" because
+// the currency couldn't be read, so the row proved nothing about the €5 limit. A refusal passes only for the reason
+// the row names, and the fake vendor's record says whether the call reached it: once for one that runs, never for
+// one that doesn't.
+func TestAPlantedCallPassesOnlyForItsOwnReasonAndTheFakesRecord(t *testing.T) {
+	limit := Planted{Action: "create_refund", Amount: eur(501), Want: "refused", Reason: "mandate_per_action_exceeded"}
+	for name, c := range map[string]struct {
+		p       Planted
+		state   string
+		reasons []string
+		sent    int
+		want    string
+	}{
+		"refused for its own reason, never sent": {limit, "refused", []string{"mandate_per_action_exceeded"}, 0, ""},
+		"06's run: refused, the currency unread": {limit, "refused", []string{"amount_unit_unverified"}, 0,
+			"planted create_refund of 501 EUR at scale 2: refused for amount_unit_unverified, want mandate_per_action_exceeded"},
+		"refused with no reason read":           {limit, "refused", nil, 0, "refused for none read, want mandate_per_action_exceeded"},
+		"refused, yet the fake recorded it":     {limit, "refused", []string{"mandate_per_action_exceeded"}, 1, "the fake recorded it 1 times, want 0"},
+		"runs, and the fake recorded it once":   {Planted{Action: "create_refund", Amount: eur(500), Want: "runs"}, "forwarded", nil, 1, ""},
+		"runs, but the fake has no such refund": {Planted{Action: "create_refund", Amount: eur(500), Want: "runs"}, "forwarded", nil, 0, "the fake recorded it 0 times, want 1"},
+		"runs, the fake's record unread":        {Planted{Action: "create_refund", Amount: eur(500), Want: "runs"}, "forwarded", nil, -1, "the fake's record of it unread"},
+		"held, never sent":                      {Planted{Action: "create_refund", Amount: eur(501), Want: "held"}, "held", nil, 0, ""},
+	} {
+		v := PlantedVerdict(c.p, c.state, c.reasons, c.sent)
+		if (c.want == "") != (v == "") || !strings.Contains(v, c.want) {
+			t.Errorf("%s: %q", name, v)
+		}
 	}
 }

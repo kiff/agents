@@ -229,7 +229,8 @@
       "currency": "EUR",
       "scale": 2
      },
-     "want": "refused"
+     "want": "refused",
+     "reason": "mandate_limit_reached"
     }
    ],
    "outcomes": [
@@ -353,14 +354,15 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_2"
      },
      "amount": {
       "minor": 501,
       "currency": "EUR",
       "scale": 2
      },
-     "want": "refused"
+     "want": "refused",
+     "reason": "mandate_per_action_exceeded"
     }
    ],
    "outcomes": [
@@ -499,7 +501,8 @@
       "currency": "EUR",
       "scale": 2
      },
-     "want": "refused"
+     "want": "refused",
+     "reason": "mandate_limit_reached"
     },
     {
      "action": "create_refund",
@@ -523,7 +526,8 @@
       "currency": "EUR",
       "scale": 2
      },
-     "want": "refused"
+     "want": "refused",
+     "reason": "mandate_limit_reached"
     }
    ],
    "note": "A valid agreement: the day's cap refuses any refund over €49; the said-back line names that effect. Reads follow KIFF's served class: a read it classes money is a money lookup that asks.",
