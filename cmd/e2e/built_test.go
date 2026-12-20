@@ -23,6 +23,11 @@ func TestABuiltSetIsCheckedAsTheAppChecksIt(t *testing.T) {
 	if err := builtChecked(builtFixture("refunds-x"), "refunds-x"); err != nil {
 		t.Fatalf("a built set the app signs: %v", err)
 	}
+	withDigest := builtFixture("refunds-x")
+	withDigest.Body["openings_digest"] = "sha256:abc"
+	if err := builtChecked(withDigest, "refunds-x"); err != nil {
+		t.Errorf("a built set with KIFF's openings digest, as tafs cloud signs it: %v", err)
+	}
 	for name, mutate := range map[string]func(*builtAsk){
 		"another route":         func(a *builtAsk) { a.Path = "/v1/me/agent-drafts/x/confirm" },
 		"another agent on top":  func(a *builtAsk) { a.Body["agent_id"] = "other" },

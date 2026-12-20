@@ -16,8 +16,10 @@ type builtAsk struct {
 	Body   map[string]any
 }
 
-// builtDraftKeys are the only keys a built draft may carry, as the app's own check allows (kiff/tafs SignCheck.draft).
-var builtDraftKeys = map[string]bool{"agent_id": true, "label": true, "cards": true}
+// builtDraftKeys are the only keys a built draft may carry, as the app's own check allows (kiff/tafs SignCheck.draft):
+// a draft's, and KIFF's openings digest, which tafs cloud puts beside the Cards (signedDraft) so KIFF refuses at submit
+// a set whose openings changed since they were previewed.
+var builtDraftKeys = map[string]bool{"agent_id": true, "label": true, "cards": true, "openings_digest": true}
 
 // builtChecked is why the app wouldn't sign ask for the card whose draft is agent's, or nil: KIFF's draft route
 // alone, a draft's keys alone, and that agent at the top and on every Card. The app is the last check, so the bench is.
