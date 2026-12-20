@@ -865,6 +865,8 @@ type test struct {
 	// end so a run leaves no taf behind.
 	tafAgents []string
 	draftIDs  []string
+	// builtDrafts are the built sets this run created (confirmBuiltSet), each discarded at cleanup: nothing claims one.
+	builtDrafts []string
 	// draftViews are KIFF's latest view of each draft read, by draft: what
 	// the owner reads on the approval, where KIFF offers "it only reads"
 	// (ownerReadPicks).
@@ -3199,6 +3201,11 @@ func (t *test) cleanup() {
 	for _, id := range t.cardIDs {
 		if a, err := t.kiff.Do(ctx, http.MethodPost, "/v1/me/mandates/"+id+"/revoke", map[string]string{}); err != nil || a.Err() != nil {
 			t.logf("cleanup: revoking Card %s: %v %v", id, err, a.Err())
+		}
+	}
+	for _, id := range t.builtDrafts {
+		if a, err := t.kiff.Do(ctx, http.MethodDelete, "/v1/me/agent-drafts/"+url.PathEscape(id), nil); err != nil || a.Err() != nil {
+			t.logf("cleanup: discarding a built set: %v %v", err, a.Err())
 		}
 	}
 	for _, id := range t.tafAgents {
