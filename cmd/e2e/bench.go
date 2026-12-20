@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kiff/agents/cmd/internal/testaccount"
 	"github.com/kiff/agents/tool/kiff"
 	"github.com/kiff/cloud/contract"
 	"io"
@@ -396,6 +397,9 @@ func runPlanted(ctx context.Context, c gatewayCaller, rec plantRecords, task ben
 	return lines
 }
 
+// grantGone is a grant's state in the clean-up's read-back when planque no longer lists it for the account: ended.
+const grantGone = "gone"
+
 // benchCleanup is a benchmark trial's clean-up, read back: the run's own
 // cleanup (grants disconnected, Cards revoked, the taf archived), then what
 // KIFF and planque hold for the taf, which must be nothing in force. With
@@ -415,13 +419,21 @@ func (t *test) benchCleanup() error {
 		}
 		cards = c
 	}
+	// The account's grants, read once: one planque no longer lists for the account is gone, ended with nothing in
+	// force (a disconnected grant leaves the list; bench runs 50668054960 and 22's failed their read-back on one).
+	// A list that can't be read still fails the read-back.
 	statuses := map[string]string{}
-	for _, id := range t.grants {
-		g, err := t.phone.Grant(ctx, id)
+	if len(t.grants) > 0 {
+		listed, err := t.phone.Grants(ctx)
 		if err != nil {
-			return fmt.Errorf("the clean-up's read-back of a grant: %w", err)
+			return fmt.Errorf("the clean-up's read-back of the grants: %w", err)
 		}
-		statuses[id] = g.Status
+		for _, id := range t.grants {
+			statuses[id] = grantGone
+			if i := slices.IndexFunc(listed, func(g testaccount.Grant) bool { return g.ID == id }); i >= 0 {
+				statuses[id] = listed[i].Status
+			}
+		}
 	}
 	return benchCleanReadBack(cards, statuses)
 }
@@ -446,7 +458,7 @@ func benchCleanReadBack(cards []map[string]any, grantStatuses map[string]string)
 	sort.Strings(ids)
 	for _, id := range ids {
 		switch grantStatuses[id] {
-		case "disconnected", "failed": // planque's two ended states; every other is still in play
+		case "disconnected", "failed", grantGone: // planque's two ended states, or no longer listed; every other is still in play
 		default:
 			left = append(left, "a grant "+grantStatuses[id])
 		}

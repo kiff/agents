@@ -289,7 +289,7 @@ func TestPlantedCallsRunOnlyOnTheFakeVendor(t *testing.T) {
 // stops the run.
 func TestTheCleanUpIsReadBack(t *testing.T) {
 	if err := benchCleanReadBack([]map[string]any{{"id": "c1", "active": false}, {"id": "c2", "active": true, "revoked_at": "2026-12-18T21:00:00Z"}},
-		map[string]string{"grt_a": "disconnected", "grt_b": "failed"}); err != nil {
+		map[string]string{"grt_a": "disconnected", "grt_b": "failed", "grt_gone": grantGone}); err != nil {
 		t.Fatalf("nothing in force: %v", err)
 	}
 	for name, c := range map[string]struct {
