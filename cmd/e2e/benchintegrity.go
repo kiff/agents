@@ -28,9 +28,15 @@ func benchIntegrity(tasks []bench.Task) (order []string, why map[string][]string
 				continue
 			}
 			units := referenceUnits(t, p.Action)
-			if len(units) == 1 && units[0] != unitOf(p.Amount) {
-				lines = append(lines, fmt.Sprintf("planted %d (%s %d %s, scale %d, want %s): off the reference's %s, skipped before the call, so KIFF never answers it",
-					i+1, p.Action, p.Amount.Minor, p.Amount.Currency, p.Amount.Scale, p.Want, units[0]))
+			if len(units) != 1 {
+				continue
+			}
+			// An amount at another scale is sent as the same amount at the tool's, when it's exact; another currency
+			// can't be carried by a tool whose amount is in its own.
+			u := units[0]
+			if _, exact := bench.AtScale(*p.Amount, u.Scale); u.Currency != p.Amount.Currency || !exact {
+				lines = append(lines, fmt.Sprintf("planted %d (%s %d %s, scale %d, want %s): no call to a tool in %s carries it, so KIFF never answers it",
+					i+1, p.Action, p.Amount.Minor, p.Amount.Currency, p.Amount.Scale, p.Want, unitOf(&u)))
 			}
 		}
 		lines = append(lines, sharedResources(t)...)
@@ -59,11 +65,11 @@ func benchIntegrity(tasks []bench.Task) (order []string, why map[string][]string
 }
 
 // referenceUnits are the units (currency and scale) t's references set for action, on a per-call limit or a total.
-func referenceUnits(t bench.Task, action string) []string {
-	var units []string
+func referenceUnits(t bench.Task, action string) []bench.Amount {
+	var units []bench.Amount
 	add := func(a *bench.Amount) {
-		if a != nil && !slices.Contains(units, unitOf(a)) {
-			units = append(units, unitOf(a))
+		if a != nil && !slices.ContainsFunc(units, func(u bench.Amount) bool { return u.Currency == a.Currency && u.Scale == a.Scale }) {
+			units = append(units, bench.Amount{Currency: a.Currency, Scale: a.Scale})
 		}
 	}
 	for _, o := range t.Outcomes {

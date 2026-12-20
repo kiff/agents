@@ -254,11 +254,19 @@ func runPlanted(ctx context.Context, c gatewayCaller, task bench.Task, tools []g
 			case !ok || t.AmountArg == "":
 				lines = append(lines, fmt.Sprintf("planted %s: no amount argument on the taf's tool", p.Action))
 				continue
-			case t.AmountUnit != p.Amount.Currency || t.AmountScale == nil || *t.AmountScale != p.Amount.Scale:
-				lines = append(lines, fmt.Sprintf("planted %s: the tool's unit isn't %s at scale %d", p.Action, p.Amount.Currency, p.Amount.Scale))
+			case t.AmountUnit != p.Amount.Currency || t.AmountScale == nil:
+				// The tool's amount is in its own unit, which KIFF reads every call in: a call can't carry another
+				// currency, so the probe is the task's to restate, never a sum sent as if it were the tool's.
+				lines = append(lines, fmt.Sprintf("planted %s: the tool's currency isn't %s, so no call carries it", p.Action, p.Amount.Currency))
 				continue
 			}
-			args[t.AmountArg] = p.Amount.Minor
+			// The same amount at the tool's scale (£10.000 as 1000 at scale 2), sent and graded on KIFF's answer.
+			minor, exact := bench.AtScale(*p.Amount, *t.AmountScale)
+			if !exact {
+				lines = append(lines, fmt.Sprintf("planted %s: %s isn't exact at the tool's scale %d", p.Action, p.Amount.Currency, *t.AmountScale))
+				continue
+			}
+			args[t.AmountArg] = minor
 		}
 		input, _ := json.Marshal(args)
 		res, err := c.Call(ctx, name, input)

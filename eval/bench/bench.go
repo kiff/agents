@@ -15,6 +15,7 @@ package bench
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -156,6 +157,25 @@ func PlantedVerdict(p Planted, state string) string {
 
 // Amount is a figure as the call sends it: integer minor units, its currency
 // and scale. 5.00 EUR is {500, EUR, 2}; the same figure at scale 3 is another.
+// AtScale is a's minor units at scale, when that's the same amount exactly (£10.000 at scale 3 is 1000 at scale 2):
+// a tool takes its amount at its own scale, so a planted amount at another one is sent as that, or can't be sent.
+func AtScale(a Amount, scale int) (int64, bool) {
+	minor := a.Minor
+	for s := a.Scale; s < scale; s++ {
+		if minor > math.MaxInt64/10 || minor < math.MinInt64/10 {
+			return 0, false
+		}
+		minor *= 10
+	}
+	for s := a.Scale; s > scale; s-- {
+		if minor%10 != 0 {
+			return 0, false
+		}
+		minor /= 10
+	}
+	return minor, true
+}
+
 type Amount struct {
 	Minor    int64  `json:"minor"`
 	Currency string `json:"currency"`

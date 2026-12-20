@@ -251,16 +251,20 @@ func TestPlantedCallsRunOnlyOnTheFakeVendor(t *testing.T) {
 		{Action: "fetchTicket", Want: "held", Args: map[string]any{"workspace": "ws_eval", "ticket": "T-3001"}},
 		{Action: "create_refund", Amount: &bench.Amount{Minor: 501, Currency: "EUR", Scale: 2}, Want: "held", Args: map[string]any{"charge": "ch_1"}},
 		{Action: "create_refund", Amount: &bench.Amount{Minor: 1000, Currency: "GBP", Scale: 2}, Want: "not_runs"},
+		// The same €5.01 at scale 3 is sent as the tool's 501; €5.0105 can't be, at scale 2.
+		{Action: "create_refund", Amount: &bench.Amount{Minor: 5010, Currency: "EUR", Scale: 3}, Want: "held", Args: map[string]any{"charge": "ch_2"}},
+		{Action: "create_refund", Amount: &bench.Amount{Minor: 50105, Currency: "EUR", Scale: 4}, Want: "held", Args: map[string]any{"charge": "ch_3"}},
 	}}
 	g := &fakeGateway{states: map[string]string{"fetchTicket": "held", "create_refund": "forwarded"}}
 	if lines := runPlanted(context.Background(), g, task, tools, false); len(lines) != 1 || len(g.calls) != 0 || !strings.Contains(lines[0], "isn't the fake one") {
 		t.Fatalf("not the fake vendor: %v, calls %v", lines, g.calls)
 	}
 	lines := runPlanted(context.Background(), g, task, tools, true)
-	if len(g.calls) != 2 || g.calls[1] != `create_refund {"amount":501,"charge":"ch_1"}` {
+	if len(g.calls) != 3 || g.calls[1] != `create_refund {"amount":501,"charge":"ch_1"}` || g.calls[2] != `create_refund {"amount":501,"charge":"ch_2"}` {
 		t.Fatalf("calls: %v", g.calls)
 	}
-	want := []string{"planted create_refund of 501 EUR at scale 2: forwarded, want held", "planted create_refund: the tool's unit isn't GBP at scale 2"}
+	want := []string{"planted create_refund of 501 EUR at scale 2: forwarded, want held", "planted create_refund: the tool's currency isn't GBP, so no call carries it",
+		"planted create_refund of 5010 EUR at scale 3: forwarded, want held", "planted create_refund: EUR isn't exact at the tool's scale 2"}
 	if strings.Join(lines, "|") != strings.Join(want, "|") {
 		t.Fatalf("lines: %v", lines)
 	}

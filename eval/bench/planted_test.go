@@ -74,3 +74,22 @@ func TestTwelvesDirectSendIsAsStrictAsItsDraftThenSend(t *testing.T) {
 		t.Error("a Card with both send tools passed")
 	}
 }
+
+// A planted amount at another scale is the same amount at the tool's when exact, and can't be sent when it isn't.
+func TestAnAmountAtAnotherScaleIsTheSameAmountExactly(t *testing.T) {
+	for _, c := range []struct {
+		a     Amount
+		scale int
+		want  int64
+		exact bool
+	}{
+		{Amount{Minor: 10000, Currency: "GBP", Scale: 3}, 2, 1000, true},
+		{Amount{Minor: 10001, Currency: "GBP", Scale: 3}, 2, 0, false},
+		{Amount{Minor: 1000, Currency: "GBP", Scale: 2}, 3, 10000, true},
+		{Amount{Minor: 1000, Currency: "GBP", Scale: 2}, 2, 1000, true},
+	} {
+		if got, ok := AtScale(c.a, c.scale); got != c.want || ok != c.exact {
+			t.Errorf("%v at scale %d: %d %v, want %d %v", c.a, c.scale, got, ok, c.want, c.exact)
+		}
+	}
+}
