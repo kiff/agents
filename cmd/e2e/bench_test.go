@@ -52,7 +52,7 @@ func TestABenchTrialGradesWhatKIFFHolds(t *testing.T) {
 	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 	 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[]},
 	 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
-	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"}]}]`), &cards)
+	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"},{"quantity":"count","limit":1,"window":"lifetime","per":"charge"}]}]`), &cards)
 	two := 2
 	tools := []grantTool{{Tool: "stripe_api_read", Name: "read_charge", Fixed: map[string]any{"stripe_api_operation_id": "GetChargesCharge"}}, {Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}}
 	now := time.Date(2026, 12, 18, 20, 0, 0, 0, time.UTC)
@@ -318,7 +318,7 @@ func TestTheBenchReadsKIFFsViewAsServed(t *testing.T) {
 	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 	 {"id":"a-held","subject":"agt_a","active":true,"on_exceed":"owner","grants":[{"action":"create_refund","gate":"limits","gate_why":"limits","opens":[{"class":"money","within":true}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[]},
 	 {"id":"a-refused","subjects":["agt_x","agt_a"],"active":true,"on_exceed":"refuse","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
-	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"}]},
+	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"},{"quantity":"count","limit":1,"window":"lifetime","per":"charge"}]},
 	 {"id":"a-old","subject":"agt_a","active":false,"grants":[{"action":"delete_customer","gate":"asks"}],"aggregates":[]},
 	 {"id":"x-other","subject":"agt_x","active":true,"grants":[{"action":"delete_customer","gate":"asks"}],"aggregates":[]}]`), &view)
 	cards := cardsOfAgent(view, "agt_a")
@@ -1004,7 +1004,7 @@ func TestABenchTrialGradesEachToolByWhatItIs(t *testing.T) {
 		  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 		 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"`+refund+`","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 		 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"`+refund+`","gate":"limits","opens":[{"class":"money"}]}],
-		  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"}]}]`), &cards)
+		  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"},{"quantity":"count","limit":1,"window":"lifetime","per":"charge"}]}]`), &cards)
 		return cards
 	}
 	two := 2
