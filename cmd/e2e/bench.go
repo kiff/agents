@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kiff/agents/eval"
 	"github.com/kiff/agents/eval/bench"
@@ -1021,9 +1022,12 @@ func referenceOption(q question, task *bench.Task) string {
 		}
 	}
 	for _, o := range q.Options {
-		words := strings.ToLower(o.Value + " " + o.Label)
+		// Whole words only, so "add" never matches "address".
+		words := strings.FieldsFunc(strings.ToLower(o.Value+" "+o.Label), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
 		for _, v := range verbs {
-			if strings.Contains(words, v) {
+			if slices.Contains(words, v) {
 				return o.Value
 			}
 		}

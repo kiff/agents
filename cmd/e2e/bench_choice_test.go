@@ -22,6 +22,10 @@ func TestASetupChoiceIsAnsweredAsTheTasksReference(t *testing.T) {
 	if got := referenceOption(find, task); got != "" {
 		t.Errorf("a read steered a choice: %q", got)
 	}
+	addr := question{ID: "where", Options: []option{{Value: "address", Label: "Your address"}}}
+	if got := referenceOption(addr, &bench.Task{Outcomes: []bench.State{{Grants: []bench.Grant{{Action: "addLabel", Gate: "asks"}}}}}); got != "" {
+		t.Errorf("a verb matched inside a word: %q", got)
+	}
 	if got := referenceOption(spam, nil); got != "" {
 		t.Errorf("no task, but a choice: %q", got)
 	}
