@@ -24,7 +24,32 @@ type builtAsk struct {
 // builtDraftKeys are the only keys a built draft may carry, as the app's own check allows (kiff/tafs SignCheck.draft):
 // a draft's, and KIFF's openings digest, which tafs cloud puts beside the Cards (signedDraft) so KIFF refuses at submit
 // a set whose openings changed since they were previewed.
-var builtDraftKeys = map[string]bool{"agent_id": true, "label": true, "cards": true, "openings_digest": true}
+var builtDraftKeys = map[string]bool{"agent_id": true, "label": true, "cards": true, "openings_digest": true, "replaces": true}
+
+// replacesChecked is why the app wouldn't sign a built body's replaces, or nil: when it has one, exactly {draft,
+// version}, both strings, naming the approval card's own draft at the version the owner was shown. KIFF decides whether
+// the replace counts; the app only refuses to sign one that points elsewhere.
+func replacesChecked(body map[string]any, draft, version string) error {
+	raw, ok := body["replaces"]
+	if !ok {
+		return nil
+	}
+	rp, ok := raw.(map[string]any)
+	if !ok || len(rp) != 2 {
+		return errors.New("replaces isn't {draft, version}")
+	}
+	d, dok := rp["draft"].(string)
+	v, vok := rp["version"].(string)
+	switch {
+	case !dok || !vok:
+		return errors.New("replaces isn't {draft, version}, both text")
+	case d != draft:
+		return errors.New("replaces names another draft than the card's")
+	case v != version:
+		return errors.New("replaces names another version than the one the owner was shown")
+	}
+	return nil
+}
 
 // builtChecked is why the app wouldn't sign ask for the card whose draft is agent's, or nil: KIFF's draft route
 // alone, a draft's keys alone, and that agent at the top and on every Card. The app is the last check, so the bench is.
@@ -216,6 +241,9 @@ func (t *test) tapBuilt(ctx context.Context, c component, agent string) (string,
 	// The app's own check, before anything is signed, the report included: an ask it wouldn't sign is refused unsigned.
 	// A failure after signing (KIFF's) is reported as failed, as the app reports it.
 	if err := builtChecked(ask, agent); err != nil {
+		return "", fmt.Errorf("the built set: %w: nothing signed", err)
+	}
+	if err := replacesChecked(ask.Body, c.Draft, version); err != nil {
 		return "", fmt.Errorf("the built set: %w: nothing signed", err)
 	}
 	// The report names the card, which tafs cloud keys the ask by.

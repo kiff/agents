@@ -110,7 +110,8 @@ var tapCard = component{ID: "card-1", Type: "approval", Grant: "grt_1", Draft: "
 // Through tafs cloud's test-only tap, the bench asks, checks what it would sign, creates it in KIFF, reports KIFF's own
 // draft id signed with the phone's key, and hands Coach tafs cloud's answer.
 func TestABuiltSetIsTappedAndReportedThroughTafsCloudsTestRoute(t *testing.T) {
-	w := &tapWorld{ask: builtTapAsk(builtFixture("refunds-x").Body, 2)}
+	// It replaces the card's own draft (drf_coach, at the v3 the owner was shown), as tafs cloud's built body says.
+	w := &tapWorld{ask: builtTapAsk(withReplaces(map[string]any{"draft": "drf_coach", "version": "v3"}), 2)}
 	tt := w.test(t, "test")
 	answer, err := tt.tapBuilt(context.Background(), tapCard, "refunds-x")
 	if err != nil || answer != "approved: the Refunds Cards are in force" {
@@ -138,6 +139,10 @@ func TestATapAskTheAppWouldntSignIsRefusedUnsigned(t *testing.T) {
 		"a foreign key":           builtTapAsk(foreign, 2),
 		"another agent's Card":    builtTapAsk(other, 2),
 		"a Card KIFF didn't word": builtTapAsk(builtFixture("refunds-x").Body, 1),
+		"another draft replaced":  builtTapAsk(withReplaces(map[string]any{"draft": "drf_other", "version": "v3"}), 2),
+		"another version":         builtTapAsk(withReplaces(map[string]any{"draft": "drf_coach", "version": "v2"}), 2),
+		"a key inside replaces":   builtTapAsk(withReplaces(map[string]any{"draft": "drf_coach", "version": "v3", "agent": "x"}), 2),
+		"a replaces not text":     builtTapAsk(withReplaces(map[string]any{"draft": "drf_coach", "version": 3}), 2),
 	} {
 		w := &tapWorld{ask: ask}
 		tt := w.test(t, "test")
@@ -170,5 +175,24 @@ func TestATapWithNoCardChatAsksNothing(t *testing.T) {
 	tt.cardSession = ""
 	if _, err := tt.tapBuilt(context.Background(), tapCard, "refunds-x"); err == nil || slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "cloud ") }) {
 		t.Errorf("err %v, calls %v", err, w.calls)
+	}
+}
+
+// withReplaces is the built fixture's body replacing rp.
+func withReplaces(rp map[string]any) map[string]any {
+	b := builtFixture("refunds-x").Body
+	b["replaces"] = rp
+	return b
+}
+
+// A built set KIFF says replaced the asking agent's waiting draft settles that draft: the result naming it is taken
+// as confirmed, and the taf's key is claimed by it.
+func TestABuiltSetThatReplacedTheDraftSettlesIt(t *testing.T) {
+	var log strings.Builder
+	tt := &test{out: &redacting{w: &strings.Builder{}}, cfg: config{log: &log}}
+	tt.keepConfirmed("drf_built", map[string]any{"id": "drf_built", "status": "confirmed", "agent_id": "refunds-x",
+		"replaces": map[string]any{"draft": "drf_coach", "version": "v3"}})
+	if !slices.Contains(tt.draftIDs, "drf_coach") || !slices.Contains(tt.draftIDs, "drf_built") {
+		t.Errorf("drafts settled: %v", tt.draftIDs)
 	}
 }

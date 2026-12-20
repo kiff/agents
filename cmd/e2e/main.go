@@ -2171,6 +2171,13 @@ func (t *test) confirmDraft(ctx context.Context, draft, version string) error {
 func (t *test) keepConfirmed(draft string, answer map[string]any) {
 	d := struct{ Body map[string]any }{answer}
 	t.draftIDs = append(t.draftIDs, draft)
+	// A built set that replaced the asking agent's waiting draft settles that draft, on KIFF's word (its view's
+	// replaces): the result names it, and the taf's key is claimed by it, one hop to this one.
+	if rp, ok := d.Body["replaces"].(map[string]any); ok {
+		if old, _ := rp["draft"].(string); old != "" && !slices.Contains(t.draftIDs, old) {
+			t.draftIDs = append(t.draftIDs, old)
+		}
+	}
 	if a, ok := d.Body["agent_id"].(string); ok && a != "" && !slices.Contains(t.tafAgents, a) {
 		t.tafAgents = append(t.tafAgents, a)
 		if err := testaccount.RecordMade(t.cfg.made, a); err != nil {
@@ -3225,6 +3232,11 @@ func (t *test) cleanup() {
 		}
 	}
 	for _, id := range t.builtDrafts {
+		// One the taf claimed (it replaced the asking agent's draft) is the taf's own now: its Cards are revoked and
+		// its agent archived below, as any taf's are.
+		if d, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(id), nil); err == nil && d.Err() == nil && d.Body["status"] == "claimed" {
+			continue
+		}
 		if a, err := t.kiff.Do(ctx, http.MethodDelete, "/v1/me/agent-drafts/"+url.PathEscape(id), nil); err != nil || a.Err() != nil {
 			t.logf("cleanup: discarding a built set: %v %v", err, a.Err())
 		}
