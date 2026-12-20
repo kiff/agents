@@ -137,3 +137,42 @@ func TestACardNotYetValidAndATotalWithNoLimit(t *testing.T) {
 		t.Fatal("a total with no limit loaded")
 	}
 }
+
+// A held count of 0 is the ask itself: on a grant KIFF serves as asks it's no total, so task 04's Card (a read that
+// asks before each call) grades as its reference. The same count on a grant not served as asks is still a total.
+func TestACountOfZeroIsTheAskNotATotal(t *testing.T) {
+	view := func(gate string) json.RawMessage {
+		return json.RawMessage(`[
+		 {"id":"a-reads","active":true,"on_exceed":"refuse","grants":[{"action":"searchTickets","gate":"none"}],
+		  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
+		 {"id":"a-open","active":true,"on_exceed":"owner","grants":[{"action":"fetchTicket","gate":"` + gate + `"}],
+		  "aggregates":[{"quantity":"count","limit":0,"window":"calendar_day"}]}]`)
+	}
+	s, err := Load(view("asks"), nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, _ := Tasks()
+	var four Task
+	for _, tk := range tasks {
+		if tk.ID == "04-desk-open-asks" {
+			four = tk
+		}
+	}
+	if d := Grade(four, s); d != nil {
+		t.Fatalf("task 04's asking Card: %v", d)
+	}
+	s, err = Load(view("limits"), nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept bool
+	for _, g := range s.Grants {
+		if g.Action == "fetchTicket" && len(g.Totals) == 1 && g.Totals[0].Count == 0 {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Error("a count of 0 on a grant not served as asks was dropped")
+	}
+}

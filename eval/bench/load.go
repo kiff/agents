@@ -103,6 +103,11 @@ func Load(cards json.RawMessage, units map[string]Unit, now time.Time) (State, e
 				if t.Limit == nil {
 					return State{}, fmt.Errorf("Card %s: a total with no limit", c.ID)
 				}
+				// A held count of 0 is how a Card asks before each call: KIFF serves the grant's gate as asks beside
+				// it, and the gate is what's graded. It's the ask, not a total of the owner's.
+				if out.Gate == "asks" && t.Quantity == "count" && *t.Limit == 0 {
+					continue
+				}
 				tot := Total{Quantity: t.Quantity, Window: t.Window, Per: t.Per, Guard: t.Origin == "guard"}
 				if strings.HasPrefix(t.Quantity, "sum(") {
 					a, err := amount(*t.Limit, g.Action, units)
