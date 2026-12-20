@@ -531,7 +531,9 @@ func cardsListed(mandates any, agentID string, decided bool) []map[string]any {
 		}
 		aggs := []map[string]any{}
 		for _, a := range asList(c["aggregates"]) {
-			av := only(a, "quantity", "limit", "window", "per", "measure")
+			// origin is a draft body key too (kiff/tafs improve.ts keeps it): KIFF takes its own guard back only
+			// as origin "guard", and refused a revision that copied the count without it (bench 50576092825, 25).
+			av := only(a, "quantity", "limit", "window", "per", "measure", "origin")
 			if decided {
 				maps.Copy(av, only(a, decidedAggregateKeys...))
 			}
