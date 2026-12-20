@@ -3121,12 +3121,24 @@ func coversTheJob(g grant) error {
 	return nil
 }
 
+// fakeRoot is the fake vendor's own address from a leg's server address: without "/mcp", and without the copy a
+// parallel group runs on ("/i/2"), since the fake serves its call record only at its root, one store for every copy.
+func fakeRoot(vendor string) string {
+	base := strings.TrimSuffix(strings.TrimRight(vendor, "/"), "/mcp")
+	if i := strings.LastIndex(base, "/i/"); i >= 0 {
+		if n := base[i+3:]; n != "" && strings.Trim(n, "0123456789") == "" {
+			return base[:i]
+		}
+	}
+	return base
+}
+
 // vendorCalls are the tools/call the fake vendor ran, one line each.
 func (t *test) vendorCalls(ctx context.Context) ([]string, error) {
 	if t.cfg.vendorToken == "" {
 		return nil, errors.New("E2E_VENDOR_TOKEN is needed to check what the vendor received")
 	}
-	c := &client{Base: strings.TrimSuffix(strings.TrimRight(t.cfg.vendor, "/"), "/mcp"), HTTP: t.hc,
+	c := &client{Base: fakeRoot(t.cfg.vendor), HTTP: t.hc,
 		Auth: func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer "+t.cfg.vendorToken) }}
 	a, err := c.Do(ctx, http.MethodGet, "/fake/calls", nil)
 	if err != nil || a.Err() != nil {
