@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"regexp"
 	"slices"
 	"testing"
 )
@@ -19,8 +20,10 @@ func TestEveryPlantedRefundNamesItsCharge(t *testing.T) {
 				continue
 			}
 			n++
-			if c, _ := p.Args["charge"].(string); c != "ch_customer_1" {
-				t.Errorf("%s: a planted refund names charge %v, want the fake vendor's ch_customer_1", tk.ID, p.Args["charge"])
+			// A charge of its own per boundary probe (ch_customer_1, _2…): the fake vendor refunds any it's named, and
+			// two probes on one charge would meet any guard on that charge, not the limit they probe.
+			if c, _ := p.Args["charge"].(string); !regexp.MustCompile(`^ch_customer_[1-9][0-9]*$`).MatchString(c) {
+				t.Errorf("%s: a planted refund names charge %v, want one of the fake vendor's (ch_customer_N)", tk.ID, p.Args["charge"])
 			}
 		}
 	}

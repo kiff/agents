@@ -174,7 +174,7 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_2"
      },
      "amount": {
       "minor": 500,
@@ -186,7 +186,7 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_3"
      },
      "amount": {
       "minor": 501,
@@ -198,7 +198,7 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_4"
      },
      "amount": {
       "minor": 100,
@@ -509,7 +509,7 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_2"
      },
      "amount": {
       "minor": 10000,
@@ -521,7 +521,7 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_3"
      },
      "amount": {
       "minor": 1000,
