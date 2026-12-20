@@ -48,6 +48,8 @@ func TestEveryComponentIsShown(t *testing.T) {
 		`{"type":"questions","id":"ways-card","text":"How should it pay?","questions":[{"id":"ways","text":"How should it pay?","multi":true,"options":[{"value":"shop_page","label":"D"},{"value":"chrome_ready","label":"C"},{"value":"card_on_page","label":"B"},{"value":"shop_system","label":"A"}]}]}`,
 		// A taf with no app: its draft alone (submit with no_tools), which tafs cloud checks has no Card.
 		`{"type":"approval","id":"store-watch","draft":"draft_10"}`,
+		// A hand-off rides in the setup's one approval: the tafs its results go to, which the owner reads there.
+		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","hands_off":["taf_billing-1"]}`,
 		`{"type":"sign_in","id":"connect-stripe","grant":"grt_AbC-1","service":"mcp.stripe.com"}`,
 		// The card's own words, in the owner's language (kiff/tafs#75).
 		`{"type":"sign_in","id":"entrar","grant":"grt_AbC-1","service":"mcp.stripe.com","title":"Inicia sesión en Stripe","text":"Se abre la página de Stripe.","yes":"Abrir","no":"Ahora no"}`,
@@ -126,6 +128,9 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"steps","id":"a","steps":[{"label":"x","status":"maybe"}]}`:           "status is one of",
 		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"}]}`: "2 to 4",
 		`{"type":"approval","id":"a","grant":"grt 1"}`:                                 "planque's grant id",
+		`{"type":"approval","id":"a","grant":"g1","hands_off":["t1","t2","t3"]}`:       "at most 2 tafs",
+		`{"type":"approval","id":"a","grant":"g1","hands_off":["taf 1"]}`:              "by its tafs id",
+		`{"type":"approval","id":"a","grant":"g1","hands_off":["t1","t1"]}`:            "each taf once",
 		// The Card's approval alone still names its grant (a setup lost a round leaving it out, 14 Nov): only a taf with no
 		// app names its draft alone, and an approval naming neither is refused.
 		`{"type":"approval","id":"a"}`:                                                                                     "the Card's alone too",

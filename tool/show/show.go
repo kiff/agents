@@ -69,6 +69,10 @@ var TafTypes = []string{AskCoach, AskOwner}
 // MaxAsk bounds an ask_coach card's request.
 const MaxAsk = 500
 
+// MaxHandsOff is how many tafs an approval's hand-off names at most: a result is handed on twice at most (tafs
+// cloud's delivery).
+const MaxHandsOff = 2
+
 var (
 	idPattern  = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 	refPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
@@ -427,9 +431,12 @@ type Component struct {
 	Questions []Question `json:"questions,omitempty"`
 	Grant     string     `json:"grant,omitempty"`
 	Draft     string     `json:"draft,omitempty"`
-	Service   string     `json:"service,omitempty"`
-	Taf       *Taf       `json:"taf,omitempty"`
-	Tools     []string   `json:"tools,omitempty"`
+	// HandsOff is an approval's hand-off: the tafs its new taf hands its results to (a result place at a taf), at most
+	// two, each by its tafs id. The owner reads it on the one approval, which approves it with the Cards.
+	HandsOff []string `json:"hands_off,omitempty"`
+	Service  string   `json:"service,omitempty"`
+	Taf      *Taf     `json:"taf,omitempty"`
+	Tools    []string `json:"tools,omitempty"`
 	// The card's own words for its buttons and the line under them, in the
 	// owner's language (kiff/tafs#75). Yes is the main button, No the other,
 	// Note the line below. A card without them shows the app's words. Never
@@ -495,7 +502,7 @@ var fields = map[string][]string{
 	"notice":    {"tone", "title", "text", "rules", "lines", "lang"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
-	"approval":  {"grant", "draft"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
+	"approval":  {"grant", "draft", "hands_off"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
 	"sign_in":   {"grant", "service", "title", "text", "yes", "no", "note"},
 	"result":    {"taf", "text", "tools", "yes"},
 	"knob":      {"taf_id", "version"},  // no agent words: the app draws the dial's draft as tafs cloud words it
@@ -585,6 +592,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"}},"required":["value","label"]}},` +
 			`"note":{"type":"string"}},"required":["id","text","options"]}},` +
 			`"grant":{"type":"string","description":"planque's grant id"},"draft":{"type":"string","description":"KIFF's agent draft id"},` +
+			`"hands_off":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"an approval's hand-off: the tafs ids its new taf hands its results to, read by the owner on this one approval"},` +
 			`"service":{"type":"string","description":"the vendor's host: its MCP server's, or its API's base"},` +
 			`"taf":{"type":"object","properties":{"agent":{"type":"string"},"name":{"type":"string"},` +
 			`"job":{"type":"string","description":"an improvement only: the taf's job as tafs has it; a new taf leaves it out, its job is its own (kickoff, instructions, cron)"},"draft":{"type":"string","description":"the taf's KIFF draft id: confirmed by the owner for a new taf; an improvement's Card revision, confirmed at the switch"},` +
@@ -987,6 +995,17 @@ func (c Component) check() error {
 		}
 		if c.Grant != "" && !refPattern.MatchString(c.Grant) {
 			return grantRefused("grant is planque's grant id")
+		}
+		if len(c.HandsOff) > MaxHandsOff {
+			return fmt.Errorf("hands_off names at most %d tafs", MaxHandsOff)
+		}
+		for i, id := range c.HandsOff {
+			if !refPattern.MatchString(id) {
+				return fmt.Errorf("hands_off names each taf by its tafs id")
+			}
+			if slices.Contains(c.HandsOff[:i], id) {
+				return fmt.Errorf("hands_off names each taf once")
+			}
 		}
 	case "knob":
 		if !refPattern.MatchString(c.TafID) {
