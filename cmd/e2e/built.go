@@ -69,29 +69,29 @@ func previewWorded(p map[string]any, n int) error {
 
 // createBuilt does what the owner's app does with a built set before it signs: checks it (builtChecked), asks KIFF's
 // own preview of exactly that body (previewWorded), and only then creates the draft. It answers the draft's id and
-// version, which the caller confirms as it confirms any draft (confirmDraft). Nothing is created when a check fails.
-func createBuilt(ctx context.Context, kiffc *client, ask builtAsk, agent string) (string, string, error) {
+// KIFF's answer to the create: its id and version, and its status, "confirmed" when KIFF took the set as confirmed at
+// once (a body carrying the openings digest KIFF previewed, as tafs cloud signs it), which the caller then confirms no
+// second time. Nothing is created when a check fails.
+func createBuilt(ctx context.Context, kiffc *client, ask builtAsk, agent string) (map[string]any, error) {
 	if err := builtChecked(ask, agent); err != nil {
-		return "", "", err
+		return nil, err
 	}
 	cards, _ := ask.Body["cards"].([]any)
 	p, err := kiffc.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/preview", ask.Body)
 	if err != nil || p.Err() != nil {
-		return "", "", fmt.Errorf("KIFF's preview of the built draft: %v %v", err, p.Err())
+		return nil, fmt.Errorf("KIFF's preview of the built draft: %v %v", err, p.Err())
 	}
 	if err := previewWorded(p.Body, len(cards)); err != nil {
-		return "", "", err
+		return nil, err
 	}
 	d, err := kiffc.Do(ctx, http.MethodPost, "/v1/me/agent-drafts", ask.Body)
 	if err != nil || d.Err() != nil {
-		return "", "", fmt.Errorf("creating the built draft: %v %v", err, d.Err())
+		return nil, fmt.Errorf("creating the built draft: %v %v", err, d.Err())
 	}
-	id, _ := d.Body["id"].(string)
-	version, _ := d.Body["version"].(string)
-	if id == "" {
-		return "", "", errors.New("KIFF created the built draft with no id")
+	if id, _ := d.Body["id"].(string); id == "" {
+		return nil, errors.New("KIFF created the built draft with no id")
 	}
-	return id, version, nil
+	return d.Body, nil
 }
 
 // builtFrom is the built set a check answered, or nil: a built step (built_cards, or a combined step carrying the
