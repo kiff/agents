@@ -2078,13 +2078,11 @@ func (t *test) approve(ctx context.Context, c component, approved *string) (rere
 		if err != nil {
 			return false, "", err
 		}
-		built, version, err := createBuilt(ctx, t.kiff, *checked.Built, agent)
-		if err != nil {
-			return false, "", fmt.Errorf("the built set: %w", err)
+		if err := t.confirmBuiltSet(ctx, *checked.Built, agent); err != nil {
+			return false, "", err
 		}
-		t.out.hide(built, "<a draft>")
 		t.logf("draft passed tafs cloud's check (%s); the Cards tafs cloud built were checked, worded by KIFF and confirmed in its place", checkRoute)
-		return false, "", t.confirmDraft(ctx, built, version)
+		return false, "", nil
 	}
 	t.logf("draft passed tafs cloud's check (%s), then confirmed in KIFF", checkRoute)
 	return false, "", t.confirmDraft(ctx, c.Draft, checked.Version)
@@ -2142,6 +2140,13 @@ func (t *test) confirmDraft(ctx context.Context, draft, version string) error {
 		return fmt.Errorf("confirming the draft %s: %v %v", draft, err, d.Err())
 	}
 	confirmed()
+	t.keepConfirmed(draft, d.Body)
+	return nil
+}
+
+// keepConfirmed records a draft KIFF confirmed, from its answer: the draft, its agent for the sweep, and its Cards.
+func (t *test) keepConfirmed(draft string, answer map[string]any) {
+	d := struct{ Body map[string]any }{answer}
 	t.draftIDs = append(t.draftIDs, draft)
 	if a, ok := d.Body["agent_id"].(string); ok && a != "" && !slices.Contains(t.tafAgents, a) {
 		t.tafAgents = append(t.tafAgents, a)
@@ -2158,7 +2163,6 @@ func (t *test) confirmDraft(ctx context.Context, draft, version string) error {
 		}
 	}
 	t.logf("draft %s confirmed in KIFF: Cards %v", draft, t.cardIDs)
-	return nil
 }
 
 // connectedGrants are the pins and tools of every grant this run approved

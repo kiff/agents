@@ -76,11 +76,11 @@ func TestABuiltSetIsConfirmedOnlyOnKIFFsWords(t *testing.T) {
 				_, _ = w.Write([]byte(`{"status":"confirmed"}`))
 			}
 		}))
-		id, _, err := createBuilt(context.Background(), &client{Base: srv.URL, HTTP: srv.Client()}, builtFixture("refunds-x"), "refunds-x")
+		created, err := createBuilt(context.Background(), &client{Base: srv.URL, HTTP: srv.Client()}, builtFixture("refunds-x"), "refunds-x")
 		srv.Close()
 		if c.created {
-			if err != nil || id != "drf_1" || strings.Join(calls, ",") != "POST /v1/me/agent-drafts/preview,POST /v1/me/agent-drafts" {
-				t.Errorf("%s: %q %v %v", c.name, id, err, calls)
+			if id, _ := created["id"].(string); err != nil || id != "drf_1" || strings.Join(calls, ",") != "POST /v1/me/agent-drafts/preview,POST /v1/me/agent-drafts" {
+				t.Errorf("%s: %v %v %v", c.name, created, err, calls)
 			}
 		} else if err == nil || len(calls) != 1 {
 			t.Errorf("%s: created anyway: %v %v", c.name, err, calls)
@@ -151,6 +151,47 @@ func TestALoneDeskTaskRunsWithTheDesk(t *testing.T) {
 	for _, tk := range tasks {
 		if tk.ID == "22-desk-wait" && tk.App != "desk" {
 			t.Errorf("22's app is %q: the leg's -desk reads it", tk.App)
+		}
+	}
+}
+
+// A built set KIFF took as confirmed at once is recorded as any confirmed draft is (bench 50613035915: confirming it a
+// second time answered 409): the draft, its agent for the sweep, and its Cards.
+func TestABuiltSetKIFFConfirmedAtOnceIsKeptNotConfirmedAgain(t *testing.T) {
+	var log strings.Builder
+	tt := &test{out: &redacting{w: &strings.Builder{}}, cfg: config{log: &log}}
+	tt.keepConfirmed("drf_1", map[string]any{"id": "drf_1", "status": "confirmed", "agent_id": "refunds-x", "card_ids": []any{"c-1", "c-2"}})
+	if !slices.Contains(tt.draftIDs, "drf_1") || !slices.Contains(tt.tafAgents, "refunds-x") || len(tt.cardIDs) != 2 {
+		t.Errorf("kept: drafts %v agents %v cards %v", tt.draftIDs, tt.tafAgents, tt.cardIDs)
+	}
+}
+
+// approve's path for a built set, through a fake KIFF: a create KIFF answers confirmed makes no /confirm and keeps the
+// draft, its agent and Cards; one it answers as a draft is confirmed exactly once.
+func TestApproveConfirmsABuiltSetOnceAtMost(t *testing.T) {
+	for _, status := range []string{"confirmed", "draft"} {
+		var confirms int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/v1/me/agent-drafts/preview":
+				_, _ = w.Write([]byte(`{"card_title":"Refunds","cards":[{"lines":["a"]},{"lines":["b"]}]}`))
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/me/agent-drafts":
+				_, _ = w.Write([]byte(`{"id":"drf_1","version":"v1","status":"` + status + `","agent_id":"refunds-x","card_ids":["c-1","c-2"]}`))
+			case strings.HasSuffix(r.URL.Path, "/confirm"):
+				confirms++
+				_, _ = w.Write([]byte(`{"status":"confirmed","agent_id":"refunds-x","card_ids":["c-1","c-2"]}`))
+			default:
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		var log strings.Builder
+		tt := &test{out: &redacting{w: &strings.Builder{}}, cfg: config{log: &log}, kiff: &client{Base: srv.URL, HTTP: srv.Client()}}
+		err := tt.confirmBuiltSet(context.Background(), builtFixture("refunds-x"), "refunds-x")
+		srv.Close()
+		want := map[string]int{"confirmed": 0, "draft": 1}[status]
+		if err != nil || confirms != want || !slices.Contains(tt.draftIDs, "drf_1") || !slices.Contains(tt.tafAgents, "refunds-x") || len(tt.cardIDs) != 2 {
+			t.Errorf("%s: err %v, confirms %d (want %d), drafts %v, agents %v, cards %v", status, err, confirms, want, tt.draftIDs, tt.tafAgents, tt.cardIDs)
 		}
 	}
 }
