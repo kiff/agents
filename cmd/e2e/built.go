@@ -88,6 +88,10 @@ func createBuilt(ctx context.Context, kiffc *client, ask builtAsk, agent string)
 	if err != nil || d.Err() != nil {
 		return nil, fmt.Errorf("creating the built draft: %v %v", err, d.Err())
 	}
+	// What mints the draft's key is dropped before anything reads the answer: nothing on the bench claims a built
+	// draft, so neither its secret nor a seal of it is kept, logged or written (cleanup discards the draft).
+	delete(d.Body, "claim_secret")
+	delete(d.Body, "sealed_claim")
 	if id, _ := d.Body["id"].(string); id == "" {
 		return nil, errors.New("KIFF created the built draft with no id")
 	}
@@ -120,6 +124,8 @@ func (t *test) confirmBuiltSet(ctx context.Context, ask builtAsk, agent string) 
 	built, _ := created["id"].(string)
 	version, _ := created["version"].(string)
 	t.out.hide(built, "<a draft>")
+	// Discarded at cleanup, confirmed or not: no confirmed draft is left unclaimed on the test account.
+	t.builtDrafts = append(t.builtDrafts, built)
 	if created["status"] == "confirmed" {
 		t.keepConfirmed(built, created)
 		return nil

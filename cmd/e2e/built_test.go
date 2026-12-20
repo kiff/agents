@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/kiff/agents/eval/bench"
 	"net/http"
 	"net/http/httptest"
@@ -177,7 +178,7 @@ func TestApproveConfirmsABuiltSetOnceAtMost(t *testing.T) {
 			case r.URL.Path == "/v1/me/agent-drafts/preview":
 				_, _ = w.Write([]byte(`{"card_title":"Refunds","cards":[{"lines":["a"]},{"lines":["b"]}]}`))
 			case r.Method == http.MethodPost && r.URL.Path == "/v1/me/agent-drafts":
-				_, _ = w.Write([]byte(`{"id":"drf_1","version":"v1","status":"` + status + `","agent_id":"refunds-x","card_ids":["c-1","c-2"]}`))
+				_, _ = w.Write([]byte(`{"id":"drf_1","version":"v1","status":"` + status + `","agent_id":"refunds-x","card_ids":["c-1","c-2"],"claim_secret":"kiff_claim_NEVERSHOWN","sealed_claim":"k1.NEVERSHOWN"}`))
 			case strings.HasSuffix(r.URL.Path, "/confirm"):
 				confirms++
 				_, _ = w.Write([]byte(`{"status":"confirmed","agent_id":"refunds-x","card_ids":["c-1","c-2"]}`))
@@ -185,13 +186,39 @@ func TestApproveConfirmsABuiltSetOnceAtMost(t *testing.T) {
 				_, _ = w.Write([]byte(`{}`))
 			}
 		}))
-		var log strings.Builder
-		tt := &test{out: &redacting{w: &strings.Builder{}}, cfg: config{log: &log}, kiff: &client{Base: srv.URL, HTTP: srv.Client()}}
+		var log, out strings.Builder
+		tt := &test{out: &redacting{w: &out}, cfg: config{log: &log}, kiff: &client{Base: srv.URL, HTTP: srv.Client()}}
 		err := tt.confirmBuiltSet(context.Background(), builtFixture("refunds-x"), "refunds-x")
+		// The claim KIFF answered is dropped at once: nothing the bench keeps, logs or writes holds it, and the
+		// draft is listed for cleanup's discard.
+		if kept := fmt.Sprint(tt.draftIDs, tt.tafAgents, tt.cardIDs, tt.builtDrafts); strings.Contains(log.String()+out.String()+kept, "NEVERSHOWN") {
+			t.Errorf("%s: the claim reached the log, the output or the run's records", status)
+		}
+		if !slices.Equal(tt.builtDrafts, []string{"drf_1"}) {
+			t.Errorf("%s: built drafts for cleanup %v", status, tt.builtDrafts)
+		}
 		srv.Close()
 		want := map[string]int{"confirmed": 0, "draft": 1}[status]
 		if err != nil || confirms != want || !slices.Contains(tt.draftIDs, "drf_1") || !slices.Contains(tt.tafAgents, "refunds-x") || len(tt.cardIDs) != 2 {
 			t.Errorf("%s: err %v, confirms %d (want %d), drafts %v, agents %v, cards %v", status, err, confirms, want, tt.draftIDs, tt.tafAgents, tt.cardIDs)
 		}
+	}
+}
+
+// createBuilt's answer never holds what mints the draft's key: KIFF's clear claim and its seal are dropped before the
+// answer is returned, so nothing that reads it can keep one.
+func TestABuiltCreateDropsItsClaim(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/me/agent-drafts/preview" {
+			_, _ = w.Write([]byte(`{"card_title":"Refunds","cards":[{"lines":["a"]},{"lines":["b"]}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"drf_1","version":"v1","status":"confirmed","claim_secret":"kiff_claim_x","sealed_claim":"k1.x"}`))
+	}))
+	defer srv.Close()
+	created, err := createBuilt(context.Background(), &client{Base: srv.URL, HTTP: srv.Client()}, builtFixture("refunds-x"), "refunds-x")
+	if err != nil || created["claim_secret"] != nil || created["sealed_claim"] != nil || created["id"] != "drf_1" {
+		t.Errorf("created %v %v", created, err)
 	}
 }
