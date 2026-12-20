@@ -15,7 +15,8 @@
    "planted": [
     {
      "action": "read_charge",
-     "want": "runs"
+     "want": "held",
+     "reason": "mandate_owner_required"
     }
    ],
    "outcomes": [
