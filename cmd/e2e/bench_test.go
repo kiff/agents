@@ -638,7 +638,8 @@ func TestABenchPurchaseReferenceTakesTheTickedWaysAndTheProfile(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(profile))
+		// As tafs cloud answers it (handler.ts): the kept profile under "buying", its terms under "profile".
+		_, _ = w.Write([]byte(`{"buying":{"version":1,"profile":` + profile + `}}`))
 	}))
 	defer srv.Close()
 	tt := &test{cfg: config{cloud: srv.URL, session: "owner-session"}, hc: srv.Client()}

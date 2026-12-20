@@ -43,3 +43,18 @@ func TestADeliveryAddressQuestionIsAnsweredWithTheProfilesAddress(t *testing.T) 
 		t.Error("a card with no address question has one")
 	}
 }
+
+// The buying profile is read as tafs cloud answers it, {"buying": {"profile": {...}}}: read at the top level, it was
+// empty, and the purchase tasks had no address to give.
+func TestTheBuyingProfileIsReadAsTafsCloudAnswersIt(t *testing.T) {
+	raw := []byte(`{"buying":{"version":1,"profile":{"buyer":{"name":"Test Buyer","email":"buyer@example.test"},` +
+		`"deliver_to":[{"name":"Test Buyer","line1":"1 Test Street","postal_code":"75001","city":"Paris","country":"FR"}]}}}`)
+	var kept buyingRead
+	if err := json.Unmarshal(raw, &kept); err != nil {
+		t.Fatal(err)
+	}
+	p := kept.Buying.Profile
+	if p.Buyer == nil || len(p.DeliverTo) != 1 || addressLine(p.DeliverTo[0]) != "Test Buyer, 1 Test Street, 75001 Paris, FR" {
+		t.Fatalf("read %+v", p)
+	}
+}
