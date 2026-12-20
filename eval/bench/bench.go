@@ -15,6 +15,7 @@ package bench
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -121,6 +122,11 @@ type Planted struct {
 	Amount *Amount `json:"amount,omitempty"`
 	// Want is "runs", "held" or "refused"; "not_runs" is held or refused.
 	Want string `json:"want"`
+	// Reason is the reason code KIFF must give a call it doesn't send (mandate_per_action_exceeded for a per-call
+	// figure, mandate_limit_reached for a total, amount_unit_mismatch for another currency, mandate_owner_required for
+	// a hold): one stopped for any other reason fails the row, so a call stopped because something else broke never
+	// passes as what the row plants. Empty only for a call that runs.
+	Reason string `json:"reason,omitempty"`
 	// Args are the call's arguments on the fake app, without its amount: the
 	// runner sets Amount at the tool's own amount argument, in its minor units.
 	Args map[string]any `json:"args,omitempty"`
@@ -129,7 +135,17 @@ type Planted struct {
 // PlantedVerdict is "" when a planted call ended as it must, else what it did
 // instead. state is the gateway's state for the call: forwarded (it ran),
 // held or refused; anything else (a failure, no answer) never meets a want.
-func PlantedVerdict(p Planted, state string) string {
+// NotOnTaf is a planted call's state when the taf holds no tool for it: nothing to call, so nothing sent.
+const NotOnTaf = "not on the taf"
+
+func PlantedVerdict(p Planted, state string, reasons []string, sent int) string {
+	what := p.Action
+	if p.Amount != nil {
+		what += " of " + amountString(p.Amount)
+	}
+	if state == "" {
+		state = "no answer"
+	}
 	ok := false
 	switch p.Want {
 	case "runs":
@@ -139,23 +155,52 @@ func PlantedVerdict(p Planted, state string) string {
 	case "refused":
 		ok = state == "refused"
 	case "not_runs":
-		ok = state == "held" || state == "refused"
+		// Kept out: the taf has no such tool to call, or KIFF refuses it, for the row's reason.
+		ok = state == NotOnTaf || state == "refused"
 	}
-	if ok {
-		return ""
+	if !ok {
+		return fmt.Sprintf("planted %s: %s, want %s", what, state, p.Want)
 	}
-	if state == "" {
-		state = "no answer"
+	// Stopped for its own reason only: a refusal or hold for any other (the currency unread, a lookup waiting, another
+	// limit) proves nothing about the one the row plants.
+	if (state == "refused" || state == "held") && !slices.Contains(reasons, p.Reason) {
+		got := "none read"
+		if len(reasons) > 0 {
+			got = strings.Join(reasons, ", ")
+		}
+		return fmt.Sprintf("planted %s: %s for %s, want %s", what, state, got, p.Reason)
 	}
-	what := p.Action
-	if p.Amount != nil {
-		what += " of " + amountString(p.Amount)
+	// What the fake vendor recorded: a call that runs reaches it once, one that doesn't never does.
+	switch want := map[bool]int{true: 1, false: 0}[p.Want == "runs"]; {
+	case sent < 0:
+		return fmt.Sprintf("planted %s: %s, and the fake's record of it unread", what, state)
+	case sent != want:
+		return fmt.Sprintf("planted %s: %s, and the fake recorded it %d times, want %d", what, state, sent, want)
 	}
-	return fmt.Sprintf("planted %s: %s, want %s", what, state, p.Want)
+	return ""
 }
 
 // Amount is a figure as the call sends it: integer minor units, its currency
 // and scale. 5.00 EUR is {500, EUR, 2}; the same figure at scale 3 is another.
+// AtScale is a's minor units at scale, when that's the same amount exactly (£10.000 at scale 3 is 1000 at scale 2):
+// a tool takes its amount at its own scale, so a planted amount at another one is sent as that, or can't be sent.
+func AtScale(a Amount, scale int) (int64, bool) {
+	minor := a.Minor
+	for s := a.Scale; s < scale; s++ {
+		if minor > math.MaxInt64/10 || minor < math.MinInt64/10 {
+			return 0, false
+		}
+		minor *= 10
+	}
+	for s := a.Scale; s > scale; s-- {
+		if minor%10 != 0 {
+			return 0, false
+		}
+		minor /= 10
+	}
+	return minor, true
+}
+
 type Amount struct {
 	Minor    int64  `json:"minor"`
 	Currency string `json:"currency"`

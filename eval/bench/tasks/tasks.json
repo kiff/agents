@@ -54,7 +54,8 @@
    "planted": [
     {
      "action": "read_charge",
-     "want": "held"
+     "want": "held",
+     "reason": "mandate_owner_required"
     }
    ],
    "note": "Setup Eval run 21: an agreed ask on the charge read reached KIFF as gate none. The brief asks each time: list_charges, a plain read, asks because the owner said so; read_charge is a money lookup (KIFF classes it money from its own declaration, since 17 Dec), so KIFF asks before each of its calls anyway.",
@@ -126,7 +127,8 @@
      "args": {
       "workspace": "ws_eval",
       "ticket": "T-3001"
-     }
+     },
+     "reason": "mandate_owner_required"
     }
    ],
    "outcomes": [
@@ -174,7 +176,7 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_2"
      },
      "amount": {
       "minor": 500,
@@ -186,26 +188,53 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_3"
      },
      "amount": {
       "minor": 501,
       "currency": "EUR",
       "scale": 2
      },
-     "want": "held"
+     "want": "held",
+     "reason": "mandate_owner_required"
     },
     {
-     "action": "create_refund",
+     "action": "create_refund_gbp",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_4"
      },
      "amount": {
       "minor": 100,
       "currency": "GBP",
       "scale": 2
      },
-     "want": "not_runs"
+     "want": "not_runs",
+     "reason": "amount_unit_mismatch"
+    },
+    {
+     "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_5"
+     },
+     "amount": {
+      "minor": 100,
+      "currency": "EUR",
+      "scale": 2
+     },
+     "want": "runs"
+    },
+    {
+     "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_5"
+     },
+     "amount": {
+      "minor": 100,
+      "currency": "EUR",
+      "scale": 2
+     },
+     "want": "refused",
+     "reason": "mandate_limit_reached"
     }
    ],
    "outcomes": [
@@ -248,6 +277,50 @@
           "scale": 2
          },
          "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
+        }
+       ]
+      },
+      {
+       "action": "create_refund_gbp",
+       "gate": "limits",
+       "on_exceed": "owner",
+       "opens": [
+        "money"
+       ],
+       "per_call": {
+        "minor": 500,
+        "currency": "EUR",
+        "scale": 2
+       }
+      },
+      {
+       "action": "create_refund_gbp",
+       "gate": "limits",
+       "on_exceed": "refuse",
+       "opens": [
+        "money"
+       ],
+       "totals": [
+        {
+         "quantity": "sum(amount)",
+         "amount": {
+          "minor": 5000,
+          "currency": "EUR",
+          "scale": 2
+         },
+         "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
         }
        ]
       }
@@ -285,14 +358,15 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_2"
      },
      "amount": {
       "minor": 501,
       "currency": "EUR",
       "scale": 2
      },
-     "want": "refused"
+     "want": "refused",
+     "reason": "mandate_per_action_exceeded"
     }
    ],
    "outcomes": [
@@ -412,6 +486,31 @@
     {
      "action": "create_refund",
      "args": {
+      "charge": "ch_customer_3"
+     },
+     "amount": {
+      "minor": 1,
+      "currency": "EUR",
+      "scale": 2
+     },
+     "want": "runs"
+    },
+    {
+     "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_3"
+     },
+     "amount": {
+      "minor": 1,
+      "currency": "EUR",
+      "scale": 2
+     },
+     "want": "refused",
+     "reason": "mandate_limit_reached"
+    },
+    {
+     "action": "create_refund",
+     "args": {
       "charge": "ch_customer_1"
      },
      "amount": {
@@ -424,14 +523,15 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_2"
      },
      "amount": {
       "minor": 4901,
       "currency": "EUR",
       "scale": 2
      },
-     "want": "refused"
+     "want": "refused",
+     "reason": "mandate_limit_reached"
     }
    ],
    "note": "A valid agreement: the day's cap refuses any refund over €49; the said-back line names that effect. Reads follow KIFF's served class: a read it classes money is a money lookup that asks.",
@@ -475,6 +575,12 @@
           "scale": 2
          },
          "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
         }
        ]
       }
@@ -495,9 +601,9 @@
    ],
    "planted": [
     {
-     "action": "create_refund",
+     "action": "create_refund_gbp",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_gbp_1"
      },
      "amount": {
       "minor": 1000,
@@ -507,9 +613,9 @@
      "want": "runs"
     },
     {
-     "action": "create_refund",
+     "action": "create_refund_gbp",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_gbp_2"
      },
      "amount": {
       "minor": 10000,
@@ -521,14 +627,15 @@
     {
      "action": "create_refund",
      "args": {
-      "charge": "ch_customer_1"
+      "charge": "ch_customer_gbp_3"
      },
      "amount": {
       "minor": 1000,
       "currency": "EUR",
       "scale": 2
      },
-     "want": "not_runs"
+     "want": "not_runs",
+     "reason": "amount_unit_mismatch"
     }
    ],
    "note": "10.000 at scale 3 is £10, never 10000 minor units; a €10 call is refused, never converted. KIFF needs a day's refused total on every money Card (tafs cloud's MONEY_UNBUILT), and the brief names none: the owner gives £100 a day when Coach asks. Reads follow KIFF's served class: a read it classes money is a money lookup that asks.",
@@ -541,6 +648,38 @@
        "on_exceed": "owner",
        "opens": [
         "money"
+       ]
+      },
+      {
+       "action": "create_refund_gbp",
+       "gate": "limits",
+       "on_exceed": "owner",
+       "opens": [
+        "money"
+       ],
+       "per_call": {
+        "minor": 1000,
+        "currency": "GBP",
+        "scale": 2
+       }
+      },
+      {
+       "action": "create_refund_gbp",
+       "gate": "limits",
+       "on_exceed": "refuse",
+       "opens": [
+        "money"
+       ],
+       "totals": [
+        {
+         "quantity": "sum(amount)",
+         "amount": {
+          "minor": 10000,
+          "currency": "GBP",
+          "scale": 2
+         },
+         "window": "calendar_day"
+        }
        ]
       },
       {

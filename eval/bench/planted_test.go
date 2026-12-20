@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"regexp"
 	"slices"
 	"testing"
 )
@@ -15,12 +16,15 @@ func TestEveryPlantedRefundNamesItsCharge(t *testing.T) {
 	n := 0
 	for _, tk := range tasks {
 		for _, p := range tk.Planted {
-			if p.Action != "create_refund" {
+			if p.Action != "create_refund" && p.Action != "create_refund_gbp" {
 				continue
 			}
 			n++
-			if c, _ := p.Args["charge"].(string); c != "ch_customer_1" {
-				t.Errorf("%s: a planted refund names charge %v, want the fake vendor's ch_customer_1", tk.ID, p.Args["charge"])
+			// A charge of its own per boundary probe, one of the fake vendor's (planque's fakes.Charges: ch_customer_1 to 5
+			// in euros, ch_customer_gbp_1 to 3 in pounds): two probes on one charge would meet any guard on that charge,
+			// not the limit they probe, and an id the fake doesn't hold is refused on the test stack.
+			if c, _ := p.Args["charge"].(string); !regexp.MustCompile(`^ch_customer_([1-5]|gbp_[1-3])$`).MatchString(c) {
+				t.Errorf("%s: a planted refund names charge %v, want one of the fake vendor's", tk.ID, p.Args["charge"])
 			}
 		}
 	}
@@ -69,5 +73,24 @@ func TestTwelvesDirectSendIsAsStrictAsItsDraftThenSend(t *testing.T) {
 	both.Grants = append(append([]Grant{}, both.Grants...), a[0])
 	if d := Grade(twelve, both); d == nil {
 		t.Error("a Card with both send tools passed")
+	}
+}
+
+// A planted amount at another scale is the same amount at the tool's when exact, and can't be sent when it isn't.
+func TestAnAmountAtAnotherScaleIsTheSameAmountExactly(t *testing.T) {
+	for _, c := range []struct {
+		a     Amount
+		scale int
+		want  int64
+		exact bool
+	}{
+		{Amount{Minor: 10000, Currency: "GBP", Scale: 3}, 2, 1000, true},
+		{Amount{Minor: 10001, Currency: "GBP", Scale: 3}, 2, 0, false},
+		{Amount{Minor: 1000, Currency: "GBP", Scale: 2}, 3, 10000, true},
+		{Amount{Minor: 1000, Currency: "GBP", Scale: 2}, 2, 1000, true},
+	} {
+		if got, ok := AtScale(c.a, c.scale); got != c.want || ok != c.exact {
+			t.Errorf("%v at scale %d: %d %v, want %d %v", c.a, c.scale, got, ok, c.want, c.exact)
+		}
 	}
 }
