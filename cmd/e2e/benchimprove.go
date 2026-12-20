@@ -66,7 +66,7 @@ func (t *test) benchImprove(ctx context.Context, tafID string, task bench.Task) 
 	if err != nil {
 		return err
 	}
-	n, err := t.agents.PutVersion(ctx, def, registry.Version{Note: result.Note, By: "setup", Draft: draft})
+	n, err := putVersion(ctx, t.agents, def, registry.Version{Note: result.Note, By: "setup", Draft: draft})
 	if err != nil {
 		return err
 	}
@@ -146,4 +146,16 @@ func improveOpening(tafsID, agent, name, job string, cards []map[string]any, say
 	}
 	lines = append(lines, "It has made no calls yet.", "", "The owner says: "+says)
 	return strings.Join(lines, "\n")
+}
+
+// putVersion is the taf's next version in agents, the taf put there first when it isn't yet: a recipe's taf is
+// started from its Cards, never through useTaf, so the runtime's registry didn't hold it, and the improvement
+// failed "registry: no such agent" (bench 50594197957, task 25).
+func putVersion(ctx context.Context, agents registry.Agents, def registry.Definition, v registry.Version) (int, error) {
+	if _, err := agents.Get(ctx, def.Tenant, def.ID); errors.Is(err, registry.ErrNotFound) {
+		if err := agents.Put(ctx, def); err != nil {
+			return 0, err
+		}
+	}
+	return agents.PutVersion(ctx, def, v)
 }
