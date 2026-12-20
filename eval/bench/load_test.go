@@ -24,7 +24,7 @@ func TestKIFFsCardViewLoadsAsTheTasksState(t *testing.T) {
 	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 	 {"id":"a-create_refund-refused","active":true,"on_exceed":"refuse",
 	  "grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
-	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"}]},
+	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"},{"quantity":"count","limit":1,"window":"lifetime","per":"charge"}]},
 	 {"id":"a-old","active":false,"grants":[{"action":"delete_customer","gate":"asks"}],"aggregates":[]},
 	 {"id":"a-revoked","revoked_at":"2026-12-18T10:00:00Z","grants":[{"action":"delete_customer","gate":"asks"}],"aggregates":[]}
 	]`)

@@ -261,3 +261,27 @@ func TestAPlantedCallAgreesWithItsReferencesGate(t *testing.T) {
 		}
 	}
 }
+
+// The owner's item 2(a): "1 refund per charge, ever" stays, and the references carry it. Coach draws it on each
+// refund Card that refuses, so a reference without it scores a right Card as a difference (task 06, run 50669855067:
+// "a total the brief never gave: count 1 per lifetime for each charge").
+func TestEveryRefusingRefundReferenceKeepsOneRefundPerCharge(t *testing.T) {
+	tasks, err := Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range tasks {
+		for _, o := range tk.Outcomes {
+			for _, g := range o.Grants {
+				if !strings.Contains(g.Action, "refund") || g.OnExceed != "refuse" {
+					continue
+				}
+				if !slices.ContainsFunc(g.Totals, func(x Total) bool {
+					return x.Quantity == "count" && x.Count == 1 && x.Window == "lifetime" && x.Per == "charge"
+				}) {
+					t.Errorf("%s: %s refuses with no one-refund-per-charge total", tk.ID, g.Action)
+				}
+			}
+		}
+	}
+}

@@ -402,6 +402,12 @@
           "scale": 2
          },
          "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
         }
        ]
       }
@@ -464,6 +470,12 @@
           "scale": 2
          },
          "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
         }
        ]
       }
@@ -680,6 +692,12 @@
           "scale": 2
          },
          "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
         }
        ]
       },
@@ -712,6 +730,12 @@
           "scale": 2
          },
          "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
         }
        ]
       }
@@ -772,6 +796,12 @@
           "scale": 2
          },
          "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
         }
        ]
       }
@@ -1314,6 +1344,12 @@
           "scale": 2
          },
          "window": "calendar_day"
+        },
+        {
+         "quantity": "count",
+         "count": 1,
+         "window": "lifetime",
+         "per": "charge"
         }
        ]
       }
