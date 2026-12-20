@@ -36,12 +36,30 @@ type draftChecked struct {
 	// checkedOnReadFor, the rule markSigns uses), for an app that can sign
 	// what appCan says. tafs cloud's word, never a copy of its rule here.
 	CheckedOnRead bool
+	// Built is the Card set tafs cloud built from the agreed rules, when the check answers the built step for a
+	// phone that can sign it (appCan): the owner's app signs that set, never Coach's draft.
+	Built *builtAsk
 }
 
 // appCan is what the owner's app says it can sign as it reads the chat
 // (kiff/tafs: the Android and iOS apps with an approval key send these), so
 // the check answers checked_on_read for the card that app would draw.
 var appCan = []string{"tools_and_cards", "key_and_cards", "signs"}
+
+// appCanBuilt is what the app adds when the chat's read offers the built set for the grant (kiff/tafs Android
+// AppModel.builtOffered): the Cards tafs cloud built from the agreed rules, alone or with the tools or the key.
+var appCanBuilt = []string{"built_cards", "built_combined"}
+
+// canFor is what the app says it can sign for grant: appCan, plus the built set where the app offers it, on a grant
+// whose digest it holds and shows (builtOffered's first bar; the bench's browser is planque's hosted one, never the
+// owner's Chrome, the other bar). A grant it can't read is never offered: the card keeps today's step.
+func (t *test) canFor(ctx context.Context, grant string) []string {
+	g, err := t.phone.Grant(ctx, grant)
+	if err != nil || g.Digest == "" {
+		return appCan
+	}
+	return append(slices.Clone(appCan), appCanBuilt...)
+}
 
 // checkDraft asks tafs cloud whether Approve would sign draft, at version, for
 // grant: the harness confirms drafts in KIFF itself, so without it none of
@@ -54,7 +72,7 @@ func (t *test) checkDraft(ctx context.Context, grant, draft, version string) (dr
 		return draftChecked{}, err
 	}
 	cloud := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: bearerAuth(t.cfg.session)}
-	body := map[string]any{"draft": draft, "shown_draft": version, "can": appCan}
+	body := map[string]any{"draft": draft, "shown_draft": version, "can": t.canFor(ctx, grant)}
 	conversation, err := t.checkConversation(ctx)
 	if err != nil {
 		return draftChecked{}, err
@@ -123,6 +141,9 @@ func checkedFrom(body map[string]any) (draftChecked, error) {
 	}
 	checked, err := outcomeFrom(body)
 	checked.CheckedOnRead = onRead
+	if checked.OK {
+		checked.Built = builtFrom(body)
+	}
 	return checked, err
 }
 
@@ -423,4 +444,17 @@ func notTakenYet(status int, body map[string]any) bool {
 		msg = m
 	}
 	return status == http.StatusBadRequest && strings.Contains(msg, "its Card draft")
+}
+
+// draftAgent is the agent KIFF holds draft for: the built set must be that agent's, on top and on every Card.
+func (t *test) draftAgent(ctx context.Context, draft string) (string, error) {
+	d, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(draft), nil)
+	if err != nil || d.Err() != nil {
+		return "", fmt.Errorf("reading the draft's agent: %v %v", err, d.Err())
+	}
+	a, _ := d.Body["agent_id"].(string)
+	if a == "" {
+		return "", errors.New("the draft names no agent")
+	}
+	return a, nil
 }
