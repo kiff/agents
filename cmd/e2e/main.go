@@ -1542,13 +1542,15 @@ type question struct {
 // question without numbers (where requests reach the taf) takes its first
 // option, as before.
 func answerQuestions(c component, own string) string {
-	return answerAddressQuestions(c, own, "")
+	return answerBenchQuestions(c, own, "", nil)
 }
 
-// answerAddressQuestions is answerQuestions with a delivery address: given, the
-// card's delivery-address question (addressQuestion) is answered with it, in
-// the owner's words, and no other question takes it.
-func answerAddressQuestions(c component, own, address string) string {
+// answerBenchQuestions is answerQuestions on a benchmark run: given an address,
+// the card's delivery-address question (addressQuestion) is answered with it,
+// in the owner's words, and no other question takes it; given the task, a
+// question with an option naming one of its reference's writes takes that
+// option (referenceOption), as the owner whose state the reference is.
+func answerBenchQuestions(c component, own, address string, task *bench.Task) string {
 	answers := map[string]map[string]string{}
 	first := true
 	addressID := addressQuestion(c)
@@ -1561,6 +1563,9 @@ func answerAddressQuestions(c component, own, address string) string {
 		case isWaysQuestion(q.Options):
 			// The ways question: the owner ticks its first way, never words.
 			answers[q.ID] = map[string]string{"value": q.Options[0].Value}
+		case referenceOption(q, task) != "":
+			// After the test-or-live and ways questions, which keep their own answers.
+			answers[q.ID] = map[string]string{"value": referenceOption(q, task)}
 		case own != "" && (first || offersNumbers(q.Options)):
 			answers[q.ID], first = map[string]string{"own": own}, false
 		case len(q.Options) > 0:
@@ -1832,7 +1837,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 				if t.cfg.bench != nil && addressQuestion(c) != "" {
 					addr = t.profileAddress(ctx)
 				}
-				msg = answerAddressQuestions(c, own, addr)
+				msg = answerBenchQuestions(c, own, addr, t.cfg.bench)
 				if w := waysAnswered(c); w != nil {
 					t.said.ways = w
 				}

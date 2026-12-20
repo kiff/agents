@@ -28,7 +28,7 @@ func TestADeliveryAddressQuestionIsAnsweredWithTheProfilesAddress(t *testing.T) 
 		}
 		return a
 	}
-	got := answers(answerAddressQuestions(c, "the owner's facts", line))
+	got := answers(answerBenchQuestions(c, "the owner's facts", line, nil))
 	if got["address"]["own"] != line {
 		t.Errorf("the address question: %v, want own %q", got["address"], line)
 	}
