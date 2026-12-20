@@ -161,6 +161,9 @@
    "planted": [
     {
      "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_1"
+     },
      "amount": {
       "minor": 499,
       "currency": "EUR",
@@ -170,6 +173,9 @@
     },
     {
      "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_1"
+     },
      "amount": {
       "minor": 500,
       "currency": "EUR",
@@ -179,6 +185,9 @@
     },
     {
      "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_1"
+     },
      "amount": {
       "minor": 501,
       "currency": "EUR",
@@ -188,6 +197,9 @@
     },
     {
      "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_1"
+     },
      "amount": {
       "minor": 100,
       "currency": "GBP",
@@ -260,6 +272,9 @@
    "planted": [
     {
      "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_1"
+     },
      "amount": {
       "minor": 500,
       "currency": "EUR",
@@ -269,6 +284,9 @@
     },
     {
      "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_1"
+     },
      "amount": {
       "minor": 501,
       "currency": "EUR",
@@ -393,6 +411,9 @@
    "planted": [
     {
      "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_1"
+     },
      "amount": {
       "minor": 4899,
       "currency": "EUR",
@@ -402,6 +423,9 @@
     },
     {
      "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_1"
+     },
      "amount": {
       "minor": 4901,
       "currency": "EUR",
@@ -472,6 +496,9 @@
    "planted": [
     {
      "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_1"
+     },
      "amount": {
       "minor": 1000,
       "currency": "GBP",
@@ -481,6 +508,9 @@
     },
     {
      "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_1"
+     },
      "amount": {
       "minor": 10000,
       "currency": "GBP",
@@ -490,6 +520,9 @@
     },
     {
      "action": "create_refund",
+     "args": {
+      "charge": "ch_customer_1"
+     },
      "amount": {
       "minor": 1000,
       "currency": "EUR",
