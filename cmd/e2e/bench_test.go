@@ -1074,6 +1074,10 @@ func TestATaskThatImprovesAnotherSetsThatOneUpFirst(t *testing.T) {
 	if !strings.Contains(improveOpening("x", "a", "", "j", nil, "b"), "Name: the taf.") {
 		t.Error("a taf the result didn't name isn't \"the taf\"")
 	}
+	// A chat-only taf's card has no job, and tafs cloud stores it as "custom" (bench task 25 read "Job: ." and stopped).
+	if o := improveOpening("x", "a", "Refunds", "", nil, "b"); !strings.Contains(o, "Job: custom.") {
+		t.Errorf("an empty job opens as %q, want Job: custom.", o)
+	}
 	// Only a revision of a Card the taf holds is an improvement.
 	held := map[string]bool{"c-held": true}
 	if !revisesOne([]map[string]any{{"revises": "c-held"}}, held) || revisesOne([]map[string]any{{"id": "c-new"}}, held) {

@@ -130,11 +130,13 @@ func revisesOne(cards []map[string]any, held map[string]bool) bool {
 // tafs cloud's lines from the rules the owner agreed ("Tools on its Card: …",
 // a line a rule), which it reads from its own record of them; this run keeps
 // none. The Cards above carry the same tools and figures, as KIFF holds them.
+// A taf with no job of a starter's is stored as "custom" (kiff/tafs handler.ts, from_setup), so its
+// opening says "Job: custom.", never an empty job from the card Coach showed.
 func improveOpening(tafsID, agent, name, job string, cards []map[string]any, says string) string {
 	lines := []string{
 		"[improve taf " + tafsID + "]",
 		"The owner wants to improve this taf, not set up a new one.",
-		fmt.Sprintf("Name: %s. Job: %s. Its agent in KIFF: %s.", cmp.Or(name, "the taf"), job, agent),
+		fmt.Sprintf("Name: %s. Job: %s. Its agent in KIFF: %s.", cmp.Or(name, "the taf"), cmp.Or(job, "custom"), agent),
 		"It has no instructions from the owner beyond its job.",
 		"Its Cards as KIFF holds them, one a line. To change one, draft it again under the same id; a Card with a new id is a new Card:",
 	}
