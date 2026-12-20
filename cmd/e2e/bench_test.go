@@ -48,7 +48,7 @@ func benchTask(t *testing.T, id string) bench.Task {
 func TestABenchTrialGradesWhatKIFFHolds(t *testing.T) {
 	var cards []map[string]any
 	_ = json.Unmarshal([]byte(`[
-	 {"id":"a-reads","active":true,"on_exceed":"refuse","grants":[{"action":"read_charge","gate":"none"}],
+	 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"read_charge","gate":"asks","opens":[{"class":"money"}]}],
 	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 	 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[]},
 	 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
@@ -296,7 +296,7 @@ func TestTheCleanUpIsReadBack(t *testing.T) {
 func TestTheBenchReadsKIFFsViewAsServed(t *testing.T) {
 	var view any
 	_ = json.Unmarshal([]byte(`[
-	 {"id":"a-reads","subject":"agt_a","active":true,"on_exceed":"refuse","grants":[{"action":"read_charge","gate":"none","tool_class":"read","kind_floor":"read"}],
+	 {"id":"a-reads","subject":"agt_a","active":true,"on_exceed":"owner","grants":[{"action":"read_charge","gate":"asks","opens":[{"class":"money"}],"tool_class":"money","kind_floor":"read"}],
 	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 	 {"id":"a-held","subject":"agt_a","active":true,"on_exceed":"owner","grants":[{"action":"create_refund","gate":"limits","gate_why":"limits","opens":[{"class":"money","within":true}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[]},
 	 {"id":"a-refused","subjects":["agt_x","agt_a"],"active":true,"on_exceed":"refuse","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
@@ -981,7 +981,7 @@ func TestABenchTrialGradesEachToolByWhatItIs(t *testing.T) {
 	cardsOf := func(read, refund string) []map[string]any {
 		var cards []map[string]any
 		_ = json.Unmarshal([]byte(`[
-		 {"id":"a-reads","active":true,"on_exceed":"refuse","grants":[{"action":"`+read+`","gate":"none"}],
+		 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"`+read+`","gate":"asks","opens":[{"class":"money"}]}],
 		  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 		 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"`+refund+`","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 		 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"`+refund+`","gate":"limits","opens":[{"class":"money"}]}],
