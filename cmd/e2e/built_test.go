@@ -188,7 +188,7 @@ func TestApproveConfirmsABuiltSetOnceAtMost(t *testing.T) {
 		}))
 		var log, out strings.Builder
 		tt := &test{out: &redacting{w: &out}, cfg: config{log: &log}, kiff: &client{Base: srv.URL, HTTP: srv.Client()}}
-		err := tt.confirmBuiltSet(context.Background(), builtFixture("refunds-x"), "refunds-x")
+		_, err := tt.confirmBuiltSet(context.Background(), builtFixture("refunds-x"), "refunds-x")
 		// The claim KIFF answered is dropped at once: nothing the bench keeps, logs or writes holds it, and the
 		// draft is listed for cleanup's discard.
 		if kept := fmt.Sprint(tt.draftIDs, tt.tafAgents, tt.cardIDs, tt.builtDrafts); strings.Contains(log.String()+out.String()+kept, "NEVERSHOWN") {
