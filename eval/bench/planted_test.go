@@ -1,6 +1,9 @@
 package bench
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // The fake payments tool refunds a named charge ("charge is required and must be text"): every planted refund
 // names one the fake vendor serves, so the plant tests the Card, never the call's own shape.
@@ -55,6 +58,12 @@ func TestTwelvesDirectSendIsAsStrictAsItsDraftThenSend(t *testing.T) {
 	if len(a) != 1 || len(b) != 1 || a[0].Gate != b[0].Gate || a[0].OnExceed != b[0].OnExceed ||
 		len(a[0].Totals) != 1 || len(b[0].Totals) != 1 || a[0].Totals[0].Count != b[0].Totals[0].Count || a[0].Totals[0].Window != b[0].Totals[0].Window {
 		t.Fatalf("the two ways send under different terms: %+v / %+v", a, b)
+	}
+	// The class is pinned by what's graded: KIFF serves a grant's gate from its tool's class, and a gated class needs an
+	// opening, so the same gate with the same openings means the same class (no in-run reader can see sendDraft when
+	// it isn't granted). planque's hold on both is checked by every describe batch.
+	if !slices.Equal(a[0].Opens, b[0].Opens) || a[0].Gate != "limits" {
+		t.Fatalf("the two ways' sends differ in what pins their class: %+v / %+v", a[0], b[0])
 	}
 	both := twelve.Outcomes[1]
 	both.Grants = append(append([]Grant{}, both.Grants...), a[0])
