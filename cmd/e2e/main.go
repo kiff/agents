@@ -1019,6 +1019,8 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	}
 	t.logf("%s", owner.Said)
 	t.pk, t.tenant, t.kiff, t.phone = owner.Phone.Key, owner.Tenant, owner.KIFF, owner.Phone
+	// The phone approves a grant with a profile with KIFF's words for it, read on its own session, as the app does.
+	owner.Phone.Words = testaccount.Account{KIFF: owner.KIFF}.ProfileWords
 	t.out.hide(t.tenant, "<the account>")
 	if err := testaccount.CheckSetupKey(ctx, kiff.APIURL, t.cfg.setupKey, t.tenant, t.kiff, t.hc); err != nil {
 		return err

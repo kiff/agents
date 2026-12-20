@@ -124,6 +124,10 @@ type Phone struct {
 	// planque asks KIFF whether it signed, as the tafs app does
 	// (kiff/planque#12). Empty signs with the key alone.
 	Device string
+	// Words reads KIFF's words for a grant's profile, checked as the phone
+	// checks them (Account.ProfileWords): what a grant with a profile is
+	// approved with. Nil: this phone approves no grant that has one.
+	Words func(ctx context.Context, profile json.RawMessage) (ProfileDigests, error)
 	// signIn completes the vendor's sign-in and returns the code from the
 	// app's link: on its own at the fake vendor, by a person at Stripe.
 	SignIn func(ctx context.Context, link string) (string, error)
@@ -364,7 +368,22 @@ func (p *Phone) ApproveSeen(ctx context.Context, g Grant) (status string, askedS
 		status, err := p.GiveKey(ctx, g)
 		return status, false, err
 	}
-	a, err := p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/approve", map[string]string{"digest": g.Digest})
+	body := map[string]any{"digest": g.Digest}
+	// A grant with a profile (a purchase's, say) is approved as the phone
+	// approves it: with KIFF's words for the profile, checked, and both
+	// digests beside the grant's (kiff_profile). planque refuses it without
+	// them ("approve the profile and KIFF's words on the phone first").
+	if len(g.Request.Profile) > 0 && string(g.Request.Profile) != "null" {
+		if p.Words == nil {
+			return "", false, errors.New("approve: the grant has a profile, and this phone reads no KIFF words to approve it with")
+		}
+		d, err := p.Words(ctx, g.Request.Profile)
+		if err != nil {
+			return "", false, fmt.Errorf("approve: %w", err)
+		}
+		body["kiff_profile"] = d
+	}
+	a, err := p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/approve", body)
 	if err != nil {
 		return "", askedSignIn, err
 	}
