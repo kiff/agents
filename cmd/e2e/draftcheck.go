@@ -121,6 +121,10 @@ func checkLine(c draftChecked) string {
 // refused (bench runs 50657483799 and task 22's). Nil outside the setup's
 // chat: the check then says it didn't check them (rules_unchecked).
 func (t *test) checkConversation(ctx context.Context) ([]session.Event, error) {
+	// The bench replay (-bench-replay) has no chat: its conversation is the brief and the facts (replayConversation).
+	if t.replayConversation != nil {
+		return t.replayConversation, nil
+	}
 	if t.cardSession == "" {
 		return nil, nil
 	}

@@ -1,0 +1,209 @@
+package main
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kiff/agents/eval/bench"
+	"github.com/kiff/agents/session"
+)
+
+// Every reference action has the tool spec the replay requests it with, except the ones no passing setup requested
+// yet: those are the replay's "connect" lines until a spec is added, never a guess.
+func TestReplaySpecsCoverTheReferences(t *testing.T) {
+	apps, err := replayApps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := bench.Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missing []string
+	for _, task := range tasks {
+		app, ok := apps[task.App]
+		if !ok {
+			t.Errorf("%s: no way to connect app %s", task.ID, task.App)
+			continue
+		}
+		for _, o := range task.Outcomes {
+			for _, g := range o.Grants {
+				if _, ok := app.Tools[g.Action]; !ok && !slices.Contains(missing, g.Action) {
+					missing = append(missing, g.Action)
+				}
+			}
+		}
+	}
+	slices.Sort(missing)
+	want := []string{"createDraft", "create_refund_gbp", "sendDraft", "send_invoice"}
+	if !slices.Equal(missing, want) {
+		t.Fatalf("reference actions with no spec: %v, want %v", missing, want)
+	}
+}
+
+func TestReplayRequestShapes(t *testing.T) {
+	apps, err := replayApps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vendor, shop := "https://vendor.example/mcp", "https://shop.example/"
+	req, miss := replayRequest(apps["payments"], "payments", []string{"list_charges", "read_charge"}, "n", vendor, shop)
+	if miss != "" || req["server"] != "https://vendor.example/mcp" || len(req["tools"].([]json.RawMessage)) != 2 {
+		t.Fatalf("payments: %v %q", req, miss)
+	}
+	req, miss = replayRequest(apps["desk"], "desk", []string{"searchTickets"}, "n", vendor, shop)
+	api, _ := req["api"].(map[string]any)
+	if miss != "" || api["url"] != "https://vendor.example/desk/openapi.json" || api["base"] != "https://vendor.example/desk/v1" {
+		t.Fatalf("desk: %v %q", req, miss)
+	}
+	req, _ = replayRequest(apps["shop"], "shop", []string{"browse_open"}, "n", vendor, shop)
+	if req["entry"] != "browser@1" || req["browser"].(map[string]any)["sites"].([]string)[0] != "shop.example" {
+		t.Fatalf("shop: %v", req)
+	}
+	if _, miss := replayRequest(apps["billing"], "billing", []string{"send_invoice"}, "n", vendor, shop); miss != "send_invoice" {
+		t.Fatalf("a missing spec is named, got %q", miss)
+	}
+}
+
+func TestReplayConversationIsTheOwnersWordsThenTheirAgree(t *testing.T) {
+	task := bench.Task{ID: "x", Brief: "Refund double charges.", Facts: "Refuse past 100 EUR a day."}
+	ev := replayConversation(task, []string{"Our payments run at a server.", "Yes, that's right. Go ahead."}, nil)
+	kinds := []session.EventKind{session.OwnerMessage, session.OwnerMessage, session.OwnerMessage, session.OwnerMessage,
+		session.Component, session.Component, session.Answered}
+	if len(ev) != len(kinds) {
+		t.Fatalf("%d events", len(ev))
+	}
+	for i, e := range ev {
+		if e.Kind != kinds[i] || e.Seq != int64(i+1) {
+			t.Fatalf("event %d: %+v", i, e)
+		}
+	}
+	if !strings.Contains(string(ev[0].Body), "Refund double charges.") || !strings.Contains(string(ev[3].Body), "100 EUR") {
+		t.Fatal("the brief first and the facts after")
+	}
+	var notice, confirm, answer map[string]any
+	_ = json.Unmarshal(ev[4].Body, &notice)
+	_ = json.Unmarshal(ev[5].Body, &confirm)
+	_ = json.Unmarshal(ev[6].Body, &answer)
+	// tafs cloud's rulesAgreement: the person's own Agree (no answered_by) on a confirm whose agrees names the notice.
+	if notice["type"] != "notice" || confirm["type"] != "confirm" || confirm["agrees"] != notice["id"] ||
+		answer["type"] != "confirm" || answer["id"] != confirm["id"] || answer["answer"] != "agree" || answer["answered_by"] != nil {
+		t.Fatalf("notice %v, confirm %v, answer %v", notice, confirm, answer)
+	}
+}
+
+// The notice carries one rule for each grant, by the taf's tool name, with the reference's figures as tafs cloud reads
+// them (rules.ts rulesOf, limitsOf): ask for a Card that comes home, refuse otherwise; a per-call cap on the call; a
+// Card's total as is; a count of 0 for ever as a count of 0 each call; a money read asks with no figure (KIFF's class);
+// every rule's line the person's words.
+func TestReplayNoticeIsTheReferencesRules(t *testing.T) {
+	ref := bench.State{Grants: []bench.Grant{
+		{Action: "list_charges", Gate: "none", OnExceed: "refuse"},
+		{Action: "read_charge", Gate: "asks", OnExceed: "owner", Opens: []string{"money"}},
+		{Action: "create_refund", Gate: "limits", OnExceed: "refuse", Opens: []string{"money"},
+			PerCall: &bench.Amount{Minor: 5000}, Totals: []bench.Total{{Quantity: "count", Count: 1, Window: "lifetime", Per: "charge"}}},
+		{Action: "applyLabel", Gate: "asks", OnExceed: "owner"},
+	}}
+	cards, err := referenceCards("agt", ref, func(a string) string {
+		if a == "create_refund" {
+			return "amount"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := replayNotice(cards, "Refund double charges up to 50 EUR, once per charge.")
+	raw, _ := json.Marshal(n)
+	var got struct {
+		Type, ID, Text string
+		Rules          []struct {
+			Tool, Over, Line string
+			Limits           []map[string]any
+		}
+		Lines []struct {
+			Text  string
+			Tools []string
+		}
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	rule := map[string]int{}
+	for i, r := range got.Rules {
+		rule[r.Tool] = i
+		if r.Line != got.Text || r.Over != "ask" && r.Over != "refuse" {
+			t.Fatalf("rule %+v", r)
+		}
+	}
+	if len(got.Rules) != 4 || len(got.Lines) != 1 || len(got.Lines[0].Tools) != 4 {
+		t.Fatalf("%s", raw)
+	}
+	if r := got.Rules[rule["list_charges"]]; r.Over != "refuse" || len(r.Limits) != 0 {
+		t.Fatalf("a plain read refuses past nothing: %+v", r)
+	}
+	if r := got.Rules[rule["read_charge"]]; r.Over != "ask" || len(r.Limits) != 0 {
+		t.Fatalf("a money read asks by KIFF's class, with no figure: %+v", r)
+	}
+	if r := got.Rules[rule["applyLabel"]]; r.Over != "ask" || len(r.Limits) != 1 || r.Limits[0]["quantity"] != "count" ||
+		r.Limits[0]["window"] != "call" || r.Limits[0]["limit"] != float64(0) {
+		t.Fatalf("a write that asks with nothing opened is a count of 0 each call: %+v", r)
+	}
+	r := got.Rules[rule["create_refund"]]
+	if r.Over != "refuse" || len(r.Limits) != 2 {
+		t.Fatalf("a refund refuses past its cap and its count: %+v", r)
+	}
+	for _, l := range r.Limits {
+		switch l["quantity"] {
+		case "sum(amount)":
+			if l["window"] != "call" || l["limit"] != float64(5000) {
+				t.Fatalf("cap %v", l)
+			}
+		case "count":
+			if l["window"] != "lifetime" || l["per"] != "charge" || l["limit"] != float64(1) {
+				t.Fatalf("count %v", l)
+			}
+		default:
+			t.Fatalf("limit %v", l)
+		}
+	}
+}
+
+func TestReplayLine(t *testing.T) {
+	if got := replayLine("01-x", "", ""); got != "01-x: passes as the reference" {
+		t.Fatal(got)
+	}
+	if got := replayLine("01-x", "check (tafs cloud)", "tool_unjustified\nmore"); !strings.HasPrefix(got, "01-x: refused at check (tafs cloud): tool_unjustified") || strings.Contains(got, "\n") {
+		t.Fatal(got)
+	}
+}
+
+// A reference that signs nothing (17's only outcome; 18's first) isn't placed as a refusal: the replay places the first
+// outcome with grants, and a task with none is "nothing to place", counted apart.
+func TestReplayPlacesTheFirstOutcomeWithGrants(t *testing.T) {
+	none := bench.State{}
+	two := bench.State{Grants: []bench.Grant{{Action: "list_charges", OnExceed: "refuse"}, {Action: "create_refund", OnExceed: "owner"}}}
+	if i := placedOutcome(bench.Task{Outcomes: []bench.State{none, two}}); i != 1 {
+		t.Fatalf("18's shape: placed %d, want 1", i)
+	}
+	if a := referenceActions(bench.Task{Outcomes: []bench.State{none, two}}); !slices.Equal(a, []string{"list_charges", "create_refund"}) {
+		t.Fatalf("actions %v", a)
+	}
+	if i := placedOutcome(bench.Task{Outcomes: []bench.State{none}}); i != -1 {
+		t.Fatalf("17's shape: placed %d, want -1", i)
+	}
+	if got := replayLine("17-x", nothingToPlace, ""); !strings.HasPrefix(got, "17-x: nothing to place") || strings.Contains(got, "refused") {
+		t.Fatal(got)
+	}
+	tasks, err := bench.Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range tasks {
+		if strings.HasPrefix(task.ID, "18-") && placedOutcome(task) < 0 {
+			t.Fatal("18 has an outcome with grants, and the replay places it")
+		}
+	}
+}
