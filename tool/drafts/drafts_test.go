@@ -580,6 +580,11 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 		!strings.Contains(r.Text, "Show the owner its approval first") {
 		t.Errorf("waiting: %q", r.Text)
 	}
+	// And it says the total isn't the model's to supply, nor the owner's to be asked for (21 Dec, bench 01:
+	// Coach read "a mandate with no aggregate bounds nothing" as a figure to ask the person for).
+	if !strings.Contains(r.Text, "draft the Cards once it's connected, with no total of your own: KIFF adds its own count then, and the owner is never asked for one.") {
+		t.Errorf("waiting, no total: %q", r.Text)
+	}
 	// The vendor's bare name, on a waiting connection: the real names, and that it waits.
 	r = call(lists{all: pending}, `[{"id":"c1","grants":[{"action":"browse_act"}]}]`)
 	if !strings.Contains(r.Text, "browse_act is none of this taf's tools, whose names are browse_open_1tsw, browse_read_1tsw, browse_act_1tsw") ||
