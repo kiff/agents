@@ -1356,7 +1356,7 @@ func TestNoReportLineCarriesTheTypedAddress(t *testing.T) {
 	var report bytes.Buffer
 	tt := &test{cfg: config{transcript: &report, log: io.Discard}, out: &redacting{w: io.Discard, ci: true}}
 	addr := "Smith & Co, 1 Rue Secret, 75001 Paris, FR"
-	tt.typedAddress = addr
+	tt.maskAddress(addr)
 	raw, _ := json.Marshal(map[string]any{"address": map[string]string{"own": addr}})
 	tt.logf("owner: [questions q1] %s", raw)
 	tt.logf("agent: I'll deliver to %s.", addr)
@@ -1369,5 +1369,31 @@ func TestNoReportLineCarriesTheTypedAddress(t *testing.T) {
 	}
 	if strings.Count(got, "<the profile's delivery address>") != 3 {
 		t.Fatalf("each line masks it:\n%s", got)
+	}
+}
+
+// The profile's addresses are masked from the first line of a benchmark, before the owner types anything: a notice or
+// Coach reading a kept address back never reaches the report.
+func TestTheProfileAddressIsMaskedBeforeAnythingIsTyped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/me/buying" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"buying":{"profile":{"deliver_to":[` +
+			`{"name":"Test Buyer","line1":"1 Rue Secret","postal_code":"75001","city":"Paris","country":"FR"},` +
+			`{"name":"Annex","line1":"9 Quai Hidden","postal_code":"69002","city":"Lyon","country":"FR"}]}}}`))
+	}))
+	defer srv.Close()
+	var report bytes.Buffer
+	tt := &test{cfg: config{cloud: srv.URL, session: "s", transcript: &report, log: io.Discard}, hc: srv.Client(), out: &redacting{w: io.Discard, ci: true}}
+	tt.armAddressMask(context.Background())
+	tt.logf("agent: Orders go to Test Buyer, 1 Rue Secret, 75001 Paris, FR.")
+	tt.logf("the owner reads the notice n1: ships to Annex, 9 Quai Hidden, 69002 Lyon, FR")
+	got := report.String()
+	for _, never := range []string{"Rue Secret", "75001", "Quai Hidden", "69002"} {
+		if strings.Contains(got, never) {
+			t.Fatalf("a profile address reached the report before anything was typed (%q):\n%s", never, got)
+		}
 	}
 }

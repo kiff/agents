@@ -1169,17 +1169,45 @@ func withoutAddress(msg, addr string) string {
 // profile (GET /v1/me/buying), in one line as an owner types it, or "" when
 // there is none. Personal data of the test account: never logged.
 func (t *test) profileAddress(ctx context.Context) string {
+	if all := t.profileAddresses(ctx); len(all) > 0 {
+		return all[0]
+	}
+	return ""
+}
+
+// profileAddresses is each delivery address of the test account's buying profile, as one typed line each, or none.
+func (t *test) profileAddresses(ctx context.Context) []string {
 	cloud := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: bearerAuth(t.cfg.session)}
 	a, err := cloud.Do(ctx, http.MethodGet, "/v1/me/buying", nil)
 	if err != nil || a.Err() != nil {
-		return ""
+		return nil
 	}
 	raw, _ := json.Marshal(a.Body)
 	var kept buyingRead
-	if json.Unmarshal(raw, &kept) != nil || len(kept.Buying.Profile.DeliverTo) == 0 {
-		return ""
+	if json.Unmarshal(raw, &kept) != nil {
+		return nil
 	}
-	return addressLine(kept.Buying.Profile.DeliverTo[0])
+	var lines []string
+	for _, d := range kept.Buying.Profile.DeliverTo {
+		if l := addressLine(d); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return lines
+}
+
+// armAddressMask masks every delivery address the buying profile holds, before any line is written.
+func (t *test) armAddressMask(ctx context.Context) {
+	for _, a := range t.profileAddresses(ctx) {
+		t.maskAddress(a)
+	}
+}
+
+// maskAddress adds one address to what logf masks.
+func (t *test) maskAddress(a string) {
+	if a != "" && !slices.Contains(t.maskAddresses, a) {
+		t.maskAddresses = append(t.maskAddresses, a)
+	}
 }
 
 // addressLine is an address as one typed line: its parts in order, the empty
