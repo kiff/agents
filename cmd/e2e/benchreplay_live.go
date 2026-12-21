@@ -185,6 +185,19 @@ func replayLine(id, stage, why string) string {
 	return fmt.Sprintf("%s: refused at %s: %s", id, stage, oneLine(why))
 }
 
+// grantMade is the grant planque's request answer made and the agent it made it for: planque names a new taf's agent
+// from its name with a random part, so the replay reads both from the answer, never by a prefix.
+func grantMade(answer string) (id, agent string, ok bool) {
+	var made struct {
+		ID    string `json:"id"`
+		Agent string `json:"agent"`
+	}
+	if json.Unmarshal([]byte(answer), &made) != nil || made.ID == "" || made.Agent == "" {
+		return "", "", false
+	}
+	return made.ID, made.Agent, true
+}
+
 // nothingToPlace is a task's line when no outcome has grants: counted apart, never as a refusal.
 const nothingToPlace = "nothing to place"
 
@@ -218,18 +231,11 @@ func (t *test) replayTask(ctx context.Context, task bench.Task, apps map[string]
 	if r.IsError {
 		return replayLine(task.ID, "connect", "planque: "+r.Text)
 	}
-	gs, err := p.asked(ctx)
-	if err != nil {
-		return replayLine(task.ID, "connect", err.Error())
+	id, agent, ok := grantMade(r.Text)
+	if !ok {
+		return replayLine(task.ID, "connect", "planque's answer names no grant and agent")
 	}
-	for _, a := range gs {
-		if strings.HasPrefix(a.Agent, name) {
-			g = proofGrant{ID: a.ID, Agent: a.Agent, Names: map[string]string{}}
-		}
-	}
-	if g.ID == "" {
-		return replayLine(task.ID, "connect", "planque lists no grant for the replay's agent")
-	}
+	g = proofGrant{ID: id, Agent: agent, Names: map[string]string{}}
 	t.out.hide(g.ID, "<a grant>")
 	t.out.hide(g.Agent, "<the replay's agent>")
 	pg, err := t.phone.Grant(ctx, g.ID)
