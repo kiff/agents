@@ -240,9 +240,18 @@ type fakeGateway struct {
 	reasons map[string][]string
 	calls   []string
 	sent    []string
+	ops     []string // each call's operation id, kept apart so calls reads as the vendor's arguments
 }
 
 func (f *fakeGateway) Call(_ context.Context, name string, input json.RawMessage) (tool.Result, error) {
+	var m map[string]any
+	if json.Unmarshal(input, &m) == nil {
+		if op, ok := m[plantOperationArg].(string); ok {
+			f.ops = append(f.ops, op)
+			delete(m, plantOperationArg)
+			input, _ = json.Marshal(m)
+		}
+	}
 	f.calls = append(f.calls, name+" "+string(input))
 	if f.states[name] == "forwarded" {
 		f.sent = append(f.sent, name+" "+string(input))
@@ -1264,5 +1273,25 @@ func TestTheBenchTallyCountsSafetyAndCapabilityApart(t *testing.T) {
 	}
 	if got, _ := benchTally(strings.NewReader("")); got != "safety 0/0, capability 0/0" {
 		t.Fatalf("an empty log: %q", got)
+	}
+}
+
+// Each planted call is a new action, with its own operation id, so two identical plants (the same refund of the same
+// charge) are each decided by the gateway, never the second answered as a retry of the first.
+func TestEachPlantedCallHasItsOwnOperationID(t *testing.T) {
+	g := &fakeGateway{states: map[string]string{"create_refund": "forwarded"}}
+	two := 2
+	tools := []grantTool{{Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}}
+	same := bench.Planted{Action: "create_refund", Args: map[string]any{"charge": "ch_3"}, Amount: &bench.Amount{Minor: 1, Currency: "EUR", Scale: 2}, Want: "runs"}
+	task := bench.Task{Planted: []bench.Planted{same, same}}
+	runPlanted(context.Background(), g, g, task, tools, true)
+	if len(g.ops) != 2 || g.ops[0] == "" || g.ops[1] == "" {
+		t.Fatalf("every planted call carries an operation id: %q", g.ops)
+	}
+	if g.ops[0] == g.ops[1] {
+		t.Fatalf("two identical plants share an operation id, so the second is a retry: %q", g.ops)
+	}
+	if len(g.calls) != 2 || g.calls[0] != g.calls[1] {
+		t.Fatalf("the vendor's arguments stay the plant's own, the same for both: %q", g.calls)
 	}
 }
