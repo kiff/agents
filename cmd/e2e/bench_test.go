@@ -1350,3 +1350,19 @@ func TestTheTypedAddressNeverReachesTheReport(t *testing.T) {
 		t.Fatal("with no address typed, the message is kept")
 	}
 }
+
+// Every owner message is logged through withoutAddress: the one place the loop writes the owner's words to the report
+// masks the typed address, so a log line that drops the mask goes red here.
+func TestTheOwnersLogLineMasksTheAddress(t *testing.T) {
+	raw, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	if n := strings.Count(src, `t.logf("owner: %s", withoutAddress(msg, typedAddress))`); n != 1 {
+		t.Fatalf("the owner's log line must mask the typed address, once: found %d", n)
+	}
+	if n := strings.Count(src, `t.logf("owner: %s", msg)`); n != 0 {
+		t.Fatalf("an owner's message logged unmasked: %d line(s)", n)
+	}
+}
