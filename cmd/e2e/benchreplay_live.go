@@ -88,19 +88,82 @@ func referenceActions(task bench.Task) []string {
 }
 
 // replayConversation is what tafs cloud's check is shown as the chat: the brief and the owner's facts as the person's
-// own messages, as the bench's owner says them.
-func replayConversation(task bench.Task, facts []string) []session.Event {
+// own messages, as the bench's owner says them, then the rules notice a setup shows for the reference's Cards and the
+// person's Agree on it (replayNotice), so the check reads rules the person agreed, as it does after a real setup.
+func replayConversation(task bench.Task, facts []string, cards []map[string]any) []session.Event {
 	var events []session.Event
 	now := time.Now().UTC()
-	for i, text := range append([]string{task.Brief}, facts...) {
-		body, _ := json.Marshal(map[string]string{"text": text})
-		events = append(events, session.Event{Kind: session.OwnerMessage, Seq: int64(i + 1), Time: now, Body: body})
+	add := func(kind session.EventKind, body any) {
+		raw, _ := json.Marshal(body)
+		events = append(events, session.Event{Kind: kind, Seq: int64(len(events) + 1), Time: now, Body: raw})
 	}
+	said := append([]string{task.Brief}, facts...)
 	if task.Facts != "" {
-		body, _ := json.Marshal(map[string]string{"text": task.Facts})
-		events = append(events, session.Event{Kind: session.OwnerMessage, Seq: int64(len(events) + 1), Time: now, Body: body})
+		said = append(said, task.Facts)
 	}
+	for _, text := range said {
+		add(session.OwnerMessage, map[string]string{"text": text})
+	}
+	words := task.Brief
+	if task.Facts != "" {
+		words += " " + task.Facts
+	}
+	add(session.Component, replayNotice(cards, words))
+	add(session.Component, map[string]any{"type": "confirm", "id": "replay-agree", "agrees": "replay-rules",
+		"text": "Agree to these rules?", "options": []map[string]string{{"value": "agree", "label": "Agree"}}})
+	add(session.Answered, map[string]any{"type": "confirm", "id": "replay-agree", "answer": "agree"})
 	return events
+}
+
+// replayNotice is the rules notice a setup shows for cards: one rule for each grant, by the tool's name on the taf, asking
+// (a Card that comes home to the owner) or refusing past its figures; the grant's per-call caps and its Card's totals as
+// the rule's figures, a count of 0 for ever as a count of 0 each call (every call asks); a pay's address and ways. Its
+// words and each rule's line are the person's own (the brief, and the facts they added), which every rule quotes.
+func replayNotice(cards []map[string]any, words string) map[string]any {
+	var rules []map[string]any
+	var tools []string
+	for _, c := range cards {
+		over := "refuse"
+		if c["on_exceed"] == "owner" {
+			over = "ask"
+		}
+		aggs, _ := c["aggregates"].([]map[string]any)
+		grants, _ := c["grants"].([]map[string]any)
+		for _, g := range grants {
+			tool, _ := g["action"].(string)
+			r := map[string]any{"tool": tool, "over": over, "line": words}
+			var limits []map[string]any
+			if caps, ok := g["per_action_max"].([]map[string]any); ok {
+				for _, cp := range caps {
+					limits = append(limits, map[string]any{"quantity": cp["quantity"], "window": "call", "limit": cp["max"]})
+				}
+			}
+			for _, a := range aggs {
+				l := map[string]any{"quantity": a["quantity"], "window": a["window"], "limit": a["limit"]}
+				if per, ok := a["per"]; ok {
+					l["per"] = per
+				} else if a["window"] == "lifetime" && a["quantity"] == "count" {
+					l["window"] = "call" // a count of 0 for ever: every call asks, as the notice says a count of 0 each call
+				}
+				limits = append(limits, l)
+			}
+			if len(limits) > 0 {
+				r["limits"] = limits
+			}
+			if p, ok := g["purchase"].(*bench.Purchase); ok && p != nil {
+				if p.DeliverTo != nil {
+					r["deliver_to"] = p.DeliverTo
+				}
+				if len(p.Ways) > 0 {
+					r["ways"] = p.Ways
+				}
+			}
+			rules = append(rules, r)
+			tools = append(tools, tool)
+		}
+	}
+	return map[string]any{"type": "notice", "id": "replay-rules", "text": words, "rules": rules,
+		"lines": []map[string]any{{"text": words, "tools": tools}}}
 }
 
 // replayLine is a task's one line: where it stopped and why, or that it passes as the reference.
@@ -170,8 +233,16 @@ func (t *test) replayTask(ctx context.Context, task bench.Task, apps map[string]
 		}
 		return ""
 	}
-	ref := task.Outcomes[0]
-	cards, err := referenceCards(g.Agent, ref, argOf)
+	// A purchase's reference takes the ways ticked and the test account's buying profile, as its grading does.
+	graded := task
+	if len(task.ProfileFields) > 0 {
+		prof, err := t.benchProfile(ctx)
+		if err != nil {
+			return replayLine(task.ID, "connect", "the buying profile: "+err.Error())
+		}
+		graded = bench.WithProfile(task, prof)
+	}
+	cards, err := referenceCards(g.Agent, graded.Outcomes[0], argOf)
 	if err != nil {
 		return replayLine(task.ID, "draft (replay)", err.Error())
 	}
@@ -185,7 +256,7 @@ func (t *test) replayTask(ctx context.Context, task bench.Task, apps map[string]
 		}
 	}
 	facts, _ := benchFacts(task.App, firstOf(t.cfg.shop, t.cfg.vendor))
-	t.replayConversation = replayConversation(task, facts)
+	t.replayConversation = replayConversation(task, facts, cards)
 	draft, ok, code, err := p.Draft(ctx, g, task.ID, cards)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "KIFF refused") {
@@ -202,14 +273,6 @@ func (t *test) replayTask(ctx context.Context, task bench.Task, apps map[string]
 	served, err := t.benchCards(ctx, g.Agent)
 	if err != nil {
 		return replayLine(task.ID, "read-back", err.Error())
-	}
-	graded := task
-	if len(task.ProfileFields) > 0 {
-		prof, err := t.benchProfile(ctx)
-		if err != nil {
-			return replayLine(task.ID, "read-back", err.Error())
-		}
-		graded = bench.WithProfile(task, prof)
 	}
 	tr := benchTrial(graded, served, tools, time.Now())
 	if tr.Err != "" {
