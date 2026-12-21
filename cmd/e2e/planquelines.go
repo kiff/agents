@@ -221,11 +221,10 @@ func draftPurchaseLines(input json.RawMessage) []string {
 	return out
 }
 
-// personalField says whether a purchase rule's field holds a person's data
-// (dev-android, agents#996): who buys, where it goes, who's invoiced. Any
-// field that isn't on this list of the rule's own mechanics (qa-kiff: mode,
-// ways, currency, categories, price_rule and the limits) counts as personal,
-// so a new one is masked, never printed.
+// personalField says whether a purchase rule's field holds a person's data:
+// who buys, where it goes, who's invoiced. Only the rule's own terms (mode,
+// ways, currency, categories, price_rule and the limits) print their values;
+// any other field, a new one included, is masked, never printed.
 func personalField(k string) bool {
 	switch k {
 	case "mode", "ways", "currency", "categories", "price_rule", "per_purchase", "per_day", "purchases_per_day":
