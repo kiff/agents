@@ -1156,7 +1156,13 @@ func withoutAddress(msg, addr string) string {
 	if addr == "" {
 		return msg
 	}
-	return strings.ReplaceAll(msg, addr, "<the profile's delivery address>")
+	const mask = "<the profile's delivery address>"
+	msg = strings.ReplaceAll(msg, addr, mask)
+	// As JSON writes it too (a card's answer is marshalled first: "&" as \u0026, a quote escaped).
+	if enc, err := json.Marshal(addr); err == nil {
+		msg = strings.ReplaceAll(msg, strings.Trim(string(enc), `"`), mask)
+	}
+	return msg
 }
 
 // profileAddress is the test account's first delivery address from its buying

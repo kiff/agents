@@ -1026,6 +1026,8 @@ type test struct {
 	tafName, tafJob string
 	// cleaned: cleanup ran; it runs once.
 	cleaned bool
+	// typedAddress is the buying profile's address once the owner has typed it: logf masks it in every line after.
+	typedAddress string
 	// replayConversation is the chat tafs cloud's check is shown in a -bench-replay run, which has no chat.
 	replayConversation []session.Event
 }
@@ -1034,11 +1036,14 @@ type test struct {
 // redacting), and always in the transcript, which the nightly keeps private
 // so a failed chat can be read afterwards (kiff/agents#78).
 func (t *test) logf(format string, args ...any) {
+	// Once the owner has typed the buying profile's address, no line carries it: the owner's own, Coach reading it back,
+	// or a notice writing it as kept, raw or JSON-encoded (personal data of the test account).
+	line := withoutAddress(fmt.Sprintf(format, args...), t.typedAddress)
 	if !t.out.ci {
-		fmt.Fprintf(t.cfg.log, "  "+format+"\n", args...)
+		fmt.Fprintf(t.cfg.log, "  %s\n", line)
 	}
 	if t.cfg.transcript != nil {
-		fmt.Fprintf(t.cfg.transcript, format+"\n", args...)
+		fmt.Fprintf(t.cfg.transcript, "%s\n", line)
 	}
 }
 
@@ -1798,7 +1803,6 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 	deskChecked := false
 	answered := map[string]string{}
 	toldFacts, factsMarked := false, false
-	typedAddress := "" // the profile's address once the owner has typed it: masked in every logged message
 	approvedGrant := ""
 	var r runs.Run
 	for turn := 0; turn < t.cfg.maxTurns; turn++ {
@@ -1810,8 +1814,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 			}
 			factsMarked = true
 		}
-		// The buying profile's address, typed on a card or in words, never reaches the report: only that it was typed.
-		t.logf("owner: %s", withoutAddress(msg, typedAddress))
+		t.logf("owner: %s", msg)
 		r, err = t.reply(ctx, ch, r, msg)
 		if err != nil {
 			return "", "", fmt.Errorf("the setup agent's run: %w", err)
@@ -1892,7 +1895,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 				addr := ""
 				if t.cfg.bench != nil && addressQuestion(c) != "" {
 					addr = t.profileAddress(ctx)
-					typedAddress = cmp.Or(addr, typedAddress)
+					t.typedAddress = cmp.Or(addr, t.typedAddress)
 				}
 				msg = answerBenchQuestions(c, own, addr, t.cfg.bench)
 				if w := waysAnswered(c); w != nil {
@@ -2004,7 +2007,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 				// owner types the one their buying profile holds, as they would on a card (bench 16, 21 Dec: asked in
 				// words, the owner only said "go ahead", eleven times).
 				if a := t.profileAddress(ctx); a != "" {
-					msg, typedAddress = a, a
+					msg, t.typedAddress = a, a
 				}
 			}
 		}

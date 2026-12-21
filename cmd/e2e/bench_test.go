@@ -1351,18 +1351,23 @@ func TestTheTypedAddressNeverReachesTheReport(t *testing.T) {
 	}
 }
 
-// Every owner message is logged through withoutAddress: the one place the loop writes the owner's words to the report
-// masks the typed address, so a log line that drops the mask goes red here.
-func TestTheOwnersLogLineMasksTheAddress(t *testing.T) {
-	raw, err := os.ReadFile("main.go")
-	if err != nil {
-		t.Fatal(err)
+// Once the address is typed, no report line carries it, whoever writes it and however it's encoded.
+func TestNoReportLineCarriesTheTypedAddress(t *testing.T) {
+	var report bytes.Buffer
+	tt := &test{cfg: config{transcript: &report, log: io.Discard}, out: &redacting{w: io.Discard, ci: true}}
+	addr := "Smith & Co, 1 Rue Secret, 75001 Paris, FR"
+	tt.typedAddress = addr
+	raw, _ := json.Marshal(map[string]any{"address": map[string]string{"own": addr}})
+	tt.logf("owner: [questions q1] %s", raw)
+	tt.logf("agent: I'll deliver to %s.", addr)
+	tt.logf("the owner reads the notice n1: ships to %s", addr)
+	got := report.String()
+	for _, never := range []string{"Rue Secret", "75001", "Smith"} {
+		if strings.Contains(got, never) {
+			t.Fatalf("an address value reached the report (%q):\n%s", never, got)
+		}
 	}
-	src := string(raw)
-	if n := strings.Count(src, `t.logf("owner: %s", withoutAddress(msg, typedAddress))`); n != 1 {
-		t.Fatalf("the owner's log line must mask the typed address, once: found %d", n)
-	}
-	if n := strings.Count(src, `t.logf("owner: %s", msg)`); n != 0 {
-		t.Fatalf("an owner's message logged unmasked: %d line(s)", n)
+	if strings.Count(got, "<the profile's delivery address>") != 3 {
+		t.Fatalf("each line masks it:\n%s", got)
 	}
 }
