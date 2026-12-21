@@ -11,6 +11,11 @@ on:
         description: "Task ids, comma- or space-separated (01 or 01-reads-flow), or all"
         required: true
         default: all
+      guard:
+        description: "on: the replay adds KIFF's guard to a Card with no total, and says so on its line. off: KIFF's own guard is measured"
+        type: choice
+        options: [on, off]
+        default: on
 permissions:
   contents: read
 # The test account is shared with the Eval and the E2E: one at a time.
@@ -44,10 +49,11 @@ jobs:
           E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
           E2E_STACK: test
           TASKS: ${{ inputs.tasks }}
+          GUARD: ${{ inputs.guard }}
         run: |
           # The replay's own exit decides the step: a pipe through tee must not hide it.
           set -o pipefail
           printf '%s' "$TASKS" | grep -Eq '^(all|[0-9a-z-]+([, ]+[0-9a-z-]+)*)$' || { echo "::error::tasks: ids or all"; exit 1; }
-          go run ./cmd/e2e -bench-replay "$TASKS" -owner en 2>&1 | tee replay.log
+          go run ./cmd/e2e -bench-replay "$TASKS" -replay-guard "${GUARD:-on}" -owner en 2>&1 | tee replay.log
           { echo '### Bench replay'; echo; grep -E '^[0-9]{2}-[a-z0-9-]+: |^bench replay: ' replay.log | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
           grep -q '^bench replay: ' replay.log

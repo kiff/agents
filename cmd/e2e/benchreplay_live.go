@@ -220,6 +220,15 @@ func withKIFFGuard(cards []map[string]any) ([]map[string]any, bool) {
 	return out, added
 }
 
+// replayCards is the Cards the replay drafts: with KIFF's guard added where a Card has no total (withKIFFGuard, the
+// stand-in), or, with -replay-guard off, exactly as the reference has them, so KIFF's own guard is what's measured.
+func replayCards(cards []map[string]any, guard bool) ([]map[string]any, bool) {
+	if !guard {
+		return cards, false
+	}
+	return withKIFFGuard(cards)
+}
+
 // guardStandIn is said on each line whose draft carried KIFF's guard from the replay, not from KIFF.
 const guardStandIn = " [KIFF guard supplied by the replay]"
 
@@ -305,7 +314,7 @@ func (t *test) replayTask(ctx context.Context, task bench.Task, apps map[string]
 	}
 	facts, _ := benchFacts(task.App, firstOf(t.cfg.shop, t.cfg.vendor))
 	t.replayConversation = replayConversation(task, facts, cards)
-	sent, standIn := withKIFFGuard(cards)
+	sent, standIn := replayCards(cards, !t.cfg.replayGuardOff)
 	line := func(stage, why string) string {
 		l := replayLine(task.ID, stage, why)
 		if standIn {
