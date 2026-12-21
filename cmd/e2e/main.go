@@ -1026,6 +1026,8 @@ type test struct {
 	tafName, tafJob string
 	// cleaned: cleanup ran; it runs once.
 	cleaned bool
+	// proofFor stands in for the phone's planque read in a test.
+	proofFor func(context.Context) (string, error)
 	// maskAddresses are the buying profile's delivery addresses, read at a benchmark's start and added when the owner
 	// types one: logf masks each in every line, from the first (personal data of the test account).
 	maskAddresses []string
@@ -1711,6 +1713,22 @@ func (t *test) replyRun(ctx context.Context, ch *chat.Chat, last runs.Run, msg s
 			if a := t.cardAnswers[c.ID]; a != "" {
 				own = a
 			}
+			if c.Type == "confirm" && c.Agrees != "" && agrees(c, own) && t.cfg.cloud != "" && ch.Session != "" {
+				// tafs cloud takes the Agree first, as it does a person's: refused, the owner reads its words, nothing is agreed.
+				v, err := t.agreeThroughCloud(ctx, ch.Session, c)
+				if err != nil {
+					return last, err
+				}
+				switch {
+				case v.Unchecked:
+					t.logf("agree %s: not checked by tafs cloud (no test-door Agree on this deploy)", c.ID)
+				case !v.Taken:
+					t.logf("agree %s: refused by tafs cloud: %s", c.ID, v.Code)
+					own = cmp.Or(v.Words, "tafs cloud refused the Agree: "+v.Code)
+				default:
+					t.logf("agree %s: taken by tafs cloud", c.ID)
+				}
+			}
 			result, err := cardAnswer(c, own)
 			if err != nil {
 				return last, err
@@ -1729,6 +1747,12 @@ func (t *test) replyRun(ctx context.Context, ch *chat.Chat, last runs.Run, msg s
 		return last, err
 	}
 	return ch.Send(ctx, first, t.notes.emit)
+}
+
+// agrees says whether msg is the owner's Agree to confirm c.
+func agrees(c show.Component, msg string) bool {
+	rest, ok := strings.CutPrefix(msg, "[confirm "+c.ID+"] ")
+	return ok && strings.TrimSpace(rest) == "agree"
 }
 
 // cardAnswer is msg as the answer to c: its answer as data when msg is the
