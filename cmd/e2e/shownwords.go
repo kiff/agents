@@ -123,7 +123,7 @@ func madeGoodLine(events []session.Event) string {
 	n := 0
 	for i, e := range events {
 		var b agent.OwnRefusedBody
-		if e.Kind == session.OwnRefused && json.Unmarshal(e.Body, &b) == nil && b.Error == agent.UnshownNotice && !unshownLeft(events, i, e) {
+		if e.Kind == session.OwnRefused && json.Unmarshal(e.Body, &b) == nil && agent.IsUnshownNotice(b.Error) && !unshownLeft(events, i, e) {
 			n++
 		}
 	}
@@ -139,7 +139,7 @@ func unshownLeft(events []session.Event, i int, e session.Event) bool {
 		return false
 	}
 	var b agent.OwnRefusedBody
-	if json.Unmarshal(e.Body, &b) != nil || b.Error != agent.UnshownNotice {
+	if json.Unmarshal(e.Body, &b) != nil || !agent.IsUnshownNotice(b.Error) {
 		return false
 	}
 	var refused struct{ ID, Agrees string }
@@ -204,7 +204,7 @@ func unshownBecause(events []session.Event) []string {
 		if json.Unmarshal(e.Body, &b) != nil || b.Tool != "show" {
 			continue
 		}
-		if b.Error == agent.UnshownNotice {
+		if agent.IsUnshownNotice(b.Error) {
 			if unshownLeft(events, i, e) {
 				out = append(out, last)
 			}
@@ -267,7 +267,7 @@ func afterOtherAppFirst(events []session.Event) (came bool, again int) {
 			}
 		case e.Kind == session.OwnRefused:
 			var b agent.OwnRefusedBody
-			if json.Unmarshal(e.Body, &b) == nil && b.Error == agent.UnshownNotice {
+			if json.Unmarshal(e.Body, &b) == nil && agent.IsUnshownNotice(b.Error) {
 				again++
 			}
 		}

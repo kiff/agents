@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,7 +66,7 @@ func shownAndMade(t *testing.T, store *memory.Store, r *session.Recording, repli
 		}
 		if e.Kind == session.OwnRefused {
 			var b agent.OwnRefusedBody
-			if json.Unmarshal(e.Body, &b) == nil && b.Error == agent.UnshownNotice {
+			if json.Unmarshal(e.Body, &b) == nil && agent.IsUnshownNotice(b.Error) {
 				unshown++
 			}
 		}
@@ -86,7 +87,7 @@ func shownAndMade(t *testing.T, store *memory.Store, r *session.Recording, repli
 
 func refusedUnshown(answers []string) bool {
 	for _, a := range answers {
-		if a == agent.UnshownNotice {
+		if agent.IsUnshownNotice(a) {
 			return true
 		}
 	}
@@ -200,5 +201,26 @@ func TestANoticeSentWithTextBesideItsLinesStillLetsItsConfirmAgree(t *testing.T)
 	shown, _, unshown, refused := shownAndMade(t, store, r, calls(withText, agreeToN1))
 	if strings.Join(shown, ",") != "notice:n1,confirm:c1" || unshown != 0 || len(refused) != 0 {
 		t.Fatalf("shown %v, %d unshown, refused %v", shown, unshown, refused)
+	}
+}
+
+// Runs 50690170254's 09 and 16: a notice's show was refused, and Coach sent its confirm anyway, never showing the
+// notice again. The confirm's refusal keeps its fixed words and says why the notice's last show was refused, so the
+// next draft fixes that and shows the notice first. A notice never shown at all gets the fixed words alone.
+func TestAConfirmAfterARefusedNoticeSaysWhyTheNoticeWasRefused(t *testing.T) {
+	store, r := start(t, session.KindChat)
+	_, answers, unshown, _ := shownAndMade(t, store, r, calls(refusedRules, agreeToN1))
+	var confirm string
+	for _, a := range answers {
+		if agent.IsUnshownNotice(a) {
+			confirm = a
+		}
+	}
+	if unshown != 1 || confirm == agent.UnshownNotice || !strings.Contains(confirm, "its last show was refused (") || !strings.Contains(confirm, "show the notice again") {
+		t.Fatalf("the confirm's refusal after a refused notice: %q (%d unshown)", confirm, unshown)
+	}
+	store, r = start(t, session.KindChat)
+	if _, answers, unshown := shownIn(t, store, r, calls(agreeToN1)); unshown != 1 || !slices.Contains(answers, agent.UnshownNotice) {
+		t.Fatalf("a notice never shown: %q", answers)
 	}
 }

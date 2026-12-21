@@ -316,6 +316,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	fs.StringVar(&cfg.made, "made", env("E2E_MADE"), "a file each taf this run makes is added to (default $E2E_MADE), for -sweep after it; empty: none")
 	disconnect := fs.String("disconnect", "", "only this: disconnect the test account's one grant whose id starts with this (grt_ and at least 4 more), as the owner's phone "+
 		"(disconnect.go), a one-off for a grant an earlier run left. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
+	benchReplay := fs.String("bench-replay", "", "only this, and no model: each named benchmark task's reference Cards (ids, or all) placed on the test stack through "+
+		"the setup's path (connect, draft, tafs cloud's check, the phone's approval, KIFF), read back and planted, one line per task (benchreplay_live.go). "+
+		"Needs the -bench settings")
 	describe := fs.String("describe", "", "only this, and free: what live planque's describe lists for one of the fake vendor's apps (sheets, desk, mail or billing), "+
 		"asked as the test account's setup agent; it holds when that is exactly the operations planque reviewed for the app. Needs E2E_KIFF_SESSION, E2E_PHONE_KEY, E2E_SETUP_KEY and E2E_VENDOR")
 	fs.BoolVar(&cfg.keepEarlier, "keep-earlier", false, "don't end earlier runs' grants as the run starts: another process of this run ended them "+
@@ -803,13 +806,21 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	if cfg.route {
 		required = map[string]string{} // nothing reaches the account
 	}
-	maps.Copy(required, modelKey)
+	if *benchReplay != "" {
+		// No model: the replay places references. The fake vendor's key is what its apps take.
+		required["E2E_DESK_KEY"] = cfg.deskKey
+	} else {
+		maps.Copy(required, modelKey)
+	}
 	for name, v := range required {
 		if v == "" {
 			return fmt.Errorf("%s is required", name)
 		}
 	}
 	t := &test{cfg: cfg, out: stdout, hc: &http.Client{Timeout: 60 * time.Second}, run: time.Now().UTC().Format("0102-1504")}
+	if *benchReplay != "" {
+		return runBenchReplay(ctx, t, *benchReplay)
+	}
 	if cfg.people {
 		// Its refunds go to the fake vendor, on charges named for the run: never
 		// to a Stripe account, where they could reach someone's real charges.
@@ -1005,6 +1016,8 @@ type test struct {
 	tafName, tafJob string
 	// cleaned: cleanup ran; it runs once.
 	cleaned bool
+	// replayConversation is the chat tafs cloud's check is shown in a -bench-replay run, which has no chat.
+	replayConversation []session.Event
 }
 
 // logf is a detail of a step: in the log for a run by hand only (see
@@ -3135,14 +3148,29 @@ func coversTheJob(g grant) error {
 	return nil
 }
 
+// fakeRoot is the fake vendor's own address from a leg's server address, and the copy the leg runs on: without
+// "/mcp", and without the copy a parallel group runs on ("/i/2" is copy "2"; "" the vendor at its own address). The
+// fake serves its call record only at its root, one store for every copy, and lists one copy's calls by it.
+func fakeRoot(vendor string) (root, copy string) {
+	base := strings.TrimSuffix(strings.TrimRight(vendor, "/"), "/mcp")
+	if i := strings.LastIndex(base, "/i/"); i >= 0 {
+		if n := base[i+3:]; n != "" && strings.Trim(n, "0123456789") == "" {
+			return base[:i], n
+		}
+	}
+	return base, ""
+}
+
 // vendorCalls are the tools/call the fake vendor ran, one line each.
 func (t *test) vendorCalls(ctx context.Context) ([]string, error) {
 	if t.cfg.vendorToken == "" {
 		return nil, errors.New("E2E_VENDOR_TOKEN is needed to check what the vendor received")
 	}
-	c := &client{Base: strings.TrimSuffix(strings.TrimRight(t.cfg.vendor, "/"), "/mcp"), HTTP: t.hc,
+	root, copy := fakeRoot(t.cfg.vendor)
+	c := &client{Base: root, HTTP: t.hc,
 		Auth: func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer "+t.cfg.vendorToken) }}
-	a, err := c.Do(ctx, http.MethodGet, "/fake/calls", nil)
+	// Only this leg's copy's calls: runs side by side refund the same fixture charges.
+	a, err := c.Do(ctx, http.MethodGet, "/fake/calls?copy="+url.QueryEscape(copy), nil)
 	if err != nil || a.Err() != nil {
 		return nil, fmt.Errorf("reading the vendor's calls: %v %v", err, a.Err())
 	}
