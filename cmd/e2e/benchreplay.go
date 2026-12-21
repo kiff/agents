@@ -9,7 +9,7 @@ import (
 	"github.com/kiff/agents/eval/bench"
 )
 
-// The benchmark's replay (PM 7890954163, owner d-2026-12-20-owner-06-contract-tests applied to every task): each
+// The benchmark's replay, a contract test for every task: each
 // task's reference Cards are placed on the test stack with no Coach turn, through the same path a person's setup
 // takes (the -proof path: connect, draft with a chat that quotes the brief, tafs cloud's check, the phone's approval,
 // KIFF's confirm), read back as KIFF serves them, and its planted calls fired. A task that fails there can never pass

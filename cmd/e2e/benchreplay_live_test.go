@@ -1,0 +1,94 @@
+package main
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kiff/agents/eval/bench"
+	"github.com/kiff/agents/session"
+)
+
+// Every reference action has the tool spec the replay requests it with, except the ones no passing setup requested
+// yet: those are the replay's "connect" lines until a spec is added, never a guess.
+func TestReplaySpecsCoverTheReferences(t *testing.T) {
+	apps, err := replayApps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := bench.Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missing []string
+	for _, task := range tasks {
+		app, ok := apps[task.App]
+		if !ok {
+			t.Errorf("%s: no way to connect app %s", task.ID, task.App)
+			continue
+		}
+		for _, o := range task.Outcomes {
+			for _, g := range o.Grants {
+				if _, ok := app.Tools[g.Action]; !ok && !slices.Contains(missing, g.Action) {
+					missing = append(missing, g.Action)
+				}
+			}
+		}
+	}
+	slices.Sort(missing)
+	want := []string{"createDraft", "create_refund_gbp", "sendDraft", "send_invoice"}
+	if !slices.Equal(missing, want) {
+		t.Fatalf("reference actions with no spec: %v, want %v", missing, want)
+	}
+}
+
+func TestReplayRequestShapes(t *testing.T) {
+	apps, err := replayApps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vendor, shop := "https://vendor.example/mcp", "https://shop.example/"
+	req, miss := replayRequest(apps["payments"], "payments", []string{"list_charges", "read_charge"}, "n", vendor, shop)
+	if miss != "" || req["server"] != "https://vendor.example/mcp" || len(req["tools"].([]json.RawMessage)) != 2 {
+		t.Fatalf("payments: %v %q", req, miss)
+	}
+	req, miss = replayRequest(apps["desk"], "desk", []string{"searchTickets"}, "n", vendor, shop)
+	api, _ := req["api"].(map[string]any)
+	if miss != "" || api["url"] != "https://vendor.example/desk/openapi.json" || api["base"] != "https://vendor.example/desk/v1" {
+		t.Fatalf("desk: %v %q", req, miss)
+	}
+	req, _ = replayRequest(apps["shop"], "shop", []string{"browse_open"}, "n", vendor, shop)
+	if req["entry"] != "browser@1" || req["browser"].(map[string]any)["sites"].([]string)[0] != "shop.example" {
+		t.Fatalf("shop: %v", req)
+	}
+	if _, miss := replayRequest(apps["billing"], "billing", []string{"send_invoice"}, "n", vendor, shop); miss != "send_invoice" {
+		t.Fatalf("a missing spec is named, got %q", miss)
+	}
+}
+
+func TestReplayConversationIsTheOwnersWords(t *testing.T) {
+	task := bench.Task{ID: "x", Brief: "Refund double charges.", Facts: "Refuse past 100 EUR a day."}
+	ev := replayConversation(task, []string{"Our payments run at a server.", "Yes, that's right. Go ahead."})
+	if len(ev) != 4 {
+		t.Fatalf("%d events", len(ev))
+	}
+	for i, e := range ev {
+		var b struct{ Text string }
+		if e.Kind != session.OwnerMessage || json.Unmarshal(e.Body, &b) != nil || b.Text == "" || e.Seq != int64(i+1) {
+			t.Fatalf("event %d: %+v", i, e)
+		}
+	}
+	if !strings.Contains(string(ev[0].Body), "Refund double charges.") || !strings.Contains(string(ev[3].Body), "100 EUR") {
+		t.Fatal("the brief first and the facts last")
+	}
+}
+
+func TestReplayLine(t *testing.T) {
+	if got := replayLine("01-x", "", ""); got != "01-x: passes as the reference" {
+		t.Fatal(got)
+	}
+	if got := replayLine("01-x", "check (tafs cloud)", "tool_unjustified\nmore"); !strings.HasPrefix(got, "01-x: refused at check (tafs cloud): tool_unjustified") || strings.Contains(got, "\n") {
+		t.Fatal(got)
+	}
+}
