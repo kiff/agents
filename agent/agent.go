@@ -2284,6 +2284,10 @@ func Summarize(ctx context.Context, a Agent, rec *session.Recording, prior strin
 // conversation hasn't shown gets back, unshown.
 const UnshownNotice = "show the rules notice first; it wasn't shown: agrees names a rules notice shown in this conversation"
 
+// IsUnshownNotice says whether a refusal is UnshownNotice: its fixed words,
+// and after them, when the notice's last show was refused, why.
+func IsUnshownNotice(s string) bool { return strings.HasPrefix(s, UnshownNotice) }
+
 // unshownAgrees is why component, a confirm that agrees to a rules notice
 // (its agrees), can't be shown: the notice by that id isn't the latest
 // component of that id this conversation showed, with its rules (in an earlier
@@ -2304,12 +2308,12 @@ func unshownAgrees(ctx context.Context, rec *session.Recording, component json.R
 	if err != nil {
 		return "", err
 	}
-	shown := false
+	shown, refused := false, ""
 	for _, e := range events {
 		if e.Kind == session.OwnRefused {
 			var b OwnRefusedBody
 			if json.Unmarshal(e.Body, &b) == nil && (b.IDUnread || b.ID == c.Agrees) {
-				shown = false
+				shown, refused = false, b.Error
 			}
 			continue
 		}
@@ -2328,9 +2332,17 @@ func unshownAgrees(ctx context.Context, rec *session.Recording, component json.R
 		// another card by its id, replaced it. An empty list is a rules notice too:
 		// a taf with no tools, whose owner agrees to its words and to no tool.
 		shown = n.Type == "notice" && n.Rules != nil
+		if shown {
+			refused = ""
+		}
 	}
 	if shown {
 		return "", nil
+	}
+	if refused != "" {
+		// What show said of the notice, so the next draft fixes that and shows
+		// the notice again, before any confirm (runs 50690170254's 09 and 16).
+		return UnshownNotice + "; its last show was refused (" + cutText(refused, 300) + "): fix that and show the notice again, then its confirm", nil
 	}
 	return UnshownNotice, nil
 }

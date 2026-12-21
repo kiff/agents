@@ -178,6 +178,8 @@ func TestNothingAsksToAgreeAgainAfterOtherAppFirst(t *testing.T) {
 	approval := ev(session.Component, map[string]any{"type": "approval", "id": "a2", "grant": "grt_sh"})
 	withDraft := ev(session.Component, map[string]any{"type": "approval", "id": "a3", "grant": "grt_mb", "draft": "drf_9"})
 	unshown := ev(session.OwnRefused, agent.OwnRefusedBody{Tool: "show", Error: agent.UnshownNotice})
+	// The same refusal, saying why the notice's last show was refused, is still one.
+	unshownWhy := ev(session.OwnRefused, agent.OwnRefusedBody{Tool: "show", Error: agent.UnshownNotice + "; its last show was refused (rule 1: line is 1 to 300 characters): fix that and show the notice again, then its confirm"})
 	plain := ev(session.Component, map[string]any{"type": "notice", "id": "info", "text": "Connected"})
 	// A later answer asking for the rules again (rules_missing): @66 lets the notice and its confirm come after it.
 	rulesAgain := ev(session.OwnerMessage, agent.TextBody{Text: `[approval a3] failed: the rules the owner agreed say nothing of "send_email", a write the draft covers, so what happens past its limit was never agreed. Show the rules again with "send_email" in them, then draft it again.`})
@@ -190,6 +192,7 @@ func TestNothingAsksToAgreeAgainAfterOtherAppFirst(t *testing.T) {
 		"the approvals in its order":           {[]session.Event{notice, confirm, answer, approval, withDraft}, true, 0},
 		"a notice and its confirm again":       {[]session.Event{notice, confirm, answer, notice, confirm, approval, withDraft}, true, 2},
 		"run 2: a confirm on a notice unshown": {[]session.Event{notice, confirm, answer, unshown, approval, withDraft}, true, 1},
+		"its refusal saying why":               {[]session.Event{notice, confirm, answer, unshownWhy, approval, withDraft}, true, 1},
 		"a notice with no rules after it":      {[]session.Event{notice, confirm, answer, plain, approval, withDraft}, true, 0},
 		"never came":                           {[]session.Event{notice, confirm, approval, withDraft}, false, 0},
 		"rules asked again later":              {[]session.Event{notice, confirm, answer, approval, rulesAgain, notice, confirm, withDraft}, true, 0},
