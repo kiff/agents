@@ -346,7 +346,20 @@ func sortGrants(gs []Grant) {
 
 func grantKey(g Grant) string {
 	return strings.Join([]string{g.OnExceed, g.Gate, g.GateWhy, g.GateElse, strings.Join(slices.Sorted(slices.Values(g.Opens)), ","),
-		amountString(g.PerCall), strings.Join(totalStrings(g.Totals), "|"), purchaseString(g.Purchase)}, "\x00")
+		amountString(g.PerCall), strings.Join(totalStrings(g.Totals), "|"), purchaseString(waysAsWanted(nil, g.Purchase))}, "\x00")
+}
+
+// waysAsWanted is got as the reference grades it: the pay ways are Coach's to pick for the job and show on the Card,
+// not the person's, so where the reference's rule names none, the ways got holds aren't compared. Every other field
+// is, and ways a reference names are compared as it names them. With no reference rule (a Card's sort key), the ways
+// are left out too, so two Cards match by what the person chose.
+func waysAsWanted(want, got *Purchase) *Purchase {
+	if got == nil || (want != nil && len(want.Ways) > 0) {
+		return got
+	}
+	c := *got
+	c.Ways = nil
+	return &c
 }
 
 func grantDiffs(action string, want, got Grant) []string {
@@ -372,7 +385,7 @@ func grantDiffs(action string, want, got Grant) []string {
 	if !slices.Equal(wo, gopen) {
 		d = append(d, fmt.Sprintf("%s: opens %v, want %v", action, gopen, wo))
 	}
-	if a, b := purchaseString(want.Purchase), purchaseString(got.Purchase); a != b {
+	if a, b := purchaseString(want.Purchase), purchaseString(waysAsWanted(want.Purchase, got.Purchase)); a != b {
 		d = append(d, fmt.Sprintf("%s: purchase %s, want %s", action, b, a))
 	}
 	if a, b := amountString(want.PerCall), amountString(got.PerCall); a != b {
