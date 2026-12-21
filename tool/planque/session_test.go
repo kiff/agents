@@ -3,7 +3,10 @@ package planque_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kiff/agents/run"
@@ -64,5 +67,46 @@ func TestARequestCarriesTheRunnersSessionNeverTheModels(t *testing.T) {
 	seenMu.Unlock()
 	if strings.Contains(last, `"session"`) {
 		t.Errorf("a session planque wouldn't take was sent: %s", last)
+	}
+}
+
+// Listing the grants it asked for, Setup names the runner's chat, so planque marks each one this chat asked
+// (asked_here). Never a session the model writes, and none with no run or one planque wouldn't take; a taf's own
+// list (grants {agent}) is by its agent, as before.
+func TestAskedGrantsNameTheRunnersChat(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.Method+" "+r.URL.RequestURI())
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"grants":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+	last := func(ctx context.Context, in string) string {
+		t.Helper()
+		if _, err := tl.Call(ctx, json.RawMessage(in)); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return asked[len(asked)-1]
+	}
+	inChat := run.WithRef(context.Background(), run.Ref{Session: "ses_chat01", Run: "run_1"})
+	if got := last(inChat, `{"action":"grants","session":"ses_model"}`); !strings.Contains(got, "/asked-grants?session=ses_chat01") {
+		t.Errorf("in a chat: %s", got)
+	}
+	for name, ctx := range map[string]context.Context{
+		"no run":                    context.Background(),
+		"a session planque refuses": run.WithRef(context.Background(), run.Ref{Session: "not an id", Run: "run_2"}),
+	} {
+		if got := last(ctx, `{"action":"grants","session":"ses_model"}`); strings.Contains(got, "session=") {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	if got := last(inChat, `{"action":"grants","agent":"refunds-a1"}`); strings.Contains(got, "session=") || !strings.Contains(got, "/agents/refunds-a1/grants") {
+		t.Errorf("a taf's own list: %s", got)
 	}
 }

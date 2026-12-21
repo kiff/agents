@@ -276,6 +276,12 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// With no agent, every connection it asked for, each naming its agent:
 		// a Setup that lost a taf's agent id finds it again (kiff/planque#49).
 		at := "/v1/accounts/" + url.PathEscape(t.tenant) + "/asked-grants"
+		// The runner's chat, never the model's: planque marks each grant this
+		// chat asked for (asked_here), so Setup tells the person what it asked
+		// here apart from what another chat asked.
+		if ref, ok := run.RefFrom(ctx); ok && sessionShape.MatchString(ref.Session) {
+			at += "?session=" + url.QueryEscape(ref.Session)
+		}
 		if in.Agent != "" {
 			if !pathSafe(in.Agent) {
 				return tool.Result{Text: "grants takes the taf's agent id, or none for every connection you asked for", IsError: true}, nil
