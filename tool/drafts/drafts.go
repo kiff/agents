@@ -54,9 +54,10 @@ type grantLister interface {
 // before then, or naming a tool by its vendor's name (browse_act for
 // browse_act_4vxj), is refused as an action not declared, and the model
 // retried with guessed names (12 Dec: three drafts before the owner's Chrome
-// connection was approved). A Card drafted before connect also carries no
-// total of the model's own: KIFF adds its count once the tools are known, and
-// the model asked the person for a daily figure (21 Dec, bench 01). Decided by
+// connection was approved). The model makes up no total of its own: KIFF adds
+// its count to a Card that only reads, and a total KIFF still finds missing is
+// the owner's to set (21 Dec, bench 01: the model asked the person for a daily
+// figure on a reads Card). Decided by
 // planque's grant states and tool names,
 // never by KIFF's words; empty when every action is a connected tool, or
 // planque can't say.
@@ -119,7 +120,7 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 	var b strings.Builder
 	if len(early) > 0 {
 		fmt.Fprintf(&b, " %s %s on a connection that isn't connected yet: it waits for the owner, and KIFF knows a connection's tools only once it's connected. "+
-			"Show the owner its approval first, then draft the Cards once it's connected, with no total of your own: KIFF adds its own count then, and the owner is never asked for one.", strings.Join(early, ", "), isAre(len(early)))
+			"Show the owner its approval first, then draft the Cards once it's connected. Don't make up a total of your own: KIFF adds its own count to a Card that only reads. If KIFF then says a Card bounds nothing, its total is the owner's to set, so ask them for it.", strings.Join(early, ", "), isAre(len(early)))
 	}
 	if len(ended) > 0 {
 		fmt.Fprintf(&b, " %s %s on a connection that won't connect as it is (%s): KIFF won't know its tools. "+
