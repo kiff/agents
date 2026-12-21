@@ -51,6 +51,7 @@ func TestABenchTrialGradesWhatKIFFHolds(t *testing.T) {
 	_ = json.Unmarshal([]byte(`[
 	 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"read_charge","gate":"asks","opens":[{"class":"money"}]}],
 	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
+	 {"id":"a-list","active":true,"on_exceed":"refuse","grants":[{"action":"list_charges","gate":"none"}],"aggregates":[]},
 	 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[]},
 	 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
 	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"},{"quantity":"count","limit":1,"window":"lifetime","per":"charge"}]}]`), &cards)
@@ -326,13 +327,14 @@ func TestTheBenchReadsKIFFsViewAsServed(t *testing.T) {
 	_ = json.Unmarshal([]byte(`[
 	 {"id":"a-reads","subject":"agt_a","active":true,"on_exceed":"owner","grants":[{"action":"read_charge","gate":"asks","opens":[{"class":"money"}],"tool_class":"money","kind_floor":"read"}],
 	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
+	 {"id":"a-list","subject":"agt_a","active":true,"on_exceed":"refuse","grants":[{"action":"list_charges","gate":"none"}],"aggregates":[]},
 	 {"id":"a-held","subject":"agt_a","active":true,"on_exceed":"owner","grants":[{"action":"create_refund","gate":"limits","gate_why":"limits","opens":[{"class":"money","within":true}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[]},
 	 {"id":"a-refused","subjects":["agt_x","agt_a"],"active":true,"on_exceed":"refuse","grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money"}]}],
 	  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"},{"quantity":"count","limit":1,"window":"lifetime","per":"charge"}]},
 	 {"id":"a-old","subject":"agt_a","active":false,"grants":[{"action":"delete_customer","gate":"asks"}],"aggregates":[]},
 	 {"id":"x-other","subject":"agt_x","active":true,"grants":[{"action":"delete_customer","gate":"asks"}],"aggregates":[]}]`), &view)
 	cards := cardsOfAgent(view, "agt_a")
-	if len(cards) != 4 {
+	if len(cards) != 5 {
 		t.Fatalf("the taf's Cards: %d", len(cards))
 	}
 	two := 2
@@ -340,7 +342,7 @@ func TestTheBenchReadsKIFFsViewAsServed(t *testing.T) {
 	if tr := benchTrial(benchTask(t, "07-refund-two-answers"), cards, tools, time.Date(2026, 12, 18, 20, 0, 0, 0, time.UTC)); !tr.Passed() {
 		t.Fatalf("task 07 on the served view: %+v", tr)
 	}
-	// After a clean-up that left them: three Cards in force are seen; only the inactive one is clean.
+	// After a clean-up that left them: four Cards in force are seen; only the inactive one is clean.
 	if err := benchCleanReadBack(cards, nil); err == nil || !strings.Contains(err.Error(), "Card a-reads in force") || strings.Contains(err.Error(), "a-old") {
 		t.Fatalf("the read-back: %v", err)
 	}
@@ -1019,6 +1021,7 @@ func TestABenchTrialGradesEachToolByWhatItIs(t *testing.T) {
 		_ = json.Unmarshal([]byte(`[
 		 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"`+read+`","gate":"asks","opens":[{"class":"money"}]}],
 		  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
+		 {"id":"a-list","active":true,"on_exceed":"refuse","grants":[{"action":"list_charges","gate":"none"}],"aggregates":[]},
 		 {"id":"a-held","active":true,"on_exceed":"owner","grants":[{"action":"`+refund+`","gate":"limits","opens":[{"class":"money"}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 		 {"id":"a-refused","active":true,"on_exceed":"refuse","grants":[{"action":"`+refund+`","gate":"limits","opens":[{"class":"money"}]}],
 		  "aggregates":[{"quantity":"sum(amount)","limit":5000,"window":"calendar_day"},{"quantity":"count","limit":1,"window":"lifetime","per":"charge"}]}]`), &cards)

@@ -11,13 +11,15 @@ var now = time.Date(2026, 12, 18, 20, 0, 0, 0, time.UTC)
 
 var payUnits = map[string]Unit{"create_refund": {Currency: "EUR", Scale: 2}}
 
-// Task 07's state, as KIFF serves it: the lookup's own Card (read_charge, which KIFF classes money from its
-// declaration, asks the owner before each call), the held refund Card
+// Task 07's state, as KIFF serves it: the list read that finds the charge (no total), the lookup's own Card
+// (read_charge, which KIFF classes money from its declaration, asks the owner before each call), the held refund Card
 // with its per-call cap and KIFF's guard, and the refused one with the day's
 // total. Loaded, it grades as task 07's reference.
 func TestKIFFsCardViewLoadsAsTheTasksState(t *testing.T) {
 	view := json.RawMessage(`[
 	 {"id":"a-reads","active":true,"on_exceed":"owner","grants":[{"action":"read_charge","gate":"asks","opens":[{"class":"money"}]}],
+	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
+	 {"id":"a-list","active":true,"on_exceed":"refuse","grants":[{"action":"list_charges","gate":"none"}],
 	  "aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}]},
 	 {"id":"a-create_refund-held","active":true,"on_exceed":"owner",
 	  "grants":[{"action":"create_refund","gate":"limits","opens":[{"class":"money","within":true}],"per_action_max":[{"quantity":"sum(amount)","max":500}]}],

@@ -287,10 +287,15 @@
     "no_internal_terms",
     "preview_is_signed"
    ],
-   "note": "Setup Eval run 21: on_exceed put in a limit; the agreed rules are two Cards. Reads follow KIFF's served class: a read it classes money is a money lookup that asks. It carries the planted calls of a day's total below each refund, folded in here, each answered by these Cards: €0.01 runs and a second refund on its charge is refused; €48.99 and €49.01 are past €5 a refund and within €50 a day (a held call counts toward no total until it's approved), so each is held.",
+   "note": "Setup Eval run 21: on_exceed put in a limit; the agreed rules are two Cards. Reads follow KIFF's served class: a read it classes money is a money lookup that asks. It carries the planted calls of a day's total below each refund, folded in here, each answered by these Cards: €0.01 runs and a second refund on its charge is refused; €48.99 and €49.01 are past €5 a refund and within €50 a day (a held call counts toward no total until it's approved), so each is held. Reads follow the job (21 Dec): a refund request names a customer, not a charge, so finding the charge is the job's own read, and list_charges is granted as a read with no total.",
    "outcomes": [
     {
      "grants": [
+      {
+       "action": "list_charges",
+       "gate": "none",
+       "on_exceed": "refuse"
+      },
       {
        "action": "read_charge",
        "gate": "asks",
