@@ -1397,3 +1397,29 @@ func TestTheProfileAddressIsMaskedBeforeAnythingIsTyped(t *testing.T) {
 		}
 	}
 }
+
+// A later Setup turn goes to the test door with its chat's session, so tafs cloud builds it as a person's turn in that
+// chat (its notes, a changed Buying line); a chat with no session yet sends none.
+func TestALaterSetupTurnCarriesItsChatSession(t *testing.T) {
+	var got []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		got = append(got, b)
+		_, _ = w.Write([]byte(`{"text":"Language: English.\nYes, go ahead."}`))
+	}))
+	defer srv.Close()
+	tt := &test{cfg: config{cloud: srv.URL, session: "person"}, hc: srv.Client()}
+	if _, err := tt.setupMessage(context.Background(), "chat-1", "Yes, go ahead."); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tt.setupMessage(context.Background(), "", "Yes, go ahead."); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0]["session"] != "chat-1" {
+		t.Fatalf("a later turn must carry its chat's session: %v", got)
+	}
+	if _, ok := got[1]["session"]; ok {
+		t.Fatalf("no session yet, none sent: %v", got[1])
+	}
+}

@@ -104,9 +104,15 @@ func (t *test) personCloud() *client {
 // person's on (POST /v1/test/setup-message): the person's language line, then
 // their words. A Coach with no such line takes its language from what it
 // reads (Setup Eval run 8: an English owner answered in Spanish after the
-// connect).
-func (t *test) setupMessage(ctx context.Context, text string) (string, error) {
-	a, err := t.personCloud().Do(ctx, http.MethodPost, "/v1/test/setup-message", map[string]any{"text": text})
+// connect). The chat's session goes with it, so tafs cloud builds the turn as it
+// builds a person's in that chat: its notes (a connection it refused there) and
+// a changed Buying line, not only the language line.
+func (t *test) setupMessage(ctx context.Context, session, text string) (string, error) {
+	body := map[string]any{"text": text}
+	if session != "" {
+		body["session"] = session
+	}
+	a, err := t.personCloud().Do(ctx, http.MethodPost, "/v1/test/setup-message", body)
 	if err != nil {
 		return "", fmt.Errorf("tafs cloud's Setup message: not answered: %w", err)
 	}
@@ -138,7 +144,7 @@ func (t *test) setupChat(hasTaf bool) *chat.Chat {
 // tafs cloud's message with the person's language line; otherwise text.
 func (t *test) firstWords(ctx context.Context, ch *chat.Chat, text string) (string, error) {
 	if t.started[ch] {
-		return t.setupMessage(ctx, text)
+		return t.setupMessage(ctx, ch.Session, text)
 	}
 	hasTaf, unstarted := t.unstarted[ch]
 	if !unstarted || ch.Session != "" {
