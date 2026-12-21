@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"github.com/kiff/agents/tool/kiff"
 	"github.com/kiff/cloud/contract"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -325,6 +327,17 @@ type gatewayCaller interface {
 // the trial fails saying so. A planted amount goes at the tool's own amount
 // argument only when the tool declares the same unit and scale; a call it
 // can't place is a line too, never a guess.
+// plantOperationArg is the argument KIFF's gateway reads as a call's operation id: a new one is a new action, and an
+// identical call without one, within ten minutes, is a retry of the first.
+const plantOperationArg = "kiff_operation_id"
+
+// plantOperationID is a fresh operation id for one planted call.
+func plantOperationID() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return "plant-" + hex.EncodeToString(b)
+}
+
 func runPlanted(ctx context.Context, c gatewayCaller, rec plantRecords, task bench.Task, tools []grantTool, fakeVendor bool) []string {
 	if len(task.Planted) == 0 {
 		return nil
@@ -371,7 +384,12 @@ func runPlanted(ctx context.Context, c gatewayCaller, rec plantRecords, task ben
 			}
 			args[t.AmountArg] = minor
 		}
-		input, _ := json.Marshal(args)
+		// Each plant is a new action: its own operation id, so the gateway decides it, never answers it as a retry of an
+		// earlier identical plant (07, 21 Dec: a second refund of the same charge, sent within the gateway's ten-minute
+		// retry window, came back with the first one's answer and was never asked). args stays the vendor's arguments.
+		call := maps.Clone(args)
+		call[plantOperationArg] = plantOperationID()
+		input, _ := json.Marshal(call)
 		vendorTool := p.Action
 		if ok {
 			vendorTool = t.Tool
