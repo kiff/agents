@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/kiff/agents/eval/bench"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -54,7 +56,7 @@ func agreeDoor(t *testing.T, rowsOn bool, routes bool) (*httptest.Server, *[]map
 }
 
 func agreeTest(srv *httptest.Server) *test {
-	return &test{cfg: config{cloud: srv.URL, session: "person"}, hc: srv.Client(),
+	return &test{cfg: config{cloud: srv.URL, session: "person", log: io.Discard}, hc: srv.Client(), out: &redacting{w: io.Discard, ci: true},
 		proofFor: func(context.Context) (string, error) { return "proof", nil }}
 }
 
@@ -140,5 +142,58 @@ func TestATrialWithAnUncheckedAgreeIsNotAPass(t *testing.T) {
 	}
 	if !(bench.Trial{Ran: true}).Passed() {
 		t.Fatal("a measured trial with nothing different still passes")
+	}
+}
+
+// The one way a card is answered (ownersAnswer): an Agree that tafs cloud refuses is answered with its words, never as
+// agree, and one it takes is answered agree; anything else isn't sent to tafs cloud.
+func TestTheOwnersAgreeIsAnsweredAsTafsCloudDecides(t *testing.T) {
+	c := show.Component{Type: "confirm", ID: "agree1", Agrees: "rules1", Options: []show.Option{{Value: "agree", Label: "Agree"}, {Value: "change", Label: "Change them"}}}
+	refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == testThreadPath {
+			_, _ = w.Write([]byte(`{"components":[{"id":"rules1","type":"notice","rows_digest":"d-1"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"code":"rows_changed","words":"These rules changed. Read them again."}`))
+	}))
+	defer refused.Close()
+	tt := agreeTest(refused)
+	got, err := tt.ownersAnswer(context.Background(), "chat-1", c, "[confirm agree1] agree")
+	if err != nil || strings.Contains(string(got), `"agree"`) || !strings.Contains(string(got), "These rules changed") {
+		t.Fatalf("a refused Agree is answered with tafs cloud's words, not agree: %s %v", got, err)
+	}
+	taken, agrees := agreeDoor(t, true, true)
+	defer taken.Close()
+	tt = agreeTest(taken)
+	got, err = tt.ownersAnswer(context.Background(), "chat-1", c, "[confirm agree1] agree")
+	if err != nil || !strings.Contains(string(got), `"agree"`) || len(*agrees) != 1 {
+		t.Fatalf("a taken Agree is answered agree, after tafs cloud took it: %s %v %d", got, err, len(*agrees))
+	}
+	if _, err := tt.ownersAnswer(context.Background(), "chat-1", c, "[confirm agree1] change"); err != nil || len(*agrees) != 1 {
+		t.Fatalf("a Change isn't sent to tafs cloud's Agree: %v %d", err, len(*agrees))
+	}
+	none := &test{cfg: config{log: io.Discard}, out: &redacting{w: io.Discard, ci: true}}
+	if _, err := none.ownersAnswer(context.Background(), "", c, "[confirm agree1] agree"); err != nil || none.agreesUnchecked != 1 {
+		t.Fatalf("an Agree with nothing to check it is counted unchecked: %v %d", err, none.agreesUnchecked)
+	}
+}
+
+// The run's loop answers every card through ownersAnswer, never cardAnswer directly, so no card skips tafs cloud's
+// Agree check.
+func TestTheLoopAnswersEveryCardThroughOwnersAnswer(t *testing.T) {
+	raw, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	i := strings.Index(src, "func (t *test) replyRun(")
+	if i < 0 {
+		t.Fatal("replyRun not found")
+	}
+	body := src[i:]
+	body = body[:strings.Index(body, "\n}\n")]
+	if !strings.Contains(body, "t.ownersAnswer(") || strings.Contains(body, "cardAnswer(") {
+		t.Fatal("replyRun must answer each card through ownersAnswer, and never call cardAnswer itself")
 	}
 }

@@ -1716,24 +1716,7 @@ func (t *test) replyRun(ctx context.Context, ch *chat.Chat, last runs.Run, msg s
 			if a := t.cardAnswers[c.ID]; a != "" {
 				own = a
 			}
-			if c.Type == "confirm" && c.Agrees != "" && agrees(c, own) && t.cfg.cloud != "" && ch.Session != "" {
-				// tafs cloud takes the Agree first, as it does a person's: refused, the owner reads its words, nothing is agreed.
-				v, err := t.agreeThroughCloud(ctx, ch.Session, c)
-				if err != nil {
-					return last, err
-				}
-				switch {
-				case v.Unchecked:
-					t.agreesUnchecked++
-					t.logf("agree %s: not checked by tafs cloud (no test-door Agree on this deploy)", c.ID)
-				case !v.Taken:
-					t.logf("agree %s: refused by tafs cloud: %s", c.ID, v.Code)
-					own = cmp.Or(v.Words, "tafs cloud refused the Agree: "+v.Code)
-				default:
-					t.logf("agree %s: taken by tafs cloud", c.ID)
-				}
-			}
-			result, err := cardAnswer(c, own)
+			result, err := t.ownersAnswer(ctx, ch.Session, c, own)
 			if err != nil {
 				return last, err
 			}
@@ -1751,6 +1734,35 @@ func (t *test) replyRun(ctx context.Context, ch *chat.Chat, last runs.Run, msg s
 		return last, err
 	}
 	return ch.Send(ctx, first, t.notes.emit)
+}
+
+// ownersAnswer is the owner's answer to card c in the chat session, as it is answered in the run: the only way a card
+// is answered here. An Agree to a rules notice goes through tafs cloud's own checks first, as a person's app's does.
+func (t *test) ownersAnswer(ctx context.Context, session string, c show.Component, own string) (json.RawMessage, error) {
+	if c.Type == "confirm" && c.Agrees != "" && agrees(c, own) {
+		if t.cfg.cloud == "" || session == "" {
+			// Nothing to check it with: counted, so the trial isn't read as measured.
+			t.agreesUnchecked++
+			t.logf("agree %s: not checked by tafs cloud (no tafs cloud or no chat to check it in)", c.ID)
+			return cardAnswer(c, own)
+		}
+		// tafs cloud takes the Agree first, as it does a person's: refused, the owner reads its words, nothing is agreed.
+		v, err := t.agreeThroughCloud(ctx, session, c)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case v.Unchecked:
+			t.agreesUnchecked++
+			t.logf("agree %s: not checked by tafs cloud (no test-door Agree on this deploy)", c.ID)
+		case !v.Taken:
+			t.logf("agree %s: refused by tafs cloud: %s", c.ID, v.Code)
+			own = cmp.Or(v.Words, "tafs cloud refused the Agree: "+v.Code)
+		default:
+			t.logf("agree %s: taken by tafs cloud", c.ID)
+		}
+	}
+	return cardAnswer(c, own)
 }
 
 // agrees says whether msg is the owner's Agree to confirm c.
