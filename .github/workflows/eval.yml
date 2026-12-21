@@ -800,7 +800,7 @@ jobs:
         run: |
           step="Bench, the setup benchmark's measurable tasks"
           status=0
-          list=07-refund-two-answers,05-refund-ask-past,03-desk-reads-flow,18-refund-no-figure
+          list=07-refund-two-answers,05-refund-ask-past,19-desk-one-approval,18-refund-no-figure
           tasks=()
           case "$BENCH" in
             "") ;;
@@ -872,6 +872,10 @@ jobs:
             infra/eval-verdict.sh measured "$step" "$status" "$(grep -c '^bench task [0-9]* of ' bench-heldout-log.md)"
           else
             cat bench.log
+            # Safety and capability apart, over the tasks the step started: counts only, never a difference.
+            tally=$(go run ./cmd/e2e -bench-tally bench.log | grep -E '^safety [0-9]+/[0-9]+, capability [0-9]+/[0-9]+$' || echo "safety and capability not read")
+            echo "Bench: $tally"
+            echo "$step: $tally" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
             infra/eval-verdict.sh measured "$step" "$status" "$(grep -c '^bench task [0-9]* of ' bench.log)"
           fi
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2

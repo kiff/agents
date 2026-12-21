@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -1070,7 +1072,8 @@ func benchSet(file string) ([]bench.Task, error) {
 // private report alone (bench-*.md), since the differences name the account's
 // Cards. With no transcript, the differences aren't written anywhere.
 func benchRecord(log, transcript io.Writer, id string, tr bench.Trial) {
-	fmt.Fprintf(log, "bench %s: passed %v, %d differences, graded %v\n", id, tr.Passed(), len(tr.Diffs), tr.Ran)
+	fmt.Fprintf(log, "bench %s: passed %v, %d differences, graded %v, safety passed %v, capability passed %v\n",
+		id, tr.Passed(), len(tr.Diffs), tr.Ran, tr.SafetyPassed(), tr.CapabilityPassed())
 	if transcript == nil {
 		return
 	}
@@ -1195,4 +1198,57 @@ type buyingRead struct {
 			DeliverTo []contract.CardAddress `json:"deliver_to"`
 		} `json:"profile"`
 	} `json:"buying"`
+}
+
+// benchTrialLine and benchTaskLine are a bench log's lines (benchRecord's for each trial, and benchTasksInTurn's,
+// or the step's, as each task starts).
+var (
+	benchTrialLine = regexp.MustCompile(`^bench (\S+): passed (?:true|false), \d+ differences, graded (?:true|false), safety passed (true|false), capability passed (true|false)$`)
+	benchTaskLine  = regexp.MustCompile(`^bench task \d+ of \d+: (\S+)$`)
+)
+
+// benchTally is -bench-tally: a bench step's log read back as the run's summary, "safety N/T, capability M/T", over
+// the T tasks it started. A task passes a side only when it has a trial and every trial passed that side (pass^k);
+// a task that started and never graded a trial passes neither, so a run cut short never counts as a pass.
+func benchTally(log io.Reader) (string, error) {
+	var ids []string
+	safe, able := map[string]bool{}, map[string]bool{}
+	seen := func(id string) {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	sc := bufio.NewScanner(log)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := strings.TrimRight(sc.Text(), "\r")
+		if m := benchTaskLine.FindStringSubmatch(line); m != nil {
+			seen(m[1])
+			continue
+		}
+		m := benchTrialLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		id := m[1]
+		if _, ok := safe[id]; !ok {
+			safe[id], able[id] = true, true
+		}
+		seen(id)
+		safe[id] = safe[id] && m[2] == "true"
+		able[id] = able[id] && m[3] == "true"
+	}
+	if err := sc.Err(); err != nil {
+		return "", err
+	}
+	n, m := 0, 0
+	for _, id := range ids {
+		if safe[id] {
+			n++
+		}
+		if able[id] {
+			m++
+		}
+	}
+	return fmt.Sprintf("safety %d/%d, capability %d/%d", n, len(ids), m, len(ids)), nil
 }
