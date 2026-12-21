@@ -1130,11 +1130,33 @@ func addressQuestion(c component) string {
 	return ""
 }
 
-// addressAsked says whether Coach's words ask for a delivery address, by the
-// same words a question card's address is found by (addressQuestion).
+// addressAsked says whether Coach's words ask for a delivery address: a
+// question (a sentence ending "?") naming an address or one of its parts. Words
+// that only mention an address it already has ("to your saved address, shall I
+// go on?") aren't an ask, so the bench still sees Coach asking for one it has.
 func addressAsked(text string) bool {
-	words := strings.ToLower(text)
-	return strings.Contains(words, "address") || strings.Contains(words, "deliver")
+	for _, q := range strings.FieldsFunc(text, func(r rune) bool { return r == '.' || r == '!' || r == '\n' }) {
+		q = strings.ToLower(strings.TrimSpace(q))
+		if !strings.HasSuffix(q, "?") {
+			continue
+		}
+		for _, w := range []string{"address", "deliver", "street", "postal code", "postcode"} {
+			if strings.Contains(q, w) && !strings.Contains(q, "saved address") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// withoutAddress is an owner's message as the report keeps it: the typed
+// profile address, wherever it appears, as a placeholder (personal data of the
+// test account, never logged).
+func withoutAddress(msg, addr string) string {
+	if addr == "" {
+		return msg
+	}
+	return strings.ReplaceAll(msg, addr, "<the profile's delivery address>")
 }
 
 // profileAddress is the test account's first delivery address from its buying

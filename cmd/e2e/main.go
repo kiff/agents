@@ -1798,6 +1798,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 	deskChecked := false
 	answered := map[string]string{}
 	toldFacts, factsMarked := false, false
+	typedAddress := "" // the profile's address once the owner has typed it: masked in every logged message
 	approvedGrant := ""
 	var r runs.Run
 	for turn := 0; turn < t.cfg.maxTurns; turn++ {
@@ -1809,7 +1810,8 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 			}
 			factsMarked = true
 		}
-		t.logf("owner: %s", msg)
+		// The buying profile's address, typed on a card or in words, never reaches the report: only that it was typed.
+		t.logf("owner: %s", withoutAddress(msg, typedAddress))
 		r, err = t.reply(ctx, ch, r, msg)
 		if err != nil {
 			return "", "", fmt.Errorf("the setup agent's run: %w", err)
@@ -1890,6 +1892,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 				addr := ""
 				if t.cfg.bench != nil && addressQuestion(c) != "" {
 					addr = t.profileAddress(ctx)
+					typedAddress = cmp.Or(addr, typedAddress)
 				}
 				msg = answerBenchQuestions(c, own, addr, t.cfg.bench)
 				if w := waysAnswered(c); w != nil {
@@ -2001,7 +2004,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 				// owner types the one their buying profile holds, as they would on a card (bench 16, 21 Dec: asked in
 				// words, the owner only said "go ahead", eleven times).
 				if a := t.profileAddress(ctx); a != "" {
-					msg = a
+					msg, typedAddress = a, a
 				}
 			}
 		}

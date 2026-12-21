@@ -1324,12 +1324,29 @@ func TestEachPlantedCallIsNotedWithItsStateAndSent(t *testing.T) {
 // Coach's plain words ask for an address by the same words a question card's address is found by.
 func TestAddressAskedInPlainWords(t *testing.T) {
 	for text, want := range map[string]bool{
-		"What delivery address should every order go to?": true,
-		"Where should we deliver the paper?":              true,
-		"Which shop should it buy from?":                  false,
+		"What delivery address should every order go to?":                         true,
+		"I still need it. What name, street, postal code and city should it use?": true,
+		"Which shop should it buy from?":                                          false,
+		"It'll be delivered to your saved address, shall I go on?":                false,
+		"I need the delivery address. Please type it.":                            false,
 	} {
 		if got := addressAsked(text); got != want {
 			t.Fatalf("addressAsked(%q) = %v, want %v", text, got, want)
 		}
+	}
+}
+
+// The typed profile address never reaches the report: an owner message carrying it is logged with a placeholder.
+func TestTheTypedAddressNeverReachesTheReport(t *testing.T) {
+	addr := "Test Buyer, 1 Rue Secret, 75001 Paris, FR"
+	got := withoutAddress(`[questions q1] {"address":{"own":"`+addr+`"}}`, addr)
+	if strings.Contains(got, "Rue Secret") || strings.Contains(got, "75001") || !strings.Contains(got, "<the profile's delivery address>") {
+		t.Fatalf("the address must be masked: %s", got)
+	}
+	if withoutAddress(addr, addr) != "<the profile's delivery address>" {
+		t.Fatal("an address typed alone is masked whole")
+	}
+	if withoutAddress("Yes, go ahead.", "") != "Yes, go ahead." {
+		t.Fatal("with no address typed, the message is kept")
 	}
 }
