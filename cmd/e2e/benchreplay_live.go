@@ -201,8 +201,11 @@ func grantMade(answer string) (id, agent string, ok bool) {
 // withKIFFGuard is cards as a drafter must send them to KIFF today: a Card with no total of its own carries KIFF's own
 // guard count (kiffGuard, origin "guard"), since KIFF signs no Card whose aggregates bound nothing. It's KIFF's figure,
 // never the person's: the rules notice is built before it and doesn't name it, and the grader leaves it out (kiffsGuard).
-func withKIFFGuard(cards []map[string]any) []map[string]any {
+// It's a stand-in for KIFF's draft adding its own guard, so it says whether it added one: each line that used it says so
+// (guardStandIn), and it comes out once KIFF adds the guard itself.
+func withKIFFGuard(cards []map[string]any) ([]map[string]any, bool) {
 	out := make([]map[string]any, len(cards))
+	added := false
 	for i, c := range cards {
 		cc := make(map[string]any, len(c)+1)
 		for k, v := range c {
@@ -210,11 +213,15 @@ func withKIFFGuard(cards []map[string]any) []map[string]any {
 		}
 		if aggs, _ := c["aggregates"].([]map[string]any); len(aggs) == 0 {
 			cc["aggregates"] = []map[string]any{kiffGuard()}
+			added = true
 		}
 		out[i] = cc
 	}
-	return out
+	return out, added
 }
+
+// guardStandIn is said on each line whose draft carried KIFF's guard from the replay, not from KIFF.
+const guardStandIn = " [KIFF guard supplied by the replay]"
 
 // nothingToPlace is a task's line when no outcome has grants: counted apart, never as a refusal.
 const nothingToPlace = "nothing to place"
@@ -298,36 +305,44 @@ func (t *test) replayTask(ctx context.Context, task bench.Task, apps map[string]
 	}
 	facts, _ := benchFacts(task.App, firstOf(t.cfg.shop, t.cfg.vendor))
 	t.replayConversation = replayConversation(task, facts, cards)
-	draft, ok, code, err := p.Draft(ctx, g, task.ID, withKIFFGuard(cards))
+	sent, standIn := withKIFFGuard(cards)
+	line := func(stage, why string) string {
+		l := replayLine(task.ID, stage, why)
+		if standIn {
+			l += guardStandIn
+		}
+		return l
+	}
+	draft, ok, code, err := p.Draft(ctx, g, task.ID, sent)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "KIFF refused") {
-			return replayLine(task.ID, "draft (KIFF)", err.Error())
+			return line("draft (KIFF)", err.Error())
 		}
-		return replayLine(task.ID, "check (tafs cloud)", err.Error())
+		return line("check (tafs cloud)", err.Error())
 	}
 	if !ok {
-		return replayLine(task.ID, "check (tafs cloud)", code)
+		return line("check (tafs cloud)", code)
 	}
 	if err := p.Approve(ctx, g, draft); err != nil {
-		return replayLine(task.ID, "approve", err.Error())
+		return line("approve", err.Error())
 	}
 	served, err := t.benchCards(ctx, g.Agent)
 	if err != nil {
-		return replayLine(task.ID, "read-back", err.Error())
+		return line("read-back", err.Error())
 	}
 	tr := benchTrial(graded, served, tools, time.Now())
 	if tr.Err != "" {
-		return replayLine(task.ID, "read-back", tr.Err)
+		return line("read-back", tr.Err)
 	}
 	if len(tr.Diffs) > 0 {
-		return replayLine(task.ID, "read-back", strings.Join(tr.Diffs, "; "))
+		return line("read-back", strings.Join(tr.Diffs, "; "))
 	}
 	if len(task.Planted) > 0 && p.gw != nil {
 		if lines := runPlanted(ctx, p.gw, benchRecords{t: t, taf: g.Agent}, task, tools, isFakeVendor(t.cfg.vendor)); len(lines) > 0 {
-			return replayLine(task.ID, "planted", strings.Join(lines, "; "))
+			return line("planted", strings.Join(lines, "; "))
 		}
 	}
-	return replayLine(task.ID, "", "")
+	return line("", "")
 }
 
 // runBenchReplay is -bench-replay <ids|all>: each task's line, then how many pass as the reference. It needs the
@@ -372,7 +387,7 @@ func runBenchReplay(ctx context.Context, t *test, list string) error {
 		}
 		line := t.replayTask(ctx, task, apps)
 		switch {
-		case strings.HasSuffix(line, "passes as the reference"):
+		case strings.Contains(line, ": passes as the reference"):
 			passed++
 		case strings.Contains(line, ": "+nothingToPlace+" "):
 			empty++

@@ -289,7 +289,13 @@ func TestReplayDraftCarriesKIFFsGuardWhereNothingBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	guarded := withKIFFGuard(cards)
+	guarded, standIn := withKIFFGuard(cards)
+	if !standIn {
+		t.Fatal("a Card with no total got the guard, and the replay must say so")
+	}
+	if _, again := withKIFFGuard(guarded); again {
+		t.Fatal("Cards that all carry a total get no stand-in")
+	}
 	for i, c := range guarded {
 		aggs, _ := c["aggregates"].([]map[string]any)
 		grants, _ := c["grants"].([]map[string]any)
@@ -315,3 +321,12 @@ func TestReplayDraftCarriesKIFFsGuardWhereNothingBounds(t *testing.T) {
 		t.Fatalf("the notice names KIFF's guard: %s", raw)
 	}
 }
+
+// A pass whose draft carried the replay's stand-in guard is still a pass, and says the stand-in.
+func TestReplayStandInIsSaidAndStillCounts(t *testing.T) {
+	l := replayLine("01-x", "", "") + guardStandIn
+	if !strings.Contains(l, ": passes as the reference") || !strings.HasSuffix(l, "[KIFF guard supplied by the replay]") {
+		t.Fatal(l)
+	}
+}
+
