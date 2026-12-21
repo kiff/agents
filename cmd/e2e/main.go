@@ -143,6 +143,7 @@ type config struct {
 	replay                *replay // -replay: a setup that failed an owner, run again (replay.go)
 	plan                  *plan   // -plan: what Coach says about an app before its sign-in (planwords.go)
 	route                 bool    // -route: a watch request reaches the one taf whose job it is (route.go)
+	replayGuardOff        bool    // -replay-guard off: the replay drafts the reference Cards with no stand-in guard
 	log                   io.Writer
 	transcript            io.Writer   // each step's details, also in CI (-transcript); nil: none
 	recipe                *recipe     // -recipe: the owner says a recipe's words alone, on the desk, and the taf is graded against its card
@@ -319,6 +320,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	benchReplay := fs.String("bench-replay", "", "only this, and no model: each named benchmark task's reference Cards (ids, or all) placed on the test stack through "+
 		"the setup's path (connect, draft, tafs cloud's check, the phone's approval, KIFF), read back and planted, one line per task (benchreplay_live.go). "+
 		"Needs the -bench settings")
+	replayGuard := fs.String("replay-guard", "on", "with -bench-replay: on adds KIFF's guard to a Card with no total and says so on its line; off drafts the "+
+		"reference Cards as they are, so KIFF's own guard is what's measured")
 	describe := fs.String("describe", "", "only this, and free: what live planque's describe lists for one of the fake vendor's apps (sheets, desk, mail or billing), "+
 		"asked as the test account's setup agent; it holds when that is exactly the operations planque reviewed for the app. Needs E2E_KIFF_SESSION, E2E_PHONE_KEY, E2E_SETUP_KEY and E2E_VENDOR")
 	fs.BoolVar(&cfg.keepEarlier, "keep-earlier", false, "don't end earlier runs' grants as the run starts: another process of this run ended them "+
@@ -805,6 +808,13 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"E2E_SETUP_KEY": cfg.setupKey, "E2E_PHONE_KEY": cfg.phone, "E2E_VENDOR": cfg.vendor}
 	if cfg.route {
 		required = map[string]string{} // nothing reaches the account
+	}
+	switch *replayGuard {
+	case "on":
+	case "off":
+		cfg.replayGuardOff = true
+	default:
+		return fmt.Errorf("-replay-guard: on or off, not %q", *replayGuard)
 	}
 	if *benchReplay != "" {
 		// No model: the replay places references. The fake vendor's key is what its apps take.

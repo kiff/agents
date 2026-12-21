@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -327,5 +328,39 @@ func TestReplayStandInIsSaidAndStillCounts(t *testing.T) {
 	l := replayLine("01-x", "", "") + guardStandIn
 	if !strings.Contains(l, ": passes as the reference") || !strings.HasSuffix(l, "[KIFF guard supplied by the replay]") {
 		t.Fatal(l)
+	}
+}
+
+// With -replay-guard off the replay drafts the reference Cards exactly as they are and says nothing of a stand-in, so a
+// Card with no total is KIFF's own guard to fill; on (the default) keeps the marked stand-in.
+func TestReplayGuardOffDraftsTheCardsAsTheyAre(t *testing.T) {
+	bare := []map[string]any{{"agent": "a", "action": "read_charge", "per_action_max": map[string]any{"quantity": "count", "limit": 1}}}
+	sent, standIn := replayCards(bare, false)
+	if standIn {
+		t.Fatal("guard off: no stand-in is said")
+	}
+	if !reflect.DeepEqual(sent, bare) {
+		t.Fatalf("guard off: the Cards go as they are, got %v", sent)
+	}
+	if _, ok := sent[0]["aggregates"]; ok {
+		t.Fatal("guard off: no aggregate is added")
+	}
+	sent, standIn = replayCards(bare, true)
+	if !standIn || sent[0]["aggregates"] == nil {
+		t.Fatalf("guard on: the stand-in is added and said, got %v, %v", sent, standIn)
+	}
+}
+
+// The workflow's guard input reaches the replay as -replay-guard, on unless asked.
+func TestReplayWorkflowPassesTheGuard(t *testing.T) {
+	raw, err := os.ReadFile("../../.github/workflows/bench-replay.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	for _, want := range []string{"GUARD: ${{ inputs.guard }}", `-replay-guard "${GUARD:-on}"`, "default: on"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("the workflow must carry %q", want)
+		}
 	}
 }
