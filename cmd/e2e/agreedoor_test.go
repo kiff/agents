@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -195,5 +196,29 @@ func TestTheLoopAnswersEveryCardThroughOwnersAnswer(t *testing.T) {
 	body = body[:strings.Index(body, "\n}\n")]
 	if !strings.Contains(body, "t.ownersAnswer(") || strings.Contains(body, "cardAnswer(") {
 		t.Fatal("replyRun must answer each card through ownersAnswer, and never call cardAnswer itself")
+	}
+}
+
+// A confirm KIFF answers 409 (confirmed by another call) still leaves its Cards to this run's clean-up: the draft is read
+// back and, confirmed, its agent and Cards are kept as a run's own confirm keeps them.
+func TestAConflictingConfirmKeepsTheDraftsCardsForTheCleanUp(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/confirm"):
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"the draft is being confirmed, or was already confirmed"}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/me/agent-drafts/"):
+			_, _ = w.Write([]byte(`{"id":"d1","status":"confirmed","agent_id":"agt_x","card_ids":["c1","c2"]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	tt := &test{cfg: config{log: io.Discard}, out: &redacting{w: io.Discard, ci: true}, kiff: &client{Base: srv.URL, HTTP: srv.Client()}}
+	if err := tt.confirmDraft(context.Background(), "d1", "v1"); err == nil {
+		t.Fatal("the 409 is still the step's error")
+	}
+	if !slices.Equal(tt.cardIDs, []string{"c1", "c2"}) || !slices.Contains(tt.tafAgents, "agt_x") {
+		t.Fatalf("the confirmed draft's Cards and agent are kept for the clean-up: cards %v agents %v", tt.cardIDs, tt.tafAgents)
 	}
 }

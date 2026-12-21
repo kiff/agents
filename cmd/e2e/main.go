@@ -2268,11 +2268,29 @@ func (t *test) confirmDraft(ctx context.Context, draft, version string) error {
 	}
 	d, err := t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/"+draft+"/confirm", body)
 	if err != nil || d.Err() != nil {
+		if err == nil && d.Status == http.StatusConflict {
+			// Confirmed by another call (or being confirmed): what it made is still this run's, so the clean-up
+			// revokes it (bench run 50613035915 left a refund Card in force after this 409).
+			t.keepIfConfirmed(ctx, draft)
+		}
 		return fmt.Errorf("confirming the draft %s: %v %v", draft, err, d.Err())
 	}
 	confirmed()
 	t.keepConfirmed(draft, d.Body)
 	return nil
+}
+
+// keepIfConfirmed reads draft back and, if KIFF holds it confirmed, keeps what it made (its agent, its Cards) for the
+// run's clean-up, as a confirm the run made itself would.
+func (t *test) keepIfConfirmed(ctx context.Context, draft string) {
+	r, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(draft), nil)
+	if err != nil || r.Err() != nil {
+		t.logf("the draft's read-back after a conflicting confirm: %v %v", err, r.Err())
+		return
+	}
+	if r.Body["status"] == "confirmed" {
+		t.keepConfirmed(draft, r.Body)
+	}
 }
 
 // keepConfirmed records a draft KIFF confirmed, from its answer: the draft, its agent for the sweep, and its Cards.
