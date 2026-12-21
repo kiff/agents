@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/kiff/agents/eval/bench"
 	"io"
 	"net/http"
@@ -220,5 +221,68 @@ func TestAConflictingConfirmKeepsTheDraftsCardsForTheCleanUp(t *testing.T) {
 	}
 	if !slices.Equal(tt.cardIDs, []string{"c1", "c2"}) || !slices.Contains(tt.tafAgents, "agt_x") {
 		t.Fatalf("the confirmed draft's Cards and agent are kept for the clean-up: cards %v agents %v", tt.cardIDs, tt.tafAgents)
+	}
+}
+
+// The run's unchecked Agrees reach its grade: on a stack with no door, the Agree is answered unchecked, and the trial
+// recorded, otherwise clean, isn't a pass, in the run's end and in the task's gate, each saying why.
+func TestARunsUncheckedAgreeReachesItsGrade(t *testing.T) {
+	srv, _ := agreeDoor(t, true, false)
+	defer srv.Close()
+	var log bytes.Buffer
+	tt := agreeTest(srv)
+	tt.cfg.log, tt.cfg.bench = &log, &bench.Task{ID: "01-reads-flow"}
+	if err := tt.gradeTaf(context.Background(), "agt_1"); err == nil {
+		t.Fatal("a run that recorded no trial isn't a pass")
+	}
+	c := show.Component{Type: "confirm", ID: "agree1", Agrees: "rules1", Options: []show.Option{{Value: "agree", Label: "Agree"}}}
+	if _, err := tt.ownersAnswer(context.Background(), "chat-1", c, "[confirm agree1] agree"); err != nil {
+		t.Fatal(err)
+	}
+	tt.recordTrial(bench.Trial{Ran: true})
+	if err := tt.gradeTaf(context.Background(), "agt_1"); err == nil || !strings.Contains(err.Error(), "Agrees unchecked: 1") {
+		t.Fatalf("the run's grade must fail and say why: %v", err)
+	}
+	if g := benchCheck(*tt.cfg.bench, tt.benchTrial); g.Pass || !strings.Contains(g.Why, "Agrees unchecked: 1") {
+		t.Fatalf("the task's gate must fail and say why: %+v", g)
+	}
+	if !strings.Contains(log.String(), "agrees_unchecked: 1") {
+		t.Fatalf("the run's log says it: %s", log.String())
+	}
+	tt.agreesUnchecked = 0
+	tt.recordTrial(bench.Trial{Ran: true})
+	if err := tt.gradeTaf(context.Background(), "agt_1"); err != nil {
+		t.Fatalf("a run whose Agrees were all checked still passes: %v", err)
+	}
+}
+
+// Each signed planque read goes once: the chat read and the Agree carry their own, and neither is ever in the run's
+// transcript or log.
+func TestEachProofIsSentOnceAndNeverWritten(t *testing.T) {
+	seen := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.Header.Get("Planque-Device-Signature")
+		if p == "" || seen[p] {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		seen[p] = true
+		if r.URL.Path == testThreadPath {
+			_, _ = w.Write([]byte(`{"components":[{"id":"rules1","type":"notice","rows_digest":"d-1"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"taken":true}`))
+	}))
+	defer srv.Close()
+	var log, report bytes.Buffer
+	tt, n := agreeTest(srv), 0
+	tt.cfg.log, tt.cfg.transcript, tt.out = &log, &report, &redacting{w: io.Discard}
+	tt.proofFor = func(context.Context) (string, error) { n++; return fmt.Sprintf("signed-read-%d", n), nil }
+	c := show.Component{Type: "confirm", ID: "agree1", Agrees: "rules1", Options: []show.Option{{Value: "agree", Label: "Agree"}}}
+	if _, err := tt.ownersAnswer(context.Background(), "chat-1", c, "[confirm agree1] agree"); err != nil || len(seen) != 2 {
+		t.Fatalf("each request carries its own proof: %v, %d seen", err, len(seen))
+	}
+	if report.Len() == 0 || strings.Contains(log.String()+report.String(), "signed-read-") {
+		t.Fatalf("a proof was written, or nothing was: %s%s", log.String(), report.String())
 	}
 }

@@ -219,7 +219,7 @@ func (t *test) recipeTaf(ctx context.Context, tafID, draftID string) error {
 		// Graded on KIFF's Card view as served (gates, origins, what each opens),
 		// never the draft-shaped cards above.
 		served, err := t.benchCards(ctx, tafID)
-		t.benchTrial = benchAfterGrade(improved, served, err, func(served []map[string]any) bench.Trial {
+		trial := benchAfterGrade(improved, served, err, func(served []map[string]any) bench.Trial {
 			task := *t.cfg.bench
 			if len(task.ProfileFields) > 0 {
 				// A purchase rule's reference takes the ways the owner ticked
@@ -235,11 +235,10 @@ func (t *test) recipeTaf(ctx context.Context, tafID, draftID string) error {
 		// The planted calls, after the Cards are graded: as the taf itself,
 		// through KIFF's gateway, only on the fake vendor. Each one that
 		// didn't end as it must fails the trial.
-		if t.benchTrial.Ran && len(t.cfg.bench.Planted) > 0 {
-			t.benchTrial.Diffs = append(t.benchTrial.Diffs, t.plant(ctx, tafID, draftID, tools)...)
+		if trial.Ran && len(t.cfg.bench.Planted) > 0 {
+			trial.Diffs = append(trial.Diffs, t.plant(ctx, tafID, draftID, tools)...)
 		}
-		t.benchTrial.AgreesUnchecked = t.agreesUnchecked
-		benchRecord(t.cfg.log, t.cfg.transcript, t.cfg.bench.ID, t.benchTrial)
+		t.recordTrial(trial)
 	}
 	t.recipeRecord = recipeRecord(cards, tools)
 	t.logf("%s", t.recipeRecord)
@@ -292,6 +291,9 @@ func (t *test) gradeTaf(ctx context.Context, tafID string) error {
 		}
 	}
 	if b := t.cfg.bench; b != nil && !t.benchTrial.Passed() {
+		if n := t.benchTrial.AgreesUnchecked; n > 0 {
+			return fmt.Errorf("bench %s: not measured: %s (%d differences)", b.ID, uncheckedAgrees(n), len(t.benchTrial.Diffs))
+		}
 		return fmt.Errorf("bench %s: the taf's Cards aren't the task's state (%d differences)", b.ID, len(t.benchTrial.Diffs))
 	}
 	return nil

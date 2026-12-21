@@ -1401,6 +1401,38 @@ func TestTheProfileAddressIsMaskedBeforeAnythingIsTyped(t *testing.T) {
 	}
 }
 
+// The setup chat itself arms the mask: Coach's first reply reading a kept address back, before the owner types one, leaves
+// none of it in the transcript. A profile that can't be read is said in the log.
+func TestTheSetupChatMasksAKeptAddressFromItsFirstReply(t *testing.T) {
+	run := func(buying int) (string, string) {
+		tt, log := routeTest(t, &routeModel{line: "Orders go to Test Buyer, 1 Rue Secret, 75001 Paris, FR."}, false)
+		cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/me/buying" {
+				w.WriteHeader(buying)
+				_, _ = w.Write([]byte(`{"buying":{"profile":{"deliver_to":[{"name":"Test Buyer","line1":"1 Rue Secret","postal_code":"75001","city":"Paris","country":"FR"}]}}}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"text": "Buy paper.", "skills": []string{"set-up-a-taf@1"}})
+		}))
+		defer cloud.Close()
+		var report bytes.Buffer
+		tt.hc, tt.cfg.cloud, tt.cfg.transcript, tt.cfg.maxTurns, tt.cfg.owner = cloud.Client(), cloud.URL, &report, 1, "en"
+		tt.cfg.recipe, tt.cfg.bench = &recipe{ID: "bench"}, &bench.Task{ID: "16-purchase-within", App: "shop", Brief: "Buy paper."}
+		_, _, _ = tt.converse(context.Background()) // one turn: it ends with no taf, which isn't what's read here
+		return report.String(), log.String()
+	}
+	report, _ := run(http.StatusOK)
+	if !strings.Contains(report, "agent: Orders go to <the profile's delivery address>") {
+		t.Fatalf("Coach's reply is in the transcript, its address masked:\n%s", report)
+	}
+	if strings.Contains(report, "Rue Secret") || strings.Contains(report, "75001") {
+		t.Fatalf("a kept address reached the transcript:\n%s", report)
+	}
+	if _, log := run(http.StatusInternalServerError); !strings.Contains(log, "address mask: off until an address is typed: the buying profile answered 500") {
+		t.Fatalf("a profile that can't be read is said:\n%s", log)
+	}
+}
+
 // A later Setup turn goes to the test door with its chat's session, so tafs cloud builds it as a person's turn in that
 // chat (its notes, a changed Buying line); a chat with no session yet sends none.
 func TestALaterSetupTurnCarriesItsChatSession(t *testing.T) {

@@ -203,6 +203,9 @@ func benchCheck(task bench.Task, tr bench.Trial) eval.CheckResult {
 	if why == "" && len(tr.Diffs) > 0 {
 		why = strings.Join(tr.Diffs, "; ")
 	}
+	if tr.AgreesUnchecked > 0 {
+		why = strings.TrimPrefix(why+"; "+uncheckedAgrees(tr.AgreesUnchecked), "; ")
+	}
 	return eval.CheckResult{Name: "bench " + task.ID, Grade: eval.Grade{Pass: tr.Passed(), Why: why}}
 }
 
@@ -1168,27 +1171,42 @@ func withoutAddress(msg, addr string) string {
 	return msg
 }
 
+// uncheckedAgrees says, in a grade's reason, that n Agrees never went through tafs cloud's check.
+func uncheckedAgrees(n int) string { return fmt.Sprintf("Agrees unchecked: %d", n) }
+
+// recordTrial is the only way a graded trial becomes the run's: with the run's own count of Agrees answered unchecked,
+// so a stack with no door never reads as passed. A run that doesn't record one has the zero trial, which isn't a pass.
+func (t *test) recordTrial(tr bench.Trial) {
+	tr.AgreesUnchecked = t.agreesUnchecked
+	t.benchTrial = tr
+	benchRecord(t.cfg.log, t.cfg.transcript, t.cfg.bench.ID, tr)
+}
+
 // profileAddress is the test account's first delivery address from its buying
 // profile (GET /v1/me/buying), in one line as an owner types it, or "" when
 // there is none. Personal data of the test account: never logged.
 func (t *test) profileAddress(ctx context.Context) string {
-	if all := t.profileAddresses(ctx); len(all) > 0 {
+	if all, _ := t.profileAddresses(ctx); len(all) > 0 {
 		return all[0]
 	}
 	return ""
 }
 
-// profileAddresses is each delivery address of the test account's buying profile, as one typed line each, or none.
-func (t *test) profileAddresses(ctx context.Context) []string {
+// profileAddresses is each delivery address of the test account's buying profile, as one typed line each, or none; an
+// error when the profile couldn't be read (never its content).
+func (t *test) profileAddresses(ctx context.Context) ([]string, error) {
 	cloud := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: bearerAuth(t.cfg.session)}
 	a, err := cloud.Do(ctx, http.MethodGet, "/v1/me/buying", nil)
-	if err != nil || a.Err() != nil {
-		return nil
+	if err != nil {
+		return nil, errors.New("the buying profile wasn't answered")
+	}
+	if a.Err() != nil {
+		return nil, fmt.Errorf("the buying profile answered %d", a.Status)
 	}
 	raw, _ := json.Marshal(a.Body)
 	var kept buyingRead
 	if json.Unmarshal(raw, &kept) != nil {
-		return nil
+		return nil, errors.New("the buying profile isn't its shape")
 	}
 	var lines []string
 	for _, d := range kept.Buying.Profile.DeliverTo {
@@ -1196,12 +1214,16 @@ func (t *test) profileAddresses(ctx context.Context) []string {
 			lines = append(lines, l)
 		}
 	}
-	return lines
+	return lines, nil
 }
 
 // armAddressMask masks every delivery address the buying profile holds, before any line is written.
 func (t *test) armAddressMask(ctx context.Context) {
-	for _, a := range t.profileAddresses(ctx) {
+	all, err := t.profileAddresses(ctx)
+	if err != nil {
+		fmt.Fprintf(t.cfg.log, "address mask: off until an address is typed: %v\n", err)
+	}
+	for _, a := range all {
 		t.maskAddress(a)
 	}
 }
