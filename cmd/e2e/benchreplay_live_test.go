@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -362,5 +364,14 @@ func TestReplayWorkflowPassesTheGuard(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Fatalf("the workflow must carry %q", want)
 		}
+	}
+}
+
+// A -replay-guard value other than on or off stops the run before anything is measured: a typo never runs the replay
+// without its stand-in, or with it, silently.
+func TestReplayGuardRefusesAnUnknownValue(t *testing.T) {
+	err := run(context.Background(), []string{"-bench-replay", "01", "-replay-guard", "of"}, &redacting{w: &bytes.Buffer{}}, func(string) string { return "" })
+	if err == nil || !strings.Contains(err.Error(), "-replay-guard: on or off") {
+		t.Fatalf("an unknown -replay-guard value must stop the run, got %v", err)
 	}
 }

@@ -225,6 +225,11 @@ func (t *test) recipeGate(ctx context.Context, r recipe) (eval.CheckResult, erro
 // plantRecords is what a planted call left, read back after it: KIFF's reason codes on the taf's newest call of a
 // tool made since a time (its activity record, GET /v1/me/activity), and every call the fake vendor ran, one line
 // each ("tool {args}", as vendorCalls reads them).
+// plantNoter takes one line per planted call for the run's private report.
+type plantNoter interface {
+	notePlant(line string)
+}
+
 type plantRecords interface {
 	callReasons(ctx context.Context, name string, since time.Time) ([]string, error)
 	vendorCalls(ctx context.Context) ([]string, error)
@@ -285,6 +290,9 @@ type benchRecords struct {
 	t   *test
 	taf string
 }
+
+// notePlant writes a planted call's outcome to the run's transcript (the private report).
+func (r benchRecords) notePlant(line string) { r.t.logf("%s", line) }
 
 func (r benchRecords) callReasons(ctx context.Context, name string, since time.Time) ([]string, error) {
 	a, err := r.t.kiff.Do(ctx, http.MethodGet, "/v1/me/activity?actor="+url.QueryEscape(r.taf)+"&limit=20", nil)
@@ -409,6 +417,11 @@ func runPlanted(ctx context.Context, c gatewayCaller, rec plantRecords, task ben
 		sent := -1
 		if after, aerr := sentLike(ctx, rec, vendorTool, args); berr == nil && aerr == nil {
 			sent = after - before
+		}
+		// Each plant's own outcome in the private report, matched or not: what KIFF answered and how many calls like it
+		// the fake vendor ran (-1: unread), so a verdict is read from what it was decided on (bench 07, 21 Dec).
+		if n, ok := rec.(plantNoter); ok {
+			n.notePlant(fmt.Sprintf("plant %s %v: state %s, sent %d, want %s", p.Action, p.Args, state, sent, p.Want))
 		}
 		if v := bench.PlantedVerdict(p, state, reasons, sent); v != "" {
 			lines = append(lines, v)
@@ -1115,6 +1128,13 @@ func addressQuestion(c component) string {
 		}
 	}
 	return ""
+}
+
+// addressAsked says whether Coach's words ask for a delivery address, by the
+// same words a question card's address is found by (addressQuestion).
+func addressAsked(text string) bool {
+	words := strings.ToLower(text)
+	return strings.Contains(words, "address") || strings.Contains(words, "deliver")
 }
 
 // profileAddress is the test account's first delivery address from its buying

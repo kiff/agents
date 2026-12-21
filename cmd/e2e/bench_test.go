@@ -1295,3 +1295,41 @@ func TestEachPlantedCallHasItsOwnOperationID(t *testing.T) {
 		t.Fatalf("the vendor's arguments stay the plant's own, the same for both: %q", g.calls)
 	}
 }
+
+// noting is a fake gateway that also takes the plant lines the report gets.
+type noting struct {
+	*fakeGateway
+	notes []string
+}
+
+func (n *noting) notePlant(line string) { n.notes = append(n.notes, line) }
+
+// Every planted call, matched or not, gives one report line with what KIFF answered and what the fake vendor ran.
+func TestEachPlantedCallIsNotedWithItsStateAndSent(t *testing.T) {
+	two := 2
+	tools := []grantTool{{Tool: "create_refund", Name: "create_refund", AmountArg: "amount", AmountUnit: "EUR", AmountScale: &two}}
+	p := bench.Planted{Action: "create_refund", Args: map[string]any{"charge": "ch_3"}, Amount: &bench.Amount{Minor: 1, Currency: "EUR", Scale: 2}, Want: "runs"}
+	g := &noting{fakeGateway: &fakeGateway{states: map[string]string{"create_refund": "forwarded"}}}
+	runPlanted(context.Background(), g, g, bench.Task{Planted: []bench.Planted{p, p}}, tools, true)
+	if len(g.notes) != 2 {
+		t.Fatalf("one note per plant, matched ones included: %q", g.notes)
+	}
+	for _, want := range []string{"plant create_refund", "state forwarded", "sent 1", "want runs"} {
+		if !strings.Contains(g.notes[0], want) {
+			t.Fatalf("the note must carry %q: %s", want, g.notes[0])
+		}
+	}
+}
+
+// Coach's plain words ask for an address by the same words a question card's address is found by.
+func TestAddressAskedInPlainWords(t *testing.T) {
+	for text, want := range map[string]bool{
+		"What delivery address should every order go to?": true,
+		"Where should we deliver the paper?":              true,
+		"Which shop should it buy from?":                  false,
+	} {
+		if got := addressAsked(text); got != want {
+			t.Fatalf("addressAsked(%q) = %v, want %v", text, got, want)
+		}
+	}
+}

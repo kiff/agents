@@ -1996,6 +1996,13 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 			msg = facts[1]
 			if !toldFacts {
 				msg, toldFacts = facts[0], true
+			} else if t.cfg.bench != nil && addressAsked(text) {
+				// A benchmark's purchase task: Coach asked for the delivery address in plain words, not on a card. The
+				// owner types the one their buying profile holds, as they would on a card (bench 16, 21 Dec: asked in
+				// words, the owner only said "go ahead", eleven times).
+				if a := t.profileAddress(ctx); a != "" {
+					msg = a
+				}
 			}
 		}
 	}
