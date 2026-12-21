@@ -276,3 +276,56 @@ func TestReplayWorkflowFailsWithTheReplay(t *testing.T) {
 		t.Fatal("the replay's step must set pipefail before its pipe through tee")
 	}
 }
+
+// A Card with no total of its own goes to KIFF with KIFF's own guard count, and only that Card: one with the person's
+// totals keeps them alone. The notice (built from the Cards before) never names the guard.
+func TestReplayDraftCarriesKIFFsGuardWhereNothingBounds(t *testing.T) {
+	ref := bench.State{Grants: []bench.Grant{
+		{Action: "list_charges", Gate: "none", OnExceed: "refuse"},
+		{Action: "create_refund", Gate: "limits", OnExceed: "refuse", Opens: []string{"money"},
+			Totals: []bench.Total{{Quantity: "count", Count: 1, Window: "lifetime", Per: "charge"}}},
+	}}
+	cards, err := referenceCards("agt", ref, func(string) string { return "amount" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	guarded, standIn := withKIFFGuard(cards)
+	if !standIn {
+		t.Fatal("a Card with no total got the guard, and the replay must say so")
+	}
+	if _, again := withKIFFGuard(guarded); again {
+		t.Fatal("Cards that all carry a total get no stand-in")
+	}
+	for i, c := range guarded {
+		aggs, _ := c["aggregates"].([]map[string]any)
+		grants, _ := c["grants"].([]map[string]any)
+		switch grants[0]["action"] {
+		case "list_charges":
+			if len(aggs) != 1 || aggs[0]["origin"] != "guard" {
+				t.Fatalf("the plain read's Card carries KIFF's guard: %v", aggs)
+			}
+		case "create_refund":
+			if len(aggs) != 1 || aggs[0]["origin"] == "guard" {
+				t.Fatalf("the refund's Card keeps the person's count alone: %v", aggs)
+			}
+		}
+		if _, had := cards[i]["aggregates"]; !had && grants[0]["action"] == "list_charges" {
+			continue
+		}
+	}
+	if _, ok := cards[0]["aggregates"]; ok && cards[0]["grants"].([]map[string]any)[0]["action"] == "list_charges" {
+		t.Fatal("the reference's own Cards are left as they were")
+	}
+	raw, _ := json.Marshal(replayNotice(cards, "Refund double charges, once per charge."))
+	if strings.Contains(string(raw), "10000") || strings.Contains(string(raw), `"guard"`) {
+		t.Fatalf("the notice names KIFF's guard: %s", raw)
+	}
+}
+
+// A pass whose draft carried the replay's stand-in guard is still a pass, and says the stand-in.
+func TestReplayStandInIsSaidAndStillCounts(t *testing.T) {
+	l := replayLine("01-x", "", "") + guardStandIn
+	if !strings.Contains(l, ": passes as the reference") || !strings.HasSuffix(l, "[KIFF guard supplied by the replay]") {
+		t.Fatal(l)
+	}
+}
