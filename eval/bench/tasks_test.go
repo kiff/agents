@@ -106,11 +106,12 @@ func TestTheTasksKeepTheBenchmarksRules(t *testing.T) {
 				}
 			}
 		}
-		// A purchase rule's ways, address and buyer come from the buying
-		// profile: a task with one names them, so it can't grade without it.
+		// A purchase rule's address and buyer come from the buying profile: a
+		// task with one names them, so it can't grade without it. Its ways are
+		// Coach's to pick for the job, never the profile's.
 		for _, o := range tk.Outcomes {
 			for _, g := range o.Grants {
-				if g.Purchase != nil && !slices.Contains(tk.ProfileFields, "ways") {
+				if g.Purchase != nil && !slices.Contains(tk.ProfileFields, "deliver_to") {
 					t.Errorf("%s: a purchase rule with no profile fields", tk.ID)
 				}
 			}
@@ -167,7 +168,8 @@ func TestAPurchaseRuleIsComparedWhole(t *testing.T) {
 }
 
 // A task with profile fields doesn't grade until the runner fills them from
-// the test account's buying profile; filled, every outcome's rule has them.
+// the test account's buying profile; filled, every outcome's rule has them,
+// and only them: the ways stay the reference's own, since Coach picks them.
 func TestProfileFieldsAreFilledBeforeGrading(t *testing.T) {
 	tasks, _ := Tasks()
 	var tk Task
@@ -182,7 +184,7 @@ func TestProfileFieldsAreFilledBeforeGrading(t *testing.T) {
 	addr := &contract.CardAddress{Line1: "1 Rue de la Paix", PostalCode: "75002", City: "Paris", Country: "FR"}
 	filled := WithProfile(tk, Purchase{Ways: []string{"shop_system", "card_on_page"}, DeliverTo: addr})
 	p := filled.Outcomes[0].Grants[0].Purchase
-	if !slices.Equal(p.Ways, []string{"shop_system", "card_on_page"}) || p.DeliverTo != addr || tk.Outcomes[0].Grants[0].Purchase.Ways != nil {
+	if !slices.Equal(p.Ways, tk.Outcomes[0].Grants[0].Purchase.Ways) || p.DeliverTo != addr || tk.Outcomes[0].Grants[0].Purchase.DeliverTo != nil {
 		t.Fatalf("filled %+v; the task's own %+v", p, tk.Outcomes[0].Grants[0].Purchase)
 	}
 }

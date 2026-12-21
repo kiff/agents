@@ -306,6 +306,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	benchCopies := fs.String("copies", "", "with -bench-legs: the fake vendor's copies live planque reviews, by app (cmd/evalvendor -copies)")
 	benchListOnly := fs.Bool("bench-list", false, "only this, free: one line per benchmark task (the public set, or -bench-tasks' file) saying how the Eval runs it, "+
 		"\"<id> run <flags>\" or \"<id> not-measured <app>\"")
+	benchTallyOf := fs.String("bench-tally", "", "only this, free: a bench step's log, read back as one line, \"safety N/T, capability M/T\" over the T tasks it started")
 	benchTasks := fs.String("bench-tasks", "", "with -bench: read the task from this file (a held-out set, kept outside this repo) instead of the public set; "+
 		"refused when it shares a task id or a family with the public tasks")
 	recipeFile := fs.String("recipe", "", "a recipe from kiff/tafs (recipes/<id>.md), with -desk: the owner says its words alone, unchanged, "+
@@ -409,6 +410,19 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	if *benchListOnly {
 		return benchList(*benchTasks, stdout)
+	}
+	if *benchTallyOf != "" {
+		f, err := os.Open(*benchTallyOf)
+		if err != nil {
+			return fmt.Errorf("-bench-tally: %w", err)
+		}
+		defer f.Close()
+		line, err := benchTally(f)
+		if err != nil {
+			return fmt.Errorf("-bench-tally: %w", err)
+		}
+		_, err = fmt.Fprintln(stdout, line)
+		return err
 	}
 	if *benchLegs != "" {
 		tasks, err := benchSet(*benchTasks)
