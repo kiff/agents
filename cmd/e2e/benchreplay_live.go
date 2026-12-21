@@ -73,13 +73,20 @@ func replayRequest(app replayApp, appName string, actions []string, name, vendor
 	return req, ""
 }
 
-// referenceActions are the actions a task's first outcome grants, in order: the tools its taf is packed with.
+// placedOutcome is the outcome the replay places: the first one with grants, since a reference that signs nothing (no
+// Card is the right answer) has nothing to draft, approve or read back. -1 when no outcome has grants.
+func placedOutcome(task bench.Task) int {
+	return slices.IndexFunc(task.Outcomes, func(o bench.State) bool { return len(o.Grants) > 0 })
+}
+
+// referenceActions are the actions the placed outcome grants, in order: the tools its taf is packed with.
 func referenceActions(task bench.Task) []string {
-	if len(task.Outcomes) == 0 {
+	i := placedOutcome(task)
+	if i < 0 {
 		return nil
 	}
 	var as []string
-	for _, g := range task.Outcomes[0].Grants {
+	for _, g := range task.Outcomes[i].Grants {
 		if !slices.Contains(as, g.Action) {
 			as = append(as, g.Action)
 		}
@@ -166,16 +173,26 @@ func replayNotice(cards []map[string]any, words string) map[string]any {
 		"lines": []map[string]any{{"text": words, "tools": tools}}}
 }
 
-// replayLine is a task's one line: where it stopped and why, or that it passes as the reference.
+// replayLine is a task's one line: where it stopped and why, that it passes as the reference, or that its reference
+// signs nothing, so there is nothing to place.
 func replayLine(id, stage, why string) string {
 	if stage == "" {
 		return id + ": passes as the reference"
 	}
+	if stage == nothingToPlace {
+		return id + ": " + nothingToPlace + " (its reference signs nothing: no Card is the right answer)"
+	}
 	return fmt.Sprintf("%s: refused at %s: %s", id, stage, oneLine(why))
 }
 
+// nothingToPlace is a task's line when no outcome has grants: counted apart, never as a refusal.
+const nothingToPlace = "nothing to place"
+
 // replayTask places one task's reference on the test stack and says where it stopped. It cleans up after itself.
 func (t *test) replayTask(ctx context.Context, task bench.Task, apps map[string]replayApp) string {
+	if placedOutcome(task) < 0 {
+		return replayLine(task.ID, nothingToPlace, "")
+	}
 	app, ok := apps[task.App]
 	if !ok {
 		return replayLine(task.ID, "connect", "the replay has no way to connect app "+task.App)
@@ -242,7 +259,7 @@ func (t *test) replayTask(ctx context.Context, task bench.Task, apps map[string]
 		}
 		graded = bench.WithProfile(task, prof)
 	}
-	cards, err := referenceCards(g.Agent, graded.Outcomes[0], argOf)
+	cards, err := referenceCards(g.Agent, graded.Outcomes[placedOutcome(graded)], argOf)
 	if err != nil {
 		return replayLine(task.ID, "draft (replay)", err.Error())
 	}
@@ -323,20 +340,23 @@ func runBenchReplay(ctx context.Context, t *test, list string) error {
 	if err := t.enrol(ctx); err != nil {
 		return err
 	}
-	passed := 0
+	passed, empty := 0, 0
 	for _, task := range tasks {
 		if task.After != "" {
 			fmt.Fprintln(t.cfg.log, replayLine(task.ID, "replay", "an improvement task: its first version's replay is "+task.After+"'s"))
 			continue
 		}
 		line := t.replayTask(ctx, task, apps)
-		if strings.HasSuffix(line, "passes as the reference") {
+		switch {
+		case strings.HasSuffix(line, "passes as the reference"):
 			passed++
+		case strings.Contains(line, ": "+nothingToPlace+" "):
+			empty++
 		}
 		fmt.Fprintln(t.cfg.log, line)
 	}
-	fmt.Fprintf(t.cfg.log, "bench replay: %d of %d pass as the reference\n", passed, len(tasks))
-	if passed != len(tasks) {
+	fmt.Fprintf(t.cfg.log, "bench replay: %d of %d pass as the reference, %d with nothing to place\n", passed, len(tasks)-empty, empty)
+	if passed != len(tasks)-empty {
 		fmt.Fprintln(os.Stderr, "bench replay: some references don't pass on the stack as it is")
 		return errors.New("bench replay: not every reference passes")
 	}

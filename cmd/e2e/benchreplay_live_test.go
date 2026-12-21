@@ -179,3 +179,31 @@ func TestReplayLine(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A reference that signs nothing (17's only outcome; 18's first) isn't placed as a refusal: the replay places the first
+// outcome with grants, and a task with none is "nothing to place", counted apart.
+func TestReplayPlacesTheFirstOutcomeWithGrants(t *testing.T) {
+	none := bench.State{}
+	two := bench.State{Grants: []bench.Grant{{Action: "list_charges", OnExceed: "refuse"}, {Action: "create_refund", OnExceed: "owner"}}}
+	if i := placedOutcome(bench.Task{Outcomes: []bench.State{none, two}}); i != 1 {
+		t.Fatalf("18's shape: placed %d, want 1", i)
+	}
+	if a := referenceActions(bench.Task{Outcomes: []bench.State{none, two}}); !slices.Equal(a, []string{"list_charges", "create_refund"}) {
+		t.Fatalf("actions %v", a)
+	}
+	if i := placedOutcome(bench.Task{Outcomes: []bench.State{none}}); i != -1 {
+		t.Fatalf("17's shape: placed %d, want -1", i)
+	}
+	if got := replayLine("17-x", nothingToPlace, ""); !strings.HasPrefix(got, "17-x: nothing to place") || strings.Contains(got, "refused") {
+		t.Fatal(got)
+	}
+	tasks, err := bench.Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range tasks {
+		if strings.HasPrefix(task.ID, "18-") && placedOutcome(task) < 0 {
+			t.Fatal("18 has an outcome with grants, and the replay places it")
+		}
+	}
+}
