@@ -131,3 +131,41 @@ func TestATranscriptKeepsEachDraftAndWhetherItCarriedLines(t *testing.T) {
 		}
 	}
 }
+
+// A drafted pay grant's purchase rule reaches the report whole, with its
+// delivery address only as the names of the fields it sets: never a value.
+func TestDraftPurchaseLinesKeepTheRuleNotTheAddress(t *testing.T) {
+	in := json.RawMessage(`{"action":"submit","cards":[{"grants":[{"action":"browse_open"}]},{"grants":[{"action":"browse_pay","purchase":{"mode":"ask_each_time","per_purchase":3000,"deliver_to":{"line1":"1 Rue Secret","city":"Paris","postal_code":"75001","name":"A Person","line2":""},"buyer":{"name":"B Buyer","email":"b@example.test","phone":"+33100000000"},"deliver_also":[{"line1":"2 Rue Other","city":"Lyon"}],"invoice":{"name":"Firm SA","vat":"FR00123","address":"3 Rue Bill"},"nickname":"Office"}}]}]}`)
+	lines := draftPurchaseLines(in)
+	if len(lines) != 1 {
+		t.Fatalf("one line for the one grant with a purchase, got %q", lines)
+	}
+	l := lines[0]
+	for _, want := range []string{"card 1 browse_pay purchase:", `"mode":"ask_each_time"`, `"per_purchase":3000`, `"deliver_to":{"set":["city","line1","name","postal_code"]}`} {
+		if !strings.Contains(l, want) {
+			t.Fatalf("the line must carry %q: %s", want, l)
+		}
+	}
+	for _, want := range []string{`"buyer":{"set":["email","name","phone"]}`, `"deliver_also":[{"set":["city","line1"]}]`, `"invoice":{"set":["address","name","vat"]}`, `"nickname":"set"`} {
+		if !strings.Contains(l, want) {
+			t.Fatalf("every personal field is its set fields' names only (%q): %s", want, l)
+		}
+	}
+	for _, never := range []string{"Rue Secret", "Paris", "75001", "A Person", "B Buyer", "example.test", "+331", "Rue Other", "Lyon", "Firm SA", "FR00123", "Rue Bill", "Office"} {
+		if strings.Contains(l, never) {
+			t.Fatalf("an address value reached the report (%q): %s", never, l)
+		}
+	}
+	if got := draftPurchaseLines(json.RawMessage(`{"cards":[{"grants":[{"action":"read"}]}]}`)); len(got) != 0 {
+		t.Fatalf("no purchase, no line: %q", got)
+	}
+}
+
+// planqueLines keeps the purchase line after the draft's own line.
+func TestPlanqueLinesCarryTheDraftsPurchase(t *testing.T) {
+	body, _ := json.Marshal(map[string]any{"tool": "kiff_draft", "call_id": "c1", "input": json.RawMessage(`{"action":"submit","cards":[{"grants":[{"action":"pay","purchase":{"mode":"ask_each_time"}}]}]}`)})
+	got := planqueLines(session.Event{Kind: session.ToolCall, Body: body}, map[string]string{})
+	if len(got) != 2 || !strings.Contains(got[1], "card 0 pay purchase:") {
+		t.Fatalf("the draft line, then its purchase line: %q", got)
+	}
+}

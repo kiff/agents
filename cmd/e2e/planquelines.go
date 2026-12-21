@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,6 +28,12 @@ import (
 //     granted actions by name, and whether it carried lines and how many; and
 //     its answer, accepted or refused, so a read sees the draft an approval
 //     used (Eval 50071374481: a draft accepted without lines left no line).
+//   - Each drafted grant's purchase rule, whole but for its personal fields,
+//     on a line of its own, so a refusal that compares a pay grant's purchase
+//     with the agreed rule can be read against what was drafted (bench 16,
+//     21 Dec: the drafted purchase wasn't in the report). Buyer, addresses
+//     and invoice are the test account's personal data: only which of their
+//     fields are set.
 //     Never the lines' words, the Cards' limits or the draft's id.
 //
 // actions keeps each call's action by its call, so its answer can be read as
@@ -36,7 +43,7 @@ func planqueLines(e session.Event, actions map[string]string) []string {
 	case session.ToolCall:
 		var b agent.ToolCallBody
 		if json.Unmarshal(e.Body, &b) == nil && b.Tool == "kiff_draft" {
-			return []string{draftLine(b.Input)}
+			return append([]string{draftLine(b.Input)}, draftPurchaseLines(b.Input)...)
 		}
 		if json.Unmarshal(e.Body, &b) != nil || b.Tool != "planque" {
 			return nil
@@ -175,4 +182,84 @@ func draftLine(input json.RawMessage) string {
 		lines += ", no tools"
 	}
 	return "setup → kiff_draft " + cmp.Or(in.Action, "(no action)") + ": " + strconv.Itoa(len(in.Cards)) + " card(s) " + strings.Join(cards, " ") + "; " + lines
+}
+
+// draftPurchaseLines are one line per drafted grant that carries a purchase
+// rule: the Card's place, the grant's action and the rule on one line, every
+// personal field replaced by the names of the fields it sets, never values.
+func draftPurchaseLines(input json.RawMessage) []string {
+	var in struct {
+		Cards []struct {
+			Grants []struct {
+				Action   string                     `json:"action"`
+				Purchase map[string]json.RawMessage `json:"purchase"`
+			} `json:"grants"`
+		} `json:"cards"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return nil
+	}
+	var out []string
+	for i, c := range in.Cards {
+		for _, g := range c.Grants {
+			if len(g.Purchase) == 0 {
+				continue
+			}
+			p := map[string]json.RawMessage{}
+			for k, v := range g.Purchase {
+				p[k] = v
+			}
+			for k, v := range p {
+				if personalField(k) {
+					p[k] = setFields(v)
+				}
+			}
+			b, _ := json.Marshal(p)
+			out = append(out, "setup → kiff_draft card "+strconv.Itoa(i)+" "+cmp.Or(g.Action, "(no action)")+" purchase: "+string(b))
+		}
+	}
+	return out
+}
+
+// personalField says whether a purchase rule's field holds a person's data:
+// who buys, where it goes, who's invoiced. Only the rule's own terms (mode,
+// ways, currency, categories, price_rule and the limits) print their values;
+// any other field, a new one included, is masked, never printed.
+func personalField(k string) bool {
+	switch k {
+	case "mode", "ways", "currency", "categories", "price_rule", "per_purchase", "per_day", "purchases_per_day":
+		return false
+	}
+	return true
+}
+
+// setFields is personal data as the names of the fields it sets, sorted, with
+// no value: `{"set":["city","line1"]}`; a list, each item so; anything else
+// just `"set"`.
+func setFields(raw json.RawMessage) json.RawMessage {
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) == nil {
+		out := make([]json.RawMessage, 0, len(list))
+		for _, x := range list {
+			out = append(out, setFields(x))
+		}
+		b, _ := json.Marshal(out)
+		return b
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return json.RawMessage(`"set"`)
+	}
+	keys := make([]string, 0, len(m))
+	for k, v := range m {
+		if s, ok := v.(string); ok && strings.TrimSpace(s) == "" {
+			continue
+		}
+		if v != nil {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	b, _ := json.Marshal(map[string][]string{"set": keys})
+	return b
 }
