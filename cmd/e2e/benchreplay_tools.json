@@ -212,21 +212,9 @@
    },
    "read_charge": {
     "arguments": {
-     "parameters": {
-      "path": "parameters",
+     "charge": {
+      "path": "parameters.charge",
       "required": true,
-      "schema": {
-       "properties": {
-        "charge": {
-         "type": "string"
-        }
-       },
-       "type": "object"
-      },
-      "type": "object"
-     },
-     "stripe_context": {
-      "path": "stripe_context",
       "type": "string"
      }
     },

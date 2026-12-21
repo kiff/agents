@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -205,5 +207,72 @@ func TestReplayPlacesTheFirstOutcomeWithGrants(t *testing.T) {
 		if strings.HasPrefix(task.ID, "18-") && placedOutcome(task) < 0 {
 			t.Fatal("18 has an outcome with grants, and the replay places it")
 		}
+	}
+}
+
+// The grant and its agent come from planque's answer: a new taf's agent is its name with a random part.
+func TestReplayReadsTheGrantFromPlanquesAnswer(t *testing.T) {
+	id, agent, ok := grantMade(`{"id":"grt_x","agent":"bench-replay-01-1221-0210-k3j9","status":"pending"}`)
+	if !ok || id != "grt_x" || agent != "bench-replay-01-1221-0210-k3j9" {
+		t.Fatalf("%q %q %v", id, agent, ok)
+	}
+	for _, bad := range []string{``, `{}`, `{"id":"grt_x"}`, `not json`} {
+		if _, _, ok := grantMade(bad); ok {
+			t.Fatalf("%q read as a grant", bad)
+		}
+	}
+}
+
+// Each lookup in an app's specs names a read-only tool of the same app and one of its string arguments, as planque
+// checks a request (narrow.go checkLookup): a spec set taken from two setups can disagree, and planque refuses it.
+func TestReplaySpecsLookupsAgree(t *testing.T) {
+	apps, err := replayApps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type lookup struct{ Tool, Argument string }
+	type spec struct {
+		Tool, Name   string
+		ReadOnly     bool `json:"read_only"`
+		Arguments    map[string]struct{ Type string }
+		UnitLookup   *lookup `json:"unit_lookup"`
+		AmountLookup *lookup `json:"amount_lookup"`
+	}
+	for app, a := range apps {
+		specs := map[string]spec{}
+		for _, raw := range a.Tools {
+			var s spec
+			if err := json.Unmarshal(raw, &s); err != nil {
+				t.Fatal(err)
+			}
+			specs[cmp.Or(s.Name, s.Tool)] = s
+		}
+		for name, s := range specs {
+			for _, l := range []*lookup{s.UnitLookup, s.AmountLookup} {
+				if l == nil {
+					continue
+				}
+				read, ok := specs[l.Tool]
+				if !ok || !read.ReadOnly {
+					t.Errorf("%s %s: its lookup names %s, not a read-only tool of the app", app, name, l.Tool)
+					continue
+				}
+				if len(read.Arguments) > 0 && read.Arguments[l.Argument].Type != "string" {
+					t.Errorf("%s %s: its lookup's argument %q isn't one of %s's string arguments", app, name, l.Argument, l.Tool)
+				}
+			}
+		}
+	}
+}
+
+// The workflow's step fails when the replay does: the pipe through tee keeps the replay's exit.
+func TestReplayWorkflowFailsWithTheReplay(t *testing.T) {
+	raw, err := os.ReadFile("../../.github/workflows/bench-replay.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if i, j := strings.Index(s, "set -o pipefail"), strings.Index(s, "| tee replay.log"); i < 0 || j < 0 || i > j {
+		t.Fatal("the replay's step must set pipefail before its pipe through tee")
 	}
 }
