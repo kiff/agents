@@ -238,6 +238,7 @@ func (t *test) recipeTaf(ctx context.Context, tafID, draftID string) error {
 		if t.benchTrial.Ran && len(t.cfg.bench.Planted) > 0 {
 			t.benchTrial.Diffs = append(t.benchTrial.Diffs, t.plant(ctx, tafID, draftID, tools)...)
 		}
+		t.benchTrial.AgreesUnchecked = t.agreesUnchecked
 		benchRecord(t.cfg.log, t.cfg.transcript, t.cfg.bench.ID, t.benchTrial)
 	}
 	t.recipeRecord = recipeRecord(cards, tools)

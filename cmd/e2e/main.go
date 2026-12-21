@@ -1026,6 +1026,9 @@ type test struct {
 	tafName, tafJob string
 	// cleaned: cleanup ran; it runs once.
 	cleaned bool
+	// agreesUnchecked counts the Agrees answered without tafs cloud's check (no test door on the stack): a trial with
+	// any is recorded as not measured.
+	agreesUnchecked int
 	// proofFor stands in for the phone's planque read in a test.
 	proofFor func(context.Context) (string, error)
 	// maskAddresses are the buying profile's delivery addresses, read at a benchmark's start and added when the owner
@@ -1721,6 +1724,7 @@ func (t *test) replyRun(ctx context.Context, ch *chat.Chat, last runs.Run, msg s
 				}
 				switch {
 				case v.Unchecked:
+					t.agreesUnchecked++
 					t.logf("agree %s: not checked by tafs cloud (no test-door Agree on this deploy)", c.ID)
 				case !v.Taken:
 					t.logf("agree %s: refused by tafs cloud: %s", c.ID, v.Code)

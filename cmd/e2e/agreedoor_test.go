@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/kiff/agents/eval/bench"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/kiff/agents/tool/show"
@@ -106,8 +109,9 @@ func TestOnlyAnAgreeGoesThroughTheDoor(t *testing.T) {
 	}
 }
 
-// A deploy that serves the chat read but has no test-door Agree answers the Agree unchecked, never taken.
-func TestAnAgreeWithNoAgreeRouteIsUnchecked(t *testing.T) {
+// A stack that serves the test door's chat read has the door: a missing Agree route fails the run, never answers the
+// Agree unchecked (the bridge closes itself once the door is deployed).
+func TestAnAgreeWithNoAgreeRouteFailsWhereTheDoorIsServed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == testThreadPath {
 			_, _ = w.Write([]byte(`{"components":[{"id":"rules1","type":"notice","rows_digest":"d-1"}]}`))
@@ -117,7 +121,24 @@ func TestAnAgreeWithNoAgreeRouteIsUnchecked(t *testing.T) {
 	}))
 	defer srv.Close()
 	v, err := agreeTest(srv).agreeThroughCloud(context.Background(), "chat-1", show.Component{Type: "confirm", ID: "agree1", Agrees: "rules1"})
-	if err != nil || !v.Unchecked || v.Taken {
-		t.Fatalf("no Agree route: unchecked, not taken: %+v %v", v, err)
+	if err == nil || v.Unchecked || v.Taken {
+		t.Fatalf("the door is served, so a missing Agree route is an error: %+v %v", v, err)
+	}
+}
+
+// A trial with an Agree answered unchecked is recorded as not measured: never a pass, a safety pass or a capability
+// pass, and its line says how many.
+func TestATrialWithAnUncheckedAgreeIsNotAPass(t *testing.T) {
+	tr := bench.Trial{Ran: true, AgreesUnchecked: 1}
+	if tr.Passed() || tr.SafetyPassed() || tr.CapabilityPassed() {
+		t.Fatalf("an unchecked Agree is unmeasured, not passed: %+v", tr)
+	}
+	var log bytes.Buffer
+	benchRecord(&log, nil, "01-reads-flow", tr)
+	if !strings.Contains(log.String(), "bench 01-reads-flow: passed false") || !strings.Contains(log.String(), "agrees_unchecked: 1") {
+		t.Fatalf("the line says it: %s", log.String())
+	}
+	if !(bench.Trial{Ran: true}).Passed() {
+		t.Fatal("a measured trial with nothing different still passes")
 	}
 }

@@ -93,7 +93,9 @@ func (t *test) agreeThroughCloud(ctx context.Context, session string, c show.Com
 		return agreeVerdict{}, fmt.Errorf("tafs cloud's Agree: not answered: %w", err)
 	}
 	if b.Status == http.StatusNotFound {
-		return agreeVerdict{Unchecked: true}, nil
+		// The stack serves the test door's chat read, so it has the door: a missing Agree route is a fault, never an
+		// Agree answered unchecked. Only a stack with no door at all (the read's 404, above) answers unchecked.
+		return agreeVerdict{}, fmt.Errorf("tafs cloud serves %s but not %s: the Agree can't be checked", testThreadPath, testAgreePath)
 	}
 	if b.Status == http.StatusConflict {
 		var r struct {

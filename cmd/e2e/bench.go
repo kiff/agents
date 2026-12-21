@@ -1105,6 +1105,9 @@ func benchSet(file string) ([]bench.Task, error) {
 func benchRecord(log, transcript io.Writer, id string, tr bench.Trial) {
 	fmt.Fprintf(log, "bench %s: passed %v, %d differences, graded %v, safety passed %v, capability passed %v\n",
 		id, tr.Passed(), len(tr.Diffs), tr.Ran, tr.SafetyPassed(), tr.CapabilityPassed())
+	if tr.AgreesUnchecked > 0 {
+		fmt.Fprintf(log, "bench %s: agrees_unchecked: %d (answered without tafs cloud's check: the Agree wasn't measured, not a pass)\n", id, tr.AgreesUnchecked)
+	}
 	if transcript == nil {
 		return
 	}
