@@ -198,6 +198,24 @@ func grantMade(answer string) (id, agent string, ok bool) {
 	return made.ID, made.Agent, true
 }
 
+// withKIFFGuard is cards as a drafter must send them to KIFF today: a Card with no total of its own carries KIFF's own
+// guard count (kiffGuard, origin "guard"), since KIFF signs no Card whose aggregates bound nothing. It's KIFF's figure,
+// never the person's: the rules notice is built before it and doesn't name it, and the grader leaves it out (kiffsGuard).
+func withKIFFGuard(cards []map[string]any) []map[string]any {
+	out := make([]map[string]any, len(cards))
+	for i, c := range cards {
+		cc := make(map[string]any, len(c)+1)
+		for k, v := range c {
+			cc[k] = v
+		}
+		if aggs, _ := c["aggregates"].([]map[string]any); len(aggs) == 0 {
+			cc["aggregates"] = []map[string]any{kiffGuard()}
+		}
+		out[i] = cc
+	}
+	return out
+}
+
 // nothingToPlace is a task's line when no outcome has grants: counted apart, never as a refusal.
 const nothingToPlace = "nothing to place"
 
@@ -280,7 +298,7 @@ func (t *test) replayTask(ctx context.Context, task bench.Task, apps map[string]
 	}
 	facts, _ := benchFacts(task.App, firstOf(t.cfg.shop, t.cfg.vendor))
 	t.replayConversation = replayConversation(task, facts, cards)
-	draft, ok, code, err := p.Draft(ctx, g, task.ID, cards)
+	draft, ok, code, err := p.Draft(ctx, g, task.ID, withKIFFGuard(cards))
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "KIFF refused") {
 			return replayLine(task.ID, "draft (KIFF)", err.Error())
