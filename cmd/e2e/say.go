@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,10 +70,49 @@ func sayKey(key string) error {
 	return nil
 }
 
-// sayPin holds the run to the test stack's own account.
+// sayTenantSHA256 is the test stack's own account, by the SHA-256 of its id
+// without the ten_ prefix. It's held here, not read from the run's settings:
+// the test stack asks production's KIFF, so a run given somebody else's session
+// would sign on their account, whatever its settings say.
+const sayTenantSHA256 = "16bc0c9565c728caf96bec0b5966d446b7a4dbacb906ad272de0d6871f92ae68"
+
+// sayPin holds the run to that account.
 func sayPin(tenant, want, _ string) error {
-	if want == "" || tenant != want {
-		return errors.New("the session isn't the test stack's account (PROOF_TENANT)")
+	sum := sha256.Sum256([]byte(strings.TrimPrefix(strings.ToLower(tenant), "ten_")))
+	if tenant != want || hex.EncodeToString(sum[:]) != sayTenantSHA256 {
+		return errors.New("the session isn't the test stack's account")
+	}
+	return nil
+}
+
+// sayOps are the Stripe operations a run may connect: three reads, and a
+// payment in test mode. Everything else is refused before it's signed, so a
+// plan can neither write to a person nor delete a record.
+var sayOps = []string{"GetDisputes", "GetDisputesDispute", "GetPaymentIntents", sayPayment}
+
+const sayPayment = "PostPaymentIntents"
+
+// sayConnection refuses any connection but the Stripe sandbox's, by key, with
+// sayOps alone. The payment leaves the taf its amount and nothing else, on
+// Stripe's own test card: receipt_email or shipping would reach a person.
+func sayConnection(g testaccount.Grant) error {
+	u, err := url.Parse(g.Request.Server)
+	if err != nil || u.Scheme != "https" || u.Host != "api.stripe.com" || g.Request.Kind != "api_key" {
+		return errors.New("-say connects the Stripe sandbox alone, by its key: nothing was approved")
+	}
+	if len(g.Request.Tools) == 0 {
+		return errors.New("-say: the connection asks for no tool")
+	}
+	for _, t := range g.Request.Tools {
+		if !slices.Contains(sayOps, t.Tool) {
+			return fmt.Errorf("-say doesn't connect %s: nothing was approved", t.Tool)
+		}
+		if t.Tool != sayPayment {
+			continue
+		}
+		if _, amount := t.Arguments["amount"]; !amount || len(t.Arguments) != 1 || t.Fixed["payment_method"] != "pm_card_visa" {
+			return errors.New("-say takes a payment only with its amount left to the taf, on Stripe's test card: nothing was approved")
+		}
 	}
 	return nil
 }
@@ -90,6 +131,19 @@ type sayKeys interface {
 	GiveKey(ctx context.Context, g testaccount.Grant) (string, error)
 }
 
+// Grant reads a connection for the card, and refuses it before anything is
+// signed unless sayConnection takes it.
+func (p *sayPhone) Grant(ctx context.Context, id string) (string, []weeklyTool, error) {
+	g, err := p.keys.Grant(ctx, id)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := sayConnection(g); err != nil {
+		return "", nil, err
+	}
+	return p.weeklyPhone.Grant(ctx, id)
+}
+
 // ApproveConnect gives the key to a connection that takes one, as the app
 // does: the approval alone leaves it waiting. The grant must still be the one
 // the card showed, by the digest tafs cloud's body carries.
@@ -98,7 +152,10 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if err != nil {
 		return "", err
 	}
-	if g.Request.Kind != "api_key" || g.SignedIn {
+	if err := sayConnection(g); err != nil {
+		return "", err
+	}
+	if g.SignedIn {
 		return p.weeklyPhone.ApproveConnect(ctx, grant, body)
 	}
 	var shown struct {
@@ -171,7 +228,26 @@ func askTaf(ctx context.Context, chat weeklyChat, ask string, patience time.Dura
 // the component route, then plain requests to the taf. What was signed goes to
 // the transcript, which is private; the log, which is public in CI, gets the
 // turns, the cost and KIFF's outcomes. It grades neither. The test stack only.
-func runSay(ctx context.Context, file, transcript string, maxCost float64, stdout *redacting, env func(string) string) (retErr error) {
+func runSay(ctx context.Context, file, transcript string, maxCost float64, stdout *redacting, env func(string) string) error {
+	// The log is public: an error keeps its words, without ids, addresses or links.
+	if err := sayRun(ctx, file, transcript, maxCost, stdout, env); err != nil {
+		return errors.New(scrubWhy(err.Error()))
+	}
+	return nil
+}
+
+// sayConnected are the connections of gs a taf could call with.
+func sayConnected(gs []testaccount.Grant) int {
+	n := 0
+	for _, g := range gs {
+		if g.Status == "connected" || g.Status == "listed" {
+			n++
+		}
+	}
+	return n
+}
+
+func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdout *redacting, env func(string) string) (retErr error) {
 	if env("E2E_STACK") != "test" {
 		return errors.New("-say runs on the test stack alone: E2E_STACK=test")
 	}
@@ -212,6 +288,14 @@ func runSay(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil {
 		return err
 	}
+	// With nothing connected before it, the taf can call only what this run connects.
+	held, err := t.phone.Grants(ctx)
+	if err != nil {
+		return err
+	}
+	if n := sayConnected(held); n > 0 {
+		return fmt.Errorf("-say: the account already has %d connection(s): nothing was started", n)
+	}
 	phone := &sayPhone{weeklyPhone: liveWeeklyPhone{t: t}, keys: t.phone}
 	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8}
 	var r weeklyResult
@@ -227,6 +311,16 @@ func runSay(ctx context.Context, file, transcript string, maxCost float64, stdou
 				return err
 			})
 		fmt.Fprintf(stdout, "  cleanup: %d taken away\n", n)
+		after, _, aerr := testaccount.PhoneAccess(clean, t.kiff)
+		left, gerr := t.phone.Grants(clean)
+		if err := errors.Join(aerr, gerr); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("what the account holds after the run couldn't be read: %w", err))
+			return
+		}
+		fmt.Fprintf(stdout, "  the account: %d agents before, %d after; %d connections after\n", len(before), len(after), sayConnected(left))
+		if len(after) != len(before) || sayConnected(left) != 0 {
+			retErr = errors.Join(retErr, errors.New("the account isn't as the run found it"))
+		}
 	}()
 	fmt.Fprintf(stdout, "== said: %s\n", plan.Say)
 	r, err = driveCoach(ctx, chat, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))

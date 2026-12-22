@@ -116,17 +116,67 @@ func TestSayStopsOnAnotherKeyBeforeAnyCall(t *testing.T) {
 	}
 }
 
+// Another person's session is refused with its own tenant named in the
+// settings: the account is held in the code.
 func TestSayRunsOnTheTestStacksAccountAlone(t *testing.T) {
-	if err := sayPin("ten_a", "ten_a", ""); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"", "ten_b"} {
-		if sayPin("ten_a", want, "") == nil {
-			t.Errorf("taken with PROOF_TENANT %q", want)
+	for _, c := range [][2]string{{"ten_a", "ten_a"}, {"ten_a", "ten_b"}, {"", ""}} {
+		if sayPin(c[0], c[1], "") == nil {
+			t.Errorf("tenant %q taken with PROOF_TENANT %q", c[0], c[1])
 		}
 	}
-	if sayPin("", "", "") == nil {
-		t.Error("no account was taken")
+	if len(sayTenantSHA256) != 64 {
+		t.Error("no account is held in the code")
+	}
+}
+
+func sandbox(tools ...testaccount.GrantTool) testaccount.Grant {
+	var g testaccount.Grant
+	g.Digest, g.Request.Kind, g.Request.Server, g.Request.Tools = "d1", "api_key", "https://api.stripe.com", tools
+	return g
+}
+
+func payment(arguments ...string) testaccount.GrantTool {
+	p := testaccount.GrantTool{Tool: sayPayment, Fixed: map[string]any{"payment_method": "pm_card_visa"}, Arguments: map[string]testaccount.GrantArgument{}}
+	for _, a := range arguments {
+		p.Arguments[a] = testaccount.GrantArgument{}
+	}
+	return p
+}
+
+func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
+	read := testaccount.GrantTool{Tool: "GetDisputes"}
+	if err := sayConnection(sandbox(read, payment("amount"))); err != nil {
+		t.Fatal(err)
+	}
+	mail := sandbox(read)
+	mail.Request.Server = "https://mail.example.com"
+	near := sandbox(read)
+	near.Request.Server = "https://api.stripe.com.example.com"
+	signIn := sandbox(read)
+	signIn.Request.Kind = "mcp"
+	realCard := payment("amount")
+	realCard.Fixed = nil
+	for name, g := range map[string]testaccount.Grant{
+		"a mail app": mail, "a host that only starts like Stripe's": near, "a sign-in": signIn, "no tool": sandbox(),
+		"a delete":                          sandbox(read, testaccount.GrantTool{Tool: "DeleteCustomersCustomer"}),
+		"a payment that can reach a person": sandbox(payment("amount", "receipt_email")),
+		"a payment with no amount":          sandbox(payment()),
+		"a payment on any card":             sandbox(realCard),
+	} {
+		plain := &plainPhone{}
+		p := &sayPhone{weeklyPhone: plain, keys: &fakeKeys{grant: g}}
+		if _, _, err := p.Grant(context.Background(), "g"); err == nil {
+			t.Errorf("%s was read for the card", name)
+		}
+		if _, err := p.ApproveConnect(context.Background(), "g", json.RawMessage(`{"digest":"d1"}`)); err == nil || plain.approved != 0 {
+			t.Errorf("%s was approved", name)
+		}
+	}
+}
+
+func TestAConnectionAlreadyThereIsCounted(t *testing.T) {
+	if n := sayConnected([]testaccount.Grant{{Status: "connected"}, {Status: "listed"}, {Status: "disconnected"}, {Status: "asked"}}); n != 2 {
+		t.Fatalf("counted %d", n)
 	}
 }
 
@@ -153,19 +203,18 @@ func (p *plainPhone) ApproveConnect(context.Context, string, json.RawMessage) (s
 
 func TestAKeyIsGivenOnlyToTheConnectionTheCardShowed(t *testing.T) {
 	for _, c := range []struct {
-		name, kind, body string
-		signedIn         bool
-		given, approved  int
-		fails            bool
+		name, body      string
+		signedIn        bool
+		given, approved int
+		fails           bool
 	}{
-		{"a key's connection", "api_key", `{"digest":"d1"}`, false, 1, 0, false},
-		{"another connection than shown", "api_key", `{"digest":"d2"}`, false, 0, 0, true},
-		{"a body with no digest", "api_key", `{}`, false, 0, 0, true},
-		{"a key planque already holds", "api_key", `{"digest":"d1"}`, true, 0, 1, false},
-		{"a sign-in", "mcp", `{"digest":"d1"}`, false, 0, 1, false},
+		{"a key's connection", `{"digest":"d1"}`, false, 1, 0, false},
+		{"another connection than shown", `{"digest":"d2"}`, false, 0, 0, true},
+		{"a body with no digest", `{}`, false, 0, 0, true},
+		{"a key planque already holds", `{"digest":"d1"}`, true, 0, 1, false},
 	} {
-		keys, plain := &fakeKeys{}, &plainPhone{}
-		keys.grant.Digest, keys.grant.Request.Kind, keys.grant.SignedIn = "d1", c.kind, c.signedIn
+		keys, plain := &fakeKeys{grant: sandbox(payment("amount"))}, &plainPhone{}
+		keys.grant.SignedIn = c.signedIn
 		_, err := (&sayPhone{weeklyPhone: plain, keys: keys}).ApproveConnect(context.Background(), "g", json.RawMessage(c.body))
 		if (err != nil) != c.fails || keys.given != c.given || plain.approved != c.approved {
 			t.Errorf("%s: given %d, approved %d, %v", c.name, keys.given, plain.approved, err)
