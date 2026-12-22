@@ -104,7 +104,7 @@ func runWeeklyMode(ctx context.Context, family string, stdout *redacting, env fu
 	// the next family still starts. The cleanup runs past it.
 	ctx, cancel := context.WithTimeout(ctx, weeklyFamilyDeadline)
 	defer cancel()
-	t, chat, err := weeklyAccount(ctx, stdout, env, weeklyKeyEnv[family])
+	t, chat, err := weeklyAccount(ctx, stdout, env, weeklyKeyEnv[family], proofPin)
 	if err != nil {
 		return err
 	}
@@ -186,8 +186,8 @@ func runWeeklyMode(ctx context.Context, family string, stdout *redacting, env fu
 // phone and session from the kiff-test environment, pinned to the proof's
 // account (the daily proof's pin), and Coach's chat on tafs cloud. keyEnv is
 // the sandbox key the run's app takes, or "" for an app connected by a
-// sign-in.
-func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) string, keyEnv string) (*test, *liveWeeklyChat, error) {
+// sign-in. pin refuses any other account, before anything is changed.
+func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) string, keyEnv string, pin func(tenant, want, fingerprint string) error) (*test, *liveWeeklyChat, error) {
 	cfg := config{log: stdout, phone: env("PROOF_PHONE_KEY"), session: env("PROOF_KIFF_SESSION"), setupKey: env("E2E_SETUP_KEY")}
 	cfg.planque = firstOf(env("E2E_PLANQUE"), "https://planque.kiff.dev")
 	cfg.cloud = firstOf(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev")
@@ -222,8 +222,8 @@ func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) stri
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := proofPin(t.tenant, tenant, fp); err != nil {
-		return nil, nil, fmt.Errorf("the weekly proof did nothing: %w", err)
+	if err := pin(t.tenant, tenant, fp); err != nil {
+		return nil, nil, fmt.Errorf("nothing was done: %w", err)
 	}
 	t.kiff = testaccount.KIFFSession(kiff.APIURL, cfg.session, t.tenant, pk, hc)
 	t.phone = testaccount.NewPhone(pk, cfg.planque, t.tenant, hc)
