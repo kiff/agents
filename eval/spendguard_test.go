@@ -189,6 +189,14 @@ func TestARunOfSomeSuitesIsWrittenAsAPlanWithCaps(t *testing.T) {
 	if _, _, _, err := s.Capped(broken, []string{"doors"}, 1); err == nil {
 		t.Error("a step with no case id was planned")
 	}
+	// A suite's step whose command CaseSteps doesn't know as one that spends (here, the doors' without -run) has no case to cap.
+	noCase := strings.Replace(w, "go run ./cmd/eval -run -budget", "go run ./cmd/eval -budget", 1)
+	if noCase == w {
+		t.Fatal("the doors' command changed: update this test")
+	}
+	if _, _, _, err := s.Capped(noCase, []string{"doors"}, 1); err == nil || !strings.Contains(err.Error(), "runs under no case") {
+		t.Errorf("a suite's step under no case was planned: %v", err)
+	}
 }
 
 // Every step that runs whatever the steps before it did (always()) and can
