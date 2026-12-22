@@ -634,7 +634,7 @@ func goOn(ctx context.Context, chat weeklyChat, cloud *client, coach, said strin
 	}
 	var found []string
 	for _, c := range list.Chats {
-		if c.Title == said && c.Session != "" {
+		if c.Session != "" && titleOf(c.Title, said) {
 			found = append(found, c.Session)
 		}
 	}
@@ -642,6 +642,13 @@ func goOn(ctx context.Context, chat weeklyChat, cloud *client, coach, said strin
 		return nil, fmt.Errorf("-say: %d chats began with these words, want the one to go on with", len(found))
 	}
 	return begunChat{chat, found[0]}, nil
+}
+
+// titleOf is whether a chat's title is these words: whole, or cut short with
+// an ellipsis, as tafs cloud cuts a long first message.
+func titleOf(title, said string) bool {
+	start, cut := strings.CutSuffix(title, "…")
+	return title == said || cut && start != "" && strings.HasPrefix(said, start)
 }
 
 // writeSigned prints the Cards of a signed draft as KIFF holds them.
