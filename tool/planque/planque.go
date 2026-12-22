@@ -141,6 +141,8 @@ func (t *Tool) Spec() model.ToolSpec {
 			"Use it too when an argument or an event's filter wants an id or an address and the owner gave a name: never send them to find it. " +
 			"Say what you'd look at and what for, and ask for that read; on their yes read only that, show them what it found, every match when there's more than one, and set the one they choose. " +
 			"When it finds none, or they'd rather not, ask them for it, or offer another filter the event takes. " +
+			// Coach sets a taf up, and the taf does the work.
+			"A setup read finds what a taf needs to be set up, and never does the owner's job: asked for the work itself, you give it to the taf that does it, or offer to set one up. " +
 			"status {grant}: pending, approved, signed_in, listed (signed in, tools listed, none given yet), connected (the tools are in KIFF), " +
 			"failed (with a reason) or disconnected. Only connected means the taf can use the tools; the owner's word in the chat is not enough. " +
 			"Before connecting anything, when the owner names no app: search {q} finds tools across every app the catalog can connect, by a few words from the job " +

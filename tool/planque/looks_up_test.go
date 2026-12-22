@@ -15,7 +15,7 @@ func TestCoachLooksUpWhatTheOwnerNamed(t *testing.T) {
 	if at < strings.Index(d, "setup_reads: true, on a read-only tool") || at < 0 {
 		t.Fatal("the look-up isn't said with the setup reads it's made of")
 	}
-	for _, want := range []string{"never send them to find it", "what you'd look at and what for", "on their yes read only that", "every match when there's more than one", "or they'd rather not, ask them for it"} {
+	for _, want := range []string{"never send them to find it", "what you'd look at and what for", "on their yes read only that", "every match when there's more than one", "or they'd rather not, ask them for it", "never does the owner's job"} {
 		if !strings.Contains(d[at:], want) {
 			t.Errorf("the look-up lost %q", want)
 		}
