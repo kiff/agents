@@ -210,7 +210,7 @@ func (p *liveProof) Approve(ctx context.Context, g proofGrant, draft string) err
 	if err != nil {
 		return err
 	}
-	body, confirmed, err := p.t.confirmBody(ctx, draft, version, false)
+	body, confirmed, err := p.t.confirmBody(ctx, draft, version)
 	if err != nil {
 		return err
 	}

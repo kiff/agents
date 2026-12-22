@@ -258,7 +258,7 @@ func TestOnTheTestStackWhatsDeployedIsReadFromEachService(t *testing.T) {
 }
 
 // A test-stack run never counts for production's Upgrade gate, and nothing
-// carries from it: the gate's step is skipped on it, and it ends red in a step
+// carries from it: no step of the Eval opens the gate, and it ends red in a step
 // of its own, by which the carry and the follow pass it over (its jobs, never
 // its title). A secret read
 // any other way than by name (an index, the whole set) would slip past the
@@ -267,15 +267,6 @@ func TestATestRunNeverCountsForProductionsGate(t *testing.T) {
 	steps, all := evalSteps(t)
 	if !strings.Contains(all, "inputs.stack == 'test' && ', stack test' || ''") {
 		t.Error("the run's title doesn't say the test stack")
-	}
-	gate := ""
-	for name, body := range steps {
-		if strings.HasPrefix(name, "Counts for the Upgrade gate") {
-			gate = body
-		}
-	}
-	if !strings.Contains(gate, "if: success() && inputs.stack != 'test' && ") {
-		t.Error("the gate's step can run on the test stack")
 	}
 	carry, err := os.ReadFile("../../infra/eval-carry.sh")
 	if err != nil {

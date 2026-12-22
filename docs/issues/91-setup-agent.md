@@ -116,7 +116,7 @@ Turning off each guard fails its test.
   - the agent shows a result without a confirmed draft (a skipped approval);
   - any key, session, token or claim secret appears in what either agent's runs recorded, by value or by KIFF's prefixes;
   - the vendor receives anything but the one refund inside the Card (300 cents). The 90000-cent one is refused by the Card.
-- **Nightly:** `.github/workflows/e2e.yml` at 03:17 UTC, and on demand; never on pull requests. The log is public, so in CI it carries only the steps and the outcome, and every id the test learns is masked.
+- **Ended, December 2026:** the nightly run and this scripted owner are gone. They played Coach inside this repository. Coach is tried where people meet it, by a sentence typed to it on our own test account: `cmd/e2e -say`, `.github/workflows/e2e-say.yml`, by hand.
 - **The one-time setup:** `-signin`. A person approves KIFF's device sign-in for the test phone (90 days), and the setup agent is made from a no-tools draft. Where the account's Setup already holds Cards (Setup's read Cards, which KIFF issues as the owner approves Setup's reads, and which it counts even once revoked), KIFF refuses that draft: `-signin` then renews the session alone, keeps Setup's key, writes an empty second line, and names each of Setup's Cards in its log, a grant's id cut to its last 4.
 
 ## Left

@@ -277,16 +277,6 @@ func sweepWeekly(ctx context.Context, t *test, family string) (int, error) {
 	return p.Sweep(ctx, proofApp{Name: prefix})
 }
 
-// weeklyFamilyNames are the families -weekly takes, in order.
-func weeklyFamilyNames() []string {
-	var out []string
-	for n := range weeklyFamilies {
-		out = append(out, n)
-	}
-	slices.Sort(out)
-	return out
-}
-
 // weeklySummary is a family's weekly result for the job's summary: the
 // outcome, the turns and the spend, and every tap with what it agreed to. No
 // id, key or vendor data.

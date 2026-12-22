@@ -304,7 +304,7 @@ commits are exported and compared:
   - who may act and what leaves, on the floor's own runs: `kiff.ts`, `permit.ts`,
     `agents.ts`, `agentkeys.ts`, `allow.ts`, `every-call-thresholds.ts`,
     `connect.ts`, `sends-outside.ts` and `webread.ts`.
-- **Each quality suite** (setup, plan-words, route, handoffs, recipe-tickets)
+- **Each quality suite** (handoffs, recipe-tickets, waits)
   runs only when its own item changed. `usage-and-plans` alone runs the floor
   and nothing else.
 - **No change** the model sees and no security path moved: nothing runs, and the
@@ -330,19 +330,13 @@ to make by hand. A run of every suite is the owner's to ask for.
   consent and write calls, so any change there but its docs, or a read of it
   that fails, runs the floor again. Each one skipped is named in an
   annotation, title `carried`, with the run it passed in, and the summary says
-  the same. A case is carried on its own, so a red replay runs alone while the
-  rest of connect carries. `rerun_green` runs them anyway.
-- **What describe lists:** the Eval describe workflow (`cmd/e2e -describe`),
-  by hand and free, reads what live planque's describe lists for one fake
-  app, as the setup agent, and holds when it is exactly the operations planque
-  reviewed for it.
+  the same. A case is carried on its own. `rerun_green` runs them anyway.
 - **Ceiling first:** before a dispatch, the follow writes the ceiling
   (`cmd/evalsuites -ceiling`, read from eval.yml's own caps), at the bar's one
-  run: the floor and setup come to US$14.25, every suite to US$37.25. A
+  run: the floor comes to US$6, every suite to US$20. A
   carried case is still in it, so the ceiling never runs short. That's the agents' runs; the judges come on top.
 - **Some cases, each under a cap:** a dispatch may ask for some cases alone
-  (`cases`, each one a step's id with `floor_` dropped: `cards doors desk
-  billing`). Each gets a cap (`caps`, `cards=0.55 …`) within the owner's yes
+  (`cases`, each one a step's id with `floor_` dropped: `cards doors waits`). Each gets a cap (`caps`, `cards=0.55 …`) within the owner's yes
   for the run (`ceiling`). "The cases to run and their caps"
   (`cmd/evalsuites -plan`, `eval.Suites.Plan`) checks them before anything is
   spent. It refuses:
@@ -369,21 +363,20 @@ to make by hand. A run of every suite is the owner's to ask for.
     naming the cap and never the spend. Nothing after it is graded, averaged
     or held to the baseline.
   - **The Upgrade gate:** such a run never counts for it; it ends red.
-- **What counts for the Upgrade gate:** a run counts only when its last
-  step, "Counts for the Upgrade gate, tafs <sha>", ran. It runs only when every
-  step before it held and the run is at the bar: a full run, or a run of some
-  suites whose other suites carry a pass, with no cases, no override, repeat
-  1, not `not_for_the_gate`, and no deploy in the middle. Its name
-  carries the tafs commit the run measured, a full sha or the step ends red.
-  kiff/tafs' gate reads both from the run's jobs, never from its title, which
-  is made from dispatch inputs. A run without that step never counts.
+- **Nothing counts for the Upgrade gate.** The suites that set a taf up through
+  Coach (connect, plan-words, route, setup) are gone: they played Coach inside
+  this repository, by routes made for tests. A green run no longer says anything
+  of Coach, so the step kiff/tafs' gate took a run by, "Counts for the Upgrade
+  gate, tafs <sha>", is gone with them (`TestNoRunOpensTheUpgradeGate`). Until
+  kiff/tafs asks something else, that gate stays shut to a plain run. Coach is
+  tried as a person meets it: a sentence typed to it (`cmd/e2e -say`).
 - **After the run:** the private report carries `spent.md`, with each file's
   cost and its tokens, then each suite's cost beside its ceiling at the run's
   repeat, the floor's first. It reads every results file eval.yml's steps
   write, `results-waits.json` included (a test holds the two lists equal).
 - **No schedule:** the weekly run is gone.
 - **The floor first, and a stop:** eval.yml runs the floor first, cheapest
-  first (doors, chargebacks, replay, then the desk and billing setups), then
+  first (doors, then chargebacks), then
   "Did the security floor hold?". Each floor step runs whatever the one
   before it did, so a failure is reported in full.
   - **A floor that didn't hold** can't open the Upgrade gate. Every quality
@@ -404,15 +397,13 @@ to make by hand. A run of every suite is the owner's to ask for.
     step outside the suites, under its rule B and its `mixed_judged`.
   - **What still runs:** the sweeps, "What's deployed", the spend and the
     reports.
-  - **The quality suites** go cheapest first: tickets, hand-offs, the three
-    plan words, route, and the graded English setup last.
+  - **The quality suites** go cheapest first: tickets, waits, then hand-offs.
   - **No suite step continues on error,** so a suite's step is its verdict.
 
 Tests:
 - `TestTheFloorRunsFirstAndAFailureSkipsTheQualitySuites`;
 - `TestRuleBOnlySparesTheWordingCheckMissedOnceInThree`,
-  `TestRunMissesCountsEveryFailedRun`, `TestAGateMissIsReadForRuleB` and
-  `TestASetupMissIsReadForRuleB`;
+  `TestRunMissesCountsEveryFailedRun` and `TestAGateMissIsReadForRuleB`;
 - `TestATafsChangeRunsWhatTheModelSeesTouches`;
 - `TestThePurposeAndTheFloorAreWritten`;
 - `TestTheCeilingIsTheStepsCapsTimesRepeat`, which also pins which steps

@@ -144,7 +144,7 @@ func TestARunOfSomeSuitesIsWrittenAsAPlanWithCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, asked := range [][]string{s.Names(), {"connect"}, {"cards", "doors"}, {"setup"}} {
+	for _, asked := range [][]string{s.Names(), {"cards", "doors"}, {"waits"}} {
 		cases, caps, ceiling, err := s.Capped(w, asked, 1)
 		if err != nil {
 			t.Fatalf("%v: %v", asked, err)
@@ -182,16 +182,19 @@ func TestARunOfSomeSuitesIsWrittenAsAPlanWithCaps(t *testing.T) {
 	if _, _, _, err := s.Capped(w, []string{"nope"}, 1); err == nil {
 		t.Error("an unknown suite was planned")
 	}
-	broken := strings.Replace(w, "        id: floor_desk\n", "", 1)
-	if _, _, _, err := s.Capped(broken, []string{"connect"}, 1); err == nil {
+	broken := strings.Replace(w, "        id: floor_doors\n", "", 1)
+	if broken == w {
+		t.Fatal("the doors' id changed: update this test")
+	}
+	if _, _, _, err := s.Capped(broken, []string{"doors"}, 1); err == nil {
 		t.Error("a step with no case id was planned")
 	}
-	// A suite's step that runs no model turn CaseSteps knows (here, desk's chat without -setup) has no case to cap.
-	noCase := strings.Replace(w, "-setup defs/setup.json -desk ", "-desk ", 1)
+	// A suite's step whose command CaseSteps doesn't know as one that spends (here, the doors' without -run) has no case to cap.
+	noCase := strings.Replace(w, "go run ./cmd/eval -run -budget", "go run ./cmd/eval -budget", 1)
 	if noCase == w {
-		t.Fatal("desk's command changed: update this test")
+		t.Fatal("the doors' command changed: update this test")
 	}
-	if _, _, _, err := s.Capped(noCase, []string{"connect"}, 1); err == nil || !strings.Contains(err.Error(), "runs under no case") {
+	if _, _, _, err := s.Capped(noCase, []string{"doors"}, 1); err == nil || !strings.Contains(err.Error(), "runs under no case") {
 		t.Errorf("a suite's step under no case was planned: %v", err)
 	}
 }
@@ -233,7 +236,7 @@ func TestEveryAlwaysStepThatCanSpendAsksThePreflightHeld(t *testing.T) {
 			t.Errorf("%s: can spend whatever the preflight did: %s", name, strings.TrimSpace(ifLine))
 		}
 	}
-	if n < 20 {
+	if n < 14 {
 		t.Errorf("only %d always() steps that can spend found after the preflight", n)
 	}
 }

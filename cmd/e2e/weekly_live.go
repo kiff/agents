@@ -144,7 +144,7 @@ func (p liveWeeklyPhone) DraftVersion(ctx context.Context, draft string) (string
 
 // KeyWithCard gives a grant the key and confirms its Card's draft, under one signature.
 func (p liveWeeklyPhone) KeyWithCard(ctx context.Context, g testaccount.Grant, draft, version string) (string, error) {
-	body, confirmed, err := p.t.confirmBody(ctx, draft, version, false)
+	body, confirmed, err := p.t.confirmBody(ctx, draft, version)
 	if err != nil {
 		return "", err
 	}
@@ -156,7 +156,7 @@ func (p liveWeeklyPhone) KeyWithCard(ctx context.Context, g testaccount.Grant, d
 }
 
 func (p liveWeeklyPhone) ConfirmDraft(ctx context.Context, draft, version string) error {
-	body, confirmed, err := p.t.confirmBody(ctx, draft, version, false)
+	body, confirmed, err := p.t.confirmBody(ctx, draft, version)
 	if err != nil {
 		return err
 	}

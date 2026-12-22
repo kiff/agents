@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/kiff/agents/model"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kiff/agents/model"
 
 	"github.com/kiff/agents/eval"
 	"github.com/kiff/agents/eval/cases"
