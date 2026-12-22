@@ -44,6 +44,17 @@ type weeklyPhone interface {
 	Asked(ctx context.Context, grant string) (bool, error)
 }
 
+// weeklyKeyAndCard is a phone that gives a connection its key and signs the
+// taf's Card at once, as tafs does on an iPhone and on Android. A phone without
+// it takes the two steps a computer takes today.
+type weeklyKeyAndCard interface {
+	// TakesKey is whether the person gives this grant a key.
+	TakesKey(ctx context.Context, grant string) (bool, error)
+	// GiveKeyAndCard does both under one signature, for the grant and the draft
+	// as they were shown, and returns the grant's status after.
+	GiveKeyAndCard(ctx context.Context, grant, digest, draft, version string) (string, error)
+}
+
 // weeklyShown is an approval card as the thread shows it.
 type weeklyShown struct {
 	ID, Session  string
@@ -131,6 +142,17 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 		card.ShownDraft = v
 		body["draft"], body["shown_draft"] = c.Draft, v
 	}
+	// Said only for a card this phone can sign so: a key to give, and its Card's draft.
+	both, once := phone.(weeklyKeyAndCard)
+	if once = once && c.Grant != "" && c.Draft != ""; once {
+		var err error
+		if once, err = both.TakesKey(ctx, c.Grant); err != nil {
+			return "", fmt.Errorf("the phone's read of the grant: %w", err)
+		}
+	}
+	if once {
+		body["can"] = keyAndCardCan
+	}
 	d, err := cloud.Approval(ctx, c.ID, body)
 	if err != nil {
 		return "", fmt.Errorf("the approval route: %w", err)
@@ -148,7 +170,11 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 		return "", errors.New("tafs cloud asked for a signature and named no ask")
 	}
 	ask := *d.Ask
-	if want := expectedApprovalMessage(ask, card, tenant); want == "" || ask.Message != want {
+	if ask.Step == "key_and_cards" {
+		if !once || !asksKeyAndCard(ask, card) {
+			return "", errors.New("the ask isn't this card's: the phone signs nothing it can't rebuild")
+		}
+	} else if want := expectedApprovalMessage(ask, card, tenant); want == "" || ask.Message != want {
 		return "", errors.New("the ask isn't this card's: the phone signs nothing it can't rebuild")
 	}
 	if !stepMatchesMark(card.SignsCard, ask.Step) {
@@ -156,6 +182,16 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 	}
 	report := map[string]any{"session": c.Session}
 	switch ask.Step {
+	case "key_and_cards":
+		status, err := both.GiveKeyAndCard(ctx, card.Grant, card.ShownDigest, card.Draft, card.ShownDraft)
+		switch {
+		case err != nil:
+			report["result"], report["why"] = "failed", scrubWhy(err.Error())
+		case status == "connected":
+			report["result"] = status
+		default:
+			report["result"], report["status"] = "not_connected", status
+		}
 	case "cards":
 		if err := phone.ConfirmDraft(ctx, ask.KIFF.Draft, ask.KIFF.Version); err != nil {
 			report["result"], report["why"] = "failed", scrubWhy(err.Error())
@@ -180,13 +216,32 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 	return answered(r)
 }
 
+// keyAndCardCan is what the phone says it can sign for such a card, and what it
+// reads the chat with, so the card says beforehand that its Card is signed too.
+var keyAndCardCan = []string{"key_and_cards", "signs"}
+
+// asksKeyAndCard is whether an ask for the key and its Card is this card's:
+// the grant, the approve body, the draft and its version as they were shown.
+// It carries no message, since the phone builds what it signs.
+func asksKeyAndCard(ask weeklyAsk, c weeklyCard) bool {
+	return ask.Scheme == "kiff.requests.v1" && ask.Message == "" && c.ShownDigest != "" && c.ShownDraft != "" &&
+		ask.Planque != nil && ask.Planque.Grant == c.Grant && sameJSON(ask.Planque.Body, shownConnectBody(c.ShownDigest, c.ShownProfile)) &&
+		ask.KIFF != nil && ask.KIFF.Draft == c.Draft && ask.KIFF.Version == c.ShownDraft
+}
+
+// cardNext ends the answer of a connect step that worked by design, with the
+// taf's Card still to sign (kiff/tafs' CARD_NEXT, runtime/src/cloud/approval.ts,
+// and docs/secure-connection.md): Coach shows the approval again for the Card
+// alone, and the person reads "Gmail is connected. Next, its Card."
+const cardNext = " is connected; its Card is next: show the approval again for its Card alone"
+
 // answered is tafs cloud's answer to Coach, or an error for one it answered
 // as failed.
 func answered(d weeklyDecision) (string, error) {
 	if d.Outcome != "answered" {
 		return "", fmt.Errorf("tafs cloud answered the report %q", d.Outcome)
 	}
-	if strings.HasPrefix(d.Answer, "failed") {
+	if strings.HasPrefix(d.Answer, "failed") && !strings.HasSuffix(d.Answer, cardNext) {
 		return d.Answer, fmt.Errorf("tafs cloud answered Coach %q", d.Answer)
 	}
 	return d.Answer, nil

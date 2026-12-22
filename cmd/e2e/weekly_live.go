@@ -135,6 +135,19 @@ func (p liveWeeklyPhone) DraftVersion(ctx context.Context, draft string) (string
 	return p.t.draftVersion(ctx, draft)
 }
 
+// KeyWithCard gives a grant the key and confirms its Card's draft, under one signature.
+func (p liveWeeklyPhone) KeyWithCard(ctx context.Context, g testaccount.Grant, draft, version string) (string, error) {
+	body, confirmed, err := p.t.confirmBody(ctx, draft, version, false)
+	if err != nil {
+		return "", err
+	}
+	status, err := p.t.phone.GiveKeyWithCard(ctx, p.t.kiff, g, draft, body)
+	if err == nil && status == "connected" {
+		confirmed()
+	}
+	return status, err
+}
+
 func (p liveWeeklyPhone) ConfirmDraft(ctx context.Context, draft, version string) error {
 	body, confirmed, err := p.t.confirmBody(ctx, draft, version, false)
 	if err != nil {

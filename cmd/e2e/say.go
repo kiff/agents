@@ -37,6 +37,10 @@ type sayPlan struct {
 	// GoOn answers the chat that already began with Say, where it waits,
 	// instead of saying it again in a new one.
 	GoOn bool `json:"go_on"`
+	// Computer plays tafs on a Mac, Windows or Linux, which signs a key and its
+	// Card one after the other. Without it the run plays the phone, which signs
+	// them at once.
+	Computer bool `json:"computer"`
 }
 
 func readSayPlan(b []byte) (sayPlan, error) {
@@ -148,6 +152,8 @@ type sayPhone struct {
 	tools  []weeklyTool
 	// there are the connections the account had when the run started, ended ones included.
 	there map[string]bool
+	// computer signs a key and its Card one after the other.
+	computer bool
 }
 
 // sayKeys is what the phone needs to give an app's key (testaccount.Phone).
@@ -197,6 +203,44 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 		return "listed", nil
 	}
 	return "connected", nil
+}
+
+// keyWithCard signs a key and its Card at once (liveWeeklyPhone).
+type keyWithCard interface {
+	KeyWithCard(ctx context.Context, g testaccount.Grant, draft, version string) (string, error)
+}
+
+// TakesKey is whether the person gives this connection a key, and the phone
+// can sign the taf's Card with it.
+func (p *sayPhone) TakesKey(ctx context.Context, grant string) (bool, error) {
+	g, err := p.keys.Grant(ctx, grant)
+	if err != nil {
+		return false, err
+	}
+	_, can := p.weeklyPhone.(keyWithCard)
+	return can && !p.computer && g.Request.Kind == "api_key" && !g.SignedIn, nil
+}
+
+func (p *sayPhone) GiveKeyAndCard(ctx context.Context, grant, digest, draft, version string) (string, error) {
+	signer, ok := p.weeklyPhone.(keyWithCard)
+	if !ok {
+		return "", errors.New("this phone signs a key and its Card one by one")
+	}
+	g, err := p.keys.Grant(ctx, grant)
+	if err != nil {
+		return "", err
+	}
+	if err := sayConnection(g); err != nil {
+		return "", err
+	}
+	if digest == "" || g.Digest != digest {
+		return "", errors.New("the connection isn't the one the card showed: no key given")
+	}
+	status, err := signer.KeyWithCard(ctx, g, draft, version)
+	if err == nil && status == "connected" {
+		p.signed = append(p.signed, draft)
+	}
+	return status, err
 }
 
 func (p *sayPhone) ConfirmDraft(ctx context.Context, draft, version string) error {
@@ -360,7 +404,7 @@ type sayAccount interface {
 // sayStart gives the phone a run signs with, and it's the only way to one. It
 // refuses an account that has a connection already, or whose connections can't
 // be read: the taf could call with it.
-func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone) (*sayPhone, error) {
+func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone, goOn bool) (*sayPhone, error) {
 	gs, err := account.Grants(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("-say: the account's connections couldn't be read, so nothing was started: %w", err)
@@ -368,9 +412,11 @@ func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone) (*sayP
 	if n := sayConnected(gs); n > 0 {
 		return nil, fmt.Errorf("-say: the account already has %d connection(s): nothing was started", n)
 	}
+	// Going on with a chat, what still waits there from before is the run's to
+	// answer too: Asked wants Coach's agent behind it all the same.
 	there := map[string]bool{}
 	for _, g := range gs {
-		there[g.ID] = true
+		there[g.ID] = !goOn || g.Status != "pending"
 	}
 	return &sayPhone{weeklyPhone: calls, keys: account, there: there}, nil
 }
@@ -439,7 +485,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	owner.Phone.VendorKey = t.phone.VendorKey
 	t.kiff, t.phone = owner.KIFF, owner.Phone
 	// With nothing connected before it, the taf can call only what this run connects.
-	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t})
+	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t}, plan.GoOn)
 	if err != nil {
 		return err
 	}
@@ -468,10 +514,19 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil {
 		return err
 	}
-	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8, Answer: plan.Answer}
+	if phone.computer = plan.Computer; phone.computer {
+		fmt.Fprintln(stdout, "  played on a computer: a key and its Card are signed one after the other")
+	} else {
+		chat.can = keyAndCardCan
+		fmt.Fprintln(stdout, "  played on a phone: a key and its Card are signed at once")
+	}
+	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8, Answer: plan.Answer, GoesOn: plan.GoOn}
 	var r weeklyResult
 	defer func() {
 		clean := context.WithoutCancel(ctx)
+		if plan.GoOn {
+			delete(before, r.Taf) // made in this chat, so it's this run's to take away
+		}
 		n := weeklyCleanup(r, before, stdout,
 			func(g string) error { return t.phone.Disconnect(clean, g) },
 			func(taf string) error {
