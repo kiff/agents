@@ -5,6 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -320,5 +324,68 @@ func TestTheAccountIsComparedById(t *testing.T) {
 	}
 	if sayAsFound(before, before, []testaccount.Grant{{Status: "connected"}}) == nil {
 		t.Error("a connection left behind passed")
+	}
+}
+
+// coachDesk is tafs cloud's setup route, as the app reads it, and KIFF's
+// draft route.
+type coachDesk struct {
+	start   string // GET /v1/setup before Coach exists
+	coach   string // Coach's id, once started
+	claimed string // what POST /v1/setup was sent
+	signed  int
+}
+
+func (d *coachDesk) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		b, _ := io.ReadAll(r.Body)
+		d.claimed, d.coach = string(b), "coach-1"
+	}
+	if d.coach == "" {
+		fmt.Fprintf(w, `{"setup":null%s}`, d.start)
+		return
+	}
+	fmt.Fprintf(w, `{"setup":{"id":%q}}`, d.coach)
+}
+
+func (d *coachDesk) Do(_ context.Context, _, _ string, _ any) (testaccount.Answer, error) {
+	d.signed++
+	return testaccount.Answer{Status: 201, Body: map[string]any{"id": "drf_1", "claim_secret": "s1", "status": "confirmed"}}, nil
+}
+
+func TestCoachIsStartedAsTheAppStartsIt(t *testing.T) {
+	const alone = `{"method":"POST","path":"/v1/me/agent-drafts","body":{"agent_id":"setup","label":"Coach","no_tools":true}}`
+	start := func(talks bool, requests string) string {
+		return fmt.Sprintf(`,"start":{"talks_first":%t,"requests":[%s]}`, talks, requests)
+	}
+	for _, c := range []struct {
+		name, start, coach string
+		started, refused   bool
+	}{
+		{name: "none yet", start: start(true, alone), started: true},
+		{name: "there already", coach: "coach-0"},
+		{name: "no start offered", refused: true},
+		{name: "tools and Cards under one yes", start: start(false, alone), refused: true},
+		{name: "a second request", start: start(true, alone+","+alone), refused: true},
+		{name: "a Card in the draft", start: start(true, strings.Replace(alone, `"no_tools":true`, `"no_tools":true,"cards":[{}]`, 1)), refused: true},
+		{name: "another agent", start: start(true, strings.Replace(alone, `"setup"`, `"billing"`, 1)), refused: true},
+		{name: "another route", start: start(true, strings.Replace(alone, "agent-drafts", "agent-drafts/x/confirm", 1)), refused: true},
+	} {
+		d := &coachDesk{start: c.start, coach: c.coach}
+		srv := httptest.NewServer(d)
+		id, started, err := sayCoach(context.Background(), &client{Base: srv.URL, HTTP: srv.Client(), Auth: bearerAuth("s")}, d)
+		srv.Close()
+		if c.refused {
+			if err == nil || d.signed != 0 || d.claimed != "" {
+				t.Errorf("%s: signed %d, claimed %q, %v", c.name, d.signed, d.claimed, err)
+			}
+			continue
+		}
+		if err != nil || id == "" || started != c.started || (d.signed == 1) != c.started {
+			t.Errorf("%s: id %q, started %v, signed %d, %v", c.name, id, started, d.signed, err)
+		}
+		if c.started && d.claimed != `{"claim_secret":"s1","draft_id":"drf_1"}` {
+			t.Errorf("%s: tafs cloud was sent %s", c.name, d.claimed)
+		}
 	}
 }

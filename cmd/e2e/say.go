@@ -257,6 +257,74 @@ func sayConnected(gs []testaccount.Grant) int {
 	return n
 }
 
+// coachDraft is the one request Coach's first start may ask the phone to sign:
+// its agent alone, with no tools and no Card (kiff/tafs docs/coach.md, "Coach
+// talks first").
+var coachDraft = map[string]any{"agent_id": testaccount.SetupAgentID, "label": "Coach", "no_tools": true}
+
+// sayCoach is the account's Coach, started as the app starts it when there's
+// none: tafs cloud serves the request, the phone signs it, and tafs cloud
+// claims Coach's key. A start that asks for anything else is refused unsigned:
+// tools and Cards are the owner's to give.
+func sayCoach(ctx context.Context, cloud *client, phone kiffDoer) (id string, started bool, err error) {
+	a, err := cloud.Do(ctx, http.MethodGet, "/v1/setup", nil)
+	if err != nil {
+		return "", false, err
+	}
+	if err := a.Err(); err != nil {
+		return "", false, fmt.Errorf("tafs cloud's setup: %w", err)
+	}
+	var at struct {
+		Setup *struct {
+			ID string `json:"id"`
+		} `json:"setup"`
+		Start *struct {
+			TalksFirst bool `json:"talks_first"`
+			Requests   []struct {
+				Method string         `json:"method"`
+				Path   string         `json:"path"`
+				Body   map[string]any `json:"body"`
+			} `json:"requests"`
+		} `json:"start"`
+	}
+	if err := json.Unmarshal([]byte(a.Raw), &at); err != nil {
+		return "", false, fmt.Errorf("tafs cloud's setup: %w", err)
+	}
+	if at.Setup != nil && at.Setup.ID != "" {
+		return at.Setup.ID, false, nil
+	}
+	if at.Start == nil || !at.Start.TalksFirst || len(at.Start.Requests) != 1 {
+		return "", false, errors.New("-say: tafs cloud offers no start of Coach's agent alone: nothing was signed")
+	}
+	r := at.Start.Requests[0]
+	if r.Method != http.MethodPost || r.Path != "/v1/me/agent-drafts" || !maps.Equal(r.Body, coachDraft) {
+		return "", false, errors.New("-say: Coach's start asks for more than its agent: nothing was signed")
+	}
+	d, err := phone.Do(ctx, r.Method, r.Path, r.Body)
+	if err != nil {
+		return "", false, fmt.Errorf("Coach's draft at KIFF: %w", err)
+	}
+	if err := d.Err(); err != nil {
+		return "", false, fmt.Errorf("Coach's draft at KIFF: %w", err)
+	}
+	draft, _ := d.Body["id"].(string)
+	secret, _ := d.Body["claim_secret"].(string)
+	if draft == "" || secret == "" {
+		return "", false, errors.New("KIFF gave no claim for Coach's draft")
+	}
+	s, err := cloud.Do(ctx, http.MethodPost, "/v1/setup", map[string]any{"draft_id": draft, "claim_secret": secret})
+	if err != nil {
+		return "", false, fmt.Errorf("starting Coach: %w", err)
+	}
+	if err := s.Err(); err != nil {
+		return "", false, fmt.Errorf("starting Coach: %w", err)
+	}
+	if id, err = coachOf(ctx, cloud); err != nil {
+		return "", false, err
+	}
+	return id, true, nil
+}
+
 // sayAccount is the test account's phone (testaccount.Phone).
 type sayAccount interface {
 	sayKeys
@@ -323,6 +391,13 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	owner.Phone.VendorKey = t.phone.VendorKey
 	t.kiff, t.phone = owner.KIFF, owner.Phone
+	var started bool
+	if chat.coach, started, err = sayCoach(ctx, chat.cloud(), t.kiff); err != nil {
+		return err
+	}
+	if started {
+		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
+	}
 	before, _, err := testaccount.PhoneAccess(ctx, t.kiff)
 	if err != nil {
 		return err

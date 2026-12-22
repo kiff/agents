@@ -108,6 +108,10 @@ func runWeeklyMode(ctx context.Context, family string, stdout *redacting, env fu
 	if err != nil {
 		return err
 	}
+	// A proof never starts a Coach: it runs with the one the account has.
+	if chat.coach, err = coachOf(ctx, chat.cloud()); err != nil {
+		return err
+	}
 	name := "proof-weekly-" + f.Name + "-" + t.run
 	if f.Name == "own-key" {
 		// Where the fake vendor's desk is: E2E_VENDOR, as for the Eval's -desk.
@@ -230,12 +234,7 @@ func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) stri
 	if t.phone.Device, err = testaccount.ThisDevice(ctx, t.kiff); err != nil {
 		return nil, nil, err
 	}
-	chat := &liveWeeklyChat{t: t}
-	if chat.coach, err = coachOf(ctx, chat.cloud()); err != nil {
-		// Never start a Coach from the proof.
-		return nil, nil, err
-	}
-	return t, chat, nil
+	return t, &liveWeeklyChat{t: t}, nil
 }
 
 // weeklyCleanup takes away what the run recorded: each grant it approved
