@@ -593,7 +593,14 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return err
 		}
 	}
-	taf := &liveWeeklyChat{t: t, coach: r.Taf}
+	if len(plan.Then) == 0 {
+		return kept
+	}
+	id, err := finishedTaf(ctx, talk, r.Session, r.Taf, startWait, pollWait(5*time.Second))
+	if err != nil {
+		return err
+	}
+	taf := &liveWeeklyChat{t: t, coach: id}
 	left := int64(maxCost*1e6) - r.Spent
 	for _, ask := range plan.Then {
 		if left <= 0 {
@@ -696,6 +703,27 @@ func writeAsked(log, private io.Writer, ask string, calls []sayCall, waiting boo
 	}
 	if waiting {
 		fmt.Fprintln(log, "    the taf hadn't finished when the wait ended")
+	}
+}
+
+// finishedTaf is the id of the taf Coach handed over, by its name at KIFF: tafs cloud says it on the card's answer,
+// a moment after the card is shown.
+func finishedTaf(ctx context.Context, chat weeklyChat, session, agent string, within time.Duration, wait func(context.Context) error) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	for {
+		th, err := chat.Thread(ctx, session)
+		if err == nil {
+			for _, c := range th.Cards {
+				if c.Session == session && c.Card.Type == "result" && c.Card.Taf != nil && c.Card.Taf.Agent == agent && c.TafID != "" {
+					return c.TafID, nil
+				}
+			}
+			err = wait(ctx)
+		}
+		if err != nil {
+			return "", fmt.Errorf("the taf Coach handed over was never set up: %w", err)
+		}
 	}
 }
 

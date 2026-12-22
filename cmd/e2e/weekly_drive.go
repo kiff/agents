@@ -50,6 +50,9 @@ type weeklyThreadCard struct {
 	Tools    []string
 	Signs    *bool
 	Answered bool
+	// TafID is the finished taf's own id, once tafs cloud has set it up: what every route of it takes. The card's
+	// taf.agent is its name at KIFF, which none does.
+	TafID string
 }
 
 // weeklyFamily is one family's weekly proof: the request, worded as an owner
@@ -183,7 +186,8 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 					return r, err
 				}
 			case "confirm":
-				if inWords[c.Card.ID] || !f.Answer.taps(c.Card, th, session) {
+				// A Start is tapStart's, when the plan asks for it: never a choice among others.
+				if startOption(c.Card) != "" || inWords[c.Card.ID] || !f.Answer.taps(c.Card, th, session) {
 					continue
 				}
 				// A yes or no that agrees to no rules is a question: its yes isn't the script's to give, and its no
@@ -222,6 +226,13 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 			}
 			acted = true
 			break
+		}
+		if !acted && len(inWords) > 0 && len(th.Said) > 0 && th.Said[len(th.Said)-1].From == "owner" {
+			// They've just answered a card in words, and it still reads open: Coach hasn't begun, so nothing is said twice.
+			if err := wait(ctx); err != nil {
+				return r, err
+			}
+			continue
 		}
 		if !acted {
 			// Coach asked in words: the owner gives the one fact, never a yes.

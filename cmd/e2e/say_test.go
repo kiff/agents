@@ -672,3 +672,48 @@ func TestStartIsTappedOnTheCardAsItReads(t *testing.T) {
 		t.Errorf("no Start card: %v, tapped %q", err, none.tapped)
 	}
 }
+
+// While the plan doesn't ask for it, a Start card is left alone: it isn't a choice among others.
+func TestAStartCardIsNoChoice(t *testing.T) {
+	start, result := card("confirm", "c1"), card("result", "r1")
+	start.Card.Options = []option{{Value: "start:d1", Label: "Start"}, {Value: "later", Label: "Not now"}}
+	f := sayPlan{Say: "Take my deposits", GoOn: true}.chat(nil, 2)
+	chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{start, result}}}}
+	r, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, f, "t1", noWait)
+	if err != nil || len(chat.answers) != 0 || len(r.Taps) != 0 {
+		t.Fatalf("tapped %v, %+v, %v", chat.answers, r.Taps, err)
+	}
+}
+
+// A card answered in words may read open for a moment longer: the person says nothing twice.
+func TestWordsAreSaidOnceWhileTheCardStillReadsOpen(t *testing.T) {
+	ask, result := card("confirm", "which-app"), card("result", "r1")
+	ask.Card.Options = []option{{Value: "stripe_new", Label: "Yes, use Stripe"}, {Value: "other", Label: "No, another app"}}
+	f := sayPlan{Say: "Take my deposits", Fact: "It's my Stripe account.", GoOn: true}.chat(nil, 2)
+	open := weeklyThread{Cards: []weeklyThreadCard{ask}, Said: []weeklyLine{{"owner", f.Ask}, {"taf", "Through Stripe?"}}}
+	heard := weeklyThread{Cards: []weeklyThreadCard{ask}, Said: append(slices.Clone(open.Said), weeklyLine{"owner", f.Fact})}
+	chat := &fakeChat{threads: []weeklyThread{open, heard, heard, {Cards: []weeklyThreadCard{ask, result}}}}
+	if _, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, f, "t1", noWait); err != nil || !slices.Equal(chat.sent, []string{f.Fact}) {
+		t.Fatalf("said %q, %v", chat.sent, err)
+	}
+}
+
+// The finished taf is asked by its id at tafs cloud, which its card says a moment later, and never by its name at KIFF.
+func TestTheFinishedTafIsAskedByItsID(t *testing.T) {
+	read := func(answer string) weeklyThread {
+		th, err := threadOf([]byte(`{"components":[{"session":"s1","component":{"type":"result","id":"r0","taf":{"agent":"another"}},"answer":{"outcome":{"taf_id":"taf-0"}}},
+			{"session":"s1","component":{"type":"result","id":"r1","taf":{"agent":"deposits-k1"}},"answer":` + answer + `}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return th
+	}
+	chat := &fakeChat{threads: []weeklyThread{read("null"), read(`{"outcome":{"taf_id":"taf-1"}}`)}}
+	if id, err := finishedTaf(context.Background(), chat, "s1", "deposits-k1", time.Minute, noWait); err != nil || id != "taf-1" {
+		t.Fatalf("asked %q, %v", id, err)
+	}
+	stop := func(context.Context) error { return context.DeadlineExceeded }
+	if id, err := finishedTaf(context.Background(), &fakeChat{threads: []weeklyThread{read("null")}}, "s1", "deposits-k1", time.Minute, stop); err == nil {
+		t.Fatalf("a taf never set up was asked as %q", id)
+	}
+}
