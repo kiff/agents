@@ -101,4 +101,11 @@ func TestAPlanGoesOnWithTheOneChatThatBeganWithIt(t *testing.T) {
 	if _, err := goOn(context.Background(), inner, cloud, "taf-1", "Set up refunds"); err == nil {
 		t.Fatal("went on with a chat that began with other words")
 	}
+	twice := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"chats":[{"session":"s1","title":"Twice"},{"session":"s2","title":"Twice"}]}`))
+	}))
+	defer twice.Close()
+	if _, err := goOn(context.Background(), inner, &client{Base: twice.URL, HTTP: twice.Client(), Auth: func(*http.Request, []byte) {}}, "taf-1", "Twice"); err == nil {
+		t.Fatal("picked one of two chats that began with the same words")
+	}
 }
