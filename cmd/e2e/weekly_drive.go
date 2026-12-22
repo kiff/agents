@@ -131,7 +131,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		}
 		acted := false
 		for _, c := range th.Cards {
-			if c.Answered || c.Session != session {
+			if !c.toRead(session) {
 				continue
 			}
 			switch c.Card.Type {
@@ -209,6 +209,13 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		return r, errNoCard
 	}
 	return r, fmt.Errorf("no taf handed over in %d turns", f.MaxTurn)
+}
+
+// toRead is whether a card of this chat still has something for the run: one
+// nobody answered, or a finished taf's. tafs cloud answers that one itself, as
+// soon as it has set the taf up, so the run mostly finds it answered.
+func (c weeklyThreadCard) toRead(session string) bool {
+	return c.Session == session && (!c.Answered || c.Card.Type == "result")
 }
 
 // settled waits until Coach isn't at work in the chat.

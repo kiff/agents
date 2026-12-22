@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -107,5 +108,28 @@ func TestAPlanGoesOnWithTheOneChatThatBeganWithIt(t *testing.T) {
 	defer twice.Close()
 	if _, err := goOn(context.Background(), inner, &client{Base: twice.URL, HTTP: twice.Client(), Auth: func(*http.Request, []byte) {}}, "taf-1", "Twice"); err == nil {
 		t.Fatal("picked one of two chats that began with the same words")
+	}
+}
+
+// The chat as tafs cloud serves it once a taf is set up: its card is answered
+// already, by tafs cloud, and it's the taf the run takes over all the same.
+func TestATafTafsCloudSetUpIsTakenOver(t *testing.T) {
+	th, err := threadOf(sample(t, "coach-conversation.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(th.Cards, func(c weeklyThreadCard) bool { return c.Card.Type == "result" })
+	if i < 0 || !th.Cards[i].Answered || th.Cards[i].Card.Taf == nil {
+		t.Fatal("the sample holds no finished taf that tafs cloud answered")
+	}
+	done := th.Cards[i]
+	done.Session = "s1"
+	ask := card("approval", "a1")
+	ask.Card.Draft = "dr1"
+	again := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{ask}}, {Cards: []weeklyThreadCard{done}}}}
+	cloud := &fakeTafsCloud{approval: weeklyDecision{Outcome: "sign", Ask: signAsk("cards", "tafs.cards.v1|t1|dr1|v2")}, report: weeklyDecision{Outcome: "answered", Answer: "approved"}}
+	r, err := driveCoach(context.Background(), again, cloud, &fakeWeeklyPhone{version: "v2"}, pipedriveFamily, "t1", noWait)
+	if err != nil || r.Taf != "refunds-x" || len(again.sent) != 0 {
+		t.Fatalf("took over %q, sent %d messages more, %v", r.Taf, len(again.sent), err)
 	}
 }
