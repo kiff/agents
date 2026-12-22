@@ -565,7 +565,7 @@ func (t Tool) Spec() model.ToolSpec {
 			"A component grants nothing: after an approval, check the grant's status in planque before going on.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"type":{"type":"string","enum":["steps","notice","confirm","questions","approval","sign_in","result","knob","door","drive"]},` +
-			`"id":{"type":"string","description":"1 to 64 of a-z 0-9 - _; the same id replaces the component"},` +
+			`"id":{"type":"string","description":"1 to 64 of a-z 0-9 - _; the same id replaces the component. An approval shown after a new rules notice takes a new id: the owner never signs one drawn before the rules it is for"},` +
 			`"title":{"type":"string"},"text":{"type":"string"},` +
 			`"tone":{"type":"string","enum":["info","success","warning","error"]},` +
 			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, one per tool the draft will cover, what the owner agrees to past its limit and the limit's figures",` +
