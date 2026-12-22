@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -597,5 +598,65 @@ func TestALongSentencesChatIsFoundByItsCutTitle(t *testing.T) {
 		if titleOf(title, said) != want {
 			t.Errorf("%q: want %v", title, want)
 		}
+	}
+}
+
+// A yes-or-no card that agrees to no rules is answered in the person's own words, once: its no would say what they
+// never said (run 51159903422, "No, another app"), and its yes isn't the script's to give.
+func TestAQuestionIsAnsweredInThePersonsWords(t *testing.T) {
+	ask, result := card("confirm", "which-app"), card("result", "r1")
+	ask.Card.Options = []option{{Value: "stripe_new", Label: "Yes, use Stripe"}, {Value: "other", Label: "No, another app"}}
+	f := sayPlan{Say: "Take my deposits", Fact: "It's my Stripe account.", GoOn: true}.chat(nil, 2)
+	chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{ask}}, {Cards: []weeklyThreadCard{ask, result}}}}
+	r, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, f, "t1", noWait)
+	if err != nil || !slices.Equal(chat.sent, []string{f.Fact}) || len(chat.answers) != 0 || len(r.Taps) != 0 || r.Session != "s1" {
+		t.Fatalf("said %q, tapped %v, %+v, %v", chat.sent, chat.answers, r.Taps, err)
+	}
+}
+
+// refusingChat refuses a Start with these words, in order, then takes it.
+type refusingChat struct {
+	fakeChat
+	refusals []string
+	tapped   []string
+}
+
+func (r *refusingChat) Answer(ctx context.Context, c string, a json.RawMessage, s string) error {
+	r.tapped = append(r.tapped, c+" "+string(a))
+	if len(r.refusals) > 0 {
+		w := r.refusals[0]
+		r.refusals = r.refusals[1:]
+		return errors.New(w)
+	}
+	return r.fakeChat.Answer(ctx, c, a, s)
+}
+
+// The new taf's Start: the card as tafs cloud words it, a refusal in its words, and the tap made again on the card as
+// it then reads, with what that card carries. Nothing else is tapped, and no card is an error.
+func TestStartIsTappedOnTheCardAsItReads(t *testing.T) {
+	start := func(id, text, value string) weeklyThreadCard {
+		c := card("confirm", id)
+		c.Card.Text, c.Card.Options = text, []option{{Value: value, Label: "Start"}, {Value: "later", Label: "Not now"}}
+		return c
+	}
+	other := card("confirm", "c0")
+	other.Card.Options = []option{{Value: "starting-soon", Label: "Yes"}}
+	needs, ready := start("c1", "Start Deposits? Choose a plan to start it.", "start:d1"), start("c1", "Start Deposits?", "start:d2")
+	chat := &refusingChat{refusals: []string{"Choose a plan to start it.", "Choose a plan to start it."},
+		fakeChat: fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{other, needs}}, {Cards: []weeklyThreadCard{other, needs}}, {Cards: []weeklyThreadCard{other, ready}}}}}
+	var log strings.Builder
+	if err := tapStart(context.Background(), chat, "s1", time.Minute, noWait, &log); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`c1 "start:d1"`, `c1 "start:d1"`, `c1 "start:d2"`}; !slices.Equal(chat.tapped, want) {
+		t.Errorf("tapped %q, want %q", chat.tapped, want)
+	}
+	if want := "  the Start card: Start Deposits? Choose a plan to start it.\n  the tap was refused: Choose a plan to start it.\n  the Start card: Start Deposits?\n  started\n"; log.String() != want {
+		t.Errorf("said:\n%s\nwant:\n%s", log.String(), want)
+	}
+	none := &refusingChat{fakeChat: fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{other}}}}}
+	stop := func(context.Context) error { return context.DeadlineExceeded }
+	if err := tapStart(context.Background(), none, "s1", time.Minute, stop, &log); err == nil || !strings.Contains(err.Error(), "no card to start") || len(none.tapped) != 0 {
+		t.Errorf("no Start card: %v, tapped %q", err, none.tapped)
 	}
 }

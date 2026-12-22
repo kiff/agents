@@ -41,7 +41,19 @@ type sayPlan struct {
 	// Card one after the other. Without it the run plays the phone, which signs
 	// them at once.
 	Computer bool `json:"computer"`
+	// Start taps Start on the finished taf's card, before anything is asked of
+	// it. A tap that's refused is made again, on the card as it then reads,
+	// until the taf starts or startWait is over: what it lacked may come.
+	Start bool `json:"start"`
 }
+
+// chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
+func (p sayPlan) chat(job weeklyJob, maxCost float64) weeklyFamily {
+	return weeklyFamily{Name: "say", Ask: p.Say, Fact: p.Fact, Job: job, CapUSD: maxCost, MaxTurn: 8, Answer: p.Answer, GoesOn: p.GoOn, InWords: true}
+}
+
+// startWait is how long a refused Start is tried again for.
+const startWait = 10 * time.Minute
 
 func readSayPlan(b []byte) (sayPlan, error) {
 	var p sayPlan
@@ -520,7 +532,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		chat.can = keyAndCardCan
 		fmt.Fprintln(stdout, "  played on a phone: a key and its Card are signed at once")
 	}
-	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8, Answer: plan.Answer, GoesOn: plan.GoOn}
+	f := plan.chat(phone.shown, maxCost)
 	var r weeklyResult
 	defer func() {
 		clean := context.WithoutCancel(ctx)
@@ -576,6 +588,11 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	// The requests are made all the same: what the taf does is worth seeing either way.
 	kept := plan.Answer.check(stdout, private, r.Told, r.Chat, cards)
+	if plan.Start {
+		if err := tapStart(ctx, talk, r.Session, startWait, pollWait(5*time.Second), stdout); err != nil {
+			return err
+		}
+	}
 	taf := &liveWeeklyChat{t: t, coach: r.Taf}
 	left := int64(maxCost*1e6) - r.Spent
 	for _, ask := range plan.Then {
@@ -679,5 +696,60 @@ func writeAsked(log, private io.Writer, ask string, calls []sayCall, waiting boo
 	}
 	if waiting {
 		fmt.Fprintln(log, "    the taf hadn't finished when the wait ended")
+	}
+}
+
+// startOption is the Start of a card that starts a taf, as tafs cloud serves
+// it: "start", or "start:" and what the card names. Empty on any other card.
+func startOption(c component) string {
+	if c.Type != "confirm" {
+		return ""
+	}
+	for _, o := range c.Options {
+		if o.Value == "start" || strings.HasPrefix(o.Value, "start:") {
+			return o.Value
+		}
+	}
+	return ""
+}
+
+// tapStart is the person's tap on the new taf's Start card. The card's words
+// are tafs cloud's own, so they're said as they read, and so is why a tap was
+// refused; each once, until it changes. The card is read again before every tap.
+func tapStart(ctx context.Context, chat weeklyChat, session string, within time.Duration, wait func(context.Context) error, log io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	said := map[string]bool{}
+	say := func(line string) {
+		if !said[line] {
+			said[line] = true
+			fmt.Fprintln(log, line)
+		}
+	}
+	var last error
+	for {
+		th, err := settled(ctx, chat, session, wait)
+		if err == nil {
+			card := component{}
+			for _, c := range th.Cards {
+				if c.Session == session && !c.Answered && startOption(c.Card) != "" {
+					card = c.Card
+				}
+			}
+			last = errors.New("Coach showed no card to start the taf")
+			if card.ID != "" {
+				say("  the Start card: " + card.Text)
+				b, _ := json.Marshal(startOption(card))
+				if last = chat.Answer(ctx, card.ID, b, session); last == nil {
+					fmt.Fprintln(log, "  started")
+					return nil
+				}
+				say("  the tap was refused: " + last.Error())
+			}
+			err = wait(ctx)
+		}
+		if err != nil {
+			return fmt.Errorf("the taf didn't start: %w", errors.Join(last, err))
+		}
 	}
 }

@@ -50,6 +50,9 @@ func (f *fakeChat) Answer(_ context.Context, c string, a json.RawMessage, _ stri
 
 func noWait(context.Context) error { return nil }
 
+// coachAsks is a chat whose last word is Coach's question, in words.
+var coachAsks = weeklyThread{Said: []weeklyLine{{"owner", "Connect Pipedrive"}, {"agent", "Which account?"}}}
+
 var pipedriveFamily = weeklyFamily{Name: "key", Ask: "Connect Pipedrive so a taf can list my people.", Fact: "Use the account testco117.", Job: pipedriveJob, CapUSD: 3, MaxTurn: 8}
 
 func card(typ, id string) weeklyThreadCard {
@@ -117,7 +120,7 @@ func TestTheScriptedOwnerNeverApprovesInWords(t *testing.T) {
 }
 
 func TestNoApprovalCardInTheTurnsFailsTheRun(t *testing.T) {
-	chat := &fakeChat{threads: []weeklyThread{{}}}
+	chat := &fakeChat{threads: []weeklyThread{coachAsks}}
 	_, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, pipedriveFamily, "t1", noWait)
 	if !errors.Is(err, errNoCard) || len(chat.sent) != pipedriveFamily.MaxTurn {
 		t.Fatalf("err %v after %d turns", err, len(chat.sent))
@@ -125,7 +128,7 @@ func TestNoApprovalCardInTheTurnsFailsTheRun(t *testing.T) {
 }
 
 func TestTheCostCapStopsTheRunBeforeTheNextTurn(t *testing.T) {
-	chat := &fakeChat{threads: []weeklyThread{{}}, spent: []int64{1_000_000, 2_500_000, 3_000_000}}
+	chat := &fakeChat{threads: []weeklyThread{coachAsks}, spent: []int64{1_000_000, 2_500_000, 3_000_000}}
 	r, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, pipedriveFamily, "t1", noWait)
 	if !errors.Is(err, errCostCap) || r.Turns != 3 || len(chat.sent) != 2 {
 		t.Fatalf("err %v, turns %d, sent %d", err, r.Turns, len(chat.sent))
@@ -366,6 +369,11 @@ func TestAMessageCoachHasntBegunOnIsWaitedFor(t *testing.T) {
 	th, err := settled(context.Background(), chat, "s1", noWait)
 	if err != nil || len(th.Cards) != 1 || chat.reads != 3 {
 		t.Fatalf("read %d times, %d cards, %v", chat.reads, len(th.Cards), err)
+	}
+	// Read before its first message is kept, a chat has no words: Coach hasn't begun there either.
+	chat = &fakeChat{threads: []weeklyThread{{}, mine, asked}}
+	if th, err := settled(context.Background(), chat, "s1", noWait); err != nil || len(th.Cards) != 1 || chat.reads != 3 {
+		t.Fatalf("an empty chat: read %d times, %d cards, %v", chat.reads, len(th.Cards), err)
 	}
 	// One that never begins is given up on, so the run ends.
 	chat = &fakeChat{threads: []weeklyThread{mine}}
