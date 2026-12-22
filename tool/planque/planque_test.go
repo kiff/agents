@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1202,5 +1203,20 @@ func TestAgentHoldsAnyGrant(t *testing.T) {
 	}
 	if _, err := tl.AgentHolds(context.Background(), "../other"); err == nil {
 		t.Fatal("an agent id outside the path was asked")
+	}
+}
+
+// AgentGrantTools reads each of an agent's connections as planque lists it: its id and its app, which an approval names,
+// its state, and its tools, with the setup agent's own reads left out.
+func TestAgentGrantToolsReadsEachConnection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"grants":[{"id":"g1","vendor":"Google Drive","status":"connected","tools":[{"name":"find_file"},{"name":"about","setup_reads":true}]},` +
+			`{"id":"g2","vendor":"Google Sheets","status":"pending","tools":[{"name":"add_row"}]}]}`))
+	}))
+	defer srv.Close()
+	got, err := planque.New(srv.URL, "t1", "kiff_key_setup", nil).AgentGrantTools(context.Background(), "receipts-x")
+	want := []tool.GrantTools{{ID: "g1", Vendor: "Google Drive", Status: "connected", Names: []string{"find_file"}}, {ID: "g2", Vendor: "Google Sheets", Status: "pending", Names: []string{"add_row"}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v", got, err)
 	}
 }
