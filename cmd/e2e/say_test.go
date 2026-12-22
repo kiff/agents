@@ -169,6 +169,9 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	if err := sayConnection(sandbox(read, payment("amount"))); err != nil {
 		t.Fatal(err)
 	}
+	if err := sayConnection(sandbox(testaccount.GrantTool{Tool: "GetPaymentIntentsIntent"}, payment("amount"))); err != nil {
+		t.Fatalf("one payment read, beside taking it: %v", err)
+	}
 	mail := sandbox(read)
 	mail.Request.Server = "https://mail.example.com"
 	near := sandbox(read)
@@ -185,6 +188,8 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	for name, g := range map[string]testaccount.Grant{
 		"a mail app": mail, "a host that only starts like Stripe's": near, "a sign-in": signIn, "no tool": sandbox(),
 		"a delete":                          sandbox(read, testaccount.GrantTool{Tool: "DeleteCustomersCustomer"}),
+		"a refund":                          sandbox(read, testaccount.GrantTool{Tool: "PostRefunds"}),
+		"a write that only sounds like one": sandbox(testaccount.GrantTool{Tool: "Getaway"}),
 		"a payment that can reach a person": sandbox(payment("amount", "receipt_email")),
 		"a payment with no amount":          sandbox(payment()),
 		"a payment that can be shipped":     sandbox(payment("amount", "shipping")),
