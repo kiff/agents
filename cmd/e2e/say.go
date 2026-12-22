@@ -520,10 +520,13 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		chat.can = keyAndCardCan
 		fmt.Fprintln(stdout, "  played on a phone: a key and its Card are signed at once")
 	}
-	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8, Answer: plan.Answer}
+	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8, Answer: plan.Answer, GoesOn: plan.GoOn}
 	var r weeklyResult
 	defer func() {
 		clean := context.WithoutCancel(ctx)
+		if plan.GoOn {
+			delete(before, r.Taf) // made in this chat, so it's this run's to take away
+		}
 		n := weeklyCleanup(r, before, stdout,
 			func(g string) error { return t.phone.Disconnect(clean, g) },
 			func(taf string) error {

@@ -132,4 +132,14 @@ func TestATafTafsCloudSetUpIsTakenOver(t *testing.T) {
 	if err != nil || r.Taf != "refunds-x" || len(again.sent) != 0 {
 		t.Fatalf("took over %q, sent %d messages more, %v", r.Taf, len(again.sent), err)
 	}
+	// Going on with that chat later, there's nothing left to approve: the taf is
+	// taken over as it is. A chat this run began must have its own approval.
+	for _, goesOn := range []bool{true, false} {
+		f := pipedriveFamily
+		f.GoesOn = goesOn
+		r, err := driveCoach(context.Background(), &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{done}}}}, &fakeTafsCloud{}, &fakeWeeklyPhone{}, f, "t1", noWait)
+		if (err == nil) != goesOn || r.Taf != "refunds-x" {
+			t.Errorf("going on %v: took over %q, %v", goesOn, r.Taf, err)
+		}
+	}
 }

@@ -65,6 +65,9 @@ type weeklyFamily struct {
 	// Answer is what the person says to a limit Coach suggests (say_answer.go).
 	// Empty for every proof but -say with an answer in its plan.
 	Answer sayAnswer
+	// GoesOn says the chat began in an earlier run, which may have signed the
+	// Card already: a taf handed over in it needs no approval of this one.
+	GoesOn bool
 }
 
 // weeklyResult is what came of a weekly proof's chat.
@@ -188,7 +191,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				if c.Card.Taf != nil {
 					r.Taf = c.Card.Taf.Agent
 				}
-				if len(r.Approvals) == 0 {
+				if len(r.Approvals) == 0 && !f.GoesOn {
 					return r, errors.New("Coach handed a taf over with no approval through the component route")
 				}
 				return r, nil
