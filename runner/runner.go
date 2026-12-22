@@ -385,10 +385,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	if len(files) > 0 {
 		// The files go when the message does: its keep rule's retention, or
 		// with its session.
-		var expires time.Time
-		if rule := d.Keep.Rule(session.OwnerMessage); rule.Keep == session.Kept && rule.Retention > 0 {
-			expires = rn.now().Add(rule.Retention)
-		}
+		expires := filesExpire(rn.now(), d.Keep)
 		if err := rn.Files.Bind(ctx, files, s.Session, r.ID, expires); err != nil {
 			// Sent meanwhile by another message: this one isn't stored.
 			cleanup := context.WithoutCancel(ctx)
@@ -655,6 +652,9 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	a.Aside = r.Aside
 	if rn.Files != nil {
 		a.Load = func(ctx context.Context, msgs []model.Message) error { return rn.Files.Load(ctx, tenant, msgs) }
+		a.KeepFile = func(ctx context.Context, f tool.File) (model.GivenFile, error) {
+			return rn.Files.Keep(ctx, tenant, r.Agent, r.Session, r.ID, filesExpire(rn.now(), d.Keep), f)
+		}
 	}
 	sess, events, err := rn.Sessions.Read(ctx, tenant, r.Session)
 	if err != nil {
@@ -1711,4 +1711,12 @@ func (rn *Runner) untilNextRun(ctx context.Context, r run.Run, reqs []run.Requir
 		}
 	}
 	return out
+}
+
+// filesExpire is when a file kept with a chat's message goes: with its keep rule's retention, or, zero, with its session.
+func filesExpire(now time.Time, keep session.Policy) time.Time {
+	if rule := keep.Rule(session.OwnerMessage); rule.Keep == session.Kept && rule.Retention > 0 {
+		return now.Add(rule.Retention)
+	}
+	return time.Time{}
 }

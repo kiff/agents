@@ -380,6 +380,10 @@ func cloneBlocks(blocks []model.Block) []model.Block {
 			}
 			b.Images = images
 		}
+		b.Files = slices.Clone(b.Files)
+		for j := range b.Files {
+			b.Files[j].Bytes = bytes.Clone(b.Files[j].Bytes)
+		}
 		out[i] = b
 	}
 	return out
