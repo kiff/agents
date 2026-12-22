@@ -136,6 +136,11 @@ func (t *Tool) Spec() model.ToolSpec {
 			"A first request that connects first takes your setup reads: request {entry, setup_reads} or {server, tools: [], setup_reads}, by the vendor's tool names, approved with the sign-in and connected once signed in (checked against what it lists), so no second approval; with tools at once, a key or reuse, they go on the tools. " +
 			"Tools set while they wait for the owner come back declared: true, in KIFF but unusable until approved: draft the taf's Card over them then, and one approval signs both. Declined, withdraw {grant} takes them back out of KIFF. " +
 			"Use it for a vendor's tool that lists an operation's fields, so you name each argument's path from the vendor, never by guess. " +
+			// A person knows a name and the app wants an id: an event that takes one exact address ended a set-up at "I need
+			// their address", which was only in the mail Coach could have asked to look at.
+			"Use it too when an argument or an event's filter wants an id or an address and the owner gave a name: never send them to find it. " +
+			"Say what you'd look at and what for, and ask for that read; on their yes read only that, show them what it found, every match when there's more than one, and set the one they choose. " +
+			"When it finds none, or they'd rather not, ask them for it, or offer another filter the event takes. " +
 			"status {grant}: pending, approved, signed_in, listed (signed in, tools listed, none given yet), connected (the tools are in KIFF), " +
 			"failed (with a reason) or disconnected. Only connected means the taf can use the tools; the owner's word in the chat is not enough. " +
 			"Before connecting anything, when the owner names no app: search {q} finds tools across every app the catalog can connect, by a few words from the job " +
