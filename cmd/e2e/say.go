@@ -37,6 +37,10 @@ type sayPlan struct {
 	// GoOn answers the chat that already began with Say, where it waits,
 	// instead of saying it again in a new one.
 	GoOn bool `json:"go_on"`
+	// Computer plays tafs on a Mac, Windows or Linux, which signs a key and its
+	// Card one after the other. Without it the run plays the phone, which signs
+	// them at once.
+	Computer bool `json:"computer"`
 }
 
 func readSayPlan(b []byte) (sayPlan, error) {
@@ -148,6 +152,8 @@ type sayPhone struct {
 	tools  []weeklyTool
 	// there are the connections the account had when the run started, ended ones included.
 	there map[string]bool
+	// computer signs a key and its Card one after the other.
+	computer bool
 }
 
 // sayKeys is what the phone needs to give an app's key (testaccount.Phone).
@@ -197,6 +203,44 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 		return "listed", nil
 	}
 	return "connected", nil
+}
+
+// keyWithCard signs a key and its Card at once (liveWeeklyPhone).
+type keyWithCard interface {
+	KeyWithCard(ctx context.Context, g testaccount.Grant, draft, version string) (string, error)
+}
+
+// TakesKey is whether the person gives this connection a key, and the phone
+// can sign the taf's Card with it.
+func (p *sayPhone) TakesKey(ctx context.Context, grant string) (bool, error) {
+	g, err := p.keys.Grant(ctx, grant)
+	if err != nil {
+		return false, err
+	}
+	_, can := p.weeklyPhone.(keyWithCard)
+	return can && !p.computer && g.Request.Kind == "api_key" && !g.SignedIn, nil
+}
+
+func (p *sayPhone) GiveKeyAndCard(ctx context.Context, grant, digest, draft, version string) (string, error) {
+	signer, ok := p.weeklyPhone.(keyWithCard)
+	if !ok {
+		return "", errors.New("this phone signs a key and its Card one by one")
+	}
+	g, err := p.keys.Grant(ctx, grant)
+	if err != nil {
+		return "", err
+	}
+	if err := sayConnection(g); err != nil {
+		return "", err
+	}
+	if digest == "" || g.Digest != digest {
+		return "", errors.New("the connection isn't the one the card showed: no key given")
+	}
+	status, err := signer.KeyWithCard(ctx, g, draft, version)
+	if err == nil && status == "connected" {
+		p.signed = append(p.signed, draft)
+	}
+	return status, err
 }
 
 func (p *sayPhone) ConfirmDraft(ctx context.Context, draft, version string) error {
@@ -469,6 +513,12 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	before, _, err := testaccount.PhoneAccess(ctx, t.kiff)
 	if err != nil {
 		return err
+	}
+	if phone.computer = plan.Computer; phone.computer {
+		fmt.Fprintln(stdout, "  played on a computer: a key and its Card are signed one after the other")
+	} else {
+		chat.can = keyAndCardCan
+		fmt.Fprintln(stdout, "  played on a phone: a key and its Card are signed at once")
 	}
 	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8, Answer: plan.Answer}
 	var r weeklyResult

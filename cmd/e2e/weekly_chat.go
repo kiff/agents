@@ -16,6 +16,8 @@ import (
 type liveWeeklyChat struct {
 	t     *test
 	coach string // Coach's taf id on tafs cloud (GET /v1/setup)
+	// can is what the phone says it can sign as it reads the chat.
+	can []string
 }
 
 func (c *liveWeeklyChat) cloud() *client {
@@ -78,6 +80,9 @@ func (c *liveWeeklyChat) Thread(ctx context.Context, session string) (weeklyThre
 		return weeklyThread{}, err
 	}
 	path := "/v1/tafs/" + url.PathEscape(c.coach) + "/conversation/" + url.PathEscape(session)
+	if len(c.can) > 0 {
+		path += "?can=" + strings.Join(c.can, ",")
+	}
 	a, err := c.cloud().DoWith(ctx, http.MethodGet, path, nil, http.Header{"Planque-Device-Signature": {proof}})
 	if err != nil {
 		return weeklyThread{}, err

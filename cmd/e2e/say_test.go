@@ -503,3 +503,84 @@ func TestAIUseIsAllowedBeforeCoachStarts(t *testing.T) {
 		t.Fatalf("the account's check at %d, AI use at %d, Coach at %d", pin, allow, coach)
 	}
 }
+
+// bothPhone signs a key and its Card at once.
+type bothPhone struct {
+	plainPhone
+	both   []string
+	status string
+	err    error
+}
+
+func (p *bothPhone) Grant(context.Context, string) (string, []weeklyTool, error) {
+	return "d1", []weeklyTool{{Name: "GetDisputes"}}, nil
+}
+func (p *bothPhone) DraftVersion(context.Context, string) (string, error) { return "v1", nil }
+func (p *bothPhone) ConfirmDraft(context.Context, string, string) error {
+	return errors.New("the Card was signed by itself")
+}
+func (p *bothPhone) KeyWithCard(_ context.Context, g testaccount.Grant, draft, version string) (string, error) {
+	p.both = append(p.both, g.Digest+" "+draft+" "+version)
+	return p.status, p.err
+}
+
+func keyGrant() testaccount.Grant {
+	var g testaccount.Grant
+	g.ID, g.Digest, g.Status, g.Request.Kind = "g1", "d1", "pending", "api_key"
+	g.Request.Server, g.Request.Tools = "https://api.stripe.com", []testaccount.GrantTool{{Name: "GetDisputes", Tool: "GetDisputes"}}
+	return g
+}
+
+// On a phone the key and its Card are one ask and one signature, for exactly
+// what the card showed. On a computer the program never says it can.
+func TestAPhoneSignsAKeyAndItsCardAtOnce(t *testing.T) {
+	ask := func() *weeklyAsk {
+		var a weeklyAsk
+		if err := json.Unmarshal([]byte(`{"id":"ask1","step":"key_and_cards","scheme":"kiff.requests.v1","message":"","key":"critical",
+			"planque":{"grant":"g1","body":{"digest":"d1"}},"kiff":{"draft":"drf_1","version":"v1"}}`), &a); err != nil {
+			t.Fatal(err)
+		}
+		return &a
+	}
+	for name, c := range map[string]struct {
+		change   func(*weeklyAsk)
+		computer bool
+		status   string
+		err      error
+		signed   int
+		result   string
+		fails    bool
+	}{
+		"at once":                   {status: "connected", signed: 1, result: "connected"},
+		"a key that didn't connect": {status: "pending", signed: 1, result: "not_connected"},
+		"a Card KIFF refused":       {status: "connected", err: errors.New("409"), signed: 1, result: "failed"},
+		"another draft":             {change: func(a *weeklyAsk) { a.KIFF.Draft = "drf_2" }, fails: true},
+		"another version":           {change: func(a *weeklyAsk) { a.KIFF.Version = "v2" }, fails: true},
+		"another grant":             {change: func(a *weeklyAsk) { a.Planque.Grant = "g2" }, fails: true},
+		"more in the approval":      {change: func(a *weeklyAsk) { a.Planque.Body = json.RawMessage(`{"digest":"d1","x":1}`) }, fails: true},
+		"a message to sign":         {change: func(a *weeklyAsk) { a.Message = "sign this" }, fails: true},
+		"asked of a computer":       {computer: true, fails: true},
+	} {
+		a := ask()
+		if c.change != nil {
+			c.change(a)
+		}
+		cloud := &fakeTafsCloud{approval: weeklyDecision{Outcome: "sign", Ask: a}, report: weeklyDecision{Outcome: "answered", Answer: "approved"}}
+		inner := &bothPhone{status: c.status, err: c.err}
+		phone := &sayPhone{weeklyPhone: inner, keys: &fakeKeys{grant: keyGrant()}, computer: c.computer}
+		_, err := approveCard(context.Background(), cloud, phone, weeklyShown{ID: "c1", Session: "s1", Grant: "g1", Draft: "drf_1"}, "t1", phone.shown)
+		if (err != nil) != c.fails || len(inner.both) != c.signed {
+			t.Errorf("%s: signed %v, %v", name, inner.both, err)
+			continue
+		}
+		if said := cloud.asked["can"] != nil; said == c.computer {
+			t.Errorf("%s: said it can sign both: %v", name, said)
+		}
+		if !c.fails && cloud.reported["result"] != c.result {
+			t.Errorf("%s: reported %v", name, cloud.reported)
+		}
+		if want := c.result == "connected"; (len(phone.signed) == 1) != want {
+			t.Errorf("%s: kept as signed %v", name, phone.signed)
+		}
+	}
+}
