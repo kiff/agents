@@ -18,7 +18,7 @@ what was approved.
 |---|---|
 | `steps` | `title`; `steps`: `[{label, status}]`, status `pending`, `active`, `done`, `failed` or `skipped` |
 | `notice` | `tone` (`info`, `success`, `warning`, `error`), `title`, `text` |
-| `confirm` | `text`; `options`: `[{value, label}]`, 2 to 4 |
+| `confirm` | `text`; `options`: `[{value, label}]`, 2 to 4. Or `starts`, the tafs id of a taf that waits for its Start: a Start card, whose two options (`start`, `later`) are the tool's own, never the agent's. tafs cloud draws the taf's name and version, and takes the owner's tap to KIFF before it answers `start` |
 | `approval` | `grant` (planque), `draft` (KIFF, optional) |
 | `sign_in` | `grant`, `service` |
 | `result` | `taf`: `{agent, name, job, draft}` (`job` is one of tafs' jobs, such as `refunds`; `draft` is the KIFF draft the owner confirmed: what tafs cloud starts the taf from); `text`; `tools` |
@@ -70,6 +70,7 @@ Turning off each guard fails its test: the allowlist, the URL check, the agent's
 
 1. **Submit (`kiff_draft`, `submit {agent_id, label, cards}`):**
    - the tool posts `POST /v1/me/agent-drafts` with the setup agent's own key;
+   - it marks the draft `waits_for_start`, whatever the model asked for: a new taf does no real work until its owner taps Start, and KIFF holds it to that. KIFF refuses the mark for a taf already at work (409), and that draft goes again without it;
    - it keeps the claim secret sealed under the tenant (`drafts.Store`): in the table, sealed with one KMS key under the encryption context `{purpose, tenant, draft}` taken from the call, when `AGENTS_DRAFTS_KMS_KEY` is set (`store/dynamodb` `Drafts`). A record is kept 48 hours unclaimed (past KIFF's one-day claim window) and 14 days once claimed, and with no end while it holds a live key (a claim halfway, or a mismatch, until the owner revokes it). One past its time reads as gone before DynamoDB removes it. Records written earlier as secrets under `AGENTS_DRAFTS_PREFIX` are only read (`drafts.Moving`), never written, until they've outlived their use. Without the key, records stay secrets, as before;
    - the model reads only the draft's `id`, `agent_id`, `status` and `card_ids`, and KIFF's refusals.
 2. **Confirm:** the phone confirms the draft behind the approval's Face ID (contract 4, in the app).
@@ -81,7 +82,7 @@ Turning off each guard fails its test: the allowlist, the URL check, the agent's
    - **holds the minted key in the draft's record at once,** in place of the claim secret, so a claim that fails after this point is finished by its retry: KIFF mints a key only once;
    - checks with `/v1/me` that the key is bound to the draft's agent on this tenant. If KIFF can't be asked (a timeout, a 5xx), the claim returns that error, keeps the key held, and the retry asks again. Only KIFF naming another tenant or agent is a mismatch: then the key is kept in the record, flagged and logged with the draft and key ids for the owner to revoke in KIFF, and it is never stored where a definition can name it;
    - creates the key's secret where the registry reads it, never replacing one;
-   - drops the key from the record, and answers `{"agent_id"}`.
+   - drops the key from the record, and answers `{"agent_id"}`, with `waits_for_start: true` when KIFF says the taf waits for its Start. The record keeps it, so a retry answers the same.
 
    A claim that stopped anywhere after the mint (before storing the key, or after storing it but before recording itself) is finished by its retry, without a second claim.
 4. **Store:** tafs cloud stores the taf's definition with that `key_ref`.
@@ -90,9 +91,10 @@ Turning off each guard fails its test: the allowlist, the URL check, the agent's
 **Opt-in:** `"drafts": true` on a definition. The server offers drafts only with `AGENTS_DRAFTS_PREFIX` set. That prefix must not overlap the agents' key prefix, so no key reference can name a claim secret. The function's role needs `secretsmanager:CreateSecret` on the agents' key prefix, `GetSecretValue` and `DeleteSecret` on the drafts' prefix, and `kms:Encrypt` and `Decrypt` on the drafts' key, only with a draft's encryption context (`infra/aws.sh`).
 
 **Tests:**
-- `drafts`: `TestUnclaimedListsTheDraftsNoTafHasClaimed`, `TestSubmitKeepsTheSecretFromTheModel`, `TestClaim`, `TestClaimNeverReplacesAnotherKey`, `TestARetryFinishesAnInterruptedClaim`, `TestARetryFinishesAfterTheKeyWasMinted`, `TestAKeyForAnotherAgentIsNotStored`, `TestAMismatchedKeyIsKeptForRevoking`, `TestKIFFFailingAfterTheClaimIsNotAMismatch`, `TestKIFFFailingOnAHeldRefIsNotTaken`;
+- `drafts`: `TestUnclaimedListsTheDraftsNoTafHasClaimed`, `TestSubmitKeepsTheSecretFromTheModel`, `TestClaim`, `TestClaimNeverReplacesAnotherKey`, `TestARetryFinishesAnInterruptedClaim`, `TestARetryFinishesAfterTheKeyWasMinted`, `TestAKeyForAnotherAgentIsNotStored`, `TestAMismatchedKeyIsKeptForRevoking`, `TestKIFFFailingAfterTheClaimIsNotAMismatch`, `TestKIFFFailingOnAHeldRefIsNotTaken`, `TestAClaimSaysTheTafWaitsForItsStart`;
 - `drafts/kiffapi`: `TestClaim`;
-- `tool/drafts`: `TestSubmit`;
+- `tool/drafts`: `TestSubmit`, `TestANewTafsDraftWaitsForItsStart`;
+- `tool/show`: `TestAStartCardHasTafsOwnOptions`;
 - `server`: `TestClaimRoute`, `TestNoClaimRouteWithoutDrafts`;
 - `registry/secretsmanager`: `TestDraftRecords`, `TestKeysAreCreatedNeverReplaced`, `TestARefBeingDeletedIsTaken` (a removed taf's key, scheduled for deletion, is taken: 409, not 500);
 - `registry`: `TestDraftsIsOptIn`.

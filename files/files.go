@@ -94,6 +94,9 @@ type File struct {
 	SHA256    string    `json:"sha256"`
 	Created   time.Time `json:"created"`
 	Expires   time.Time `json:"expires"`
+	// Trial marks a file a trial made: nothing in its run was done for real,
+	// so its reader says so.
+	Trial bool `json:"trial,omitempty"`
 }
 
 // Prefix is where delivered files' bytes are: apart from attachments, so the

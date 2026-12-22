@@ -226,7 +226,7 @@ func (p *liveProof) Approve(ctx context.Context, g proofGrant, draft string) err
 			}
 		}
 	}
-	agentID, err := p.claims.Claim(ctx, p.t.tenant, draft, "kiff/proof")
+	agentID, _, err := p.claims.Claim(ctx, p.t.tenant, draft, "kiff/proof")
 	if err != nil {
 		return fmt.Errorf("claiming the taf's key: %w", err)
 	}

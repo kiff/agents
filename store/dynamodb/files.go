@@ -47,6 +47,9 @@ func fileItem(f files.File) map[string]types.AttributeValue {
 	if f.Session != "" {
 		item["session"] = s(f.Session)
 	}
+	if f.Trial {
+		item["trial"] = &types.AttributeValueMemberBOOL{Value: true}
+	}
 	item["ttl"] = ttl(f.Expires.Add(attachmentGrace))
 	return item
 }
@@ -54,7 +57,8 @@ func fileItem(f files.File) map[string]types.AttributeValue {
 func decodeFile(tenant string, item map[string]types.AttributeValue) files.File {
 	return files.File{ID: getS(item, "sk"), Tenant: tenant, Agent: getS(item, "agent"), Run: getS(item, "run"),
 		Session: getS(item, "session"), Name: getS(item, "name"), MediaType: getS(item, "mt"), Size: getN(item, "size"),
-		SHA256: getS(item, "sha"), Created: getTime(item, "created"), Expires: getTime(item, "expires")}
+		SHA256: getS(item, "sha"), Created: getTime(item, "created"), Expires: getTime(item, "expires"),
+		Trial: getBool(item, "trial")}
 }
 
 // Create stores f and its due entry, in one transaction.

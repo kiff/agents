@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kiff/agents/run"
 )
 
 // Service is delivered files over their records and their bytes.
@@ -49,9 +51,10 @@ type Delivery struct {
 // Deliver keeps a file run of tenant's agent made, in chat session: checked,
 // cleaned and stored for Kept. A run delivers at most MaxPerRun. When the
 // account would pass MaxAccountN files or MaxAccountSize bytes, its oldest
-// files go first, so a delivery is never refused for the account's total.
-func (s *Service) Deliver(ctx context.Context, tenant, agent, run, session string, d Delivery) (File, error) {
-	if tenant == "" || agent == "" || run == "" {
+// files go first, so a delivery is never refused for the account's total. One a
+// trial makes is kept as a trial's.
+func (s *Service) Deliver(ctx context.Context, tenant, agent, runID, session string, d Delivery) (File, error) {
+	if tenant == "" || agent == "" || runID == "" {
 		return File{}, fmt.Errorf("%w: a file is delivered by a taf's run", ErrInvalid)
 	}
 	data, err := Content(d.MediaType, []byte(d.Content))
@@ -64,12 +67,13 @@ func (s *Service) Deliver(ctx context.Context, tenant, agent, run, session strin
 	}
 	now := s.now()
 	all = slices.DeleteFunc(all, func(f File) bool { return !f.Expires.After(now) })
-	if n := len(slices.DeleteFunc(slices.Clone(all), func(f File) bool { return f.Run != run })); n >= MaxPerRun {
+	if n := len(slices.DeleteFunc(slices.Clone(all), func(f File) bool { return f.Run != runID })); n >= MaxPerRun {
 		return File{}, fmt.Errorf("%w: a run delivers at most %d files, and this one has", ErrInvalid, MaxPerRun)
 	}
 	sum := sha256.Sum256(data)
-	f := File{ID: newID(), Tenant: tenant, Agent: agent, Run: run, Session: session, Name: Name(d.Name, d.MediaType),
+	f := File{ID: newID(), Tenant: tenant, Agent: agent, Run: runID, Session: session, Name: Name(d.Name, d.MediaType),
 		MediaType: d.MediaType, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), Created: now, Expires: now.Add(Kept)}
+	_, f.Trial = run.TrialFrom(ctx)
 	if err := s.makeRoom(ctx, all, f.Size); err != nil {
 		return File{}, err
 	}
@@ -80,7 +84,7 @@ func (s *Service) Deliver(ctx context.Context, tenant, agent, run, session strin
 		_ = s.Blobs.Delete(ctx, f.Key())
 		return File{}, err
 	}
-	s.log("file delivered", "tenant", tenant, "taf", agent, "run", run, "file", f.ID, "size", f.Size)
+	s.log("file delivered", "tenant", tenant, "taf", agent, "run", runID, "file", f.ID, "size", f.Size)
 	return f, nil
 }
 

@@ -23,6 +23,7 @@ func TestFiles(t *testing.T) {
 	// Local never deletes one mid-test (see draftT0).
 	t0 := time.Now().UTC().Truncate(time.Second)
 	a, b, c := file("t1", "fil_a", "refunds", t0), file("t1", "fil_b", "payouts", t0.Add(time.Hour)), file("t2", "fil_c", "refunds", t0)
+	a.Trial = true // read back as kept: got != a below
 	for _, f := range []files.File{a, b, c} {
 		if err := st.Create(ctx, f); err != nil {
 			t.Fatal(err)

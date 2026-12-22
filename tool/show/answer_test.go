@@ -103,6 +103,8 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 	}{
 		{newTaf, `{"taf_id":"taf_9"}`, "Refunds is set up"},
 		{newTaf, `{"taf_id":"taf_9","check":"the read answered with an error"}`, "Refunds is set up, but its first check couldn't read its work: the read answered with an error"},
+		{newTaf, `{"taf_id":"taf_9","waits_for_start":true}`, "Refunds is set up and waits for the owner's Start"},
+		{newTaf, `{"taf_id":"taf_9","check":"no access","waits_for_start":true}`, "Refunds is set up and waits for the owner's Start, but its first check couldn't read its work: no access"},
 		{improves, `{"version":3}`, "Version 3 of Refunds is ready to try"},
 		{newTaf, `{"failed":"the name is taken"}`, "It didn't go through: the name is taken"},
 	} {
@@ -123,6 +125,7 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 		{newTaf, `{"failed":"taken","check":"x"}`, "check goes only with taf_id"},
 		{newTaf, `{"taf_id":"taf_9","check":"  "}`, "check says why"},
 		{improves, `{"version":3,"check":"x"}`, "check goes only with taf_id"},
+		{improves, `{"version":3,"waits_for_start":true}`, "waits_for_start goes only with taf_id"},
 		{newTaf, `{"version":2}`, "sets up a new taf"},
 		{improves, `{"taf_id":"taf_9"}`, "improves a taf"},
 		{improves, `{"version":-1}`, "from 1"},
@@ -130,6 +133,37 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 	} {
 		if _, err := show.Answer(c.card, json.RawMessage(c.answer)); err == nil || !strings.Contains(err.Error(), c.why) {
 			t.Errorf("%s: %v; want it refused with %q", c.answer, err, c.why)
+		}
+	}
+}
+
+// A Start card carries the taf and one line; its two options are tafs' own,
+// kept on the card, so its answer is read as any confirm's.
+func TestAStartCardHasTafsOwnOptions(t *testing.T) {
+	r := call(t, `{"type":"confirm","id":"go","text":"Ready when you are.","starts":"taf-0123456789abcdef0123"}`)
+	if r.IsError || !r.Waits() {
+		t.Fatalf("shown: %+v", r)
+	}
+	for _, own := range []string{`"starts":"taf-0123456789abcdef0123"`, `"options":[{"value":"start","label":"Start"},{"value":"later","label":"Not now"}]`} {
+		if !strings.Contains(string(r.Component), own) {
+			t.Errorf("shown %s, want %s", r.Component, own)
+		}
+	}
+	c := card(t, `{"type":"confirm","id":"go","text":"Ready when you are.","starts":"taf-0123456789abcdef0123","options":[{"value":"start","label":"Start"},{"value":"later","label":"Not now"}]}`)
+	for answer, words := range map[string]string{`"start"`: "Start", `"later"`: "Not now"} {
+		if got, err := show.Answer(c, json.RawMessage(answer)); err != nil || got.Words != words {
+			t.Errorf("%s: %+v, %v; want %q", answer, got, err, words)
+		}
+	}
+	for in, why := range map[string]string{
+		`{"type":"confirm","id":"go","text":"Go?","starts":"taf-1","options":[{"value":"yes","label":"Go"},{"value":"no","label":"No"}]}`:                    "takes no options",
+		`{"type":"confirm","id":"go","text":"Go?","starts":"taf-1","agrees":"rules","options":[{"value":"agree","label":"Go"},{"value":"no","label":"No"}]}`: "agrees to no rules",
+		`{"type":"confirm","id":"go","text":"Go?","starts":"the refunds taf"}`:                                                                               "starts is the tafs id",
+		`{"type":"notice","id":"go","tone":"info","text":"Go?","starts":"taf-1"}`:                                                                            `no field "starts"`,
+		`{"type":"confirm","id":"go","text":"Go?"}`:                                                                                                          "2 to 4",
+	} {
+		if r := call(t, in); !r.IsError || !strings.Contains(r.Text, why) {
+			t.Errorf("%s: %+v; want it refused with %q", in, r, why)
 		}
 	}
 }

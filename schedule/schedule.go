@@ -616,12 +616,18 @@ type Firing struct {
 	Input    string
 	// Due is when the firing was due.
 	Due time.Time
+	// Run is the ID of its run, for a firing by hand whose caller named it
+	// (TriggerNow). Empty, Key derives one.
+	Run string
 }
 
 // Key is the same for every delivery of one firing. A Scheduler may deliver
 // a firing more than once (EventBridge Scheduler delivers at least once), so
 // Start uses Key to start one run per firing, however often it comes.
 func (f Firing) Key() string {
+	if f.Run != "" {
+		return f.Run
+	}
 	h := sha256.Sum256(fmt.Appendf(nil, "%d:%s|%d:%s|%d", len(f.Tenant), f.Tenant, len(f.Schedule), f.Schedule, f.Due.UTC().Unix()))
 	return hex.EncodeToString(h[:16])
 }
@@ -1050,14 +1056,15 @@ func (sv *Service) overCeiling(ctx context.Context, s Schedule, due time.Time) (
 // it ends. outcome is what the firing was kept as: FiredRun when a run
 // started, else why not (quiet, too large, halted, switching, waiting for
 // credits); a check that couldn't read is FiredCheckFailed, with the read's
-// reason in err.
-func (sv *Service) TriggerNow(ctx context.Context, tenant, id string, start func(ctx context.Context, f Firing) error) (outcome string, err error) {
+// reason in err. runID is the run's ID when the caller names it (Firing.Run),
+// else empty.
+func (sv *Service) TriggerNow(ctx context.Context, tenant, id, runID string, start func(ctx context.Context, f Firing) error) (outcome string, err error) {
 	s, err := sv.Store.Get(ctx, tenant, id)
 	if err != nil {
 		return "", err
 	}
 	now := sv.now()
-	f := Firing{Tenant: tenant, Schedule: id, Agent: s.Agent, Input: s.Input, Due: now.Truncate(time.Second)}
+	f := Firing{Tenant: tenant, Schedule: id, Agent: s.Agent, Input: s.Input, Due: now.Truncate(time.Second), Run: runID}
 	if s.AppCheck == nil || sv.Probe == nil {
 		if err := start(ctx, f); err != nil {
 			return "", err

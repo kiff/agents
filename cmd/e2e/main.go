@@ -2798,7 +2798,7 @@ func (t *test) claimTafKey(ctx context.Context, tafID, draftID string) (string, 
 	claims := &drafts.Service{Store: t.keys, Keys: t.keys, KIFF: draftsapi.New(kiff.APIURL, t.hc)}
 	rec, _ := t.keys.Get(ctx, t.tenant, draftID)
 	t.secrets = append(t.secrets, rec.Secret)
-	agentID, err := claims.Claim(ctx, t.tenant, draftID, "kiff/taf")
+	agentID, _, err := claims.Claim(ctx, t.tenant, draftID, "kiff/taf")
 	if err != nil {
 		return "", fmt.Errorf("claiming the taf's key: %w", err)
 	}

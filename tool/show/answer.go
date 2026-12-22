@@ -32,6 +32,9 @@ type Outcome struct {
 	// its work: the taf is set up, but it finds no work until its check is
 	// fixed. Said in the same answer, so the run never calls the taf working.
 	Check string `json:"check,omitempty"`
+	// WaitsForStart, beside TafID, says the new taf waits for its owner's Start: it's set up, and does no real work until
+	// they tap it. Said in the same answer, so the run never calls it at work.
+	WaitsForStart bool `json:"waits_for_start,omitempty"`
 }
 
 // MaxOwn bounds the owner's own words in an answer.
@@ -68,7 +71,7 @@ type QuestionAnswer struct {
 //     their own signature), or "failed: <why>" (the phone's approval didn't
 //     go through);
 //   - sign_in: "signed in", "not now", or "failed: <why>";
-//   - result: an Outcome, {"taf_id": …, "check"?: "<why its first check couldn't read>"} | {"version": n} |
+//   - result: an Outcome, {"taf_id": …, "check"?: "<why its first check couldn't read>", "waits_for_start"?: true} | {"version": n} |
 //     {"failed": "<why>"};
 //   - drive: "approved: the drive is on" (the person approved it with the
 //     approval key, which tafs cloud checked before answering) or "declined".
@@ -147,7 +150,7 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 	dec := json.NewDecoder(bytes.NewReader(answer))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&o); err != nil {
-		return Answered{}, errors.New(`a result's answer is {"taf_id": "…"} (with "check": "<why>" when its first check couldn't read), {"version": n} or {"failed": "<why>"}`)
+		return Answered{}, errors.New(`a result's answer is {"taf_id": "…"} (with "check": "<why>" when its first check couldn't read, and "waits_for_start": true when it waits for the owner's Start), {"version": n} or {"failed": "<why>"}`)
 	}
 	set := 0
 	for _, b := range []bool{o.TafID != "", o.Version != 0, o.Failed != ""} {
@@ -163,6 +166,8 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 		return Answered{}, errors.New("check goes only with taf_id: why a new taf's first check couldn't read")
 	case o.Check != "" && (check == "" || utf8.RuneCountInString(check) > MaxOwn):
 		return Answered{}, errors.New("check says why, at most 2000 characters")
+	case o.WaitsForStart && o.TafID == "":
+		return Answered{}, errors.New("waits_for_start goes only with taf_id: a new taf that waits for its owner's Start")
 	case o.TafID != "":
 		if c.Taf.Improves != "" {
 			return Answered{}, errors.New("this result improves a taf: its answer is {version} or {failed}")
@@ -170,10 +175,14 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 		if !refPattern.MatchString(o.TafID) {
 			return Answered{}, errors.New("taf_id is the new taf's tafs id")
 		}
-		if check != "" {
-			return Answered{Answer: answer, Words: c.Taf.Name + " is set up, but its first check couldn't read its work: " + check}, nil
+		words := c.Taf.Name + " is set up"
+		if o.WaitsForStart {
+			words += " and waits for the owner's Start"
 		}
-		return Answered{Answer: answer, Words: c.Taf.Name + " is set up"}, nil
+		if check != "" {
+			words += ", but its first check couldn't read its work: " + check
+		}
+		return Answered{Answer: answer, Words: words}, nil
 	case o.Version != 0:
 		if c.Taf.Improves == "" {
 			return Answered{}, errors.New("this result sets up a new taf: its answer is {taf_id} or {failed}")

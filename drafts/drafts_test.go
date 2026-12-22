@@ -113,14 +113,14 @@ func TestSubmitTakesARevisionWithNoClaimSecret(t *testing.T) {
 func TestClaim(t *testing.T) {
 	s, k, m := newService()
 	submit(t, s)
-	if _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); !errors.Is(err, drafts.ErrNotClaimable) {
+	if _, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); !errors.Is(err, drafts.ErrNotClaimable) {
 		t.Fatalf("before confirmation: %v", err)
 	}
 	if r, _ := m.Get(ctx, "t1", "drf_1"); r.Secret == "" {
 		t.Fatal("a refused claim dropped the secret")
 	}
 	k.confirmed["drf_1"] = true
-	agent, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1")
+	agent, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1")
 	if err != nil || agent != "agt_refunds" {
 		t.Fatalf("claim: %q %v", agent, err)
 	}
@@ -132,13 +132,13 @@ func TestClaim(t *testing.T) {
 	if r, _ := m.Get(ctx, "t1", "drf_1"); r != (drafts.Record{AgentID: "agt_refunds", KeyRef: "kiff/taf-1", Claimed: true}) {
 		t.Fatalf("record after the claim %+v", r)
 	}
-	if agent, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); err != nil || agent != "agt_refunds" || k.claims != 1 {
+	if agent, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); err != nil || agent != "agt_refunds" || k.claims != 1 {
 		t.Fatalf("retry: %q %v, claims %d", agent, err, k.claims)
 	}
-	if _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-2"); !errors.Is(err, drafts.ErrOtherRef) {
+	if _, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-2"); !errors.Is(err, drafts.ErrOtherRef) {
 		t.Fatalf("another ref: %v", err)
 	}
-	if _, err := s.Claim(ctx, "t2", "drf_1", "kiff/taf-1"); !errors.Is(err, drafts.ErrNotFound) {
+	if _, _, err := s.Claim(ctx, "t2", "drf_1", "kiff/taf-1"); !errors.Is(err, drafts.ErrNotFound) {
 		t.Fatalf("another tenant: %v", err)
 	}
 }
@@ -151,7 +151,7 @@ func TestClaimNeverReplacesAnotherKey(t *testing.T) {
 	k.confirmed["drf_1"] = true
 	_ = m.Create(ctx, "t1", "kiff/taf-1", "kiff_key_other")
 	k.keys["kiff_key_other"] = drafts.Me{TenantID: "t1", AgentID: "agt_other"}
-	if _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); !errors.Is(err, drafts.ErrTaken) {
+	if _, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); !errors.Is(err, drafts.ErrTaken) {
 		t.Fatalf("got %v, want ErrTaken", err)
 	}
 	if key, _, _ := m.Key(ctx, "t1", "kiff/taf-1"); key != "kiff_key_other" || k.claims != 0 {
@@ -166,7 +166,7 @@ func TestARetryFinishesAnInterruptedClaim(t *testing.T) {
 	submit(t, s)
 	k.keys["kiff_key_taf"] = drafts.Me{TenantID: "t1", AgentID: "agt_refunds"}
 	_ = m.Create(ctx, "t1", "kiff/taf-1", "kiff_key_taf")
-	agent, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1")
+	agent, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1")
 	if err != nil || agent != "agt_refunds" || k.claims != 0 {
 		t.Fatalf("recovery: %q %v, claims %d", agent, err, k.claims)
 	}
@@ -182,7 +182,7 @@ func TestAKeyForAnotherAgentIsNotStored(t *testing.T) {
 		submit(t, s)
 		k.confirmed["drf_1"] = true
 		k.mint = mint
-		if _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); !errors.Is(err, drafts.ErrMismatch) {
+		if _, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); !errors.Is(err, drafts.ErrMismatch) {
 			t.Fatalf("%+v: %v", mint, err)
 		}
 		if _, ok, _ := m.Key(ctx, "t1", "kiff/taf-1"); ok {
@@ -216,13 +216,13 @@ func TestARetryFinishesAfterTheKeyWasMinted(t *testing.T) {
 	s := &drafts.Service{Store: m, Keys: &flaky{Drafts: m}, KIFF: k}
 	submit(t, s)
 	k.confirmed["drf_1"] = true
-	if _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); err == nil {
+	if _, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); err == nil {
 		t.Fatal("the first claim should have failed to store the key")
 	}
 	if r, _ := m.Get(ctx, "t1", "drf_1"); r.Key != "kiff_key_taf" || r.Secret != "" {
 		t.Fatalf("after the failed store the record is %+v", r)
 	}
-	agent, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1")
+	agent, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1")
 	if err != nil || agent != "agt_refunds" || k.claims != 1 {
 		t.Fatalf("retry: %q %v, claims %d", agent, err, k.claims)
 	}
@@ -231,6 +231,41 @@ func TestARetryFinishesAfterTheKeyWasMinted(t *testing.T) {
 	}
 	if r, _ := m.Get(ctx, "t1", "drf_1"); r != (drafts.Record{AgentID: "agt_refunds", KeyRef: "kiff/taf-1", Claimed: true}) {
 		t.Fatalf("the record still holds a credential, or isn't claimed: %+v", r)
+	}
+}
+
+// Whether the new taf waits for its owner's Start is KIFF's word, kept with
+// the claim, so a retry says the same wherever the first one stopped.
+func TestAClaimSaysTheTafWaitsForItsStart(t *testing.T) {
+	want := drafts.Record{AgentID: "agt_refunds", KeyRef: "kiff/taf-1", Claimed: true, WaitsForStart: true}
+	check := func(name string, s *drafts.Service, m *memory.Drafts) {
+		t.Helper()
+		agent, waits, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1")
+		if err != nil || agent != "agt_refunds" || !waits {
+			t.Fatalf("%s: %q, waits %v, %v", name, agent, waits, err)
+		}
+		if r, _ := m.Get(ctx, "t1", "drf_1"); r != want {
+			t.Fatalf("%s: record %+v", name, r)
+		}
+	}
+	for _, stopped := range []string{"nowhere", "before the key was stored", "before the claim was recorded"} {
+		k, m := newKIFF(), memory.NewDrafts()
+		k.mint.WaitsForStart = true
+		s := &drafts.Service{Store: m, Keys: m, KIFF: k}
+		submit(t, s)
+		k.confirmed["drf_1"] = true
+		switch stopped {
+		case "before the key was stored":
+			s.Keys = &flaky{Drafts: m}
+			if _, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); err == nil {
+				t.Fatal("the first claim should have failed to store the key")
+			}
+		case "before the claim was recorded":
+			k.keys["kiff_key_taf"] = k.mint
+			_ = m.Create(ctx, "t1", "kiff/taf-1", "kiff_key_taf")
+		}
+		check("stopped "+stopped, s, m)
+		check("asked again, stopped "+stopped, s, m)
 	}
 }
 
@@ -245,7 +280,7 @@ func TestAMismatchedKeyIsKeptForRevoking(t *testing.T) {
 	k.confirmed["drf_1"] = true
 	k.mint = drafts.Me{TenantID: "t1", AgentID: "agt_other"}
 	for range 2 {
-		if _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); !errors.Is(err, drafts.ErrMismatch) {
+		if _, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); !errors.Is(err, drafts.ErrMismatch) {
 			t.Fatalf("got %v, want ErrMismatch", err)
 		}
 	}
@@ -268,13 +303,13 @@ func TestKIFFFailingAfterTheClaimIsNotAMismatch(t *testing.T) {
 	submit(t, s)
 	k.confirmed["drf_1"] = true
 	k.meFails = 1
-	if _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); err == nil || errors.Is(err, drafts.ErrMismatch) {
+	if _, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); err == nil || errors.Is(err, drafts.ErrMismatch) {
 		t.Fatalf("got %v, want KIFF's error", err)
 	}
 	if r, _ := m.Get(ctx, "t1", "drf_1"); r.Mismatch || r.Key != "kiff_key_taf" {
 		t.Fatalf("after the failed /v1/me the record is %+v", r)
 	}
-	agent, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1")
+	agent, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1")
 	if err != nil || agent != "agt_refunds" || k.claims != 1 {
 		t.Fatalf("retry: %q %v, claims %d", agent, err, k.claims)
 	}
@@ -291,10 +326,10 @@ func TestKIFFFailingOnAHeldRefIsNotTaken(t *testing.T) {
 	_ = m.Create(ctx, "t1", "kiff/taf-1", "kiff_key_taf")
 	k.keys["kiff_key_taf"] = drafts.Me{TenantID: "t1", AgentID: "agt_refunds"}
 	k.meFails = 1
-	if _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); err == nil || errors.Is(err, drafts.ErrTaken) {
+	if _, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); err == nil || errors.Is(err, drafts.ErrTaken) {
 		t.Fatalf("got %v, want KIFF's error", err)
 	}
-	if agent, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); err != nil || agent != "agt_refunds" {
+	if agent, _, err := s.Claim(ctx, "t1", "drf_1", "kiff/taf-1"); err != nil || agent != "agt_refunds" {
 		t.Fatalf("retry: %q %v", agent, err)
 	}
 }

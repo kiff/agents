@@ -51,6 +51,9 @@ type Record struct {
 	// KeyRef and Claimed say where the key went, once claimed.
 	KeyRef  string `json:"key_ref,omitempty"`
 	Claimed bool   `json:"claimed,omitempty"`
+	// WaitsForStart is the claimed agent's, as KIFF said it at the claim, so
+	// a retry answers the same.
+	WaitsForStart bool `json:"waits_for_start,omitempty"`
 	// Label and Requester are the draft's name, as the setup gave it, and
 	// who the setup ran for, kept at submit so tafs cloud can list a draft
 	// no taf has claimed yet (kiff/tafs#1652). A record kept before them has
@@ -117,6 +120,9 @@ type Claimed struct {
 type Me struct {
 	TenantID string `json:"tenant_id"`
 	AgentID  string `json:"agent_id"`
+	// WaitsForStart: the agent is a new taf its person hasn't started yet, so
+	// KIFF treats every call it makes as a trial.
+	WaitsForStart bool `json:"waits_for_start"`
 }
 
 // KIFF is the part of KIFF a draft needs.
@@ -189,65 +195,63 @@ func (s *Service) Submit(ctx context.Context, tenant, key string, body json.RawM
 }
 
 // Claim claims the key of the tenant's draft into keyRef and returns the
-// draft's agent. Asking again with the same keyRef answers the same; with
-// another, ErrOtherRef.
+// draft's agent, and whether it waits for its person's Start. Asking again
+// with the same keyRef answers the same; with another, ErrOtherRef.
 //
 // KIFF mints the key once, so everything that can refuse is checked first:
 // the draft is this tenant's and unclaimed, and keyRef is free. The minted
 // key is then held in the draft's record before anything else can fail, so
 // a retry finishes the claim from there: it is checked to be the draft's
 // agent's on this tenant, created under keyRef, and dropped from the record.
-func (s *Service) Claim(ctx context.Context, tenant, draft, keyRef string) (string, error) {
+func (s *Service) Claim(ctx context.Context, tenant, draft, keyRef string) (agentID string, waits bool, err error) {
 	rec, err := s.Store.Get(ctx, tenant, draft)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	switch {
 	case rec.Claimed && rec.KeyRef != keyRef:
-		return "", ErrOtherRef
+		return "", false, ErrOtherRef
 	case rec.Claimed:
-		return rec.AgentID, nil
+		return rec.AgentID, rec.WaitsForStart, nil
 	case rec.Mismatch:
-		return "", ErrMismatch
+		return "", false, ErrMismatch
 	}
 	if held, found, err := s.Keys.Key(ctx, tenant, keyRef); err != nil {
-		return "", err
+		return "", false, err
 	} else if found {
 		// A claim that stored the key and stopped before recording itself
 		// left this draft's own key here: finish it. Anything else is
 		// another agent's key, and stays.
-		ours := held == rec.Key && held != ""
+		me, ours, err := s.draftsAgent(ctx, tenant, rec, held)
+		if err != nil {
+			return "", false, err
+		}
 		if !ours {
-			if ours, err = s.isDraftsAgent(ctx, tenant, rec, held); err != nil {
-				return "", err
-			}
+			return "", false, ErrTaken
 		}
-		if ours {
-			return rec.AgentID, s.Store.Put(ctx, tenant, draft, Record{AgentID: rec.AgentID, KeyRef: keyRef, Claimed: true})
-		}
-		return "", ErrTaken
+		return rec.AgentID, me.WaitsForStart, s.Store.Put(ctx, tenant, draft, Record{AgentID: rec.AgentID, KeyRef: keyRef, Claimed: true, WaitsForStart: me.WaitsForStart})
 	}
 	if rec.Key == "" {
 		c, err := s.KIFF.Claim(ctx, draft, rec.Secret)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		rec = Record{AgentID: rec.AgentID, Key: c.Key, KeyID: c.KeyID}
 		if c.AgentID != rec.AgentID {
 			rec.Mismatch = true
 		}
 		if err := s.Store.Put(ctx, tenant, draft, rec); err != nil {
-			return "", fmt.Errorf("drafts: holding the minted key: %w", err)
+			return "", false, fmt.Errorf("drafts: holding the minted key: %w", err)
 		}
 	}
 	if !rec.Mismatch {
 		// KIFF couldn't be asked: the key stays held, and the retry asks
 		// again. Only KIFF naming another tenant or agent is a mismatch.
-		ours, err := s.isDraftsAgent(ctx, tenant, rec, rec.Key)
+		me, ours, err := s.draftsAgent(ctx, tenant, rec, rec.Key)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		rec.Mismatch = !ours
+		waits, rec.Mismatch = me.WaitsForStart, !ours
 	}
 	if rec.Mismatch {
 		_ = s.Store.Put(ctx, tenant, draft, rec)
@@ -255,15 +259,15 @@ func (s *Service) Claim(ctx context.Context, tenant, draft, keyRef string) (stri
 			s.Log.ErrorContext(ctx, "drafts: KIFF minted a key that isn't the draft's agent's; revoke it in KIFF",
 				"tenant", tenant, "draft", draft, "key_id", rec.KeyID, "agent", rec.AgentID)
 		}
-		return "", ErrMismatch
+		return "", false, ErrMismatch
 	}
 	if err := s.Keys.Create(ctx, tenant, keyRef, rec.Key); err != nil {
-		return "", fmt.Errorf("drafts: storing the key: %w", err)
+		return "", false, fmt.Errorf("drafts: storing the key: %w", err)
 	}
-	if err := s.Store.Put(ctx, tenant, draft, Record{AgentID: rec.AgentID, KeyRef: keyRef, Claimed: true}); err != nil {
-		return "", fmt.Errorf("drafts: recording the claim: %w", err)
+	if err := s.Store.Put(ctx, tenant, draft, Record{AgentID: rec.AgentID, KeyRef: keyRef, Claimed: true, WaitsForStart: waits}); err != nil {
+		return "", false, fmt.Errorf("drafts: recording the claim: %w", err)
 	}
-	return rec.AgentID, nil
+	return rec.AgentID, waits, nil
 }
 
 // Agent answers the agent a draft submitted here names, and whether its key
@@ -301,12 +305,12 @@ func (s *Service) Unclaimed(ctx context.Context, tenant string) ([]Unclaimed, er
 	return out, nil
 }
 
-// isDraftsAgent reports whether KIFF says key speaks for the draft's agent
-// on tenant. An error means KIFF couldn't be asked, not that it said no.
-func (s *Service) isDraftsAgent(ctx context.Context, tenant string, rec Record, key string) (bool, error) {
+// draftsAgent is who KIFF says key speaks for, and whether that's the draft's
+// agent on tenant. An error means KIFF couldn't be asked, not that it said no.
+func (s *Service) draftsAgent(ctx context.Context, tenant string, rec Record, key string) (Me, bool, error) {
 	me, err := s.KIFF.Me(ctx, key)
 	if err != nil {
-		return false, fmt.Errorf("drafts: asking KIFF who the key is: %w", err)
+		return Me{}, false, fmt.Errorf("drafts: asking KIFF who the key is: %w", err)
 	}
-	return me.TenantID == tenant && me.AgentID != "" && me.AgentID == rec.AgentID, nil
+	return me, me.TenantID == tenant && me.AgentID != "" && me.AgentID == rec.AgentID, nil
 }

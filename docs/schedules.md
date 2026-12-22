@@ -104,6 +104,15 @@ untrusted data.
   A check keeps one such run: a second firing by hand while the first's run
   is still going takes its place, so if the first then ends having done
   nothing, its items aren't handed again.
+- **Fired by hand, once per key.** With `{"key": …}` in the body, one key starts
+  one run of the schedule, however often it's asked for: the first answers 202,
+  and each one after it 200 with that run, whatever state it's in, before the
+  check reads anything. If the run was kept and couldn't be handed to the
+  background, the same key hands it on again (202). A key whose firing started
+  no run (`quiet`, a check that couldn't read) is free to be asked again.
+  `notify` in the body is where that run is announced, as for a run started by
+  the API. tafs cloud sends both for a taf's first work, on its person's Start.
+  With no body, nothing changes.
 - **Items without the cursor field fail the check.** A read that lists items,
   none of which carries the `cursor` field, could never see one as new, so the
   schedule would stay quiet for good. The firing is `failed_check` instead, and
@@ -382,7 +391,7 @@ firing carries the same key, so it starts one run however often it comes.
 | `POST /schedules/{id}/enable`, `/disable` | turn it on or off |
 | `GET /schedules/{id}/runs` | the runs it started |
 | `GET /schedules/{id}/firings` | its firings and what came of each |
-| `POST /schedules/{id}/trigger` | fire it by hand, where runs can be executed |
+| `POST /schedules/{id}/trigger` | fire it by hand, where runs can be executed; `{key?, notify?}`, one run per key |
 
 ## How tafs uses them
 

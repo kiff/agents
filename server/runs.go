@@ -1895,15 +1895,41 @@ func (s *Server) toBackground(ctx context.Context, rn run.Run) error {
 
 // triggerSchedule fires a schedule now, by hand: an ordinary run of its agent
 // with its input, tagged with the schedule like any firing, executed in the
-// background. It answers 202 with the run. The schedule needn't be on.
+// background. It answers 202 with the run. The schedule needn't be on. With a
+// key, a firing asked for again starts nothing: 200 with the run it started,
+// or 202 again if that run is still PENDING and is handed on once more.
 func (s *Server) triggerSchedule(ctx context.Context, c Caller, r *http.Request) (int, any, error) {
 	if s.Background == nil {
 		return 0, nil, unavailable("this server doesn't run runs in the background")
+	}
+	var body triggerBody
+	if r.ContentLength != 0 { // no body is a plain firing
+		if err := decode(r, &body); err != nil {
+			return 0, nil, err
+		}
+	}
+	if len(body.Key) > MaxEventKey {
+		return 0, nil, bad("the key is at most %d bytes", MaxEventKey)
+	}
+	notify, err := s.notify(body.Notify)
+	if err != nil {
+		return 0, nil, err
 	}
 	id := r.PathValue("id")
 	sc, err := s.Schedules.Store.Get(ctx, c.Tenant, id)
 	if err != nil {
 		return 0, nil, err
+	}
+	var runID string
+	if body.Key != "" {
+		runID = TriggerRunID(c.Tenant, id, body.Key)
+		// Asked for again: the run it started, before the check reads anything.
+		switch rn, err := s.Runs.Get(ctx, c.Tenant, runID); {
+		case err == nil:
+			return s.handOn(ctx, rn)
+		case !errors.Is(err, run.ErrNotFound):
+			return 0, nil, err
+		}
 	}
 	if sc.AppCheck != nil && s.Schedules.Probe != nil {
 		// A schedule that checks first is fired as any firing: the read,
@@ -1911,14 +1937,24 @@ func (s *Server) triggerSchedule(ctx context.Context, c Caller, r *http.Request)
 		// answer says what the firing was kept as (quiet, halted…), and a
 		// check that couldn't read says why, for whoever drafted it to fix.
 		var rn run.Run
-		outcome, err := s.Schedules.TriggerNow(ctx, c.Tenant, id, func(ctx context.Context, f schedule.Firing) error {
-			r, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: f.Input, ID: f.Key()})
+		outcome, err := s.Schedules.TriggerNow(ctx, c.Tenant, id, runID, func(ctx context.Context, f schedule.Firing) error {
+			r, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: f.Input, ID: f.Key(), Notify: notify})
+			if runID != "" && (err == nil || errors.Is(err, run.ErrExists)) {
+				return nil // handed on below, once its items are kept as handed over
+			}
 			if err != nil {
 				return err
 			}
 			rn = r
 			return s.toBackground(ctx, r)
 		})
+		if runID != "" && (err == nil || outcome == schedule.FiredCheckFailed) {
+			// Its run, whichever of two at the same moment started it: the
+			// other's check may have found nothing left to hand over.
+			if rn, err := s.Runs.Get(ctx, c.Tenant, runID); err == nil {
+				return s.handOn(ctx, rn)
+			}
+		}
 		switch {
 		case outcome == schedule.FiredCheckFailed:
 			return 0, nil, conflict(schedule.FiredCheckFailed, err.Error())
@@ -1929,11 +1965,45 @@ func (s *Server) triggerSchedule(ctx context.Context, c Caller, r *http.Request)
 		}
 		return http.StatusOK, map[string]any{"outcome": outcome}, nil
 	}
-	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: sc.Input})
+	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: sc.Input, ID: runID, Notify: notify})
+	if runID != "" && (err == nil || errors.Is(err, run.ErrExists)) {
+		return s.handOn(ctx, rn)
+	}
 	if err != nil {
 		return 0, nil, err
 	}
 	if err := s.toBackground(ctx, rn); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusAccepted, s.viewRun(rn), nil
+}
+
+// triggerBody is what POST /schedules/{id}/trigger takes; none of it is
+// needed, nor a body at all.
+type triggerBody struct {
+	// Key names the firing: one key starts one run of the schedule, however
+	// often it is asked for.
+	Key string `json:"key"`
+	// Notify is where its run is announced, as a run started by the API is.
+	Notify *run.Notify `json:"notify"`
+}
+
+// TriggerRunID is the ID of the run a firing by hand with a key starts: one
+// per tenant, schedule and key.
+func TriggerRunID(tenant, schedule, key string) string {
+	h := sha256.Sum256(fmt.Appendf(nil, "trigger|%d:%s|%d:%s|%d:%s", len(tenant), tenant, len(schedule), schedule, len(key), key))
+	return hex.EncodeToString(h[:16])
+}
+
+// handOn answers a firing with a key with its run, handed on if it is still
+// PENDING: a run is claimed once, so a second hand-off is harmless. If this
+// one fails, the run stays PENDING for the key to be asked for again; the
+// sweep ends it if it isn't.
+func (s *Server) handOn(ctx context.Context, rn run.Run) (int, any, error) {
+	if rn.Status != run.Pending {
+		return http.StatusOK, s.viewRun(rn), nil
+	}
+	if err := s.Background(ctx, rn.Tenant, rn.ID); err != nil {
 		return 0, nil, err
 	}
 	return http.StatusAccepted, s.viewRun(rn), nil

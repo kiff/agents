@@ -392,9 +392,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	// setup a turn each time (Eval 42206117004): the Card KIFF names goes
 	// again under the agent's own name, once each, never a Card it accepted.
 	var renamed []string
+	draft := map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards, waitsForStart: true}
 	for {
-		body, _ := json.Marshal(map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards})
-		d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, in.Label))
+		d, err := t.submit(ctx, draft, in.Label)
 		if i := refusedCard(err); i >= 0 && i < len(cards) {
 			if was, ok := underAgent(in.AgentID, &cards[i]); ok {
 				renamed = append(renamed, strconv.Quote(was))
@@ -424,6 +424,29 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	}
 }
 
+// waitsForStart is KIFF's mark on a new taf's draft, in what the person signs: once they've signed, each call the taf
+// makes is a trial until they tap Start.
+const waitsForStart = "waits_for_start"
+
+// submit sends a draft to KIFF with its mark, whatever the model asked for. A taf at work already never waits, and KIFF
+// alone knows which one is: the draft it refuses the mark on goes again without it, unchanged otherwise.
+func (t *Tool) submit(ctx context.Context, draft map[string]any, label string) (drafts.Draft, error) {
+	for {
+		body, _ := json.Marshal(draft)
+		d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
+		if _, marked := draft[waitsForStart]; !marked || !worksAlready(err) {
+			return d, err
+		}
+		delete(draft, waitsForStart)
+	}
+}
+
+// worksAlready says whether KIFF refused a draft because its taf is at work, and so can't wait for a Start.
+func worksAlready(err error) bool {
+	var ke *kiffapi.Error
+	return errors.As(err, &ke) && ke.Status == http.StatusConflict && strings.HasPrefix(ke.Message, "waits_for_start is for a new taf")
+}
+
 // submitNoTools submits a draft for an agent with no Card (KIFF's no_tools): a taf with no app, which works only
 // from its door. Its Cards are none, and planque must hold no grant for the agent, so nothing it could call goes
 // uncovered; when planque can't say, it isn't submitted.
@@ -440,8 +463,7 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: draft its Cards over that app's tools, without no_tools.", agentID), IsError: true}, nil
 		}
 	}
-	body, _ := json.Marshal(map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true})
-	d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
+	d, err := t.submit(ctx, map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true, waitsForStart: true}, label)
 	var ke *kiffapi.Error
 	if errors.As(err, &ke) {
 		return tool.Result{Text: ke.Error(), IsError: true}, nil
