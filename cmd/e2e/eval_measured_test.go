@@ -25,7 +25,7 @@ func evalSteps(t *testing.T) (map[string]string, string) {
 }
 
 // A suite that can't be measured ends its step red as "not measured", never
-// green: waits, tickets, hand-offs and route each once wrote "not measured"
+// green: waits, tickets and hand-offs each once wrote "not measured"
 // and exited 0, so the run's conclusion, the carry (eval.Suites.Carry) and
 // kiff/tafs' Upgrade gate read a suite that ran no case as passed. Each says
 // so through infra/eval-verdict.sh, under its own step's name (the name the
@@ -37,7 +37,6 @@ func TestANotMeasuredSuiteEndsItsStepRed(t *testing.T) {
 		"Tickets, a recipe's taf on the fake desk",
 		"Waits, a slow tool's outcome as the vendor's event",
 		"Hand-offs between tafs, a sender and a receiver",
-		"Route, the watch's requests over ten tafs",
 	}
 	named := regexp.MustCompile(`(?m)^          step="([^"]+)"$`)
 	saying := 0
@@ -81,8 +80,8 @@ func TestANotMeasuredSuiteEndsItsStepRed(t *testing.T) {
 			}
 		}
 	}
-	if saying < 5 {
-		t.Fatalf("read %d steps that can say \"not measured\", want the doors and the four quality suites", saying)
+	if saying < 4 {
+		t.Fatalf("read %d steps that can say \"not measured\", want the doors and the three quality suites", saying)
 	}
 	for _, name := range quality {
 		body, ok := steps[name]

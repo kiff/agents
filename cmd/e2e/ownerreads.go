@@ -31,13 +31,9 @@ import (
 
 // confirmBody is the body every confirm of a draft sends at version: the
 // version, and the owner's "it only reads" where KIFF offers it
-// (ownerReadPicks). A trial takes no kinds (KIFF refuses them on one), so it
-// sends its version alone. confirmed records the picks once KIFF confirms.
-func (t *test) confirmBody(ctx context.Context, draft, version string, trial bool) (body map[string]any, confirmed func(), err error) {
+// (ownerReadPicks). confirmed records the picks once KIFF confirms.
+func (t *test) confirmBody(ctx context.Context, draft, version string) (body map[string]any, confirmed func(), err error) {
 	body = map[string]any{"version": version}
-	if trial {
-		return body, func() {}, nil
-	}
 	kinds, said, err := t.ownerReadPicks(ctx, draft, version)
 	if err != nil {
 		return nil, nil, err

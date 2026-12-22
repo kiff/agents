@@ -11,13 +11,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/kiff/agents/cmd/internal/testaccount"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiff/agents/cmd/internal/testaccount"
 )
 
 func TestHandoverVerdict(t *testing.T) {

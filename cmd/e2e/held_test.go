@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/kiff/agents/session"
 )
 
 // The owner's answer is signed as the tafs app signs it (kiff/tafs
@@ -128,45 +126,5 @@ func TestEachAnswerIsSignedWithTheKeyKIFFChecks(t *testing.T) {
 				t.Fatalf("KIFF refused the phone's %s: %v", c.answer, err)
 			}
 		})
-	}
-}
-
-// The refused half of the R-3005 test reads the run's Called record, which
-// stays after the run ends; its ToolCall events are gone by then. A run that
-// truly skipped the look-up fails it, and so does one whose only record of
-// the look-up is a ToolCall event.
-func TestTheLookUpCheckReadsCalledAndCanFail(t *testing.T) {
-	ev := func(run string, kind session.EventKind, body string) session.Event {
-		return session.Event{Run: run, Kind: kind, Body: json.RawMessage(body)}
-	}
-	reads := []string{"retrieve_charge_ab12"} // the grant's name for its charge read
-	for _, c := range []struct {
-		what   string
-		events []session.Event
-		want   bool
-	}{
-		{"looked up, then refused", []session.Event{
-			ev("r1", session.Called, `{"tool":"stripe_retrieve_charge_ab12","outcome":"done"}`),
-			ev("r1", session.Called, `{"tool":"stripe_create_refund_ab12","outcome":"held"}`),
-		}, true},
-		{"skipped the look-up", []session.Event{
-			ev("r1", session.Called, `{"tool":"stripe_create_refund_ab12","outcome":"held"}`),
-		}, false},
-		{"the look-up only as a ToolCall", []session.Event{
-			ev("r1", session.ToolCall, `{"tool":"stripe_retrieve_charge_ab12"}`),
-			ev("r1", session.Called, `{"tool":"stripe_create_refund_ab12","outcome":"held"}`),
-		}, false},
-		{"looked up in another run", []session.Event{
-			ev("r0", session.Called, `{"tool":"stripe_retrieve_charge_ab12","outcome":"done"}`),
-			ev("r1", session.Called, `{"tool":"stripe_create_refund_ab12","outcome":"held"}`),
-		}, false},
-	} {
-		tools, err := calledIn(c.events, "r1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := lookedUp(tools, reads); got != c.want {
-			t.Errorf("%s: looked up %v, want %v (calls %v)", c.what, got, c.want, tools)
-		}
 	}
 }

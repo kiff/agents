@@ -47,14 +47,14 @@ func TestAPlanRunsOnlyTheCasesAskedEachUnderItsCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.Plan(evalWorkflow(t), "all", "cards doors desk billing", "cards=0.55 doors=0.55 desk=0.35 billing=0.35", "2.00", 1)
+	p, err := s.Plan(evalWorkflow(t), "all", "cards doors waits", "cards=0.55 doors=0.55 waits=0.35", "2.00", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"doors", "cards", "desk", "billing"}; !slices.Equal(p.Run, want) {
+	if want := []string{"doors", "cards", "waits"}; !slices.Equal(p.Run, want) {
 		t.Errorf("run %v, want %v (the workflow's order)", p.Run, want)
 	}
-	want := []string{"run=|doors|cards|desk|billing|", "budget_doors=0.55", "budget_cards=0.55", "budget_desk=0.35", "budget_billing=0.35"}
+	want := []string{"run=|doors|cards|waits|", "budget_doors=0.55", "budget_cards=0.55", "budget_waits=0.35"}
 	if got := p.Outputs(); !slices.Equal(got, want) {
 		t.Errorf("outputs %v, want %v", got, want)
 	}
@@ -76,7 +76,7 @@ func TestAPlanThatCouldPassTheOwnersCeilingIsRefused(t *testing.T) {
 		want                        string
 	}{
 		{"all", "cards doors", "cards=1.50 doors=0.60", "2", "over the ceiling"},
-		{"all", "desk", "desk=0.80", "2", "over its step's ceiling"}, // desk's -max-cost is 0.75
+		{"all", "cards", "cards=2.50", "3", "over its step's ceiling"}, // cmd/eval's own 2 a case
 		{"all", "cards doors", "cards=0.60", "2", "doors has no cap"},
 		{"all", "cards", "cards=0.60 doors=0.60", "2", "a cap for doors, which isn't asked for"},
 		{"all", "cards bogus", "cards=0.60 bogus=0.10", "2", `no case "bogus"`},
@@ -85,7 +85,7 @@ func TestAPlanThatCouldPassTheOwnersCeilingIsRefused(t *testing.T) {
 		{"all", "cards", "cards=-1", "2", "above 0"},
 		{"all", "cards", "cards=0.60 cards=0.10", "2", "two caps"},
 		{"all", "", "cards=0.60", "2", "name the cases"},
-		{"cards", "desk", "desk=0.40", "2", "isn't in the suites asked"},
+		{"cards", "waits", "waits=0.40", "2", "isn't in the suites asked"},
 	} {
 		_, err := s.Plan(w, tt.asked, tt.cases, tt.caps, tt.ceiling, 1)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -117,8 +117,8 @@ func TestEveryStepThatSpendsIsACase(t *testing.T) {
 			}
 		}
 	}
-	if len(steps) != 14 {
-		t.Errorf("%d case steps, want 14: %v", len(steps), names)
+	if len(steps) != 5 {
+		t.Errorf("%d case steps, want 5: %v", len(steps), names)
 	}
 }
 

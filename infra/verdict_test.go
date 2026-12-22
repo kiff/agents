@@ -87,7 +87,7 @@ func TestNoSuiteStepNameHasAColon(t *testing.T) {
 			}
 		}
 	}
-	if n < 9 {
+	if n < 5 {
 		t.Fatalf("read %d steps from suites.json", n)
 	}
 }
