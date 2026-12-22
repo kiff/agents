@@ -1,0 +1,90 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/kiff/agents/cmd/internal/testaccount"
+)
+
+// sample is the answer in one of kiff/tafs' contracts, which its own tests
+// write from what tafs cloud and KIFF answer, never by hand. The copies in
+// testdata were taken from kiff/tafs' contracts/ at 061411a: when a contract
+// changes there, copy it again, whole.
+func sample(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Answer json.RawMessage `json:"answer"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil || len(c.Answer) == 0 {
+		t.Fatalf("%s holds no answer: %v", name, err)
+	}
+	return c.Answer
+}
+
+// served is a tafs cloud that answers every read with one sample.
+func served(t *testing.T, name string) *client {
+	t.Helper()
+	b := sample(t, name)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(b)
+	}))
+	t.Cleanup(s.Close)
+	return &client{Base: s.URL, HTTP: s.Client(), Auth: func(*http.Request, []byte) {}}
+}
+
+// unsigned is a phone that fails the test when it's asked to sign.
+type unsigned struct{ t *testing.T }
+
+func (u unsigned) Do(_ context.Context, method, path string, _ any) (testaccount.Answer, error) {
+	u.t.Fatalf("signed %s %s", method, path)
+	return testaccount.Answer{}, nil
+}
+
+func TestAnAccountsCoachIsReadAsServed(t *testing.T) {
+	cloud := served(t, "setup-coach.json")
+	id, err := coachOf(context.Background(), cloud)
+	if err != nil || id != "taf-c0ac4000000000000000" {
+		t.Fatalf("read %q, %v", id, err)
+	}
+	id, started, err := sayCoach(context.Background(), cloud, unsigned{t}, &redacting{w: io.Discard})
+	if err != nil || started || id != "taf-c0ac4000000000000000" {
+		t.Fatalf("read %q, started %v, %v", id, started, err)
+	}
+}
+
+func TestAServedStartThatAsksForCardsIsNeverSigned(t *testing.T) {
+	_, started, err := sayCoach(context.Background(), served(t, "setup-start-draft-alone.json"), unsigned{t}, &redacting{w: io.Discard})
+	if err == nil || started || !strings.Contains(err.Error(), "nothing was signed") {
+		t.Fatalf("started %v, %v", started, err)
+	}
+}
+
+func TestASignedDraftIsReadAsServed(t *testing.T) {
+	var draft map[string]any
+	if err := json.Unmarshal(sample(t, "kiff-agent-draft-from-hold.json"), &draft); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := writeSigned(&out, draft); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "refund: up to €320 each; more asks you first") {
+		t.Fatalf("the signed Card's own words aren't in it:\n%s", out.String())
+	}
+	if got := signedFigures(jsonList(draft["cards"]), nil); len(got) != 2 {
+		t.Fatalf("figures %v, want the refund's and the day's", got)
+	}
+}
