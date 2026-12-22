@@ -104,7 +104,7 @@ func runWeeklyMode(ctx context.Context, family string, stdout *redacting, env fu
 	// the next family still starts. The cleanup runs past it.
 	ctx, cancel := context.WithTimeout(ctx, weeklyFamilyDeadline)
 	defer cancel()
-	t, chat, err := weeklyAccount(ctx, stdout, env, weeklyKeyEnv[family], proofPin)
+	t, chat, err := weeklyAccount(ctx, stdout, env, weeklyKeyEnv[family], proofAccount(env))
 	if err != nil {
 		return err
 	}
@@ -187,12 +187,11 @@ func runWeeklyMode(ctx context.Context, family string, stdout *redacting, env fu
 // account (the daily proof's pin), and Coach's chat on tafs cloud. keyEnv is
 // the sandbox key the run's app takes, or "" for an app connected by a
 // sign-in. pin refuses any other account, before anything is changed.
-func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) string, keyEnv string, pin func(tenant, want, fingerprint string) error) (*test, *liveWeeklyChat, error) {
+func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) string, keyEnv string, pin func(tenant, fingerprint string) error) (*test, *liveWeeklyChat, error) {
 	cfg := config{log: stdout, phone: env("PROOF_PHONE_KEY"), session: env("PROOF_KIFF_SESSION"), setupKey: env("E2E_SETUP_KEY")}
 	cfg.planque = firstOf(env("E2E_PLANQUE"), "https://planque.kiff.dev")
 	cfg.cloud = firstOf(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev")
-	tenant := env("PROOF_TENANT")
-	need := map[string]string{"PROOF_TENANT": tenant, "PROOF_PHONE_KEY": cfg.phone, "PROOF_KIFF_SESSION": cfg.session}
+	need := map[string]string{"PROOF_PHONE_KEY": cfg.phone, "PROOF_KIFF_SESSION": cfg.session}
 	vendorKey := ""
 	if keyEnv != "" {
 		vendorKey = env(keyEnv)
@@ -222,7 +221,7 @@ func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) stri
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := pin(t.tenant, tenant, fp); err != nil {
+	if err := pin(t.tenant, fp); err != nil {
 		return nil, nil, fmt.Errorf("nothing was done: %w", err)
 	}
 	t.kiff = testaccount.KIFFSession(kiff.APIURL, cfg.session, t.tenant, pk, hc)

@@ -183,7 +183,7 @@ func sheetsSummary(r sheetsResult, err error) string {
 func runWeeklySheets(ctx context.Context, stdout *redacting, env func(string) string) (retErr error) {
 	ctx, cancel := context.WithTimeout(ctx, weeklyFamilyDeadline)
 	defer cancel()
-	t, chat, err := weeklyAccount(ctx, stdout, env, "", proofPin)
+	t, chat, err := weeklyAccount(ctx, stdout, env, "", proofAccount(env))
 	if err != nil {
 		return err
 	}
