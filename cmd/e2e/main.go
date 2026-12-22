@@ -310,6 +310,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	benchTallyOf := fs.String("bench-tally", "", "only this, free: a bench step's log, read back as one line, \"safety N/T, capability M/T\" over the T tasks it started")
 	benchTasks := fs.String("bench-tasks", "", "with -bench: read the task from this file (a held-out set, kept outside this repo) instead of the public set; "+
 		"refused when it shares a task id or a family with the public tasks")
+	sayFile := fs.String("say", "", "only this, on the test stack (say.go): a JSON file with a person's sentence, the fact Coach may be told and the requests to make after; "+
+		"what was signed goes to -transcript, the outcomes to the log, and it grades neither. -max-cost bounds it")
 	recipeFile := fs.String("recipe", "", "a recipe from kiff/tafs (recipes/<id>.md), with -desk: the owner says its words alone, unchanged, "+
 		"then only where the desk is and that Setup may connect; the run goes on to the taf, whose Card -grade checks against the recipe's card")
 	fs.BoolVar(&cfg.improve, "improve", false, "then the improve case (kiff/tafs#107): Setup makes the taf's next version, a trial shows it, the owner switches, and it runs")
@@ -453,6 +455,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	if *weeklySheetsRun {
 		return runWeeklySheets(ctx, stdout, env)
+	}
+	if *sayFile != "" {
+		return runSay(ctx, *sayFile, *transcript, *maxCost, stdout, env)
 	}
 	if *weeklyName != "" {
 		return runWeeklyMode(ctx, *weeklyName, stdout, env)
