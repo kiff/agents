@@ -106,12 +106,11 @@ func TestAPhonesPhotoIsReadUprightAndSmaller(t *testing.T) {
 func TestAPictureThatCantBeReadIsNeverKept(t *testing.T) {
 	var big bytes.Buffer
 	_ = png.Encode(&big, scene(8, 8))
-	enormous := bytes.Clone(big.Bytes())
-	binary.BigEndian.PutUint32(enormous[16:], 60000) // its header says 60,000 by 60,000
-	binary.BigEndian.PutUint32(enormous[20:], 60000)
+	var enormous bytes.Buffer // a few KB that unpack to 64 million pixels
+	_ = png.Encode(&enormous, image.NewPaletted(image.Rect(0, 0, 8000, 8000), color.Palette{color.Black}))
 	webp := append([]byte("RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00"), 0x0f, 0x27, 0, 0x0f, 0x27, 0, 0, 0)
 	for name, c := range map[string]struct{ mt, data string }{
-		"enormous":     {"image/png", string(enormous)},
+		"enormous":     {"image/png", enormous.String()},
 		"cut short":    {"image/png", string(big.Bytes()[:big.Len()/2])},
 		"a header":     {"image/jpeg", "\xff\xd8\xff\xe0 and nothing"},
 		"a large webp": {"image/webp", string(webp)},
