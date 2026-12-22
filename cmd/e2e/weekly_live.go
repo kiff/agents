@@ -65,6 +65,9 @@ func (c *liveWeeklyCloud) decide(ctx context.Context, cl *client, path string, b
 	if err != nil {
 		return weeklyDecision{}, err
 	}
+	if code, _ := a.Body["code"].(string); a.Status == http.StatusConflict && code == "card_not_waiting" {
+		return weeklyDecision{}, errNotWaiting
+	}
 	if err := a.Err(); err != nil {
 		return weeklyDecision{}, err
 	}
@@ -83,7 +86,11 @@ func (c *liveWeeklyCloud) Approval(ctx context.Context, component string, body m
 }
 
 func (c *liveWeeklyCloud) Report(ctx context.Context, component, ask string, body map[string]any) (weeklyDecision, error) {
-	return c.decide(ctx, c.client(true), c.componentPath(component)+"/"+url.PathEscape(ask), body)
+	d, err := c.decide(ctx, c.client(true), c.componentPath(component)+"/"+url.PathEscape(ask), body)
+	if errors.Is(err, errNotWaiting) {
+		return d, errors.New("what was signed couldn't be reported: the card stopped waiting") // signed already: never tried again
+	}
+	return d, err
 }
 
 // liveWeeklyPhone is the phone's own calls: planque's grant as it reads it,

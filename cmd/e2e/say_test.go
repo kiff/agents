@@ -584,3 +584,18 @@ func TestAPhoneSignsAKeyAndItsCardAtOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestALongSentencesChatIsFoundByItsCutTitle(t *testing.T) {
+	said := "I teach piano. After a lesson, take the payment from the parents, and ask me before each one."
+	for title, want := range map[string]bool{
+		said: true,
+		"I teach piano. After a lesson, take the payment from the parents, and ask me be…": true,
+		"I teach piano. After a lesson, take the payment from the parents, and ask me be":  false,
+		"I teach guitar. After a lesson…":                                                  false,
+		"…":                                                                                false,
+	} {
+		if titleOf(title, said) != want {
+			t.Errorf("%q: want %v", title, want)
+		}
+	}
+}
