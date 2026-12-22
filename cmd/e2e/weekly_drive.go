@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -65,6 +66,9 @@ type weeklyFamily struct {
 	// Answer is what the person says to a limit Coach suggests (say_answer.go).
 	// Empty for every proof but -say with an answer in its plan.
 	Answer sayAnswer
+	// GoesOn says the chat began in an earlier run, which may have signed the
+	// Card already: a taf handed over in it needs no approval of this one.
+	GoesOn bool
 }
 
 // weeklyResult is what came of a weekly proof's chat.
@@ -87,11 +91,12 @@ type weeklyResult struct {
 type weeklyTap struct{ Card, Words, Agrees string }
 
 var (
-	errNoCard   = errors.New("no approval card in the turns allowed")
-	errCostCap  = errors.New("cost cap")
-	errInWords  = errors.New("a card asks for agreement with no notice shown")
-	errNotAsked = errors.New("a card names a grant the setup agent didn't ask for")
-	approvalish = regexp.MustCompile(`(?i)^\s*(yes|ok|okay|approve[ds]?|agree[ds]?|confirm(ed)?|accept(ed)?|go ahead|sure)\b`)
+	errNoCard     = errors.New("no approval card in the turns allowed")
+	errCostCap    = errors.New("cost cap")
+	errInWords    = errors.New("a card asks for agreement with no notice shown")
+	errNotWaiting = errors.New("the card doesn't wait for an answer any more")
+	errNotAsked   = errors.New("a card names a grant the setup agent didn't ask for")
+	approvalish   = regexp.MustCompile(`(?i)^\s*(yes|ok|okay|approve[ds]?|agree[ds]?|confirm(ed)?|accept(ed)?|go ahead|sure)\b`)
 )
 
 // driveCoach is the weekly proof's chat: the owner's request, then each of
@@ -131,7 +136,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		}
 		acted := false
 		for _, c := range th.Cards {
-			if c.Answered || c.Session != session {
+			if !c.toRead(session) {
 				continue
 			}
 			switch c.Card.Type {
@@ -154,6 +159,9 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 					r.Grants = append(r.Grants, c.Card.Grant)
 				}
 				answer, err := approveCard(ctx, cloud, phone, weeklyShown{ID: c.Card.ID, Session: session, Grant: c.Card.Grant, Draft: c.Card.Draft, Tools: c.Tools, SignsCard: c.Signs}, tenant, f.Job)
+				if errors.Is(err, errNotWaiting) {
+					break // Coach showed it again since: read the chat, as the app does
+				}
 				if err != nil {
 					return r, err
 				}
@@ -188,7 +196,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				if c.Card.Taf != nil {
 					r.Taf = c.Card.Taf.Agent
 				}
-				if len(r.Approvals) == 0 {
+				if len(r.Approvals) == 0 && !f.GoesOn {
 					return r, errors.New("Coach handed a taf over with no approval through the component route")
 				}
 				return r, nil
@@ -211,14 +219,35 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 	return r, fmt.Errorf("no taf handed over in %d turns", f.MaxTurn)
 }
 
-// settled waits until Coach isn't at work in the chat.
+// toRead is whether a card of this chat still has something for the run: one
+// nobody answered, or a finished taf's. tafs cloud answers that one itself, as
+// soon as it has set the taf up, so the run mostly finds it answered.
+func (c weeklyThreadCard) toRead(session string) bool {
+	return c.Session == session && (!c.Answered || c.Card.Type == "result")
+}
+
+// unheard is whether the chat's last word is the person's, with nothing shown
+// after it that waits for them: Coach hasn't begun on it yet, however idle the
+// chat looks.
+func (th weeklyThread) unheard() bool {
+	return len(th.Said) > 0 && th.Said[len(th.Said)-1].From == "owner" &&
+		!slices.ContainsFunc(th.Cards, func(c weeklyThreadCard) bool { return !c.Answered })
+}
+
+// startReads is how many reads in a row an unheard message is given to start.
+const startReads = 12
+
+// settled waits until Coach isn't at work in the chat, and has begun on what
+// was said last.
 func settled(ctx context.Context, chat weeklyChat, session string, wait func(context.Context) error) (weeklyThread, error) {
-	for {
+	for idle := 0; ; idle++ {
 		th, err := chat.Thread(ctx, session)
 		if err != nil {
 			return th, fmt.Errorf("reading Coach's chat: %w", err)
 		}
-		if !th.Working {
+		if th.Working {
+			idle = 0
+		} else if !th.unheard() || idle >= startReads {
 			return th, nil
 		}
 		if err := wait(ctx); err != nil {

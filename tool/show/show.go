@@ -568,26 +568,28 @@ func (t Tool) Spec() model.ToolSpec {
 			"A component grants nothing: after an approval, check the grant's status in planque before going on.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"type":{"type":"string","enum":["steps","notice","confirm","questions","approval","sign_in","result","knob","door","drive"]},` +
-			`"id":{"type":"string","description":"1 to 64 of a-z 0-9 - _; the same id replaces the component"},` +
+			`"id":{"type":"string","description":"1 to 64 of a-z 0-9 - _; the same id replaces the component. An approval shown after a new rules notice takes a new id: the owner never signs one drawn before the rules it is for"},` +
 			`"title":{"type":"string"},"text":{"type":"string"},` +
 			`"tone":{"type":"string","enum":["info","success","warning","error"]},` +
 			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, one per tool the draft will cover, what the owner agrees to past its limit and the limit's figures",` +
-			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"planque's name for the tool, before KIFF's suffix"},"over":{"type":"string","enum":["ask","refuse"]},` +
+			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"planque's name for the tool, before KIFF's suffix"},"over":{"type":"string","enum":["ask","refuse"],"description":"what happens past the rule's limits. A rule with no limits says with it what each call does instead, ask for a call that asks the owner every time, refuse for one that goes ahead without asking, with nothing to refuse past. So a plain change they gave no number for is refuse, never ask"},` +
 			`"limits":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"quantity":{"type":"string","description":"count, or sum(<arg>) such as sum(amount)"},` +
-			`"window":{"type":"string","enum":["call","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"call or calendar_day; with per, the window of the Card's aggregate"},` +
+			`"window":{"type":"string","enum":["call","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"call, or the window of the Card's aggregate: rolling_7d for a week (any 7 days), lifetime for in all"},` +
 			`"per":{"type":"string","description":"a total for each item: the argument the Card's aggregate counts it by (its per)"},"limit":{"type":"integer","minimum":0,"description":"in the Card's own units: minor units of the connection's currency for an amount"},` +
 			`"over":{"type":"string","enum":["ask","refuse"],"description":"what happens past this figure, when it isn't the rule's over"},` +
-			`"per_label":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"with per only: what per counts, the noun alone and singular (customer, not each customer), no figure"}},"required":["quantity","window","limit"]}},` +
+			`"per_label":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"with per only: what per counts, the noun alone and singular (customer, not each customer), no figure"},` +
+			`"suggested":{"type":"boolean","description":"true for a figure you proposed: the owner sees it named as your suggestion. Leave it out for one they gave, or gave in place of yours"}},"required":["quantity","window","limit"]}},` +
 			`"title":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"a short name, at most ` + strconv.Itoa(MaxRuleTitle) + ` characters: the tool in the notice's own words (replies to customers), no figure"},` +
 			`"currency":{"type":"string","description":"a rule with a sum(<arg>) limit: the ISO 4217 code of its amounts (EUR)"},` +
 			`"deliver_to":{"type":"object","description":"a checkout pay's rule only (browse_pay): the one address its purchases are delivered to, as the owner gave it, which its Card's purchase rule carries; the notice writes it",` +
 			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
 			`"country":{"type":"string","description":"the country's two-letter code (FR)"}},"required":["line1","postal_code","city","country"]},` +
 			`"ways":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string","enum":["shop_system","card_on_page","chrome_ready","shop_page"]},` +
-			`"description":"a checkout pay's rule only (browse_pay): how the owner pays, the ways they picked, each once, in their order, which its Card's purchase rule carries"},` +
-			`"line":{"type":"string","maxLength":` + strconv.Itoa(MaxLine) + `,"description":"the notice's row for this rule, in the owner's language, every limit it holds in digits (Up to 10 refunds a day, €50 each): with a line on every rule, show writes the notice's text from them, one a row, and the notice sends no text"}},"required":["tool","over"]}},` +
+			`"description":"a checkout pay's rule only (browse_pay): how the owner pays, the ways they agreed to, each once, in their order, which its Card's purchase rule carries"},` +
+			`"line":{"type":"string","maxLength":` + strconv.Itoa(MaxLine) + `,"description":"the notice's row for this rule, in the owner's language, every limit it holds in digits (Up to 10 refunds a day, €50 each), a time as 07:30, never 7.30, which reads as money: with a line on every rule, show writes the notice's text from them, one a row, and the notice sends no text"},` +
+			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed: they see it named as your suggestion"}},"required":["tool","over"]}},` +
 			linesSchema(t) +
-			`"agrees":{"type":"string","description":"a confirm that agrees to a rules notice: the notice's id; it has an option with value agree"},` +
+			`"agrees":{"type":"string","description":"a confirm that agrees to a rules notice no approval follows (a change to how the taf works, with no Card): the notice's id; it has an option with value agree"},` +
 			`"starts":{"type":"string","description":"a confirm that starts a taf: the tafs id of a taf that waits for its Start; it takes no options"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
 			`"call":{"type":"string","description":"the tool the step waits on, by name: done only once that call went through"}},"required":["label","status"]}},` +
@@ -790,10 +792,10 @@ func Parse(input json.RawMessage) (Component, error) {
 	}
 	for k := range raw {
 		if k != "type" && k != "id" && !slices.Contains(fields[c.Type], k) {
-			// The rules go on a notice of their own, which a confirm then agrees to: said
+			// The rules go on a notice of their own, which the approval then agrees to: said
 			// here, so one retry fixes it (Eval 19, intros: a confirm with rules, refused 3 times).
 			if k == "rules" {
-				return Component{}, fmt.Errorf("a %s has no field \"rules\": show the rules on a notice of their own (type notice, with rules), then a confirm with agrees set to that notice's id", c.Type)
+				return Component{}, fmt.Errorf("a %s has no field \"rules\": show the rules on a notice of their own (type notice, with rules), then the approval of their Cards, which agrees to both", c.Type)
 			}
 			return Component{}, fmt.Errorf("a %s has no field %q; it takes %s", c.Type, k, strings.Join(fields[c.Type], ", "))
 		}
@@ -1271,7 +1273,7 @@ func linesSchema(t Tool) string {
 // owner read the lead-in alone over an Agree (5 Dec).
 func rulesNoticeSpec(t Tool) string {
 	if len(t.keptWords) == 0 {
-		return "and a rules notice {tone, title?, rules}: with a line on every rule, no text, since show writes it from the rules' lines, one a row (a text sent beside them is set aside); with no rule lines, its text written out with a row for each rule, one rule a line; never lines or lang; "
+		return "and a rules notice {tone, title?, rules}: with a line on every rule, no text, since show writes it from the rules' lines, one a row (a text sent beside them is set aside); with no rule lines, its text written out with a row for each rule, one rule a line; never lines or lang; the approval of the Cards comes after it and agrees to both in one tap, so no confirm asks for the rules; "
 	}
-	return "and a rules notice {tone, title?, rules, lang, lines:[{text, kept, tools?, what?}]} with no text: each line one rule in plain words, kept card (tools: the rules' tools it is), connection (tools it holds for), kiff (what: disclosure, reads_total or held_approval) or instructions, and never its ending, which show adds; "
+	return "and a rules notice {tone, title?, rules, lang, lines:[{text, kept, tools?, what?}]} with no text: each line one rule in plain words, kept card (tools: the rules' tools it is), connection (tools it holds for), kiff (what: disclosure, reads_total or held_approval) or instructions, and never its ending, which show adds; the approval of the Cards comes after it and agrees to both in one tap, so no confirm asks for the rules; "
 }
