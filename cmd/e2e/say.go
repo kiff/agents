@@ -130,9 +130,11 @@ func sayConnection(g testaccount.Grant) error {
 // sayPhone is the phone, keeping the drafts it signed and the tools it was shown.
 type sayPhone struct {
 	weeklyPhone
-	keys   sayKeys
+	keys   sayAccount
 	signed []string
 	tools  []weeklyTool
+	// there are the connections the account had when the run started, ended ones included.
+	there map[string]bool
 }
 
 // sayKeys is what the phone needs to give an app's key (testaccount.Phone).
@@ -342,7 +344,25 @@ func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone) (*sayP
 	if n := sayConnected(gs); n > 0 {
 		return nil, fmt.Errorf("-say: the account already has %d connection(s): nothing was started", n)
 	}
-	return &sayPhone{weeklyPhone: calls, keys: account}, nil
+	there := map[string]bool{}
+	for _, g := range gs {
+		there[g.ID] = true
+	}
+	return &sayPhone{weeklyPhone: calls, keys: account, there: there}, nil
+}
+
+// Asked says whether this run's Coach asked for a connection: it's on the
+// account now, as the phone sees it, and wasn't when the run started. Coach's
+// own key is tafs cloud's, so the run never holds one.
+func (p *sayPhone) Asked(ctx context.Context, grant string) (bool, error) {
+	if p.there[grant] {
+		return false, nil
+	}
+	gs, err := p.keys.Grants(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(gs, func(g testaccount.Grant) bool { return g.ID == grant }), nil
 }
 
 // sayAsFound says whether the account holds exactly the agents it held

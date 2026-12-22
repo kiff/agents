@@ -208,6 +208,8 @@ type fakeKeys struct {
 	given int
 }
 
+func (*fakeKeys) Grants(context.Context) ([]testaccount.Grant, error) { return nil, nil }
+
 func (f *fakeKeys) Grant(context.Context, string) (testaccount.Grant, error) { return f.grant, nil }
 func (f *fakeKeys) GiveKey(context.Context, testaccount.Grant) (string, error) {
 	f.given++
@@ -280,7 +282,7 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 			t.Errorf("a secret that isn't the test stack's: %s", strings.TrimSpace(line))
 		}
 	}
-	for _, never := range []string{"pull_request", "schedule:", "push:", "set -x", "cat say.md", "PROOF_TENANT"} {
+	for _, never := range []string{"pull_request", "schedule:", "push:", "set -x", "cat say.md", "PROOF_TENANT", "SETUP_KEY"} {
 		if strings.Contains(wf, never) {
 			t.Errorf("e2e-say.yml has %q", never)
 		}
@@ -387,5 +389,30 @@ func TestCoachIsStartedAsTheAppStartsIt(t *testing.T) {
 		if c.started && d.claimed != `{"claim_secret":"s1","draft_id":"drf_1"}` {
 			t.Errorf("%s: tafs cloud was sent %s", c.name, d.claimed)
 		}
+	}
+}
+
+// Only a connection asked for during the run is approved: one that was on the
+// account before, or isn't on it at all, is somebody else's.
+func TestSayApprovesOnlyWhatItsCoachAskedFor(t *testing.T) {
+	grant := func(id, status string) testaccount.Grant {
+		var g testaccount.Grant
+		g.ID, g.Status = id, status
+		return g
+	}
+	account := &listedGrants{grants: []testaccount.Grant{grant("old", "disconnected")}}
+	p, err := sayStart(context.Background(), account, &plainPhone{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account.grants = append(account.grants, grant("new", "asked"))
+	for id, want := range map[string]bool{"new": true, "old": false, "nowhere": false} {
+		if got, err := p.Asked(context.Background(), id); err != nil || got != want {
+			t.Errorf("%s: asked %v, %v", id, got, err)
+		}
+	}
+	account.err = errors.New("503")
+	if got, err := p.Asked(context.Background(), "new"); got || err == nil {
+		t.Errorf("unreadable connections: asked %v, %v", got, err)
 	}
 }

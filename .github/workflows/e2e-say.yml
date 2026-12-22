@@ -49,7 +49,6 @@ jobs:
           E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
           PROOF_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
           PROOF_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
-          E2E_SETUP_KEY: ${{ secrets.TEST_E2E_SETUP_KEY }}
           E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
           # Restricted, in Stripe's test mode; -say refuses any other before its first call.
           E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}
