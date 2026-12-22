@@ -614,6 +614,18 @@ func TestAQuestionIsAnsweredInThePersonsWords(t *testing.T) {
 	}
 }
 
+// A card that agrees to rules this chat showed is agreed to by its own tap, never in words: the fact isn't sent for it.
+func TestACardThatAgreesToRulesIsNeverAnsweredInWords(t *testing.T) {
+	notice, agree, result := card("notice", "rules1"), card("confirm", "agree1"), card("result", "r1")
+	agree.Card.Agrees, agree.Card.Options = "rules1", []option{{Value: "agree", Label: "Approve"}, {Value: "change", Label: "Change them"}}
+	f := sayPlan{Say: "Take my deposits", Fact: "It's my Stripe account.", GoOn: true}.chat(nil, 2)
+	chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{notice, agree}}, {Cards: []weeklyThreadCard{notice, result}}}}
+	r, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, f, "t1", noWait)
+	if err != nil || len(chat.sent) != 0 || chat.answers["agree1"] != `"agree"` || len(r.Taps) != 1 || r.Taps[0].Agrees != "rules1" {
+		t.Fatalf("said %q, tapped %v, %+v, %v", chat.sent, chat.answers, r.Taps, err)
+	}
+}
+
 // refusingChat refuses a Start with these words, in order, then takes it.
 type refusingChat struct {
 	fakeChat
