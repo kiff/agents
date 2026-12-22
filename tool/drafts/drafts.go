@@ -173,7 +173,7 @@ func (t *Tool) Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Submit a taf's KIFF draft: its agent and its Cards, as KIFF takes them. It grants nothing until the owner confirms it on their phone: " +
-			"show an approval naming the draft (and the taf's planque grant). submit {agent_id, label, cards}: returns the draft's id, agent and status. " +
+			"show the rules notice of its Cards, then an approval naming the draft (and the taf's planque grant): one tap agrees to both. submit {agent_id, label, cards}: returns the draft's id, agent and status. " +
 			"A taf with no app (it works only from its door) is submit {agent_id, label, no_tools: true, cards: []}: an agent with no Card, for an agent planque holds no grant for; its approval names the draft alone. " +
 			"A Card named by an id the agent holds alone revises that Card. An id KIFF refuses as a Card the agent doesn't hold alone and in force goes again under the agent's name (\"reads\" as \"<agent_id>-reads\"), a new Card, and the result says so. " +
 			"You never get the taf's key; tafs cloud has it claimed once the owner has confirmed.",
@@ -186,9 +186,10 @@ func (t *Tool) Spec() model.ToolSpec {
 			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
 			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
 			`opens is what the owner's job needs opened, since without it KIFF refuses every call of that class. KIFF adds the ones it can itself, so write only those for money, a delete or a tool KIFF doesn't know. ` +
-			`On a tool that moves money, [{class: \"money\", within: true}] where its agreed rule has figures, so a call inside them runs by itself, and [{class: \"money\"}] where each call asks; ` +
+			`On a tool that moves money, [{class: \"money\", within: true}] where its agreed rule has figures, so a call inside them runs by itself, and [{class: \"money\"}] where each call asks, because the owner chose that or because no figure opens it; ` +
 			`on a tool that deletes, [{class: \"delete\"}]; on a tool whose class KIFF doesn't know, [{class: \"irreversible\"}], and each of its calls asks the owner. ` +
-			`aggregates?: only totals the owner gave or said yes to. With none, leave it out, since a job is never held up for a number. With on_exceed \"owner\", KIFF then adds its own safety count, which you never write, and each call that moves money or can't be undone asks the owner, while reads and plain changes run. ` +
+			`Without within, each call that moves money or can't be undone asks the owner, while reads and plain changes run. ` +
+			`aggregates?: only totals the owner gave or said yes to. With none, leave it out, since a job is never held up for a number. With on_exceed \"owner\", KIFF then adds its own safety count, which you never write. ` +
 			`Two Cards aren't like that. A stop on money (on_exceed \"refuse\", a per_action_max on each grant) takes no count and lets nothing run by itself, ` +
 			`and one that opens a delete with no total of the owner's carries {quantity: \"count\", limit: 0, window: \"calendar_day\"} and on_exceed \"owner\", so each delete asks. Totals are [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
@@ -202,7 +203,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`purchase {mode: \"ask_each_time\" (each purchase waits for the owner; the default) or \"within_limits\" (KIFF buys inside every limit without asking; ` +
 			`it needs per_purchase, per_day at least per_purchase, and purchases_per_day or purchases_per_hour), currency (\"EUR\"), per_purchase?, per_day? ` +
 			`(in the currency's minor units: 5.00 EUR is 500), purchases_per_hour?, purchases_per_day? (in either mode KIFF refuses a purchase over one of these figures and never asks, ` +
-			`so a Card can't hold \"buy up to 30 by yourself, and above that ask me\" for purchases yet, and the owner chooses between asked each time and never above it), categories: 1 to 20 merchant categories, as the card issuer names them ` +
+			`so a Card can't yet let purchases run by themselves up to a figure and ask above it, and the owner chooses between asked each time and never above it), categories: 1 to 20 merchant categories, as the card issuer names them ` +
 			`(\"stationery_stores_office_and_school_supply_stores\", \"book_stores\"), ` +
 			`deliver_to: the one address its purchases are delivered to, as the owner gave it: {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}; ` +
 			`KIFF refuses a checkout whose delivery address isn't that one, so a Card that buys carries it, never the taf's instructions; ` +

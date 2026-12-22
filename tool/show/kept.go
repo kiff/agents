@@ -454,7 +454,7 @@ func payFiguresHeld(rules []Rule, text string, lines []Line) error {
 		isMoney := sumPattern.MatchString(l.Quantity)
 		held, as := map[float64]bool{float64(*l.Limit): true}, "a plain number"
 		if isMoney {
-			held, as = map[float64]bool{float64(*l.Limit) / 100: true, float64(*l.Limit): true}, "money, beside its currency (€5)"
+			held, as = map[float64]bool{float64(*l.Limit) / 100: true, float64(*l.Limit): true}, "money, beside its currency"
 		}
 		if !slices.ContainsFunc(written, func(f figure) bool { return f.money == isMoney && anyHeld(f.written, held) }) {
 			return fmt.Errorf("%s %s's limit %s, %d (%s), written as %s: the owner agrees to a purchase rule by its words, so the notice writes every limit its Card will hold, in digits, "+

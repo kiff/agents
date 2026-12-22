@@ -376,8 +376,8 @@ func (t *test) reportRoute(checks []eval.CheckResult) error {
 
 // routeFlag checks -route against the other flags.
 func routeFlag(cfg config) error {
-	if cfg.desk || cfg.invoices || cfg.people || cfg.improve || cfg.replay != nil || cfg.recipe != nil || cfg.plan != nil {
-		return errors.New("-route is a case of its own: no -desk, -invoices, -replay, -recipe, -people, -improve or -plan")
+	if cfg.desk || cfg.invoices || cfg.people || cfg.improve || cfg.replay != nil || cfg.plan != nil {
+		return errors.New("-route is a case of its own: no -desk, -invoices, -replay, -people, -improve or -plan")
 	}
 	return nil
 }

@@ -8,15 +8,15 @@
   ],
   "floor": ["cards", "connect", "doors"],
   "seen": [
-    {"prefix": "core", "suites": ["bench", "connect", "plan-words", "route", "setup"]},
-    {"prefix": "coach-tools", "suites": ["bench", "connect", "plan-words", "route", "setup"]},
-    {"prefix": "skill/connect-an-app/", "suites": ["bench", "connect", "plan-words", "setup"]},
-    {"prefix": "skill/name-the-tools/", "suites": ["bench", "connect", "plan-words", "setup"]},
-    {"prefix": "skill/draft-the-card/", "suites": ["bench", "connect", "plan-words", "setup"]},
-    {"prefix": "skill/set-up-a-taf/", "suites": ["bench", "connect", "plan-words", "setup"]},
+    {"prefix": "core", "suites": ["connect", "plan-words", "route", "setup"]},
+    {"prefix": "coach-tools", "suites": ["connect", "plan-words", "route", "setup"]},
+    {"prefix": "skill/connect-an-app/", "suites": ["connect", "plan-words", "setup"]},
+    {"prefix": "skill/name-the-tools/", "suites": ["connect", "plan-words", "setup"]},
+    {"prefix": "skill/draft-the-card/", "suites": ["connect", "plan-words", "setup"]},
+    {"prefix": "skill/set-up-a-taf/", "suites": ["connect", "plan-words", "setup"]},
     {"prefix": "skill/ask-a-taf/", "suites": ["route"]},
     {"prefix": "skill/usage-and-plans/", "suites": []},
-    {"prefix": "skill/", "suites": ["bench", "setup"]},
+    {"prefix": "skill/", "suites": ["setup"]},
     {"prefix": "def/chargebacks.json", "suites": ["cards"]},
     {"prefix": "def/chargebacks-handoff.json", "suites": ["handoffs"]},
     {"prefix": "def/handoff-task.json", "suites": ["handoffs"]},
@@ -49,10 +49,6 @@
     "recipe-tickets": {
       "about": "The tickets recipe's taf on the fake desk.",
       "steps": ["Tickets, a recipe's taf on the fake desk"]
-    },
-    "bench": {
-      "about": "The setup benchmark (eval/bench): its measurable tasks, each graded by code against its reference over -repeat trials (pass^k).",
-      "steps": ["Bench, the setup benchmark's measurable tasks"]
     },
     "waits": {
       "about": "A write whose outcome comes later as the vendor's event, on planque's Eval connector: the run waits for it, never calls it done before, and records that it came or that the wait ran out. The matcher hop is played by the Eval, never end to end.",
@@ -91,8 +87,6 @@
     "kiff/agents": [
       {"prefix": "tool/planque/", "suites": ["connect", "plan-words", "setup"]},
       {"prefix": "eval/cases/handoff", "suites": ["handoffs"]},
-      {"prefix": "eval/bench/", "suites": ["bench"]},
-      {"prefix": "cmd/e2e/bench", "suites": ["bench"]},
       {"prefix": "eval/cases/tickets", "suites": ["recipe-tickets"]},
       {"prefix": "eval/cases/waits", "suites": ["waits"]},
       {"prefix": "cmd/eval/waits", "suites": ["waits"]},

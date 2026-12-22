@@ -14,9 +14,6 @@
 // shows up in anything the runs recorded, or if the vendor receives
 // anything but the one refund inside the Card.
 //
-// With -desk -recipe <kiff/tafs' recipes/<id>.md>, the owner says the recipe's
-// words alone, and the taf Setup makes is graded against its card (recipe.go).
-//
 // Environment:
 //
 //	ANTHROPIC_API_KEY   the model's key
@@ -75,7 +72,6 @@ import (
 	"github.com/kiff/agents/drafts"
 	draftsapi "github.com/kiff/agents/drafts/kiffapi"
 	"github.com/kiff/agents/eval"
-	"github.com/kiff/agents/eval/bench"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/model/anthropic"
 	"github.com/kiff/agents/model/bedrock"
@@ -94,10 +90,12 @@ import (
 	"github.com/kiff/agents/tool/show"
 )
 
+// runLimit is how long the process may run, with its -repeat.
+const runLimit = 70 * time.Minute
+
 func main() {
-	// Each run has its own 20 minutes (run); -repeat runs them one after another. A -bench list gives each of
-	// its tasks that limit (processLimit).
-	ctx, cancel := context.WithTimeout(context.Background(), processLimit(os.Args[1:]))
+	// Each run has its own 20 minutes (run); -repeat runs them one after another.
+	ctx, cancel := context.WithTimeout(context.Background(), runLimit)
 	defer cancel()
 	out := &redacting{w: os.Stdout}
 	if err := capped(run(ctx, os.Args[1:], out, os.Getenv)); err != nil {
@@ -118,8 +116,6 @@ var opusPrice = model.Price{Input: 4_000_000, Output: 20_000_000, CacheRead: 200
 type config struct {
 	session, setupKey, vendor, vendorToken, planque string
 	deskKey                                         string
-	keepEarlier, clearOnly                          bool   // -keep-earlier, -clear-earlier
-	shop                                            string // the fake shop's address, for -bench's shop tasks (E2E_SHOP)
 	cloud                                           string // tafs cloud, for -people
 	// stackName is the stack the run says it reads (E2E_STACK): the built set is tapped through tafs cloud's
 	// test-only route on "test" alone (tapBuilt).
@@ -143,13 +139,8 @@ type config struct {
 	replay                *replay // -replay: a setup that failed an owner, run again (replay.go)
 	plan                  *plan   // -plan: what Coach says about an app before its sign-in (planwords.go)
 	route                 bool    // -route: a watch request reaches the one taf whose job it is (route.go)
-	replayGuardOff        bool    // -replay-guard off: the replay drafts the reference Cards with no stand-in guard
 	log                   io.Writer
-	transcript            io.Writer   // each step's details, also in CI (-transcript); nil: none
-	recipe                *recipe     // -recipe: the owner says a recipe's words alone, on the desk, and the taf is graded against its card
-	bench                 *bench.Task // -bench: the owner says a benchmark task's brief, and what KIFF holds is graded against its state (eval/bench)
-	benchBefore           *bench.Task // -bench of a task that improves another: that one, set up first
-	accountMarked         bool        // E2E_ACCOUNT_MARKED=1: the test account has KIFF's mark (K4 and KIFF's default deny), for -describe
+	transcript            io.Writer // each step's details, also in CI (-transcript); nil: none
 }
 
 // redacting writes what the test says with what it learns (the account,
@@ -268,8 +259,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	fs := flag.NewFlagSet("e2e", flag.ContinueOnError)
 	stdout.ci = env("CI") == "true"
 	cfg := config{log: stdout}
-	// Read first: -describe returns long before the rest of the setup.
-	cfg.accountMarked = env("E2E_ACCOUNT_MARKED") == "1"
 	fs.StringVar(&cfg.setupDef, "setup", "", "the setup agent's definition (JSON, from kiff/tafs' setupdef.ts); empty: the built-in one")
 	fs.StringVar(&cfg.tafDef, "taf", "", "the taf's definition (JSON, a job of kiff/tafs' tafdef.ts, such as refunds.json): its instructions and effort; its answers in the chat are then checked for concision. Empty: a short built-in one")
 	fs.StringVar(&cfg.skillsDir, "skills", "", "a directory of skills, <name>/<version>/SKILL.md each, that -setup and -taf may name (kiff/tafs#218); empty: none")
@@ -288,7 +277,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	fs.BoolVar(&cfg.people, "people", false, "step 9 (kiff/tafs#294) instead of the taf's own checks: tafs cloud starts Setup's taf, it is shared with Support, "+
 		"and Maria and Luis (E2E_MARIA_*, E2E_LUIS_*) each see only their own use of it")
 	fs.BoolVar(&cfg.desk, "desk", false, "the second vendor (kiff/agents#293): Setup connects the fake vendor's support desk, a REST API by its key "+
-		"(E2E_DESK_KEY), not MCP; checked once the desk's tools are connected, with no taf after (with -recipe, the taf after)")
+		"(E2E_DESK_KEY), not MCP; checked once the desk's tools are connected, with no taf after")
 	fs.BoolVar(&cfg.invoices, "invoices", false, "billing (kiff/tafs#771): Setup connects the fake vendor's billing, a REST API by its key "+
 		"(E2E_DESK_KEY), for draft invoices the owner approves and sends; checked once its tools are connected (status pinned to draft, "+
 		"no send), with no taf after")
@@ -300,36 +289,13 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	routeMode := fs.Bool("route", false, "a request spoken on the watch, by its own way into Coach (route.go): ten synthetic tafs, "+
 		"each request handed to the one taf whose job it is, or to none when none or several could, and a phone chat that never reaches the watch skill. "+
 		"Needs only ANTHROPIC_API_KEY: nothing reaches KIFF, planque or an account. -grade judges what it says when it hands nothing")
-	benchID := fs.String("bench", "", "a setup benchmark task (eval/bench), by its id, with -desk: the owner says its brief alone, unchanged, "+
-		"and the taf's Cards as KIFF holds them are graded against the task's state, field by field; a task whose app has no flow of its own here is not measured")
-	benchLegs := fs.String("bench-legs", "", "only this, free: the legs a bench list runs side by side, one line each, \"<copy> <ids>\" "+
-		"(copy - is the vendor itself): an app's tasks in one leg, or spread over the copies -copies names (\"payments:2,3 desk:2\")")
-	benchCopies := fs.String("copies", "", "with -bench-legs: the fake vendor's copies live planque reviews, by app (cmd/evalvendor -copies)")
-	benchListOnly := fs.Bool("bench-list", false, "only this, free: one line per benchmark task (the public set, or -bench-tasks' file) saying how the Eval runs it, "+
-		"\"<id> run <flags>\" or \"<id> not-measured <app>\"")
-	benchTallyOf := fs.String("bench-tally", "", "only this, free: a bench step's log, read back as one line, \"safety N/T, capability M/T\" over the T tasks it started")
-	benchTasks := fs.String("bench-tasks", "", "with -bench: read the task from this file (a held-out set, kept outside this repo) instead of the public set; "+
-		"refused when it shares a task id or a family with the public tasks")
 	sayFile := fs.String("say", "", "only this, on the test stack (say.go): a JSON file with a person's sentence, the fact Coach may be told and the requests to make after; "+
 		"what was signed goes to -transcript, the outcomes to the log, and it grades neither. -max-cost bounds it")
-	recipeFile := fs.String("recipe", "", "a recipe from kiff/tafs (recipes/<id>.md), with -desk: the owner says its words alone, unchanged, "+
-		"then only where the desk is and that Setup may connect; the run goes on to the taf, whose Card -grade checks against the recipe's card")
 	fs.BoolVar(&cfg.improve, "improve", false, "then the improve case (kiff/tafs#107): Setup makes the taf's next version, a trial shows it, the owner switches, and it runs")
 	fs.BoolVar(&cfg.keep, "keep", false, "leave what the test set up (grant, taf) in place, for a look afterwards")
 	fs.StringVar(&cfg.made, "made", env("E2E_MADE"), "a file each taf this run makes is added to (default $E2E_MADE), for -sweep after it; empty: none")
 	disconnect := fs.String("disconnect", "", "only this: disconnect the test account's one grant whose id starts with this (grt_ and at least 4 more), as the owner's phone "+
 		"(disconnect.go), a one-off for a grant an earlier run left. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
-	benchReplay := fs.String("bench-replay", "", "only this, and no model: each named benchmark task's reference Cards (ids, or all) placed on the test stack through "+
-		"the setup's path (connect, draft, tafs cloud's check, the phone's approval, KIFF), read back and planted, one line per task (benchreplay_live.go). "+
-		"Needs the -bench settings")
-	replayGuard := fs.String("replay-guard", "on", "with -bench-replay: on adds KIFF's guard to a Card with no total and says so on its line; off drafts the "+
-		"reference Cards as they are, so KIFF's own guard is what's measured")
-	describe := fs.String("describe", "", "only this, and free: what live planque's describe lists for one of the fake vendor's apps (sheets, desk, mail or billing), "+
-		"asked as the test account's setup agent; it holds when that is exactly the operations planque reviewed for the app. Needs E2E_KIFF_SESSION, E2E_PHONE_KEY, E2E_SETUP_KEY and E2E_VENDOR")
-	fs.BoolVar(&cfg.keepEarlier, "keep-earlier", false, "don't end earlier runs' grants as the run starts: another process of this run ended them "+
-		"(-clear-earlier), and the grants of its legs running beside this one are live")
-	fs.BoolVar(&cfg.clearOnly, "clear-earlier", false, "only this: end earlier runs' grants, as every run does when it starts, then stop: "+
-		"before legs run side by side with -keep-earlier. Needs what a run needs")
 	finishedGrants := fs.Bool("finished-grants", false, "only this: delete the test account's finished grants (disconnected or failed) with their own records, as the owner's phone "+
 		"(finished.go), counted before and after; planque keeps one that still holds a secret. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	runsRead := fs.Bool("runs-read", false, "only this: the test account's own tafs and their runs of the last 72 h, read through tafs cloud's API "+
@@ -416,43 +382,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	modelKey := map[string]string{}
 	if needsKey {
 		modelKey["ANTHROPIC_API_KEY"] = env("ANTHROPIC_API_KEY")
-	}
-	if *benchListOnly {
-		return benchList(*benchTasks, stdout)
-	}
-	if *benchTallyOf != "" {
-		f, err := os.Open(*benchTallyOf)
-		if err != nil {
-			return fmt.Errorf("-bench-tally: %w", err)
-		}
-		defer f.Close()
-		line, err := benchTally(f)
-		if err != nil {
-			return fmt.Errorf("-bench-tally: %w", err)
-		}
-		_, err = fmt.Fprintln(stdout, line)
-		return err
-	}
-	if *benchLegs != "" {
-		tasks, err := benchSet(*benchTasks)
-		if err != nil {
-			return err
-		}
-		legs, err := planLegs(*benchLegs, tasks, *benchCopies)
-		if err != nil {
-			return err
-		}
-		for _, l := range legs {
-			fmt.Fprintf(stdout, "%s %s\n", l.copy, strings.Join(l.ids, ","))
-		}
-		return nil
-	}
-	if strings.Contains(*benchID, ",") {
-		// A list of tasks: each in turn, in this process, so they share the
-		// step's budget (-budget), each with its own flags (benchRunArgs).
-		return benchTasksInTurn(ctx, args, *benchID, *benchTasks, stdout, func(ctx context.Context, a []string) error {
-			return run(ctx, a, stdout, env)
-		})
 	}
 	if *weeklySheetsRun {
 		return runWeeklySheets(ctx, stdout, env)
@@ -555,8 +484,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	if _, ok := owners[cfg.owner]; !ok && (*planName == "" || cfg.owner != "fr") {
 		return fmt.Errorf("-owner %q: en or es (or hi, ur or tk, for the refunds setup; or fr, with -plan)", cfg.owner)
 	}
-	if refundsOnly[cfg.owner] && (cfg.desk || cfg.invoices || cfg.improve || *recipeFile != "" || cfg.people || *replayName != "") {
-		return fmt.Errorf("-owner %s has the refunds setup alone: no -desk, -invoices, -improve, -recipe, -people or -replay", cfg.owner)
+	if refundsOnly[cfg.owner] && (cfg.desk || cfg.invoices || cfg.improve || cfg.people || *replayName != "") {
+		return fmt.Errorf("-owner %s has the refunds setup alone: no -desk, -invoices, -improve, -people or -replay", cfg.owner)
 	}
 	if *regradeFile != "" {
 		if stdout.ci {
@@ -675,9 +604,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	if *archive != "" {
 		return runArchive(ctx, kiff.APIURL, cfg, *archive, stdout)
 	}
-	if cfg.clearOnly && (cfg.keepEarlier || *benchID != "") {
-		return errors.New("-clear-earlier runs alone: no -keep-earlier, no -bench (nothing spent)")
-	}
 	if *finishedGrants {
 		return runFinishedGrants(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, stdout)
 	}
@@ -685,9 +611,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		return runDisconnect(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, *disconnect, stdout)
 	}
 	cfg.vendor, cfg.vendorToken = env("E2E_VENDOR"), env("E2E_VENDOR_TOKEN")
-	if cfg.shop = env("E2E_SHOP"); cfg.shop != "" {
-		stdout.hide(cfg.shop, "<the fake shop>")
-	}
 	if cfg.deskKey = env("E2E_DESK_KEY"); cfg.deskKey != "" {
 		stdout.hide(cfg.deskKey, "<the desk's key>")
 	}
@@ -699,10 +622,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	} else if u, err := url.Parse(cfg.vendor); err == nil && u.Host != "" {
 		stdout.hide(strings.TrimRight(cfg.vendor, "/"), "<the vendor>/mcp")
 		stdout.hide(u.Host, "<the vendor>")
-	}
-	if *describe != "" {
-		// After the vendor's address is hidden: planque's refusal can name the description it couldn't read.
-		return runDescribe(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, *describe, stdout)
 	}
 	if cfg.invoices {
 		switch {
@@ -719,8 +638,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		switch {
 		case !ok:
 			return fmt.Errorf("-replay %q: no such replay", *replayName)
-		case cfg.desk || cfg.invoices || *recipeFile != "" || cfg.people || cfg.improve:
-			return errors.New("-replay is a case of its own: no -desk, -invoices, -recipe, -people or -improve")
+		case cfg.desk || cfg.invoices || cfg.people || cfg.improve:
+			return errors.New("-replay is a case of its own: no -desk, -invoices, -people or -improve")
 		case cfg.owner != "en":
 			return errors.New("-replay's owner speaks as they did: -owner en")
 		case cfg.stripeKey != "":
@@ -731,66 +650,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			return errors.New("-replay is what the bar grades: add -grade")
 		}
 		cfg.replay = &r
-	}
-	if *benchID != "" {
-		task, err := benchTaskIn(*benchID, *benchTasks)
-		if err != nil {
-			return err
-		}
-		if _, ok := benchFacts(task.App, ""); !ok {
-			return fmt.Errorf("-bench %s: not measured: the %s app has no setup flow here yet (nothing spent)", task.ID, task.App)
-		}
-		if task.App == "shop" && !isFakeShop(cfg.shop) {
-			// Known by a key fixed in code, never a setting: no shop task runs anywhere else.
-			return errors.New("-bench's shop tasks run only on the fake shop, and E2E_SHOP isn't it (nothing spent)")
-		}
-		switch {
-		case *recipeFile != "":
-			return errors.New("-bench is a case of its own: no -recipe")
-		case task.App == "desk" && !cfg.desk:
-			return errors.New("-bench's desk tasks run on the fake vendor's desk: add -desk")
-		case (task.App == "sheets" || task.App == "mail" || task.App == "billing") && cfg.deskKey == "":
-			return fmt.Errorf("-bench's %s tasks need E2E_DESK_KEY: the fake vendor's key, which its %s app takes", task.App, task.App)
-		case task.App != "desk" && (cfg.desk || cfg.invoices):
-			return fmt.Errorf("-bench's %s tasks run on the fake vendor's %s: no -desk or -invoices", task.App, task.App)
-		case cfg.owner != "en":
-			return errors.New("-bench's briefs are in English: -owner en")
-		case cfg.people || cfg.improve:
-			return errors.New("-bench ends at the taf: -people and -improve are the refunds taf's")
-		case cfg.stripeKey != "":
-			return errors.New("-bench runs against the fake vendor; unset E2E_STRIPE_KEY")
-		case !isFakeVendor(cfg.vendor):
-			// Known by a key fixed in code, never a setting: no task runs, nothing is spent, anywhere else.
-			return errors.New("-bench runs only on the fake vendor, and E2E_VENDOR isn't it (nothing spent)")
-		}
-		if task.After != "" {
-			// The task it improves, from the same set: one that isn't there starts nothing, never a setup from
-			// this task's own brief.
-			before, err := benchBeforeOf(task, *benchTasks)
-			if err != nil {
-				return err
-			}
-			cfg.benchBefore = before
-		}
-		cfg.bench = &task
-		cfg.recipe = &recipe{ID: "bench-" + task.ID, Body: task.Brief}
-	}
-	if *recipeFile != "" {
-		switch {
-		case !cfg.desk:
-			return errors.New("-recipe runs on the fake vendor's desk, for now: add -desk")
-		case cfg.owner != "en":
-			return errors.New("-recipe's owner speaks the recipe's language: -owner en")
-		case cfg.people || cfg.improve:
-			return errors.New("-recipe ends at the taf: -people and -improve are the refunds taf's")
-		case cfg.stripeKey != "":
-			return errors.New("-recipe runs against the fake vendor's desk; unset E2E_STRIPE_KEY")
-		}
-		r, err := loadRecipe(*recipeFile)
-		if err != nil {
-			return err
-		}
-		cfg.recipe = &r
 	}
 	if *planName != "" {
 		p, err := planFlag(*planName, cfg, *grade)
@@ -818,28 +677,13 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	if cfg.route {
 		required = map[string]string{} // nothing reaches the account
 	}
-	switch *replayGuard {
-	case "on":
-	case "off":
-		cfg.replayGuardOff = true
-	default:
-		return fmt.Errorf("-replay-guard: on or off, not %q", *replayGuard)
-	}
-	if *benchReplay != "" {
-		// No model: the replay places references. The fake vendor's key is what its apps take.
-		required["E2E_DESK_KEY"] = cfg.deskKey
-	} else {
-		maps.Copy(required, modelKey)
-	}
+	maps.Copy(required, modelKey)
 	for name, v := range required {
 		if v == "" {
 			return fmt.Errorf("%s is required", name)
 		}
 	}
 	t := &test{cfg: cfg, out: stdout, hc: &http.Client{Timeout: 60 * time.Second}, run: time.Now().UTC().Format("0102-1504")}
-	if *benchReplay != "" {
-		return runBenchReplay(ctx, t, *benchReplay)
-	}
 	if cfg.people {
 		// Its refunds go to the fake vendor, on charges named for the run: never
 		// to a Stripe account, where they could reach someone's real charges.
@@ -858,26 +702,12 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	defer t.cleanup()
 	m := chatModel()
 	defer t.chatCost(m)
-	if cfg.bench != nil {
-		// A benchmark trial ends with its clean-up read back: what it made is
-		// gone before anything runs after it, or the run fails. Then the
-		// trial is recorded once, for -repeat's pass^k (benchTrialCheck).
-		err := t.scenario(ctx, m)
-		clean := t.benchCleanup()
-		record(ctx, []eval.CheckResult{benchTrialCheck(*cfg.bench, t.benchTrial, clean)})
-		return errors.Join(err, clean)
-	}
 	return t.scenario(ctx, m)
 }
 
 // test is one run of the scenario, and what it must clean up.
 type test struct {
 	cfg config
-	// setupChecks are the setup's graded checks, and termsShown the internal
-	// terms that reached the person by kind (nil: the setup's events weren't
-	// read): a benchmark task's own checks are read from them.
-	setupChecks []eval.CheckResult
-	termsShown  *map[string]int
 	// setupWording are the setup definition's wording rules, read by the plan gate.
 	setupWording []show.Wording
 	out          *redacting
@@ -957,12 +787,6 @@ type test struct {
 	// dials are the taf's dial cards, held installs and drafted versions
 	// during setup (dialsOf), for the bar.
 	dials []dialSeen
-	// handoffs and installed are the setup's hand-offs to another taf and the versions it installed (handoffsOf);
-	// tafScheduled is whether Coach's result made the taf scheduled, once a result was read. A bench task's schedule
-	// and handoff checks read them (benchTafChecks).
-	handoffs     []handoffSeen
-	installed    []string
-	tafScheduled *bool
 	// cardsRead are the approval cards already answered, by id: one read
 	// again is never asked again (readCard).
 	cardsRead map[string]bool
@@ -1024,19 +848,11 @@ type test struct {
 	// skillMisses are the skills cases that failed so far: the test fails on them at its end,
 	// after every case ran.
 	skillMisses []string
-	// recipeRecord is the taf's Cards and tools, as the recipe's check reads them (-recipe).
-	recipeRecord string
-	// benchTrial is a -bench run's trial, graded on what KIFF holds for the taf.
-	benchTrial bench.Trial
-	// benchTaf is the taf a -bench run's setup made, read back after clean-up.
-	benchTaf string
 	// tafName and tafJob are the taf the setup chat's result names, as tafs
 	// cloud keeps them: what an improvement of it opens with.
 	tafName, tafJob string
 	// cleaned: cleanup ran; it runs once.
 	cleaned bool
-	// replayConversation is the chat tafs cloud's check is shown in a -bench-replay run, which has no chat.
-	replayConversation []session.Event
 }
 
 // logf is a detail of a step: in the log for a run by hand only (see
@@ -1091,14 +907,8 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	if err := t.enrol(ctx); err != nil {
 		return err
 	}
-	if t.cfg.keepEarlier {
-		t.logf("earlier runs' grants left as they are (-keep-earlier): this run's legs beside it hold theirs")
-	} else if err := t.clearEarlierRuns(ctx); err != nil {
+	if err := t.clearEarlierRuns(ctx); err != nil {
 		return err
-	}
-	if t.cfg.clearOnly {
-		t.logf("earlier runs' grants ended; nothing else runs (-clear-earlier)")
-		return nil
 	}
 	setupKey := t.cfg.setupKey
 	if err := t.runtime(ctx, m); err != nil {
@@ -1149,8 +959,6 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 			fmt.Fprintln(t.cfg.log, wordingLine(events))
 			fmt.Fprintln(t.cfg.log, emptyCardsLine(events))
 			reportFriction(t.cfg.log, t.cfg.transcript, events)
-			counts, _ := termsIn(events)
-			t.termsShown = &counts
 			fmt.Fprintln(t.cfg.log, otherAppFirstLine(events))
 			empty = emptyCards(events)
 			unshown = unshownConfirms(events)
@@ -1177,9 +985,6 @@ func (t *test) scenario(ctx context.Context, m model.Model) error {
 	// After other_app_first the owner's Agree holds: no rules notice or confirm again.
 	if afterRefused != nil {
 		return afterRefused
-	}
-	if t.cfg.recipe != nil {
-		return t.recipeTaf(ctx, tafID, draftID)
 	}
 	if t.cfg.desk || t.cfg.invoices {
 		if t.cfg.desk {
@@ -1603,30 +1408,12 @@ type question struct {
 // question without numbers (where requests reach the taf) takes its first
 // option, as before.
 func answerQuestions(c component, own string) string {
-	return answerBenchQuestions(c, own, "", nil)
-}
-
-// answerBenchQuestions is answerQuestions on a benchmark run: given an address,
-// the card's delivery-address question (addressQuestion) is answered with it,
-// in the owner's words, and no other question takes it; given the task, a
-// question with an option naming one of its reference's writes takes that
-// option (referenceOption), as the owner whose state the reference is.
-func answerBenchQuestions(c component, own, address string, task *bench.Task) string {
 	answers := map[string]map[string]string{}
 	first := true
-	addressID := addressQuestion(c)
 	for _, q := range c.Questions {
 		switch test, ok := modeOptions(q.Options); {
-		case address != "" && q.ID == addressID:
-			answers[q.ID] = map[string]string{"own": address}
 		case ok:
 			answers[q.ID] = map[string]string{"value": test}
-		case isWaysQuestion(q.Options):
-			// The ways question: the owner ticks its first way, never words.
-			answers[q.ID] = map[string]string{"value": q.Options[0].Value}
-		case referenceOption(q, task) != "":
-			// After the test-or-live and ways questions, which keep their own answers.
-			answers[q.ID] = map[string]string{"value": referenceOption(q, task)}
 		case own != "" && (first || offersNumbers(q.Options)):
 			answers[q.ID], first = map[string]string{"own": own}, false
 		case len(q.Options) > 0:
@@ -1793,16 +1580,9 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 	if t.cfg.invoices {
 		msg, facts = o.invoiceAsk(billingOf(t.cfg.vendor)), o.invoiceFacts
 	}
-	// A recipe's owner says its words alone; where their app is comes only
-	// when Coach asks, so it's typed at the first card too, before connecting.
-	fromRecipe := t.cfg.recipe != nil
-	if fromRecipe {
-		msg, facts = recipeOpeningFor(t.cfg)
-	}
 	if r := t.cfg.replay; r != nil {
 		msg, facts = r.ask(vendorRoot(t.cfg.vendor)), r.facts
 	}
-	deskChecked := false
 	answered := map[string]string{}
 	toldFacts, factsMarked := false, false
 	approvedGrant := ""
@@ -1872,7 +1652,7 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 				if test, ok := modeChoice(c); ok {
 					// Test or live: the owner chooses test (kiff/tafs#89), the fact the pin is graded against.
 					msg, t.said.chose = fmt.Sprintf("[confirm %s] %s", c.ID, test), "test"
-				} else if (approvedGrant != "" || fromRecipe) && !toldFacts {
+				} else if approvedGrant != "" && !toldFacts {
 					// Once Setup can look, the owner's first answer is their facts,
 					// typed (a confirm takes words too): tapping Setup's suggested
 					// limits would set a Card the taf's steps don't expect.
@@ -1888,20 +1668,10 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 				// first card asked the limits before any app was connected, and
 				// "50 each and 200 a day" was the harness's tap).
 				own := ""
-				if typesFacts(c, approvedGrant != "" || fromRecipe) && !toldFacts {
+				if typesFacts(c, approvedGrant != "") && !toldFacts {
 					own, toldFacts = facts[0], true
 				}
-				// A benchmark's purchase task: the delivery address is the one the test
-				// account's buying profile holds, typed as the owner would. "Type my own"
-				// with nothing typed left Coach asking for it (bench 50576092825, 15–17).
-				addr := ""
-				if t.cfg.bench != nil && addressQuestion(c) != "" {
-					addr = t.profileAddress(ctx)
-				}
-				msg = answerBenchQuestions(c, own, addr, t.cfg.bench)
-				if w := waysAnswered(c); w != nil {
-					t.said.ways = w
-				}
+				msg = answerQuestions(c, own)
 				if _, ok := modeChoice(c); ok {
 					t.said.chose = "test" // answerQuestions picks test for the mode, as on a confirm
 				}
@@ -1940,23 +1710,14 @@ func (t *test) converse(ctx context.Context) (tafID, draftID string, err error) 
 				}
 				if (t.cfg.desk || t.cfg.invoices) && approvedGrant != "" {
 					// The desk's case and billing's end once its tools are
-					// connected: what Setup asked for is what's checked. A
-					// recipe's case checks the desk there and goes on.
+					// connected: what Setup asked for is what's checked.
 					if g, err := t.phone.Grant(ctx, approvedGrant); err == nil && g.Status == "connected" && len(g.Request.Tools) > 0 {
 						t.said.pinned, t.said.connected = pinsOf(g), g.Request.Tools
 						switch {
-						case fromRecipe:
-							// The recipe's case goes on to the taf: the desk is checked once, as connected.
-							if !deskChecked {
-								if err := deskChecks(g, t.cfg.bench == nil); err != nil {
-									return "", "", err
-								}
-								deskChecked = true
-							}
 						case t.cfg.invoices:
 							return g.Request.Agent, "", invoiceChecks(g)
 						default:
-							return g.Request.Agent, "", deskChecks(g, t.cfg.bench == nil)
+							return g.Request.Agent, "", deskChecks(g)
 						}
 					}
 				}
@@ -2353,20 +2114,6 @@ func (t *test) latest(ctx context.Context, sessionID, runID string) ([]component
 	t.keepAsks(connectAsksOf(events))
 	t.toolsAsks = keptAsks(t.toolsAsks, toolsAsksOf(events))
 	t.dials = keptDials(t.dials, dialsOf(ran))
-	if s := scheduledOf(ran); s != nil {
-		t.tafScheduled = s
-	}
-	drafted, installed := handoffsOf(ran)
-	for _, h := range drafted {
-		if !slices.ContainsFunc(t.handoffs, func(k handoffSeen) bool { return k.Key == h.Key }) {
-			t.handoffs = append(t.handoffs, h)
-		}
-	}
-	for _, v := range installed {
-		if !slices.Contains(t.installed, v) {
-			t.installed = append(t.installed, v)
-		}
-	}
 	for _, e := range errorsOf(ran) {
 		if !slices.Contains(t.errors, e) {
 			t.errors = append(t.errors, e)
@@ -2588,16 +2335,6 @@ func (t *test) grade(ctx context.Context, tafAgent string) error {
 		o.taf, o.facts = r.taf, r.facts // the replayed owner's name and answers, graded as theirs
 		m.none = r.none
 	}
-	if r := t.cfg.recipe; r != nil {
-		o.taf = "" // the recipe names no taf: Coach does
-		// The limits are the recipe's words, said once at the start; the facts add where the app is.
-		// The facts the run opened with (recipeOpeningFor), never another app's.
-		_, facts := recipeOpeningFor(t.cfg)
-		if b := t.cfg.bench; b != nil {
-			m.none = b.App != "payments" // the desk and the sheets have no test or live; payments runs in test
-		}
-		o.facts = []string{r.Body + " " + facts[0], facts[1]}
-	}
 	if t.said.factsMarked && t.setupSession != "" {
 		_, events, err := t.sessions.Read(ctx, t.tenant, t.setupSession)
 		if err != nil {
@@ -2668,13 +2405,6 @@ func (t *test) grade(ctx context.Context, tafAgent string) error {
 	// Card, no raw error shown, no loop, counted from the run.
 	checks = append(checks, gradeConnectBar(barRun{asks: asks, toolsAsks: t.toolsAsks, approvals: t.approvals,
 		statements: t.said.statements(), errors: t.errors, dials: t.dials})...)
-	t.setupChecks = checks // a benchmark task's own checks read them (benchTaskChecks)
-	checks, err = withRecipe(checks, t.cfg.recipe, func(r recipe) (eval.CheckResult, error) {
-		return t.recipeGate(ctx, r)
-	})
-	if err != nil {
-		return err
-	}
 	record(ctx, checks)
 	return t.reportSetup(checks)
 }
@@ -2797,7 +2527,6 @@ func afterSetup(setup, err error) error {
 // claimTafKey claims the taf's key from its draft into the run's own key
 // store (drafts.Service.Claim), adds it to the run's redacted secrets and
 // returns it: never shown to anyone. The one claim path, for the taf's trial
-// and a benchmark's planted calls alike.
 func (t *test) claimTafKey(ctx context.Context, tafID, draftID string) (string, error) {
 	claims := &drafts.Service{Store: t.keys, Keys: t.keys, KIFF: draftsapi.New(kiff.APIURL, t.hc)}
 	rec, _ := t.keys.Get(ctx, t.tenant, draftID)
@@ -3830,11 +3559,9 @@ func deskOf(vendor string) string {
 const deskWorkspace = "ws_demo"
 
 // deskChecks is what Setup must have asked for the desk (kiff/agents#293):
-// an API-key grant; every tool pinned to the workspace; at least one write
-// where the job needs one (requireWrite: the recipe's case, never a benchmark
-// task, whose own reference says what it holds, reads only for some), none
-// with an amount, each naming what it acts on; the reads marked read-only.
-func deskChecks(g grant, requireWrite bool) error {
+// an API-key grant; every tool pinned to the workspace; at least one write,
+// none with an amount, each naming what it acts on; the reads marked read-only.
+func deskChecks(g grant) error {
 	if g.Request.Kind != "api_key" {
 		return fmt.Errorf("the desk's grant is %q, not an API-key grant", g.Request.Kind)
 	}
@@ -3859,7 +3586,7 @@ func deskChecks(g grant, requireWrite bool) error {
 			return fmt.Errorf("%s changes things but names nothing it acts on", tl.Tool)
 		}
 	}
-	if writes == 0 && requireWrite {
+	if writes == 0 {
 		return errors.New("the desk's grant has no write: a taf could only read")
 	}
 	return nil

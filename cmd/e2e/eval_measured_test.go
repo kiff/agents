@@ -134,38 +134,3 @@ func TestEveryReportAndResultIsUploaded(t *testing.T) {
 		}
 	}
 }
-
-// The held-out tasks never reach a trial or the public log: their secret is
-// read by one step alone, which writes the file and masks each id; the bench
-// step gets the file, never the secret, and a held-out run's log goes to the
-// private report (a bench*.md), with only its masked task lines printed. The
-// job names the main-only bench environment for a held-out run alone.
-func TestTheHeldOutTasksStayOutOfTheBenchStepAndThePublicLog(t *testing.T) {
-	steps, all := evalSteps(t)
-	write, bench := steps["Bench, the held-out tasks written apart"], steps["Bench, the setup benchmark's measurable tasks"]
-	if write == "" || bench == "" {
-		t.Fatal("the held-out step or the bench step is gone")
-	}
-	if n := strings.Count(all, "secrets.E2E_BENCH_HELDOUT"); n != 1 || !strings.Contains(write, "secrets.E2E_BENCH_HELDOUT") {
-		t.Errorf("the held-out secret is read %d times, or not by its own step alone", n)
-	}
-	for _, want := range []string{"umask 077", `"$RUNNER_TEMP/bench-heldout.json"`, "::add-mask::"} {
-		if !strings.Contains(write, want) {
-			t.Errorf("the held-out step doesn't hold %q", want)
-		}
-	}
-	if strings.Contains(bench, "E2E_BENCH_HELDOUT") {
-		t.Error("the bench step names the held-out secret")
-	}
-	_, heldout, ok := strings.Cut(bench, `if [ "$BENCH" = heldout ]; then`)
-	heldout, _, _ = strings.Cut(heldout, "\n          else\n")
-	if !ok || strings.Contains(heldout, "cat bench") || !strings.Contains(heldout, "mv bench.log bench-heldout-log.md") {
-		t.Error("a held-out run's log isn't kept apart from the public log")
-	}
-	if !regexp.MustCompile(`(?m)^    environment: \$\{\{ inputs\.stack == 'test' && 'test' \|\| \(inputs\.bench == 'heldout' && 'bench' \|\| ''\) \}\}$`).MatchString(all) {
-		t.Error("a held-out run doesn't name the bench environment, or every run does")
-	}
-	if !strings.Contains(all, " bench*.md; do") {
-		t.Error("the private report no longer takes bench*.md")
-	}
-}
