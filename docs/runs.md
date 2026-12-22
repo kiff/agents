@@ -787,7 +787,9 @@ A run never ends on nothing because it kept reading: a taf's, a chat's or Coach'
   too, and it ends the same way, with `stop_why` beside `cost_cap`:
   `allowance_share` while some of the allowance is left for another run, and
   `allowance_used` when this run had the last of it (KIFF's `last`). That yes is for one run, so it isn't kept for the next, and
-  KIFF lets the money go at the run's report, which such a run always sends.
+  KIFF lets the money go at the run's report, which such a run always sends. A start
+  that fails after the yes sends one at nothing (`Runner.Unstarted`); a named one
+  doesn't, since its next delivery uses the same hold.
 
 At its turn limit too, a run that stopped on its tool results gets one turn
 with no tool use to say what came of it (`CapNudge`). A run that came back

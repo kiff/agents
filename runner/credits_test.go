@@ -203,3 +203,50 @@ func TestARefusedStartSaysOtherRunsHoldTheRest(t *testing.T) {
 		}
 	}
 }
+
+// Invariant: money KIFF holds for a run is let go when the run never starts
+// Category: money and sends
+// Attack: starts that fail after KIFF's yes each leave their share held for days, so a person with no plan can't try again; or a
+// named start's report at nothing takes the place of the one its next delivery sends
+// Refused: a start that can't be stored lets its own go, at nothing; one its own checks refuse asks KIFF nothing; a named one keeps
+// its hold for its next delivery; a stored run is let go by its own report alone
+func TestAStartThatFailsLetsItsMoneyGo(t *testing.T) {
+	f := newFixture(t, say("Done."))
+	var asked, gone []string
+	f.r.Allowance = func(_ context.Context, _, _, id string) (bool, string, model.Plan, error) {
+		asked = append(asked, id)
+		return true, "", model.Plan{Kind: model.PlanNone, RunMicroUSD: 180_000}, nil
+	}
+	f.r.Unstarted = func(_ context.Context, r run.Run) error {
+		if r.Cost != 0 || !run.Reported(r) || r.Tenant != "t1" || r.Agent != "rae" || r.Created.IsZero() {
+			t.Errorf("let go as %+v", r)
+		}
+		gone = append(gone, r.ID)
+		return nil
+	}
+	start := func(s server.Start) error {
+		s.Tenant, s.Agent, s.Trigger, s.Input = "t1", "rae", run.ByOwner, "go"
+		_, err := f.r.Start(ctx, s)
+		return err
+	}
+	if err := start(server.Start{Session: "nobody's"}); err == nil || len(asked) != 0 {
+		t.Fatalf("a chat that isn't there: %v, asked %v", err, asked)
+	}
+	kept := f.r.Runs
+	f.r.Runs = noCreate{kept}
+	if err := start(server.Start{}); err == nil || len(asked) != 1 || len(gone) != 1 || gone[0] != asked[0] {
+		t.Fatalf("a run that couldn't be stored: %v, asked %v, let go %v", err, asked, gone)
+	}
+	if err := start(server.Start{ID: "message-1"}); err == nil || len(gone) != 1 {
+		t.Fatalf("a named one: %v, let go %v", err, gone)
+	}
+	f.r.Runs = kept
+	if err := start(server.Start{}); err != nil || len(gone) != 1 {
+		t.Fatalf("a run that starts: %v, let go %v", err, gone)
+	}
+}
+
+// noCreate is runs that can't be stored.
+type noCreate struct{ run.Runs }
+
+func (noCreate) Create(context.Context, run.Run) error { return errors.New("the table is down") }

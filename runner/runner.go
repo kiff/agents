@@ -152,6 +152,9 @@ type Runner struct {
 	// its share of Bedrock's day (model.DailyCap.Share).
 	// run is the run's id, which an account with no plan has money held under.
 	Allowance func(ctx context.Context, tenant, agent, run string) (allowed bool, why string, plan model.Plan, err error)
+	// Unstarted tells KIFF that a run it said yes to never started (its usage
+	// report, at nothing), so what it holds for it is let go. Nil tells nothing.
+	Unstarted func(ctx context.Context, r run.Run) error
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// NextFiring, when set, is when the schedule that started a run fires
@@ -277,14 +280,32 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	if err := d.CheckSessionSkills(s.Skills); err != nil {
 		return run.Run{}, err
 	}
-	// No new run starts while the account's tafs wait for credits; a run
-	// already going finishes. KIFF's answer is the agent's: Coach's within
-	// its fair use goes on. Asked once the start itself is known to be good:
-	// with no plan, a yes holds money for the run until it reports.
+	if s.Session != "" {
+		sess, _, err := rn.Sessions.Read(ctx, s.Tenant, s.Session)
+		if err != nil {
+			return run.Run{}, err
+		}
+		// Another agent's session, or another person's, is not found: the
+		// service's turn offered no tool (NoTools) alone may say a line in a
+		// person's chat, acting on nothing.
+		if sess.Agent != s.Agent || !(sess.ContinuedBy(s.Requester.Key()) || (s.NoTools && s.Requester.Key() == "")) {
+			return run.Run{}, session.ErrNotFound
+		}
+		// A later run adds no named-only skill, and none at all to a
+		// session limited to its own (session.Only).
+		if err := d.CheckAddSkills(sess.Skills, s.Skills, sess.Only != nil && sess.Only.Skills); err != nil {
+			return run.Run{}, err
+		}
+	}
 	id := s.ID
 	if id == "" {
 		id = run.NewID()
 	}
+	// No new run starts while the account's tafs wait for credits; a run
+	// already going finishes. KIFF's answer is the agent's: Coach's within
+	// its fair use goes on. Asked after every check of the start's own and
+	// before anything is written: with no plan, a yes holds money for the run until
+	// it reports.
 	var plan model.Plan
 	if rn.Allowance != nil {
 		ok, why, p, err := rn.Allowance(ctx, s.Tenant, s.Agent, id)
@@ -299,6 +320,19 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			return run.Run{}, &server.CreditsRefusal{Why: why, Running: p.OthersHold}
 		}
 	}
+	stored := false
+	defer func() {
+		// Never stored, so it reports nothing: what KIFF holds for it is let go here.
+		// A named start isn't: its next delivery asks under the same name, and keeps
+		// the one hold.
+		if !stored && plan.RunMicroUSD > 0 && s.ID == "" && rn.Unstarted != nil {
+			now := rn.now().UTC()
+			r := run.Run{ID: id, Tenant: s.Tenant, Agent: s.Agent, Trigger: s.Trigger, Requester: s.Requester, Status: run.Cancelled, Created: now, Updated: now, Plan: plan}
+			if err := rn.Unstarted(context.WithoutCancel(ctx), r); err != nil && rn.Log != nil {
+				rn.Log.Warn("what KIFF holds for a run that didn't start wasn't let go", logsafe.Attr(err))
+			}
+		}
+	}()
 	opened := false // a session Start opens is removed again if the run can't be stored
 	if s.Session == "" {
 		rec, err := session.NewRecorderAt(rn.Sessions, d.Keep, rn.now)
@@ -319,22 +353,6 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			return run.Run{}, err
 		}
 		s.Session, opened = sess.ID, true
-	} else {
-		sess, _, err := rn.Sessions.Read(ctx, s.Tenant, s.Session)
-		if err != nil {
-			return run.Run{}, err
-		}
-		// Another agent's session, or another person's, is not found: the
-		// service's turn offered no tool (NoTools) alone may say a line in a
-		// person's chat, acting on nothing.
-		if sess.Agent != s.Agent || !(sess.ContinuedBy(s.Requester.Key()) || (s.NoTools && s.Requester.Key() == "")) {
-			return run.Run{}, session.ErrNotFound
-		}
-		// A later run adds no named-only skill, and none at all to a
-		// session limited to its own (session.Only).
-		if err := d.CheckAddSkills(sess.Skills, s.Skills, sess.Only != nil && sess.Only.Skills); err != nil {
-			return run.Run{}, err
-		}
 	}
 	// The session's skills, once it is known to be this agent's and this
 	// person's: a later run adds to what it holds, once.
@@ -403,6 +421,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			return run.Run{}, err
 		}
 	}
+	stored = true
 	return r, nil
 }
 
