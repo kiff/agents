@@ -117,16 +117,31 @@ func TestSayStopsOnAnotherKeyBeforeAnyCall(t *testing.T) {
 	}
 }
 
-// Another person's session is refused with its own tenant named in the
-// settings: the account is held in the code.
+// Another person's session is refused, and no setting can say otherwise: the
+// account is held in the code, so the workflow names none.
 func TestSayRunsOnTheTestStacksAccountAlone(t *testing.T) {
-	for _, c := range [][2]string{{"ten_a", "ten_a"}, {"ten_a", "ten_b"}, {"", ""}} {
-		if sayPin(c[0], c[1], "") == nil {
-			t.Errorf("tenant %q taken with PROOF_TENANT %q", c[0], c[1])
+	for _, tenant := range []string{"", "ten_a", "01m4ep113jy4j8vy8713qrvgf0", sayTenantSHA256} {
+		if sayPin(tenant, "") == nil {
+			t.Errorf("tenant %q taken", tenant)
 		}
 	}
 	if len(sayTenantSHA256) != 64 {
 		t.Error("no account is held in the code")
+	}
+}
+
+// A proof still runs only on the account its environment names.
+func TestAProofsAccountComesFromItsEnvironment(t *testing.T) {
+	named := func(v string) func(string) string {
+		return func(k string) string { return map[string]string{"PROOF_TENANT": v}[k] }
+	}
+	if err := proofAccount(named("t1"))("t1", proofKeys[0]); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"", "t2"} {
+		if proofAccount(named(want))("t1", proofKeys[0]) == nil {
+			t.Errorf("t1 taken with PROOF_TENANT %q", want)
+		}
 	}
 }
 
@@ -250,7 +265,7 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 	}
 	wf := string(b)
 	for _, want := range []string{"  workflow_dispatch:\n", "    environment: test\n", "    if: github.ref == 'refs/heads/main'\n", "  group: test-account-2\n",
-		"--workflow eval.yml", "E2E_STACK: test\n", "E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}", "PROOF_TENANT: ${{ secrets.TEST_EVAL_TEST_ACCOUNT }}",
+		"--workflow eval.yml", "E2E_STACK: test\n", "E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}",
 		"PLAN: ${{ inputs.plan }}", "-transcript say.md"} {
 		if !strings.Contains(wf, want) {
 			t.Errorf("e2e-say.yml is missing %q", want)
@@ -261,7 +276,7 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 			t.Errorf("a secret that isn't the test stack's: %s", strings.TrimSpace(line))
 		}
 	}
-	for _, never := range []string{"pull_request", "schedule:", "push:", "set -x", "cat say.md"} {
+	for _, never := range []string{"pull_request", "schedule:", "push:", "set -x", "cat say.md", "PROOF_TENANT"} {
 		if strings.Contains(wf, never) {
 			t.Errorf("e2e-say.yml has %q", never)
 		}
