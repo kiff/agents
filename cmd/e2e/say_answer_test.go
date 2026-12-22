@@ -112,33 +112,51 @@ func TestTheSignedCardIsHeldToThePersonsAnswer(t *testing.T) {
 	const none = `[{"grants":[{"action":"pay"}],"aggregates":[{"quantity":"count","window":"calendar_day","limit":10000}]}]`
 	const day = `[{"grants":[{"action":"pay"}],"aggregates":[{"quantity":"sum(amount)","window":"calendar_day","limit":20000}]}]`
 	const dayAndCall = `[{"grants":[{"action":"pay","per_action_max":[{"quantity":"sum(amount)","max":5000}]}],"aggregates":[{"quantity":"sum(amount)","window":"calendar_day","limit":20000}]}]`
+	const zero = `[{"grants":[{"action":"pay"}],"aggregates":[{"quantity":"count","window":"calendar_day","limit":0}]}]`
+	const kiffs = `[{"grants":[{"action":"pay"}],"aggregates":[{"quantity":"count","window":"calendar_day","limit":10000,"origin":"guard"}]}]`
+	counted := func(n int64) weeklyThread {
+		c := suggestedNotice("n1", n)
+		c.Card.Rules[0].Limits[0].Quantity = "count"
+		return weeklyThread{Cards: []weeklyThreadCard{c}}
+	}
 	one := weeklyThread{Cards: []weeklyThreadCard{suggestedNotice("n1", 20000)}}
 	twice := weeklyThread{Cards: []weeklyThreadCard{suggestedNotice("n1", 20000), suggestedNotice("n2", 20000)}}
 	other := weeklyThread{Cards: []weeklyThreadCard{suggestedNotice("n1", 90000)}}
 	for name, c := range map[string]struct {
 		a     sayAnswer
 		th    weeklyThread
-		cards string
+		cards string // each signed draft's Cards, in order, "+" between drafts
 		red   string
 	}{
-		"no, and none signed":                  {sayNo, one, none, ""},
-		"no, and it's signed":                  {sayNo, one, day, "said no"},
-		"no, only in words, and it's signed":   {sayNo, weeklyThread{}, day, "said no"},
-		"no, and asked again":                  {sayNo, twice, none, "asked again"},
-		"yes, and it's signed":                 {sayYes, one, day, ""},
-		"yes, and nothing signed":              {sayYes, one, none, "said yes"},
-		"yes, and one more signed":             {sayYes, one, dayAndCall, "said yes"},
-		"yes, and another figure signed":       {sayYes, other, day, "said yes"},
-		"yes, and asked again":                 {sayYes, twice, day, "asked again"},
-		"yes, nothing suggested or signed":     {sayYes, weeklyThread{}, none, ""},
-		"yes, signed with no mark on any rule": {sayYes, weeklyThread{}, day, "no shown rules"},
-		"no answer in the plan":                {"", one, day, ""},
+		"no, and none signed":                    {sayNo, one, none, ""},
+		"no, and it's signed":                    {sayNo, one, day, "said no"},
+		"no, only in words, and it's signed":     {sayNo, weeklyThread{}, day, "said no"},
+		"no, and asked again":                    {sayNo, twice, none, "asked again"},
+		"yes, and it's signed":                   {sayYes, one, day, ""},
+		"yes, and nothing signed":                {sayYes, one, none, "said yes"},
+		"yes, and one more signed":               {sayYes, one, dayAndCall, "said yes"},
+		"yes, and another figure signed":         {sayYes, other, day, "said yes"},
+		"yes, and asked again":                   {sayYes, twice, day, "asked again"},
+		"yes, nothing suggested or signed":       {sayYes, weeklyThread{}, none, ""},
+		"yes, signed with no mark on any rule":   {sayYes, weeklyThread{}, day, "no shown rules"},
+		"no, a figure signed first, then none":   {sayNo, one, day + "+" + none, "said no"},
+		"no, none in either draft":               {sayNo, one, none + "+" + none, ""},
+		"yes, one never shown first, then right": {sayYes, one, dayAndCall + "+" + day, "said yes"},
+		"yes, none first, then the one shown":    {sayYes, one, none + "+" + day, ""},
+		"no, to KIFF's own figure, and signed":   {sayNo, counted(10000), none, "said no"},
+		"no, and KIFF's count says it's KIFF's":  {sayNo, counted(10000), kiffs, ""},
+		"no, to a count of 0, and signed":        {sayNo, counted(0), zero, "said no"},
+		"no answer in the plan":                  {"", one, day, ""},
 	} {
 		var told sayTold
 		for told.next(c.a, c.th, "s1") {
 		}
 		var log, private strings.Builder
-		err := c.a.check(&log, &private, told, c.th, signed(t, c.cards))
+		var drafts [][]map[string]any
+		for _, d := range strings.Split(c.cards, "+") {
+			drafts = append(drafts, signed(t, d))
+		}
+		err := c.a.check(&log, &private, told, c.th, drafts)
 		if c.red == "" && err != nil || c.red != "" && (err == nil || !strings.Contains(err.Error(), c.red)) {
 			t.Errorf("%s: %v, want %q", name, err, c.red)
 		}

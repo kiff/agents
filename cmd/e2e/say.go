@@ -485,7 +485,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	fmt.Fprintf(private, "tools: %s\n", strings.Join(toolNames(phone.tools), ", "))
 	fmt.Fprintf(stdout, "  signed: %d draft(s)\n", len(phone.signed))
 	// What was signed is printed even when the chat failed after it.
-	var cards []map[string]any
+	var cards [][]map[string]any
 	for _, d := range phone.signed {
 		a, rerr := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(d), nil)
 		if rerr == nil {
@@ -497,7 +497,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		if werr := writeSigned(private, a.Body); werr != nil {
 			return errors.Join(err, werr)
 		}
-		cards = jsonList(a.Body["cards"])
+		cards = append(cards, jsonList(a.Body["cards"]))
 	}
 	if err != nil {
 		return err

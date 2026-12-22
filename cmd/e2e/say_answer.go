@@ -88,7 +88,8 @@ func (a sayAnswer) taps(c component, th weeklyThread, session string) bool {
 }
 
 // typed answers a questions card in the person's own words, every question but
-// test-or-live: an option may be the very limit offered.
+// test-or-live: an option may be the very limit offered. modeOptions knows that
+// one question by its options' words; it never reads or picks the answer.
 func (a sayAnswer) typed(c component, own string) map[string]map[string]string {
 	out := map[string]map[string]string{}
 	for _, q := range c.Questions {
@@ -109,14 +110,16 @@ func kiffsOwnFigure(quantity, window, per string, limit any) bool {
 }
 
 // signedFigures are the figures a signed draft's Cards hold, but KIFF's own.
-func signedFigures(cards []map[string]any) []string {
+func signedFigures(cards []map[string]any, offered []string) []string {
 	var out []string
-	add := func(quantity, window, per, limit any) {
+	add := func(quantity, window, per, limit, origin any) {
 		q, _ := quantity.(string)
 		w, _ := window.(string)
 		p, _ := per.(string)
 		n := number(limit)
-		if kiffsOwnFigure(q, w, p, n) {
+		// KIFF says which count is its own (origin). Where it doesn't, the figure
+		// tells, unless Coach offered that very one.
+		if origin == any("guard") || kiffsOwnFigure(q, w, p, n) && !slices.Contains(offered, figureWords(q, w, p, n)) {
 			return
 		}
 		out = append(out, figureWords(q, w, p, n))
@@ -124,11 +127,11 @@ func signedFigures(cards []map[string]any) []string {
 	for _, c := range cards {
 		for _, g := range asList(c["grants"]) {
 			for _, m := range asList(g["per_action_max"]) {
-				add(m["quantity"], "call", "", m["max"])
+				add(m["quantity"], "call", "", m["max"], nil)
 			}
 		}
 		for _, a := range asList(c["aggregates"]) {
-			add(a["quantity"], a["window"], a["per"], a["limit"])
+			add(a["quantity"], a["window"], a["per"], a["limit"], a["origin"])
 		}
 	}
 	slices.Sort(out)
@@ -144,7 +147,7 @@ func shownFigures(c component) []string {
 	var out []string
 	for _, r := range c.Rules {
 		for _, l := range r.Limits {
-			if l.Limit == nil || kiffsOwnFigure(l.Quantity, l.Window, l.Per, *l.Limit) {
+			if l.Limit == nil || !l.Suggested && kiffsOwnFigure(l.Quantity, l.Window, l.Per, *l.Limit) {
 				continue
 			}
 			out = append(out, figureWords(l.Quantity, l.Window, l.Per, *l.Limit))
@@ -154,14 +157,13 @@ func shownFigures(c component) []string {
 	return slices.Compact(out)
 }
 
-// check says what became of the person's answer, against the Cards they
-// signed. The log is public, so it gets the outcome; the figures go to the
+// check says what became of the person's answer, against the Cards of every
+// draft they signed, in order: a later one without the figure doesn't undo it. The log is public, so it gets the outcome; the figures go to the
 // transcript. An error is a person who didn't get what they said.
-func (a sayAnswer) check(log, private io.Writer, told sayTold, th weeklyThread, cards []map[string]any) error {
+func (a sayAnswer) check(log, private io.Writer, told sayTold, th weeklyThread, signed [][]map[string]any) error {
 	if a == "" {
 		return nil
 	}
-	held := signedFigures(cards)
 	var offered [][]string
 	for _, id := range told.Notices {
 		for _, c := range th.Cards {
@@ -170,6 +172,11 @@ func (a sayAnswer) check(log, private io.Writer, told sayTold, th weeklyThread, 
 			}
 		}
 	}
+	var held [][]string
+	for _, cards := range signed {
+		held = append(held, signedFigures(cards, slices.Concat(offered...)))
+	}
+	anyHeld := slices.ContainsFunc(held, func(h []string) bool { return len(h) > 0 })
 	fmt.Fprintf(private, "the answer to a suggestion: %s\n  offered on the rules: %v\n  signed: %v\n", a, offered, held)
 	if len(told.Notices) == 0 {
 		fmt.Fprintf(log, "  the answer %q: no suggestion was shown on the rules\n", a)
@@ -182,11 +189,13 @@ func (a sayAnswer) check(log, private io.Writer, told sayTold, th weeklyThread, 
 		}
 	}
 	switch {
-	case a == sayNo && len(held) > 0:
-		return errors.New("the person said no, and the signed Card holds a figure")
-	case a == sayYes && len(offered) > 0 && !slices.Equal(offered[len(offered)-1], held):
+	case a == sayNo && anyHeld:
+		return errors.New("the person said no, and a signed Card holds a figure")
+	case a == sayYes && len(offered) > 0 && (len(held) == 0 || !slices.Equal(offered[len(offered)-1], held[len(held)-1]) || slices.ContainsFunc(held, func(h []string) bool {
+		return len(h) > 0 && !slices.ContainsFunc(offered, func(o []string) bool { return slices.Equal(o, h) })
+	})):
 		return errors.New("the person said yes, and the signed Card's figures aren't the ones they were shown")
-	case a == sayYes && len(offered) == 0 && len(held) > 0:
+	case a == sayYes && len(offered) == 0 && anyHeld:
 		return errors.New("the signed Card holds a figure no shown rules marked as a suggestion")
 	}
 	return nil
