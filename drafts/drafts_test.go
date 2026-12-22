@@ -234,7 +234,7 @@ func TestARetryFinishesAfterTheKeyWasMinted(t *testing.T) {
 	}
 }
 
-// Whether the new taf waits for its owner's Start is KIFF's word, kept with
+// Whether the new taf waits for its person's Start is KIFF's word, kept with
 // the claim, so a retry says the same wherever the first one stopped.
 func TestAClaimSaysTheTafWaitsForItsStart(t *testing.T) {
 	want := drafts.Record{AgentID: "agt_refunds", KeyRef: "kiff/taf-1", Claimed: true, WaitsForStart: true}

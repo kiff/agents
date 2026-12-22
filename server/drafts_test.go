@@ -122,7 +122,7 @@ func TestClaimRoute(t *testing.T) {
 	if c.asked[0] != "t1 drf_ok kiff/taf-1" {
 		t.Fatalf("asked %v", c.asked)
 	}
-	// Whether it waits for its owner's Start is said only when it does.
+	// Whether it waits for its person's Start is said only when it does.
 	if _, body := post("t1", "drf_ok", `{"key_ref":"kiff/taf-1"}`); strings.Contains(body, "waits_for_start") {
 		t.Fatalf("a taf that doesn't wait: %s", body)
 	}

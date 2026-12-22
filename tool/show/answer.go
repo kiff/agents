@@ -32,7 +32,7 @@ type Outcome struct {
 	// its work: the taf is set up, but it finds no work until its check is
 	// fixed. Said in the same answer, so the run never calls the taf working.
 	Check string `json:"check,omitempty"`
-	// WaitsForStart, beside TafID, says the new taf waits for its owner's Start: it's set up, and does no real work until
+	// WaitsForStart, beside TafID, says the new taf waits for its person's Start: it's set up, and does no real work until
 	// they tap it. Said in the same answer, so the run never calls it at work.
 	WaitsForStart bool `json:"waits_for_start,omitempty"`
 }
@@ -150,7 +150,7 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 	dec := json.NewDecoder(bytes.NewReader(answer))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&o); err != nil {
-		return Answered{}, errors.New(`a result's answer is {"taf_id": "…"} (with "check": "<why>" when its first check couldn't read, and "waits_for_start": true when it waits for the owner's Start), {"version": n} or {"failed": "<why>"}`)
+		return Answered{}, errors.New(`a result's answer is {"taf_id": "…"} (with "check": "<why>" when its first check couldn't read, and "waits_for_start": true when it waits for its person's Start), {"version": n} or {"failed": "<why>"}`)
 	}
 	set := 0
 	for _, b := range []bool{o.TafID != "", o.Version != 0, o.Failed != ""} {
@@ -167,7 +167,7 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 	case o.Check != "" && (check == "" || utf8.RuneCountInString(check) > MaxOwn):
 		return Answered{}, errors.New("check says why, at most 2000 characters")
 	case o.WaitsForStart && o.TafID == "":
-		return Answered{}, errors.New("waits_for_start goes only with taf_id: a new taf that waits for its owner's Start")
+		return Answered{}, errors.New("waits_for_start goes only with taf_id: a new taf that waits for its person's Start")
 	case o.TafID != "":
 		if c.Taf.Improves != "" {
 			return Answered{}, errors.New("this result improves a taf: its answer is {version} or {failed}")
@@ -177,7 +177,7 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 		}
 		words := c.Taf.Name + " is set up"
 		if o.WaitsForStart {
-			words += " and waits for the owner's Start"
+			words += " and waits for its person's Start"
 		}
 		if check != "" {
 			words += ", but its first check couldn't read its work: " + check

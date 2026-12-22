@@ -2,7 +2,7 @@ package show
 
 import "errors"
 
-// The two answers of a Start card. The owner's Start is a tap with their own session, which tafs cloud takes to KIFF: an
+// The two answers of a Start card. The person's Start is a tap with their own session, which tafs cloud takes to KIFF: an
 // answer of Start reaches the run only once the taf was started, and nothing the agent says or shows starts one.
 const (
 	Start = "start"
@@ -10,7 +10,7 @@ const (
 )
 
 // StartSpec is the show tool's line on a Start card, for the model.
-const StartSpec = "confirm {text, starts}: a Start card, for a taf that waits for its owner's Start and does no real work until then. starts is its tafs id, text one line in the owner's language, and the card takes no options: " +
+const StartSpec = "confirm {text, starts}: a Start card, for a taf that waits for its person's Start and does no real work until then. starts is its tafs id, text one line in the owner's language, and the card takes no options: " +
 	"tafs draws its name, its version and the Start button. The owner taps it, and only that starts the taf, never their words in the chat or yours: when they say to start it, show the card. " +
 	"\"start\" comes back once it has started, \"later\" when they chose not now; "
 

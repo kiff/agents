@@ -103,8 +103,8 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 	}{
 		{newTaf, `{"taf_id":"taf_9"}`, "Refunds is set up"},
 		{newTaf, `{"taf_id":"taf_9","check":"the read answered with an error"}`, "Refunds is set up, but its first check couldn't read its work: the read answered with an error"},
-		{newTaf, `{"taf_id":"taf_9","waits_for_start":true}`, "Refunds is set up and waits for the owner's Start"},
-		{newTaf, `{"taf_id":"taf_9","check":"no access","waits_for_start":true}`, "Refunds is set up and waits for the owner's Start, but its first check couldn't read its work: no access"},
+		{newTaf, `{"taf_id":"taf_9","waits_for_start":true}`, "Refunds is set up and waits for its person's Start"},
+		{newTaf, `{"taf_id":"taf_9","check":"no access","waits_for_start":true}`, "Refunds is set up and waits for its person's Start, but its first check couldn't read its work: no access"},
 		{improves, `{"version":3}`, "Version 3 of Refunds is ready to try"},
 		{newTaf, `{"failed":"the name is taken"}`, "It didn't go through: the name is taken"},
 	} {
