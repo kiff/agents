@@ -1,6 +1,7 @@
 package show
 
 import (
+	"cmp"
 	"fmt"
 	"github.com/kiff/cloud/contract"
 	"regexp"
@@ -71,6 +72,11 @@ const (
 // in digits. When every rule carries one, show writes the notice's text from
 // them, one a row, so the notice can't hold fewer rows than rules however
 // Coach writes (an Eval saw three rules on one line, three rounds running).
+//
+// Suggested marks a tool the agent proposed and the owner didn't ask for;
+// Limit's marks a figure. tafs cloud labels the row as the agent's idea, so
+// the owner sees whose it was before they agree. It's a label only: nothing
+// is refused for it.
 type Rule struct {
 	Tool       string   `json:"tool"`
 	Over       string   `json:"over"`
@@ -81,6 +87,7 @@ type Rule struct {
 	Ways       []string `json:"ways,omitempty"`
 	Categories []string `json:"categories,omitempty"`
 	Line       string   `json:"line,omitempty"`
+	Suggested  bool     `json:"suggested,omitempty"`
 }
 
 // PayWays are the ways a purchase may be paid, as KIFF's Card names them
@@ -146,7 +153,7 @@ func checkAddress(at string, a *Address) error {
 }
 
 // Limit is one figure the owner agreed for a tool: Quantity (count, or
-// sum(<arg>)) over Window (call, or calendar_day), at most Limit, in the
+// sum(<arg>)) over Window (call, or any window of a Card), at most Limit, in the
 // Card's own units (minor units of the connection's currency for an amount).
 // Per, when given, is a total for each item ("one invoice per order, ever"):
 // the argument the Card's aggregate counts it by (its per), over any of a
@@ -164,11 +171,13 @@ type Limit struct {
 	Over     string `json:"over,omitempty"`
 	Per      string `json:"per,omitempty"`
 	PerLabel string `json:"per_label,omitempty"`
+	// Suggested marks a figure the agent proposed (Rule.Suggested marks the tool).
+	Suggested bool `json:"suggested,omitempty"`
 }
 
 var (
 	overs       = []string{"ask", "refuse"}
-	ruleWindows = []string{"call", "calendar_day"}
+	ruleWindows = append([]string{"call"}, grammarWindows()...)
 	// perWindows are a Card aggregate's windows, as KIFF's Card grammar serves
 	// them (contract.CardGrammar): a total for each item may be over any of
 	// them. Read from KIFF, never copied here.
@@ -253,6 +262,8 @@ func checkRules(rules []Rule) error {
 		pairs := map[string]bool{}
 		for j, l := range r.Limits {
 			at := fmt.Sprintf("rule %d (%s), limit %d", i+1, r.Tool, j+1)
+			// The same figure may be there twice, once asked and once refused: ask past €50 a day, never past €200.
+			pair := strings.Join([]string{l.Quantity, l.Window, l.Per, cmp.Or(l.Over, r.Over)}, " ")
 			switch {
 			case l.Quantity != "count" && !sumPattern.MatchString(l.Quantity):
 				return fmt.Errorf("%s: quantity is count or sum(<arg>), as on the Card", at)
@@ -261,7 +272,7 @@ func checkRules(rules []Rule) error {
 			case l.Per != "" && !slices.Contains(perWindows, l.Window):
 				return fmt.Errorf("%s: a total for each item has the window of the Card's aggregate: %s", at, strings.Join(perWindows, ", "))
 			case l.Per == "" && !slices.Contains(ruleWindows, l.Window):
-				return fmt.Errorf("%s: window is call or calendar_day, or, with per, the Card's aggregate's", at)
+				return fmt.Errorf("%s: window is call, or the Card's aggregate's: %s", at, strings.Join(perWindows, ", "))
 			case l.Over != "" && !slices.Contains(overs, l.Over):
 				return fmt.Errorf("%s: over is ask or refuse, or left out for the rule's", at)
 			case l.Limit == nil:
@@ -274,15 +285,15 @@ func checkRules(rules []Rule) error {
 				return fmt.Errorf("%s: limit is larger than a Card takes; give the figure the owner agreed, in the Card's own units", at)
 			case l.PerLabel != "" && l.Per == "":
 				return fmt.Errorf("%s: per_label names what per counts; leave it out without per", at)
-			case pairs[l.Quantity+" "+l.Window+" "+l.Per]:
-				return fmt.Errorf("%s: another limit has %s per %s; one figure each", at, l.Quantity, l.Window)
+			case pairs[pair]:
+				return fmt.Errorf("%s: another limit has %s per %s with the same over; one figure each, or one that asks and one that refuses", at, l.Quantity, l.Window)
 			}
 			if l.PerLabel != "" {
 				if err := ruleWords(at+": per_label", l.PerLabel); err != nil {
 					return err
 				}
 			}
-			pairs[l.Quantity+" "+l.Window+" "+l.Per] = true
+			pairs[pair] = true
 		}
 	}
 	return nil

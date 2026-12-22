@@ -16,6 +16,8 @@ import (
 type liveWeeklyChat struct {
 	t     *test
 	coach string // Coach's taf id on tafs cloud (GET /v1/setup)
+	// can is what the phone says it can sign as it reads the chat.
+	can []string
 }
 
 func (c *liveWeeklyChat) cloud() *client {
@@ -78,6 +80,9 @@ func (c *liveWeeklyChat) Thread(ctx context.Context, session string) (weeklyThre
 		return weeklyThread{}, err
 	}
 	path := "/v1/tafs/" + url.PathEscape(c.coach) + "/conversation/" + url.PathEscape(session)
+	if len(c.can) > 0 {
+		path += "?can=" + strings.Join(c.can, ",")
+	}
 	a, err := c.cloud().DoWith(ctx, http.MethodGet, path, nil, http.Header{"Planque-Device-Signature": {proof}})
 	if err != nil {
 		return weeklyThread{}, err
@@ -92,8 +97,11 @@ func (c *liveWeeklyChat) Thread(ctx context.Context, session string) (weeklyThre
 // each with whether it's answered and, on an approval, what it showed.
 func threadOf(raw []byte) (weeklyThread, error) {
 	var w struct {
-		Working *string `json:"working"`
-		Usage   struct {
+		// Working is the run Coach is at work in; null when it isn't.
+		Working *struct {
+			Run string `json:"run"`
+		} `json:"working"`
+		Usage struct {
 			Cost int64 `json:"cost_micro_usd"`
 		} `json:"usage"`
 		Components []struct {
@@ -102,6 +110,8 @@ func threadOf(raw []byte) (weeklyThread, error) {
 			Answer    json.RawMessage `json:"answer"`
 		} `json:"components"`
 		Messages []struct {
+			From string `json:"from"`
+			Text string `json:"text"`
 			Work *struct {
 				Steps []struct {
 					Tool   string `json:"tool"`
@@ -116,8 +126,11 @@ func threadOf(raw []byte) (weeklyThread, error) {
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return weeklyThread{}, fmt.Errorf("tafs cloud's thread: %w", err)
 	}
-	th := weeklyThread{Working: w.Working != nil && *w.Working != "", Spent: w.Usage.Cost}
+	th := weeklyThread{Working: w.Working != nil, Spent: w.Usage.Cost}
 	for _, m := range w.Messages {
+		if strings.TrimSpace(m.Text) != "" {
+			th.Said = append(th.Said, weeklyLine{m.From, m.Text})
+		}
 		if len(m.Refused) > 0 && string(m.Refused) != "null" {
 			th.Refused++
 		}

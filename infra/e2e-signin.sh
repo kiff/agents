@@ -32,6 +32,9 @@
 # KIFF refuses to a test key (test_key_route). So after signing in, enrol the
 # new phone once with a connector key a person mints, before the first run.
 #
+# E2E_SESSION_ALONE=1 with `signin` signs in and nothing else: no setup agent
+# and no key for it. For an account whose Coach the app is to start (-say).
+#
 # E2E_TENANT is the test's own account's id: an account no person uses, with
 # no alert target, so the test's holds and grants reach nobody.
 #
@@ -111,7 +114,7 @@ trap 'rm -f "$f"' EXIT INT TERM
 echo "(if KIFF answers test_tenant_key in the browser, the key isn't on its test keys yet: add it and deploy first)"
 # The approval key reaches the sign-in in its environment, never on its command line.
 rc=0
-E2E_APPROVAL_KEY=$(cat "$keys/approval.key") go run ./cmd/e2e -signin "$f" -key "$keys/phone.key" -account "$account" || rc=$?
+E2E_APPROVAL_KEY=$(cat "$keys/approval.key") go run ./cmd/e2e -signin "$f" -key "$keys/phone.key" -account "$account" ${E2E_SESSION_ALONE:+-session-alone} || rc=$?
 [ "$(wc -l <"$f")" -eq 3 ] || { echo "the sign-in wrote nothing; no secret changed" >&2; exit 1; }
 # shellcheck disable=SC2086 # $where is two or four words, never a value
 sed -n 1p "$f" | tr -d '\n' | gh secret set "${prefix}E2E_KIFF_SESSION" $where

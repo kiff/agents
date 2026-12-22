@@ -1,0 +1,75 @@
+name: E2E say (test stack)
+# One sentence, as a person says it, through the real Coach on the test stack's
+# tafs cloud (cmd/e2e -say): approved by the component route, then plain requests
+# to the taf it made. It grades nothing. By hand, on main, and it spends money on
+# the model.
+#
+# This log is public: it gets the turns, the cost and KIFF's outcomes. What was
+# signed names the account, so it goes only to the test stack's private bucket.
+on:
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: 'JSON: {"say": "the sentence", "fact": "what Coach may be told, with no figure the sentence lacks", "then": ["a request to the taf"]}'
+        type: string
+        required: true
+permissions:
+  contents: read
+  id-token: write
+  actions: read
+# The same group as E2E and the Eval: they share the setup agent and its grants.
+# e2e-enrol and e2e-eval-cards use the same session in groups of their own, so they
+# don't push out a queued Eval. Neither starts Coach nor asks for a connection, so
+# neither can put an ask of its own before this run's phone.
+concurrency:
+  group: test-account-2
+  cancel-in-progress: false
+jobs:
+  say:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: test
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: No Eval is running
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow eval.yml --json status --jq '[.[] | select(.status != "completed")] | length')
+          [ "$n" = 0 ] || { echo "an Eval is running or queued: the test account changes never during one; dispatch again after it" >&2; exit 1; }
+      - name: The sentence, to the signature and after
+        env:
+          E2E_STACK: test
+          # Secrets, masked in the public log: the test stack's addresses are never printed.
+          E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
+          PROOF_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
+          PROOF_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
+          # Restricted, in Stripe's test mode; -say refuses any other before its first call.
+          E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}
+          PLAN: ${{ inputs.plan }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$PLAN" > say.json
+          go run ./cmd/e2e -say say.json -max-cost 2 -transcript say.md
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        if: always()
+        with:
+          role-to-assume: ${{ secrets.TEST_AWS_EVAL_ROLE }}
+          aws-region: eu-west-1
+      - name: What was signed, to the private bucket
+        if: always()
+        env:
+          REPORTS: ${{ vars.EVAL_REPORTS }}
+        run: |
+          set -euo pipefail
+          [ -f say.md ] || exit 0
+          aws s3 cp --only-show-errors say.md "s3://$REPORTS/reports/e2e-say-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}/say.md"

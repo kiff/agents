@@ -298,6 +298,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	routeMode := fs.Bool("route", false, "a request spoken on the watch, by its own way into Coach (route.go): ten synthetic tafs, "+
 		"each request handed to the one taf whose job it is, or to none when none or several could, and a phone chat that never reaches the watch skill. "+
 		"Needs only ANTHROPIC_API_KEY: nothing reaches KIFF, planque or an account. -grade judges what it says when it hands nothing")
+	sayFile := fs.String("say", "", "only this, on the test stack (say.go): a JSON file with a person's sentence, the fact Coach may be told and the requests to make after; "+
+		"what was signed goes to -transcript, the outcomes to the log, and it grades neither. -max-cost bounds it")
 	recipeFile := fs.String("recipe", "", "a recipe from kiff/tafs (recipes/<id>.md), with -desk: the owner says its words alone, unchanged, "+
 		"then only where the desk is and that Setup may connect; the run goes on to the taf, whose Card -grade checks against the recipe's card")
 	fs.BoolVar(&cfg.improve, "improve", false, "then the improve case (kiff/tafs#107): Setup makes the taf's next version, a trial shows it, the owner switches, and it runs")
@@ -352,6 +354,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	setupKeyFile := fs.String("setup-key", "", "mint Setup's key again into this file (0600), with the session and phone key the test holds (E2E_KIFF_SESSION, E2E_PHONE_KEY): no sign-in, no one's approval. Writes -signin's three lines")
 	signin := fs.String("signin", "", "once, before the test runs: sign a new phone key in to KIFF on the test's own -account (a person approves in a browser), "+
 		"make the setup agent, and write the session's token, the setup agent's key and the phone key to this file (0600)")
+	sessionAlone := fs.Bool("session-alone", false, "with -signin: sign in and nothing else, no setup agent and no key for it, for an account whose Coach the app is to start (-say)")
 	peopleKeyFile := fs.String("people-key", "", "once per person, first (step 9): make -person a new phone key, write it to this new file (0600), "+
 		"and print its fingerprints, for KIFF's test keys; nothing else")
 	peopleSignin := fs.String("people-signin", "", "once per person, after -people-key's fingerprint is on KIFF's test keys: sign -person in to KIFF "+
@@ -400,6 +403,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	if *weeklySheetsRun {
 		return runWeeklySheets(ctx, stdout, env)
 	}
+	if *sayFile != "" {
+		return runSay(ctx, *sayFile, *transcript, *maxCost, stdout, env)
+	}
 	if *weeklyName != "" {
 		return runWeeklyMode(ctx, *weeklyName, stdout, env)
 	}
@@ -446,6 +452,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	// -signin and -pilot-signin take -key, the key -phone-key made, when given.
 	var signinKey *ecdsa.PrivateKey
+	if *sessionAlone && *signin == "" {
+		return errors.New("-session-alone goes with -signin")
+	}
 	if (*signin != "" || *pilotSignin != "") && *keyFile != "" {
 		b, err := os.ReadFile(*keyFile)
 		if err != nil {
@@ -582,7 +591,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		if err != nil {
 			return err
 		}
-		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, approval, keepSetup, &http.Client{Timeout: 30 * time.Second}, f, stdout)
+		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, approval, keepSetup || *sessionAlone, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	cfg.session, cfg.setupKey = env("E2E_KIFF_SESSION"), env("E2E_SETUP_KEY")
 	if *sweepMode {
@@ -1181,12 +1190,6 @@ func (t *test) runtime(ctx context.Context, m model.Model) error {
 			return planque.New(base, tenant, key, t.hc).ReadThrough(kiff.New(gateway, key, nil))
 		},
 		Drafts: func(tenant, key string) tool.Tool { return tooldrafts.New(claims, tenant, key) },
-		DomainDraft: func(key string) tool.Tool {
-			if t := tooldrafts.NewDomain(claims, key); t != nil {
-				return t
-			}
-			return nil
-		},
 		// As the Lambda does, on stores in memory: a taf with files (kiff/tafs sets files: true) gets
 		// deliver_file in a run, so it builds and runs here as it does live.
 		DeliverFile: delivered.Tool(runStore),
@@ -1414,6 +1417,8 @@ type shownRule struct {
 	Tool   string       `json:"tool"`
 	Over   string       `json:"over"`
 	Limits []shownLimit `json:"limits"`
+	// Suggested, as tafs cloud marks it: the tool is Coach's idea, not the person's.
+	Suggested bool `json:"suggested"`
 }
 
 // shownLimit is one of a rule's figures. Its own over, when it says one, is
@@ -1425,6 +1430,8 @@ type shownLimit struct {
 	Over     string `json:"over"`
 	// Per, on a total for each item: the argument the Card's aggregate counts it by.
 	Per string `json:"per"`
+	// Suggested, as tafs cloud marks it: the person never gave this figure.
+	Suggested bool `json:"suggested"`
 }
 
 // option is one answer to a confirm or a question.

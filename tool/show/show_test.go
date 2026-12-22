@@ -143,7 +143,7 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"sign_in","id":"a","grant":"grt_1","service":"x.test","yes":"` + strings.Repeat("y", 41) + `"}`:           "yes is 41 characters",
 		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"yes":"Y"}`: `has no field "yes"`,
 		// Rules on a confirm say where they go, so one retry fixes it (Eval 19, intros: refused 3 times).
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Agree"},{"value":"n","label":"N"}],"rules":[{"tool":"t","over":"ask"}]}`: `on a notice of their own (type notice, with rules), then a confirm with agrees`,
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Agree"},{"value":"n","label":"N"}],"rules":[{"tool":"t","over":"ask"}]}`: `on a notice of their own (type notice, with rules), then the approval of their Cards`,
 		// An Agree that names no rules notice agrees to nothing the owner can read: every app draws it as "the rules didn't
 		// come through", so it's refused here and Coach shows the notice with its rules and a confirm that names it.
 		`{"type":"confirm","id":"a","text":"Agree?","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change"}]}`: `set agrees to the id of the rules notice`,
@@ -452,7 +452,7 @@ func TestRulesThatDoNotFitAreRefused(t *testing.T) {
 		notice(`[` + five + `]`):                                                              "at most 4 limits",
 		notice(`[` + limit("max(amount)", "call", `,"limit":1`) + `]`):                        "count or sum(<arg>)",
 		notice(`[` + limit("sum()", "call", `,"limit":1`) + `]`):                              "count or sum(<arg>)",
-		notice(`[` + limit("count", "lifetime", `,"limit":1`) + `]`):                          "call or calendar_day",
+		notice(`[` + limit("count", "calendar_month", `,"limit":1`) + `]`):                    "window is call, or the Card's aggregate's",
 		notice(`[` + limit("count", "call", `,"limit":1,"per":"order_id"`) + `]`):             "the window of the Card's aggregate",
 		notice(`[` + limit("count", "lifetime", `,"limit":1,"per":"order id"`) + `]`):         "per is the argument",
 		notice(`[{"tool":"t","over":"refuse","limits":[{"quantity":"count","window":"lifetime","per":"order_id","limit":1},{"quantity":"count","window":"lifetime","per":"order_id","limit":2}]}]`): "one figure each",

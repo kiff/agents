@@ -88,7 +88,7 @@ func driveToCard(ctx context.Context, chat weeklyChat, phone weeklyPhone, f week
 		}
 		acted := false
 		for _, c := range th.Cards {
-			if c.Answered || c.Session != session {
+			if !c.toRead(session) {
 				continue
 			}
 			switch c.Card.Type {
@@ -183,8 +183,12 @@ func sheetsSummary(r sheetsResult, err error) string {
 func runWeeklySheets(ctx context.Context, stdout *redacting, env func(string) string) (retErr error) {
 	ctx, cancel := context.WithTimeout(ctx, weeklyFamilyDeadline)
 	defer cancel()
-	t, chat, err := weeklyAccount(ctx, stdout, env, "")
+	t, chat, err := weeklyAccount(ctx, stdout, env, "", proofAccount(env))
 	if err != nil {
+		return err
+	}
+	// A proof never starts a Coach: it runs with the one the account has.
+	if chat.coach, err = coachOf(ctx, chat.cloud()); err != nil {
 		return err
 	}
 	// The tafs on the account before the run: one Coach hands over that was

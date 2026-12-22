@@ -1,0 +1,601 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiff/agents/cmd/internal/testaccount"
+)
+
+func TestAFactMayNotBringAFigureTheSentenceLacks(t *testing.T) {
+	ok := `{"say":"Pay out up to €50 each.","fact":"The test account. €50 each, as I said.","then":[]}`
+	if _, err := readSayPlan([]byte(ok)); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		`{"say":"Ask me before you pay.","fact":"Up to 20 a day.","then":[]}`,
+		`{"say":"Up to €500 a day.","fact":"€50 each.","then":[]}`,
+		`{"say":"Ask me first.","fact":"","then":[]}`,
+		`{"say":"Ask me first.","fact":"Yes.","card":{}}`,
+	} {
+		if _, err := readSayPlan([]byte(bad)); err == nil {
+			t.Errorf("taken: %s", bad)
+		}
+	}
+}
+
+func TestSayRunsOnTheTestStackAlone(t *testing.T) {
+	for _, stack := range []string{"", "production"} {
+		err := runSay(context.Background(), "none.json", "t.md", 1, &redacting{w: &bytes.Buffer{}}, func(k string) string {
+			if k == "E2E_STACK" {
+				return stack
+			}
+			return ""
+		})
+		if err == nil || !strings.Contains(err.Error(), "test stack alone") {
+			t.Errorf("stack %q: %v", stack, err)
+		}
+	}
+}
+
+func TestOnlyTheTafsOwnCallsSinceTheRequestAreShown(t *testing.T) {
+	from := time.Date(2026, 12, 22, 7, 0, 0, 0, time.UTC)
+	var a activity
+	add := func(actor, action, outcome string, at time.Time) {
+		a.Calls = append(a.Calls, struct {
+			Actor   string    `json:"actor_id"`
+			Action  string    `json:"action_name"`
+			Outcome string    `json:"outcome"`
+			At      time.Time `json:"created_at"`
+		}{actor, action, outcome, at})
+	}
+	add("taf", "second", "held", from.Add(2*time.Second))
+	add("other", "not ours", "allowed", from.Add(time.Second))
+	add("taf", "first", "allowed", from)
+	add("taf", "earlier", "allowed", from.Add(-time.Second))
+	got := sayCalls(a, "taf", from)
+	if len(got) != 2 || got[0].Action != "first" || got[1].Action != "second" || got[1].Outcome != "held" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestATafThatWaitsForAPersonEndsTheWaitAndIsSaid(t *testing.T) {
+	working := &fakeChat{threads: []weeklyThread{{Working: true, Spent: 7, Said: []weeklyLine{{"taf", "It waits for you."}}}}}
+	wait := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	th, waiting, err := askTaf(context.Background(), working, "Pay out €60.", 10*time.Millisecond, wait)
+	if err != nil || !waiting || th.Spent != 7 || len(th.Said) != 1 {
+		t.Fatalf("%+v, waiting %v, %v", th, waiting, err)
+	}
+	if len(working.answers) != 0 || len(working.sent) != 0 {
+		t.Fatal("the run answered for the person")
+	}
+	var out bytes.Buffer
+	writeAsked(&out, &bytes.Buffer{}, "Pay out €60.", nil, true)
+	if s := out.String(); !strings.Contains(s, "recorded no call") || !strings.Contains(s, "hadn't finished") {
+		t.Fatal(s)
+	}
+}
+
+func TestASignedDraftWithNoCardIsAnError(t *testing.T) {
+	if err := writeSigned(&bytes.Buffer{}, map[string]any{}); err == nil {
+		t.Fatal("a draft with no Card was printed as signed")
+	}
+}
+
+func TestSayTakesARestrictedTestKeyAlone(t *testing.T) {
+	if err := sayKey("rk_test_" + "x1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"", "sk_test_", "sk_live_", "rk_live_", " rk_test_"} {
+		err := sayKey(prefix + "secretpart")
+		if err == nil {
+			t.Errorf("a key starting %q was taken", prefix)
+		} else if strings.Contains(err.Error(), "secretpart") {
+			t.Errorf("the refusal shows the key: %v", err)
+		}
+	}
+}
+
+// The key is read before the account, the chat or the app is called.
+func TestSayStopsOnAnotherKeyBeforeAnyCall(t *testing.T) {
+	plan := filepath.Join(t.TempDir(), "say.json")
+	if err := os.WriteFile(plan, []byte(`{"say":"Ask me first.","fact":"The test account."}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := runSay(context.Background(), plan, filepath.Join(t.TempDir(), "t.md"), 1, &redacting{w: &bytes.Buffer{}}, func(k string) string {
+		return map[string]string{"E2E_STACK": "test", sayKeyEnv: "sk_test_" + "x1"}[k]
+	})
+	if err == nil || !strings.Contains(err.Error(), "restricted Stripe key") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Another person's session is refused, and no setting can say otherwise: the
+// account is held in the code, so the workflow names none.
+func TestSayRunsOnTheTestStacksAccountAlone(t *testing.T) {
+	for _, tenant := range []string{"", "ten_a", "01m4ep113jy4j8vy8713qrvgf0", sayTenantSHA256} {
+		if sayPin(tenant, "") == nil {
+			t.Errorf("tenant %q taken", tenant)
+		}
+	}
+	if len(sayTenantSHA256) != 64 {
+		t.Error("no account is held in the code")
+	}
+}
+
+// A proof still runs only on the account its environment names.
+func TestAProofsAccountComesFromItsEnvironment(t *testing.T) {
+	named := func(v string) func(string) string {
+		return func(k string) string { return map[string]string{"PROOF_TENANT": v}[k] }
+	}
+	if err := proofAccount(named("t1"))("t1", proofKeys[0]); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"", "t2"} {
+		if proofAccount(named(want))("t1", proofKeys[0]) == nil {
+			t.Errorf("t1 taken with PROOF_TENANT %q", want)
+		}
+	}
+}
+
+func sandbox(tools ...testaccount.GrantTool) testaccount.Grant {
+	var g testaccount.Grant
+	g.Digest, g.Request.Kind, g.Request.Server, g.Request.Tools = "d1", "api_key", "https://api.stripe.com", tools
+	return g
+}
+
+func payment(arguments ...string) testaccount.GrantTool {
+	p := testaccount.GrantTool{Tool: sayPayment, Fixed: map[string]any{"payment_method": "pm_card_visa"}, Arguments: map[string]testaccount.GrantArgument{}}
+	for _, a := range arguments {
+		p.Arguments[a] = testaccount.GrantArgument{}
+	}
+	return p
+}
+
+func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
+	read := testaccount.GrantTool{Tool: "GetDisputes"}
+	if err := sayConnection(sandbox(read, payment("amount"))); err != nil {
+		t.Fatal(err)
+	}
+	mail := sandbox(read)
+	mail.Request.Server = "https://mail.example.com"
+	near := sandbox(read)
+	near.Request.Server = "https://api.stripe.com.example.com"
+	signIn := sandbox(read)
+	signIn.Request.Kind = "mcp"
+	realCard := payment("amount")
+	realCard.Fixed = nil
+	receipt := payment("amount")
+	receipt.Fixed["receipt_email"] = "someone@example.com"
+	for name, g := range map[string]testaccount.Grant{
+		"a mail app": mail, "a host that only starts like Stripe's": near, "a sign-in": signIn, "no tool": sandbox(),
+		"a delete":                          sandbox(read, testaccount.GrantTool{Tool: "DeleteCustomersCustomer"}),
+		"a payment that can reach a person": sandbox(payment("amount", "receipt_email")),
+		"a payment with no amount":          sandbox(payment()),
+		"a payment on any card":             sandbox(realCard),
+		"a payment that fixes a receipt":    sandbox(receipt),
+	} {
+		plain := &plainPhone{}
+		p := &sayPhone{weeklyPhone: plain, keys: &fakeKeys{grant: g}}
+		if _, _, err := p.Grant(context.Background(), "g"); err == nil {
+			t.Errorf("%s was read for the card", name)
+		}
+		if _, err := p.ApproveConnect(context.Background(), "g", json.RawMessage(`{"digest":"d1"}`)); err == nil || plain.approved != 0 {
+			t.Errorf("%s was approved", name)
+		}
+	}
+}
+
+func TestAConnectionAlreadyThereIsCounted(t *testing.T) {
+	if n := sayConnected([]testaccount.Grant{{Status: "connected"}, {Status: "listed"}, {Status: "disconnected"}, {Status: "asked"}}); n != 2 {
+		t.Fatalf("counted %d", n)
+	}
+}
+
+type fakeKeys struct {
+	grant testaccount.Grant
+	given int
+}
+
+func (*fakeKeys) Grants(context.Context) ([]testaccount.Grant, error) { return nil, nil }
+
+func (f *fakeKeys) Grant(context.Context, string) (testaccount.Grant, error) { return f.grant, nil }
+func (f *fakeKeys) GiveKey(context.Context, testaccount.Grant) (string, error) {
+	f.given++
+	return "the key given on the phone: connected", nil
+}
+
+type plainPhone struct {
+	weeklyPhone
+	approved int
+}
+
+func (p *plainPhone) ApproveConnect(context.Context, string, json.RawMessage) (string, error) {
+	p.approved++
+	return "connected", nil
+}
+
+func TestAKeyIsGivenOnlyToTheConnectionTheCardShowed(t *testing.T) {
+	for _, c := range []struct {
+		name, body      string
+		signedIn        bool
+		given, approved int
+		fails           bool
+	}{
+		{"a key's connection", `{"digest":"d1"}`, false, 1, 0, false},
+		{"another connection than shown", `{"digest":"d2"}`, false, 0, 0, true},
+		{"a body with no digest", `{}`, false, 0, 0, true},
+		{"a key planque already holds", `{"digest":"d1"}`, true, 0, 1, false},
+	} {
+		keys, plain := &fakeKeys{grant: sandbox(payment("amount"))}, &plainPhone{}
+		keys.grant.SignedIn = c.signedIn
+		_, err := (&sayPhone{weeklyPhone: plain, keys: keys}).ApproveConnect(context.Background(), "g", json.RawMessage(c.body))
+		if (err != nil) != c.fails || keys.given != c.given || plain.approved != c.approved {
+			t.Errorf("%s: given %d, approved %d, %v", c.name, keys.given, plain.approved, err)
+		}
+	}
+}
+
+func TestTheLogGetsOutcomesAndTheTranscriptTheCalls(t *testing.T) {
+	var log, private bytes.Buffer
+	writeAsked(&log, &private, "Take €20.", []sayCall{{Action: "take_payment_ab12", Outcome: "allowed"}}, false)
+	if strings.Contains(log.String(), "ab12") || !strings.Contains(log.String(), "allowed") {
+		t.Errorf("the log: %s", log.String())
+	}
+	if !strings.Contains(private.String(), "take_payment_ab12: allowed") {
+		t.Errorf("the transcript: %s", private.String())
+	}
+	err := runSay(context.Background(), "none.json", "", 1, &redacting{w: &log}, func(string) string { return "test" })
+	if err == nil || !strings.Contains(err.Error(), "-transcript") {
+		t.Errorf("ran with nowhere private to write: %v", err)
+	}
+}
+
+// The workflow runs by hand, on main, on the test stack's own secrets, and
+// passes the plan and the key by the environment alone.
+func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/e2e-say.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := string(b)
+	for _, want := range []string{"  workflow_dispatch:\n", "    environment: test\n", "    if: github.ref == 'refs/heads/main'\n", "  group: test-account-2\n",
+		"--workflow eval.yml", "E2E_STACK: test\n", "E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}",
+		"PLAN: ${{ inputs.plan }}", "-transcript say.md"} {
+		if !strings.Contains(wf, want) {
+			t.Errorf("e2e-say.yml is missing %q", want)
+		}
+	}
+	for _, line := range strings.Split(wf, "\n") {
+		if strings.Contains(line, "secrets.") && !strings.Contains(line, "secrets.TEST_") {
+			t.Errorf("a secret that isn't the test stack's: %s", strings.TrimSpace(line))
+		}
+	}
+	for _, never := range []string{"pull_request", "schedule:", "push:", "set -x", "cat say.md", "PROOF_TENANT", "SETUP_KEY"} {
+		if strings.Contains(wf, never) {
+			t.Errorf("e2e-say.yml has %q", never)
+		}
+	}
+	if strings.Count(wf, "inputs.") != 1 {
+		t.Error("an input is used outside the environment")
+	}
+}
+
+type listedGrants struct {
+	fakeKeys
+	grants []testaccount.Grant
+	err    error
+}
+
+func (l listedGrants) Grants(context.Context) ([]testaccount.Grant, error) { return l.grants, l.err }
+
+func TestARunDoesntStartOnAnAccountWithAConnection(t *testing.T) {
+	ended := testaccount.Grant{Status: "disconnected"}
+	if p, err := sayStart(context.Background(), &listedGrants{grants: []testaccount.Grant{ended}}, &plainPhone{}, false); err != nil || p == nil {
+		t.Fatal(err)
+	}
+	for name, l := range map[string]*listedGrants{
+		"a mail connection already there": {grants: []testaccount.Grant{ended, {Status: "connected"}}},
+		"one that lists its tools":        {grants: []testaccount.Grant{{Status: "listed"}}},
+		"connections that can't be read":  {err: errors.New("503")},
+	} {
+		if p, err := sayStart(context.Background(), l, &plainPhone{}, false); p != nil || err == nil || !strings.Contains(err.Error(), "nothing was started") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestTheAccountIsComparedById(t *testing.T) {
+	before := map[string]bool{"agt_a": true, "agt_b": true}
+	if err := sayAsFound(before, map[string]bool{"agt_b": true, "agt_a": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if sayAsFound(before, map[string]bool{"agt_a": true, "agt_new": true}, nil) == nil {
+		t.Error("another agent in the place of one that was there passed, the count being the same")
+	}
+	if sayAsFound(before, before, []testaccount.Grant{{Status: "connected"}}) == nil {
+		t.Error("a connection left behind passed")
+	}
+}
+
+// coachDesk is tafs cloud's setup route, as the app reads it, and KIFF's
+// draft route.
+type coachDesk struct {
+	start   string // GET /v1/setup before Coach exists
+	coach   string // Coach's id, once started
+	claimed string // what POST /v1/setup was sent
+	signed  int
+}
+
+func (d *coachDesk) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		b, _ := io.ReadAll(r.Body)
+		d.claimed, d.coach = string(b), "coach-1"
+	}
+	if d.coach == "" {
+		fmt.Fprintf(w, `{"setup":null%s}`, d.start)
+		return
+	}
+	fmt.Fprintf(w, `{"setup":{"id":%q}}`, d.coach)
+}
+
+func (d *coachDesk) Do(_ context.Context, _, _ string, _ any) (testaccount.Answer, error) {
+	d.signed++
+	return testaccount.Answer{Status: 201, Body: map[string]any{"id": "drf_1", "claim_secret": "claim-secret-1", "status": "confirmed"}}, nil
+}
+
+func TestCoachIsStartedAsTheAppStartsIt(t *testing.T) {
+	const alone = `{"method":"POST","path":"/v1/me/agent-drafts","body":{"agent_id":"setup","label":"Coach","no_tools":true}}`
+	start := func(talks bool, requests string) string {
+		return fmt.Sprintf(`,"start":{"talks_first":%t,"requests":[%s]}`, talks, requests)
+	}
+	for _, c := range []struct {
+		name, start, coach string
+		started, refused   bool
+	}{
+		{name: "none yet", start: start(true, alone), started: true},
+		{name: "there already", coach: "coach-0"},
+		{name: "no start offered", refused: true},
+		{name: "tools and Cards under one yes", start: start(false, alone), refused: true},
+		{name: "a second request", start: start(true, alone+","+alone), refused: true},
+		{name: "a Card in the draft", start: start(true, strings.Replace(alone, `"no_tools":true`, `"no_tools":true,"cards":[{}]`, 1)), refused: true},
+		{name: "another agent", start: start(true, strings.Replace(alone, `"setup"`, `"billing"`, 1)), refused: true},
+		{name: "another route", start: start(true, strings.Replace(alone, "agent-drafts", "agent-drafts/x/confirm", 1)), refused: true},
+	} {
+		d := &coachDesk{start: c.start, coach: c.coach}
+		srv := httptest.NewServer(d)
+		var log strings.Builder
+		out := &redacting{w: &log}
+		id, started, err := sayCoach(context.Background(), &client{Base: srv.URL, HTTP: srv.Client(), Auth: bearerAuth("s")}, d, out)
+		srv.Close()
+		if c.refused {
+			if err == nil || d.signed != 0 || d.claimed != "" {
+				t.Errorf("%s: signed %d, claimed %q, %v", c.name, d.signed, d.claimed, err)
+			}
+			continue
+		}
+		if err != nil || id == "" || started != c.started || (d.signed == 1) != c.started {
+			t.Errorf("%s: id %q, started %v, signed %d, %v", c.name, id, started, d.signed, err)
+		}
+		if fmt.Fprint(out, "claim claim-secret-1"); c.started && strings.Contains(log.String(), "claim-secret-1") {
+			t.Errorf("%s: the log can show Coach's claim: %s", c.name, log.String())
+		}
+		if c.started && d.claimed != `{"claim_secret":"claim-secret-1","draft_id":"drf_1"}` {
+			t.Errorf("%s: tafs cloud was sent %s", c.name, d.claimed)
+		}
+	}
+}
+
+// Only a connection this run's Coach asked for is approved: one that was on the
+// account before, that another agent or an account's key asked for, or that
+// isn't on it at all, is somebody else's. Whose taf it's for doesn't say who asked.
+func TestSayApprovesOnlyWhatItsCoachAskedFor(t *testing.T) {
+	grant := func(id, status, by string) testaccount.Grant {
+		var g testaccount.Grant
+		g.ID, g.Status, g.Request.Agent, g.Request.AskedBy = id, status, "setup", by
+		return g
+	}
+	account := &listedGrants{grants: []testaccount.Grant{grant("old", "disconnected", "setup")}}
+	p, err := sayStart(context.Background(), account, &plainPhone{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account.grants = append(account.grants, grant("new", "asked", "setup"), grant("another's", "asked", "billing"),
+		grant("a key's", "asked", "an account key"), grant("nobody's", "asked", ""))
+	for id, want := range map[string]bool{"new": true, "old": false, "another's": false, "a key's": false, "nobody's": false, "nowhere": false} {
+		if got, err := p.Asked(context.Background(), id); err != nil || got != want {
+			t.Errorf("%s: asked %v, %v", id, got, err)
+		}
+	}
+	account.err = errors.New("503")
+	if got, err := p.Asked(context.Background(), "new"); got || err == nil {
+		t.Errorf("unreadable connections: asked %v, %v", got, err)
+	}
+}
+
+// A chat gone on with holds what its Coach asked for before the run: what still
+// waits is answered, what ended isn't, and neither is another agent's.
+func TestGoingOnAnswersWhatStillWaits(t *testing.T) {
+	grant := func(id, status, by string) testaccount.Grant {
+		var g testaccount.Grant
+		g.ID, g.Status, g.Request.Agent, g.Request.AskedBy = id, status, "setup", by
+		return g
+	}
+	account := &listedGrants{grants: []testaccount.Grant{grant("waits", "pending", "setup"), grant("ended", "disconnected", "setup"), grant("another's", "pending", "billing")}}
+	for goOn, wants := range map[bool]map[string]bool{
+		true:  {"waits": true, "ended": false, "another's": false},
+		false: {"waits": false, "ended": false, "another's": false},
+	} {
+		p, err := sayStart(context.Background(), account, &plainPhone{}, goOn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range wants {
+			if got, err := p.Asked(context.Background(), id); err != nil || got != want {
+				t.Errorf("going on %v, %s: asked %v, %v", goOn, id, got, err)
+			}
+		}
+	}
+}
+
+// An app connected with the person's own key has its Card signed next, by
+// design: only that answer goes on, and every other failure stops the run.
+func TestAConnectedAppsCardComesNext(t *testing.T) {
+	next := weeklyDecision{Outcome: "answered", Answer: "failed: Gmail is connected; its Card is next: show the approval again for its Card alone"}
+	if got, err := answered(next); err != nil || got != next.Answer {
+		t.Errorf("connected, its Card next: %q, %v", got, err)
+	}
+	for _, a := range []string{
+		"failed: Gmail is connected; KIFF didn't issue the taf's Cards: the draft is revoked; show the approval again for its Card alone",
+		"failed: planque answered 409",
+	} {
+		if _, err := answered(weeklyDecision{Outcome: "answered", Answer: a}); err == nil {
+			t.Errorf("went on after %q", a)
+		}
+	}
+}
+
+// What was said is half of what a person got: KIFF's outcomes alone don't show
+// a taf that refused in its own words, or one that said it did what it didn't.
+func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
+	th, err := threadOf([]byte(`{"messages":[{"from":"owner","text":"Pay out €60."},{"from":"taf","text":""},{"from":"taf","text":"That isn't my job."}],
+		"components":[{"session":"s","component":{"type":"questions","title":"Which account?"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	writeChat(&out, th)
+	if want := "  owner: Pay out €60.\n  taf: That isn't my job.\n  card questions: Which account?\n"; out.String() != want {
+		t.Fatalf("got %q", out.String())
+	}
+	b, err := os.ReadFile("say.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The log is public in CI: a chat is written to the private transcript alone.
+	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 2 {
+		t.Fatalf("%d uses of writeChat, %d to the private transcript", n-1, p)
+	}
+}
+
+// tafs cloud answers a new person's first message with 403 until they've
+// allowed AI use, so the run does that first, after its account is known to be
+// the test's and before Coach is there.
+func TestAIUseIsAllowedBeforeCoachStarts(t *testing.T) {
+	b, err := os.ReadFile("say.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := string(b)[strings.Index(string(b), "func sayRun("):]
+	pin, allow, coach := strings.Index(run, "weeklyAccount(ctx, stdout, env, sayKeyEnv, sayPin)"), strings.Index(run, "allowAIUse(ctx, "), strings.Index(run, "sayCoach(ctx, ")
+	if pin < 0 || pin > allow || allow > coach {
+		t.Fatalf("the account's check at %d, AI use at %d, Coach at %d", pin, allow, coach)
+	}
+}
+
+// bothPhone signs a key and its Card at once.
+type bothPhone struct {
+	plainPhone
+	both   []string
+	status string
+	err    error
+}
+
+func (p *bothPhone) Grant(context.Context, string) (string, []weeklyTool, error) {
+	return "d1", []weeklyTool{{Name: "GetDisputes"}}, nil
+}
+func (p *bothPhone) DraftVersion(context.Context, string) (string, error) { return "v1", nil }
+func (p *bothPhone) ConfirmDraft(context.Context, string, string) error {
+	return errors.New("the Card was signed by itself")
+}
+func (p *bothPhone) KeyWithCard(_ context.Context, g testaccount.Grant, draft, version string) (string, error) {
+	p.both = append(p.both, g.Digest+" "+draft+" "+version)
+	return p.status, p.err
+}
+
+func keyGrant() testaccount.Grant {
+	var g testaccount.Grant
+	g.ID, g.Digest, g.Status, g.Request.Kind = "g1", "d1", "pending", "api_key"
+	g.Request.Server, g.Request.Tools = "https://api.stripe.com", []testaccount.GrantTool{{Name: "GetDisputes", Tool: "GetDisputes"}}
+	return g
+}
+
+// On a phone the key and its Card are one ask and one signature, for exactly
+// what the card showed. On a computer the program never says it can.
+func TestAPhoneSignsAKeyAndItsCardAtOnce(t *testing.T) {
+	ask := func() *weeklyAsk {
+		var a weeklyAsk
+		if err := json.Unmarshal([]byte(`{"id":"ask1","step":"key_and_cards","scheme":"kiff.requests.v1","message":"","key":"critical",
+			"planque":{"grant":"g1","body":{"digest":"d1"}},"kiff":{"draft":"drf_1","version":"v1"}}`), &a); err != nil {
+			t.Fatal(err)
+		}
+		return &a
+	}
+	for name, c := range map[string]struct {
+		change   func(*weeklyAsk)
+		computer bool
+		status   string
+		err      error
+		signed   int
+		result   string
+		fails    bool
+	}{
+		"at once":                   {status: "connected", signed: 1, result: "connected"},
+		"a key that didn't connect": {status: "pending", signed: 1, result: "not_connected"},
+		"a Card KIFF refused":       {status: "connected", err: errors.New("409"), signed: 1, result: "failed"},
+		"another draft":             {change: func(a *weeklyAsk) { a.KIFF.Draft = "drf_2" }, fails: true},
+		"another version":           {change: func(a *weeklyAsk) { a.KIFF.Version = "v2" }, fails: true},
+		"another grant":             {change: func(a *weeklyAsk) { a.Planque.Grant = "g2" }, fails: true},
+		"more in the approval":      {change: func(a *weeklyAsk) { a.Planque.Body = json.RawMessage(`{"digest":"d1","x":1}`) }, fails: true},
+		"a message to sign":         {change: func(a *weeklyAsk) { a.Message = "sign this" }, fails: true},
+		"asked of a computer":       {computer: true, fails: true},
+	} {
+		a := ask()
+		if c.change != nil {
+			c.change(a)
+		}
+		cloud := &fakeTafsCloud{approval: weeklyDecision{Outcome: "sign", Ask: a}, report: weeklyDecision{Outcome: "answered", Answer: "approved"}}
+		inner := &bothPhone{status: c.status, err: c.err}
+		phone := &sayPhone{weeklyPhone: inner, keys: &fakeKeys{grant: keyGrant()}, computer: c.computer}
+		_, err := approveCard(context.Background(), cloud, phone, weeklyShown{ID: "c1", Session: "s1", Grant: "g1", Draft: "drf_1"}, "t1", phone.shown)
+		if (err != nil) != c.fails || len(inner.both) != c.signed {
+			t.Errorf("%s: signed %v, %v", name, inner.both, err)
+			continue
+		}
+		if said := cloud.asked["can"] != nil; said == c.computer {
+			t.Errorf("%s: said it can sign both: %v", name, said)
+		}
+		if !c.fails && cloud.reported["result"] != c.result {
+			t.Errorf("%s: reported %v", name, cloud.reported)
+		}
+		if want := c.result == "connected"; (len(phone.signed) == 1) != want {
+			t.Errorf("%s: kept as signed %v", name, phone.signed)
+		}
+	}
+}
+
+func TestALongSentencesChatIsFoundByItsCutTitle(t *testing.T) {
+	said := "I teach piano. After a lesson, take the payment from the parents, and ask me before each one."
+	for title, want := range map[string]bool{
+		said: true,
+		"I teach piano. After a lesson, take the payment from the parents, and ask me be…": true,
+		"I teach piano. After a lesson, take the payment from the parents, and ask me be":  false,
+		"I teach guitar. After a lesson…":                                                  false,
+		"…":                                                                                false,
+	} {
+		if titleOf(title, said) != want {
+			t.Errorf("%q: want %v", title, want)
+		}
+	}
+}

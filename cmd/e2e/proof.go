@@ -737,6 +737,11 @@ func proofPin(tenant, want, fingerprint string) error {
 	return nil
 }
 
+// proofAccount is proofPin for the account PROOF_TENANT names.
+func proofAccount(env func(string) string) func(tenant, fingerprint string) error {
+	return func(tenant, fingerprint string) error { return proofPin(tenant, env("PROOF_TENANT"), fingerprint) }
+}
+
 // oursRefused is how KIFF, planque and tafs cloud refuse the runner's own
 // identity: a 401 or a 403, or a code that names the caller's session, key,
 // device or signature. Its session ending or its key unpaired is ours to
