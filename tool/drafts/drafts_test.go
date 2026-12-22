@@ -725,6 +725,10 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 			t.Fatalf("%s: %+v %v", name, r, err)
 		}
 		text := r.Text
+		// The yes alone makes no taf: Coach hears what does.
+		if c.want != "" && !strings.HasSuffix(text, "Once it's approved, show the result with this draft: the taf, or its new version, isn't made before.") {
+			t.Errorf("%s: what comes after the yes: %s", name, text)
+		}
 		if c.want == "" && strings.Contains(text, "approval") || !strings.Contains(text, c.want) || !strings.Contains(text, `"id":"drf_1"`) {
 			t.Errorf("%s: %s", name, text)
 		}

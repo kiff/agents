@@ -181,13 +181,15 @@ func approvalHint(grants []tool.GrantTools, draft string) string {
 		return strings.Join(out, ", ")
 	}
 	const next = "\nNext, below the rules notice of its Cards: "
+	// The owner's yes comes back as "approved" alone, and a draft that's confirmed makes no taf by itself.
+	const after = " Once it's approved, show the result with this draft: the taf, or its new version, isn't made before."
 	switch {
 	case len(waiting) > 1:
-		return next + fmt.Sprintf("the approvals of its connections that still wait (%s), each once: all but the last with no draft, and the last with draft %q, which carries every Card.", named(waiting), draft)
+		return next + fmt.Sprintf("the approvals of its connections that still wait (%s), each once: all but the last with no draft, and the last with draft %q, which carries every Card.", named(waiting), draft) + after
 	case len(waiting) == 1:
-		return next + fmt.Sprintf("approval {grant: %q, draft: %q}. That connection still waits, and its approval carries every Card.", waiting[0].ID, draft)
+		return next + fmt.Sprintf("approval {grant: %q, draft: %q}. That connection still waits, and its approval carries every Card.", waiting[0].ID, draft) + after
 	case len(connected) > 0:
-		return next + fmt.Sprintf("approval {grant: %q, draft: %q}, once. It covers every Card, over all the taf's connections (%s).", connected[0].ID, draft, named(connected))
+		return next + fmt.Sprintf("approval {grant: %q, draft: %q}, once. It covers every Card, over all the taf's connections (%s).", connected[0].ID, draft, named(connected)) + after
 	}
 	return ""
 }
