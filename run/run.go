@@ -35,6 +35,11 @@ const (
 	Cancelled Status = "CANCELLED" // cancelled; it doesn't undo what a tool already did
 )
 
+// StopAllowance is the StopWhy of a run that stopped at what KIFF held for it, on an
+// account with no plan: its part of the one allowance, not the taf's own limit.
+// Stop stays cost_cap, the word every client reads.
+const StopAllowance = "allowance"
+
 // StopContextOverflow is the Stop of an ERROR run that failed because what it
 // had to read grew past the model's context window (model.ErrContextOverflow):
 // told apart from other failures, since a run handed the same work would
@@ -294,6 +299,9 @@ type Run struct {
 	// turns, output length) stopped it, or the model's turn was refused. On
 	// an ERROR run it is empty, or StopContextOverflow.
 	Stop string `json:"stop,omitempty"`
+	// StopWhy is StopAllowance on a run whose cost cap was what KIFF held for it
+	// (model.Plan.RunMicroUSD), not its own; else empty.
+	StopWhy string `json:"stop_why,omitempty"`
 	// Refusal is the category a refused run's turn was declined for ("cyber",
 	// "bio", …), when the provider named one.
 	Refusal string `json:"refusal,omitempty"`

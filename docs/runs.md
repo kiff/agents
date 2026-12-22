@@ -782,6 +782,10 @@ A run never ends on nothing because it kept reading: a taf's, a chat's or Coach'
   room for it, then takes one turn with no tool use (`CostNudge`): answer from
   what was read, say plainly what's left unread, and never give a partial
   count as the total. The run still ends `cost_cap`, within `MaxCost`.
+- **With no plan, KIFF may hold less than the cap for a run** (its allowance's
+  `left_micro_usd`). The run's cap is then what KIFF holds, a resumed run's
+  too, and it ends the same way, with `stop_why: "allowance"` beside
+  `cost_cap`. That yes is for one run, so it isn't kept for the next.
 
 At its turn limit too, a run that stopped on its tool results gets one turn
 with no tool use to say what came of it (`CapNudge`). A run that came back

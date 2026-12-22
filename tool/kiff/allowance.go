@@ -17,7 +17,8 @@ import (
 
 // AllowanceKept is how long an allowed answer is kept per agent, so a run
 // doesn't wait on KIFF each time. A refusal isn't kept: a raise or a pack
-// lets the next run start at once. For up to this long after the balance
+// lets the next run start at once; nor is a yes that holds money for one run
+// (model.Plan.RunMicroUSD). For up to this long after the balance
 // is used, a run can still start.
 const AllowanceKept = time.Minute
 
@@ -54,6 +55,8 @@ func Allowance(ctx context.Context, hc *http.Client, apiURL, key string) (allowe
 			Kind           string `json:"kind"`
 			PeriodMicroUSD *int64 `json:"period_micro_usd"`
 		} `json:"ai"`
+		// Left is the most this run may cost, held for it.
+		Left *int64 `json:"left_micro_usd"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil || out.Allowed == nil || (!*out.Allowed && out.Why == "") {
 		return false, "", plan, errors.New("kiff: allowance: not an answer KIFF gives")
@@ -69,6 +72,12 @@ func Allowance(ctx context.Context, hc *http.Client, apiURL, key string) (allowe
 				plan = model.Plan{Kind: a.Kind, PeriodMicroUSD: *a.PeriodMicroUSD}
 			}
 		}
+	}
+	if out.Left != nil && *out.Allowed {
+		if *out.Left <= 0 {
+			return false, "", model.Plan{}, errors.New("kiff: allowance: not an answer KIFF gives")
+		}
+		plan.RunMicroUSD = *out.Left
 	}
 	return *out.Allowed, out.Why, plan, nil
 }
@@ -107,7 +116,8 @@ func AllowanceChecker(agents registry.Agents, secrets registry.Secrets, hc *http
 			return false, "", model.Plan{}, fmt.Errorf("kiff: allowance: the agent's KIFF key: %v", err)
 		}
 		ok, why, plan, err := Allowance(ctx, hc, apiURL, key)
-		if err != nil || !ok {
+		if err != nil || !ok || plan.RunMicroUSD > 0 {
+			// What KIFF holds is one run's: the next one asks for its own.
 			return ok, why, plan, err
 		}
 		mu.Lock()

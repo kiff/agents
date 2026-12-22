@@ -173,3 +173,27 @@ func TestTheAllowanceSaysThePlan(t *testing.T) {
 		t.Fatalf("asked %d times, want once", api.asked-asked)
 	}
 }
+
+// Invariant: what KIFF holds for a run is that run's alone
+// Category: money and sends
+// Attack: a second run starts within the minute on the first one's yes, so KIFF holds nothing for it; or KIFF's answer says a run
+// may start on nothing
+// Refused: each run asks for its own; a yes with nothing left is an error, never a run with no cap
+func TestWhatKIFFHoldsIsOneRuns(t *testing.T) {
+	api := &allowanceAPI{}
+	srv := api.server(t)
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	check := kiff.AllowanceChecker(oneAgent{}, keys{}, srv.Client(), srv.URL, func() time.Time { return now })
+	api.set(200, `{"allowed": true, "left_micro_usd": 180000, "ai": {"kind": "none"}}`)
+	for i := range 2 {
+		if ok, _, plan, err := check(context.Background(), "t1", "rae"); !ok || err != nil || plan.RunMicroUSD != 180_000 || api.asked != i+1 {
+			t.Fatalf("run %d: %v %+v %v, asked %d", i+1, ok, plan, err, api.asked)
+		}
+	}
+	for _, left := range []string{"0", "-1"} {
+		api.set(200, `{"allowed": true, "left_micro_usd": `+left+`}`)
+		if ok, _, _, err := check(context.Background(), "t1", "rae"); ok || err == nil {
+			t.Errorf("a yes with %s left: %v %v", left, ok, err)
+		}
+	}
+}

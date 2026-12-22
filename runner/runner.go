@@ -641,6 +641,11 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	// The plan KIFF said at the run's start: every turn's share of Bedrock's
 	// day, a resumed run's too, is sized by it.
 	a.Plan = r.Plan
+	if held := r.Plan.RunMicroUSD; held > 0 && held < a.MaxCost {
+		// KIFF holds this much for the run and no more: it stops there as at its
+		// own cap, at a turn's end, and answers from what it read.
+		a.MaxCost, x.heldCap = held, true
+	}
 	a.Tools = x.watchSkillReads(a.Tools)
 	a.RecordTotals = rn.RecordTotals
 	a.KeepSends = rn.KeepSends
@@ -1136,7 +1141,9 @@ type execution struct {
 	// lapsedNextRun: the lapsed question waited until its schedule's next
 	// run (run.Requirement.UntilNextRun), so the stop says so.
 	lapsedNextRun bool
-	notAgain      []run.Call
+	// heldCap: the run's cost cap is what KIFF holds for it (run.StopAllowance).
+	heldCap  bool
+	notAgain []run.Call
 	// halted: the agent was halted when this paused run was claimed, so its
 	// held calls aren't collected, and it ends
 	// CANCELLED saying so.
@@ -1517,6 +1524,9 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 			}
 		default:
 			n.Status, n.Stop, n.Output, n.Refusal = run.Completed, string(out.Stop), out.Text, out.Refusal
+			if out.Stop == agent.CostCap && x.heldCap {
+				n.StopWhy = run.StopAllowance
+			}
 		}
 		return nil
 	})

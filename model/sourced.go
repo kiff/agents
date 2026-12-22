@@ -91,6 +91,10 @@ type DailyCap struct {
 type Plan struct {
 	Kind           string `json:"kind,omitempty"`
 	PeriodMicroUSD int64  `json:"period_micro_usd,omitempty"`
+	// RunMicroUSD is the most this one run may cost, where KIFF holds that much
+	// for it: an account with no plan, whose runs share one allowance. 0: KIFF
+	// holds nothing, and the run's own cap stands.
+	RunMicroUSD int64 `json:"run_micro_usd,omitempty"`
 }
 
 // The plans' kinds, as KIFF names them (its balance's kind).

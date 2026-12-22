@@ -128,3 +128,37 @@ func TestAnUnansweredStartCheckLogsNoWords(t *testing.T) {
 		t.Errorf("the log doesn't say what failed: %s", logs.String())
 	}
 }
+
+// Invariant: a run KIFF holds money for never goes on past it, and its person hears what it found and why it stopped
+// Category: money and sends
+// Attack: a practice run of an account with no plan reads on past what KIFF held, or is cut off with nothing said, or a
+// taf's own limit is told as the account's allowance
+// Refused: it stops at a turn's end, answers from what it read, and says cost_cap with allowance beside it; a held sum above the
+// taf's own cap changes nothing
+func TestARunStopsAtWhatKIFFHoldsForIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		held      int64
+		stop, why string
+		turns     int
+	}{
+		"held for two turns":     {9_000, "cost_cap", run.StopAllowance, 2},
+		"nothing held":           {0, "answered", "", 4},
+		"held above its own cap": {10_000_000, "answered", "", 4},
+	} {
+		f := newFixture(t, use("a", "stripe_refund", `{"n":"a"}`), use("b", "stripe_refund", `{"n":"b"}`), use("c", "stripe_refund", `{"n":"c"}`), say("Done."))
+		if c.stop == "cost_cap" {
+			f.model.replies = []model.Reply{use("a", "stripe_refund", `{"n":"a"}`), say("I read one of them. The rest is unread.")}
+		}
+		f.r.Allowance = func(context.Context, string, string) (bool, string, model.Plan, error) {
+			return true, "", model.Plan{Kind: model.PlanNone, RunMicroUSD: c.held}, nil
+		}
+		r := f.start(server.Start{Input: "try it"})
+		got, err := f.r.Execute(ctx, "t1", r.ID, nil)
+		if err != nil || got.Status != run.Completed || got.Stop != c.stop || got.StopWhy != c.why || len(f.model.requests()) != c.turns || got.Output == "" {
+			t.Errorf("%s: %s %q %q after %d turns, said %q: %v", name, got.Status, got.Stop, got.StopWhy, len(f.model.requests()), got.Output, err)
+		}
+		if c.why != "" && got.Cost > c.held {
+			t.Errorf("%s: cost %d of %d held", name, got.Cost, c.held)
+		}
+	}
+}
