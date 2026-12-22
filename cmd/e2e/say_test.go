@@ -179,7 +179,8 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	signIn := sandbox(read)
 	signIn.Request.Kind = "mcp"
 	person := payment("amount", "customer", "payment_method", "description")
-	person.Fixed = map[string]any{"currency": "eur", "confirm": true}
+	person.Fixed = map[string]any{"currency": "eur", "confirm": true, "capture_method": "automatic", "off_session": true,
+		"error_on_requires_action": true, "automatic_payment_methods.enabled": true, "description": "A deposit"}
 	if err := sayConnection(sandbox(read, person)); err != nil {
 		t.Fatalf("the payment Coach asks a person for: %v", err)
 	}

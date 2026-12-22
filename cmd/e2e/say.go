@@ -133,9 +133,15 @@ const sayPayment = "PostPaymentIntents"
 // these sends a person anything: a receipt's address and a shipping address do.
 var sayLeft = []string{"amount", "customer", "description", "metadata", "payment_method", "statement_descriptor_suffix"}
 
-// sayFixed are the only values a payment may fix: none of them names a person.
-var sayFixed = []string{"payment_method", "currency", "confirm", "automatic_payment_methods",
-	"automatic_payment_methods.enabled", "automatic_payment_methods.allow_redirects"}
+// sayFixed is what a payment may fix besides those (sayFixes): what planque's
+// own row lets a connection fix, but the receipt's address.
+var sayFixed = []string{"currency", "automatic_payment_methods", "capture_method", "confirm", "error_on_requires_action", "off_session"}
+
+// sayFixes says whether a payment may fix a field, or a part of one ("automatic_payment_methods.enabled").
+func sayFixes(field string) bool {
+	whole, _, _ := strings.Cut(field, ".")
+	return slices.Contains(sayFixed, whole) || slices.Contains(sayLeft, whole)
+}
 
 // sayConnection refuses any connection but the Stripe sandbox's, by key, with
 // what sayTakes alone. The payment leaves the taf its amount, and besides it
@@ -164,7 +170,7 @@ func sayConnection(g testaccount.Grant) error {
 			}
 		}
 		for k := range t.Fixed {
-			if !slices.Contains(sayFixed, k) {
+			if !sayFixes(k) {
 				return fmt.Errorf("-say doesn't take a payment that fixes %s: nothing was approved", k)
 			}
 		}
