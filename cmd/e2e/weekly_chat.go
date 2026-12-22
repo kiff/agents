@@ -102,6 +102,8 @@ func threadOf(raw []byte) (weeklyThread, error) {
 			Answer    json.RawMessage `json:"answer"`
 		} `json:"components"`
 		Messages []struct {
+			From string `json:"from"`
+			Text string `json:"text"`
 			Work *struct {
 				Steps []struct {
 					Tool   string `json:"tool"`
@@ -118,6 +120,9 @@ func threadOf(raw []byte) (weeklyThread, error) {
 	}
 	th := weeklyThread{Working: w.Working != nil && *w.Working != "", Spent: w.Usage.Cost}
 	for _, m := range w.Messages {
+		if strings.TrimSpace(m.Text) != "" {
+			th.Said = append(th.Said, weeklyLine{m.From, m.Text})
+		}
 		if len(m.Refused) > 0 && string(m.Refused) != "null" {
 			th.Refused++
 		}

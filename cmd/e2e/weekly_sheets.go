@@ -187,6 +187,10 @@ func runWeeklySheets(ctx context.Context, stdout *redacting, env func(string) st
 	if err != nil {
 		return err
 	}
+	// A proof never starts a Coach: it runs with the one the account has.
+	if chat.coach, err = coachOf(ctx, chat.cloud()); err != nil {
+		return err
+	}
 	// The tafs on the account before the run: one Coach hands over that was
 	// already there isn't this run's to archive.
 	before, _, err := testaccount.PhoneAccess(ctx, t.kiff)

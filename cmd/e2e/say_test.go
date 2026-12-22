@@ -5,6 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,11 +71,11 @@ func TestOnlyTheTafsOwnCallsSinceTheRequestAreShown(t *testing.T) {
 }
 
 func TestATafThatWaitsForAPersonEndsTheWaitAndIsSaid(t *testing.T) {
-	working := &fakeChat{threads: []weeklyThread{{Working: true, Spent: 7}}}
+	working := &fakeChat{threads: []weeklyThread{{Working: true, Spent: 7, Said: []weeklyLine{{"taf", "It waits for you."}}}}}
 	wait := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
-	spent, waiting, err := askTaf(context.Background(), working, "Pay out €60.", 10*time.Millisecond, wait)
-	if err != nil || !waiting || spent != 7 {
-		t.Fatalf("spent %d, waiting %v, %v", spent, waiting, err)
+	th, waiting, err := askTaf(context.Background(), working, "Pay out €60.", 10*time.Millisecond, wait)
+	if err != nil || !waiting || th.Spent != 7 || len(th.Said) != 1 {
+		t.Fatalf("%+v, waiting %v, %v", th, waiting, err)
 	}
 	if len(working.answers) != 0 || len(working.sent) != 0 {
 		t.Fatal("the run answered for the person")
@@ -204,6 +208,8 @@ type fakeKeys struct {
 	given int
 }
 
+func (*fakeKeys) Grants(context.Context) ([]testaccount.Grant, error) { return nil, nil }
+
 func (f *fakeKeys) Grant(context.Context, string) (testaccount.Grant, error) { return f.grant, nil }
 func (f *fakeKeys) GiveKey(context.Context, testaccount.Grant) (string, error) {
 	f.given++
@@ -276,7 +282,7 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 			t.Errorf("a secret that isn't the test stack's: %s", strings.TrimSpace(line))
 		}
 	}
-	for _, never := range []string{"pull_request", "schedule:", "push:", "set -x", "cat say.md", "PROOF_TENANT"} {
+	for _, never := range []string{"pull_request", "schedule:", "push:", "set -x", "cat say.md", "PROOF_TENANT", "SETUP_KEY"} {
 		if strings.Contains(wf, never) {
 			t.Errorf("e2e-say.yml has %q", never)
 		}
@@ -320,5 +326,123 @@ func TestTheAccountIsComparedById(t *testing.T) {
 	}
 	if sayAsFound(before, before, []testaccount.Grant{{Status: "connected"}}) == nil {
 		t.Error("a connection left behind passed")
+	}
+}
+
+// coachDesk is tafs cloud's setup route, as the app reads it, and KIFF's
+// draft route.
+type coachDesk struct {
+	start   string // GET /v1/setup before Coach exists
+	coach   string // Coach's id, once started
+	claimed string // what POST /v1/setup was sent
+	signed  int
+}
+
+func (d *coachDesk) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		b, _ := io.ReadAll(r.Body)
+		d.claimed, d.coach = string(b), "coach-1"
+	}
+	if d.coach == "" {
+		fmt.Fprintf(w, `{"setup":null%s}`, d.start)
+		return
+	}
+	fmt.Fprintf(w, `{"setup":{"id":%q}}`, d.coach)
+}
+
+func (d *coachDesk) Do(_ context.Context, _, _ string, _ any) (testaccount.Answer, error) {
+	d.signed++
+	return testaccount.Answer{Status: 201, Body: map[string]any{"id": "drf_1", "claim_secret": "claim-secret-1", "status": "confirmed"}}, nil
+}
+
+func TestCoachIsStartedAsTheAppStartsIt(t *testing.T) {
+	const alone = `{"method":"POST","path":"/v1/me/agent-drafts","body":{"agent_id":"setup","label":"Coach","no_tools":true}}`
+	start := func(talks bool, requests string) string {
+		return fmt.Sprintf(`,"start":{"talks_first":%t,"requests":[%s]}`, talks, requests)
+	}
+	for _, c := range []struct {
+		name, start, coach string
+		started, refused   bool
+	}{
+		{name: "none yet", start: start(true, alone), started: true},
+		{name: "there already", coach: "coach-0"},
+		{name: "no start offered", refused: true},
+		{name: "tools and Cards under one yes", start: start(false, alone), refused: true},
+		{name: "a second request", start: start(true, alone+","+alone), refused: true},
+		{name: "a Card in the draft", start: start(true, strings.Replace(alone, `"no_tools":true`, `"no_tools":true,"cards":[{}]`, 1)), refused: true},
+		{name: "another agent", start: start(true, strings.Replace(alone, `"setup"`, `"billing"`, 1)), refused: true},
+		{name: "another route", start: start(true, strings.Replace(alone, "agent-drafts", "agent-drafts/x/confirm", 1)), refused: true},
+	} {
+		d := &coachDesk{start: c.start, coach: c.coach}
+		srv := httptest.NewServer(d)
+		var log strings.Builder
+		out := &redacting{w: &log}
+		id, started, err := sayCoach(context.Background(), &client{Base: srv.URL, HTTP: srv.Client(), Auth: bearerAuth("s")}, d, out)
+		srv.Close()
+		if c.refused {
+			if err == nil || d.signed != 0 || d.claimed != "" {
+				t.Errorf("%s: signed %d, claimed %q, %v", c.name, d.signed, d.claimed, err)
+			}
+			continue
+		}
+		if err != nil || id == "" || started != c.started || (d.signed == 1) != c.started {
+			t.Errorf("%s: id %q, started %v, signed %d, %v", c.name, id, started, d.signed, err)
+		}
+		if fmt.Fprint(out, "claim claim-secret-1"); c.started && strings.Contains(log.String(), "claim-secret-1") {
+			t.Errorf("%s: the log can show Coach's claim: %s", c.name, log.String())
+		}
+		if c.started && d.claimed != `{"claim_secret":"claim-secret-1","draft_id":"drf_1"}` {
+			t.Errorf("%s: tafs cloud was sent %s", c.name, d.claimed)
+		}
+	}
+}
+
+// Only a connection this run's Coach asked for is approved: one that was on the
+// account before, that another agent or an account's key asked for, or that
+// isn't on it at all, is somebody else's. Whose taf it's for doesn't say who asked.
+func TestSayApprovesOnlyWhatItsCoachAskedFor(t *testing.T) {
+	grant := func(id, status, by string) testaccount.Grant {
+		var g testaccount.Grant
+		g.ID, g.Status, g.Request.Agent, g.Request.AskedBy = id, status, "setup", by
+		return g
+	}
+	account := &listedGrants{grants: []testaccount.Grant{grant("old", "disconnected", "setup")}}
+	p, err := sayStart(context.Background(), account, &plainPhone{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account.grants = append(account.grants, grant("new", "asked", "setup"), grant("another's", "asked", "billing"),
+		grant("a key's", "asked", "an account key"), grant("nobody's", "asked", ""))
+	for id, want := range map[string]bool{"new": true, "old": false, "another's": false, "a key's": false, "nobody's": false, "nowhere": false} {
+		if got, err := p.Asked(context.Background(), id); err != nil || got != want {
+			t.Errorf("%s: asked %v, %v", id, got, err)
+		}
+	}
+	account.err = errors.New("503")
+	if got, err := p.Asked(context.Background(), "new"); got || err == nil {
+		t.Errorf("unreadable connections: asked %v, %v", got, err)
+	}
+}
+
+// What was said is half of what a person got: KIFF's outcomes alone don't show
+// a taf that refused in its own words, or one that said it did what it didn't.
+func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
+	th, err := threadOf([]byte(`{"messages":[{"from":"owner","text":"Pay out €60."},{"from":"taf","text":""},{"from":"taf","text":"That isn't my job."}],
+		"components":[{"session":"s","component":{"type":"questions","title":"Which account?"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	writeChat(&out, th)
+	if want := "  owner: Pay out €60.\n  taf: That isn't my job.\n  card questions: Which account?\n"; out.String() != want {
+		t.Fatalf("got %q", out.String())
+	}
+	b, err := os.ReadFile("say.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The log is public in CI: a chat is written to the private transcript alone.
+	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 2 {
+		t.Fatalf("%d uses of writeChat, %d to the private transcript", n-1, p)
 	}
 }
