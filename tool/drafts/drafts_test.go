@@ -679,7 +679,7 @@ func TestTheDraftsToolNeverAsksForKIFFsOwnCount(t *testing.T) {
 	// It says a job is never held up for a number, where KIFF adds its own
 	// count, and what a Card asks with where it doesn't, never that KIFF adds it
 	// to every Card.
-	for _, says := range []string{"only totals the owner gave or said yes to", "a job is never held up for a number", "KIFF adds its own safety count, which you never write", "whose tools only read or make plain changes and that opens nothing"} {
+	for _, says := range []string{"only totals the owner gave or said yes to", "a job is never held up for a number", "KIFF then adds its own safety count, which you never write", "each call that moves money or can't be undone asks the owner, while reads and plain changes run", "one that opens a delete with no total of the owner's carries"} {
 		if !strings.Contains(text, says) {
 			t.Errorf("the drafts tool doesn't say %q", says)
 		}
