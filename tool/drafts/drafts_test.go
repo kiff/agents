@@ -688,3 +688,38 @@ func TestTheDraftsToolNeverAsksForKIFFsOwnCount(t *testing.T) {
 		t.Error("the drafts tool says KIFF adds its count to every Card")
 	}
 }
+
+// What KIFF says it left out of a draft's Cards goes to the call's recorded result for a run's report, never to the
+// text the model reads, so the setup model isn't steered by it; and whatever shape it comes in, the draft KIFF made is
+// submitted as before, its claim secret kept.
+func TestSubmitKeepsKIFFsSkippedFillsFromTheModel(t *testing.T) {
+	for name, skipped := range map[string]string{
+		"two fills":   `[{"card":"c1","fill":"one_per_object","condition":"no_lookup"},{"card":"c2","fill":"one_per_object","condition":"two_objects"}]`,
+		"an object":   `{"card":"c1"}`,
+		"a number id": `[{"card":1}]`,
+		"a string":    `"x"`,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(201)
+			w.Write([]byte(`{"id":"drf_1","agent_id":"agt_refunds","status":"draft","claim_secret":"kiff_claim_s3cret","fills_skipped":` + skipped + `}`))
+		}))
+		m := memory.NewDrafts()
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_refunds","label":"Refunds","cards":[{"id":"c1"}]}`))
+		srv.Close()
+		if err != nil || r.IsError {
+			t.Fatalf("%s: the submit failed: %+v %v", name, r, err)
+		}
+		if r.Text != `{"id":"drf_1","agent_id":"agt_refunds","status":"draft"}` {
+			t.Errorf("%s: the model read %s", name, r.Text)
+		}
+		if rec, _ := m.Get(context.Background(), "t1", "drf_1"); rec.Secret != "kiff_claim_s3cret" {
+			t.Errorf("%s: the claim secret wasn't kept: %+v", name, rec)
+		}
+		var got []drafts.FillSkip
+		_ = json.Unmarshal(r.FillsSkipped, &got)
+		if want := name == "two fills"; (len(got) == 2) != want || (!want && len(r.FillsSkipped) != 0) {
+			t.Errorf("%s: recorded %s", name, r.FillsSkipped)
+		}
+	}
+}

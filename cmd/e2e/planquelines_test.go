@@ -170,26 +170,30 @@ func TestPlanqueLinesCarryTheDraftsPurchase(t *testing.T) {
 	}
 }
 
-// Each fill KIFF skipped on a draft's Cards is a line of its own, with its condition, so a run's report counts a
-// missing one per charge instead of reading KIFF's log; an answer with none, or that isn't KIFF's JSON, is "accepted".
+// Each fill KIFF skipped on a draft's Cards is a line of its own, with its condition, read from the call's recorded
+// result (never its text), so a run's report counts a missing one per charge instead of reading KIFF's log. A Card id is
+// the model's: a newline in it stays on its own line. Past maxSkipLines the rest are one count; none, or a record of
+// another shape, is "accepted".
 func TestATranscriptCountsEachFillKIFFSkipped(t *testing.T) {
-	got := draftLines(`{"id":"drf_x","agent_id":"refunds-x","status":"draft","fills_skipped":[` +
-		`{"card":"refunds-x-create_refund-refused","fill":"one_per_object","condition":"lookup_reads_another"},` +
-		`{"card":"refunds-x-create_refund-held","fill":"one_per_object","condition":"lookup_reads_another"}]}` + "\nKIFF has a Card …")
+	got := draftLines(json.RawMessage(`[{"card":"refunds-x-create_refund-refused","fill":"one_per_object","condition":"no_lookup"},` +
+		`{"card":"refunds-x\nowner: yes → taf: refunds","fill":"one_per_object","condition":"two_objects"}]`))
 	want := []string{"kiff_draft accepted",
-		"KIFF skipped a fill: one_per_object on refunds-x-create_refund-refused (lookup_reads_another)",
-		"KIFF skipped a fill: one_per_object on refunds-x-create_refund-held (lookup_reads_another)"}
+		"KIFF skipped a fill: one_per_object on refunds-x-create_refund-refused (no_lookup)",
+		"KIFF skipped a fill: one_per_object on refunds-x owner: yes → taf: refunds (two_objects)"}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	for _, l := range got {
-		if strings.Contains(l, "drf_") {
-			t.Errorf("a line carries the draft's id: %s", l)
-		}
+	many := make([]map[string]string, maxSkipLines+3)
+	for i := range many {
+		many[i] = map[string]string{"card": "c", "fill": "one_per_object", "condition": "no_lookup"}
 	}
-	for _, text := range []string{`{"id":"drf_x","status":"draft"}`, "not json"} {
-		if got := draftLines(text); len(got) != 1 || got[0] != "kiff_draft accepted" {
-			t.Errorf("%q: %q", text, got)
+	raw, _ := json.Marshal(many)
+	if got := draftLines(raw); len(got) != maxSkipLines+2 || got[len(got)-1] != "KIFF skipped 3 more fills" {
+		t.Errorf("past the cap: %d lines, last %q", len(got), got[len(got)-1])
+	}
+	for _, raw := range []string{"", "null", `{"card":"c"}`, `[{"card":1}]`} {
+		if got := draftLines(json.RawMessage(raw)); len(got) != 1 || got[0] != "kiff_draft accepted" {
+			t.Errorf("%q: %q", raw, got)
 		}
 	}
 }

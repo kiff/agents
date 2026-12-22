@@ -131,6 +131,9 @@ type Result struct {
 	// tafs can find this call from its Record (kiff/tafs#167). Empty for a
 	// tool that isn't KIFF's, or a gateway that doesn't say.
 	Invocation string `json:"invocation,omitempty"`
+	// FillsSkipped is what KIFF said it left out of a submitted draft's Cards (the kiff_draft tool's, drafts.FillSkip
+	// as JSON): kept in the call's recorded result for a run's report, never in Text, so the model doesn't read it.
+	FillsSkipped json.RawMessage `json:"fills_skipped,omitempty"`
 	// Resource is what the call acts on (a payment's id), when KIFF names
 	// the argument its Card scopes on: kept apart from the result, as the
 	// run's call_ref, so the Record can name it after the run (kiff/tafs#167).

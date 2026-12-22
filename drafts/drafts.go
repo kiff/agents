@@ -32,8 +32,8 @@ type Draft struct {
 	// secret.
 	Revision bool `json:"revision,omitempty"`
 	// FillsSkipped are the fills KIFF tried on the draft's Cards and left out, each with why (KIFF's fills_skipped):
-	// a run's report counts them, so a missing fill is a line, never a read of KIFF's log.
-	FillsSkipped []FillSkip `json:"fills_skipped,omitempty"`
+	// for a run's record alone. Never in the draft's JSON, which is what the model reads of a submit.
+	FillsSkipped []FillSkip `json:"-"`
 }
 
 // FillSkip is one fill KIFF left out of a draft's Card: the Card's id, the fill (one_per_object) and its condition.

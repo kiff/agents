@@ -87,9 +87,15 @@ func (c *Client) Submit(ctx context.Context, key string, body json.RawMessage) (
 	var out struct {
 		drafts.Draft
 		ClaimSecret string `json:"claim_secret"`
+		// Skipped is read apart, and only where it decodes: KIFF has made the draft by now, so a fills_skipped of
+		// another shape never fails the submit (its claim secret is sent once).
+		Skipped json.RawMessage `json:"fills_skipped"`
 	}
 	if err := c.do(ctx, http.MethodPost, "/v1/me/agent-drafts", key, body, &out); err != nil {
 		return drafts.Draft{}, "", err
+	}
+	if json.Unmarshal(out.Skipped, &out.Draft.FillsSkipped) != nil {
+		out.Draft.FillsSkipped = nil
 	}
 	return out.Draft, out.ClaimSecret, nil
 }

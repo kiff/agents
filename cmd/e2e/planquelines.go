@@ -76,7 +76,7 @@ func planqueLines(e session.Event, actions map[string]string) []string {
 				return []string{b.Tool + " refused: " + oneLine(b.Text)}
 			}
 			if b.Tool == "kiff_draft" {
-				return draftLines(b.Text)
+				return draftLines(b.FillsSkipped)
 			}
 			return nil
 		}
@@ -266,17 +266,24 @@ func setFields(raw json.RawMessage) json.RawMessage {
 	return b
 }
 
+// maxSkipLines caps the lines one draft's skipped fills write, the rest counted in one line.
+const maxSkipLines = 20
+
 // draftLines is a kiff_draft answer as the transcript keeps it: accepted, then each fill KIFF skipped on its Cards
-// (drafts.Draft.FillsSkipped), one line apiece with its condition, so a report counts them.
-func draftLines(text string) []string {
+// (the result's recorded FillsSkipped, never its text), one line apiece with its condition, so a report counts them.
+// Each name is one line (oneLine): a Card's id is the model's, echoed back by KIFF.
+func draftLines(skipped json.RawMessage) []string {
 	lines := []string{"kiff_draft accepted"}
-	first, _, _ := strings.Cut(text, "\n")
-	var d drafts.Draft
-	if json.Unmarshal([]byte(first), &d) != nil {
+	var fills []drafts.FillSkip
+	if json.Unmarshal(skipped, &fills) != nil {
 		return lines
 	}
-	for _, s := range d.FillsSkipped {
-		lines = append(lines, fmt.Sprintf("KIFF skipped a fill: %s on %s (%s)", s.Fill, s.Card, s.Condition))
+	for i, s := range fills {
+		if i == maxSkipLines {
+			lines = append(lines, fmt.Sprintf("KIFF skipped %d more fills", len(fills)-maxSkipLines))
+			break
+		}
+		lines = append(lines, fmt.Sprintf("KIFF skipped a fill: %s on %s (%s)", oneLine(s.Fill), oneLine(s.Card), oneLine(s.Condition)))
 	}
 	return lines
 }

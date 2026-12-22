@@ -420,7 +420,11 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			text += fmt.Sprintf("\nKIFF has a Card with the id %s that this agent doesn't hold alone and in force, so the draft names it under the agent's name (%s-…): "+
 				"a new Card, not a revision of that one.", strings.Join(renamed, ", "), in.AgentID)
 		}
-		return tool.Result{Text: text}, nil
+		res := tool.Result{Text: text}
+		if len(d.FillsSkipped) > 0 {
+			res.FillsSkipped, _ = json.Marshal(d.FillsSkipped)
+		}
+		return res, nil
 	}
 }
 
