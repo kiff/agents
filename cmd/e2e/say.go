@@ -360,7 +360,7 @@ type sayAccount interface {
 // sayStart gives the phone a run signs with, and it's the only way to one. It
 // refuses an account that has a connection already, or whose connections can't
 // be read: the taf could call with it.
-func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone) (*sayPhone, error) {
+func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone, goOn bool) (*sayPhone, error) {
 	gs, err := account.Grants(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("-say: the account's connections couldn't be read, so nothing was started: %w", err)
@@ -368,9 +368,11 @@ func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone) (*sayP
 	if n := sayConnected(gs); n > 0 {
 		return nil, fmt.Errorf("-say: the account already has %d connection(s): nothing was started", n)
 	}
+	// Going on with a chat, what still waits there from before is the run's to
+	// answer too: Asked wants Coach's agent behind it all the same.
 	there := map[string]bool{}
 	for _, g := range gs {
-		there[g.ID] = true
+		there[g.ID] = !goOn || g.Status != "pending"
 	}
 	return &sayPhone{weeklyPhone: calls, keys: account, there: there}, nil
 }
@@ -439,7 +441,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	owner.Phone.VendorKey = t.phone.VendorKey
 	t.kiff, t.phone = owner.KIFF, owner.Phone
 	// With nothing connected before it, the taf can call only what this run connects.
-	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t})
+	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t}, plan.GoOn)
 	if err != nil {
 		return err
 	}
