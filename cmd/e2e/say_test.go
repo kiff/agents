@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,12 +157,15 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	signIn.Request.Kind = "mcp"
 	realCard := payment("amount")
 	realCard.Fixed = nil
+	receipt := payment("amount")
+	receipt.Fixed["receipt_email"] = "someone@example.com"
 	for name, g := range map[string]testaccount.Grant{
 		"a mail app": mail, "a host that only starts like Stripe's": near, "a sign-in": signIn, "no tool": sandbox(),
 		"a delete":                          sandbox(read, testaccount.GrantTool{Tool: "DeleteCustomersCustomer"}),
 		"a payment that can reach a person": sandbox(payment("amount", "receipt_email")),
 		"a payment with no amount":          sandbox(payment()),
 		"a payment on any card":             sandbox(realCard),
+		"a payment that fixes a receipt":    sandbox(receipt),
 	} {
 		plain := &plainPhone{}
 		p := &sayPhone{weeklyPhone: plain, keys: &fakeKeys{grant: g}}
@@ -264,5 +268,42 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 	}
 	if strings.Count(wf, "inputs.") != 1 {
 		t.Error("an input is used outside the environment")
+	}
+}
+
+type listedGrants struct {
+	fakeKeys
+	grants []testaccount.Grant
+	err    error
+}
+
+func (l listedGrants) Grants(context.Context) ([]testaccount.Grant, error) { return l.grants, l.err }
+
+func TestARunDoesntStartOnAnAccountWithAConnection(t *testing.T) {
+	ended := testaccount.Grant{Status: "disconnected"}
+	if p, err := sayStart(context.Background(), &listedGrants{grants: []testaccount.Grant{ended}}, &plainPhone{}); err != nil || p == nil {
+		t.Fatal(err)
+	}
+	for name, l := range map[string]*listedGrants{
+		"a mail connection already there": {grants: []testaccount.Grant{ended, {Status: "connected"}}},
+		"one that lists its tools":        {grants: []testaccount.Grant{{Status: "listed"}}},
+		"connections that can't be read":  {err: errors.New("503")},
+	} {
+		if p, err := sayStart(context.Background(), l, &plainPhone{}); p != nil || err == nil || !strings.Contains(err.Error(), "nothing was started") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestTheAccountIsComparedById(t *testing.T) {
+	before := map[string]bool{"agt_a": true, "agt_b": true}
+	if err := sayAsFound(before, map[string]bool{"agt_b": true, "agt_a": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if sayAsFound(before, map[string]bool{"agt_a": true, "agt_new": true}, nil) == nil {
+		t.Error("another agent in the place of one that was there passed, the count being the same")
+	}
+	if sayAsFound(before, before, []testaccount.Grant{{Status: "connected"}}) == nil {
+		t.Error("a connection left behind passed")
 	}
 }

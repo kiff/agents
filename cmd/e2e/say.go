@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -92,6 +93,10 @@ var sayOps = []string{"GetDisputes", "GetDisputesDispute", "GetPaymentIntents", 
 
 const sayPayment = "PostPaymentIntents"
 
+// sayFixed are the only values a payment may fix: none of them names a person.
+var sayFixed = []string{"payment_method", "currency", "confirm", "automatic_payment_methods",
+	"automatic_payment_methods.enabled", "automatic_payment_methods.allow_redirects"}
+
 // sayConnection refuses any connection but the Stripe sandbox's, by key, with
 // sayOps alone. The payment leaves the taf its amount and nothing else, on
 // Stripe's own test card: receipt_email or shipping would reach a person.
@@ -112,6 +117,11 @@ func sayConnection(g testaccount.Grant) error {
 		}
 		if _, amount := t.Arguments["amount"]; !amount || len(t.Arguments) != 1 || t.Fixed["payment_method"] != "pm_card_visa" {
 			return errors.New("-say takes a payment only with its amount left to the taf, on Stripe's test card: nothing was approved")
+		}
+		for k := range t.Fixed {
+			if !slices.Contains(sayFixed, k) {
+				return fmt.Errorf("-say doesn't take a payment that fixes %s: nothing was approved", k)
+			}
 		}
 	}
 	return nil
@@ -247,6 +257,35 @@ func sayConnected(gs []testaccount.Grant) int {
 	return n
 }
 
+// sayAccount is the test account's phone (testaccount.Phone).
+type sayAccount interface {
+	sayKeys
+	Grants(ctx context.Context) ([]testaccount.Grant, error)
+}
+
+// sayStart gives the phone a run signs with, and it's the only way to one. It
+// refuses an account that has a connection already, or whose connections can't
+// be read: the taf could call with it.
+func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone) (*sayPhone, error) {
+	gs, err := account.Grants(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("-say: the account's connections couldn't be read, so nothing was started: %w", err)
+	}
+	if n := sayConnected(gs); n > 0 {
+		return nil, fmt.Errorf("-say: the account already has %d connection(s): nothing was started", n)
+	}
+	return &sayPhone{weeklyPhone: calls, keys: account}, nil
+}
+
+// sayAsFound says whether the account holds exactly the agents it held
+// before the run, by id, and no connection.
+func sayAsFound(before, after map[string]bool, left []testaccount.Grant) error {
+	if !maps.Equal(before, after) || sayConnected(left) != 0 {
+		return errors.New("the account isn't as the run found it")
+	}
+	return nil
+}
+
 func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdout *redacting, env func(string) string) (retErr error) {
 	if env("E2E_STACK") != "test" {
 		return errors.New("-say runs on the test stack alone: E2E_STACK=test")
@@ -289,14 +328,10 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		return err
 	}
 	// With nothing connected before it, the taf can call only what this run connects.
-	held, err := t.phone.Grants(ctx)
+	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t})
 	if err != nil {
 		return err
 	}
-	if n := sayConnected(held); n > 0 {
-		return fmt.Errorf("-say: the account already has %d connection(s): nothing was started", n)
-	}
-	phone := &sayPhone{weeklyPhone: liveWeeklyPhone{t: t}, keys: t.phone}
 	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8}
 	var r weeklyResult
 	defer func() {
@@ -318,9 +353,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return
 		}
 		fmt.Fprintf(stdout, "  the account: %d agents before, %d after; %d connections after\n", len(before), len(after), sayConnected(left))
-		if len(after) != len(before) || sayConnected(left) != 0 {
-			retErr = errors.Join(retErr, errors.New("the account isn't as the run found it"))
-		}
+		retErr = errors.Join(retErr, sayAsFound(before, after, left))
 	}()
 	fmt.Fprintf(stdout, "== said: %s\n", plan.Say)
 	r, err = driveCoach(ctx, chat, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
