@@ -165,7 +165,7 @@ func TestADraftRenamesOnlyTheCardsKIFFRefused(t *testing.T) {
 
 	// An improvement for an agent holding "reads" that names "reads" keeps "reads": KIFF revises it.
 	r := submit("agt_refunds", `[{"id":"reads","subject":"agt_refunds","aggregates":[{"quantity":"count","limit":20,"window":"rolling_7d"}]}]`)
-	if r.IsError || r.Text != `{"id":"drf_r","agent_id":"agt_refunds","status":"draft","revision":true}` ||
+	if r.IsError || !strings.HasPrefix(r.Text, `{"id":"drf_r","agent_id":"agt_refunds","status":"draft","revision":true}`+"\n") || strings.Contains(r.Text, "a new Card") ||
 		!slices.Equal(sent, []string{asSent(t, "agt_refunds", `[{"id":"reads","subject":"agt_refunds","aggregates":[{"quantity":"count","limit":20,"window":"rolling_7d"}]}]`)}) {
 		t.Fatalf("the revision: %+v, sent %q", r, sent)
 	}
@@ -709,6 +709,7 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 		"two wait": {[]tool.GrantTools{conn("g1", "Google Drive", "pending"), conn("g2", "Google Sheets", "pending")}, nil,
 			`(g1 Google Drive, g2 Google Sheets), each once: all but the last with no draft, and the last with draft "drf_1"`},
 		"one signed in with no tools asked": {[]tool.GrantTools{conn("g0", "Google Sheets", "listed"), conn("g1", "Google Drive", "connected")}, nil, `approval {grant: "g1", draft: "drf_1"}, once.`},
+		"no app":                            {nil, nil, `approval {draft: "drf_1"}, with no grant: this taf has no app.`},
 		"none live":                         {[]tool.GrantTools{conn("g1", "Google Drive", "disconnected")}, nil, ""},
 		"planque can't be read":             {nil, errors.New("down"), ""},
 	} {
@@ -726,11 +727,54 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 		}
 		text := r.Text
 		// The yes alone makes no taf: Coach hears what does.
-		if c.want != "" && !strings.HasSuffix(text, "Once it's approved, show the result with this draft: the taf, or its new version, isn't made before.") {
+		if c.want != "" && !strings.HasSuffix(text, "Once it's approved, show the result with this draft: the taf isn't made before.") {
 			t.Errorf("%s: what comes after the yes: %s", name, text)
 		}
 		if c.want == "" && strings.Contains(text, "approval") || !strings.Contains(text, c.want) || !strings.Contains(text, `"id":"drf_1"`) {
 			t.Errorf("%s: %s", name, text)
 		}
+	}
+}
+
+// An improvement's draft revises the Cards its taf runs on now, so its answer never names an approval: the owner confirms
+// it when they switch to the new version. KIFF says which it is (revision), whatever connections the taf has.
+func TestADraftThatRevisesCardsInForceNamesNoApproval(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(201)
+		w.Write([]byte(`{"id":"drf_2","agent_id":"receipts-x","status":"draft","revision":true}`))
+	}))
+	defer srv.Close()
+	for _, status := range []string{"connected", "pending"} {
+		m := memory.NewDrafts()
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+		tl.CheckGrants(lists{all: []tool.GrantTools{{ID: "g1", Vendor: "Google Drive", Status: status, Names: []string{"read_g1"}}}})
+		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"receipts-x","label":"Receipts","cards":[{"id":"c0","grants":[{"action":"read_g1"}]}]}`))
+		if err != nil || r.IsError {
+			t.Fatalf("%s: %+v %v", status, r, err)
+		}
+		if strings.Contains(r.Text, "approval {") || !strings.Contains(r.Text, "it gets no approval here: its owner confirms it when they switch to the new version. Next: the result, with improves and this draft.") {
+			t.Errorf("%s: %s", status, r.Text)
+		}
+	}
+}
+
+// noApp is a planque that holds no connection for the agent, and says so.
+type noApp struct{ lists }
+
+func (noApp) AgentHolds(context.Context, string) (bool, error) { return false, nil }
+
+// A taf with no app is drafted with no Card, and its answer names an approval too: its draft alone, with no connection.
+func TestADoorOnlyTafsAnswerNamesItsDraftAlone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(201)
+		w.Write([]byte(`{"id":"drf_3","agent_id":"mail-echo","status":"draft","claim_secret":"kiff_claim_s"}`))
+	}))
+	defer srv.Close()
+	m := memory.NewDrafts()
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+	tl.CheckGrants(noApp{})
+	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[]}`))
+	if err != nil || r.IsError || !strings.Contains(r.Text, `approval {draft: "drf_3"}, with no grant: this taf has no app. Once it's approved, show the result with this draft`) {
+		t.Fatalf("%+v %v", r, err)
 	}
 }
