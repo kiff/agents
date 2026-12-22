@@ -41,7 +41,22 @@ type sayPlan struct {
 	// Card one after the other. Without it the run plays the phone, which signs
 	// them at once.
 	Computer bool `json:"computer"`
+	// Start taps Start on the finished taf's card, before anything is asked of
+	// it. A tap that's refused is made again, on the card as it then reads,
+	// until the taf starts or startWait is over: what it lacked may come.
+	Start bool `json:"start"`
+	// Yes approves, once each, the calls KIFF holds for the person's yes while
+	// the taf does what it's asked. Without it, a held call is left waiting.
+	Yes bool `json:"yes"`
 }
+
+// chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
+func (p sayPlan) chat(job weeklyJob, maxCost float64) weeklyFamily {
+	return weeklyFamily{Name: "say", Ask: p.Say, Fact: p.Fact, Job: job, CapUSD: maxCost, MaxTurn: 8, Answer: p.Answer, GoesOn: p.GoOn, InWords: true}
+}
+
+// startWait is how long a refused Start is tried again for.
+const startWait = 10 * time.Minute
 
 func readSayPlan(b []byte) (sayPlan, error) {
 	var p sayPlan
@@ -110,13 +125,18 @@ var sayOps = []string{"GetDisputes", "GetDisputesDispute", "GetPaymentIntents", 
 
 const sayPayment = "PostPaymentIntents"
 
+// sayLeft is what a payment may leave to the taf, as planque serves one. With
+// a restricted key in test mode (sayKey) no card is a real one, and none of
+// these sends a person anything: a receipt's address and a shipping address do.
+var sayLeft = []string{"amount", "customer", "description", "metadata", "payment_method", "statement_descriptor_suffix"}
+
 // sayFixed are the only values a payment may fix: none of them names a person.
 var sayFixed = []string{"payment_method", "currency", "confirm", "automatic_payment_methods",
 	"automatic_payment_methods.enabled", "automatic_payment_methods.allow_redirects"}
 
 // sayConnection refuses any connection but the Stripe sandbox's, by key, with
-// sayOps alone. The payment leaves the taf its amount and nothing else, on
-// Stripe's own test card: receipt_email or shipping would reach a person.
+// sayOps alone. The payment leaves the taf its amount, and besides it only what
+// reaches nobody (sayLeft): receipt_email or shipping would.
 func sayConnection(g testaccount.Grant) error {
 	u, err := url.Parse(g.Request.Server)
 	if err != nil || u.Scheme != "https" || u.Host != "api.stripe.com" || g.Request.Kind != "api_key" {
@@ -132,8 +152,13 @@ func sayConnection(g testaccount.Grant) error {
 		if t.Tool != sayPayment {
 			continue
 		}
-		if _, amount := t.Arguments["amount"]; !amount || len(t.Arguments) != 1 || t.Fixed["payment_method"] != "pm_card_visa" {
-			return errors.New("-say takes a payment only with its amount left to the taf, on Stripe's test card: nothing was approved")
+		if _, amount := t.Arguments["amount"]; !amount {
+			return errors.New("-say takes a payment only with its amount left to the taf: nothing was approved")
+		}
+		for a := range t.Arguments {
+			if !slices.Contains(sayLeft, a) {
+				return fmt.Errorf("-say doesn't take a payment that leaves %s to the taf: nothing was approved", a)
+			}
 		}
 		for k := range t.Fixed {
 			if !slices.Contains(sayFixed, k) {
@@ -421,6 +446,26 @@ func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone, goOn b
 	return &sayPhone{weeklyPhone: calls, keys: account, there: there}, nil
 }
 
+// forgetAsks takes away what Coach asked for in earlier runs and nobody gave: Coach offers to go on with it, and a new
+// person has none. Only on the test stack's own account (sayPin), and never a connection somebody gave.
+func forgetAsks(ctx context.Context, account sayAccount, disconnect func(ctx context.Context, grant string) error) (int, error) {
+	gs, err := account.Grants(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, g := range gs {
+		if g.Status != "pending" || g.Request.AskedBy != testaccount.SetupAgentID {
+			continue
+		}
+		if err := disconnect(ctx, g.ID); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
 // Asked says whether this run's Coach asked for a connection: it's on the
 // account now, as the phone sees it, wasn't when the run started, and Coach's
 // agent is the one that asked. Coach's own key is tafs cloud's, so the run
@@ -503,6 +548,15 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if started {
 		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
 	}
+	if !plan.GoOn {
+		n, err := forgetAsks(ctx, t.phone, t.phone.Disconnect)
+		if err != nil {
+			return fmt.Errorf("-say: what earlier runs asked for couldn't be taken away: %w", err)
+		}
+		if n > 0 {
+			fmt.Fprintf(stdout, "  %d connection(s) that earlier runs asked for and nobody gave: taken away\n", n)
+		}
+	}
 	var talk weeklyChat = chat
 	if plan.GoOn {
 		if talk, err = goOn(ctx, chat, chat.cloud(), chat.coach, plan.Say); err != nil {
@@ -520,7 +574,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		chat.can = keyAndCardCan
 		fmt.Fprintln(stdout, "  played on a phone: a key and its Card are signed at once")
 	}
-	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8, Answer: plan.Answer, GoesOn: plan.GoOn}
+	f := plan.chat(phone.shown, maxCost)
 	var r weeklyResult
 	defer func() {
 		clean := context.WithoutCancel(ctx)
@@ -576,7 +630,19 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	// The requests are made all the same: what the taf does is worth seeing either way.
 	kept := plan.Answer.check(stdout, private, r.Told, r.Chat, cards)
-	taf := &liveWeeklyChat{t: t, coach: r.Taf}
+	if plan.Start {
+		if err := tapStart(ctx, talk, r.Session, startWait, pollWait(5*time.Second), stdout); err != nil {
+			return err
+		}
+	}
+	if len(plan.Then) == 0 {
+		return kept
+	}
+	id, err := finishedTaf(ctx, talk, r.Session, r.Taf, startWait, pollWait(5*time.Second))
+	if err != nil {
+		return err
+	}
+	taf := &liveWeeklyChat{t: t, coach: id}
 	left := int64(maxCost*1e6) - r.Spent
 	for _, ask := range plan.Then {
 		if left <= 0 {
@@ -588,6 +654,16 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return fmt.Errorf("asking the taf %q: %w", ask, err)
 		}
 		left -= th.Spent
+		if plan.Yes {
+			yes := heldCalls{list: t.held, answer: t.answerHold}
+			n, err := yes.approve(ctx, r.Taf, 3*time.Minute, pollWait(5*time.Second))
+			if n > 0 {
+				fmt.Fprintf(stdout, "  %d call(s) waited for a yes, and got one\n", n)
+			}
+			if err != nil {
+				return fmt.Errorf("the yes to a held call of %q: %w", ask, err)
+			}
+		}
 		a, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/activity?limit=100", nil)
 		if err != nil {
 			return err
@@ -679,5 +755,81 @@ func writeAsked(log, private io.Writer, ask string, calls []sayCall, waiting boo
 	}
 	if waiting {
 		fmt.Fprintln(log, "    the taf hadn't finished when the wait ended")
+	}
+}
+
+// finishedTaf is the id of the taf Coach handed over, by its name at KIFF: tafs cloud says it on the card's answer,
+// a moment after the card is shown.
+func finishedTaf(ctx context.Context, chat weeklyChat, session, agent string, within time.Duration, wait func(context.Context) error) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	for {
+		th, err := chat.Thread(ctx, session)
+		if err == nil {
+			for _, c := range th.Cards {
+				if c.Session == session && c.Card.Type == "result" && c.Card.Taf != nil && c.Card.Taf.Agent == agent && c.TafID != "" {
+					return c.TafID, nil
+				}
+			}
+			err = wait(ctx)
+		}
+		if err != nil {
+			return "", fmt.Errorf("the taf Coach handed over was never set up: %w", err)
+		}
+	}
+}
+
+// startOption is the Start of a card that starts a taf, as tafs cloud serves
+// it: "start", or "start:" and what the card names. Empty on any other card.
+func startOption(c component) string {
+	if c.Type != "confirm" {
+		return ""
+	}
+	for _, o := range c.Options {
+		if o.Value == "start" || strings.HasPrefix(o.Value, "start:") {
+			return o.Value
+		}
+	}
+	return ""
+}
+
+// tapStart is the person's tap on the new taf's Start card. The card's words
+// are tafs cloud's own, so they're said as they read, and so is why a tap was
+// refused; each once, until it changes. The card is read again before every tap.
+func tapStart(ctx context.Context, chat weeklyChat, session string, within time.Duration, wait func(context.Context) error, log io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	said := map[string]bool{}
+	say := func(line string) {
+		if !said[line] {
+			said[line] = true
+			fmt.Fprintln(log, line)
+		}
+	}
+	var last error
+	for {
+		th, err := settled(ctx, chat, session, wait)
+		if err == nil {
+			card := component{}
+			for _, c := range th.Cards {
+				if c.Session == session && !c.Answered && startOption(c.Card) != "" {
+					card = c.Card
+				}
+			}
+			last = errors.New("Coach showed no card to start the taf")
+			if card.ID != "" {
+				say("  the Start card: " + card.Text)
+				b, _ := json.Marshal(startOption(card))
+				if last = chat.Answer(ctx, card.ID, b, session); last == nil {
+					fmt.Fprintln(log, "  started")
+					return nil
+				}
+				say("  the tap was refused: " + last.Error())
+			}
+			err = wait(ctx)
+		}
+		if err != nil {
+			return fmt.Errorf("the taf didn't start: %w", errors.Join(last, err))
+		}
 	}
 }

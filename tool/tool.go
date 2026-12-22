@@ -27,6 +27,9 @@ type Granted interface {
 // GrantTools is one of an agent's grants as planque lists it for the setup
 // agent: its status, and the KIFF name of each of its tools.
 type GrantTools struct {
+	// ID is planque's id for the connection, and Vendor the app it's for.
+	ID     string
+	Vendor string
 	Status string
 	Names  []string
 }

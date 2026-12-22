@@ -55,7 +55,7 @@ func TestTheSheetsDryRunStopsAtTheCardAndNeverApprovesIt(t *testing.T) {
 		t.Fatalf("the dry run approved the card: %s %q", phone.approved, phone.confirmed)
 	}
 	// A question asked in words counts too, answered with the owner's one fact.
-	chat = &fakeChat{threads: []weeklyThread{{}, {Cards: []weeklyThreadCard{sheetsCard("g1")}}}}
+	chat = &fakeChat{threads: []weeklyThread{coachAsks, {Cards: []weeklyThreadCard{sheetsCard("g1")}}}}
 	if r, err = driveToCard(context.Background(), chat, phone, weeklySheets, noWait); err != nil || r.Questions != 1 || chat.sent[0] != weeklySheets.Fact {
 		t.Fatalf("result %+v, err %v, sent %q", r, err, chat.sent)
 	}
