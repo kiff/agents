@@ -177,8 +177,8 @@ type runView struct {
 	Follows string     `json:"follows,omitempty"`
 	Status  run.Status `json:"status"`
 	Stop    string     `json:"stop,omitempty"`
-	// StopWhy is "allowance" where cost_cap was what KIFF held for the run, on an
-	// account with no plan (run.Run.StopWhy).
+	// StopWhy is "allowance_share" or "allowance_used" where cost_cap was what KIFF
+	// held for the run, on an account with no plan (run.Run.StopWhy).
 	StopWhy string `json:"stop_why,omitempty"`
 	Refusal string `json:"refusal,omitempty"`
 	Output  string `json:"output,omitempty"`

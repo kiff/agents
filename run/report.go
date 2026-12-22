@@ -31,8 +31,11 @@ var UsageWaits = [...]time.Duration{5 * time.Minute, 20 * time.Minute, time.Hour
 
 // Reported reports whether a run as r is reported: it ended, having used AI.
 // One that used none (refused before its first turn) isn't counted, so it
-// isn't reported.
-func Reported(r Run) bool { return r.Status.Final() && r.Cost > 0 }
+// isn't reported, unless KIFF holds money for it (model.Plan.RunMicroUSD): its
+// report is what lets that go.
+func Reported(r Run) bool {
+	return r.Status.Final() && (r.Cost > 0 || r.Plan.RunMicroUSD > 0)
+}
 
 // Put is Runs.Put, then the report when next has just ended.
 func (rp Reporting) Put(ctx context.Context, prev, next Run) error {

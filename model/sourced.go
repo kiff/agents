@@ -95,6 +95,9 @@ type Plan struct {
 	// for it: an account with no plan, whose runs share one allowance. 0: KIFF
 	// holds nothing, and the run's own cap stands.
 	RunMicroUSD int64 `json:"run_micro_usd,omitempty"`
+	// RunLast: that's all the allowance had left, so a run that reaches it has
+	// used it up. Without it, the run has only reached its own share.
+	RunLast bool `json:"run_last,omitempty"`
 }
 
 // The plans' kinds, as KIFF names them (its balance's kind).

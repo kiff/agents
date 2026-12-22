@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -23,18 +24,19 @@ import (
 const AllowanceKept = time.Minute
 
 // Allowance asks KIFF whether a new run of the key's agent may start: GET
-// /v1/me/credits/allowance with the agent's own key. It answers whether,
+// /v1/me/credits/allowance with the agent's own key, and the run's id, which KIFF
+// holds money under on an account with no plan until the run's report. It answers whether,
 // and why not: KIFF's code (credits_used_up, limit_reached or no_plan), and
 // the account's plan as KIFF says it ("ai"), for its share of Bedrock's day
 // (model.DailyCap.Share). Any other answer is an error, a 404 included, and
 // the key never appears in one: the route is KIFF's, so a 404 is a KIFF
 // fault, never a run let through unchecked. A plan KIFF doesn't say, or
 // says in a way not read here, is the zero Plan: the flat share.
-func Allowance(ctx context.Context, hc *http.Client, apiURL, key string) (allowed bool, why string, plan model.Plan, err error) {
+func Allowance(ctx context.Context, hc *http.Client, apiURL, key, run string) (allowed bool, why string, plan model.Plan, err error) {
 	if hc == nil {
 		hc = http.DefaultClient
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(apiURL, "/")+"/v1/me/credits/allowance", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(apiURL, "/")+"/v1/me/credits/allowance?run="+url.QueryEscape(run), nil)
 	if err != nil {
 		return false, "", plan, fmt.Errorf("kiff: allowance: %w", err)
 	}
@@ -57,6 +59,7 @@ func Allowance(ctx context.Context, hc *http.Client, apiURL, key string) (allowe
 		} `json:"ai"`
 		// Left is the most this run may cost, held for it.
 		Left *int64 `json:"left_micro_usd"`
+		Last bool   `json:"last"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil || out.Allowed == nil || (!*out.Allowed && out.Why == "") {
 		return false, "", plan, errors.New("kiff: allowance: not an answer KIFF gives")
@@ -77,7 +80,7 @@ func Allowance(ctx context.Context, hc *http.Client, apiURL, key string) (allowe
 		if *out.Left <= 0 {
 			return false, "", model.Plan{}, errors.New("kiff: allowance: not an answer KIFF gives")
 		}
-		plan.RunMicroUSD = *out.Left
+		plan.RunMicroUSD, plan.RunLast = *out.Left, out.Last
 	}
 	return *out.Allowed, out.Why, plan, nil
 }
@@ -85,7 +88,7 @@ func Allowance(ctx context.Context, hc *http.Client, apiURL, key string) (allowe
 // AllowanceChecker is the runtime's runner.Runner.Allowance: it asks KIFF
 // with the agent's own key, and keeps an allowed answer for AllowanceKept
 // per agent. now is the clock; nil, the system's.
-func AllowanceChecker(agents registry.Agents, secrets registry.Secrets, hc *http.Client, apiURL string, now func() time.Time) func(ctx context.Context, tenant, agent string) (bool, string, model.Plan, error) {
+func AllowanceChecker(agents registry.Agents, secrets registry.Secrets, hc *http.Client, apiURL string, now func() time.Time) func(ctx context.Context, tenant, agent, run string) (bool, string, model.Plan, error) {
 	if now == nil {
 		now = time.Now
 	}
@@ -97,7 +100,7 @@ func AllowanceChecker(agents registry.Agents, secrets registry.Secrets, hc *http
 		mu      sync.Mutex
 		allowed = map[string]kept{} // tenant|agent → until when an allowed answer holds, with its plan
 	)
-	return func(ctx context.Context, tenant, agent string) (bool, string, model.Plan, error) {
+	return func(ctx context.Context, tenant, agent, run string) (bool, string, model.Plan, error) {
 		k := tenant + "|" + agent
 		mu.Lock()
 		was, ok := allowed[k]
@@ -115,7 +118,7 @@ func AllowanceChecker(agents registry.Agents, secrets registry.Secrets, hc *http
 		if err != nil {
 			return false, "", model.Plan{}, fmt.Errorf("kiff: allowance: the agent's KIFF key: %v", err)
 		}
-		ok, why, plan, err := Allowance(ctx, hc, apiURL, key)
+		ok, why, plan, err := Allowance(ctx, hc, apiURL, key, run)
 		if err != nil || !ok || plan.RunMicroUSD > 0 {
 			// What KIFF holds is one run's: the next one asks for its own.
 			return ok, why, plan, err

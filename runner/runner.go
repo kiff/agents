@@ -150,7 +150,8 @@ type Runner struct {
 	// answering fails the start, as any KIFF outage does. Nil asks nothing.
 	// It also says the account's plan, which the run keeps (run.Run.Plan) for
 	// its share of Bedrock's day (model.DailyCap.Share).
-	Allowance func(ctx context.Context, tenant, agent string) (allowed bool, why string, plan model.Plan, err error)
+	// run is the run's id, which an account with no plan has money held under.
+	Allowance func(ctx context.Context, tenant, agent, run string) (allowed bool, why string, plan model.Plan, err error)
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// NextFiring, when set, is when the schedule that started a run fires
@@ -249,23 +250,6 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			return run.Run{}, err
 		}
 	}
-	// No new run starts while the account's tafs wait for credits; a run
-	// already going finishes. KIFF's answer is the agent's: Coach's within
-	// its fair use goes on.
-	var plan model.Plan
-	if rn.Allowance != nil {
-		ok, why, p, err := rn.Allowance(ctx, s.Tenant, s.Agent)
-		plan = p
-		if err != nil {
-			if rn.Log != nil {
-				rn.Log.Warn("KIFF didn't say whether a run may start", logsafe.Attr(err))
-			}
-			return run.Run{}, server.KIFFUnanswered("KIFF didn't say whether a run may start")
-		}
-		if !ok {
-			return run.Run{}, &server.CreditsRefusal{Why: why}
-		}
-	}
 	// A person's files, theirs and unsent, read back and checked before
 	// anything is stored: a file that isn't what was declared stops here.
 	var files []attach.Attachment
@@ -292,6 +276,28 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	// nothing starts.
 	if err := d.CheckSessionSkills(s.Skills); err != nil {
 		return run.Run{}, err
+	}
+	// No new run starts while the account's tafs wait for credits; a run
+	// already going finishes. KIFF's answer is the agent's: Coach's within
+	// its fair use goes on. Asked once the start itself is known to be good:
+	// with no plan, a yes holds money for the run until it reports.
+	id := s.ID
+	if id == "" {
+		id = run.NewID()
+	}
+	var plan model.Plan
+	if rn.Allowance != nil {
+		ok, why, p, err := rn.Allowance(ctx, s.Tenant, s.Agent, id)
+		plan = p
+		if err != nil {
+			if rn.Log != nil {
+				rn.Log.Warn("KIFF didn't say whether a run may start", logsafe.Attr(err))
+			}
+			return run.Run{}, server.KIFFUnanswered("KIFF didn't say whether a run may start")
+		}
+		if !ok {
+			return run.Run{}, &server.CreditsRefusal{Why: why}
+		}
 	}
 	opened := false // a session Start opens is removed again if the run can't be stored
 	if s.Session == "" {
@@ -366,9 +372,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	if trial {
 		r.Draft = s.Draft
 	}
-	if s.ID != "" {
-		r.ID = s.ID
-	}
+	r.ID = id
 	if err := rn.Runs.Create(ctx, r); err != nil {
 		if opened {
 			if derr := rn.Sessions.Delete(context.WithoutCancel(ctx), s.Tenant, s.Session); derr != nil {
@@ -1141,7 +1145,7 @@ type execution struct {
 	// lapsedNextRun: the lapsed question waited until its schedule's next
 	// run (run.Requirement.UntilNextRun), so the stop says so.
 	lapsedNextRun bool
-	// heldCap: the run's cost cap is what KIFF holds for it (run.StopAllowance).
+	// heldCap: the run's cost cap is what KIFF holds for it (run.StopShare).
 	heldCap  bool
 	notAgain []run.Call
 	// halted: the agent was halted when this paused run was claimed, so its
@@ -1525,7 +1529,10 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 		default:
 			n.Status, n.Stop, n.Output, n.Refusal = run.Completed, string(out.Stop), out.Text, out.Refusal
 			if out.Stop == agent.CostCap && x.heldCap {
-				n.StopWhy = run.StopAllowance
+				n.StopWhy = run.StopShare
+				if n.Plan.RunLast {
+					n.StopWhy = run.StopAllowance
+				}
 			}
 		}
 		return nil

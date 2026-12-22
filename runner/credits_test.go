@@ -30,7 +30,7 @@ func TestNoRunStartsWhileTheTafsWaitForCredits(t *testing.T) {
 		why string
 		err error
 	}{false, "limit_reached", nil}
-	f.r.Allowance = func(_ context.Context, tenant, agent string) (bool, string, model.Plan, error) {
+	f.r.Allowance = func(_ context.Context, tenant, agent, _ string) (bool, string, model.Plan, error) {
 		asked = append(asked, tenant+"/"+agent)
 		return answer.ok, answer.why, model.Plan{}, answer.err
 	}
@@ -77,7 +77,7 @@ func TestNoRunStartsWhileTheTafsWaitForCredits(t *testing.T) {
 func TestARunKeepsThePlanKIFFSaidAtItsStart(t *testing.T) {
 	f := newFixture(t, say("Done."))
 	said := model.Plan{Kind: model.PlanSolo, PeriodMicroUSD: 80_000_000}
-	f.r.Allowance = func(context.Context, string, string) (bool, string, model.Plan, error) {
+	f.r.Allowance = func(context.Context, string, string, string) (bool, string, model.Plan, error) {
 		return true, "", said, nil
 	}
 	r, err := f.r.Start(ctx, server.Start{Tenant: "t1", Agent: "rae", Trigger: run.ByOwner, Input: "go"})
@@ -115,7 +115,7 @@ func TestAnUnansweredStartCheckLogsNoWords(t *testing.T) {
 		fmt.Errorf("kiff: allowance: the run's agent: %v", errors.New("ValidationException: "+text)),
 	} {
 		logs.Reset()
-		f.r.Allowance = func(context.Context, string, string) (bool, string, model.Plan, error) {
+		f.r.Allowance = func(context.Context, string, string, string) (bool, string, model.Plan, error) {
 			return false, "", model.Plan{}, failure
 		}
 		if _, err := f.r.Start(ctx, server.Start{Tenant: "t1", Agent: "rae", Trigger: run.ByOwner, Input: "go"}); err == nil {
@@ -134,7 +134,7 @@ func TestAnUnansweredStartCheckLogsNoWords(t *testing.T) {
 // Category: money and sends
 // Attack: a practice run of an account with no plan reads on past what KIFF held, or is cut off with nothing said, or a
 // taf's own limit is told as the account's allowance
-// Refused: it stops at a turn's end, answers from what it read, and says cost_cap with allowance beside it; a held sum above the
+// Refused: it stops at a turn's end, answers from what it read, and says cost_cap with why beside it, used up only when it had the last of it; a held sum above the
 // taf's own cap changes nothing
 func TestARunStopsAtWhatKIFFHoldsForIt(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -142,7 +142,8 @@ func TestARunStopsAtWhatKIFFHoldsForIt(t *testing.T) {
 		stop, why string
 		turns     int
 	}{
-		"held for two turns":     {500_000, 9_000, "cost_cap", run.StopAllowance, 2},
+		"held for two turns":     {500_000, 9_000, "cost_cap", run.StopShare, 2},
+		"the last of it":         {500_000, 9_000, "cost_cap", run.StopAllowance, 2},
 		"nothing held":           {500_000, 0, "answered", "", 4},
 		"held above its own cap": {9_000, 10_000_000, "cost_cap", "", 2},
 	} {
@@ -155,8 +156,8 @@ func TestARunStopsAtWhatKIFFHoldsForIt(t *testing.T) {
 		if err := f.agents.Put(ctx, d); err != nil {
 			t.Fatal(err)
 		}
-		f.r.Allowance = func(context.Context, string, string) (bool, string, model.Plan, error) {
-			return true, "", model.Plan{Kind: model.PlanNone, RunMicroUSD: c.held}, nil
+		f.r.Allowance = func(context.Context, string, string, string) (bool, string, model.Plan, error) {
+			return true, "", model.Plan{Kind: model.PlanNone, RunMicroUSD: c.held, RunLast: c.why == run.StopAllowance}, nil
 		}
 		r := f.start(server.Start{Input: "try it"})
 		got, err := f.r.Execute(ctx, "t1", r.ID, nil)
@@ -166,5 +167,24 @@ func TestARunStopsAtWhatKIFFHoldsForIt(t *testing.T) {
 		if c.why != "" && got.Cost > c.held {
 			t.Errorf("%s: cost %d of %d held", name, got.Cost, c.held)
 		}
+	}
+}
+
+// KIFF is asked under the id the run is stored with, and only for a start that's good: a yes holds money until that run reports.
+func TestKIFFIsAskedForTheRunThatStarts(t *testing.T) {
+	f := newFixture(t, say("Done."))
+	var asked []string
+	f.r.Allowance = func(_ context.Context, _, _, id string) (bool, string, model.Plan, error) {
+		asked = append(asked, id)
+		return true, "", model.Plan{Kind: model.PlanNone, RunMicroUSD: 180_000}, nil
+	}
+	if _, err := f.r.Start(ctx, server.Start{Tenant: "t1", Agent: "nobody", Trigger: run.ByOwner, Input: "go"}); err == nil || len(asked) != 0 {
+		t.Fatalf("a start of no agent: %v, asked %v", err, asked)
+	}
+	if r := f.start(server.Start{Input: "go"}); len(asked) != 1 || asked[0] != r.ID {
+		t.Errorf("run %s, asked for %v", r.ID, asked)
+	}
+	if r := f.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Input: "go", ID: "firing-1"}); len(asked) != 2 || asked[1] != "firing-1" || r.ID != "firing-1" {
+		t.Errorf("a named run %s, asked for %v", r.ID, asked)
 	}
 }
