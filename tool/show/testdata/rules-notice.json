@@ -7,7 +7,7 @@
   "max_rule_limit": 9007199254740991,
   "agree": "agree",
   "overs": ["ask", "refuse"],
-  "rule_windows": ["call", "calendar_day"],
+  "rule_windows": ["call", "calendar_day", "rolling_1h", "rolling_24h", "rolling_7d", "lifetime"],
   "per_windows": ["calendar_day", "rolling_1h", "rolling_24h", "rolling_7d", "lifetime"],
   "quantity": "^(count|sum\\([A-Za-z0-9_.]{1,64}\\))$",
   "per": "^[A-Za-z0-9_.]{1,64}$"

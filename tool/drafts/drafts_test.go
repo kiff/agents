@@ -432,7 +432,7 @@ func TestTheToolSaysHowAPayIsGranted(t *testing.T) {
 	for _, s := range []string{`opens?: [{class: \"money\"}]`, `purchase {mode: \"ask_each_time\"`, `\"within_limits\"`, "5.00 EUR is 500",
 		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "never in the taf's instructions",
 		"deliver_to: the one address its purchases are delivered to", "postal_code", "two-letter code",
-		`ways: the ways the owner picked, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\")`} {
+		`ways: the ways the owner agreed to, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\")`} {
 		if !strings.Contains(string(spec.InputSchema), s) {
 			t.Errorf("the schema doesn't say %s", s)
 		}
@@ -583,8 +583,8 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 	// And it says the model makes up no total: KIFF counts a Card that only reads, and a total KIFF still finds
 	// missing is the owner's, to propose for them to change or to ask for (21 Dec, bench 01: Coach read "a mandate with no aggregate bounds nothing" as a
 	// figure to ask the person for, on a reads Card).
-	if !strings.Contains(r.Text, "draft the Cards once it's connected. Don't make up a total of your own: KIFF adds its own count to a Card that only reads. "+
-		"If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or ask them for it.") {
+	if !strings.Contains(r.Text, "draft the Cards once it's connected. Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. "+
+		"If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.") {
 		t.Errorf("waiting, no total: %q", r.Text)
 	}
 	// The vendor's bare name, on a waiting connection: the real names, and that it waits.
@@ -676,10 +676,10 @@ func TestTheDraftsToolNeverAsksForKIFFsOwnCount(t *testing.T) {
 			t.Errorf("the drafts tool says %q", said)
 		}
 	}
-	// It says where KIFF adds its count, and that every other Card carries the
-	// owner's total (KIFF refuses one without: a mandate with no aggregate
-	// bounds nothing), never that KIFF adds it to every Card.
-	for _, says := range []string{"KIFF adds its own count only to a Card of reads", "Any other Card carries a total of the owner's", "Never write KIFF's own count"} {
+	// It says a job is never held up for a number, where KIFF adds its own
+	// count, and what a Card asks with where it doesn't, never that KIFF adds it
+	// to every Card.
+	for _, says := range []string{"only totals the owner gave or said yes to", "a job is never held up for a number", "KIFF then adds its own safety count, which you never write", "each call that moves money or can't be undone asks the owner, while reads and plain changes run", "one that opens a delete with no total of the owner's carries"} {
 		if !strings.Contains(text, says) {
 			t.Errorf("the drafts tool doesn't say %q", says)
 		}
