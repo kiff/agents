@@ -452,7 +452,7 @@ func TestRulesThatDoNotFitAreRefused(t *testing.T) {
 		notice(`[` + five + `]`):                                                              "at most 4 limits",
 		notice(`[` + limit("max(amount)", "call", `,"limit":1`) + `]`):                        "count or sum(<arg>)",
 		notice(`[` + limit("sum()", "call", `,"limit":1`) + `]`):                              "count or sum(<arg>)",
-		notice(`[` + limit("count", "lifetime", `,"limit":1`) + `]`):                          "call or calendar_day",
+		notice(`[` + limit("count", "calendar_month", `,"limit":1`) + `]`):                    "window is call, or the Card's aggregate's",
 		notice(`[` + limit("count", "call", `,"limit":1,"per":"order_id"`) + `]`):             "the window of the Card's aggregate",
 		notice(`[` + limit("count", "lifetime", `,"limit":1,"per":"order id"`) + `]`):         "per is the argument",
 		notice(`[{"tool":"t","over":"refuse","limits":[{"quantity":"count","window":"lifetime","per":"order_id","limit":1},{"quantity":"count","window":"lifetime","per":"order_id","limit":2}]}]`): "one figure each",

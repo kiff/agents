@@ -571,10 +571,11 @@ func (t Tool) Spec() model.ToolSpec {
 			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, one per tool the draft will cover, what the owner agrees to past its limit and the limit's figures",` +
 			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"planque's name for the tool, before KIFF's suffix"},"over":{"type":"string","enum":["ask","refuse"]},` +
 			`"limits":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"quantity":{"type":"string","description":"count, or sum(<arg>) such as sum(amount)"},` +
-			`"window":{"type":"string","enum":["call","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"call or calendar_day; with per, the window of the Card's aggregate"},` +
+			`"window":{"type":"string","enum":["call","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"call, or the window of the Card's aggregate: rolling_7d for a week (any 7 days), lifetime for in all"},` +
 			`"per":{"type":"string","description":"a total for each item: the argument the Card's aggregate counts it by (its per)"},"limit":{"type":"integer","minimum":0,"description":"in the Card's own units: minor units of the connection's currency for an amount"},` +
 			`"over":{"type":"string","enum":["ask","refuse"],"description":"what happens past this figure, when it isn't the rule's over"},` +
-			`"per_label":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"with per only: what per counts, the noun alone and singular (customer, not each customer), no figure"}},"required":["quantity","window","limit"]}},` +
+			`"per_label":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"with per only: what per counts, the noun alone and singular (customer, not each customer), no figure"},` +
+			`"suggested":{"type":"boolean","description":"true for a figure you proposed: the owner sees it named as your suggestion. Leave it out for one they gave, or gave in place of yours"}},"required":["quantity","window","limit"]}},` +
 			`"title":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"a short name, at most ` + strconv.Itoa(MaxRuleTitle) + ` characters: the tool in the notice's own words (replies to customers), no figure"},` +
 			`"currency":{"type":"string","description":"a rule with a sum(<arg>) limit: the ISO 4217 code of its amounts (EUR)"},` +
 			`"deliver_to":{"type":"object","description":"a checkout pay's rule only (browse_pay): the one address its purchases are delivered to, as the owner gave it, which its Card's purchase rule carries; the notice writes it",` +
@@ -582,7 +583,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"country":{"type":"string","description":"the country's two-letter code (FR)"}},"required":["line1","postal_code","city","country"]},` +
 			`"ways":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string","enum":["shop_system","card_on_page","chrome_ready","shop_page"]},` +
 			`"description":"a checkout pay's rule only (browse_pay): how the owner pays, the ways they picked, each once, in their order, which its Card's purchase rule carries"},` +
-			`"line":{"type":"string","maxLength":` + strconv.Itoa(MaxLine) + `,"description":"the notice's row for this rule, in the owner's language, every limit it holds in digits (Up to 10 refunds a day, €50 each): with a line on every rule, show writes the notice's text from them, one a row, and the notice sends no text"}},"required":["tool","over"]}},` +
+			`"line":{"type":"string","maxLength":` + strconv.Itoa(MaxLine) + `,"description":"the notice's row for this rule, in the owner's language, every limit it holds in digits (Up to 10 refunds a day, €50 each): with a line on every rule, show writes the notice's text from them, one a row, and the notice sends no text"},` +
+			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed: they see it named as your suggestion"}},"required":["tool","over"]}},` +
 			linesSchema(t) +
 			`"agrees":{"type":"string","description":"a confirm that agrees to a rules notice no approval follows (a change to how the taf works, with no Card): the notice's id; it has an option with value agree"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
