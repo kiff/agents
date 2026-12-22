@@ -55,9 +55,9 @@ type grantLister interface {
 // browse_act_4vxj), is refused as an action not declared, and the model
 // retried with guessed names (12 Dec: three drafts before the owner's Chrome
 // connection was approved). The model makes up no total of its own: KIFF adds
-// its count to a Card that only reads, and a total KIFF still finds missing is
-// the owner's: the model proposes one in its own words for them to change, or
-// asks (21 Dec, bench 01: the model asked the person for a daily figure on a
+// its count to a Card that only reads or makes plain changes, and a total KIFF
+// still finds missing is the owner's: the model proposes one in its own words
+// for them to change, or every call asks (21 Dec, bench 01: the model asked the person for a daily figure on a
 // reads Card; the owner's yes the same day to a total Coach proposes and the
 // person signs). Decided by
 // planque's grant states and tool names,
@@ -122,7 +122,7 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 	var b strings.Builder
 	if len(early) > 0 {
 		fmt.Fprintf(&b, " %s %s on a connection that isn't connected yet: it waits for the owner, and KIFF knows a connection's tools only once it's connected. "+
-			"Show the owner its approval first, then draft the Cards once it's connected. Don't make up a total of your own: KIFF adds its own count to a Card that only reads. If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or ask them for it.", strings.Join(early, ", "), isAre(len(early)))
+			"Show the owner its approval first, then draft the Cards once it's connected. Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.", strings.Join(early, ", "), isAre(len(early)))
 	}
 	if len(ended) > 0 {
 		fmt.Fprintf(&b, " %s %s on a connection that won't connect as it is (%s): KIFF won't know its tools. "+
@@ -185,7 +185,12 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"cards":{"type":"array","items":{"type":"object"},"description":"the taf's Cards, on the gateway domain, each as KIFF issues it: ` +
 			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
 			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
-			`aggregates?: the owner's totals. KIFF adds its own count only to a Card of reads, of money lookups, of a browser pay, or a held money Card another Card's total bounds: those carry no total when the owner set none. Any other Card carries a total of the owner's, and KIFF refuses it without one. Never write KIFF's own count: [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
+			`opens is what the owner's job needs opened, since without it KIFF refuses every call of that class. KIFF adds the ones it can itself, so write only those for money, a delete or a tool KIFF doesn't know. ` +
+			`On a tool that moves money, [{class: \"money\", within: true}] where its agreed rule has figures, so a call inside them runs by itself, and [{class: \"money\"}] where each call asks; ` +
+			`on a tool that deletes, [{class: \"delete\"}]; on a tool whose class KIFF doesn't know, [{class: \"irreversible\"}], and each of its calls asks the owner. ` +
+			`aggregates?: only totals the owner gave or said yes to. With none, leave it out, since a job is never held up for a number. With on_exceed \"owner\", KIFF then adds its own safety count, which you never write, and each call that moves money or can't be undone asks the owner, while reads and plain changes run. ` +
+			`Two Cards aren't like that. A stop on money (on_exceed \"refuse\", a per_action_max on each grant) takes no count and lets nothing run by itself, ` +
+			`and one that opens a delete with no total of the owner's carries {quantity: \"count\", limit: 0, window: \"calendar_day\"} and on_exceed \"owner\", so each delete asks. Totals are [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
 			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one)}], ` +
 			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\"}. ` +
@@ -200,7 +205,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`(\"stationery_stores_office_and_school_supply_stores\", \"book_stores\"), ` +
 			`deliver_to: the one address its purchases are delivered to, as the owner gave it: {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}; ` +
 			`KIFF refuses a checkout whose delivery address isn't that one, so a Card that buys carries it, never the taf's instructions; ` +
-			`ways: the ways the owner picked, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\"), as their agreed rule has them: KIFF refuses a purchase in any other way}. ` +
+			`ways: the ways the owner agreed to, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\"), as their agreed rule has them: KIFF refuses a purchase in any other way}. ` +
 			`A pay declares no amount argument (KIFF counts its checkout's signed total), so its grant has no per_action_max and no total sums one. ` +
 			`A limit goes on the Card, never in the taf's instructions. ` +
 			`Convert what the owner said into those units, and say it back in theirs."}},` +

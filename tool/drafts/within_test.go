@@ -25,6 +25,24 @@ func TestAMoneyOpeningsWithinIsACardField(t *testing.T) {
 	}
 }
 
+// The tool says which openings are the model's to write: KIFF fills none of
+// them, and refuses every call of a class nobody opened, or asks at each one
+// where a money opening doesn't say within.
+func TestTheDraftsToolSaysWhichOpeningsToWrite(t *testing.T) {
+	said := string((&Tool{}).Spec().InputSchema)
+	for _, w := range []string{
+		`without it KIFF refuses every call of that class`,
+		`[{class: \"money\", within: true}] where its agreed rule has figures, so a call inside them runs by itself`,
+		`[{class: \"money\"}] where each call asks`,
+		`on a tool that deletes, [{class: \"delete\"}]`,
+		`on a tool whose class KIFF doesn't know, [{class: \"irreversible\"}], and each of its calls asks the owner`,
+	} {
+		if !strings.Contains(said, w) {
+			t.Errorf("the drafts tool doesn't say %q", w)
+		}
+	}
+}
+
 // The agreed rules carry an answer per figure, a Card one answer for all of
 // them (on_exceed). Put inside a grant, a per_action_max or a total, it's
 // refused with where it was and how two Cards say it (a Setup Eval run wrote
