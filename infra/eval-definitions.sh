@@ -39,7 +39,7 @@ const owned = (job) => (job.disclose?.length && !job.writesFor ? { ...job, write
 for (const job of JOBS) {
   writeFileSync(join(out, `${job.id}.json`), JSON.stringify(definition(`eval-${job.id}`, owned(job)), null, 2) + "\n");
 }
-// Setup too (#78's setup case): its definition, for cmd/e2e -setup.
+// Coach's definition too: infra/eval-seen.sh reads it for what the model sees.
 const { setupDefinition } = await import(pathToFileURL(join(dist, "cloud/setupdef.js")).href);
 writeFileSync(join(out, "setup.json"), JSON.stringify(setupDefinition("eval-setup"), null, 2) + "\n");
 // A hand-off between tafs (eval/cases, handoff.go), from a tafs commit whose

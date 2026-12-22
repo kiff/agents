@@ -21,10 +21,6 @@ suite_of() {
   results-doors.json) echo doors ;;
   results-tickets.json) echo recipe-tickets ;;
   results-waits.json) echo waits ;;
-  setup*.md) echo setup ;;
-  desk*.md | invoices*.md | replay-intros*.md) echo connect ;;
-  plan-*.md) echo plan-words ;;
-  route*.md) echo route ;;
   *) echo other ;;
   esac
 }

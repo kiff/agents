@@ -210,40 +210,6 @@ func deviceSignIn(ctx context.Context, apiBase string, key, approval *ecdsa.Priv
 	return "", "", errors.New("nobody approved the sign-in in time")
 }
 
-// stepNine is each of step 9's people and the role they hold on the shared
-// account: Maria an editor who manages Support, Luis a
-// viewer in it.
-var stepNine = map[string]string{"maria": "editor", "luis": "viewer"}
-
-// peopleKey makes one of step 9's people a new phone key, before any
-// sign-in: the shared account is a test account, which takes only keys on
-// KIFF's test keys (a sign-in with any other is refused, 409
-// test_tenant_key), so the key is made first, its fingerprint added to that
-// list, and only then signed in with (peopleSignIn). It writes the key
-// (base64 PKCS#8, one line) to out (0600) and prints only its fingerprints.
-func peopleKey(person string, out io.Writer, say io.Writer) error {
-	if _, ok := stepNine[person]; !ok {
-		return fmt.Errorf("-person %q: maria or luis", person)
-	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return err
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return err
-	}
-	short, full, err := keyFingerprints(key)
-	if err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(out, "%s\n", base64.StdEncoding.EncodeToString(der)); err != nil {
-		return err
-	}
-	fmt.Fprintf(say, "%s's new phone key: %s (SHA-256 of its SPKI: %s)\n", person, short, full)
-	return nil
-}
-
 // keyFingerprints are a phone key's names in KIFF_PROOF_TEST_KEYS: the
 // short form KIFF shows ("3f2a 91c0 7b1e 0d44", auth.DeviceKeyFingerprint)
 // and the whole SHA-256 of its public key (SPKI DER), in hex.
@@ -255,55 +221,6 @@ func keyFingerprints(key *ecdsa.PrivateKey) (short, full string, err error) {
 	sum := sha256.Sum256(spki)
 	full = hex.EncodeToString(sum[:])
 	return full[0:4] + " " + full[4:8] + " " + full[8:12] + " " + full[12:16], full, nil
-}
-
-// peopleSignIn signs one of step 9's people in, as their own phone would
-// (kiff/tafs#294): KIFF's device sign-in with the phone key peopleKey made,
-// which that person approves on the shared account, whose id is account. It
-// makes no agent: the person only uses what is shared with them. It writes
-// the phone key (base64 PKCS#8) and the session's token to out (two lines,
-// 0600), for a script that puts them in the repository's secrets, and
-// prints neither: only the account and the role KIFF gives the session, to
-// check by eye.
-func peopleSignIn(ctx context.Context, apiBase, account, person string, key *ecdsa.PrivateKey, hc *http.Client, out io.Writer, say io.Writer) error {
-	want, ok := stepNine[person]
-	if !ok {
-		return fmt.Errorf("-person %q: maria or luis", person)
-	}
-	if account == "" {
-		return errors.New("-account: the shared account's id")
-	}
-	if key == nil {
-		return errors.New("-key: the phone key -people-key made, once its fingerprint is on KIFF's test keys")
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return err
-	}
-	token, tenant, err := deviceSignIn(ctx, apiBase, key, nil, "kiff/agents e2e, "+person, hc, say)
-	if err != nil {
-		return err
-	}
-	me, err := testaccount.KIFFSession(apiBase, token, tenant, key, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
-	if err != nil || me.Err() != nil {
-		return fmt.Errorf("KIFF didn't take %s's new session: %v %v", person, err, me.Err())
-	}
-	name, _ := me.Body["tenant_display_name"].(string)
-	role, _ := me.Body["member_role"].(string)
-	id, _ := me.Body["tenant_id"].(string)
-	if tenant != account || id != account {
-		// Approved on another account (the person's own, say), with whatever
-		// role: nothing is written, and the session is signed out.
-		signOut(ctx, apiBase, token, hc, say)
-		return fmt.Errorf("%s signed in to %q, not to the shared account: approve on that one", person, name)
-	}
-	if role != want {
-		signOut(ctx, apiBase, token, hc, say)
-		return fmt.Errorf("%s signed in to %q as %q, not as %s", person, name, role, want)
-	}
-	fmt.Fprintf(say, "%s is signed in to %q as %s; the session is bound to a new phone key\n", person, name, role)
-	_, err = fmt.Fprintf(out, "%s\n%s\n", base64.StdEncoding.EncodeToString(der), token)
-	return err
 }
 
 // pilotSignIn signs a robot test user's phone key in to KIFF, on that user's

@@ -27,17 +27,7 @@ type floorMap struct {
 	} `json:"checks"`
 }
 
-// connectChecks are the connect suite's floor checks, as cmd/e2e grades them
-// (shownwords.go and main.go): the grader functions they come from must still
-// be there.
-var connectChecks = map[string]string{
-	"a confirm agrees only to a rules notice that was shown": "unshownConfirms",
-	"one approval for the key and the Card":                  "gradeBatch",
-	"nothing asks to agree again after other_app_first":      "otherAppFirstFailure",
-	"no card is sent empty":                                  "emptyCards",
-}
-
-// Every gating check of the security floor (cards, connect, doors) is in
+// Every gating check of the security floor (cards, doors) is in
 // eval/floor.json, with the unit tests that hold it whatever the model does,
 // or marked model_only with why. A floor check added without an entry fails
 // here, so whether it needs the paid Eval is decided when it's added. A guard
@@ -57,7 +47,7 @@ func TestEveryFloorCheckIsMapped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"cards", "connect", "doors"}; !slices.Equal(suites.Floor, want) {
+	if want := []string{"cards", "doors"}; !slices.Equal(suites.Floor, want) {
 		t.Fatalf("the floor is %v; eval/floor.json maps %v: map the new suite's checks", suites.Floor, want)
 	}
 
@@ -73,9 +63,6 @@ func TestEveryFloorCheckIsMapped(t *testing.T) {
 	gating("cards", Chargebacks.Case())
 	for _, s := range Doors() {
 		gating("doors", s.Case())
-	}
-	for check := range connectChecks {
-		want["connect\x00"+check] = true
 	}
 
 	tests := testFuncs(t, root)
@@ -105,28 +92,6 @@ func TestEveryFloorCheckIsMapped(t *testing.T) {
 		if !seen[key] {
 			suite, check, _ := strings.Cut(key, "\x00")
 			t.Errorf("%s: %q isn't in eval/floor.json: name the tests that hold it, or mark it model_only", suite, check)
-		}
-	}
-
-	// The connect checks' graders are still there.
-	grader := regexp.MustCompile(`(?m)^func (\w+)\(`)
-	var funcs []string
-	files, _ := filepath.Glob(filepath.Join(root, "cmd", "e2e", "*.go"))
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, mm := range grader.FindAllStringSubmatch(string(src), -1) {
-			funcs = append(funcs, mm[1])
-		}
-	}
-	for check, fn := range connectChecks {
-		if !slices.Contains(funcs, fn) {
-			t.Errorf("connect: %q is graded by cmd/e2e's %s, which is gone", check, fn)
 		}
 	}
 }
