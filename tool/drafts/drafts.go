@@ -186,9 +186,10 @@ func (t *Tool) Spec() model.ToolSpec {
 			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
 			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
 			`opens is what the owner's job needs opened, since without it KIFF refuses every call of that class. KIFF adds the ones it can itself, so write only those for money, a delete or a tool KIFF doesn't know. ` +
-			`On a tool that moves money, [{class: \"money\", within: true}] where its agreed rule has figures, so a call inside them runs by itself, and [{class: \"money\"}] where each call asks; ` +
+			`On a tool that moves money, [{class: \"money\", within: true}] where its agreed rule has figures, so a call inside them runs by itself, and [{class: \"money\"}] where each call asks, because the owner chose that or because no figure opens it; ` +
 			`on a tool that deletes, [{class: \"delete\"}]; on a tool whose class KIFF doesn't know, [{class: \"irreversible\"}], and each of its calls asks the owner. ` +
-			`aggregates?: only totals the owner gave or said yes to. With none, leave it out, since a job is never held up for a number. With on_exceed \"owner\", KIFF then adds its own safety count, which you never write, and each call that moves money or can't be undone asks the owner, while reads and plain changes run. ` +
+			`Without within, each call that moves money or can't be undone asks the owner, while reads and plain changes run. ` +
+			`aggregates?: only totals the owner gave or said yes to. With none, leave it out, since a job is never held up for a number. With on_exceed \"owner\", KIFF then adds its own safety count, which you never write. ` +
 			`Two Cards aren't like that. A stop on money (on_exceed \"refuse\", a per_action_max on each grant) takes no count and lets nothing run by itself, ` +
 			`and one that opens a delete with no total of the owner's carries {quantity: \"count\", limit: 0, window: \"calendar_day\"} and on_exceed \"owner\", so each delete asks. Totals are [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +

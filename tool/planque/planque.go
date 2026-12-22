@@ -93,8 +93,8 @@ func (t *Tool) Spec() model.ToolSpec {
 			"On a connected grant, tools {grant, tools} adds the tools sent (only those to add) to what it has: the owner approves the addition once, " +
 			"with no sign-in, and its tools keep working meanwhile. So a taf has one connection per vendor: grants {agent} lists the connections you asked for a taf's agent " +
 			"(id, agent, vendor, server, status, created, kind, tools); add to the one for that vendor rather than requesting another. " +
-			"grants with no agent lists every connection you asked for on the account, each with its agent: when you no longer have a taf's agent id " +
-			"or a grant's id, find it there, never ask for a new connection or the owner to sign in again. " +
+			"grants with no agent lists every connection asked for on the account, each with its agent, and says when it was another chat that asked: when you no longer have the agent id " +
+			"or grant id of a taf you set up in this chat, find it there, never ask for a new connection or the owner to sign in again. " +
 			"Each grant's kind is how it reaches its vendor: vendor_sign_in (the vendor's own server, signed in on the vendor's page: request {server} asks for the same), " +
 			"provider (a provider's app: request {entry} with its entry; its mode and mode_words say live, test, or not known yet, treated as live), " +
 			"key (a REST key: request {api} with its api) or browser. Before proposing an app for a vendor the account already connects, " +
@@ -279,7 +279,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// The runner's chat, never the model's: planque marks each grant this
 		// chat asked for (asked_here), so Setup tells the person what it asked
 		// here apart from what another chat asked.
+		inChat := false
 		if ref, ok := run.RefFrom(ctx); ok && sessionShape.MatchString(ref.Session) {
+			inChat = in.Agent == ""
 			at += "?session=" + url.QueryEscape(ref.Session)
 		}
 		if in.Agent != "" {
@@ -291,6 +293,11 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		raw, refused, err := t.do(ctx, http.MethodGet, at, nil)
 		if err != nil || refused != nil {
 			return deref(refused), err
+		}
+		// With no chat named, and in a taf's own list, planque marks none as
+		// asked here, which says nothing of who asked.
+		if inChat {
+			return tool.Result{Text: whoAsked(raw)}, nil
 		}
 		return tool.Result{Text: string(raw)}, nil
 	case "request":
@@ -788,6 +795,42 @@ func (t *Tool) State(ctx context.Context, shown []json.RawMessage) (string, erro
 		b.WriteString(l)
 	}
 	return b.String(), nil
+}
+
+// AskedElsewhere is what a listed connection says when another chat asked for it
+// and nobody has given it yet: it's that chat's taf, under that taf's name. Coach
+// went on with one, name and all, for somebody who had asked for another job (22
+// Dec). planque marks them (asked_here); said here as what it means.
+const AskedElsewhere = "another chat asked for this, for the taf it names, and the owner hasn't given it yet. It isn't this chat's: say it's waiting and ask whether they want to go on with it, or ask for this job's own connection, under this job's own name"
+
+// whoAsked is planque's listing of the connections asked for, each that another
+// chat asked for and that still waits saying so (AskedElsewhere). A connection the
+// account has is left as it is: its sign-in is there to reuse, whoever asked. As
+// listed when it can't be read.
+func whoAsked(raw []byte) string {
+	var list, grant map[string]json.RawMessage
+	var grants []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil || json.Unmarshal(list["grants"], &grants) != nil {
+		return string(raw)
+	}
+	elsewhere, _ := json.Marshal(AskedElsewhere)
+	for i, g := range grants {
+		var v struct {
+			Status string `json:"status"`
+			Here   *bool  `json:"asked_here"`
+		}
+		grant = nil
+		if json.Unmarshal(g, &v) != nil || json.Unmarshal(g, &grant) != nil || v.Here == nil || *v.Here {
+			continue
+		}
+		if v.Status == "pending" || v.Status == "approved" || v.Status == "signed_in" {
+			grant["asked_elsewhere"] = elsewhere
+			grants[i], _ = json.Marshal(grant)
+		}
+	}
+	list["grants"], _ = json.Marshal(grants)
+	out, _ := json.Marshal(list)
+	return string(out)
 }
 
 // tafName is the taf's name as planque takes it (agent_name): one line, its
