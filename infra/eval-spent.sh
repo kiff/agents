@@ -4,7 +4,9 @@
 # agents' and judges' cost and the input tokens their turns took (and how many
 # the cache served), and each cmd/e2e chat's cost from its transcript ("chat
 # cost $…": its model turns and its judge; a chat's transcript gives dollars,
-# not tokens). Then each suite's cost (eval/suites.json's suites, the floor's
+# not tokens; the bench's holds one line for each of its tasks). What wrote no
+# cost is said as not measured, and the total then says "at least": never a 0
+# for something nobody counted. Then each suite's cost (eval/suites.json's suites, the floor's
 # first) beside its ceiling at the run's repeat (REPEAT, cmd/evalsuites
 # -ceiling), so the owner sees what each suite costs, and the run's total.
 # Never print it to the log: a run's cost is private, as the transcripts are.
@@ -25,6 +27,7 @@ suite_of() {
   desk*.md | invoices*.md | replay-intros*.md) echo connect ;;
   plan-*.md) echo plan-words ;;
   route*.md) echo route ;;
+  bench*.md) echo bench ;;
   *) echo other ;;
   esac
 }
@@ -32,29 +35,36 @@ declare -A spent=()
 add() { spent[$1]=$((${spent[$1]:-0} + $2)); }
 echo "## What this run spent"
 echo
-total=0
+total=0 unmeasured=0 read=0
 # Every results file eval.yml's steps write (-out results….json): one left out here is spend the report never shows
 # (cmd/e2e's TestTheSpendReportReadsEveryResultsFile holds the two lists equal).
 for f in results.json results-handoff.json results-doors.json results-tickets.json results-waits.json; do
   [ -f "$f" ] || continue
+  read=$((read + 1))
   line=$(jq -r --arg f "$f" '
     (map(.cost_micro_usd // 0) | add // 0) as $agents | (map(.judge_cost_micro_usd // 0) | add // 0) as $judges
     | "\($agents + $judges) - \($f): \(length) case runs, agents US$\($agents / 1e6 * 100 | round / 100), judges US$\($judges / 1e6 * 100 | round / 100), \(map(.context.prompt_tokens // 0) | add // 0) input tokens (\(map(.context.cache_read_tokens // 0) | add // 0) from the cache), \(map(.context.turns // 0) | add // 0) turns"' "$f") || {
-    echo "- $f: couldn't be read"
+    echo "- $f: couldn't be read: not measured"
+    unmeasured=$((unmeasured + 1))
     continue
   }
   total=$((total + ${line%% *}))
   add "$(suite_of "$f")" "${line%% *}"
   echo "${line#* }"
 done
-for f in setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md; do
-  [ -f "$f" ] || continue
-  usd=$(grep -h -o -E '^chat cost \$[0-9]+(\.[0-9]+)?' "$f" | head -1 | sed 's/^chat cost \$//')
+# Every transcript eval.yml's steps write (-transcript ….md): one left out here is spend the report never shows, as the
+# bench's once was (cmd/e2e's TestTheSpendReportReadsEveryTranscript holds the two lists equal).
+for f in setup*.md desk*.md invoices*.md replay-intros*.md plan-*.md route*.md bench*.md; do
+  # bench-heldout-log.md is that step's log, not a transcript.
+  [ -f "$f" ] && [ "$f" != bench-heldout-log.md ] || continue
+  read=$((read + 1))
+  read -r usd chats <<< "$(grep -h -o -E '^chat cost \$[0-9]+(\.[0-9]+)?' "$f" | sed 's/^chat cost \$//' | awk '{ s += $1; n++ } END { if (n) printf "%.4f %d", s, n }')"
   if [ -z "$usd" ]; then
-    echo "- $f: no chat cost line (the chat didn't end, or wrote none)"
+    echo "- $f: not measured, no chat cost line (the chat didn't end, or wrote none)"
+    unmeasured=$((unmeasured + 1))
     continue
   fi
-  echo "- $f: US\$$usd, its model turns and its judge"
+  echo "- $f: US\$$usd, the model turns and judge of its chats ($chats)"
   micro=$(awk -v u="$usd" 'BEGIN { printf "%d", u * 1e6 }')
   total=$((total + micro))
   add "$(suite_of "$f")" "$micro"
@@ -79,4 +89,11 @@ if [ ${#spent[@]} -gt 0 ]; then
   done | sort -s -t "$(printf '\t')" -k1,1 | cut -f2-
   echo
 fi
-awk -v t="$total" 'BEGIN { printf "**In all: US$%.2f.** The ceiling written before the dispatch covers the agents'"'"' runs; the judges come on top.\n", t / 1e6 }'
+if [ "$read" = 0 ]; then
+  echo "**Not measured:** the run left no results file and no transcript."
+  exit 0
+fi
+least=""
+[ "$unmeasured" = 0 ] || least="at least "
+awk -v t="$total" -v l="$least" 'BEGIN { printf "**In all: %sUS$%.2f.** The ceiling written before the dispatch covers the agents'"'"' runs; the judges come on top.\n", l, t / 1e6 }'
+[ "$unmeasured" = 0 ] || echo "Not measured: $unmeasured of the files above."
