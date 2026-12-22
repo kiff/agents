@@ -118,10 +118,13 @@ func sayPin(tenant, _ string) error {
 	return nil
 }
 
-// sayOps are the Stripe operations a run may connect: three reads, and a
-// payment in test mode. Everything else is refused before it's signed, so a
-// plan can neither write to a person nor delete a record.
-var sayOps = []string{"GetDisputes", "GetDisputesDispute", "GetPaymentIntents", sayPayment}
+// sayTakes says whether a run may connect a Stripe operation: any read, by the
+// GET its name in Stripe's description begins with, and one write, a payment in
+// test mode. Every other write is refused before it's signed, so a plan can
+// neither write to a person nor delete a record.
+func sayTakes(op string) bool {
+	return op == sayPayment || len(op) > 3 && strings.HasPrefix(op, "Get") && op[3] >= 'A' && op[3] <= 'Z'
+}
 
 const sayPayment = "PostPaymentIntents"
 
@@ -130,13 +133,19 @@ const sayPayment = "PostPaymentIntents"
 // these sends a person anything: a receipt's address and a shipping address do.
 var sayLeft = []string{"amount", "customer", "description", "metadata", "payment_method", "statement_descriptor_suffix"}
 
-// sayFixed are the only values a payment may fix: none of them names a person.
-var sayFixed = []string{"payment_method", "currency", "confirm", "automatic_payment_methods",
-	"automatic_payment_methods.enabled", "automatic_payment_methods.allow_redirects"}
+// sayFixed is what a payment may fix besides those (sayFixes): what planque's
+// own row lets a connection fix, but the receipt's address.
+var sayFixed = []string{"currency", "automatic_payment_methods", "capture_method", "confirm", "error_on_requires_action", "off_session"}
+
+// sayFixes says whether a payment may fix a field, or a part of one ("automatic_payment_methods.enabled").
+func sayFixes(field string) bool {
+	whole, _, _ := strings.Cut(field, ".")
+	return slices.Contains(sayFixed, whole) || slices.Contains(sayLeft, whole)
+}
 
 // sayConnection refuses any connection but the Stripe sandbox's, by key, with
-// sayOps alone. The payment leaves the taf its amount, and besides it only what
-// reaches nobody (sayLeft): receipt_email or shipping would.
+// what sayTakes alone. The payment leaves the taf its amount, and besides it
+// only what reaches nobody (sayLeft): receipt_email or shipping would.
 func sayConnection(g testaccount.Grant) error {
 	u, err := url.Parse(g.Request.Server)
 	if err != nil || u.Scheme != "https" || u.Host != "api.stripe.com" || g.Request.Kind != "api_key" {
@@ -146,7 +155,7 @@ func sayConnection(g testaccount.Grant) error {
 		return errors.New("-say: the connection asks for no tool")
 	}
 	for _, t := range g.Request.Tools {
-		if !slices.Contains(sayOps, t.Tool) {
+		if !sayTakes(t.Tool) {
 			return fmt.Errorf("-say doesn't connect %s: nothing was approved", t.Tool)
 		}
 		if t.Tool != sayPayment {
@@ -161,7 +170,7 @@ func sayConnection(g testaccount.Grant) error {
 			}
 		}
 		for k := range t.Fixed {
-			if !slices.Contains(sayFixed, k) {
+			if !sayFixes(k) {
 				return fmt.Errorf("-say doesn't take a payment that fixes %s: nothing was approved", k)
 			}
 		}
