@@ -45,6 +45,9 @@ type sayPlan struct {
 	// it. A tap that's refused is made again, on the card as it then reads,
 	// until the taf starts or startWait is over: what it lacked may come.
 	Start bool `json:"start"`
+	// Yes approves, once each, the calls KIFF holds for the person's yes while
+	// the taf does what it's asked. Without it, a held call is left waiting.
+	Yes bool `json:"yes"`
 }
 
 // chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
@@ -122,13 +125,18 @@ var sayOps = []string{"GetDisputes", "GetDisputesDispute", "GetPaymentIntents", 
 
 const sayPayment = "PostPaymentIntents"
 
+// sayLeft is what a payment may leave to the taf, as planque serves one. With
+// a restricted key in test mode (sayKey) no card is a real one, and none of
+// these sends a person anything: a receipt's address and a shipping address do.
+var sayLeft = []string{"amount", "customer", "description", "metadata", "payment_method", "statement_descriptor_suffix"}
+
 // sayFixed are the only values a payment may fix: none of them names a person.
 var sayFixed = []string{"payment_method", "currency", "confirm", "automatic_payment_methods",
 	"automatic_payment_methods.enabled", "automatic_payment_methods.allow_redirects"}
 
 // sayConnection refuses any connection but the Stripe sandbox's, by key, with
-// sayOps alone. The payment leaves the taf its amount and nothing else, on
-// Stripe's own test card: receipt_email or shipping would reach a person.
+// sayOps alone. The payment leaves the taf its amount, and besides it only what
+// reaches nobody (sayLeft): receipt_email or shipping would.
 func sayConnection(g testaccount.Grant) error {
 	u, err := url.Parse(g.Request.Server)
 	if err != nil || u.Scheme != "https" || u.Host != "api.stripe.com" || g.Request.Kind != "api_key" {
@@ -144,8 +152,13 @@ func sayConnection(g testaccount.Grant) error {
 		if t.Tool != sayPayment {
 			continue
 		}
-		if _, amount := t.Arguments["amount"]; !amount || len(t.Arguments) != 1 || t.Fixed["payment_method"] != "pm_card_visa" {
-			return errors.New("-say takes a payment only with its amount left to the taf, on Stripe's test card: nothing was approved")
+		if _, amount := t.Arguments["amount"]; !amount {
+			return errors.New("-say takes a payment only with its amount left to the taf: nothing was approved")
+		}
+		for a := range t.Arguments {
+			if !slices.Contains(sayLeft, a) {
+				return fmt.Errorf("-say doesn't take a payment that leaves %s to the taf: nothing was approved", a)
+			}
 		}
 		for k := range t.Fixed {
 			if !slices.Contains(sayFixed, k) {
@@ -433,6 +446,26 @@ func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone, goOn b
 	return &sayPhone{weeklyPhone: calls, keys: account, there: there}, nil
 }
 
+// forgetAsks takes away what Coach asked for in earlier runs and nobody gave: Coach offers to go on with it, and a new
+// person has none. Only on the test stack's own account (sayPin), and never a connection somebody gave.
+func forgetAsks(ctx context.Context, account sayAccount, disconnect func(ctx context.Context, grant string) error) (int, error) {
+	gs, err := account.Grants(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, g := range gs {
+		if g.Status != "pending" || g.Request.AskedBy != testaccount.SetupAgentID {
+			continue
+		}
+		if err := disconnect(ctx, g.ID); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
 // Asked says whether this run's Coach asked for a connection: it's on the
 // account now, as the phone sees it, wasn't when the run started, and Coach's
 // agent is the one that asked. Coach's own key is tafs cloud's, so the run
@@ -514,6 +547,15 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	if started {
 		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
+	}
+	if !plan.GoOn {
+		n, err := forgetAsks(ctx, t.phone, t.phone.Disconnect)
+		if err != nil {
+			return fmt.Errorf("-say: what earlier runs asked for couldn't be taken away: %w", err)
+		}
+		if n > 0 {
+			fmt.Fprintf(stdout, "  %d connection(s) that earlier runs asked for and nobody gave: taken away\n", n)
+		}
 	}
 	var talk weeklyChat = chat
 	if plan.GoOn {
@@ -612,6 +654,16 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return fmt.Errorf("asking the taf %q: %w", ask, err)
 		}
 		left -= th.Spent
+		if plan.Yes {
+			yes := heldCalls{list: t.held, answer: t.answerHold}
+			n, err := yes.approve(ctx, r.Taf, 3*time.Minute, pollWait(5*time.Second))
+			if n > 0 {
+				fmt.Fprintf(stdout, "  %d call(s) waited for a yes, and got one\n", n)
+			}
+			if err != nil {
+				return fmt.Errorf("the yes to a held call of %q: %w", ask, err)
+			}
+		}
 		a, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/activity?limit=100", nil)
 		if err != nil {
 			return err
