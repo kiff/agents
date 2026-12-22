@@ -31,6 +31,9 @@ type sayPlan struct {
 	Fact string `json:"fact"`
 	// Then are the requests made to the finished taf, each in its own chat.
 	Then []string `json:"then"`
+	// Answer is what the person says to a limit they never gave, "no" or
+	// "yes", always typed. Without it, the plan says nothing about one.
+	Answer sayAnswer `json:"answer"`
 }
 
 func readSayPlan(b []byte) (sayPlan, error) {
@@ -49,6 +52,13 @@ func readSayPlan(b []byte) (sayPlan, error) {
 		if !slices.Contains(figures(p.Say), n) {
 			return p, fmt.Errorf("-say: the fact brings the figure %s, which the sentence doesn't have", n)
 		}
+	}
+	if p.Answer != "" && p.Answer != sayNo && p.Answer != sayYes {
+		return p, fmt.Errorf("-say: the answer is %q or %q", sayNo, sayYes)
+	}
+	// Then every figure on the Card is Coach's, so the answer can be read there.
+	if p.Answer != "" && len(figures(p.Say)) > 0 {
+		return p, errors.New("-say: an answer to a suggestion goes with a sentence that has no figure")
 	}
 	return p, nil
 }
@@ -441,7 +451,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil {
 		return err
 	}
-	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8}
+	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8, Answer: plan.Answer}
 	var r weeklyResult
 	defer func() {
 		clean := context.WithoutCancel(ctx)
@@ -475,6 +485,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	fmt.Fprintf(private, "tools: %s\n", strings.Join(toolNames(phone.tools), ", "))
 	fmt.Fprintf(stdout, "  signed: %d draft(s)\n", len(phone.signed))
 	// What was signed is printed even when the chat failed after it.
+	var cards []map[string]any
 	for _, d := range phone.signed {
 		a, rerr := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(d), nil)
 		if rerr == nil {
@@ -486,10 +497,13 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		if werr := writeSigned(private, a.Body); werr != nil {
 			return errors.Join(err, werr)
 		}
+		cards = jsonList(a.Body["cards"])
 	}
 	if err != nil {
 		return err
 	}
+	// The requests are made all the same: what the taf does is worth seeing either way.
+	kept := plan.Answer.check(stdout, private, r.Told, r.Chat, cards)
 	taf := &liveWeeklyChat{t: t, coach: r.Taf}
 	left := int64(maxCost*1e6) - r.Spent
 	for _, ask := range plan.Then {
@@ -516,7 +530,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		writeAsked(stdout, private, ask, sayCalls(act, r.Taf, from), waiting)
 		writeChat(private, th)
 	}
-	return nil
+	return kept
 }
 
 // writeSigned prints the Cards of a signed draft as KIFF holds them.

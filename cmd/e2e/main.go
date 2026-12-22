@@ -1556,6 +1556,8 @@ type shownRule struct {
 	Tool   string       `json:"tool"`
 	Over   string       `json:"over"`
 	Limits []shownLimit `json:"limits"`
+	// Suggested, as tafs cloud marks it: the tool is Coach's idea, not the person's.
+	Suggested bool `json:"suggested"`
 }
 
 // shownLimit is one of a rule's figures. Its own over, when it says one, is
@@ -1567,6 +1569,8 @@ type shownLimit struct {
 	Over     string `json:"over"`
 	// Per, on a total for each item: the argument the Card's aggregate counts it by.
 	Per string `json:"per"`
+	// Suggested, as tafs cloud marks it: the person never gave this figure.
+	Suggested bool `json:"suggested"`
 }
 
 // option is one answer to a confirm or a question.
