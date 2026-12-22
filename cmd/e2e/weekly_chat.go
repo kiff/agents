@@ -92,8 +92,11 @@ func (c *liveWeeklyChat) Thread(ctx context.Context, session string) (weeklyThre
 // each with whether it's answered and, on an approval, what it showed.
 func threadOf(raw []byte) (weeklyThread, error) {
 	var w struct {
-		Working *string `json:"working"`
-		Usage   struct {
+		// Working is the run Coach is at work in; null when it isn't.
+		Working *struct {
+			Run string `json:"run"`
+		} `json:"working"`
+		Usage struct {
 			Cost int64 `json:"cost_micro_usd"`
 		} `json:"usage"`
 		Components []struct {
@@ -118,7 +121,7 @@ func threadOf(raw []byte) (weeklyThread, error) {
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return weeklyThread{}, fmt.Errorf("tafs cloud's thread: %w", err)
 	}
-	th := weeklyThread{Working: w.Working != nil && *w.Working != "", Spent: w.Usage.Cost}
+	th := weeklyThread{Working: w.Working != nil, Spent: w.Usage.Cost}
 	for _, m := range w.Messages {
 		if strings.TrimSpace(m.Text) != "" {
 			th.Said = append(th.Said, weeklyLine{m.From, m.Text})
