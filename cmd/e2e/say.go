@@ -78,9 +78,9 @@ func sayKey(key string) error {
 const sayTenantSHA256 = "16bc0c9565c728caf96bec0b5966d446b7a4dbacb906ad272de0d6871f92ae68"
 
 // sayPin holds the run to that account.
-func sayPin(tenant, want, _ string) error {
+func sayPin(tenant, _ string) error {
 	sum := sha256.Sum256([]byte(strings.TrimPrefix(strings.ToLower(tenant), "ten_")))
-	if tenant != want || hex.EncodeToString(sum[:]) != sayTenantSHA256 {
+	if hex.EncodeToString(sum[:]) != sayTenantSHA256 {
 		return errors.New("the session isn't the test stack's account")
 	}
 	return nil
