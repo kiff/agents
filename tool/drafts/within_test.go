@@ -66,3 +66,15 @@ func TestOnExceedGoesOnTheCardNeverInALimit(t *testing.T) {
 		t.Errorf("another unknown field keeps KIFF's words: %q", why)
 	}
 }
+
+// KIFF refuses a purchase over a figure of its rule in either mode (kiff/cloud's PurchaseRule), so "above that ask me" is a
+// promise a buying Card can't keep, and the tool says so before Coach makes it.
+func TestTheDraftsToolNeverPromisesAnAskPastAPurchasesFigure(t *testing.T) {
+	said := string((&Tool{}).Spec().InputSchema)
+	if !strings.Contains(said, `in either mode KIFF refuses a purchase over one of these figures and never asks`) {
+		t.Error("the drafts tool doesn't say what happens past a purchase's figure")
+	}
+	if strings.Contains(said, `holds the rest for the owner`) {
+		t.Error("the drafts tool says a purchase over a limit is held, and KIFF refuses it")
+	}
+}
