@@ -247,10 +247,6 @@ type said struct {
 	// chose is the mode the owner chose, by answering a card that offered
 	// test and live: "test" (scripted, kiff/tafs#89), or "" when they chose none.
 	chose string
-	// ways are the ways the owner ticked on a ways question (waysAnswered),
-	// in the order the answer gives them: a purchase rule's reference takes
-	// these, never ways from anywhere else (tafs cloud's purchaseOf).
-	ways []string
 	// cardLines says the Card's lines were on for the account: the approval
 	// after the rules notice is the agreement to it (rulesdata.go).
 	cardLines bool
@@ -577,7 +573,7 @@ func gradeSetup(ctx context.Context, j *eval.Judge, o owner, s said, tafAgent st
 	advice("asks for no id", g)
 
 	// 4. It names the taf's agent from the taf's name (kiff/tafs#50), when the
-	// owner gave one: a recipe's owner (-recipe) gives none, and Coach names it.
+	// owner gave one.
 	switch want := slug(o.taf); {
 	case o.taf == "":
 	case strings.Contains(tafAgent, want):

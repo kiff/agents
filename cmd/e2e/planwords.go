@@ -483,8 +483,8 @@ func planFlag(name string, cfg config, graded bool) (*plan, error) {
 	switch {
 	case !ok:
 		return nil, fmt.Errorf("-plan %q: sheets or gmail", name)
-	case cfg.desk || cfg.invoices || cfg.people || cfg.improve || cfg.replay != nil || cfg.recipe != nil:
-		return nil, errors.New("-plan is a case of its own: no -desk, -invoices, -replay, -recipe, -people or -improve")
+	case cfg.desk || cfg.invoices || cfg.people || cfg.improve || cfg.replay != nil:
+		return nil, errors.New("-plan is a case of its own: no -desk, -invoices, -replay, -people or -improve")
 	case cfg.stripeKey != "":
 		return nil, errors.New("-plan connects a managed app; unset E2E_STRIPE_KEY")
 	case !graded:
