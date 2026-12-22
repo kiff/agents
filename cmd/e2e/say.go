@@ -440,6 +440,13 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil {
 		return err
 	}
+	// A new person allows AI use before anything else: tafs cloud takes no
+	// message from them until they do.
+	if err := allowAIUse(ctx, &someone{name: "the person", cloud: chat.cloud()}, func(format string, v ...any) {
+		fmt.Fprintf(stdout, "  "+format+"\n", v...)
+	}); err != nil {
+		return err
+	}
 	var started bool
 	if chat.coach, started, err = sayCoach(ctx, chat.cloud(), t.kiff, stdout); err != nil {
 		return err

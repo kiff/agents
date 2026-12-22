@@ -446,3 +446,18 @@ func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
 		t.Fatalf("%d uses of writeChat, %d to the private transcript", n-1, p)
 	}
 }
+
+// tafs cloud answers a new person's first message with 403 until they've
+// allowed AI use, so the run does that first, after its account is known to be
+// the test's and before Coach is there.
+func TestAIUseIsAllowedBeforeCoachStarts(t *testing.T) {
+	b, err := os.ReadFile("say.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := string(b)[strings.Index(string(b), "func sayRun("):]
+	pin, allow, coach := strings.Index(run, "weeklyAccount(ctx, stdout, env, sayKeyEnv, sayPin)"), strings.Index(run, "allowAIUse(ctx, "), strings.Index(run, "sayCoach(ctx, ")
+	if pin < 0 || pin > allow || allow > coach {
+		t.Fatalf("the account's check at %d, AI use at %d, Coach at %d", pin, allow, coach)
+	}
+}

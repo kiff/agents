@@ -371,6 +371,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	setupKeyFile := fs.String("setup-key", "", "mint Setup's key again into this file (0600), with the session and phone key the test holds (E2E_KIFF_SESSION, E2E_PHONE_KEY): no sign-in, no one's approval. Writes -signin's three lines")
 	signin := fs.String("signin", "", "once, before the test runs: sign a new phone key in to KIFF on the test's own -account (a person approves in a browser), "+
 		"make the setup agent, and write the session's token, the setup agent's key and the phone key to this file (0600)")
+	sessionAlone := fs.Bool("session-alone", false, "with -signin: sign in and nothing else, no setup agent and no key for it, for an account whose Coach the app is to start (-say)")
 	peopleKeyFile := fs.String("people-key", "", "once per person, first (step 9): make -person a new phone key, write it to this new file (0600), "+
 		"and print its fingerprints, for KIFF's test keys; nothing else")
 	peopleSignin := fs.String("people-signin", "", "once per person, after -people-key's fingerprint is on KIFF's test keys: sign -person in to KIFF "+
@@ -505,6 +506,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	// -signin and -pilot-signin take -key, the key -phone-key made, when given.
 	var signinKey *ecdsa.PrivateKey
+	if *sessionAlone && *signin == "" {
+		return errors.New("-session-alone goes with -signin")
+	}
 	if (*signin != "" || *pilotSignin != "") && *keyFile != "" {
 		b, err := os.ReadFile(*keyFile)
 		if err != nil {
@@ -641,7 +645,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		if err != nil {
 			return err
 		}
-		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, approval, keepSetup, &http.Client{Timeout: 30 * time.Second}, f, stdout)
+		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, approval, keepSetup || *sessionAlone, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	cfg.session, cfg.setupKey = env("E2E_KIFF_SESSION"), env("E2E_SETUP_KEY")
 	if *sweepMode {

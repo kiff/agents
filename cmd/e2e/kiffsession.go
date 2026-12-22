@@ -32,7 +32,7 @@ const setupAgentID = testaccount.SetupAgentID
 // the test's secrets, and prints none of them. Approved on any other account,
 // it writes nothing.
 //
-// With keepSetup (the account's Setup holds Cards, so KIFF refuses a draft
+// With keepSetup (-session-alone, or the account's Setup holds Cards, so KIFF refuses a draft
 // with no tools for it, revoked Cards counted too), it mints no Setup key:
 // the session is new, Setup's key stays the one the test holds, and the
 // second line is empty, which says to leave E2E_SETUP_KEY as it is.
@@ -78,7 +78,7 @@ func kiffSignIn(ctx context.Context, apiBase, account, setupAgent string, key, a
 	}
 
 	if keepSetup {
-		fmt.Fprintln(say, "Setup's key kept: E2E_SETUP_KEY stays as it is (line 2 is empty)")
+		fmt.Fprintln(say, "the session alone: no setup agent is made and no key is claimed for it; E2E_SETUP_KEY stays as it is (line 2 is empty)")
 		_, err = fmt.Fprintf(out, "%s\n\n%s\n", token, base64.StdEncoding.EncodeToString(der))
 		return err
 	}
