@@ -34,6 +34,9 @@ type sayPlan struct {
 	// Answer is what the person says to a limit they never gave, "no" or
 	// "yes", always typed. Without it, the plan says nothing about one.
 	Answer sayAnswer `json:"answer"`
+	// GoOn answers the chat that already began with Say, where it waits,
+	// instead of saying it again in a new one.
+	GoOn bool `json:"go_on"`
 }
 
 func readSayPlan(b []byte) (sayPlan, error) {
@@ -454,6 +457,13 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if started {
 		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
 	}
+	var talk weeklyChat = chat
+	if plan.GoOn {
+		if talk, err = goOn(ctx, chat, chat.cloud(), chat.coach, plan.Say); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "  going on with the chat that began with it")
+	}
 	before, _, err := testaccount.PhoneAccess(ctx, t.kiff)
 	if err != nil {
 		return err
@@ -482,7 +492,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		retErr = errors.Join(retErr, sayAsFound(before, after, left))
 	}()
 	fmt.Fprintf(stdout, "== said: %s\n", plan.Say)
-	r, err = driveCoach(ctx, chat, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
+	r, err = driveCoach(ctx, talk, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
 	fmt.Fprintf(stdout, "  setup: %d turns, US$%.2f\n", r.Turns, float64(r.Spent)/1e6)
 	for _, tap := range r.Taps {
 		fmt.Fprintf(private, "tapped %q\n", tap.Words)
@@ -538,6 +548,45 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		writeChat(private, th)
 	}
 	return kept
+}
+
+// begunChat is a chat that's already there: starting it says nothing again.
+type begunChat struct {
+	weeklyChat
+	session string
+}
+
+func (c begunChat) Start(context.Context, string) (string, error) { return c.session, nil }
+
+// goOn is Coach's one chat that began with these words. None, or two, and
+// nothing is answered: the run never picks between a person's chats.
+func goOn(ctx context.Context, chat weeklyChat, cloud *client, coach, said string) (weeklyChat, error) {
+	a, err := cloud.Do(ctx, http.MethodGet, "/v1/tafs/"+url.PathEscape(coach)+"/chats", nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.Err(); err != nil {
+		return nil, fmt.Errorf("Coach's chats: %w", err)
+	}
+	var list struct {
+		Chats []struct {
+			Session string `json:"session"`
+			Title   string `json:"title"`
+		} `json:"chats"`
+	}
+	if err := json.Unmarshal([]byte(a.Raw), &list); err != nil {
+		return nil, fmt.Errorf("Coach's chats: %w", err)
+	}
+	var found []string
+	for _, c := range list.Chats {
+		if c.Title == said && c.Session != "" {
+			found = append(found, c.Session)
+		}
+	}
+	if len(found) != 1 {
+		return nil, fmt.Errorf("-say: %d chats began with these words, want the one to go on with", len(found))
+	}
+	return begunChat{chat, found[0]}, nil
 }
 
 // writeSigned prints the Cards of a signed draft as KIFF holds them.

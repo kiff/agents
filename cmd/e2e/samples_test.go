@@ -88,3 +88,17 @@ func TestASignedDraftIsReadAsServed(t *testing.T) {
 		t.Fatalf("figures %v, want the refund's and the day's", got)
 	}
 }
+
+func TestAPlanGoesOnWithTheOneChatThatBeganWithIt(t *testing.T) {
+	cloud, inner := served(t, "coach-chats.json"), &fakeChat{}
+	chat, err := goOn(context.Background(), inner, cloud, "taf-1", "Set up refunds for my shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session, err := chat.Start(context.Background(), "Set up refunds for my shop"); err != nil || session != "sess1" || len(inner.sent) != 0 {
+		t.Fatalf("session %q, said again %v, %v", session, inner.sent, err)
+	}
+	if _, err := goOn(context.Background(), inner, cloud, "taf-1", "Set up refunds"); err == nil {
+		t.Fatal("went on with a chat that began with other words")
+	}
+}
