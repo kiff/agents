@@ -302,7 +302,7 @@ func (l listedGrants) Grants(context.Context) ([]testaccount.Grant, error) { ret
 
 func TestARunDoesntStartOnAnAccountWithAConnection(t *testing.T) {
 	ended := testaccount.Grant{Status: "disconnected"}
-	if p, err := sayStart(context.Background(), &listedGrants{grants: []testaccount.Grant{ended}}, &plainPhone{}); err != nil || p == nil {
+	if p, err := sayStart(context.Background(), &listedGrants{grants: []testaccount.Grant{ended}}, &plainPhone{}, false); err != nil || p == nil {
 		t.Fatal(err)
 	}
 	for name, l := range map[string]*listedGrants{
@@ -310,7 +310,7 @@ func TestARunDoesntStartOnAnAccountWithAConnection(t *testing.T) {
 		"one that lists its tools":        {grants: []testaccount.Grant{{Status: "listed"}}},
 		"connections that can't be read":  {err: errors.New("503")},
 	} {
-		if p, err := sayStart(context.Background(), l, &plainPhone{}); p != nil || err == nil || !strings.Contains(err.Error(), "nothing was started") {
+		if p, err := sayStart(context.Background(), l, &plainPhone{}, false); p != nil || err == nil || !strings.Contains(err.Error(), "nothing was started") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -407,7 +407,7 @@ func TestSayApprovesOnlyWhatItsCoachAskedFor(t *testing.T) {
 		return g
 	}
 	account := &listedGrants{grants: []testaccount.Grant{grant("old", "disconnected", "setup")}}
-	p, err := sayStart(context.Background(), account, &plainPhone{})
+	p, err := sayStart(context.Background(), account, &plainPhone{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,6 +421,48 @@ func TestSayApprovesOnlyWhatItsCoachAskedFor(t *testing.T) {
 	account.err = errors.New("503")
 	if got, err := p.Asked(context.Background(), "new"); got || err == nil {
 		t.Errorf("unreadable connections: asked %v, %v", got, err)
+	}
+}
+
+// A chat gone on with holds what its Coach asked for before the run: what still
+// waits is answered, what ended isn't, and neither is another agent's.
+func TestGoingOnAnswersWhatStillWaits(t *testing.T) {
+	grant := func(id, status, by string) testaccount.Grant {
+		var g testaccount.Grant
+		g.ID, g.Status, g.Request.Agent, g.Request.AskedBy = id, status, "setup", by
+		return g
+	}
+	account := &listedGrants{grants: []testaccount.Grant{grant("waits", "pending", "setup"), grant("ended", "disconnected", "setup"), grant("another's", "pending", "billing")}}
+	for goOn, wants := range map[bool]map[string]bool{
+		true:  {"waits": true, "ended": false, "another's": false},
+		false: {"waits": false, "ended": false, "another's": false},
+	} {
+		p, err := sayStart(context.Background(), account, &plainPhone{}, goOn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range wants {
+			if got, err := p.Asked(context.Background(), id); err != nil || got != want {
+				t.Errorf("going on %v, %s: asked %v, %v", goOn, id, got, err)
+			}
+		}
+	}
+}
+
+// An app connected with the person's own key has its Card signed next, by
+// design: only that answer goes on, and every other failure stops the run.
+func TestAConnectedAppsCardComesNext(t *testing.T) {
+	next := weeklyDecision{Outcome: "answered", Answer: "failed: Gmail is connected; its Card is next: show the approval again for its Card alone"}
+	if got, err := answered(next); err != nil || got != next.Answer {
+		t.Errorf("connected, its Card next: %q, %v", got, err)
+	}
+	for _, a := range []string{
+		"failed: Gmail is connected; KIFF didn't issue the taf's Cards: the draft is revoked; show the approval again for its Card alone",
+		"failed: planque answered 409",
+	} {
+		if _, err := answered(weeklyDecision{Outcome: "answered", Answer: a}); err == nil {
+			t.Errorf("went on after %q", a)
+		}
 	}
 }
 

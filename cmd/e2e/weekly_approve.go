@@ -180,13 +180,19 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 	return answered(r)
 }
 
+// cardNext ends the answer of a connect step that worked by design, with the
+// taf's Card still to sign (kiff/tafs' CARD_NEXT, runtime/src/cloud/approval.ts,
+// and docs/secure-connection.md): Coach shows the approval again for the Card
+// alone, and the person reads "Gmail is connected. Next, its Card."
+const cardNext = " is connected; its Card is next: show the approval again for its Card alone"
+
 // answered is tafs cloud's answer to Coach, or an error for one it answered
 // as failed.
 func answered(d weeklyDecision) (string, error) {
 	if d.Outcome != "answered" {
 		return "", fmt.Errorf("tafs cloud answered the report %q", d.Outcome)
 	}
-	if strings.HasPrefix(d.Answer, "failed") {
+	if strings.HasPrefix(d.Answer, "failed") && !strings.HasSuffix(d.Answer, cardNext) {
 		return d.Answer, fmt.Errorf("tafs cloud answered Coach %q", d.Answer)
 	}
 	return d.Answer, nil
