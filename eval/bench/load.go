@@ -108,7 +108,7 @@ func Load(cards json.RawMessage, units map[string]Unit, now time.Time) (State, e
 				if out.Gate == "asks" && t.Quantity == "count" && *t.Limit == 0 {
 					continue
 				}
-				tot := Total{Quantity: t.Quantity, Window: t.Window, Per: t.Per, Guard: t.Origin == "guard"}
+				tot := Total{Quantity: t.Quantity, Window: t.Window, Per: t.Per, Guard: t.Origin == "guard", Data: t.Origin == "data"}
 				if strings.HasPrefix(t.Quantity, "sum(") {
 					a, err := amount(*t.Limit, g.Action, units)
 					if err != nil {

@@ -220,6 +220,11 @@ type Total struct {
 	// grammar gives it; any other total marked guard is compared as the
 	// person's.
 	Guard bool `json:"guard,omitempty"`
+	// Data marks a total KIFF says it filled from the tool's own data (origin
+	// data): one call per object, for ever. Where the reference has that count
+	// it's met by KIFF's as by Coach's; where it doesn't, the compare leaves
+	// KIFF's out, only when it is exactly that fill and once a Card.
+	Data bool `json:"data,omitempty"`
 }
 
 // WithProfile fills a task's profile fields into each outcome's purchase
@@ -393,7 +398,7 @@ func grantDiffs(action string, want, got Grant) []string {
 	}
 	// Totals as a multiset: a total served twice is one the brief never gave.
 	left := slices.Clone(totalStrings(want.Totals))
-	for _, t := range totalStrings(got.Totals) {
+	for _, t := range totalStrings(withoutKIFFsCount(want.Totals, got.Totals)) {
 		if i := slices.Index(left, t); i >= 0 {
 			left = slices.Delete(left, i, i+1)
 			continue
@@ -445,6 +450,25 @@ func kiffsGuard(t Total) bool {
 	g := contract.CardGrammar().Guard
 	return t.Guard && g != nil && g.Limit != nil && t.Amount == nil && t.Per == "" &&
 		t.Quantity == g.Quantity && t.Count == *g.Limit && t.Window == g.Window
+}
+
+// kiffsObjectCount says whether t is the count KIFF fills on a Card of money
+// tools that each act on one object, exactly as KIFF fills it (one call per
+// object, for ever) and marked so: only that total isn't the person's.
+func kiffsObjectCount(t Total) bool {
+	return t.Data && t.Amount == nil && t.Quantity == "count" && t.Count == 1 && t.Window == "lifetime" && t.Per != ""
+}
+
+// withoutKIFFsCount is got without the count KIFF filled, where want has no
+// count like it. KIFF fills it at most once a Card, so only the first goes.
+func withoutKIFFsCount(want, got []Total) []Total {
+	i := slices.IndexFunc(got, kiffsObjectCount)
+	if i < 0 || slices.ContainsFunc(want, func(w Total) bool {
+		return w.Amount == nil && w.Quantity == got[i].Quantity && w.Count == got[i].Count && w.Window == got[i].Window && w.Per == got[i].Per
+	}) {
+		return got
+	}
+	return slices.Delete(slices.Clone(got), i, i+1)
 }
 
 // guardsPerCard is how many guard counts KIFF adds to one Card.
