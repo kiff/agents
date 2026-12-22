@@ -186,7 +186,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
 			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
 			`aggregates?: only totals the owner gave or said yes to. With none, leave it out, since a job is never held up for a number. KIFF adds its own safety count, which you never write, to a Card whose tools only read or make plain changes and that opens nothing, ` +
-			`to money lookups, a browser pay, or a held money Card another Card's total bounds, and takes a stop on money with none (on_exceed \"refuse\", a per_action_max on each grant). ` +
+			`to money lookups, a browser pay, or a held money Card another Card's total bounds, and takes a stop on money with none (on_exceed \"refuse\", a per_action_max on each grant), which lets nothing run by itself. ` +
 			`A Card that opens money, a delete or what can't be undone, and is none of those, asks on every call with {quantity: \"count\", limit: 0, window: \"calendar_day\"} and on_exceed \"owner\", unless the owner set a total. They are [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
 			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one)}], ` +
