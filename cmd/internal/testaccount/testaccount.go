@@ -275,10 +275,13 @@ type Grant struct {
 	Account string `json:"account"`
 	// Request is what the owner approved: the tools, as asked for.
 	Request struct {
-		Server string      `json:"server"`
-		Agent  string      `json:"agent"`
-		Kind   string      `json:"kind"`
-		Tools  []GrantTool `json:"tools"`
+		Server string `json:"server"`
+		Agent  string `json:"agent"`
+		// AskedBy is the KIFF agent that asked, or planque's words for an
+		// account's key: Agent is the one the connection is for.
+		AskedBy string      `json:"asked_by"`
+		Kind    string      `json:"kind"`
+		Tools   []GrantTool `json:"tools"`
 		// Profile is the exact profile the owner approved with the grant
 		// (planque keeps it as sent): its operations, each with its effect
 		// and resource, such as a draft's outside.

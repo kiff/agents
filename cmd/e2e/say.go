@@ -268,7 +268,7 @@ var coachDraft = map[string]any{"agent_id": testaccount.SetupAgentID, "label": "
 // none: tafs cloud serves the request, the phone signs it, and tafs cloud
 // claims Coach's key. A start that asks for anything else is refused unsigned:
 // tools and Cards are the owner's to give.
-func sayCoach(ctx context.Context, cloud *client, phone kiffDoer) (id string, started bool, err error) {
+func sayCoach(ctx context.Context, cloud *client, phone kiffDoer, out *redacting) (id string, started bool, err error) {
 	a, err := cloud.Do(ctx, http.MethodGet, "/v1/setup", nil)
 	if err != nil {
 		return "", false, err
@@ -311,6 +311,7 @@ func sayCoach(ctx context.Context, cloud *client, phone kiffDoer) (id string, st
 	}
 	draft, _ := d.Body["id"].(string)
 	secret, _ := d.Body["claim_secret"].(string)
+	out.hide(secret, "<Coach's claim>")
 	if draft == "" || secret == "" {
 		return "", false, errors.New("KIFF gave no claim for Coach's draft")
 	}
@@ -352,8 +353,9 @@ func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone) (*sayP
 }
 
 // Asked says whether this run's Coach asked for a connection: it's on the
-// account now, as the phone sees it, and wasn't when the run started. Coach's
-// own key is tafs cloud's, so the run never holds one.
+// account now, as the phone sees it, wasn't when the run started, and Coach's
+// agent is the one that asked. Coach's own key is tafs cloud's, so the run
+// never holds one.
 func (p *sayPhone) Asked(ctx context.Context, grant string) (bool, error) {
 	if p.there[grant] {
 		return false, nil
@@ -362,7 +364,9 @@ func (p *sayPhone) Asked(ctx context.Context, grant string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(gs, func(g testaccount.Grant) bool { return g.ID == grant }), nil
+	return slices.ContainsFunc(gs, func(g testaccount.Grant) bool {
+		return g.ID == grant && g.Request.AskedBy == testaccount.SetupAgentID
+	}), nil
 }
 
 // sayAsFound says whether the account holds exactly the agents it held
@@ -411,19 +415,19 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	owner.Phone.VendorKey = t.phone.VendorKey
 	t.kiff, t.phone = owner.KIFF, owner.Phone
+	// With nothing connected before it, the taf can call only what this run connects.
+	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t})
+	if err != nil {
+		return err
+	}
 	var started bool
-	if chat.coach, started, err = sayCoach(ctx, chat.cloud(), t.kiff); err != nil {
+	if chat.coach, started, err = sayCoach(ctx, chat.cloud(), t.kiff, stdout); err != nil {
 		return err
 	}
 	if started {
 		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
 	}
 	before, _, err := testaccount.PhoneAccess(ctx, t.kiff)
-	if err != nil {
-		return err
-	}
-	// With nothing connected before it, the taf can call only what this run connects.
-	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t})
 	if err != nil {
 		return err
 	}

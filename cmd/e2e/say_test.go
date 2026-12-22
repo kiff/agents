@@ -352,7 +352,7 @@ func (d *coachDesk) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (d *coachDesk) Do(_ context.Context, _, _ string, _ any) (testaccount.Answer, error) {
 	d.signed++
-	return testaccount.Answer{Status: 201, Body: map[string]any{"id": "drf_1", "claim_secret": "s1", "status": "confirmed"}}, nil
+	return testaccount.Answer{Status: 201, Body: map[string]any{"id": "drf_1", "claim_secret": "claim-secret-1", "status": "confirmed"}}, nil
 }
 
 func TestCoachIsStartedAsTheAppStartsIt(t *testing.T) {
@@ -375,7 +375,9 @@ func TestCoachIsStartedAsTheAppStartsIt(t *testing.T) {
 	} {
 		d := &coachDesk{start: c.start, coach: c.coach}
 		srv := httptest.NewServer(d)
-		id, started, err := sayCoach(context.Background(), &client{Base: srv.URL, HTTP: srv.Client(), Auth: bearerAuth("s")}, d)
+		var log strings.Builder
+		out := &redacting{w: &log}
+		id, started, err := sayCoach(context.Background(), &client{Base: srv.URL, HTTP: srv.Client(), Auth: bearerAuth("s")}, d, out)
 		srv.Close()
 		if c.refused {
 			if err == nil || d.signed != 0 || d.claimed != "" {
@@ -386,27 +388,32 @@ func TestCoachIsStartedAsTheAppStartsIt(t *testing.T) {
 		if err != nil || id == "" || started != c.started || (d.signed == 1) != c.started {
 			t.Errorf("%s: id %q, started %v, signed %d, %v", c.name, id, started, d.signed, err)
 		}
-		if c.started && d.claimed != `{"claim_secret":"s1","draft_id":"drf_1"}` {
+		if fmt.Fprint(out, "claim claim-secret-1"); c.started && strings.Contains(log.String(), "claim-secret-1") {
+			t.Errorf("%s: the log can show Coach's claim: %s", c.name, log.String())
+		}
+		if c.started && d.claimed != `{"claim_secret":"claim-secret-1","draft_id":"drf_1"}` {
 			t.Errorf("%s: tafs cloud was sent %s", c.name, d.claimed)
 		}
 	}
 }
 
-// Only a connection asked for during the run is approved: one that was on the
-// account before, or isn't on it at all, is somebody else's.
+// Only a connection this run's Coach asked for is approved: one that was on the
+// account before, that another agent or an account's key asked for, or that
+// isn't on it at all, is somebody else's. Whose taf it's for doesn't say who asked.
 func TestSayApprovesOnlyWhatItsCoachAskedFor(t *testing.T) {
-	grant := func(id, status string) testaccount.Grant {
+	grant := func(id, status, by string) testaccount.Grant {
 		var g testaccount.Grant
-		g.ID, g.Status = id, status
+		g.ID, g.Status, g.Request.Agent, g.Request.AskedBy = id, status, "setup", by
 		return g
 	}
-	account := &listedGrants{grants: []testaccount.Grant{grant("old", "disconnected")}}
+	account := &listedGrants{grants: []testaccount.Grant{grant("old", "disconnected", "setup")}}
 	p, err := sayStart(context.Background(), account, &plainPhone{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	account.grants = append(account.grants, grant("new", "asked"))
-	for id, want := range map[string]bool{"new": true, "old": false, "nowhere": false} {
+	account.grants = append(account.grants, grant("new", "asked", "setup"), grant("another's", "asked", "billing"),
+		grant("a key's", "asked", "an account key"), grant("nobody's", "asked", ""))
+	for id, want := range map[string]bool{"new": true, "old": false, "another's": false, "a key's": false, "nobody's": false, "nowhere": false} {
 		if got, err := p.Asked(context.Background(), id); err != nil || got != want {
 			t.Errorf("%s: asked %v, %v", id, got, err)
 		}
