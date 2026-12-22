@@ -77,7 +77,7 @@ func TestTheScriptedOwnersOfTheNewerLanguages(t *testing.T) {
 	}
 }
 
-// A refunds-only owner can't be asked for the desk, billing, improve, a recipe, the people or a replay (they have no
+// A refunds-only owner can't be asked for the desk, billing, improve, the people or a replay (they have no
 // words in those), and an unknown owner is told which languages there are.
 func TestARefundsOnlyOwnerHasTheRefundsSetupAlone(t *testing.T) {
 	none := func(string) string { return "" }
