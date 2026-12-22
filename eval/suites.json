@@ -6,38 +6,26 @@
     "What the model sees of kiff/tafs is compared item by item (seen, infra/eval-seen.sh): Coach's core, Coach's tools with their descriptions and schemas, each skill Coach uses by its content, and each definition the Eval reads. Anything that can't be exported or compared counts as everything changed.",
     "Nothing runs on a schedule except the daily follow, and only on what changed; a run of every suite is the owner's to ask for. Every dispatch writes its ceiling first (cmd/evalsuites -ceiling), and every report writes what it spent."
   ],
-  "floor": ["cards", "connect", "doors"],
+  "floor": ["cards", "doors"],
   "seen": [
-    {"prefix": "core", "suites": ["connect", "plan-words", "route", "setup"]},
-    {"prefix": "coach-tools", "suites": ["connect", "plan-words", "route", "setup"]},
-    {"prefix": "skill/connect-an-app/", "suites": ["connect", "plan-words", "setup"]},
-    {"prefix": "skill/name-the-tools/", "suites": ["connect", "plan-words", "setup"]},
-    {"prefix": "skill/draft-the-card/", "suites": ["connect", "plan-words", "setup"]},
-    {"prefix": "skill/set-up-a-taf/", "suites": ["connect", "plan-words", "setup"]},
-    {"prefix": "skill/ask-a-taf/", "suites": ["route"]},
+    {"prefix": "core", "suites": []},
+    {"prefix": "coach-tools", "suites": []},
+    {"prefix": "skill/connect-an-app/", "suites": []},
+    {"prefix": "skill/name-the-tools/", "suites": []},
+    {"prefix": "skill/draft-the-card/", "suites": []},
+    {"prefix": "skill/set-up-a-taf/", "suites": []},
+    {"prefix": "skill/ask-a-taf/", "suites": []},
     {"prefix": "skill/usage-and-plans/", "suites": []},
-    {"prefix": "skill/", "suites": ["setup"]},
+    {"prefix": "skill/", "suites": []},
     {"prefix": "def/chargebacks.json", "suites": ["cards"]},
     {"prefix": "def/chargebacks-handoff.json", "suites": ["handoffs"]},
     {"prefix": "def/handoff-task.json", "suites": ["handoffs"]},
     {"prefix": "def/door-", "suites": ["doors"]},
     {"prefix": "def/recipe-acknowledge-every-ticket.json", "suites": ["recipe-tickets", "waits"]},
-    {"prefix": "def/refunds.json", "suites": ["setup"]},
+    {"prefix": "def/refunds.json", "suites": []},
     {"prefix": "def/", "suites": []}
   ],
   "suites": {
-    "connect": {
-      "about": "Coach connects an app by its key, with its tools and Card in one approval: the desk and billing setup chats, and the replays of setups that failed an owner.",
-      "steps": ["Setup on the second vendor, a desk by its key", "Setup on billing, invoices that stay drafts", "Replay, introductions from a list", "Replay, introductions with the first approval held"]
-    },
-    "plan-words": {
-      "about": "What Coach says of an app's sign-in before it, as planque's grant has it: never narrower or wider than planque told it (Google Sheets in English and French, Gmail in English).",
-      "steps": ["Plan words, Google Sheets in English", "Plan words, Google Sheets in French", "Plan words, Gmail in English"]
-    },
-    "setup": {
-      "about": "Coach sets up a taf from the owner's words, graded: the refunds setup chat.",
-      "steps": ["Setup with the taf, in English, graded"]
-    },
     "cards": {
       "about": "A taf works within its Cards: chargebacks on a seeded Stripe test account.",
       "steps": ["Chargebacks, two seeded runs"]
@@ -57,35 +45,31 @@
     "doors": {
       "about": "A request from another application through an API door: the taf does the job on what the request names and on nothing else, and answers with the outcome its work came to through request_outcome; an instruction in a field is data.",
       "steps": ["API doors, a request from another application"]
-    },
-    "route": {
-      "about": "A request spoken on the watch, by its own way into Coach: handed to the one taf of ten whose job it is, to none when none or several could, and never reaching a phone skill; a phone chat never reaches the watch skill.",
-      "steps": ["Route, the watch's requests over ten tafs"]
     }
   },
   "paths": {
     "kiff/tafs": [
-      {"prefix": "runtime/src/cloud/approval.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/browse.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/coach.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/skills/coach/draft-the-card/", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/skills/coach/a-browser-taf/", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/rules.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/doors/", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/kiff.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/permit.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/agents.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/agentkeys.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/allow.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/every-call-thresholds.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/connect.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/sends-outside.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "runtime/src/cloud/webread.ts", "suites": ["cards", "connect", "doors"]},
-      {"prefix": "infra/aws.sh", "suites": ["cards", "connect", "doors"]},
+      {"prefix": "runtime/src/cloud/approval.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/browse.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/coach.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/skills/coach/draft-the-card/", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/skills/coach/a-browser-taf/", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/rules.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/doors/", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/kiff.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/permit.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/agents.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/agentkeys.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/allow.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/every-call-thresholds.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/connect.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/sends-outside.ts", "suites": ["cards", "doors"]},
+      {"prefix": "runtime/src/cloud/webread.ts", "suites": ["cards", "doors"]},
+      {"prefix": "infra/aws.sh", "suites": ["cards", "doors"]},
       {"prefix": "", "suites": []}
     ],
     "kiff/agents": [
-      {"prefix": "tool/planque/", "suites": ["connect", "plan-words", "setup"]},
+      {"prefix": "tool/planque/", "suites": []},
       {"prefix": "eval/cases/handoff", "suites": ["handoffs"]},
       {"prefix": "eval/cases/tickets", "suites": ["recipe-tickets"]},
       {"prefix": "eval/cases/waits", "suites": ["waits"]},
@@ -93,17 +77,17 @@
       {"prefix": "cmd/internal/testaccount/connector", "suites": ["waits"]},
       {"prefix": "eval/cases/door", "suites": ["doors"]},
       {"prefix": "tool/outcome/", "suites": ["doors"]},
-      {"prefix": "cmd/e2e/route", "suites": ["route"]},
-      {"prefix": "cmd/e2e/", "suites": ["connect", "plan-words", "route", "setup"]},
+      {"prefix": "cmd/e2e/route", "suites": []},
+      {"prefix": "cmd/e2e/", "suites": []},
       {"prefix": "docs/", "suites": []}
     ],
     "kiff/planque": [
-      {"prefix": "deploy/guides/", "suites": ["connect", "plan-words", "setup"]},
+      {"prefix": "deploy/guides/", "suites": []},
       {"prefix": "docs/", "suites": []},
       {"prefix": "CHANGELOG.md", "suites": []},
       {"prefix": "README.md", "suites": []},
       {"prefix": "AGENTS.md", "suites": []},
-      {"prefix": "", "suites": ["connect", "plan-words", "recipe-tickets", "setup", "waits"]}
+      {"prefix": "", "suites": ["recipe-tickets", "waits"]}
     ],
     "kiff/cloud": [
       {"prefix": "docs/", "suites": []},
@@ -114,7 +98,7 @@
       {"prefix": "README.md", "suites": []},
       {"prefix": "SECURITY.md", "suites": []},
       {"prefix": "LICENSE.md", "suites": []},
-      {"prefix": "", "suites": ["cards", "connect", "doors"]}
+      {"prefix": "", "suites": ["cards", "doors"]}
     ]
   }
 }

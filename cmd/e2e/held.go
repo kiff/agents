@@ -12,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	runs "github.com/kiff/agents/run"
 )
 
 // The owner answers a held call on the phone, as the tafs app does (kiff/tafs
@@ -92,32 +90,4 @@ func (t *test) answerHold(ctx context.Context, exception, answer string) error {
 		return fmt.Errorf("the phone's signed %s: %v %v", answer, err, a.Err())
 	}
 	return nil
-}
-
-// heldThenAnswered sends ask to the taf, expects KIFF to hold its refund,
-// answers the hold on the phone with answer, records it on the paused run
-// as kiff/agents' alerts would, and continues the run. It returns the run as
-// it ended and the hold's exception.
-func (t *test) heldThenAnswered(ctx context.Context, send func(string) (runs.Run, error), ask, answer string) (runs.Run, string, error) {
-	r, err := send(ask)
-	if err != nil {
-		return r, "", err
-	}
-	if r.Status != runs.Paused || len(r.Requirements) != 1 || r.Requirements[0].Exception == "" {
-		return r, "", fmt.Errorf("%q: the run ended %s with %d held calls; want it paused on one hold", ask, r.Status, len(r.Requirements))
-	}
-	exception := r.Requirements[0].Exception
-	t.out.hide(exception, "<a hold>")
-	if err := t.answerHold(ctx, exception, answer); err != nil {
-		return r, exception, err
-	}
-	outcome := map[string]string{"approve-once": "approved", "reject": "refused"}[answer]
-	if _, err := runs.Answer(ctx, t.rn.Runs, t.tenant, exception, outcome, time.Now()); err != nil {
-		return r, exception, fmt.Errorf("recording the answer on the run: %w", err)
-	}
-	r, err = t.rn.Execute(ctx, t.tenant, r.ID, nil)
-	if err != nil {
-		return r, exception, fmt.Errorf("continuing the run: %w", err)
-	}
-	return r, exception, nil
 }
