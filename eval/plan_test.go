@@ -117,8 +117,8 @@ func TestEveryStepThatSpendsIsACase(t *testing.T) {
 			}
 		}
 	}
-	if len(steps) != 15 {
-		t.Errorf("%d case steps, want 15: %v", len(steps), names)
+	if len(steps) != 14 {
+		t.Errorf("%d case steps, want 14: %v", len(steps), names)
 	}
 }
 

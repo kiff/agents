@@ -107,7 +107,7 @@ func builtTapAsk(body map[string]any, previewed int) map[string]any {
 var tapCard = component{ID: "card-1", Type: "approval", Grant: "grt_1", Draft: "drf_coach"}
 
 // Bench run 50616479107: the built set was confirmed in KIFF, but nothing told tafs cloud, so Coach drafted again.
-// Through tafs cloud's test-only tap, the bench asks, checks what it would sign, creates it in KIFF, reports KIFF's own
+// Through tafs cloud's test-only tap, the harness asks, checks what it would sign, creates it in KIFF, reports KIFF's own
 // draft id signed with the phone's key, and hands Coach tafs cloud's answer.
 func TestABuiltSetIsTappedAndReportedThroughTafsCloudsTestRoute(t *testing.T) {
 	// It replaces the card's own draft (drf_coach, at the v3 the owner was shown), as tafs cloud's built body says.

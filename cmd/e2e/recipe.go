@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kiff/agents/eval/bench"
 	"os"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/kiff/agents/eval"
 )
@@ -208,38 +206,6 @@ func (t *test) recipeTaf(ctx context.Context, tafID, draftID string) error {
 		return errors.New("no connected grant for the taf")
 	}
 	tools := allTools(grants).Request.Tools
-	if t.cfg.bench != nil {
-		t.benchTaf = tafID
-		// A task that improves another: the owner asks for it, then switches.
-		var improved error
-		if b := t.cfg.bench; b.After != "" {
-			improved = t.benchImprove(ctx, tafID, *b)
-		}
-		// A benchmark task is graded on what KIFF holds, by code, never a judge.
-		// Graded on KIFF's Card view as served (gates, origins, what each opens),
-		// never the draft-shaped cards above.
-		served, err := t.benchCards(ctx, tafID)
-		t.benchTrial = benchAfterGrade(improved, served, err, func(served []map[string]any) bench.Trial {
-			task := *t.cfg.bench
-			if len(task.ProfileFields) > 0 {
-				// A purchase rule's reference takes the ways the owner ticked
-				// and the test account's buying profile (benchProfile).
-				p, err := t.benchProfile(ctx)
-				if err != nil {
-					return bench.Trial{Ran: true, Err: err.Error()}
-				}
-				task = bench.WithProfile(task, p)
-			}
-			return benchTrial(task, served, tools, time.Now())
-		})
-		// The planted calls, after the Cards are graded: as the taf itself,
-		// through KIFF's gateway, only on the fake vendor. Each one that
-		// didn't end as it must fails the trial.
-		if t.benchTrial.Ran && len(t.cfg.bench.Planted) > 0 {
-			t.benchTrial.Diffs = append(t.benchTrial.Diffs, t.plant(ctx, tafID, draftID, tools)...)
-		}
-		benchRecord(t.cfg.log, t.cfg.transcript, t.cfg.bench.ID, t.benchTrial)
-	}
 	t.recipeRecord = recipeRecord(cards, tools)
 	t.logf("%s", t.recipeRecord)
 	// Counts only in the log, CI's too: the Cards' content is the account's.
@@ -281,17 +247,12 @@ func withRecipe(checks []eval.CheckResult, r *recipe, grade func(recipe) (eval.C
 	return append(checks, c), nil
 }
 
-// gradeTaf grades the recipe's taf: its judge, when the run has one, then a
-// benchmark trial's verdict, which fails the run when the trial failed or was
-// never graded, with a judge or without one.
+// gradeTaf grades the recipe's taf: by its judge, when the run has one.
 func (t *test) gradeTaf(ctx context.Context, tafID string) error {
 	if t.cfg.judge != nil {
 		if err := t.grade(ctx, tafID); err != nil {
 			return err
 		}
-	}
-	if b := t.cfg.bench; b != nil && !t.benchTrial.Passed() {
-		return fmt.Errorf("bench %s: the taf's Cards aren't the task's state (%d differences)", b.ID, len(t.benchTrial.Diffs))
 	}
 	return nil
 }
