@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/registry/registrytest"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/server"
 	"github.com/kiff/agents/tool/kiff"
@@ -137,17 +138,22 @@ func TestAnUnansweredStartCheckLogsNoWords(t *testing.T) {
 // taf's own cap changes nothing
 func TestARunStopsAtWhatKIFFHoldsForIt(t *testing.T) {
 	for name, c := range map[string]struct {
-		held      int64
+		own, held int64
 		stop, why string
 		turns     int
 	}{
-		"held for two turns":     {9_000, "cost_cap", run.StopAllowance, 2},
-		"nothing held":           {0, "answered", "", 4},
-		"held above its own cap": {10_000_000, "answered", "", 4},
+		"held for two turns":     {500_000, 9_000, "cost_cap", run.StopAllowance, 2},
+		"nothing held":           {500_000, 0, "answered", "", 4},
+		"held above its own cap": {9_000, 10_000_000, "cost_cap", "", 2},
 	} {
 		f := newFixture(t, use("a", "stripe_refund", `{"n":"a"}`), use("b", "stripe_refund", `{"n":"b"}`), use("c", "stripe_refund", `{"n":"c"}`), say("Done."))
 		if c.stop == "cost_cap" {
 			f.model.replies = []model.Reply{use("a", "stripe_refund", `{"n":"a"}`), say("I read one of them. The rest is unread.")}
+		}
+		d := registrytest.Definition("t1", "rae")
+		d.MaxCost = c.own
+		if err := f.agents.Put(ctx, d); err != nil {
+			t.Fatal(err)
 		}
 		f.r.Allowance = func(context.Context, string, string) (bool, string, model.Plan, error) {
 			return true, "", model.Plan{Kind: model.PlanNone, RunMicroUSD: c.held}, nil
