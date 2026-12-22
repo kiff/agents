@@ -142,7 +142,6 @@ type config struct {
 	replay                *replay // -replay: a setup that failed an owner, run again (replay.go)
 	plan                  *plan   // -plan: what Coach says about an app before its sign-in (planwords.go)
 	route                 bool    // -route: a watch request reaches the one taf whose job it is (route.go)
-	replayGuardOff        bool    // -replay-guard off: the replay drafts the reference Cards with no stand-in guard
 	log                   io.Writer
 	transcript            io.Writer // each step's details, also in CI (-transcript); nil: none
 	recipe                *recipe   // -recipe: the owner says a recipe's words alone, on the desk, and the taf is graded against its card
