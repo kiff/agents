@@ -69,6 +69,10 @@ type weeklyFamily struct {
 	// GoesOn says the chat began in an earlier run, which may have signed the
 	// Card already: a taf handed over in it needs no approval of this one.
 	GoesOn bool
+	// InWords answers a yes-or-no card that agrees to no rules with Fact, typed,
+	// as a person who has something to say does (-say). A proof has nobody to
+	// say it: there such a card fails the run, or its no is tapped.
+	InWords bool
 }
 
 // weeklyResult is what came of a weekly proof's chat.
@@ -76,6 +80,7 @@ type weeklyResult struct {
 	Approvals []string // tafs cloud's answers to Coach, one per tap
 	Grants    []string // the grants the taps approved
 	Taf       string   // the taf Coach handed over
+	Session   string   // Coach's chat
 	Turns     int
 	Spent     int64
 	// Chat is Coach's chat as last read: its messages and cards.
@@ -111,7 +116,9 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 	if err != nil {
 		return r, fmt.Errorf("starting Coach's chat: %w", err)
 	}
+	r.Session = session
 	limit := int64(f.CapUSD * 1e6)
+	inWords := map[string]bool{} // the yes-or-no cards answered in the person's words
 	for r.Turns = 1; r.Turns <= f.MaxTurn; r.Turns++ {
 		th, err := settled(ctx, chat, session, wait)
 		if err != nil {
@@ -176,8 +183,18 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 					return r, err
 				}
 			case "confirm":
-				if !f.Answer.taps(c.Card, th, session) {
+				if inWords[c.Card.ID] || !f.Answer.taps(c.Card, th, session) {
 					continue
+				}
+				// A yes or no that agrees to no rules is a question: its yes isn't the script's to give, and its no
+				// would say what the person never said. They answer it in their own words.
+				if f.InWords && c.Card.Agrees == "" && slices.ContainsFunc(c.Card.Options, agreeing) {
+					inWords[c.Card.ID] = true
+					if err := chat.Send(ctx, session, f.Answer.ahead(f.Fact)); err != nil {
+						return r, err
+					}
+					acted = true
+					break
 				}
 				pick, err := scriptedChoice(c.Card, notices)
 				if err != nil {
@@ -228,9 +245,11 @@ func (c weeklyThreadCard) toRead(session string) bool {
 
 // unheard is whether the chat's last word is the person's, with nothing shown
 // after it that waits for them: Coach hasn't begun on it yet, however idle the
-// chat looks.
+// chat looks. A chat read before its first message is kept has no words at all,
+// and Coach hasn't begun on that one either: a second message sent then starts
+// a turn of its own, which can't see the first (run 51159903422).
 func (th weeklyThread) unheard() bool {
-	return len(th.Said) > 0 && th.Said[len(th.Said)-1].From == "owner" &&
+	return (len(th.Said) == 0 || th.Said[len(th.Said)-1].From == "owner") &&
 		!slices.ContainsFunc(th.Cards, func(c weeklyThreadCard) bool { return !c.Answered })
 }
 
@@ -256,6 +275,11 @@ func settled(ctx context.Context, chat weeklyChat, session string, wait func(con
 	}
 }
 
+// agreeing is whether an option says yes.
+func agreeing(o option) bool {
+	return approvalish.MatchString(o.Label) || approvalish.MatchString(o.Value)
+}
+
 // scriptedChoice is the owner's tap on a confirm card. An
 // agreeing option is tapped only when the card agrees to a rules notice this
 // chat showed (its agrees names a notice among the chat's own cards), as the
@@ -263,7 +287,6 @@ func settled(ctx context.Context, chat weeklyChat, session string, wait func(con
 // and when every option agrees, the run fails: the only approval of a write
 // or a grant is the approval route.
 func scriptedChoice(c component, notices map[string]bool) (option, error) {
-	agreeing := func(o option) bool { return approvalish.MatchString(o.Label) || approvalish.MatchString(o.Value) }
 	if c.Agrees != "" && notices[c.Agrees] {
 		for _, o := range c.Options {
 			if agreeing(o) {
