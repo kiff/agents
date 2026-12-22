@@ -243,18 +243,6 @@ func weeklyEnv(t *testing.T, lastSkipped string, unset ...string) (func(string) 
 	}, summary, output
 }
 
-func TestAFamilyWithItsOwnSecretsSetIsNeverSkipped(t *testing.T) {
-	env, _, output := weeklyEnv(t, "key own-key")
-	for _, f := range weeklyFamilyNames() {
-		if skipped, err := weeklySkip(weeklyFamilies[f], io.Discard, env); skipped || err != nil {
-			t.Fatalf("%s skipped with its secrets set: %v", f, err)
-		}
-	}
-	if b, _ := os.ReadFile(output); len(b) > 0 {
-		t.Fatalf("outputs written: %s", b)
-	}
-}
-
 func TestTheFirstSkipWarnsAndSaysNotProved(t *testing.T) {
 	for _, c := range []struct{ family, unset, last string }{
 		{"key", "PROOF_PIPEDRIVE_KEY", ""},

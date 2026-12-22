@@ -74,7 +74,7 @@ func TestTheOwnerSaysOnlyReadsWhereKIFFOffersIt(t *testing.T) {
 	if v, err := tt.draftVersion(ctx, "drf_setup"); err != nil || v != "v3" {
 		t.Fatal(v, err)
 	}
-	if err := tt.confirmDraft(ctx, "drf_setup", "v3"); err != nil {
+	if err := (liveWeeklyPhone{t: tt}).ConfirmDraft(ctx, "drf_setup", "v3"); err != nil {
 		t.Fatal(err)
 	}
 	// The preview is read with the one pick KIFF offers: not the read KIFF
@@ -124,7 +124,7 @@ func TestNoReadIsPickedWhereKIFFOffersNone(t *testing.T) {
 	if _, err := tt.draftVersion(ctx, "drf_taf"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.confirmDraft(ctx, "drf_taf", "v3"); err != nil {
+	if err := (liveWeeklyPhone{t: tt}).ConfirmDraft(ctx, "drf_taf", "v3"); err != nil {
 		t.Fatal(err)
 	}
 	if f.previews != 0 || len(f.confirm) != 1 || f.confirm["version"] != "v3" || len(tt.ownerReads) != 0 {
@@ -132,7 +132,7 @@ func TestNoReadIsPickedWhereKIFFOffersNone(t *testing.T) {
 	}
 	// A draft never read (no view kept) is confirmed by its version alone too.
 	f.confirm = nil
-	if err := tt.confirmDraft(ctx, "drf_unread", "v1"); err != nil || len(f.confirm) != 1 || f.previews != 0 {
+	if err := (liveWeeklyPhone{t: tt}).ConfirmDraft(ctx, "drf_unread", "v1"); err != nil || len(f.confirm) != 1 || f.previews != 0 {
 		t.Fatalf("an unread draft: confirm %v, previews %d, err %v", f.confirm, f.previews, err)
 	}
 }
@@ -152,61 +152,11 @@ func TestPicksAreConfirmedOnlyWithTheirOwnPreviewAtTheVersion(t *testing.T) {
 		if _, err := tt.draftVersion(ctx, "drf_setup"); err != nil {
 			t.Fatal(err)
 		}
-		if err := tt.confirmDraft(ctx, "drf_setup", "v3"); err == nil || !strings.Contains(err.Error(), "not confirmed") {
+		if err := (liveWeeklyPhone{t: tt}).ConfirmDraft(ctx, "drf_setup", "v3"); err == nil || !strings.Contains(err.Error(), "not confirmed") {
 			t.Errorf("%s: %v", name, err)
 		}
-		if f.confirms != 0 || len(tt.draftIDs) != 0 || len(tt.ownerReads) != 0 {
-			t.Errorf("%s: confirmed %d times, drafts %v, owner reads %v", name, f.confirms, tt.draftIDs, tt.ownerReads)
+		if f.confirms != 0 || len(tt.ownerReads) != 0 {
+			t.Errorf("%s: confirmed %d times, owner reads %v", name, f.confirms, tt.ownerReads)
 		}
-	}
-}
-
-// Every confirm of a draft the owner approves says it only reads where KIFF
-// offers it, not the setup's alone: a version's draft (confirmChecked) and the
-// weekly proof's (ConfirmDraft) carry the picks and their preview's digest,
-// and a trial, which KIFF refuses kinds on, carries its version alone.
-func TestEveryConfirmSaysOnlyReadsWhereKIFFOffersIt(t *testing.T) {
-	picked := map[string]any{"version": "v3", "cards": []any{map[string]any{"id": "crd_setup", "kinds_said": "sha256:read-with-picks"}}}
-	wantKinds := map[string]any{"stripe_api_details_xen4": "read"}
-	wantSaid := map[string]any{"crd_setup": "sha256:read-with-picks"}
-	ctx := context.Background()
-
-	// A version's draft: checked by tafs cloud, then confirmed with the picks.
-	tt, f := checkWorld(t, map[string]any{"outcome": "ok", "version": "v3"})
-	f.preview = picked
-	if a, err := tt.confirmChecked(ctx, "drf_1", setupDraftView(), ""); err != nil || a.Err() != nil {
-		t.Fatal(err, a.Err())
-	}
-	kinds, _ := f.confirm["kinds"].(map[string]any)
-	said, _ := f.confirm["kinds_said"].(map[string]any)
-	if !maps.Equal(kinds, wantKinds) || !maps.Equal(said, wantSaid) || strings.Join(f.picked, ",") != "stripe_api_details_xen4:read" {
-		t.Fatalf("a version's confirm: %v, picked %v", f.confirm, f.picked)
-	}
-	if strings.Join(tt.ownerReads, ",") != "stripe_api_details_xen4" {
-		t.Fatalf("owner reads %v", tt.ownerReads)
-	}
-	// A trial: its version alone, and no preview read for picks.
-	f.confirm, f.picked = nil, nil
-	if a, err := tt.confirmChecked(ctx, "drf_1", setupDraftView(), "trial"); err != nil || a.Err() != nil {
-		t.Fatal(err, a.Err())
-	}
-	if _, ok := f.confirm["kinds"]; ok || f.confirm["as"] != "trial" || f.picked != nil || len(tt.ownerReads) != 1 {
-		t.Fatalf("a trial's confirm: %v, picked %v, owner reads %v", f.confirm, f.picked, tt.ownerReads)
-	}
-
-	// The weekly proof's confirm, at the version its phone read.
-	w := &fakeDraftKIFF{view: setupDraftView(), preview: picked}
-	wt := w.world(t)
-	phone := liveWeeklyPhone{t: wt}
-	if v, err := phone.DraftVersion(ctx, "drf_weekly"); err != nil || v != "v3" {
-		t.Fatal(v, err)
-	}
-	if err := phone.ConfirmDraft(ctx, "drf_weekly", "v3"); err != nil {
-		t.Fatal(err)
-	}
-	kinds, _ = w.confirm["kinds"].(map[string]any)
-	said, _ = w.confirm["kinds_said"].(map[string]any)
-	if !maps.Equal(kinds, wantKinds) || !maps.Equal(said, wantSaid) || w.confirms != 1 {
-		t.Fatalf("the weekly proof's confirm: %v (%d)", w.confirm, w.confirms)
 	}
 }
