@@ -52,7 +52,7 @@ func replacesChecked(body map[string]any, draft, version string) error {
 }
 
 // builtChecked is why the app wouldn't sign ask for the card whose draft is agent's, or nil: KIFF's draft route
-// alone, a draft's keys alone, and that agent at the top and on every Card. The app is the last check, so the bench is.
+// alone, a draft's keys alone, and that agent at the top and on every Card. The app is the last check, so this harness is.
 func builtChecked(ask builtAsk, agent string) error {
 	if ask.Method != http.MethodPost || ask.Path != "/v1/me/agent-drafts" {
 		return fmt.Errorf("the built set asks %s %s, not KIFF's draft route", ask.Method, ask.Path)
@@ -118,7 +118,7 @@ func createBuilt(ctx context.Context, kiffc *client, ask builtAsk, agent string)
 	if err != nil || d.Err() != nil {
 		return nil, fmt.Errorf("creating the built draft: %v %v", err, d.Err())
 	}
-	// What mints the draft's key is dropped before anything reads the answer: nothing on the bench claims a built
+	// What mints the draft's key is dropped before anything reads the answer: nothing here claims a built
 	// draft, so neither its secret nor a seal of it is kept, logged or written (cleanup discards the draft).
 	delete(d.Body, "claim_secret")
 	delete(d.Body, "sealed_claim")
@@ -129,7 +129,7 @@ func createBuilt(ctx context.Context, kiffc *client, ask builtAsk, agent string)
 }
 
 // builtFrom is the built set a check answered, or nil: a built step (built_cards, or a combined step carrying the
-// built set in place of Coach's draft) with KIFF's draft request. Its preview isn't taken: the bench asks KIFF's own.
+// built set in place of Coach's draft) with KIFF's draft request. Its preview isn't taken: the harness asks KIFF's own.
 func builtFrom(body map[string]any) *builtAsk {
 	step, _ := body["step"].(string)
 	req, _ := body["request"].(map[string]any)
@@ -165,7 +165,7 @@ func (t *test) confirmBuiltSet(ctx context.Context, ask builtAsk, agent string) 
 
 // testTap is tafs cloud's test-only tap (kiff/tafs: served to the test accounts its config names alone, 404 to any
 // other): Approve's ask, with the card's conversation as /check reads it, then the report of what came of it, both
-// decided by the same code as the app's tap. The bench's Coach runs in its own runner, so tafs cloud's real tap,
+// decided by the same code as the app's tap. The harness's Coach runs in its own runner, so tafs cloud's real tap,
 // which reads the card from its own chat, can't hold it.
 const testTap = "/v1/test/approval"
 

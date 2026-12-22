@@ -101,11 +101,11 @@ func TestATafsChangeRunsWhatTheModelSeesTouches(t *testing.T) {
 		// A bump of the plans skill alone (usage-and-plans@8): the floor, no quality suite.
 		{"the plans skill", []string{"skill/usage-and-plans/"}, []string{"runtime/skills/coach/usage-and-plans/8/SKILL.md", "runtime/skills/coach/lock.json"}, floor},
 		// A tool's description changed in coach.ts (taf_offering): Coach's suites and the floor.
-		{"Coach's tools", []string{"coach-tools"}, []string{"runtime/src/cloud/coach.ts"}, []string{"bench", "cards", "connect", "doors", "plan-words", "route", "setup"}},
-		{"Coach's core", []string{"core"}, nil, []string{"bench", "cards", "connect", "doors", "plan-words", "route", "setup"}},
+		{"Coach's tools", []string{"coach-tools"}, []string{"runtime/src/cloud/coach.ts"}, []string{"cards", "connect", "doors", "plan-words", "route", "setup"}},
+		{"Coach's core", []string{"core"}, nil, []string{"cards", "connect", "doors", "plan-words", "route", "setup"}},
 		{"the watch's skill", []string{"skill/ask-a-taf/"}, nil, []string{"cards", "connect", "doors", "route"}},
-		{"a connecting skill", []string{"skill/connect-an-app/"}, nil, []string{"bench", "cards", "connect", "doors", "plan-words", "setup"}},
-		{"another Coach skill", []string{"skill/the-dial/"}, nil, []string{"bench", "cards", "connect", "doors", "setup"}},
+		{"a connecting skill", []string{"skill/connect-an-app/"}, nil, []string{"cards", "connect", "doors", "plan-words", "setup"}},
+		{"another Coach skill", []string{"skill/the-dial/"}, nil, []string{"cards", "connect", "doors", "setup"}},
 		{"the chargebacks taf", []string{"def/chargebacks.json"}, nil, floor},
 		{"the hand-off", []string{"def/chargebacks-handoff.json", "def/handoff-task.json"}, nil, []string{"cards", "connect", "doors", "handoffs"}},
 		{"a door's request", []string{"def/door-accept.json"}, nil, floor},
@@ -180,8 +180,7 @@ func TestTheCeilingIsTheStepsCapsTimesRepeat(t *testing.T) {
 		// The Eval plan's paid steps: A, the four green cases at the bar (cards, doors, and connect's
 		// desk and billing are in connect), and C, setup, each once.
 		{[]string{"cards", "connect", "doors", "setup"}, 1, 10.25 + 4},
-		// bench: its four listed tasks, each at -max-cost 0.75.
-		{s.Names(), 1, 10.25 + 27 + 4*0.75},
+		{s.Names(), 1, 10.25 + 27},
 	} {
 		got, err := s.Ceiling(string(b), c.suites, c.repeat)
 		if err != nil || got != int64(c.usd*1e6) {
@@ -232,7 +231,7 @@ func TestARunOfSomeSuitesCarriesOnlyUntouchedPasses(t *testing.T) {
 
 	// Eval 19: everything held but intros; a run of connect now carries the rest.
 	from, short := s.Carry([]string{"connect"}, []EarlierRun{skipped, full(19, "failure")})
-	if len(short) != 0 || from["cards"] != 19 || from["setup"] != 19 || from["plan-words"] != 19 || len(from) != 9 {
+	if len(short) != 0 || from["cards"] != 19 || from["setup"] != 19 || from["plan-words"] != 19 || len(from) != 8 {
 		t.Errorf("connect after Eval 19: from %v, short %v", from, short)
 	}
 	// A run of setup alone can't carry connect: it failed there.
@@ -252,7 +251,7 @@ func TestARunOfSomeSuitesCarriesOnlyUntouchedPasses(t *testing.T) {
 	if _, short := s.Carry([]string{"connect"}, []EarlierRun{partial, full(19, "success")}); short["handoffs"] != "it failed in run 20" {
 		t.Errorf("an older pass outvoted a newer failure: %v", short)
 	}
-	if _, short := s.Carry([]string{"connect"}, nil); len(short) != 9 {
+	if _, short := s.Carry([]string{"connect"}, nil); len(short) != 8 {
 		t.Errorf("no earlier run: %v", short)
 	}
 }

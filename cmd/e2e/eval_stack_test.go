@@ -15,8 +15,7 @@ import (
 // settings stand in for production's; its hosts reach every step from the
 // job, never set by a step; and its first step refuses, before anything
 // spends or reads a secret, a test run outside the test environment, one writing to
-// production's reports, a held-out bench on it, and a production run inside
-// the test environment.
+// production's reports, and a production run inside the test environment.
 func TestARunReadsTheStackItNames(t *testing.T) {
 	steps, all := evalSteps(t)
 	if !strings.Contains(all, "      stack:\n") || !strings.Contains(all, `options: ["production", "test"]`) ||
@@ -106,22 +105,20 @@ func TestARunReadsTheStackItNames(t *testing.T) {
 		}
 	}
 	for _, c := range []struct {
-		stack, bound, reports, bench string
-		starts                       bool
+		stack, bound, reports string
+		starts                bool
 	}{
-		{"test", "test", "kiff-test-reports", "", true},
-		{"test", "", "kiff-test-reports", "", false},
-		{"test", "test", "kiff-agents-eval-reports", "", false},
-		{"test", "test", "", "", false},
-		{"test", "test", "kiff-test-reports", "heldout", false},
-		{"production", "", "kiff-agents-eval-reports", "", true},
-		{"production", "", "kiff-agents-eval-reports", "heldout", true},
-		{"production", "test", "kiff-agents-eval-reports", "", false},
-		{"staging", "", "kiff-agents-eval-reports", "", false},
+		{"test", "test", "kiff-test-reports", true},
+		{"test", "", "kiff-test-reports", false},
+		{"test", "test", "kiff-agents-eval-reports", false},
+		{"test", "test", "", false},
+		{"production", "", "kiff-agents-eval-reports", true},
+		{"production", "test", "kiff-agents-eval-reports", false},
+		{"staging", "", "kiff-agents-eval-reports", false},
 	} {
 		cmd := exec.Command("bash", "-c", strings.Join(lines, "\n"))
 		cmd.Dir = "../.."
-		cmd.Env = append(append(os.Environ(), "STACK="+c.stack, "BOUND="+c.bound, "REPORTS="+c.reports, "BENCH="+c.bench), withSecrets("")...)
+		cmd.Env = append(append(os.Environ(), "STACK="+c.stack, "BOUND="+c.bound, "REPORTS="+c.reports), withSecrets("")...)
 		if c.stack == "test" {
 			cmd.Env = append(cmd.Env, testHosts...)
 		}
@@ -167,14 +164,12 @@ func TestTheGuardChecksATestRunsHosts(t *testing.T) {
 
 // Every secret a run reads, it reads by the stack: on test the TEST_ name
 // alone, on production its own name alone, so a secret the test environment
-// lacks is empty, never production's. The held-out bench's secret is the one
-// exception: a test run refuses the held-out bench first.
+// lacks is empty, never production's.
 func TestATestRunReadsOnlyTheTestStacksSecrets(t *testing.T) {
 	_, all := evalSteps(t)
 	for _, m := range regexp.MustCompile(`(.{0,40})\bsecrets\.([A-Z0-9_]+)`).FindAllStringSubmatch(all, -1) {
 		before, name := m[1], m[2]
 		switch {
-		case name == "E2E_BENCH_HELDOUT":
 		case strings.HasPrefix(name, "TEST_"):
 			if !strings.HasSuffix(before, "inputs.stack == 'test' && ") {
 				t.Errorf("secrets.%s is read outside a test run's branch: %q", name, before)

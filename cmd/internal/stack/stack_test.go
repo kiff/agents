@@ -15,7 +15,6 @@ func TestARunStartsOnlyOnTheStackItNames(t *testing.T) {
 		"E2E_PLANQUE":    "https://planque.test.example",
 		"E2E_TAFS_CLOUD": "https://cloud.test.example",
 		"E2E_VENDOR":     "https://fakes.test.example/mcp",
-		"E2E_SHOP":       "https://shop.test.example",
 	}
 	if err := Check(envOf(test)); err != nil {
 		t.Fatalf("the test stack: %v", err)
@@ -32,7 +31,6 @@ func TestARunStartsOnlyOnTheStackItNames(t *testing.T) {
 		"production's tafs cloud":     func(m map[string]string) { m["E2E_TAFS_CLOUD"] = "https://CLOUD.tafs.kiff.dev:443/" },
 		"production's, fully written": func(m map[string]string) { m["E2E_PLANQUE"] = "https://planque.kiff.dev./" },
 		"the vendor on production":    func(m map[string]string) { m["E2E_VENDOR"] = "https://planque.kiff.dev/fake/mcp" },
-		"the shop under production's": func(m map[string]string) { m["E2E_SHOP"] = "https://shop.planque.kiff.dev" },
 		"a host that isn't one":       func(m map[string]string) { m["E2E_PLANQUE"] = "planque.test.example" },
 		"another stack":               func(m map[string]string) { m["E2E_STACK"] = "staging" },
 	} {
