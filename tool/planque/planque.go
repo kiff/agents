@@ -697,7 +697,7 @@ const (
 )
 
 // NoTafName is the refusal of a new taf's request without taf_name.
-const NoTafName = "request with name (a new taf) also needs taf_name, the taf's name as the owner will read it (e.g. Refunds): the approval names the taf by it, never by its agent id. Nothing was sent: add it and ask again."
+const NoTafName = "request with name (a new taf) also needs taf_name, the taf's name as the owner will read it: the approval names the taf by it, never by its agent id. Nothing was sent: add it and ask again."
 
 // noApp is the refusal of a request that names no app and no tools: a taf
 // with no app needs no connection, and is drafted under agent with no Card.
@@ -730,7 +730,7 @@ func untitled(tools json.RawMessage) string {
 	if len(missing) == 0 {
 		return ""
 	}
-	return "each tool needs a title, what it does in the owner's words and language on one line (e.g. Refund a payment): the owner's approval names the tool by it, never by its name. " +
+	return "each tool needs a title, what it does in the owner's words and language on one line: the owner's approval names the tool by it, never by its name. " +
 		strings.Join(missing, ", ") + " has none. Nothing was sent: add the titles and ask again."
 }
 
