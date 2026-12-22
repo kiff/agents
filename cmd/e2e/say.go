@@ -75,7 +75,7 @@ func sayKey(key string) error {
 // without the ten_ prefix. It's held here, not read from the run's settings:
 // the test stack asks production's KIFF, so a run given somebody else's session
 // would sign on their account, whatever its settings say.
-const sayTenantSHA256 = "16bc0c9565c728caf96bec0b5966d446b7a4dbacb906ad272de0d6871f92ae68"
+const sayTenantSHA256 = "f27fab9ff9b62de51a6b9d7d5acd6bdfae0ef2e53cf57fd67ca368fb5c1ec9d7"
 
 // sayPin holds the run to that account.
 func sayPin(tenant, _ string) error {
