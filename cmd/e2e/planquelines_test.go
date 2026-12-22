@@ -169,3 +169,27 @@ func TestPlanqueLinesCarryTheDraftsPurchase(t *testing.T) {
 		t.Fatalf("the draft line, then its purchase line: %q", got)
 	}
 }
+
+// Each fill KIFF skipped on a draft's Cards is a line of its own, with its condition, so a run's report counts a
+// missing one per charge instead of reading KIFF's log; an answer with none, or that isn't KIFF's JSON, is "accepted".
+func TestATranscriptCountsEachFillKIFFSkipped(t *testing.T) {
+	got := draftLines(`{"id":"drf_x","agent_id":"refunds-x","status":"draft","fills_skipped":[` +
+		`{"card":"refunds-x-create_refund-refused","fill":"one_per_object","condition":"lookup_reads_another"},` +
+		`{"card":"refunds-x-create_refund-held","fill":"one_per_object","condition":"lookup_reads_another"}]}` + "\nKIFF has a Card …")
+	want := []string{"kiff_draft accepted",
+		"KIFF skipped a fill: one_per_object on refunds-x-create_refund-refused (lookup_reads_another)",
+		"KIFF skipped a fill: one_per_object on refunds-x-create_refund-held (lookup_reads_another)"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for _, l := range got {
+		if strings.Contains(l, "drf_") {
+			t.Errorf("a line carries the draft's id: %s", l)
+		}
+	}
+	for _, text := range []string{`{"id":"drf_x","status":"draft"}`, "not json"} {
+		if got := draftLines(text); len(got) != 1 || got[0] != "kiff_draft accepted" {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+}

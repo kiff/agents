@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/kiff/agents/agent"
+	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/session"
 )
 
@@ -74,7 +76,7 @@ func planqueLines(e session.Event, actions map[string]string) []string {
 				return []string{b.Tool + " refused: " + oneLine(b.Text)}
 			}
 			if b.Tool == "kiff_draft" {
-				return []string{"kiff_draft accepted"}
+				return draftLines(b.Text)
 			}
 			return nil
 		}
@@ -262,4 +264,19 @@ func setFields(raw json.RawMessage) json.RawMessage {
 	slices.Sort(keys)
 	b, _ := json.Marshal(map[string][]string{"set": keys})
 	return b
+}
+
+// draftLines is a kiff_draft answer as the transcript keeps it: accepted, then each fill KIFF skipped on its Cards
+// (drafts.Draft.FillsSkipped), one line apiece with its condition, so a report counts them.
+func draftLines(text string) []string {
+	lines := []string{"kiff_draft accepted"}
+	first, _, _ := strings.Cut(text, "\n")
+	var d drafts.Draft
+	if json.Unmarshal([]byte(first), &d) != nil {
+		return lines
+	}
+	for _, s := range d.FillsSkipped {
+		lines = append(lines, fmt.Sprintf("KIFF skipped a fill: %s on %s (%s)", s.Fill, s.Card, s.Condition))
+	}
+	return lines
 }

@@ -31,6 +31,16 @@ type Draft struct {
 	// already (kiff/tafs#107): no key comes out of it, so it has no claim
 	// secret.
 	Revision bool `json:"revision,omitempty"`
+	// FillsSkipped are the fills KIFF tried on the draft's Cards and left out, each with why (KIFF's fills_skipped):
+	// a run's report counts them, so a missing fill is a line, never a read of KIFF's log.
+	FillsSkipped []FillSkip `json:"fills_skipped,omitempty"`
+}
+
+// FillSkip is one fill KIFF left out of a draft's Card: the Card's id, the fill (one_per_object) and its condition.
+type FillSkip struct {
+	Card      string `json:"card"`
+	Fill      string `json:"fill"`
+	Condition string `json:"condition"`
 }
 
 // Record is what is kept of one submitted draft: its claim secret until the
