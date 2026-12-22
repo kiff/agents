@@ -582,8 +582,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
 			`"country":{"type":"string","description":"the country's two-letter code (FR)"}},"required":["line1","postal_code","city","country"]},` +
 			`"ways":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string","enum":["shop_system","card_on_page","chrome_ready","shop_page"]},` +
-			`"description":"a checkout pay's rule only (browse_pay): how the owner pays, the ways they picked, each once, in their order, which its Card's purchase rule carries"},` +
-			`"line":{"type":"string","maxLength":` + strconv.Itoa(MaxLine) + `,"description":"the notice's row for this rule, in the owner's language, every limit it holds in digits (Up to 10 refunds a day, €50 each): with a line on every rule, show writes the notice's text from them, one a row, and the notice sends no text"},` +
+			`"description":"a checkout pay's rule only (browse_pay): how the owner pays, the ways they agreed to, each once, in their order, which its Card's purchase rule carries"},` +
+			`"line":{"type":"string","maxLength":` + strconv.Itoa(MaxLine) + `,"description":"the notice's row for this rule, in the owner's language, every limit it holds in digits (Up to 10 refunds a day, €50 each), a time as 07:30, never 7.30, which reads as money: with a line on every rule, show writes the notice's text from them, one a row, and the notice sends no text"},` +
 			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed: they see it named as your suggestion"}},"required":["tool","over"]}},` +
 			linesSchema(t) +
 			`"agrees":{"type":"string","description":"a confirm that agrees to a rules notice no approval follows (a change to how the taf works, with no Card): the notice's id; it has an option with value agree"},` +

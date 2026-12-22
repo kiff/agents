@@ -185,6 +185,9 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"cards":{"type":"array","items":{"type":"object"},"description":"the taf's Cards, on the gateway domain, each as KIFF issues it: ` +
 			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
 			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
+			`opens is what the owner's job needs opened, since without it KIFF refuses every call of that class. KIFF adds the ones it can itself, so write only those for money, a delete or a tool KIFF doesn't know. ` +
+			`On a tool that moves money, [{class: \"money\", within: true}] where its agreed rule has figures, so a call inside them runs by itself, and [{class: \"money\"}] where each call asks; ` +
+			`on a tool that deletes, [{class: \"delete\"}]; on a tool whose class KIFF doesn't know, [{class: \"irreversible\"}], and each of its calls asks the owner. ` +
 			`aggregates?: only totals the owner gave or said yes to. With none, leave it out, since a job is never held up for a number. KIFF adds its own safety count, which you never write, to a Card whose tools only read or make plain changes and that opens nothing, ` +
 			`to money lookups, a browser pay, or a held money Card another Card's total bounds, and takes a stop on money with none (on_exceed \"refuse\", a per_action_max on each grant), which lets nothing run by itself. ` +
 			`A Card that opens money, a delete or what can't be undone, and is none of those, asks on every call with {quantity: \"count\", limit: 0, window: \"calendar_day\"} and on_exceed \"owner\", unless the owner set a total. They are [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
@@ -202,7 +205,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`(\"stationery_stores_office_and_school_supply_stores\", \"book_stores\"), ` +
 			`deliver_to: the one address its purchases are delivered to, as the owner gave it: {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}; ` +
 			`KIFF refuses a checkout whose delivery address isn't that one, so a Card that buys carries it, never the taf's instructions; ` +
-			`ways: the ways the owner picked, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\"), as their agreed rule has them: KIFF refuses a purchase in any other way}. ` +
+			`ways: the ways the owner agreed to, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\"), as their agreed rule has them: KIFF refuses a purchase in any other way}. ` +
 			`A pay declares no amount argument (KIFF counts its checkout's signed total), so its grant has no per_action_max and no total sums one. ` +
 			`A limit goes on the Card, never in the taf's instructions. ` +
 			`Convert what the owner said into those units, and say it back in theirs."}},` +
