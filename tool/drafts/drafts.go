@@ -138,6 +138,10 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 			b.WriteString(" One of its connections waits for the owner: KIFF knows its tools only once it's connected, so show its approval first.")
 		}
 	}
+	if len(ended) > 0 || len(unknown) > 0 && len(named) == 0 {
+		// 22 Dec: "Continue with it" led to a new connection, and the person wasn't told why.
+		b.WriteString(" If the owner chose to go on with a connection made before, tell them it can't be used, and what you do in its place, before you do it.")
+	}
 	return b.String()
 }
 
@@ -153,6 +157,92 @@ var comingStatus = map[string]bool{"pending": true, "approved": true, "signed_in
 // as undeclared, so the hint never tells Coach to request such a connection
 // again.
 var knownStatus = map[string]bool{"connected": true, "needs_reconnect": true}
+
+// approvableStatus are the grant states whose approval still waits for the owner. A connection signed in with its tools not
+// asked yet (listed), or on its way (connecting), has none to show.
+var approvableStatus = map[string]bool{"pending": true, "approved": true, "signed_in": true, "needs_reconnect": true}
+
+// revisionHint is what follows a draft KIFF marks as revising the Cards an agent works under. Its owner confirms it when
+// they switch to the new version: approved before, it would change the Cards the taf runs on now. A connection the new
+// version needs that still waits is approved all the same, with no draft: that yes gives the app and touches no Card.
+func revisionHint(grants []tool.GrantTools) string {
+	text := "\nThis draft revises Cards the taf works under now, so it's on no approval here: its owner confirms it when they switch to the new version. Next: "
+	if _, waiting := liveGrants(grants); len(waiting) > 0 {
+		each := make([]string, len(waiting))
+		for i, g := range waiting {
+			step := "approval"
+			if g.Status == "needs_reconnect" {
+				step = "sign_in" // its vendor ended the sign-in: nothing new to approve
+			}
+			each[i] = strings.TrimSpace(fmt.Sprintf("%s {grant: %q} %s", step, g.ID, g.Vendor))
+		}
+		text += "the connections that still wait, each with no draft (" + strings.Join(each, "; ") + "). Once they're connected, submit this draft again if it has no Card for their tools. Then "
+	}
+	return text + "the result, with improves and this draft; with repoints too when it moves a version the owner is trying, never a second version."
+}
+
+// liveGrants are the connections that are connected, and those whose approval still waits for the owner.
+func liveGrants(grants []tool.GrantTools) (connected, waiting []tool.GrantTools) {
+	for _, g := range grants {
+		switch {
+		case g.ID == "":
+		case g.Status == "connected":
+			connected = append(connected, g)
+		case approvableStatus[g.Status]:
+			waiting = append(waiting, g)
+		}
+	}
+	return connected, waiting
+}
+
+// next is what follows a draft KIFF took, for its answer to the model: nothing when planque can't say.
+func (t *Tool) next(ctx context.Context, d drafts.Draft) string {
+	var grants []tool.GrantTools
+	l, read := t.granted.(grantLister)
+	if read {
+		var err error
+		grants, err = l.AgentGrantTools(ctx, d.AgentID)
+		read = err == nil
+	}
+	if d.Revision {
+		return revisionHint(grants)
+	}
+	if !read {
+		return ""
+	}
+	return approvalHint(grants, d.ID)
+}
+
+// approvalHint says which approval a new taf's draft goes on, from planque's own list of
+// the taf's connections, as tafs cloud reads them: an approval carries one
+// connection's id, and a taf with two apps has two (22 Dec: an approval that
+// named neither left the person with nothing to sign). An agent with no
+// connection has a taf with no app, whose approval names its draft alone. Empty
+// when its connections are all over (failed, disconnected).
+func approvalHint(grants []tool.GrantTools, draft string) string {
+	connected, waiting := liveGrants(grants)
+	named := func(gs []tool.GrantTools) string {
+		out := make([]string, len(gs))
+		for i, g := range gs {
+			out[i] = strings.TrimSpace(g.ID + " " + g.Vendor)
+		}
+		return strings.Join(out, ", ")
+	}
+	const next = "\nNext, below the rules notice of its Cards: "
+	// The owner's yes comes back as "approved" alone, and a draft that's confirmed makes no taf by itself.
+	const after = " Once it's approved, show the result with this draft: the taf isn't made before."
+	switch {
+	case len(grants) == 0:
+		return next + fmt.Sprintf("approval {draft: %q}, with no grant: this taf has no app.", draft) + after
+	case len(waiting) > 1:
+		return next + fmt.Sprintf("the approvals of its connections that still wait (%s), each once: all but the last with no draft, and the last with draft %q, which carries every Card.", named(waiting), draft) + after
+	case len(waiting) == 1:
+		return next + fmt.Sprintf("approval {grant: %q, draft: %q}. That connection still waits, and its approval carries every Card.", waiting[0].ID, draft) + after
+	case len(connected) > 0:
+		return next + fmt.Sprintf("approval {grant: %q, draft: %q}, once. It covers every Card, over all the taf's connections (%s).", connected[0].ID, draft, named(connected)) + after
+	}
+	return ""
+}
 
 func isAre(n int) string {
 	if n == 1 {
@@ -173,7 +263,7 @@ func (t *Tool) Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Submit a taf's KIFF draft: its agent and its Cards, as KIFF takes them. It grants nothing until the owner confirms it on their phone: " +
-			"show the rules notice of its Cards, then an approval naming the draft (and the taf's planque grant): one tap agrees to both. submit {agent_id, label, cards}: returns the draft's id, agent and status. " +
+			"its answer says what to show next: for a new taf, the rules notice of its Cards and the approval it names, where one tap agrees to both; for a change to a taf at work, its result. submit {agent_id, label, cards}: returns the draft's id, agent and status. " +
 			"A taf with no app (it works only from its door) is submit {agent_id, label, no_tools: true, cards: []}: an agent with no Card, for an agent planque holds no grant for; its approval names the draft alone. " +
 			"A Card named by an id the agent holds alone revises that Card. An id KIFF refuses as a Card the agent doesn't hold alone and in force goes again under the agent's name (\"reads\" as \"<agent_id>-reads\"), a new Card, and the result says so. " +
 			"You never get the taf's key; tafs cloud has it claimed once the owner has confirmed.",
@@ -427,6 +517,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			text += fmt.Sprintf("\nKIFF has a Card with the id %s that this agent doesn't hold alone and in force, so the draft names it under the agent's name (%s-…): "+
 				"a new Card, not a revision of that one.", strings.Join(renamed, ", "), in.AgentID)
 		}
+		text += t.next(ctx, d)
 		return tool.Result{Text: text}, nil
 	}
 }
@@ -457,7 +548,7 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 		return tool.Result{}, err
 	}
 	b, _ := json.Marshal(d)
-	return tool.Result{Text: string(b)}, nil
+	return tool.Result{Text: string(b) + t.next(ctx, d)}, nil
 }
 
 // itemCardActions are tafs cloud's two item Cards (draft-the-card), by id, with the actions each may grant: a taf's own
