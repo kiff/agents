@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/kiff/agents/model"
@@ -278,39 +279,32 @@ func filesOf(blocks []model.Block) []inTurn {
 // It's nobody's to download: it has no Owner. An error says, for the model,
 // why the file can't be read.
 func (s *Service) Keep(ctx context.Context, tenant, agent, session, run string, expires time.Time, f tool.File) (model.GivenFile, error) {
-	a := Attachment{ID: newID(), Tenant: tenant, Agent: agent, MediaType: typeOf(f), Name: name(f.Name),
-		Size: int64(len(f.Bytes)), Created: s.now()}
-	sum := sha256.Sum256(f.Bytes)
-	a.SHA256 = hex.EncodeToString(sum[:])
-	t, ok := Types[a.MediaType]
+	mediaType, data := typeOf(f), f.Bytes
+	t, ok := Types[mediaType]
 	switch {
 	case !ok:
 		return model.GivenFile{}, errors.New("it isn't a kind that can be read: photos, PDFs, text, CSV, Word and Excel can")
-	case a.Size > t.Max:
-		return model.GivenFile{}, TooBig{Name: "it", Size: a.Size, Limit: t.Max}
+	case int64(len(data)) > t.Max:
+		return model.GivenFile{}, TooBig{Name: "it", Size: int64(len(data)), Limit: t.Max}
 	}
-	text, err := Verify(a, f.Bytes)
-	if err != nil {
-		return model.GivenFile{}, errors.New("it couldn't be opened: it may be damaged, locked with a password, or too long")
-	}
-	if err := s.Blobs.Put(ctx, a.Key(), a.MediaType, f.Bytes); err != nil {
-		return model.GivenFile{}, err
-	}
-	if text != nil {
-		if err := s.Blobs.Put(ctx, a.TextKey(), model.FileText, text); err != nil {
+	if t.Kind == Image {
+		var err error
+		if data, mediaType, err = fitPicture(mediaType, data); err != nil {
 			return model.GivenFile{}, err
 		}
 	}
-	if err := s.Store.Create(ctx, a); err != nil {
-		return model.GivenFile{}, err
+	a := Attachment{ID: newID(), Tenant: tenant, Agent: agent, MediaType: mediaType, Name: GivenName(f.Name),
+		Size: int64(len(data)), Created: s.now()}
+	sum := sha256.Sum256(data)
+	a.SHA256 = hex.EncodeToString(sum[:])
+	text, err := Verify(a, data)
+	if err != nil {
+		return model.GivenFile{}, errors.New("it couldn't be opened: it may be damaged, locked with a password, or too long")
 	}
-	if err := s.Store.Check(ctx, tenant, a.ID); err != nil {
-		return model.GivenFile{}, err
+	if err := s.keep(ctx, a, data, text, session, run, expires); err != nil {
+		return model.GivenFile{}, fmt.Errorf("%w: %w", ErrNotKept, err)
 	}
-	if err := s.Store.Bind(ctx, tenant, a.ID, session, run, s.now(), expires); err != nil {
-		return model.GivenFile{}, err
-	}
-	given := model.GivenFile{Ref: a.ID, MediaType: a.MediaType, Name: a.Name, Bytes: f.Bytes}
+	given := model.GivenFile{Ref: a.ID, MediaType: a.MediaType, Name: a.Name, Bytes: data}
 	if t.Kind == Text || text != nil {
 		given.MediaType = model.FileText
 	}
@@ -318,6 +312,40 @@ func (s *Service) Keep(ctx context.Context, tenant, agent, session, run string, 
 		given.Bytes = text
 	}
 	return given, nil
+}
+
+// ErrNotKept is a file that could be read and that our own store didn't take: for our log, never the model.
+var ErrNotKept = errors.New("attach: a given file wasn't kept")
+
+// keep records a, then its bytes: a record with none is swept within the hour, and bytes with no record never are.
+func (s *Service) keep(ctx context.Context, a Attachment, data, text []byte, session, run string, expires time.Time) error {
+	if err := s.Store.Create(ctx, a); err != nil {
+		return err
+	}
+	if err := s.Blobs.Put(ctx, a.Key(), a.MediaType, data); err != nil {
+		return err
+	}
+	if text != nil {
+		if err := s.Blobs.Put(ctx, a.TextKey(), model.FileText, text); err != nil {
+			return err
+		}
+	}
+	if err := s.Store.Check(ctx, a.Tenant, a.ID); err != nil {
+		return err
+	}
+	return s.Store.Bind(ctx, a.Tenant, a.ID, session, run, s.now(), expires)
+}
+
+// GivenName is a given file's name as the model reads it, beside our own words: its base, with no query, and nothing in
+// it that can't be seen or that turns the text around it.
+func GivenName(n string) string {
+	n, _, _ = strings.Cut(n, "?")
+	return name(strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) || r == '[' || r == ']' {
+			return -1
+		}
+		return r
+	}, n))
 }
 
 // typeOf is f's type: what its giver says when that's one a file can be, and its bytes agree; else the first its bytes

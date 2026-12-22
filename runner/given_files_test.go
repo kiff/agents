@@ -163,3 +163,18 @@ func TestFortyReceiptsAreReadOneAfterAnother(t *testing.T) {
 		t.Errorf("%d receipts carried at once", most)
 	}
 }
+
+// A call that was refused or failed gives no file, whatever its answer carries.
+func TestARefusedCallsFileIsNotKept(t *testing.T) {
+	f := newFixture(t, use("c1", "stripe_refund", `{}`), say("It was refused."), say("It was refused."))
+	f.withFiles()
+	f.refund.result = given("a.pdf", "application/pdf", pdf("no"))
+	f.refund.result.IsError = true
+	r := f.start(server.Start{Input: "Read it", Requester: ana})
+	if _, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := results(f.model.requests()[1]); len(got) != 1 || len(got[0].Files) != 0 || strings.Contains(got[0].Result, "a.pdf") {
+		t.Fatalf("%+v", got)
+	}
+}

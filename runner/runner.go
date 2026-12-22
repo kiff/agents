@@ -653,7 +653,13 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	if rn.Files != nil {
 		a.Load = func(ctx context.Context, msgs []model.Message) error { return rn.Files.Load(ctx, tenant, msgs) }
 		a.KeepFile = func(ctx context.Context, f tool.File) (model.GivenFile, error) {
-			return rn.Files.Keep(ctx, tenant, r.Agent, r.Session, r.ID, filesExpire(rn.now(), d.Keep), f)
+			given, err := rn.Files.Keep(ctx, tenant, r.Agent, r.Session, r.ID, filesExpire(rn.now(), d.Keep), f)
+			if errors.Is(err, attach.ErrNotKept) {
+				// Our own store's word is for our log: the model hears what to do.
+				slog.WarnContext(ctx, "runner: a file a call gave wasn't kept", slog.String("run", r.ID), logsafe.Attr(err))
+				err = errors.New("it couldn't be opened just now; make the call again")
+			}
+			return given, err
 		}
 	}
 	sess, events, err := rn.Sessions.Read(ctx, tenant, r.Session)

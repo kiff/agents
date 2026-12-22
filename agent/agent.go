@@ -1029,8 +1029,13 @@ const GivenFileNote = "[%s: the file this call gave comes with this result. Read
 // in budget already, and says in its result what came of each: a file that
 // can't be read is a line with why, never dropped.
 func (a Agent) keepFiles(ctx context.Context, r ToolResultBody, budget *int64) ToolResultBody {
-	for _, f := range r.Files {
+	files := r.Files
+	if !wentThrough(r) {
+		files = nil // a call refused, held or failed gives none
+	}
+	for _, f := range files {
 		said := ""
+		f.Name = attach.GivenName(f.Name)
 		var b model.GivenFile
 		err := errors.New("this run can't open files")
 		switch {

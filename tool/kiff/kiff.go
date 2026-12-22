@@ -978,8 +978,5 @@ func fileName(uri string) string {
 	if n, err := url.PathUnescape(uri); err == nil {
 		uri = n
 	}
-	if uri = strings.TrimSpace(uri); uri == "" {
-		return "file"
-	}
-	return uri
+	return attach.GivenName(uri)
 }
