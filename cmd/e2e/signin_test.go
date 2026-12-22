@@ -157,11 +157,33 @@ func TestTheSignInKeepsSetupsKeyWhenSetupHoldsCards(t *testing.T) {
 	if len(starts) != 1 || starts[0]["approval_public_key"] == "" {
 		t.Fatalf("the sign-in didn't carry the approval key: %v", starts)
 	}
-	if !strings.Contains(say.String(), "Setup's key kept: E2E_SETUP_KEY stays as it is") {
+	if !strings.Contains(say.String(), "no setup agent is made and no key is claimed for it; E2E_SETUP_KEY stays as it is") {
 		t.Fatalf("said %q", say.String())
 	}
 	if strings.Contains(say.String(), "sess-e2e") || strings.Contains(say.String(), phone) {
 		t.Fatalf("printed a secret: %q", say.String())
+	}
+}
+
+// -session-alone is for an account whose Coach the app is to start: it goes with
+// -signin and nothing else, and the script passes it on when it's asked to.
+func TestASessionAloneGoesWithASignIn(t *testing.T) {
+	if err := run(context.Background(), []string{"-session-alone"}, &redacting{w: &bytes.Buffer{}}, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "-session-alone goes with -signin") {
+		t.Fatalf("got %v", err)
+	}
+	b, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "keepSetup || *sessionAlone") {
+		t.Fatal("a session alone still makes the account's setup agent")
+	}
+	sh, err := os.ReadFile("../../infra/e2e-signin.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(sh), "${E2E_SESSION_ALONE:+-session-alone}") {
+		t.Fatal("the script drops E2E_SESSION_ALONE")
 	}
 }
 
