@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/kiff/agents/eval/bench"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +18,7 @@ func builtFixture(agent string) builtAsk {
 	}}
 }
 
-// The bench checks a built set as the owner's app does before it signs: KIFF's draft route alone, a draft's keys
+// The harness checks a built set as the owner's app does before it signs: KIFF's draft route alone, a draft's keys
 // alone, the card's agent at the top and on every Card.
 func TestABuiltSetIsCheckedAsTheAppChecksIt(t *testing.T) {
 	if err := builtChecked(builtFixture("refunds-x"), "refunds-x"); err != nil {
@@ -89,8 +87,8 @@ func TestABuiltSetIsConfirmedOnlyOnKIFFsWords(t *testing.T) {
 	}
 }
 
-// A check that answers the built step hands the bench the built set; one that answers Coach's step hands none, and
-// the bench confirms Coach's draft as before.
+// A check that answers the built step hands the harness the built set; one that answers Coach's step hands none, and
+// the harness confirms Coach's draft as before.
 func TestACheckThatAnswersTheBuiltSetHandsItOver(t *testing.T) {
 	built, err := checkedFrom(map[string]any{"outcome": "ok", "version": "v1", "checked_on_read": true, "step": "built_cards",
 		"request": map[string]any{"id": "draft", "method": "POST", "path": "/v1/me/agent-drafts", "body": map[string]any{"agent_id": "refunds-x"}}})
@@ -129,33 +127,6 @@ func TestEveryCheckSaysItsStep(t *testing.T) {
 	}
 }
 
-// A desk task alone in its leg runs with -desk, by the task's own app, never its name: bench 50608351050's 22 ran
-// alone and stopped on "add -desk". A leg of several tasks keeps its command as it was.
-func TestALoneDeskTaskRunsWithTheDesk(t *testing.T) {
-	b, err := os.ReadFile("../../.github/workflows/eval.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wf := string(b)
-	for _, want := range []string{
-		`case "$leg" in *,*) ;; *) jq -e --arg id "$leg" '.tasks[] | select(.id == $id) | .app == "desk"' eval/bench/tasks/tasks.json > /dev/null && alone=(-desk) ;; esac`,
-		`./e2e-bench "${common[@]}" "${alone[@]}" -keep-earlier -bench "$leg"`,
-	} {
-		if !strings.Contains(wf, want) {
-			t.Errorf("eval.yml lacks %s", want)
-		}
-	}
-	tasks, err := bench.Tasks()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tk := range tasks {
-		if tk.ID == "22-desk-wait" && tk.App != "desk" {
-			t.Errorf("22's app is %q: the leg's -desk reads it", tk.App)
-		}
-	}
-}
-
 // A built set KIFF took as confirmed at once is recorded as any confirmed draft is (bench 50613035915: confirming it a
 // second time answered 409): the draft, its agent for the sweep, and its Cards.
 func TestABuiltSetKIFFConfirmedAtOnceIsKeptNotConfirmedAgain(t *testing.T) {
@@ -189,7 +160,7 @@ func TestApproveConfirmsABuiltSetOnceAtMost(t *testing.T) {
 		var log, out strings.Builder
 		tt := &test{out: &redacting{w: &out}, cfg: config{log: &log}, kiff: &client{Base: srv.URL, HTTP: srv.Client()}}
 		_, err := tt.confirmBuiltSet(context.Background(), builtFixture("refunds-x"), "refunds-x")
-		// The claim KIFF answered is dropped at once: nothing the bench keeps, logs or writes holds it, and the
+		// The claim KIFF answered is dropped at once: nothing the harness keeps, logs or writes holds it, and the
 		// draft is listed for cleanup's discard.
 		if kept := fmt.Sprint(tt.draftIDs, tt.tafAgents, tt.cardIDs, tt.builtDrafts); strings.Contains(log.String()+out.String()+kept, "NEVERSHOWN") {
 			t.Errorf("%s: the claim reached the log, the output or the run's records", status)

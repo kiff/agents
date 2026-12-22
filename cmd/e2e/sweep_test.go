@@ -11,7 +11,7 @@ import (
 // runs did, and a failed sweep never fails the run: the verdict is the
 // steps before it.
 func TestTheSweepNeverDecidesTheRun(t *testing.T) {
-	for _, wf := range []string{"eval.yml", "e2e.yml", "eval-recipe.yml"} {
+	for _, wf := range []string{"eval.yml", "e2e.yml"} {
 		b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", wf))
 		if err != nil {
 			t.Fatal(err)

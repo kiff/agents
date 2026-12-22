@@ -356,3 +356,44 @@ func TestTheCleanupArchivesOnlyATafTheRunMade(t *testing.T) {
 		}
 	}
 }
+
+// A chat that isn't being worked on yet, whose last word is the person's, is
+// waited for: nothing is said again before Coach has begun.
+func TestAMessageCoachHasntBegunOnIsWaitedFor(t *testing.T) {
+	mine := weeklyThread{Said: []weeklyLine{{"owner", "Connect Pipedrive"}}}
+	asked := weeklyThread{Said: mine.Said, Cards: []weeklyThreadCard{questionsCard("q1", 1)}}
+	chat := &fakeChat{threads: []weeklyThread{mine, mine, asked}}
+	th, err := settled(context.Background(), chat, "s1", noWait)
+	if err != nil || len(th.Cards) != 1 || chat.reads != 3 {
+		t.Fatalf("read %d times, %d cards, %v", chat.reads, len(th.Cards), err)
+	}
+	// One that never begins is given up on, so the run ends.
+	chat = &fakeChat{threads: []weeklyThread{mine}}
+	if _, err := settled(context.Background(), chat, "s1", noWait); err != nil || chat.reads != startReads+1 {
+		t.Fatalf("read %d times, %v", chat.reads, err)
+	}
+}
+
+type lapsingCloud struct {
+	fakeTafsCloud
+	asked []string
+}
+
+func (l *lapsingCloud) Approval(ctx context.Context, c string, body map[string]any) (weeklyDecision, error) {
+	if l.asked = append(l.asked, c); len(l.asked) == 1 {
+		return weeklyDecision{}, errNotWaiting
+	}
+	return l.fakeTafsCloud.Approval(ctx, c, body)
+}
+
+// An approval Coach showed again since is left, and the one that waits is tapped.
+func TestAnApprovalShownAgainIsTappedWhereItWaits(t *testing.T) {
+	first, again, done := card("approval", "a1"), card("approval", "a2"), card("result", "r1")
+	first.Card.Draft, again.Card.Draft = "dr1", "dr1"
+	cloud := &lapsingCloud{fakeTafsCloud: fakeTafsCloud{approval: weeklyDecision{Outcome: "sign", Ask: signAsk("cards", "tafs.cards.v1|t1|dr1|v2")}, report: weeklyDecision{Outcome: "answered", Answer: "approved"}}}
+	chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{first}}, {Cards: []weeklyThreadCard{again}}, {Cards: []weeklyThreadCard{done}}}}
+	r, err := driveCoach(context.Background(), chat, cloud, &fakeWeeklyPhone{version: "v2"}, pipedriveFamily, "t1", noWait)
+	if err != nil || len(r.Approvals) != 1 || strings.Join(cloud.asked, " ") != "a1 a2" {
+		t.Fatalf("tapped %v, %d approvals, %v", cloud.asked, len(r.Approvals), err)
+	}
+}

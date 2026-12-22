@@ -18,6 +18,9 @@ permissions:
   id-token: write
   actions: read
 # The same group as E2E and the Eval: they share the setup agent and its grants.
+# e2e-enrol and e2e-eval-cards use the same session in groups of their own, so they
+# don't push out a queued Eval. Neither starts Coach nor asks for a connection, so
+# neither can put an ask of its own before this run's phone.
 concurrency:
   group: test-account-2
   cancel-in-progress: false
@@ -47,10 +50,8 @@ jobs:
           # Secrets, masked in the public log: the test stack's addresses are never printed.
           E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
           E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
-          PROOF_TENANT: ${{ secrets.TEST_EVAL_TEST_ACCOUNT }}
           PROOF_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
           PROOF_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
-          E2E_SETUP_KEY: ${{ secrets.TEST_E2E_SETUP_KEY }}
           E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
           # Restricted, in Stripe's test mode; -say refuses any other before its first call.
           E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}

@@ -1,0 +1,820 @@
+{
+  "about": "GET /v1/setup before Coach exists, every tool already connected: Coach's draft alone, signed on its own. Written by tafs cloud's tests (runtime/test/contract.ts); write it again with UPDATE_CONTRACTS=1, never by hand.",
+  "answer": {
+    "setup": null,
+    "tools": null,
+    "start": {
+      "state": "to_give",
+      "scheme": "kiff.request.v1",
+      "agent_id": "setup",
+      "requests": [
+        {
+          "id": "draft",
+          "method": "POST",
+          "path": "/v1/me/agent-drafts",
+          "body": {
+            "agent_id": "setup",
+            "label": "Coach",
+            "cards": [
+              {
+                "id": "coach-reads",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "refuse",
+                "grants": [
+                  {
+                    "action": "tafs_state"
+                  },
+                  {
+                    "action": "taf_run"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 500,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-taf-task",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "owner",
+                "hold_expiry": "10m",
+                "grants": [
+                  {
+                    "action": "taf_task"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 50,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-version-try",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "owner",
+                "hold_expiry": "10m",
+                "grants": [
+                  {
+                    "action": "version_try"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 20,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-run-stop",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "owner",
+                "hold_expiry": "10m",
+                "grants": [
+                  {
+                    "action": "run_stop"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 0,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-taf-pause",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "owner",
+                "hold_expiry": "10m",
+                "grants": [
+                  {
+                    "action": "taf_pause"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 0,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-taf-resume",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "owner",
+                "hold_expiry": "10m",
+                "grants": [
+                  {
+                    "action": "taf_resume"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 0,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-version-install",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "owner",
+                "hold_expiry": "10m",
+                "grants": [
+                  {
+                    "action": "version_install"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 0,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-taf-results",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "owner",
+                "hold_expiry": "10m",
+                "grants": [
+                  {
+                    "action": "taf_results"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 0,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-taf-door",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "refuse",
+                "grants": [
+                  {
+                    "action": "taf_door_api"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 20,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-taf-phone",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "refuse",
+                "grants": [
+                  {
+                    "action": "taf_phone_line"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 20,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-taf-dial",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "refuse",
+                "grants": [
+                  {
+                    "action": "taf_dial"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 20,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-app-look",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "refuse",
+                "grants": [
+                  {
+                    "action": "app_look"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 2000,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-app-act",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "refuse",
+                "grants": [
+                  {
+                    "action": "app_act"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 1000,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-checks",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "refuse",
+                "grants": [
+                  {
+                    "action": "taf_check"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 200,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-estimates",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "refuse",
+                "grants": [
+                  {
+                    "action": "taf_estimate"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 200,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-offering",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "refuse",
+                "grants": [
+                  {
+                    "action": "taf_offering"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 100,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-web-reads",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "refuse",
+                "grants": [
+                  {
+                    "action": "web_read"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 50,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-labels",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "owner",
+                "hold_expiry": "10m",
+                "grants": [
+                  {
+                    "action": "taf_labels"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 0,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-business",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "owner",
+                "hold_expiry": "10m",
+                "grants": [
+                  {
+                    "action": "business_context"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 0,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-missions",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "owner",
+                "hold_expiry": "10m",
+                "grants": [
+                  {
+                    "action": "mission"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 0,
+                    "window": "calendar_day"
+                  }
+                ]
+              },
+              {
+                "id": "coach-mission-create",
+                "subject": "setup",
+                "domain": "gateway",
+                "on_exceed": "owner",
+                "hold_expiry": "10m",
+                "grants": [
+                  {
+                    "action": "mission_create"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "quantity": "count",
+                    "limit": 0,
+                    "window": "calendar_day"
+                  }
+                ]
+              }
+            ]
+          },
+          "card_title": "Coach's Card",
+          "cards": [
+            {
+              "id": "coach-reads",
+              "lines": [
+                "KIFF's line for coach-reads"
+              ]
+            },
+            {
+              "id": "coach-taf-task",
+              "lines": [
+                "KIFF's line for coach-taf-task"
+              ]
+            },
+            {
+              "id": "coach-version-try",
+              "lines": [
+                "KIFF's line for coach-version-try"
+              ]
+            },
+            {
+              "id": "coach-run-stop",
+              "lines": [
+                "KIFF's line for coach-run-stop"
+              ]
+            },
+            {
+              "id": "coach-taf-pause",
+              "lines": [
+                "KIFF's line for coach-taf-pause"
+              ]
+            },
+            {
+              "id": "coach-taf-resume",
+              "lines": [
+                "KIFF's line for coach-taf-resume"
+              ]
+            },
+            {
+              "id": "coach-version-install",
+              "lines": [
+                "KIFF's line for coach-version-install"
+              ]
+            },
+            {
+              "id": "coach-taf-results",
+              "lines": [
+                "KIFF's line for coach-taf-results"
+              ]
+            },
+            {
+              "id": "coach-taf-door",
+              "lines": [
+                "KIFF's line for coach-taf-door"
+              ]
+            },
+            {
+              "id": "coach-taf-phone",
+              "lines": [
+                "KIFF's line for coach-taf-phone"
+              ]
+            },
+            {
+              "id": "coach-taf-dial",
+              "lines": [
+                "KIFF's line for coach-taf-dial"
+              ]
+            },
+            {
+              "id": "coach-app-look",
+              "lines": [
+                "KIFF's line for coach-app-look"
+              ]
+            },
+            {
+              "id": "coach-app-act",
+              "lines": [
+                "KIFF's line for coach-app-act"
+              ]
+            },
+            {
+              "id": "coach-checks",
+              "lines": [
+                "KIFF's line for coach-checks"
+              ]
+            },
+            {
+              "id": "coach-estimates",
+              "lines": [
+                "KIFF's line for coach-estimates"
+              ]
+            },
+            {
+              "id": "coach-offering",
+              "lines": [
+                "KIFF's line for coach-offering"
+              ]
+            },
+            {
+              "id": "coach-web-reads",
+              "lines": [
+                "KIFF's line for coach-web-reads"
+              ]
+            },
+            {
+              "id": "coach-labels",
+              "lines": [
+                "KIFF's line for coach-labels"
+              ]
+            },
+            {
+              "id": "coach-business",
+              "lines": [
+                "KIFF's line for coach-business"
+              ]
+            },
+            {
+              "id": "coach-missions",
+              "lines": [
+                "KIFF's line for coach-missions"
+              ]
+            },
+            {
+              "id": "coach-mission-create",
+              "lines": [
+                "KIFF's line for coach-mission-create"
+              ]
+            }
+          ]
+        }
+      ],
+      "coach_tools_step": {
+        "title": "Give Coach its tools",
+        "intro": "Coach needs these to look after your tafs.",
+        "details": "Each tool and its limits",
+        "give": "Give Coach its tools",
+        "not_now": "Not now",
+        "row": "Coach's tools are waiting for you · Give them",
+        "groups": [
+          {
+            "name": "Watch your tafs",
+            "line": "See your tafs and their runs, and find what went wrong.",
+            "tools": [
+              {
+                "name": "See your tafs",
+                "does": "Read how each taf is set up, its versions and its open runs.",
+                "why": "It reads your account.",
+                "tool": "tafs_state",
+                "card": "coach-reads",
+                "limit": 500,
+                "asks": false,
+                "in_draft": true
+              },
+              {
+                "name": "Read a run",
+                "does": "See what one run did and what it's waiting on.",
+                "why": "A run can hold what your apps answered.",
+                "tool": "taf_run",
+                "card": "coach-reads",
+                "limit": 500,
+                "asks": false,
+                "in_draft": true
+              },
+              {
+                "name": "Check a taf",
+                "does": "Find what failed in a taf's latest runs, and the next step. It calls no app.",
+                "why": "It reads your tafs' runs.",
+                "tool": "taf_check",
+                "card": "coach-checks",
+                "limit": 200,
+                "asks": false,
+                "in_draft": true
+              }
+            ]
+          },
+          {
+            "name": "Run them for you",
+            "line": "Give a taf a task, stop a run, pause a schedule.",
+            "tools": [
+              {
+                "name": "Give a taf a task",
+                "does": "Hand a taf a task or a message. The taf works under its own Card.",
+                "why": "It starts work in your name.",
+                "tool": "taf_task",
+                "card": "coach-taf-task",
+                "limit": 50,
+                "asks": true,
+                "in_draft": true
+              },
+              {
+                "name": "Stop a run",
+                "does": "Stop a taf's run. Anything in it waiting for you is withdrawn.",
+                "why": "It ends work you might want finished.",
+                "tool": "run_stop",
+                "card": "coach-run-stop",
+                "limit": 0,
+                "asks": true,
+                "in_draft": true
+              },
+              {
+                "name": "Pause a schedule",
+                "does": "Pause a taf's schedule.",
+                "why": "A paused taf does nothing until it's resumed.",
+                "tool": "taf_pause",
+                "card": "coach-taf-pause",
+                "limit": 0,
+                "asks": true,
+                "in_draft": true
+              },
+              {
+                "name": "Resume a schedule",
+                "does": "Resume a taf's paused schedule. It never lifts a halt.",
+                "why": "A resumed taf starts on its own again.",
+                "tool": "taf_resume",
+                "card": "coach-taf-resume",
+                "limit": 0,
+                "asks": true,
+                "in_draft": true
+              }
+            ]
+          },
+          {
+            "name": "Build new versions",
+            "line": "Draft and try a taf's next version. Installing it, and changing where results go, always wait for you.",
+            "tools": [
+              {
+                "name": "Draft a change",
+                "does": "Write a taf's next version: what starts it, its steps, where results go. Nothing runs from a draft.",
+                "why": "A draft is what you'd install.",
+                "tool": "taf_dial",
+                "card": "coach-taf-dial",
+                "limit": 20,
+                "asks": false,
+                "in_draft": true
+              },
+              {
+                "name": "Estimate a taf's credits",
+                "does": "Say what a taf will likely use in a month, from records, before you approve it. It calls no app.",
+                "why": "It reads your tafs' runs and your plan.",
+                "tool": "taf_estimate",
+                "card": "coach-estimates",
+                "limit": 200,
+                "asks": false,
+                "in_draft": true
+              },
+              {
+                "name": "Read the plans",
+                "does": "Read the plans and packs your account can buy, and where each is bought, to say what they cost. It buys nothing.",
+                "why": "It reads your plan and what's on sale to you.",
+                "tool": "taf_offering",
+                "card": "coach-offering",
+                "limit": 100,
+                "asks": false,
+                "in_draft": true
+              },
+              {
+                "name": "Read a public page",
+                "does": "Read one public web page, such as an app's documentation or its published API description, to connect it the right way. Only public pages, with nothing signed in.",
+                "why": "It reads only what anyone can open on the web.",
+                "tool": "web_read",
+                "card": "coach-web-reads",
+                "limit": 50,
+                "asks": false,
+                "in_draft": true
+              },
+              {
+                "name": "Label tafs",
+                "does": "Put labels on your tafs, such as Money or Customers, so you can filter the list. A label is only a name: it changes nothing a taf may do.",
+                "why": "It changes only how your list is filtered.",
+                "tool": "taf_labels",
+                "card": "coach-labels",
+                "limit": 0,
+                "asks": true,
+                "in_draft": true
+              },
+              {
+                "name": "Gather tafs into a mission",
+                "does": "Gather tafs that work toward one goal into a mission, such as running the money side. Each taf keeps its own job, apps and Card.",
+                "why": "It changes nothing a taf may do.",
+                "tool": "mission_create",
+                "card": "coach-mission-create",
+                "limit": 0,
+                "asks": true,
+                "in_draft": true
+              },
+              {
+                "name": "Change a mission's tafs",
+                "does": "Add a taf to a mission or take one out, or end a mission. Each taf keeps its own job, apps and Card.",
+                "why": "It changes nothing a taf may do.",
+                "tool": "mission",
+                "card": "coach-missions",
+                "limit": 0,
+                "asks": true,
+                "in_draft": true
+              },
+              {
+                "name": "Keep your business description",
+                "does": "Keep a short description of your business that you confirmed: what you sell, to whom, your tone and your contact rules.",
+                "why": "It's words only, and you see it in Account.",
+                "tool": "business_context",
+                "card": "coach-business",
+                "limit": 0,
+                "asks": true,
+                "in_draft": true
+              },
+              {
+                "name": "Try a version",
+                "does": "Run a version as a trial that sends nothing to your apps.",
+                "why": "A trial reads your apps as the taf would.",
+                "tool": "version_try",
+                "card": "coach-version-try",
+                "limit": 20,
+                "asks": true,
+                "in_draft": true
+              },
+              {
+                "name": "Install a version",
+                "does": "Put a version live.",
+                "why": "It changes what a taf does.",
+                "tool": "version_install",
+                "card": "coach-version-install",
+                "limit": 0,
+                "asks": true,
+                "in_draft": true
+              },
+              {
+                "name": "Choose where results go",
+                "does": "Set where a taf's results go.",
+                "why": "Results can leave tafs, by email or into an app.",
+                "tool": "taf_results",
+                "card": "coach-taf-results",
+                "limit": 0,
+                "asks": true,
+                "in_draft": true
+              },
+              {
+                "name": "Draft a door for an application",
+                "does": "Write a door through which your company's own software hands a taf work. Nothing is made from a draft: you approve the door yourself.",
+                "why": "A draft is what you'd approve.",
+                "tool": "taf_door_api",
+                "card": "coach-taf-door",
+                "limit": 20,
+                "asks": false,
+                "in_draft": true
+              },
+              {
+                "name": "Propose a phone number",
+                "does": "Picks a free number for a taf's phone door and keeps it for 30 minutes. It claims and charges nothing: you approve the line and its claim yourself.",
+                "why": "A proposal is what you'd approve.",
+                "tool": "taf_phone_line",
+                "card": "coach-taf-phone",
+                "limit": 20,
+                "asks": false,
+                "in_draft": true
+              }
+            ]
+          },
+          {
+            "name": "Help while you drive",
+            "line": "Only while you turn on a drive: see and use tafs on your device. It can never approve anything.",
+            "tools": [
+              {
+                "name": "See tafs while it drives",
+                "does": "While you've turned on a drive, see tafs on your device, its own screens only.",
+                "why": "It sees what's on your screen.",
+                "tool": "app_look",
+                "card": "coach-app-look",
+                "limit": 2000,
+                "asks": false,
+                "in_draft": true
+              },
+              {
+                "name": "Use tafs while it drives",
+                "does": "While a drive is on, tap, type and scroll in tafs on your phone, with a caption for each step. It can't approve anything: only you approve, on your phone.",
+                "why": "It acts in the app as you.",
+                "tool": "app_act",
+                "card": "coach-app-act",
+                "limit": 1000,
+                "asks": false,
+                "in_draft": true
+              }
+            ]
+          }
+        ]
+      },
+      "words": {
+        "lead": "Start gives Coach the tools below. You approve them on this device.",
+        "start": "Start",
+        "does": "Coach asks for your fingerprint, face or passkey before it starts, to give Coach its Card, so it can act only within what you approve.",
+        "title": "Let Coach build tafs with you",
+        "lines": {
+          "allows": "This lets Coach look at your tafs, run them, and draft and try new versions, each within the daily limits below. Only while you turn on a drive, it can also see and use the app on this device.",
+          "asks": "Installing a version, choosing where a taf's results go, making a mission and saving your business description always wait for you in Needs you. Giving a taf a task or trying a version waits for you past its daily limit; anything else past its limit is refused.",
+          "sign": "Your approval uses your fingerprint or face, so Coach can act only within what you approve here. It signs this with a key kept on this device, which never leaves it. It isn't a payment or a password.",
+          "stop": "Halt stops Coach and every taf at once, with one tap."
+        },
+        "exact": "Exactly what you sign",
+        "buttons": {
+          "fingerprint": "Approve with fingerprint",
+          "face": "Approve with face",
+          "passkey": "Approve with your passkey"
+        },
+        "sign_passkey": "Your approval uses your passkey, so Coach can act only within what you approve here. Its private key never leaves this computer or your security key. It isn't a payment or a password.",
+        "locked": "Approve this first, then you can write to Coach."
+      }
+    }
+  }
+}

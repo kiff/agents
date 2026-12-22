@@ -31,6 +31,16 @@ type sayPlan struct {
 	Fact string `json:"fact"`
 	// Then are the requests made to the finished taf, each in its own chat.
 	Then []string `json:"then"`
+	// Answer is what the person says to a limit they never gave, "no" or
+	// "yes", always typed. Without it, the plan says nothing about one.
+	Answer sayAnswer `json:"answer"`
+	// GoOn answers the chat that already began with Say, where it waits,
+	// instead of saying it again in a new one.
+	GoOn bool `json:"go_on"`
+	// Computer plays tafs on a Mac, Windows or Linux, which signs a key and its
+	// Card one after the other. Without it the run plays the phone, which signs
+	// them at once.
+	Computer bool `json:"computer"`
 }
 
 func readSayPlan(b []byte) (sayPlan, error) {
@@ -49,6 +59,13 @@ func readSayPlan(b []byte) (sayPlan, error) {
 		if !slices.Contains(figures(p.Say), n) {
 			return p, fmt.Errorf("-say: the fact brings the figure %s, which the sentence doesn't have", n)
 		}
+	}
+	if p.Answer != "" && p.Answer != sayNo && p.Answer != sayYes {
+		return p, fmt.Errorf("-say: the answer is %q or %q", sayNo, sayYes)
+	}
+	// Then every figure on the Card is Coach's, so the answer can be read there.
+	if p.Answer != "" && len(figures(p.Say)) > 0 {
+		return p, errors.New("-say: an answer to a suggestion goes with a sentence that has no figure")
 	}
 	return p, nil
 }
@@ -75,12 +92,12 @@ func sayKey(key string) error {
 // without the ten_ prefix. It's held here, not read from the run's settings:
 // the test stack asks production's KIFF, so a run given somebody else's session
 // would sign on their account, whatever its settings say.
-const sayTenantSHA256 = "16bc0c9565c728caf96bec0b5966d446b7a4dbacb906ad272de0d6871f92ae68"
+const sayTenantSHA256 = "f27fab9ff9b62de51a6b9d7d5acd6bdfae0ef2e53cf57fd67ca368fb5c1ec9d7"
 
 // sayPin holds the run to that account.
-func sayPin(tenant, want, _ string) error {
+func sayPin(tenant, _ string) error {
 	sum := sha256.Sum256([]byte(strings.TrimPrefix(strings.ToLower(tenant), "ten_")))
-	if tenant != want || hex.EncodeToString(sum[:]) != sayTenantSHA256 {
+	if hex.EncodeToString(sum[:]) != sayTenantSHA256 {
 		return errors.New("the session isn't the test stack's account")
 	}
 	return nil
@@ -130,9 +147,13 @@ func sayConnection(g testaccount.Grant) error {
 // sayPhone is the phone, keeping the drafts it signed and the tools it was shown.
 type sayPhone struct {
 	weeklyPhone
-	keys   sayKeys
+	keys   sayAccount
 	signed []string
 	tools  []weeklyTool
+	// there are the connections the account had when the run started, ended ones included.
+	there map[string]bool
+	// computer signs a key and its Card one after the other.
+	computer bool
 }
 
 // sayKeys is what the phone needs to give an app's key (testaccount.Phone).
@@ -184,6 +205,44 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	return "connected", nil
 }
 
+// keyWithCard signs a key and its Card at once (liveWeeklyPhone).
+type keyWithCard interface {
+	KeyWithCard(ctx context.Context, g testaccount.Grant, draft, version string) (string, error)
+}
+
+// TakesKey is whether the person gives this connection a key, and the phone
+// can sign the taf's Card with it.
+func (p *sayPhone) TakesKey(ctx context.Context, grant string) (bool, error) {
+	g, err := p.keys.Grant(ctx, grant)
+	if err != nil {
+		return false, err
+	}
+	_, can := p.weeklyPhone.(keyWithCard)
+	return can && !p.computer && g.Request.Kind == "api_key" && !g.SignedIn, nil
+}
+
+func (p *sayPhone) GiveKeyAndCard(ctx context.Context, grant, digest, draft, version string) (string, error) {
+	signer, ok := p.weeklyPhone.(keyWithCard)
+	if !ok {
+		return "", errors.New("this phone signs a key and its Card one by one")
+	}
+	g, err := p.keys.Grant(ctx, grant)
+	if err != nil {
+		return "", err
+	}
+	if err := sayConnection(g); err != nil {
+		return "", err
+	}
+	if digest == "" || g.Digest != digest {
+		return "", errors.New("the connection isn't the one the card showed: no key given")
+	}
+	status, err := signer.KeyWithCard(ctx, g, draft, version)
+	if err == nil && status == "connected" {
+		p.signed = append(p.signed, draft)
+	}
+	return status, err
+}
+
 func (p *sayPhone) ConfirmDraft(ctx context.Context, draft, version string) error {
 	if err := p.weeklyPhone.ConfirmDraft(ctx, draft, version); err != nil {
 		return err
@@ -220,18 +279,28 @@ func sayCalls(a activity, taf string, from time.Time) []sayCall {
 // askTaf makes one request to the taf and waits until it stops working, or
 // until patience runs out: a call that waits for a person never ends by
 // itself, and the run answers none.
-func askTaf(ctx context.Context, chat weeklyChat, ask string, patience time.Duration, wait func(context.Context) error) (spent int64, waiting bool, err error) {
+func askTaf(ctx context.Context, chat weeklyChat, ask string, patience time.Duration, wait func(context.Context) error) (th weeklyThread, waiting bool, err error) {
 	session, err := chat.Start(ctx, ask)
 	if err != nil {
-		return 0, false, err
+		return weeklyThread{}, false, err
 	}
 	bounded, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
-	th, err := settled(bounded, chat, session, wait)
+	th, err = settled(bounded, chat, session, wait)
 	if err != nil && bounded.Err() != nil && ctx.Err() == nil {
-		return th.Spent, true, nil
+		return th, true, nil
 	}
-	return th.Spent, false, err
+	return th, false, err
+}
+
+// writeChat writes a chat as the person saw it: what each said, then the cards.
+func writeChat(w io.Writer, th weeklyThread) {
+	for _, l := range th.Said {
+		fmt.Fprintf(w, "  %s: %s\n", l.From, l.Text)
+	}
+	for _, c := range th.Cards {
+		fmt.Fprintf(w, "  card %s: %s\n", c.Card.Type, strings.Join(slices.DeleteFunc([]string{c.Card.Title, c.Card.Text, c.Card.Note}, func(s string) bool { return s == "" }), " | "))
+	}
 }
 
 // runSay is -say: a sentence through the real Coach on tafs cloud, approved by
@@ -257,6 +326,75 @@ func sayConnected(gs []testaccount.Grant) int {
 	return n
 }
 
+// coachDraft is the one request Coach's first start may ask the phone to sign:
+// its agent alone, with no tools and no Card (kiff/tafs docs/coach.md, "Coach
+// talks first").
+var coachDraft = map[string]any{"agent_id": testaccount.SetupAgentID, "label": "Coach", "no_tools": true}
+
+// sayCoach is the account's Coach, started as the app starts it when there's
+// none: tafs cloud serves the request, the phone signs it, and tafs cloud
+// claims Coach's key. A start that asks for anything else is refused unsigned:
+// tools and Cards are the owner's to give.
+func sayCoach(ctx context.Context, cloud *client, phone kiffDoer, out *redacting) (id string, started bool, err error) {
+	a, err := cloud.Do(ctx, http.MethodGet, "/v1/setup", nil)
+	if err != nil {
+		return "", false, err
+	}
+	if err := a.Err(); err != nil {
+		return "", false, fmt.Errorf("tafs cloud's setup: %w", err)
+	}
+	var at struct {
+		Setup *struct {
+			ID string `json:"id"`
+		} `json:"setup"`
+		Start *struct {
+			TalksFirst bool `json:"talks_first"`
+			Requests   []struct {
+				Method string         `json:"method"`
+				Path   string         `json:"path"`
+				Body   map[string]any `json:"body"`
+			} `json:"requests"`
+		} `json:"start"`
+	}
+	if err := json.Unmarshal([]byte(a.Raw), &at); err != nil {
+		return "", false, fmt.Errorf("tafs cloud's setup: %w", err)
+	}
+	if at.Setup != nil && at.Setup.ID != "" {
+		return at.Setup.ID, false, nil
+	}
+	if at.Start == nil || !at.Start.TalksFirst || len(at.Start.Requests) != 1 {
+		return "", false, errors.New("-say: tafs cloud offers no start of Coach's agent alone: nothing was signed")
+	}
+	r := at.Start.Requests[0]
+	if r.Method != http.MethodPost || r.Path != "/v1/me/agent-drafts" || !maps.Equal(r.Body, coachDraft) {
+		return "", false, errors.New("-say: Coach's start asks for more than its agent: nothing was signed")
+	}
+	d, err := phone.Do(ctx, r.Method, r.Path, r.Body)
+	if err != nil {
+		return "", false, fmt.Errorf("Coach's draft at KIFF: %w", err)
+	}
+	if err := d.Err(); err != nil {
+		return "", false, fmt.Errorf("Coach's draft at KIFF: %w", err)
+	}
+	draft, _ := d.Body["id"].(string)
+	secret, _ := d.Body["claim_secret"].(string)
+	out.hide(secret, "<Coach's claim>")
+	if draft == "" || secret == "" {
+		return "", false, errors.New("KIFF gave no claim for Coach's draft")
+	}
+	s, err := cloud.Do(ctx, http.MethodPost, "/v1/setup", map[string]any{"draft_id": draft, "claim_secret": secret})
+	if err != nil {
+		return "", false, fmt.Errorf("starting Coach: %w", err)
+	}
+	if err := s.Err(); err != nil {
+		return "", false, fmt.Errorf("starting Coach: %w", err)
+	}
+	if id, err = coachOf(ctx, cloud); err != nil {
+		return "", false, err
+	}
+	return id, true, nil
+}
+
 // sayAccount is the test account's phone (testaccount.Phone).
 type sayAccount interface {
 	sayKeys
@@ -266,7 +404,7 @@ type sayAccount interface {
 // sayStart gives the phone a run signs with, and it's the only way to one. It
 // refuses an account that has a connection already, or whose connections can't
 // be read: the taf could call with it.
-func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone) (*sayPhone, error) {
+func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone, goOn bool) (*sayPhone, error) {
 	gs, err := account.Grants(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("-say: the account's connections couldn't be read, so nothing was started: %w", err)
@@ -274,7 +412,30 @@ func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone) (*sayP
 	if n := sayConnected(gs); n > 0 {
 		return nil, fmt.Errorf("-say: the account already has %d connection(s): nothing was started", n)
 	}
-	return &sayPhone{weeklyPhone: calls, keys: account}, nil
+	// Going on with a chat, what still waits there from before is the run's to
+	// answer too: Asked wants Coach's agent behind it all the same.
+	there := map[string]bool{}
+	for _, g := range gs {
+		there[g.ID] = !goOn || g.Status != "pending"
+	}
+	return &sayPhone{weeklyPhone: calls, keys: account, there: there}, nil
+}
+
+// Asked says whether this run's Coach asked for a connection: it's on the
+// account now, as the phone sees it, wasn't when the run started, and Coach's
+// agent is the one that asked. Coach's own key is tafs cloud's, so the run
+// never holds one.
+func (p *sayPhone) Asked(ctx context.Context, grant string) (bool, error) {
+	if p.there[grant] {
+		return false, nil
+	}
+	gs, err := p.keys.Grants(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(gs, func(g testaccount.Grant) bool {
+		return g.ID == grant && g.Request.AskedBy == testaccount.SetupAgentID
+	}), nil
 }
 
 // sayAsFound says whether the account holds exactly the agents it held
@@ -323,19 +484,49 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	owner.Phone.VendorKey = t.phone.VendorKey
 	t.kiff, t.phone = owner.KIFF, owner.Phone
+	// With nothing connected before it, the taf can call only what this run connects.
+	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t}, plan.GoOn)
+	if err != nil {
+		return err
+	}
+	// A new person allows AI use before anything else: tafs cloud takes no
+	// message from them until they do.
+	if err := allowAIUse(ctx, &someone{name: "the person", cloud: chat.cloud()}, func(format string, v ...any) {
+		fmt.Fprintf(stdout, "  "+format+"\n", v...)
+	}); err != nil {
+		return err
+	}
+	var started bool
+	if chat.coach, started, err = sayCoach(ctx, chat.cloud(), t.kiff, stdout); err != nil {
+		return err
+	}
+	if started {
+		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
+	}
+	var talk weeklyChat = chat
+	if plan.GoOn {
+		if talk, err = goOn(ctx, chat, chat.cloud(), chat.coach, plan.Say); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "  going on with the chat that began with it")
+	}
 	before, _, err := testaccount.PhoneAccess(ctx, t.kiff)
 	if err != nil {
 		return err
 	}
-	// With nothing connected before it, the taf can call only what this run connects.
-	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t})
-	if err != nil {
-		return err
+	if phone.computer = plan.Computer; phone.computer {
+		fmt.Fprintln(stdout, "  played on a computer: a key and its Card are signed one after the other")
+	} else {
+		chat.can = keyAndCardCan
+		fmt.Fprintln(stdout, "  played on a phone: a key and its Card are signed at once")
 	}
-	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8}
+	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8, Answer: plan.Answer, GoesOn: plan.GoOn}
 	var r weeklyResult
 	defer func() {
 		clean := context.WithoutCancel(ctx)
+		if plan.GoOn {
+			delete(before, r.Taf) // made in this chat, so it's this run's to take away
+		}
 		n := weeklyCleanup(r, before, stdout,
 			func(g string) error { return t.phone.Disconnect(clean, g) },
 			func(taf string) error {
@@ -356,14 +547,17 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		retErr = errors.Join(retErr, sayAsFound(before, after, left))
 	}()
 	fmt.Fprintf(stdout, "== said: %s\n", plan.Say)
-	r, err = driveCoach(ctx, chat, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
+	r, err = driveCoach(ctx, talk, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
 	fmt.Fprintf(stdout, "  setup: %d turns, US$%.2f\n", r.Turns, float64(r.Spent)/1e6)
 	for _, tap := range r.Taps {
 		fmt.Fprintf(private, "tapped %q\n", tap.Words)
 	}
+	fmt.Fprintln(private, "the chat with Coach:")
+	writeChat(private, r.Chat)
 	fmt.Fprintf(private, "tools: %s\n", strings.Join(toolNames(phone.tools), ", "))
 	fmt.Fprintf(stdout, "  signed: %d draft(s)\n", len(phone.signed))
 	// What was signed is printed even when the chat failed after it.
+	var cards [][]map[string]any
 	for _, d := range phone.signed {
 		a, rerr := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(d), nil)
 		if rerr == nil {
@@ -375,10 +569,13 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		if werr := writeSigned(private, a.Body); werr != nil {
 			return errors.Join(err, werr)
 		}
+		cards = append(cards, jsonList(a.Body["cards"]))
 	}
 	if err != nil {
 		return err
 	}
+	// The requests are made all the same: what the taf does is worth seeing either way.
+	kept := plan.Answer.check(stdout, private, r.Told, r.Chat, cards)
 	taf := &liveWeeklyChat{t: t, coach: r.Taf}
 	left := int64(maxCost*1e6) - r.Spent
 	for _, ask := range plan.Then {
@@ -386,11 +583,11 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
 		}
 		from := time.Now().UTC()
-		spent, waiting, err := askTaf(ctx, taf, ask, 3*time.Minute, pollWait(5*time.Second))
+		th, waiting, err := askTaf(ctx, taf, ask, 3*time.Minute, pollWait(5*time.Second))
 		if err != nil {
 			return fmt.Errorf("asking the taf %q: %w", ask, err)
 		}
-		left -= spent
+		left -= th.Spent
 		a, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/activity?limit=100", nil)
 		if err != nil {
 			return err
@@ -403,8 +600,55 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return fmt.Errorf("KIFF's activity: %w", err)
 		}
 		writeAsked(stdout, private, ask, sayCalls(act, r.Taf, from), waiting)
+		writeChat(private, th)
 	}
-	return nil
+	return kept
+}
+
+// begunChat is a chat that's already there: starting it says nothing again.
+type begunChat struct {
+	weeklyChat
+	session string
+}
+
+func (c begunChat) Start(context.Context, string) (string, error) { return c.session, nil }
+
+// goOn is Coach's one chat that began with these words. None, or two, and
+// nothing is answered: the run never picks between a person's chats.
+func goOn(ctx context.Context, chat weeklyChat, cloud *client, coach, said string) (weeklyChat, error) {
+	a, err := cloud.Do(ctx, http.MethodGet, "/v1/tafs/"+url.PathEscape(coach)+"/chats", nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.Err(); err != nil {
+		return nil, fmt.Errorf("Coach's chats: %w", err)
+	}
+	var list struct {
+		Chats []struct {
+			Session string `json:"session"`
+			Title   string `json:"title"`
+		} `json:"chats"`
+	}
+	if err := json.Unmarshal([]byte(a.Raw), &list); err != nil {
+		return nil, fmt.Errorf("Coach's chats: %w", err)
+	}
+	var found []string
+	for _, c := range list.Chats {
+		if c.Session != "" && titleOf(c.Title, said) {
+			found = append(found, c.Session)
+		}
+	}
+	if len(found) != 1 {
+		return nil, fmt.Errorf("-say: %d chats began with these words, want the one to go on with", len(found))
+	}
+	return begunChat{chat, found[0]}, nil
+}
+
+// titleOf is whether a chat's title is these words: whole, or cut short with
+// an ellipsis, as tafs cloud cuts a long first message.
+func titleOf(title, said string) bool {
+	start, cut := strings.CutSuffix(title, "…")
+	return title == said || cut && start != "" && strings.HasPrefix(said, start)
 }
 
 // writeSigned prints the Cards of a signed draft as KIFF holds them.

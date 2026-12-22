@@ -54,7 +54,7 @@ var appCan = []string{"tools_and_cards", "key_and_cards", "signs"}
 var appCanBuilt = []string{"built_cards", "built_combined"}
 
 // canFor is what the app says it can sign for grant: appCan, plus the built set where the app offers it, on a grant
-// whose digest it holds and shows (builtOffered's first bar; the bench's browser is planque's hosted one, never the
+// whose digest it holds and shows (builtOffered's first bar; the harness's browser is planque's hosted one, never the
 // owner's Chrome, the other bar). A grant it can't read is never offered: the card keeps today's step.
 func (t *test) canFor(ctx context.Context, grant string) []string {
 	g, err := t.phone.Grant(ctx, grant)
@@ -121,10 +121,6 @@ func checkLine(c draftChecked) string {
 // refused (bench runs 50657483799 and task 22's). Nil outside the setup's
 // chat: the check then says it didn't check them (rules_unchecked).
 func (t *test) checkConversation(ctx context.Context) ([]session.Event, error) {
-	// The bench replay (-bench-replay) has no chat: its conversation is the brief and the facts (replayConversation).
-	if t.replayConversation != nil {
-		return t.replayConversation, nil
-	}
 	if t.cardSession == "" {
 		return nil, nil
 	}
