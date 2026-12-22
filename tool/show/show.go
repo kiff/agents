@@ -584,7 +584,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"description":"a checkout pay's rule only (browse_pay): how the owner pays, the ways they picked, each once, in their order, which its Card's purchase rule carries"},` +
 			`"line":{"type":"string","maxLength":` + strconv.Itoa(MaxLine) + `,"description":"the notice's row for this rule, in the owner's language, every limit it holds in digits (Up to 10 refunds a day, €50 each): with a line on every rule, show writes the notice's text from them, one a row, and the notice sends no text"}},"required":["tool","over"]}},` +
 			linesSchema(t) +
-			`"agrees":{"type":"string","description":"a confirm that agrees to a rules notice: the notice's id; it has an option with value agree"},` +
+			`"agrees":{"type":"string","description":"a confirm that agrees to a rules notice no approval follows (a change to how the taf works, with no Card): the notice's id; it has an option with value agree"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
 			`"call":{"type":"string","description":"the tool the step waits on, by name: done only once that call went through"}},"required":["label","status"]}},` +
 			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"}},"required":["value","label"]}},` +
@@ -786,10 +786,10 @@ func Parse(input json.RawMessage) (Component, error) {
 	}
 	for k := range raw {
 		if k != "type" && k != "id" && !slices.Contains(fields[c.Type], k) {
-			// The rules go on a notice of their own, which a confirm then agrees to: said
+			// The rules go on a notice of their own, which the approval then agrees to: said
 			// here, so one retry fixes it (Eval 19, intros: a confirm with rules, refused 3 times).
 			if k == "rules" {
-				return Component{}, fmt.Errorf("a %s has no field \"rules\": show the rules on a notice of their own (type notice, with rules), then a confirm with agrees set to that notice's id", c.Type)
+				return Component{}, fmt.Errorf("a %s has no field \"rules\": show the rules on a notice of their own (type notice, with rules), then the approval of their Cards, which agrees to both", c.Type)
 			}
 			return Component{}, fmt.Errorf("a %s has no field %q; it takes %s", c.Type, k, strings.Join(fields[c.Type], ", "))
 		}
@@ -1264,7 +1264,7 @@ func linesSchema(t Tool) string {
 // owner read the lead-in alone over an Agree (5 Dec).
 func rulesNoticeSpec(t Tool) string {
 	if len(t.keptWords) == 0 {
-		return "and a rules notice {tone, title?, rules}: with a line on every rule, no text, since show writes it from the rules' lines, one a row (a text sent beside them is set aside); with no rule lines, its text written out with a row for each rule, one rule a line; never lines or lang; "
+		return "and a rules notice {tone, title?, rules}: with a line on every rule, no text, since show writes it from the rules' lines, one a row (a text sent beside them is set aside); with no rule lines, its text written out with a row for each rule, one rule a line; never lines or lang; the approval of the Cards comes after it and agrees to both in one tap, so no confirm asks for the rules; "
 	}
-	return "and a rules notice {tone, title?, rules, lang, lines:[{text, kept, tools?, what?}]} with no text: each line one rule in plain words, kept card (tools: the rules' tools it is), connection (tools it holds for), kiff (what: disclosure, reads_total or held_approval) or instructions, and never its ending, which show adds; "
+	return "and a rules notice {tone, title?, rules, lang, lines:[{text, kept, tools?, what?}]} with no text: each line one rule in plain words, kept card (tools: the rules' tools it is), connection (tools it holds for), kiff (what: disclosure, reads_total or held_approval) or instructions, and never its ending, which show adds; the approval of the Cards comes after it and agrees to both in one tap, so no confirm asks for the rules; "
 }
