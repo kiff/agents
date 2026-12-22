@@ -62,6 +62,9 @@ type weeklyFamily struct {
 	Job     weeklyJob
 	CapUSD  float64
 	MaxTurn int
+	// Answer is what the person says to a limit Coach suggests (say_answer.go).
+	// Empty for every proof but -say with an answer in its plan.
+	Answer sayAnswer
 }
 
 // weeklyResult is what came of a weekly proof's chat.
@@ -76,6 +79,8 @@ type weeklyResult struct {
 	// Taps are the confirm cards the script tapped: the card, the option's
 	// words, and the rules notice it agreed to, if any.
 	Taps []weeklyTap
+	// Told is what the person's answer to a suggestion met, when they had one.
+	Told sayTold
 }
 
 // weeklyTap is one tap on a confirm card.
@@ -118,6 +123,12 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				notices[c.Card.ID] = true
 			}
 		}
+		if r.Told.next(f.Answer, th, session) {
+			if err := chat.Send(ctx, session, f.Answer.toShown()); err != nil {
+				return r, err
+			}
+			continue
+		}
 		acted := false
 		for _, c := range th.Cards {
 			if c.Answered || c.Session != session {
@@ -125,6 +136,9 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 			}
 			switch c.Card.Type {
 			case "approval", "sign_in":
+				if r.Told.left[c.Card.ID] {
+					continue
+				}
 				// Only a grant the setup agent asked for is approved, and so taken
 				// away after: any other is someone else's, and the run stops
 				// before the phone acts. It's recorded before the phone acts on
@@ -146,10 +160,17 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				r.Approvals = append(r.Approvals, answer)
 			case "questions":
 				raw := strings.TrimPrefix(answerQuestions(c.Card, f.Fact), "[questions "+c.Card.ID+"] ")
+				if f.Answer != "" {
+					b, _ := json.Marshal(f.Answer.typed(c.Card, f.Answer.ahead(f.Fact)))
+					raw = string(b)
+				}
 				if err := chat.Answer(ctx, c.Card.ID, json.RawMessage(raw), session); err != nil {
 					return r, err
 				}
 			case "confirm":
+				if !f.Answer.taps(c.Card, th, session) {
+					continue
+				}
 				pick, err := scriptedChoice(c.Card, notices)
 				if err != nil {
 					return r, err
@@ -179,7 +200,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		}
 		if !acted {
 			// Coach asked in words: the owner gives the one fact, never a yes.
-			if err := chat.Send(ctx, session, f.Fact); err != nil {
+			if err := chat.Send(ctx, session, f.Answer.ahead(f.Fact)); err != nil {
 				return r, err
 			}
 		}
