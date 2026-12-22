@@ -134,7 +134,8 @@ func TestAConfirmAgreesOnlyToARulesNoticeTheConversationShowed(t *testing.T) {
 	}
 }
 
-// The notice shown in an earlier run of the same conversation counts.
+// The notice shown in an earlier run of the same conversation counts, for a
+// confirm and for an approval of the taf's Cards.
 func TestAConfirmAgreesToANoticeAnEarlierRunShowed(t *testing.T) {
 	store := memory.New()
 	rec, err := session.NewRecorder(store, session.DefaultPolicy(30*24*time.Hour))
@@ -156,8 +157,8 @@ func TestAConfirmAgreesToANoticeAnEarlierRunShowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shown, answers, _ := shownIn(t, store, r2, calls(agreeToN1))
-	if strings.Join(shown, ",") != "notice:n1,confirm:c1" || refusedUnshown(answers) {
+	shown, answers, _ := shownIn(t, store, r2, calls(agreeToN1, approveCards))
+	if strings.Join(shown, ",") != "notice:n1,confirm:c1,approval:a1" || refusedUnshown(answers) {
 		t.Fatalf("second run: shown %v, answers %q", shown, answers)
 	}
 	// Another conversation's notice never counts.
@@ -169,7 +170,7 @@ func TestAConfirmAgreesToANoticeAnEarlierRunShowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if shown, answers, unshown := shownIn(t, store, r3, calls(agreeToN1)); len(shown) != 0 || !refusedUnshown(answers) || unshown != 1 {
+	if shown, answers, unshown := shownIn(t, store, r3, calls(agreeToN1, approveCards)); len(shown) != 0 || !refusedUnshown(answers) || unshown != 1 {
 		t.Fatalf("another conversation: shown %v, answers %q", shown, answers)
 	}
 }

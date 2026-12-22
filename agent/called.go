@@ -274,7 +274,7 @@ type OwnRefusedBody struct {
 	Said bool `json:"said,omitempty"`
 	// ID is a refused card's id, read from the call's whole input (Input is
 	// cut), and IDUnread says a refused card's id couldn't be read: a confirm
-	// never agrees to a notice whose latest show was refused (unshownAgrees).
+	// never agrees to a notice whose latest show was refused (unshownRules).
 	ID       string `json:"id,omitempty"`
 	IDUnread bool   `json:"id_unread,omitempty"`
 }
