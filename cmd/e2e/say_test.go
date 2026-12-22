@@ -175,8 +175,11 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	near.Request.Server = "https://api.stripe.com.example.com"
 	signIn := sandbox(read)
 	signIn.Request.Kind = "mcp"
-	realCard := payment("amount")
-	realCard.Fixed = nil
+	person := payment("amount", "customer", "payment_method", "description")
+	person.Fixed = map[string]any{"currency": "eur", "confirm": true}
+	if err := sayConnection(sandbox(read, person)); err != nil {
+		t.Fatalf("the payment Coach asks a person for: %v", err)
+	}
 	receipt := payment("amount")
 	receipt.Fixed["receipt_email"] = "someone@example.com"
 	for name, g := range map[string]testaccount.Grant{
@@ -184,7 +187,7 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 		"a delete":                          sandbox(read, testaccount.GrantTool{Tool: "DeleteCustomersCustomer"}),
 		"a payment that can reach a person": sandbox(payment("amount", "receipt_email")),
 		"a payment with no amount":          sandbox(payment()),
-		"a payment on any card":             sandbox(realCard),
+		"a payment that can be shipped":     sandbox(payment("amount", "shipping")),
 		"a payment that fixes a receipt":    sandbox(receipt),
 	} {
 		plain := &plainPhone{}
@@ -715,5 +718,28 @@ func TestTheFinishedTafIsAskedByItsID(t *testing.T) {
 	stop := func(context.Context) error { return context.DeadlineExceeded }
 	if id, err := finishedTaf(context.Background(), &fakeChat{threads: []weeklyThread{read("null")}}, "s1", "deposits-k1", time.Minute, stop); err == nil {
 		t.Fatalf("a taf never set up was asked as %q", id)
+	}
+}
+
+type leftAsks struct {
+	fakeKeys
+	grants []testaccount.Grant
+}
+
+func (l *leftAsks) Grants(context.Context) ([]testaccount.Grant, error) { return l.grants, nil }
+
+// A run starts as a new person does: what Coach asked for before and nobody gave goes, and nothing else does.
+func TestWhatEarlierRunsAskedForIsTakenAway(t *testing.T) {
+	grant := func(id, status, by string) testaccount.Grant {
+		g := testaccount.Grant{ID: id, Status: status}
+		g.Request.AskedBy = by
+		return g
+	}
+	account := &leftAsks{grants: []testaccount.Grant{grant("asked", "pending", testaccount.SetupAgentID),
+		grant("given", "connected", testaccount.SetupAgentID), grant("another's", "pending", "somebody"), grant("ended", "disconnected", testaccount.SetupAgentID)}}
+	var gone []string
+	n, err := forgetAsks(context.Background(), account, func(_ context.Context, id string) error { gone = append(gone, id); return nil })
+	if err != nil || n != 1 || !slices.Equal(gone, []string{"asked"}) {
+		t.Fatalf("took away %v, %d, %v", gone, n, err)
 	}
 }
