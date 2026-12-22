@@ -799,10 +799,6 @@ type Builder struct {
 	// Drafts, when set, returns the draft tool for an agent whose KIFF key
 	// is key.
 	Drafts func(tenant, key string) tool.Tool
-	// DomainDraft, when set, returns the standard domain draft tool
-	// (kiff_domain_draft) given beside the draft tool, for the same key;
-	// nil when it can't be served.
-	DomainDraft func(key string) tool.Tool
 	// YourStep returns the your_step tool for an agent whose KIFF key is key.
 	// Nil: the server doesn't offer it.
 	YourStep func(key string) tool.Tool
@@ -902,11 +898,6 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 		}
 		draftTool = b.Drafts(tenant, key)
 		tools = append(tools, draftTool)
-		if b.DomainDraft != nil {
-			if dt := b.DomainDraft(key); dt != nil {
-				tools = append(tools, dt)
-			}
-		}
 	}
 	if d.Planque != "" {
 		pt := b.Planque(d.Planque, d.Gateway, tenant, key)
