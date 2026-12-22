@@ -3,6 +3,7 @@ package drafts_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -686,5 +687,46 @@ func TestTheDraftsToolNeverAsksForKIFFsOwnCount(t *testing.T) {
 	}
 	if strings.Contains(text, "to every Card") {
 		t.Error("the drafts tool says KIFF adds its count to every Card")
+	}
+}
+
+// 22 Dec: a taf with Drive and Sheets, both connected, and an approval that named neither. The draft's answer names the
+// approval to show, from planque's list, so nothing about it is learned by heart.
+func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
+	conn := func(id, vendor, status string) tool.GrantTools {
+		return tool.GrantTools{ID: id, Vendor: vendor, Status: status, Names: []string{"read_" + id}}
+	}
+	for name, c := range map[string]struct {
+		all  []tool.GrantTools
+		err  error
+		want string
+	}{
+		"two apps, both connected": {[]tool.GrantTools{conn("g1", "Google Drive", "connected"), conn("g2", "Google Sheets", "connected")}, nil,
+			`approval {grant: "g1", draft: "drf_1"}, once. It covers every Card, over all the taf's connections (g1 Google Drive, g2 Google Sheets).`},
+		"one app": {[]tool.GrantTools{conn("g1", "Google Drive", "connected")}, nil, `approval {grant: "g1", draft: "drf_1"}, once.`},
+		"one still waits": {[]tool.GrantTools{conn("g1", "Google Drive", "connected"), conn("g2", "Google Sheets", "pending")}, nil,
+			`approval {grant: "g2", draft: "drf_1"}. That connection still waits`},
+		"two wait": {[]tool.GrantTools{conn("g1", "Google Drive", "pending"), conn("g2", "Google Sheets", "pending")}, nil,
+			`(g1 Google Drive, g2 Google Sheets), each once: all but the last with no draft, and the last with draft "drf_1"`},
+		"one signed in with no tools asked": {[]tool.GrantTools{conn("g0", "Google Sheets", "listed"), conn("g1", "Google Drive", "connected")}, nil, `approval {grant: "g1", draft: "drf_1"}, once.`},
+		"none live":                         {[]tool.GrantTools{conn("g1", "Google Drive", "disconnected")}, nil, ""},
+		"planque can't be read":             {nil, errors.New("down"), ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(201)
+			w.Write([]byte(`{"id":"drf_1","agent_id":"receipts-x","status":"draft","claim_secret":"kiff_claim_s"}`))
+		}))
+		m := memory.NewDrafts()
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+		tl.CheckGrants(lists{all: c.all, err: c.err})
+		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"receipts-x","label":"Receipts","cards":[{"id":"c0","grants":[{"action":"read_g1"}]}]}`))
+		srv.Close()
+		if err != nil || r.IsError {
+			t.Fatalf("%s: %+v %v", name, r, err)
+		}
+		text := r.Text
+		if c.want == "" && strings.Contains(text, "approval") || !strings.Contains(text, c.want) || !strings.Contains(text, `"id":"drf_1"`) {
+			t.Errorf("%s: %s", name, text)
+		}
 	}
 }

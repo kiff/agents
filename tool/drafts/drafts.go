@@ -154,6 +154,44 @@ var comingStatus = map[string]bool{"pending": true, "approved": true, "signed_in
 // again.
 var knownStatus = map[string]bool{"connected": true, "needs_reconnect": true}
 
+// approvableStatus are the grant states whose approval still waits for the owner. A connection signed in with its tools not
+// asked yet (listed), or on its way (connecting), has none to show.
+var approvableStatus = map[string]bool{"pending": true, "approved": true, "signed_in": true, "needs_reconnect": true}
+
+// approvalHint says which approval the draft goes on, from planque's own list of
+// the taf's connections, as tafs cloud reads them: an approval carries one
+// connection's id, and a taf with two apps has two (22 Dec: an approval that
+// named neither left the person with nothing to sign). Empty when none can.
+func approvalHint(grants []tool.GrantTools, draft string) string {
+	var connected, waiting []tool.GrantTools
+	for _, g := range grants {
+		switch {
+		case g.ID == "":
+		case g.Status == "connected":
+			connected = append(connected, g)
+		case approvableStatus[g.Status]:
+			waiting = append(waiting, g)
+		}
+	}
+	named := func(gs []tool.GrantTools) string {
+		out := make([]string, len(gs))
+		for i, g := range gs {
+			out[i] = strings.TrimSpace(g.ID + " " + g.Vendor)
+		}
+		return strings.Join(out, ", ")
+	}
+	const next = "\nNext, below the rules notice of its Cards: "
+	switch {
+	case len(waiting) > 1:
+		return next + fmt.Sprintf("the approvals of its connections that still wait (%s), each once: all but the last with no draft, and the last with draft %q, which carries every Card.", named(waiting), draft)
+	case len(waiting) == 1:
+		return next + fmt.Sprintf("approval {grant: %q, draft: %q}. That connection still waits, and its approval carries every Card.", waiting[0].ID, draft)
+	case len(connected) > 0:
+		return next + fmt.Sprintf("approval {grant: %q, draft: %q}, once. It covers every Card, over all the taf's connections (%s).", connected[0].ID, draft, named(connected))
+	}
+	return ""
+}
+
 func isAre(n int) string {
 	if n == 1 {
 		return "is"
@@ -173,7 +211,7 @@ func (t *Tool) Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Submit a taf's KIFF draft: its agent and its Cards, as KIFF takes them. It grants nothing until the owner confirms it on their phone: " +
-			"show the rules notice of its Cards, then an approval naming the draft (and the taf's planque grant): one tap agrees to both. submit {agent_id, label, cards}: returns the draft's id, agent and status. " +
+			"show the rules notice of its Cards, then the approval its answer names (one of the taf's grants, with the draft): one tap agrees to both. submit {agent_id, label, cards}: returns the draft's id, agent and status. " +
 			"A taf with no app (it works only from its door) is submit {agent_id, label, no_tools: true, cards: []}: an agent with no Card, for an agent planque holds no grant for; its approval names the draft alone. " +
 			"A Card named by an id the agent holds alone revises that Card. An id KIFF refuses as a Card the agent doesn't hold alone and in force goes again under the agent's name (\"reads\" as \"<agent_id>-reads\"), a new Card, and the result says so. " +
 			"You never get the taf's key; tafs cloud has it claimed once the owner has confirmed.",
@@ -426,6 +464,11 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		if len(renamed) > 0 {
 			text += fmt.Sprintf("\nKIFF has a Card with the id %s that this agent doesn't hold alone and in force, so the draft names it under the agent's name (%s-…): "+
 				"a new Card, not a revision of that one.", strings.Join(renamed, ", "), in.AgentID)
+		}
+		if l, ok := t.granted.(grantLister); ok {
+			if grants, err := l.AgentGrantTools(ctx, in.AgentID); err == nil {
+				text += approvalHint(grants, d.ID)
+			}
 		}
 		return tool.Result{Text: text}, nil
 	}
