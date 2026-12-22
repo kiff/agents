@@ -296,7 +296,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			return run.Run{}, server.KIFFUnanswered("KIFF didn't say whether a run may start")
 		}
 		if !ok {
-			return run.Run{}, &server.CreditsRefusal{Why: why}
+			return run.Run{}, &server.CreditsRefusal{Why: why, Running: p.OthersHold}
 		}
 	}
 	opened := false // a session Start opens is removed again if the run can't be stored

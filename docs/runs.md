@@ -865,7 +865,8 @@ balance, and `Start` asks it before each run (`runner.Runner.Allowance`).
   with the balance; Coach's goes on within its fair use while a plan runs.
 - **A refusal** stores nothing, and is a `*server.CreditsRefusal` with KIFF's
   code: `credits_used_up`, `limit_reached` or `no_plan`. The API answers 409
-  with that code; a code it doesn't know reads as `credits_used_up`. A
+  with that code, and `running: true` beside it when only the account's other
+  runs hold what's left of its allowance, so a wait may be enough; a code it doesn't know reads as `credits_used_up`. A
   schedule's firing is `skipped_credits` (schedules.md), and isn't tried again.
 - **An allowed answer is kept a minute per agent** (`kiff.AllowanceKept`), so a
   chat doesn't wait on KIFF each time; a refusal is never kept, so a raise or a

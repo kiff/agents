@@ -188,3 +188,18 @@ func TestKIFFIsAskedForTheRunThatStarts(t *testing.T) {
 		t.Errorf("a named run %s, asked for %v", r.ID, asked)
 	}
 }
+
+// A start refused only for the account's other runs says so to whoever asked for it.
+func TestARefusedStartSaysOtherRunsHoldTheRest(t *testing.T) {
+	f := newFixture(t)
+	for _, others := range []bool{true, false} {
+		f.r.Allowance = func(context.Context, string, string, string) (bool, string, model.Plan, error) {
+			return false, "no_plan", model.Plan{Kind: model.PlanNone, OthersHold: others}, nil
+		}
+		_, err := f.r.Start(ctx, server.Start{Tenant: "t1", Agent: "rae", Trigger: run.ByOwner, Input: "go"})
+		var refusal *server.CreditsRefusal
+		if !errors.As(err, &refusal) || refusal.Why != "no_plan" || refusal.Running != others {
+			t.Errorf("others hold %v: %v", others, err)
+		}
+	}
+}

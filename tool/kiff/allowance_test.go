@@ -202,3 +202,19 @@ func TestWhatKIFFHoldsIsOneRuns(t *testing.T) {
 		}
 	}
 }
+
+// Other runs holding the rest is told apart from a used-up allowance, and only with a refusal.
+func TestARefusalSaysWhenOtherRunsHoldTheRest(t *testing.T) {
+	api := &allowanceAPI{}
+	srv := api.server(t)
+	for body, want := range map[string]bool{
+		`{"allowed": false, "why": "no_plan", "running": true}`: true,
+		`{"allowed": false, "why": "no_plan"}`:                  false,
+		`{"allowed": true, "running": true}`:                    false,
+	} {
+		api.set(200, body)
+		if _, _, plan, err := kiff.Allowance(context.Background(), srv.Client(), srv.URL, testKey, "run-1"); err != nil || plan.OthersHold != want {
+			t.Errorf("%s: others hold %v, %v", body, plan.OthersHold, err)
+		}
+	}
+}

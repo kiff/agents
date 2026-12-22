@@ -2114,8 +2114,13 @@ func (s *Server) scheduleFirings(ctx context.Context, c Caller, r *http.Request)
 // CreditsRefusal refuses a run KIFF's balance doesn't allow: the account's
 // tafs wait for credits, and no new run starts until they go on; a run
 // already going finishes. Why is KIFF's code (credits_used_up,
-// limit_reached or no_plan), which the 409 carries.
-type CreditsRefusal struct{ Why string }
+// limit_reached or no_plan), which the 409 carries. Running, beside no_plan, says
+// the account's other runs hold what's left of its allowance: a wait for them may be
+// enough, and nobody is told they need a plan.
+type CreditsRefusal struct {
+	Why     string
+	Running bool
+}
 
 func (e *CreditsRefusal) Error() string {
 	return e.Why + ": the account's tafs wait for credits; no new run starts until they go on"

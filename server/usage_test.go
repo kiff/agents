@@ -56,6 +56,7 @@ func TestACreditsRefusal(t *testing.T) {
 		{&server.CreditsRefusal{Why: "credits_used_up"}, 409, "credits_used_up", "wait for credits"},
 		{&server.CreditsRefusal{Why: "limit_reached"}, 409, "limit_reached", "wait for credits"},
 		{&server.CreditsRefusal{Why: "no_plan"}, 409, "no_plan", "wait for credits"},
+		{&server.CreditsRefusal{Why: "no_plan", Running: true}, 409, "no_plan", "wait for credits"},
 		{&server.CreditsRefusal{Why: "something_new"}, 409, "credits_used_up", "wait for credits"},
 		{server.KIFFUnanswered("KIFF didn't say whether a run may start"), 502, "kiff_unanswered", "KIFF didn't say"},
 	} {
@@ -65,6 +66,11 @@ func TestACreditsRefusal(t *testing.T) {
 		code, body := f.do("t1", "POST", "/agents/refunds/runs", map[string]any{"input": "x"})
 		if msg, _ := body["message"].(string); code != c.status || body["error"] != c.code || !strings.Contains(msg, c.says) {
 			t.Errorf("%v: %d %v", c.err, code, body)
+		}
+		// Only a refusal that other runs alone explain says so.
+		refusal, _ := c.err.(*server.CreditsRefusal)
+		if says := body["running"] == true; says != (refusal != nil && refusal.Running) {
+			t.Errorf("%v: running %v", c.err, body["running"])
 		}
 	}
 }

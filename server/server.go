@@ -533,7 +533,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 			s.Log.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "status", status, "code", code, logsafe.Attr(err))
 		}
 	}
-	writeJSON(w, status, failure{Code: code, Message: msg})
+	writeJSON(w, status, failure{Code: code, Message: msg, Running: credits != nil && credits.Running})
 }
 
 // failure is every error the API answers: Code, which the caller switches
@@ -543,6 +543,8 @@ type failure struct {
 	Code    string `json:"error"`
 	Message string `json:"message"`
 	Need    string `json:"need,omitempty"`
+	// Running is a credits refusal's (CreditsRefusal.Running).
+	Running bool `json:"running,omitempty"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

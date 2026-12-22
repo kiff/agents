@@ -60,6 +60,8 @@ func Allowance(ctx context.Context, hc *http.Client, apiURL, key, run string) (a
 		// Left is the most this run may cost, held for it.
 		Left *int64 `json:"left_micro_usd"`
 		Last bool   `json:"last"`
+		// Running: refused only because the account's other runs hold the rest.
+		Running bool `json:"running"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil || out.Allowed == nil || (!*out.Allowed && out.Why == "") {
 		return false, "", plan, errors.New("kiff: allowance: not an answer KIFF gives")
@@ -82,6 +84,7 @@ func Allowance(ctx context.Context, hc *http.Client, apiURL, key, run string) (a
 		}
 		plan.RunMicroUSD, plan.RunLast = *out.Left, out.Last
 	}
+	plan.OthersHold = !*out.Allowed && out.Running
 	return *out.Allowed, out.Why, plan, nil
 }
 

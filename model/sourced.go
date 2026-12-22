@@ -98,6 +98,9 @@ type Plan struct {
 	// RunLast: that's all the allowance had left, so a run that reaches it has
 	// used it up. Without it, the run has only reached its own share.
 	RunLast bool `json:"run_last,omitempty"`
+	// OthersHold comes with a refusal alone, so no run keeps it: nothing is left
+	// for this run only because others hold it, and some may be once they end.
+	OthersHold bool `json:"-"`
 }
 
 // The plans' kinds, as KIFF names them (its balance's kind).
