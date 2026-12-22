@@ -222,18 +222,28 @@ func sayCalls(a activity, taf string, from time.Time) []sayCall {
 // askTaf makes one request to the taf and waits until it stops working, or
 // until patience runs out: a call that waits for a person never ends by
 // itself, and the run answers none.
-func askTaf(ctx context.Context, chat weeklyChat, ask string, patience time.Duration, wait func(context.Context) error) (spent int64, waiting bool, err error) {
+func askTaf(ctx context.Context, chat weeklyChat, ask string, patience time.Duration, wait func(context.Context) error) (th weeklyThread, waiting bool, err error) {
 	session, err := chat.Start(ctx, ask)
 	if err != nil {
-		return 0, false, err
+		return weeklyThread{}, false, err
 	}
 	bounded, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
-	th, err := settled(bounded, chat, session, wait)
+	th, err = settled(bounded, chat, session, wait)
 	if err != nil && bounded.Err() != nil && ctx.Err() == nil {
-		return th.Spent, true, nil
+		return th, true, nil
 	}
-	return th.Spent, false, err
+	return th, false, err
+}
+
+// writeChat writes a chat as the person saw it: what each said, then the cards.
+func writeChat(w io.Writer, th weeklyThread) {
+	for _, l := range th.Said {
+		fmt.Fprintf(w, "  %s: %s\n", l.From, l.Text)
+	}
+	for _, c := range th.Cards {
+		fmt.Fprintf(w, "  card %s: %s\n", c.Card.Type, strings.Join(slices.DeleteFunc([]string{c.Card.Title, c.Card.Text, c.Card.Note}, func(s string) bool { return s == "" }), " | "))
+	}
 }
 
 // runSay is -say: a sentence through the real Coach on tafs cloud, approved by
@@ -460,6 +470,8 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	for _, tap := range r.Taps {
 		fmt.Fprintf(private, "tapped %q\n", tap.Words)
 	}
+	fmt.Fprintln(private, "the chat with Coach:")
+	writeChat(private, r.Chat)
 	fmt.Fprintf(private, "tools: %s\n", strings.Join(toolNames(phone.tools), ", "))
 	fmt.Fprintf(stdout, "  signed: %d draft(s)\n", len(phone.signed))
 	// What was signed is printed even when the chat failed after it.
@@ -485,11 +497,11 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
 		}
 		from := time.Now().UTC()
-		spent, waiting, err := askTaf(ctx, taf, ask, 3*time.Minute, pollWait(5*time.Second))
+		th, waiting, err := askTaf(ctx, taf, ask, 3*time.Minute, pollWait(5*time.Second))
 		if err != nil {
 			return fmt.Errorf("asking the taf %q: %w", ask, err)
 		}
-		left -= spent
+		left -= th.Spent
 		a, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/activity?limit=100", nil)
 		if err != nil {
 			return err
@@ -502,6 +514,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return fmt.Errorf("KIFF's activity: %w", err)
 		}
 		writeAsked(stdout, private, ask, sayCalls(act, r.Taf, from), waiting)
+		writeChat(private, th)
 	}
 	return nil
 }

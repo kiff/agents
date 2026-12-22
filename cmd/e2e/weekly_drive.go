@@ -35,7 +35,12 @@ type weeklyThread struct {
 	// neither: nothing was sent, and the app shows it as not made.
 	Failed  []string
 	Refused int
+	// Said are the chat's messages in order, as the app shows them.
+	Said []weeklyLine
 }
+
+// weeklyLine is one message of a chat: whose it is, and its words.
+type weeklyLine struct{ From, Text string }
 
 // weeklyThreadCard is one card in the chat, and whether it's answered.
 type weeklyThreadCard struct {
@@ -66,6 +71,8 @@ type weeklyResult struct {
 	Taf       string   // the taf Coach handed over
 	Turns     int
 	Spent     int64
+	// Chat is Coach's chat as last read: its messages and cards.
+	Chat weeklyThread
 	// Taps are the confirm cards the script tapped: the card, the option's
 	// words, and the rules notice it agreed to, if any.
 	Taps []weeklyTap
@@ -100,6 +107,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		if err != nil {
 			return r, err
 		}
+		r.Chat = th
 		if r.Spent = th.Spent; r.Spent >= limit {
 			return r, fmt.Errorf("%w: US$%.2f spent of US$%.2f", errCostCap, float64(r.Spent)/1e6, f.CapUSD)
 		}

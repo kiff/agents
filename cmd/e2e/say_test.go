@@ -71,11 +71,11 @@ func TestOnlyTheTafsOwnCallsSinceTheRequestAreShown(t *testing.T) {
 }
 
 func TestATafThatWaitsForAPersonEndsTheWaitAndIsSaid(t *testing.T) {
-	working := &fakeChat{threads: []weeklyThread{{Working: true, Spent: 7}}}
+	working := &fakeChat{threads: []weeklyThread{{Working: true, Spent: 7, Said: []weeklyLine{{"taf", "It waits for you."}}}}}
 	wait := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
-	spent, waiting, err := askTaf(context.Background(), working, "Pay out €60.", 10*time.Millisecond, wait)
-	if err != nil || !waiting || spent != 7 {
-		t.Fatalf("spent %d, waiting %v, %v", spent, waiting, err)
+	th, waiting, err := askTaf(context.Background(), working, "Pay out €60.", 10*time.Millisecond, wait)
+	if err != nil || !waiting || th.Spent != 7 || len(th.Said) != 1 {
+		t.Fatalf("%+v, waiting %v, %v", th, waiting, err)
 	}
 	if len(working.answers) != 0 || len(working.sent) != 0 {
 		t.Fatal("the run answered for the person")
@@ -421,5 +421,28 @@ func TestSayApprovesOnlyWhatItsCoachAskedFor(t *testing.T) {
 	account.err = errors.New("503")
 	if got, err := p.Asked(context.Background(), "new"); got || err == nil {
 		t.Errorf("unreadable connections: asked %v, %v", got, err)
+	}
+}
+
+// What was said is half of what a person got: KIFF's outcomes alone don't show
+// a taf that refused in its own words, or one that said it did what it didn't.
+func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
+	th, err := threadOf([]byte(`{"messages":[{"from":"owner","text":"Pay out €60."},{"from":"taf","text":""},{"from":"taf","text":"That isn't my job."}],
+		"components":[{"session":"s","component":{"type":"questions","title":"Which account?"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	writeChat(&out, th)
+	if want := "  owner: Pay out €60.\n  taf: That isn't my job.\n  card questions: Which account?\n"; out.String() != want {
+		t.Fatalf("got %q", out.String())
+	}
+	b, err := os.ReadFile("say.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The log is public in CI: a chat is written to the private transcript alone.
+	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 2 {
+		t.Fatalf("%d uses of writeChat, %d to the private transcript", n-1, p)
 	}
 }
