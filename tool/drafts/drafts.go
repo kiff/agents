@@ -138,6 +138,10 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 			b.WriteString(" One of its connections waits for the owner: KIFF knows its tools only once it's connected, so show its approval first.")
 		}
 	}
+	if len(ended) > 0 || len(unknown) > 0 && len(named) == 0 {
+		// 22 Dec: "Continue with it" led to a new connection, and the person wasn't told why.
+		b.WriteString(" If the owner chose to go on with a connection made before, tell them it can't be used, and what you do in its place, before you do it.")
+	}
 	return b.String()
 }
 
@@ -159,31 +163,26 @@ var knownStatus = map[string]bool{"connected": true, "needs_reconnect": true}
 var approvableStatus = map[string]bool{"pending": true, "approved": true, "signed_in": true, "needs_reconnect": true}
 
 // revisionHint is what follows a draft KIFF marks as revising the Cards an agent works under. Its owner confirms it when
-// they switch to the new version: approved before, it would change the Cards the taf runs on now.
-const revisionHint = "\nThis draft revises Cards the taf works under now, so it gets no approval here: its owner confirms it when they switch to the new version. " +
-	"Next: the result, with improves and this draft."
-
-// next is what follows a draft KIFF took, for its answer to the model: nothing when planque can't say.
-func (t *Tool) next(ctx context.Context, d drafts.Draft) string {
-	if d.Revision {
-		return revisionHint
-	}
-	if l, ok := t.granted.(grantLister); ok {
-		if grants, err := l.AgentGrantTools(ctx, d.AgentID); err == nil {
-			return approvalHint(grants, d.ID)
+// they switch to the new version: approved before, it would change the Cards the taf runs on now. A connection the new
+// version needs that still waits is approved all the same, with no draft: that yes gives the app and touches no Card.
+func revisionHint(grants []tool.GrantTools) string {
+	text := "\nThis draft revises Cards the taf works under now, so it's on no approval here: its owner confirms it when they switch to the new version. Next: "
+	if _, waiting := liveGrants(grants); len(waiting) > 0 {
+		each := make([]string, len(waiting))
+		for i, g := range waiting {
+			step := "approval"
+			if g.Status == "needs_reconnect" {
+				step = "sign_in" // its vendor ended the sign-in: nothing new to approve
+			}
+			each[i] = strings.TrimSpace(fmt.Sprintf("%s {grant: %q} %s", step, g.ID, g.Vendor))
 		}
+		text += "the connections that still wait, each with no draft (" + strings.Join(each, "; ") + "). Once they're connected, submit this draft again if it has no Card for their tools. Then "
 	}
-	return ""
+	return text + "the result, with improves and this draft; with repoints too when it moves a version the owner is trying, never a second version."
 }
 
-// approvalHint says which approval a new taf's draft goes on, from planque's own list of
-// the taf's connections, as tafs cloud reads them: an approval carries one
-// connection's id, and a taf with two apps has two (22 Dec: an approval that
-// named neither left the person with nothing to sign). An agent with no
-// connection has a taf with no app, whose approval names its draft alone. Empty
-// when its connections are all over (failed, disconnected).
-func approvalHint(grants []tool.GrantTools, draft string) string {
-	var connected, waiting []tool.GrantTools
+// liveGrants are the connections that are connected, and those whose approval still waits for the owner.
+func liveGrants(grants []tool.GrantTools) (connected, waiting []tool.GrantTools) {
 	for _, g := range grants {
 		switch {
 		case g.ID == "":
@@ -193,6 +192,35 @@ func approvalHint(grants []tool.GrantTools, draft string) string {
 			waiting = append(waiting, g)
 		}
 	}
+	return connected, waiting
+}
+
+// next is what follows a draft KIFF took, for its answer to the model: nothing when planque can't say.
+func (t *Tool) next(ctx context.Context, d drafts.Draft) string {
+	var grants []tool.GrantTools
+	l, read := t.granted.(grantLister)
+	if read {
+		var err error
+		grants, err = l.AgentGrantTools(ctx, d.AgentID)
+		read = err == nil
+	}
+	if d.Revision {
+		return revisionHint(grants)
+	}
+	if !read {
+		return ""
+	}
+	return approvalHint(grants, d.ID)
+}
+
+// approvalHint says which approval a new taf's draft goes on, from planque's own list of
+// the taf's connections, as tafs cloud reads them: an approval carries one
+// connection's id, and a taf with two apps has two (22 Dec: an approval that
+// named neither left the person with nothing to sign). An agent with no
+// connection has a taf with no app, whose approval names its draft alone. Empty
+// when its connections are all over (failed, disconnected).
+func approvalHint(grants []tool.GrantTools, draft string) string {
+	connected, waiting := liveGrants(grants)
 	named := func(gs []tool.GrantTools) string {
 		out := make([]string, len(gs))
 		for i, g := range gs {

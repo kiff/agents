@@ -744,16 +744,29 @@ func TestADraftThatRevisesCardsInForceNamesNoApproval(t *testing.T) {
 		w.Write([]byte(`{"id":"drf_2","agent_id":"receipts-x","status":"draft","revision":true}`))
 	}))
 	defer srv.Close()
-	for _, status := range []string{"connected", "pending"} {
+	g := func(id, vendor, status string) tool.GrantTools {
+		return tool.GrantTools{ID: id, Vendor: vendor, Status: status, Names: []string{"read_" + id}}
+	}
+	const then = "the result, with improves and this draft; with repoints too when it moves a version the owner is trying, never a second version."
+	for name, c := range map[string]struct {
+		grants lists
+		want   string
+	}{
+		"its app connected": {lists{all: []tool.GrantTools{g("g1", "Google Drive", "connected")}}, "Next: " + then},
+		"one more app, still waiting": {lists{all: []tool.GrantTools{g("g1", "Google Drive", "connected"), g("g2", "Google Sheets", "pending")}},
+			`Next: the connections that still wait, each with no draft (approval {grant: "g2"} Google Sheets). Once they're connected, submit this draft again if it has no Card for their tools. Then ` + then},
+		"signed out by its vendor": {lists{all: []tool.GrantTools{g("g1", "Google Drive", "needs_reconnect")}}, `(sign_in {grant: "g1"} Google Drive)`},
+		"planque can't be read":    {lists{err: errors.New("down")}, "Next: " + then},
+	} {
 		m := memory.NewDrafts()
 		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
-		tl.CheckGrants(lists{all: []tool.GrantTools{{ID: "g1", Vendor: "Google Drive", Status: status, Names: []string{"read_g1"}}}})
+		tl.CheckGrants(c.grants)
 		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"receipts-x","label":"Receipts","cards":[{"id":"c0","grants":[{"action":"read_g1"}]}]}`))
 		if err != nil || r.IsError {
-			t.Fatalf("%s: %+v %v", status, r, err)
+			t.Fatalf("%s: %+v %v", name, r, err)
 		}
-		if strings.Contains(r.Text, "approval {") || !strings.Contains(r.Text, "it gets no approval here: its owner confirms it when they switch to the new version. Next: the result, with improves and this draft.") {
-			t.Errorf("%s: %s", status, r.Text)
+		if strings.Contains(r.Text, `draft: "`) || !strings.Contains(r.Text, "it's on no approval here: its owner confirms it when they switch to the new version. ") || !strings.Contains(r.Text, c.want) {
+			t.Errorf("%s: %s", name, r.Text)
 		}
 	}
 }
@@ -776,5 +789,33 @@ func TestADoorOnlyTafsAnswerNamesItsDraftAlone(t *testing.T) {
 	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[]}`))
 	if err != nil || r.IsError || !strings.Contains(r.Text, `approval {draft: "drf_3"}, with no grant: this taf has no app. Once it's approved, show the result with this draft`) {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// A person said "Continue with it" of an earlier connection, KIFF knew none of its tools, and a new one was asked for with
+// no word to them. The refusal asks for that word where a connection can't be used, and nowhere else.
+func TestARefusalForAConnectionThatCantBeUsedHasThePersonTold(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(400)
+		w.Write([]byte(`{"error":"card 0: mandate: invalid: action \"take_payment\" is not declared in this domain"}`))
+	}))
+	defer srv.Close()
+	const told = "tell them it can't be used, and what you do in its place, before you do it"
+	for name, c := range map[string]struct {
+		all  []tool.GrantTools
+		want bool
+	}{
+		"its connection is gone": {nil, true},
+		"its connection failed":  {[]tool.GrantTools{{ID: "g1", Status: "failed", Names: []string{"take_payment"}}}, true},
+		"it still waits":         {[]tool.GrantTools{{ID: "g1", Status: "pending", Names: []string{"take_payment"}}}, false},
+		"another name for it":    {[]tool.GrantTools{{ID: "g1", Status: "connected", Names: []string{"take_deposit"}}}, false},
+	} {
+		m := memory.NewDrafts()
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+		tl.CheckGrants(lists{all: c.all})
+		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"deposits-x","label":"Deposits","cards":[{"id":"c0","grants":[{"action":"take_payment"}]}]}`))
+		if err != nil || !r.IsError || strings.Contains(r.Text, told) != c.want {
+			t.Errorf("%s: %+v %v", name, r, err)
+		}
 	}
 }
