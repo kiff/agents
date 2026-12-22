@@ -65,6 +65,9 @@ type weeklyFamily struct {
 	// Answer is what the person says to a limit Coach suggests (say_answer.go).
 	// Empty for every proof but -say with an answer in its plan.
 	Answer sayAnswer
+	// GoesOn says the chat began in an earlier run, which may have signed the
+	// Card already: a taf handed over in it needs no approval of this one.
+	GoesOn bool
 }
 
 // weeklyResult is what came of a weekly proof's chat.
@@ -131,7 +134,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		}
 		acted := false
 		for _, c := range th.Cards {
-			if c.Answered || c.Session != session {
+			if !c.toRead(session) {
 				continue
 			}
 			switch c.Card.Type {
@@ -188,7 +191,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				if c.Card.Taf != nil {
 					r.Taf = c.Card.Taf.Agent
 				}
-				if len(r.Approvals) == 0 {
+				if len(r.Approvals) == 0 && !f.GoesOn {
 					return r, errors.New("Coach handed a taf over with no approval through the component route")
 				}
 				return r, nil
@@ -209,6 +212,13 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		return r, errNoCard
 	}
 	return r, fmt.Errorf("no taf handed over in %d turns", f.MaxTurn)
+}
+
+// toRead is whether a card of this chat still has something for the run: one
+// nobody answered, or a finished taf's. tafs cloud answers that one itself, as
+// soon as it has set the taf up, so the run mostly finds it answered.
+func (c weeklyThreadCard) toRead(session string) bool {
+	return c.Session == session && (!c.Answered || c.Card.Type == "result")
 }
 
 // settled waits until Coach isn't at work in the chat.
