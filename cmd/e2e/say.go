@@ -31,6 +31,9 @@ type sayPlan struct {
 	Fact string `json:"fact"`
 	// Then are the requests made to the finished taf, each in its own chat.
 	Then []string `json:"then"`
+	// Coach are the questions put to Coach once the taf has done what it was
+	// asked, each in a chat of its own: how its job went, say.
+	Coach []string `json:"coach"`
 	// Answer is what the person says to a limit they never gave, "no" or
 	// "yes", always typed. Without it, the plan says nothing about one.
 	Answer sayAnswer `json:"answer"`
@@ -84,7 +87,7 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	if _, err := time.LoadLocation(p.Zone); err != nil || p.Zone == "Local" {
 		return p, fmt.Errorf("-say: the zone %q isn't an IANA name, such as Europe/Paris", p.Zone)
 	}
-	if p.FirstTurn && (len(p.Then) > 0 || p.Start || p.Yes || p.GoOn || p.Answer != "") {
+	if p.FirstTurn && (len(p.Then) > 0 || len(p.Coach) > 0 || p.Start || p.Yes || p.GoOn || p.Answer != "") {
 		return p, errors.New("-say: a run that ends at Coach's first answer has nothing after it")
 	}
 	if p.Answer != "" && p.Answer != sayNo && p.Answer != sayYes {
@@ -657,23 +660,56 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return err
 		}
 	}
-	if len(plan.Then) == 0 {
-		return kept
+	left := int64(maxCost*1e6) - r.Spent
+	if len(plan.Then) > 0 {
+		if left, err = sayThen(ctx, t, plan, r, talk, left, stdout, private); err != nil {
+			return err
+		}
 	}
-	id, err := finishedTaf(ctx, talk, r.Session, r.Taf, startWait, pollWait(5*time.Second))
-	if err != nil {
+	if err := sayToCoach(ctx, chat, plan.Coach, left, pollWait(5*time.Second), stdout, private); err != nil {
 		return err
 	}
-	taf := &liveWeeklyChat{t: t, coach: id}
-	left := int64(maxCost*1e6) - r.Spent
-	for _, ask := range plan.Then {
+	return kept
+}
+
+// sayToCoach puts the plan's questions to Coach, each in a chat of its own.
+// What Coach says goes to the transcript alone.
+func sayToCoach(ctx context.Context, coach weeklyChat, asks []string, left int64, wait func(context.Context) error, stdout, private io.Writer) error {
+	for _, ask := range asks {
 		if left <= 0 {
 			return fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
+		}
+		th, waiting, err := askTaf(ctx, coach, ask, 3*time.Minute, wait)
+		if err != nil {
+			return fmt.Errorf("asking Coach %q: %w", ask, err)
+		}
+		left -= th.Spent
+		fmt.Fprintf(stdout, "== asked Coach: %s\n", ask)
+		fmt.Fprintf(private, "then, to Coach: %s\n", ask)
+		if waiting {
+			fmt.Fprintln(private, "  (still working when the run stopped waiting)")
+		}
+		writeChat(private, th)
+	}
+	return nil
+}
+
+// sayThen makes the plan's requests to the finished taf, each in a chat of its
+// own, and gives back what's left to spend.
+func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk weeklyChat, left int64, stdout *redacting, private io.Writer) (int64, error) {
+	id, err := finishedTaf(ctx, talk, r.Session, r.Taf, startWait, pollWait(5*time.Second))
+	if err != nil {
+		return left, err
+	}
+	taf := &liveWeeklyChat{t: t, coach: id}
+	for _, ask := range plan.Then {
+		if left <= 0 {
+			return left, fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
 		}
 		from := time.Now().UTC()
 		th, waiting, err := askTaf(ctx, taf, ask, 3*time.Minute, pollWait(5*time.Second))
 		if err != nil {
-			return fmt.Errorf("asking the taf %q: %w", ask, err)
+			return left, fmt.Errorf("asking the taf %q: %w", ask, err)
 		}
 		left -= th.Spent
 		if plan.Yes {
@@ -683,24 +719,24 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 				fmt.Fprintf(stdout, "  %d call(s) waited for a yes, and got one\n", n)
 			}
 			if err != nil {
-				return fmt.Errorf("the yes to a held call of %q: %w", ask, err)
+				return left, fmt.Errorf("the yes to a held call of %q: %w", ask, err)
 			}
 		}
 		a, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/activity?limit=100", nil)
 		if err != nil {
-			return err
+			return left, err
 		}
 		if err := a.Err(); err != nil {
-			return fmt.Errorf("KIFF's activity: %w", err)
+			return left, fmt.Errorf("KIFF's activity: %w", err)
 		}
 		var act activity
 		if err := json.Unmarshal([]byte(a.Raw), &act); err != nil {
-			return fmt.Errorf("KIFF's activity: %w", err)
+			return left, fmt.Errorf("KIFF's activity: %w", err)
 		}
 		writeAsked(stdout, private, ask, sayCalls(act, r.Taf, from), waiting)
 		writeChat(private, th)
 	}
-	return kept
+	return left, nil
 }
 
 // begunChat is a chat that's already there: starting it says nothing again.
