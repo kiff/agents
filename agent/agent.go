@@ -1991,7 +1991,11 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 	var fills, queries records
 	looked := false
 	for i := range calls {
-		calls[i].Input = a.Disclose.First(calls[i].Tool, vendorOf(byName[calls[i].Tool]), calls[i].Input)
+		var schema json.RawMessage
+		if t := byName[calls[i].Tool]; t != nil {
+			schema = t.Spec().InputSchema
+		}
+		calls[i].Input = a.Disclose.First(calls[i].Tool, vendorOf(byName[calls[i].Tool]), schema, calls[i].Input)
 		act, open := browserAct(byName[calls[i].Tool], calls[i].Tool), browserOpen(byName[calls[i].Tool], calls[i].Tool)
 		if !act && !open {
 			continue

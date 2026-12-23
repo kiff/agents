@@ -193,7 +193,13 @@ func (f textField) html() bool {
 // first. Unchanged when that changes nothing, when the call carries none of
 // the fields nor the first's parent, and for any other tool. vendor is the
 // tool's name at its vendor as KIFF's gateway lists it (fields), "" for none.
-func (d *Disclosure) First(tool, vendor string, input json.RawMessage) json.RawMessage {
+// A call with none of the fields gets the first only when schema, the tool's
+// own input schema, has it (takes), or takes words elsewhere (takesWords): a
+// payment that takes an amount alone tells nobody anything, and KIFF refuses a
+// call with an argument the tool doesn't list. A tool that does take words, with
+// the line named for a field it hasn't, still gets it there, so KIFF refuses the
+// call: words never go out with the line left off in silence.
+func (d *Disclosure) First(tool, vendor string, schema, input json.RawMessage) json.RawMessage {
 	in := d.entry(tool, vendor)
 	if in == nil || len(in.Fields) == 0 {
 		return input
@@ -218,10 +224,10 @@ func (d *Disclosure) First(tool, vendor string, input json.RawMessage) json.RawM
 	changed := false
 	if len(texts) == 0 {
 		parent, last := parentOf(call, paths[0])
-		if parent != nil {
+		if parent != nil && (takes(schema, paths[0]) || takesWords(schema)) {
 			parent[last], changed = d.Line, true
 		} else {
-			// No body to carry it, nor a parent to make one in: the fallback fields the call carries as text (a
+			// No body to carry it, nor a place to make one in: the fallback fields the call carries as text (a
 			// mail's subject), so a write to someone outside never leaves without the line.
 			for _, path := range in.Fallback {
 				if fp, fl := parentOf(call, path); fp != nil {
@@ -369,6 +375,54 @@ func quoted(text string, i int) bool {
 	}
 	lower := strings.ToLower(text[:i])
 	return strings.Count(lower, "<blockquote") > strings.Count(lower, "</blockquote")
+}
+
+// takes says whether a tool with this input schema takes the field at path: no
+// only when the schema lists the fields at some step and leaves the path's out,
+// so a schema that can't be read, or says nothing of its fields, takes it.
+func takes(schema json.RawMessage, path string) bool {
+	for _, part := range strings.Split(path, ".") {
+		var s struct {
+			Properties           map[string]json.RawMessage `json:"properties"`
+			AdditionalProperties json.RawMessage            `json:"additionalProperties"`
+		}
+		if json.Unmarshal(schema, &s) != nil {
+			return true
+		}
+		next, listed := s.Properties[part]
+		if !listed {
+			return len(s.Properties) == 0 && string(s.AdditionalProperties) != "false"
+		}
+		schema = next
+	}
+	return true
+}
+
+// takesWords says whether a tool with this input schema takes free text
+// anywhere: a string with no list of values and no format, at any depth, but for
+// the arguments KIFF adds to every tool, which never reach the app. A schema
+// that can't be read does.
+func takesWords(schema json.RawMessage) bool {
+	var s struct {
+		Type       any                        `json:"type"`
+		Enum       []any                      `json:"enum"`
+		Format     string                     `json:"format"`
+		Properties map[string]json.RawMessage `json:"properties"`
+		Items      json.RawMessage            `json:"items"`
+	}
+	if json.Unmarshal(schema, &s) != nil {
+		return true
+	}
+	types, _ := s.Type.([]any)
+	if (s.Type == "string" || slices.Contains(types, any("string"))) && len(s.Enum) == 0 && s.Format == "" {
+		return true
+	}
+	for name, p := range s.Properties {
+		if !strings.HasPrefix(name, "kiff_") && takesWords(p) {
+			return true
+		}
+	}
+	return len(s.Items) > 0 && takesWords(s.Items)
 }
 
 // parentOf is the object holding path's last part in call, and that part;

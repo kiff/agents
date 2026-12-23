@@ -803,6 +803,16 @@ type Error struct {
 
 func (e *Error) Error() string { return fmt.Sprintf("kiff: %s: %s (%d)", e.Method, e.Message, e.Code) }
 
+// invalidParams is JSON-RPC's code for a request whose parameters don't fit.
+const invalidParams = -32602
+
+// Is says a tools/call the gateway refused for its arguments was not sent
+// (tool.ErrNotSent): it reads them before it decides or forwards anything, and
+// an app's own error is a call's result, never this one.
+func (e *Error) Is(target error) bool {
+	return target == tool.ErrNotSent && e.Method == "tools/call" && e.Code == invalidParams
+}
+
 // post sends one JSON-RPC message. A request (withID) waits for its response,
 // as JSON or as a server-sent event stream; a notification wants a 2xx only.
 func (c *Client) post(ctx context.Context, method string, params any, withID bool, out any) error {
