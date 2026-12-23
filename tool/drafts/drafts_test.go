@@ -578,13 +578,13 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 	// The connection waits for the owner: the Card's own names are on it.
 	r := call(lists{all: pending}, `[{"id":"c0","grants":[{"action":"browse_open_1tsw"},{"action":"browse_read_1tsw"}]}]`)
 	if !strings.HasPrefix(r.Text, "KIFF answered 400: ") || !strings.Contains(r.Text, "browse_open_1tsw, browse_read_1tsw are on a connection that isn't connected yet") ||
-		!strings.Contains(r.Text, "Show the owner its approval first") {
+		!strings.Contains(r.Text, "So its sign-in comes first, then its tools, and then the Cards") {
 		t.Errorf("waiting: %q", r.Text)
 	}
 	// And it says the model makes up no total: KIFF counts a Card that only reads, and a total KIFF still finds
 	// missing is the owner's, to propose for them to change or to ask for (21 Dec, bench 01: Coach read "a mandate with no aggregate bounds nothing" as a
 	// figure to ask the person for, on a reads Card).
-	if !strings.Contains(r.Text, "draft the Cards once it's signed in with its tools asked for (a browser, once it's connected). Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. "+
+	if !strings.Contains(r.Text, "then the Cards (a browser's, once it's connected). Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. "+
 		"If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.") {
 		t.Errorf("waiting, no total: %q", r.Text)
 	}
@@ -709,9 +709,12 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 		"two wait": {[]tool.GrantTools{conn("g1", "Google Drive", "pending"), conn("g2", "Google Sheets", "pending")}, nil,
 			`(g1 Google Drive, g2 Google Sheets), each once: all but the last with no draft, and the last with draft "drf_1"`},
 		"one signed in with no tools asked": {[]tool.GrantTools{conn("g0", "Google Sheets", "listed"), conn("g1", "Google Drive", "connected")}, nil, `approval {grant: "g1", draft: "drf_1"}, once.`},
-		"no app":                            {nil, nil, `approval {draft: "drf_1"}, with no grant: this taf has no app.`},
-		"none live":                         {[]tool.GrantTools{conn("g1", "Google Drive", "disconnected")}, nil, ""},
-		"planque can't be read":             {nil, errors.New("down"), ""},
+		"one not signed in to": {[]tool.GrantTools{conn("g1", "Google Drive", "connected"), {ID: "g2", Vendor: "Google Sheets", Status: "pending"}}, nil,
+			`Not ready for the owner's yes: g2 Google Sheets has no tools yet. Finish its sign-in and set its tools, then submit this draft again with them on its Cards. If the job does without it, it's ready.` + "\n" +
+				`Next, below the rules notice of its Cards: approval {grant: "g1", draft: "drf_1"}, once.`},
+		"no app":                {nil, nil, `approval {draft: "drf_1"}, with no grant: this taf has no app.`},
+		"none live":             {[]tool.GrantTools{conn("g1", "Google Drive", "disconnected")}, nil, ""},
+		"planque can't be read": {nil, errors.New("down"), ""},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(201)

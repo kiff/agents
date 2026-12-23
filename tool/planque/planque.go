@@ -85,11 +85,11 @@ func (t *Tool) Spec() model.ToolSpec {
 		Name: Name,
 		Description: "Ask planque for access to a vendor account for a taf, and follow the request. planque keeps the vendor's sign-in; you never see a token. " +
 			"A taf with no app needs no connection: never request one for it; draft it with kiff_draft submit {agent_id, label, no_tools: true, cards: []}. " +
-			"To look before you choose: request {server, agent} with no tools connects first. Once the owner approved and signed in, the grant is listed, " +
+			"To look before you choose: request {server, agent} with no tools connects first. Once the owner signed in, the grant is listed, " +
 			"and catalog {grant} shows the vendor's tools (name, description, arguments, read_only) and the account the sign-in acts in; nothing is called. " +
 			"The catalog follows vendor pages and lists tools by name. If next_cursor is present, catalog {grant, cursor: next_cursor} continues the list; keep going to find tools on later pages. In a large catalog some tools are shortened (shortened: true: arguments or description left out); catalog {grant, tool} searches the pages for one in full, so ask for the ones you need. " +
 			"A long catalog is never a reason to stop: catalog {grant, q} searches it by words (name and description, every word must match) across its pages and answers the matches in full, so ask with words from the job (\"find page\", \"list invoices\") and pick from them. " +
-			"Then tools {grant, tools} sets the taf's tools from that catalog, and the owner approves them, with no second sign-in. " +
+			"Then tools {grant, tools} sets the taf's tools from that catalog, and the owner is shown nothing for them yet: the taf's draft comes next, and its one approval connects every app of the job. " +
 			"On a connected grant, tools {grant, tools} adds the tools sent (only those to add) to what it has: the owner approves the addition once, " +
 			"with no sign-in, and its tools keep working meanwhile. So a taf has one connection per vendor: grants {agent} lists the connections you asked for a taf's agent " +
 			"(id, agent, vendor, server, status, created, kind, tools); add to the one for that vendor rather than requesting another. " +
@@ -99,14 +99,14 @@ func (t *Tool) Spec() model.ToolSpec {
 			"provider (a provider's app: request {entry} with its entry; its mode and mode_words say live, test, or not known yet, treated as live), " +
 			"key (a REST key: request {api} with its api) or browser. Before proposing an app for a vendor the account already connects, " +
 			"read grants with no agent: the same kind is the one to offer first. " +
-			"request {server, agent, tools} asks for known tools at once. server is the vendor's MCP server URL. " +
+			"request {server, agent, tools} asks for known tools at once, with an approval of its own: an app of a new taf is connected first, with no tools. server is the vendor's MCP server URL. " +
 			"A vendor with a REST API and no MCP server is reached by its key instead: request {api: {url, base, auth: {in, name}}, agent, tools}, " +
 			"where url is the vendor's published OpenAPI description (JSON), base the URL its operations' paths start from, and auth where the key goes " +
 			"(in: header or query, name: the header or parameter the vendor's docs name). The owner gives the key on their phone, with the approval, straight to planque; never ask for it. " +
 			"name marks a new taf's KIFF agent (e.g. support): the tool makes the agent's id from taf_name, never from name, with a random part so it is new, " +
 			"and the answer's agent is that id, to use from then on (its draft, its result); agent, instead of name, is an id already made, sent as given. " +
 			"With either, taf_name is the taf's name as the owner will read it (e.g. Overdue invoice reminders): the approval names the taf by it, never by its agent id. " +
-			"When the account already has a connected grant to the vendor (grants with no agent lists them), request {reuse: <its id>, name or agent, taf_name, tools} instead: the new taf's grant uses that sign-in or key, and the owner approves the tools alone; " +
+			"When the account already has a connected grant to the vendor (grants with no agent lists them), request {reuse: <its id>, name or agent, taf_name, tools} instead: the new taf's grant uses that sign-in or key; " +
 			"a provider's app (entry) is reused with tools: [] and nothing more (no entry, uses or setup_reads), its tools picked after from catalog {grant}; " +
 			"A taf that works on websites: request {entry: \"browser@1\", name or agent, taf_name, browser: {sites, acts?, currency?, driver?, chrome_name?}, tools}, where sites are only the hosts the owner named (when the Chrome line says the Card limits it: only the hosts the job writes on, none if it only reads, with acts giving each its kinds, sign_in, submit or upload; never a scope), currency only with browse_pay, driver \"extension\" for the owner's own Chrome (none for planque's hosted browser, which runs it whenever it's offered), and chrome_name, with that driver, the paired Chrome the owner chose, as its name is listed, when more than one is paired; the answer's way (chrome, with its chrome_name, or hosted) is where planque made it run: tell the owner that way, never the one you meant to ask for, and tools are planque's browse_open, browse_read, browse_act, browse_checkout and browse_pay, each {tool, title}; " +
 			"in the owner's own Chrome, browse_hand and browse_hand_result too, only when a step is the person's to do in the page (a card number, a check, a click the taf mustn't make): the taf hands it over and reads their answer, never doing that step itself. " +
@@ -131,7 +131,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`e.g. {"tool":"post_reply","title":"Reply to a ticket","resource_argument":"ticket","fixed_arguments":{"workspace":"w_1"},` +
 			`"arguments":{"ticket":{"path":"ticket","type":"string","required":true},"body":{"path":"body","type":"string","required":true}}} ` +
 			"pins the workspace and makes the ticket and the reply required, so no reply leaves them out or goes elsewhere. " +
-			"Each answer is the grant's id, status and the text the owner will read (each tool by its title; its exact terms are under Details). Asking grants nothing: show an approval with the grant id. " +
+			"Each answer is the grant's id, status and the text the owner will read (each tool by its title; its exact terms are under Details). Asking grants nothing. An answer with next says what follows it; one with none waits for the owner's approval: show it with the grant id. " +
 			"setup_reads: true, on a read-only tool, lets you read it yourself once the owner approved it: read {grant, tool, arguments}, with the name the grant lists. " +
 			"A setup read KIFF refuses as closed on your reader Card opens only on the owner's approval, here: tell them what you couldn't look at, and only if they say yes, reads_again {grant, setup_reads} asks for it on the connected grant (nothing else changes), then show {type: \"approval\", grant}. " +
 			"A first request that connects first takes your setup reads: request {entry, setup_reads} or {server, tools: [], setup_reads}, by the vendor's tool names, approved with the sign-in and connected once signed in (checked against what it lists), so no second approval; with tools at once, a key or reuse, they go on the tools. " +
@@ -168,7 +168,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"name":{"type":"string","description":"a short name for a new taf's KIFF agent, from the taf's name (request); the answer's agent is its id"},` +
 			`"agent":{"type":"string","description":"the taf's KIFF agent id, already made (request; grants, where none lists every connection you asked for); not with name"},` +
 			`"taf_name":{"type":"string","description":"the taf's name as the owner will read it, on one line (request): the approval names the taf by it"},` +
-			`"reuse":{"type":"string","description":"a connected grant's id, from grants: a new taf's grant uses its sign-in or key, so the owner approves the tools alone (request, instead of server, api or entry)"},` +
+			`"reuse":{"type":"string","description":"a connected grant's id, from grants: a new taf's grant uses its sign-in or key (request, instead of server, api or entry)"},` +
 			`"tools":{"type":"array","description":"the vendor tools to grant (request, tools). For a key request (api), the job's operations by the names describe gives, never none, so the key and the Card are one approval; none only to connect a sign-in first. Each with its full spec, as on a connected grant; before a key, from describe's arguments","items":{"type":"object","properties":{` +
 			`"tool":{"type":"string"},"title":{"type":"string","minLength":1},"name":{"type":"string","description":"its own name, one per operation"},` +
 			`"read_only":{"type":"boolean"},"setup_reads":{"type":"boolean"},` +
@@ -438,7 +438,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 					return tool.Result{}, fmt.Errorf("planque: an answer that isn't a grant")
 				}
 			}
-			made.Grant.Agent = agent
+			made.Grant.Agent, made.Grant.Next = agent, nextStep(grantOf(raw))
 			b, _ := json.Marshal(made.Grant)
 			// The app's guide comes with its connection, as data, so it's read before the tools are picked.
 			if g := t.guide(ctx, in.Entry); g != nil {
@@ -920,6 +920,55 @@ type grantView struct {
 	// for: with both offered, a request that names no driver runs hosted.
 	Way    string `json:"way,omitempty"`
 	Chrome string `json:"chrome_name,omitempty"`
+	// Next is what follows, said where Coach is when it needs it (nextStep), and never by planque.
+	Next string `json:"next,omitempty"`
+}
+
+// ToTheDraft and ToTheSignIn are what follows a connection that a draft's one approval can carry, and one its owner hasn't
+// signed in to. Any other that waits (a key, a browser) is approved by itself, and its answer says nothing here.
+const (
+	ToTheDraft = "Show no approval for it. Once every app the job needs is signed in with its tools set, draft the taf's Cards over them (kiff_draft submit): " +
+		"its answer names what the owner approves, once for the whole job."
+	ToTheSignIn = "Show approval {grant}, with no draft: its button opens the app's own sign-in, and it gives the taf nothing yet. An app each has one, and those of a job go together."
+)
+
+// grantOf is the grant in a catalog request's answer, wrapped or flat.
+func grantOf(raw []byte) []byte {
+	var made struct {
+		Grant json.RawMessage `json:"grant"`
+	}
+	if json.Unmarshal(raw, &made) == nil && len(made.Grant) > 0 {
+		return made.Grant
+	}
+	return raw
+}
+
+// nextStep says what follows a grant, from planque's own view of it: job_connection is there while the connection is
+// signed in, with its tools set, and waits for nothing but a yes. A taf over two shops took five of them (23 Dec): each
+// app's tools were shown for approval before Coach had met the draft whose one approval carries them all.
+func nextStep(raw []byte) string {
+	var g struct {
+		Status        string          `json:"status"`
+		SignedIn      bool            `json:"signed_in"`
+		JobConnection json.RawMessage `json:"job_connection"`
+		Request       struct {
+			Tools []struct {
+				SetupReads bool `json:"setup_reads"`
+			} `json:"tools"`
+		} `json:"request"`
+	}
+	_ = json.Unmarshal(raw, &g)
+	given := false // a tool of the taf's, and not only what Coach reads while it sets up
+	for _, t := range g.Request.Tools {
+		given = given || !t.SetupReads
+	}
+	switch {
+	case len(g.JobConnection) > 0 && string(g.JobConnection) != "null":
+		return ToTheDraft
+	case g.Status == "pending" && !g.SignedIn && !given:
+		return ToTheSignIn
+	}
+	return ""
 }
 
 // UnmarshalJSON reads planque's grant, with its connector's usual_access and
@@ -1031,6 +1080,7 @@ func (t *Tool) grant(ctx context.Context, method, path string, body []byte) (too
 	if err := json.Unmarshal(raw, &g); err != nil || g.ID == "" {
 		return tool.Result{}, fmt.Errorf("planque: an answer that isn't a grant")
 	}
+	g.Next = nextStep(raw)
 	b, _ := json.Marshal(g)
 	return tool.Result{Text: string(b)}, nil
 }
