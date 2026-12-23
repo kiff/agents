@@ -93,6 +93,9 @@ type weeklyResult struct {
 	// Taps are the confirm cards the script tapped: the card, the option's
 	// words, and the rules notice it agreed to, if any.
 	Taps []weeklyTap
+	// TurnedDown are tafs cloud's reasons for each card that failed at the
+	// person's tap, before anything was signed. Coach heard them too.
+	TurnedDown []string
 	// Told is what the person's answer to a suggestion met, when they had one.
 	Told sayTold
 }
@@ -191,6 +194,11 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				answer, err := approveCard(ctx, cloud, phone, weeklyShown{ID: c.Card.ID, Session: session, Grant: c.Card.Grant, Draft: c.Card.Draft, Tools: c.Tools, SignsCard: c.Signs}, tenant, f.Job)
 				if errors.Is(err, errNotWaiting) {
 					stale = true // Coach showed it again since: read the chat, as the app does
+					break
+				}
+				if f.InWords && errors.Is(err, errTurnedDown) {
+					// The person sees a card that failed, and Coach, who was told, goes on: so does the run, and counts it.
+					r.TurnedDown = append(r.TurnedDown, answer)
 					break
 				}
 				if err != nil {

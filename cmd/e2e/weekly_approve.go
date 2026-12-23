@@ -178,7 +178,11 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 	}
 	switch d.Outcome {
 	case "answered":
-		return answered(d)
+		a, err := answered(d)
+		if err != nil {
+			return a, fmt.Errorf("%w: %w", errTurnedDown, err)
+		}
+		return a, nil
 	case "read_again":
 		return "", fmt.Errorf("tafs cloud says the card is out of date: %s", d.Note)
 	case "sign":
@@ -253,6 +257,10 @@ func asksKeyAndCard(ask weeklyAsk, c weeklyCard) bool {
 // and docs/secure-connection.md): Coach shows the approval again for the Card
 // alone, and the person reads "Gmail is connected. Next, its Card."
 const cardNext = " is connected; its Card is next: show the approval again for its Card alone"
+
+// errTurnedDown is a card tafs cloud turned down at the person's tap: nothing
+// was signed, and Coach was told why.
+var errTurnedDown = errors.New("turned down before the person signed")
 
 // answered is tafs cloud's answer to Coach, or an error for one it answered
 // as failed.
