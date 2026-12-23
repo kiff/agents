@@ -369,6 +369,42 @@ func TestTwoCardsOfOneTurnAreEachAnsweredOnce(t *testing.T) {
 	}
 }
 
+// turnsDown is tafs cloud turning the first card down at the tap.
+type turnsDown struct {
+	fakeTafsCloud
+	taps int
+}
+
+func (c *turnsDown) Approval(ctx context.Context, id string, body map[string]any) (weeklyDecision, error) {
+	if c.taps++; c.taps == 1 {
+		return weeklyDecision{Outcome: "answered", Answer: "failed: the draft's Cards differ"}, nil
+	}
+	return c.fakeTafsCloud.Approval(ctx, id, body)
+}
+
+// A card that fails at the tap isn't the end for a person: Coach is told why, and shows another. The run goes on and
+// counts it. A proof stops there, as before.
+func TestACardThatFailsAtTheTapIsCountedAndTheRunGoesOn(t *testing.T) {
+	first, second := card("approval", "a1"), card("approval", "a2")
+	first.Card.Draft, second.Card.Draft = "dr1", "dr2"
+	for _, inWords := range []bool{true, false} {
+		chat := &fakeChat{threads: []weeklyThread{
+			{Said: coachAsks.Said, Cards: []weeklyThreadCard{first}},
+			{Said: append(slices.Clone(coachAsks.Said), weeklyLine{"agent", "Drafted again."}), Cards: []weeklyThreadCard{second}},
+			{Cards: []weeklyThreadCard{card("result", "r1")}},
+		}}
+		cloud := &turnsDown{fakeTafsCloud: fakeTafsCloud{approval: weeklyDecision{Outcome: "answered", Answer: "already approved"}}}
+		f := weeklyFamily{Ask: "Take my deposits.", Job: func([]weeklyTool) bool { return true }, CapUSD: 1, MaxTurn: 6, InWords: inWords}
+		r, err := driveCoach(context.Background(), chat, cloud, &fakeWeeklyPhone{version: "v1"}, f, "t1", noWait)
+		if inWords && (err != nil || cloud.taps != 2 || len(r.TurnedDown) != 1 || len(r.Approvals) != 1) {
+			t.Errorf("a person's sentence: %d taps, failed %v, approved %v, %v", cloud.taps, r.TurnedDown, r.Approvals, err)
+		}
+		if !inWords && (!errors.Is(err, errTurnedDown) || cloud.taps != 1) {
+			t.Errorf("a proof went on: %d taps, %v", cloud.taps, err)
+		}
+	}
+}
+
 // askedPhone is a phone whose connections were all asked for by this run's Coach.
 type askedPhone struct{ sayPhone }
 
