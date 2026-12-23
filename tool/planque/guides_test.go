@@ -145,3 +145,34 @@ func TestGuideNeedsEntry(t *testing.T) {
 		}
 	}
 }
+
+// Which app a person uses is theirs to say: a search more than one app answers says so, whatever the job, and one that a
+// single app answers doesn't. An app nobody can connect yet isn't a choice.
+func TestASearchSaysWhoseWordTheAppIs(t *testing.T) {
+	for name, c := range map[string]struct {
+		tools string
+		want  bool
+	}{
+		"two apps":                         {`{"entry":"a@1","slug":"READ","state":"available"},{"entry":"b@1","slug":"GET","state":"available"}`, true},
+		"one app, two tools":               {`{"entry":"a@1","slug":"READ","state":"available"},{"entry":"a@1","slug":"FIND","state":"available"}`, false},
+		"the other can't be connected yet": {`{"entry":"a@1","slug":"READ","state":"available"},{"entry":"b@1","slug":"GET","state":"needs_setup"}`, false},
+		"none":                             {``, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/accounts/tnt_1/catalog/tools" {
+				w.WriteHeader(404)
+				return
+			}
+			w.Write([]byte(`{"tools":[` + c.tools + `]}`))
+		}))
+		text, isErr := call(t, planque.New(srv.URL, "tnt_1", "k_setup", nil), `{"action":"search","q":"take a booking"}`)
+		srv.Close()
+		var got struct {
+			Which string `json:"which_app"`
+			Tools []any  `json:"tools"`
+		}
+		if isErr || json.Unmarshal([]byte(text), &got) != nil || (got.Which == planque.WhichApp) != c.want || !c.want && got.Which != "" {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+}
