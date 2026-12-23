@@ -156,7 +156,6 @@ settings turn it on:
 | `AGENTS_BEDROCK_FALLBACK` | `on`: a new run whose first turn the Claude API refuses for credits, or can't serve once its retries are spent, goes to Bedrock |
 | `AGENTS_BEDROCK_DAILY_USD` | the most Bedrock's turns may cost in a UTC day; **without it, Bedrock refuses every turn** |
 | `AGENTS_BEDROCK_ACCOUNT_DAILY_USD` | each account's share of that day; without it, a tenth of the cap. A paying plan's share is never below it and grows with what the plan can pay for |
-| `AGENTS_BEDROCK_TRIAL_DAILY_USD` | an account with no plan's share; without it, $3 (less with a cap too small for it) |
 | `AGENTS_BEDROCK_UNBOUNDED_DAILY_USD` | an unbounded account's share (an agreement, or internal); without it, two fifths of the cap |
 | `AGENTS_BEDROCK_RESERVED_TENANTS` | the accounts (tenant ids, comma-separated) the reserved slice is for: the store reviewers'. They have no share of their own. Set on purpose, empty by default, never taken from another list |
 | `AGENTS_BEDROCK_RESERVED_USD` | the slice of the cap only those accounts may spend; without it, a fifth of the cap once any are listed |
@@ -241,8 +240,9 @@ settings turn it on:
     run. KIFF's balance stays what stops a run for credits; the share only
     bounds a run away (a loop, a failed run, which is free), and never stops a
     paying account that has credits left:
-    - **No plan (the trial):** $3 (`AGENTS_BEDROCK_TRIAL_DAILY_USD`). KIFF
-      stops its Coach at $0.54 first, with `no_plan`.
+    - **No plan:** the flat share. What bounds it is KIFF, whichever model
+      runs it: KIFF holds what each such run may cost, and stops them at a
+      day's ceiling, with `making_paused`.
     - **Solo and Team:** what the period can pay for, a tenth more and $20
       (`model.ShareHeadroomMicroUSD`: twenty Coach turns' worst cases in
       flight as the balance ends), and never below the flat share
@@ -766,6 +766,14 @@ A run never ends on nothing because it kept reading: a taf's, a chat's or Coach'
   room for it, then takes one turn with no tool use (`CostNudge`): answer from
   what was read, say plainly what's left unread, and never give a partial
   count as the total. The run still ends `cost_cap`, within `MaxCost`.
+- **For a run of Coach's that KIFF pays for, KIFF may hold less than the cap for a run** (its allowance's
+  `left_micro_usd`). The run's cap is then what KIFF holds, a resumed run's
+  too, and it ends the same way, with `stop_why` beside `cost_cap`:
+  `allowance_share` while some of the day's ceiling is left for another run, and
+  `allowance_used` when this run had the last of it (KIFF's `last`). That yes is for one run, so it isn't kept for the next, and
+  KIFF lets the money go at the run's report, which such a run always sends. A start
+  that fails after the yes sends one at nothing (`Runner.Unstarted`); a named one
+  doesn't, since its next delivery uses the same hold.
 
 At its turn limit too, a run that stopped on its tool results gets one turn
 with no tool use to say what came of it (`CapNudge`). A run that came back
@@ -840,10 +848,14 @@ balance, and `Start` asks it before each run (`runner.Runner.Allowance`).
 
 - **The question:** `GET /v1/me/credits/allowance`, with the run's agent's own
   key (`kiff.AllowanceChecker`). KIFF answers for that agent: a taf's run waits
-  with the balance; Coach's goes on within its fair use while a plan runs.
+  with the balance; Coach's goes on within its fair use while a plan runs, and past it, or
+  with no plan, at KIFF's cost, up to a day's ceiling. The run is named (`?run=`), so KIFF
+  can hold what it may cost until it reports.
 - **A refusal** stores nothing, and is a `*server.CreditsRefusal` with KIFF's
-  code: `credits_used_up`, `limit_reached` or `no_plan`. The API answers 409
-  with that code; a code it doesn't know reads as `credits_used_up`. A
+  code: `credits_used_up`, `limit_reached`, `no_plan` or `making_paused`. The API answers 409
+  with that code. `making_paused` is Coach's alone: KIFF pays for making a taf up to a
+  day's ceiling, and it goes on the next day (UTC). `running: true` beside it says that only
+  other runs hold what's left of the day, so a wait may be enough. A code it doesn't know reads as `credits_used_up`. A
   schedule's firing is `skipped_credits` (schedules.md), and isn't tried again.
 - **An allowed answer is kept a minute per agent** (`kiff.AllowanceKept`), so a
   chat doesn't wait on KIFF each time; a refusal is never kept, so a raise or a

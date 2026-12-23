@@ -21,6 +21,7 @@ type allowanceAPI struct {
 	body   string
 	asked  int
 	keys   []string
+	runs   []string
 }
 
 func (a *allowanceAPI) server(t *testing.T) *httptest.Server {
@@ -33,6 +34,7 @@ func (a *allowanceAPI) server(t *testing.T) *httptest.Server {
 		}
 		a.asked++
 		a.keys = append(a.keys, r.Header.Get("Authorization"))
+		a.runs = append(a.runs, r.URL.Query().Get("run"))
 		w.WriteHeader(a.status)
 		_, _ = w.Write([]byte(a.body))
 	}))
@@ -68,7 +70,7 @@ func TestTheAllowanceAnswer(t *testing.T) {
 		{500, `{"error": "credits unavailable"}`, false, true, ""},
 	} {
 		api.set(c.status, c.body)
-		allowed, why, _, err := kiff.Allowance(context.Background(), srv.Client(), srv.URL, testKey)
+		allowed, why, _, err := kiff.Allowance(context.Background(), srv.Client(), srv.URL, testKey, "run-1")
 		if allowed != c.allowed || why != c.why || (err != nil) != c.fail {
 			t.Errorf("%d %s: %v %q %v", c.status, c.body, allowed, why, err)
 		}
@@ -93,39 +95,39 @@ func TestTheAllowanceChecker(t *testing.T) {
 
 	api.set(200, `{"allowed": false, "why": "credits_used_up"}`)
 	for range 2 {
-		if ok, why, _, err := check(ctx, "t1", "rae"); ok || why != "credits_used_up" || err != nil {
+		if ok, why, _, err := check(ctx, "t1", "rae", "run-1"); ok || why != "credits_used_up" || err != nil {
 			t.Fatalf("refused: %v %q %v", ok, why, err)
 		}
 	}
 	// A pack, then: the next run starts at once.
 	api.set(200, `{"allowed": true}`)
-	if ok, _, _, err := check(ctx, "t1", "rae"); !ok || err != nil || api.asked != 3 {
+	if ok, _, _, err := check(ctx, "t1", "rae", "run-1"); !ok || err != nil || api.asked != 3 {
 		t.Fatalf("allowed after the refusals: %v %v, asked %d", ok, err, api.asked)
 	}
 	// Kept a minute: KIFF isn't asked again, even if it would refuse now.
 	api.set(200, `{"allowed": false, "why": "credits_used_up"}`)
 	now = now.Add(59 * time.Second)
-	if ok, _, _, _ := check(ctx, "t1", "rae"); !ok || api.asked != 3 {
+	if ok, _, _, _ := check(ctx, "t1", "rae", "run-1"); !ok || api.asked != 3 {
 		t.Fatalf("within the minute: %v, asked %d", ok, api.asked)
 	}
 	now = now.Add(time.Second)
-	if ok, why, _, _ := check(ctx, "t1", "rae"); ok || why != "credits_used_up" || api.asked != 4 {
+	if ok, why, _, _ := check(ctx, "t1", "rae", "run-1"); ok || why != "credits_used_up" || api.asked != 4 {
 		t.Fatalf("after the minute: %v %q, asked %d", ok, why, api.asked)
 	}
 	// An agent this account doesn't have, or a key it can't read, is an
 	// error: the start fails, and KIFF isn't asked.
-	if _, _, _, err := check(ctx, "t2", "rae"); err == nil || api.asked != 4 {
+	if _, _, _, err := check(ctx, "t2", "rae", "run-1"); err == nil || api.asked != 4 {
 		t.Fatalf("another tenant's agent: %v, asked %d", err, api.asked)
 	}
 	// KIFF not answering is an error, never kept.
 	api.set(502, `bad gateway`)
-	if ok, _, _, err := check(ctx, "t1", "rae"); ok || err == nil {
+	if ok, _, _, err := check(ctx, "t1", "rae", "run-1"); ok || err == nil {
 		t.Fatalf("KIFF down: %v %v", ok, err)
 	}
 	// A 404 is a KIFF fault like any other: the start fails, and nothing is kept.
 	api.set(404, `not found`)
 	for range 2 {
-		if ok, _, _, err := check(ctx, "t1", "rae"); ok || err == nil {
+		if ok, _, _, err := check(ctx, "t1", "rae", "run-1"); ok || err == nil {
 			t.Fatalf("a 404: %v %v", ok, err)
 		}
 	}
@@ -153,7 +155,7 @@ func TestTheAllowanceSaysThePlan(t *testing.T) {
 		{`{"allowed": false, "why": "no_plan", "ai": {"kind": "none"}}`, model.Plan{Kind: "none"}},
 	} {
 		api.set(200, c.body)
-		_, _, plan, err := kiff.Allowance(context.Background(), srv.Client(), srv.URL, testKey)
+		_, _, plan, err := kiff.Allowance(context.Background(), srv.Client(), srv.URL, testKey, "run-1")
 		if err != nil || plan != c.want {
 			t.Errorf("%s: %+v %v, want %+v", c.body, plan, err, c.want)
 		}
@@ -165,11 +167,54 @@ func TestTheAllowanceSaysThePlan(t *testing.T) {
 	api.set(200, `{"allowed": true, "ai": {"kind": "solo", "period_micro_usd": 80000000}}`)
 	asked := api.asked
 	for range 2 {
-		if ok, _, plan, err := check(context.Background(), "t1", "rae"); !ok || err != nil || plan.PeriodMicroUSD != 80_000_000 {
+		if ok, _, plan, err := check(context.Background(), "t1", "rae", "run-1"); !ok || err != nil || plan.PeriodMicroUSD != 80_000_000 {
 			t.Fatalf("checked: %v %+v %v", ok, plan, err)
 		}
 	}
 	if api.asked != asked+1 {
 		t.Fatalf("asked %d times, want once", api.asked-asked)
+	}
+}
+
+// Invariant: what KIFF holds for a run is that run's alone
+// Category: money and sends
+// Attack: a second run starts within the minute on the first one's yes, so KIFF holds nothing for it; or KIFF's answer says a run
+// may start on nothing
+// Refused: each run asks for its own; a yes with nothing left is an error, never a run with no cap
+func TestWhatKIFFHoldsIsOneRuns(t *testing.T) {
+	api := &allowanceAPI{}
+	srv := api.server(t)
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	check := kiff.AllowanceChecker(oneAgent{}, keys{}, srv.Client(), srv.URL, func() time.Time { return now })
+	api.set(200, `{"allowed": true, "left_micro_usd": 180000, "last": true, "ai": {"kind": "none"}}`)
+	for i := range 2 {
+		if ok, _, plan, err := check(context.Background(), "t1", "rae", "run-1"); !ok || err != nil || plan.RunMicroUSD != 180_000 || !plan.RunLast || api.asked != i+1 {
+			t.Fatalf("run %d: %v %+v %v, asked %d", i+1, ok, plan, err, api.asked)
+		}
+	}
+	if api.runs[0] != "run-1" {
+		t.Errorf("KIFF was asked for run %q", api.runs[0])
+	}
+	for _, left := range []string{"0", "-1"} {
+		api.set(200, `{"allowed": true, "left_micro_usd": `+left+`}`)
+		if ok, _, _, err := check(context.Background(), "t1", "rae", "run-1"); ok || err == nil {
+			t.Errorf("a yes with %s left: %v %v", left, ok, err)
+		}
+	}
+}
+
+// Other runs holding the rest is told apart from a used-up allowance, and only with a refusal.
+func TestARefusalSaysWhenOtherRunsHoldTheRest(t *testing.T) {
+	api := &allowanceAPI{}
+	srv := api.server(t)
+	for body, want := range map[string]bool{
+		`{"allowed": false, "why": "no_plan", "running": true}`: true,
+		`{"allowed": false, "why": "no_plan"}`:                  false,
+		`{"allowed": true, "running": true}`:                    false,
+	} {
+		api.set(200, body)
+		if _, _, plan, err := kiff.Allowance(context.Background(), srv.Client(), srv.URL, testKey, "run-1"); err != nil || plan.OthersHold != want {
+			t.Errorf("%s: others hold %v, %v", body, plan.OthersHold, err)
+		}
 	}
 }

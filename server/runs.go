@@ -183,9 +183,12 @@ type runView struct {
 	Follows string     `json:"follows,omitempty"`
 	Status  run.Status `json:"status"`
 	Stop    string     `json:"stop,omitempty"`
-	Refusal string     `json:"refusal,omitempty"`
-	Output  string     `json:"output,omitempty"`
-	Error   string     `json:"error,omitempty"`
+	// StopWhy is "allowance_share" or "allowance_used" where cost_cap was what KIFF
+	// held for the run, one of Coach's at KIFF's own cost (run.Run.StopWhy).
+	StopWhy string `json:"stop_why,omitempty"`
+	Refusal string `json:"refusal,omitempty"`
+	Output  string `json:"output,omitempty"`
+	Error   string `json:"error,omitempty"`
 	// Code is Error's code when a client may treat it apart
 	// (run.ErrorCode): "ai_unavailable", "ai_limit_account" or
 	// "ai_limit_service".
@@ -236,7 +239,7 @@ func (s *Server) viewRun(r run.Run) runView { return viewRunAt(r, s.now()) }
 
 func viewRunAt(r run.Run, now time.Time) runView {
 	w := r.WorkAt(now)
-	return runView{State: w.State, Reason: w.Reason, Try: w.Try, Of: w.Of, NextAt: w.NextAt, ID: r.ID, Agent: r.Agent, Session: r.Session, After: r.After, Trigger: r.Trigger, Source: r.Source, Outcome: r.Outcome, Requester: r.Requester, NewSession: r.NewSession, Follows: r.Follows, Status: r.Status, Stop: r.Stop, Refusal: r.Refusal,
+	return runView{State: w.State, Reason: w.Reason, Try: w.Try, Of: w.Of, NextAt: w.NextAt, ID: r.ID, Agent: r.Agent, Session: r.Session, After: r.After, Trigger: r.Trigger, Source: r.Source, Outcome: r.Outcome, Requester: r.Requester, NewSession: r.NewSession, Follows: r.Follows, Status: r.Status, Stop: r.Stop, StopWhy: r.StopWhy, Refusal: r.Refusal,
 		Output: r.Output, Error: r.Error, Code: run.ErrorCode(r.Error), ResetsAt: run.ResetsAt(r), Cost: r.Cost, Turns: r.Turns, Requirements: r.Requirements, Done: r.Done, Withheld: r.Withheld, Sent: r.Sent, Tally: r.Tally,
 		CancelRequested: r.Cancel && !r.Status.Final(), Steering: r.Steering, AgentVersion: r.AgentVersion, Draft: r.Draft,
 		Created: r.Created, Updated: r.Updated}
@@ -2124,16 +2127,27 @@ func (s *Server) scheduleFirings(ctx context.Context, c Caller, r *http.Request)
 // CreditsRefusal refuses a run KIFF's balance doesn't allow: the account's
 // tafs wait for credits, and no new run starts until they go on; a run
 // already going finishes. Why is KIFF's code (credits_used_up,
-// limit_reached or no_plan), which the 409 carries.
-type CreditsRefusal struct{ Why string }
+// limit_reached, no_plan or making_paused), which the 409 carries. making_paused
+// is Coach's alone, and about neither credits nor a plan: KIFF pays for making a
+// taf up to a day's ceiling, and it goes on the next day. Running, beside it, says
+// other runs hold what's left of the day: a short wait may be enough.
+type CreditsRefusal struct {
+	Why     string
+	Running bool
+}
 
 func (e *CreditsRefusal) Error() string {
+	if e.Why == makingPaused {
+		return e.Why + ": the day's ceiling for making tafs is reached; Coach goes on the next day (UTC)"
+	}
 	return e.Why + ": the account's tafs wait for credits; no new run starts until they go on"
 }
 
 // creditsCodes are the codes a credits refusal carries; any other KIFF
 // sends reads as credits_used_up's kind: waiting.
-var creditsCodes = []string{"credits_used_up", "limit_reached", "no_plan"}
+var creditsCodes = []string{"credits_used_up", "limit_reached", "no_plan", makingPaused}
+
+const makingPaused = "making_paused"
 
 // getAIUsage answers the period's spend.
 func (s *Server) getAIUsage(ctx context.Context, c Caller, r *http.Request) (int, any, error) {

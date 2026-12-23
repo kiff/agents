@@ -150,7 +150,11 @@ type Runner struct {
 	// answering fails the start, as any KIFF outage does. Nil asks nothing.
 	// It also says the account's plan, which the run keeps (run.Run.Plan) for
 	// its share of Bedrock's day (model.DailyCap.Share).
-	Allowance func(ctx context.Context, tenant, agent string) (allowed bool, why string, plan model.Plan, err error)
+	// run is the run's id, which KIFF holds money under for a run it pays for.
+	Allowance func(ctx context.Context, tenant, agent, run string) (allowed bool, why string, plan model.Plan, err error)
+	// Unstarted tells KIFF that a run it said yes to never started (its usage
+	// report, at nothing), so what it holds for it is let go. Nil tells nothing.
+	Unstarted func(ctx context.Context, r run.Run) error
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// NextFiring, when set, is when the schedule that started a run fires
@@ -249,23 +253,6 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			return run.Run{}, err
 		}
 	}
-	// No new run starts while the account's tafs wait for credits; a run
-	// already going finishes. KIFF's answer is the agent's: Coach's within
-	// its fair use goes on.
-	var plan model.Plan
-	if rn.Allowance != nil {
-		ok, why, p, err := rn.Allowance(ctx, s.Tenant, s.Agent)
-		plan = p
-		if err != nil {
-			if rn.Log != nil {
-				rn.Log.Warn("KIFF didn't say whether a run may start", logsafe.Attr(err))
-			}
-			return run.Run{}, server.KIFFUnanswered("KIFF didn't say whether a run may start")
-		}
-		if !ok {
-			return run.Run{}, &server.CreditsRefusal{Why: why}
-		}
-	}
 	// A person's files, theirs and unsent, read back and checked before
 	// anything is stored: a file that isn't what was declared stops here.
 	var files []attach.Attachment
@@ -293,6 +280,59 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	if err := d.CheckSessionSkills(s.Skills); err != nil {
 		return run.Run{}, err
 	}
+	if s.Session != "" {
+		sess, _, err := rn.Sessions.Read(ctx, s.Tenant, s.Session)
+		if err != nil {
+			return run.Run{}, err
+		}
+		// Another agent's session, or another person's, is not found: the
+		// service's turn offered no tool (NoTools) alone may say a line in a
+		// person's chat, acting on nothing.
+		if sess.Agent != s.Agent || !(sess.ContinuedBy(s.Requester.Key()) || (s.NoTools && s.Requester.Key() == "")) {
+			return run.Run{}, session.ErrNotFound
+		}
+		// A later run adds no named-only skill, and none at all to a
+		// session limited to its own (session.Only).
+		if err := d.CheckAddSkills(sess.Skills, s.Skills, sess.Only != nil && sess.Only.Skills); err != nil {
+			return run.Run{}, err
+		}
+	}
+	id := s.ID
+	if id == "" {
+		id = run.NewID()
+	}
+	// No new run starts while the account's tafs wait for credits; a run
+	// already going finishes. KIFF's answer is the agent's: Coach's within
+	// its fair use goes on. Asked after every check of the start's own and
+	// before anything is written: for a run KIFF pays for, a yes holds money until
+	// it reports.
+	var plan model.Plan
+	if rn.Allowance != nil {
+		ok, why, p, err := rn.Allowance(ctx, s.Tenant, s.Agent, id)
+		plan = p
+		if err != nil {
+			if rn.Log != nil {
+				rn.Log.Warn("KIFF didn't say whether a run may start", logsafe.Attr(err))
+			}
+			return run.Run{}, server.KIFFUnanswered("KIFF didn't say whether a run may start")
+		}
+		if !ok {
+			return run.Run{}, &server.CreditsRefusal{Why: why, Running: p.OthersHold}
+		}
+	}
+	stored := false
+	defer func() {
+		// Never stored, so it reports nothing: what KIFF holds for it is let go here.
+		// A named start isn't: its next delivery asks under the same name, and keeps
+		// the one hold.
+		if !stored && plan.RunMicroUSD > 0 && s.ID == "" && rn.Unstarted != nil {
+			now := rn.now().UTC()
+			r := run.Run{ID: id, Tenant: s.Tenant, Agent: s.Agent, Trigger: s.Trigger, Requester: s.Requester, Status: run.Cancelled, Created: now, Updated: now, Plan: plan}
+			if err := rn.Unstarted(context.WithoutCancel(ctx), r); err != nil && rn.Log != nil {
+				rn.Log.Warn("what KIFF holds for a run that didn't start wasn't let go", logsafe.Attr(err))
+			}
+		}
+	}()
 	opened := false // a session Start opens is removed again if the run can't be stored
 	if s.Session == "" {
 		rec, err := session.NewRecorderAt(rn.Sessions, d.Keep, rn.now)
@@ -313,22 +353,6 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			return run.Run{}, err
 		}
 		s.Session, opened = sess.ID, true
-	} else {
-		sess, _, err := rn.Sessions.Read(ctx, s.Tenant, s.Session)
-		if err != nil {
-			return run.Run{}, err
-		}
-		// Another agent's session, or another person's, is not found: the
-		// service's turn offered no tool (NoTools) alone may say a line in a
-		// person's chat, acting on nothing.
-		if sess.Agent != s.Agent || !(sess.ContinuedBy(s.Requester.Key()) || (s.NoTools && s.Requester.Key() == "")) {
-			return run.Run{}, session.ErrNotFound
-		}
-		// A later run adds no named-only skill, and none at all to a
-		// session limited to its own (session.Only).
-		if err := d.CheckAddSkills(sess.Skills, s.Skills, sess.Only != nil && sess.Only.Skills); err != nil {
-			return run.Run{}, err
-		}
 	}
 	// The session's skills, once it is known to be this agent's and this
 	// person's: a later run adds to what it holds, once.
@@ -367,9 +391,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	if trial {
 		r.Draft = s.Draft
 	}
-	if s.ID != "" {
-		r.ID = s.ID
-	}
+	r.ID = id
 	if err := rn.Runs.Create(ctx, r); err != nil {
 		if opened {
 			if derr := rn.Sessions.Delete(context.WithoutCancel(ctx), s.Tenant, s.Session); derr != nil {
@@ -397,6 +419,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			return run.Run{}, err
 		}
 	}
+	stored = true
 	return r, nil
 }
 
@@ -643,6 +666,11 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	// The plan KIFF said at the run's start: every turn's share of Bedrock's
 	// day, a resumed run's too, is sized by it.
 	a.Plan = r.Plan
+	if held := r.Plan.RunMicroUSD; held > 0 && held < a.MaxCost {
+		// KIFF holds this much for the run and no more: it stops there as at its
+		// own cap, at a turn's end, and answers from what it read.
+		a.MaxCost, x.heldCap = held, true
+	}
 	a.Tools = x.watchSkillReads(a.Tools)
 	a.RecordTotals = rn.RecordTotals
 	a.KeepSends = rn.KeepSends
@@ -1150,7 +1178,9 @@ type execution struct {
 	// lapsedNextRun: the lapsed question waited until its schedule's next
 	// run (run.Requirement.UntilNextRun), so the stop says so.
 	lapsedNextRun bool
-	notAgain      []run.Call
+	// heldCap: the run's cost cap is what KIFF holds for it (run.StopShare).
+	heldCap  bool
+	notAgain []run.Call
 	// halted: the agent was halted when this paused run was claimed, so its
 	// held calls aren't collected, and it ends
 	// CANCELLED saying so.
@@ -1531,6 +1561,12 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 			}
 		default:
 			n.Status, n.Stop, n.Output, n.Refusal = run.Completed, string(out.Stop), out.Text, out.Refusal
+			if out.Stop == agent.CostCap && x.heldCap {
+				n.StopWhy = run.StopShare
+				if n.Plan.RunLast {
+					n.StopWhy = run.StopAllowance
+				}
+			}
 		}
 		return nil
 	})

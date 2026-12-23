@@ -654,7 +654,7 @@ func TestAFiringWhileTheTafsWaitIsSkipped(t *testing.T) {
 	fi := schedule.Firing{Tenant: "t1", Schedule: "morning", Agent: "payouts", Input: "Reconcile payouts.",
 		Due: time.Date(2026, 10, 19, 7, 0, 0, 0, time.UTC)}
 	rn := f.runner.(*runner.Runner)
-	rn.Allowance = func(context.Context, string, string) (bool, string, model.Plan, error) {
+	rn.Allowance = func(context.Context, string, string, string) (bool, string, model.Plan, error) {
 		return false, "credits_used_up", model.Plan{}, nil
 	}
 	var credits *schedule.CreditsError
@@ -664,7 +664,7 @@ func TestAFiringWhileTheTafsWaitIsSkipped(t *testing.T) {
 	if _, err := runs.Get(ctx, "t1", fi.Key()); !errors.Is(err, run.ErrNotFound) {
 		t.Fatalf("a refused firing stored a run: %v", err)
 	}
-	rn.Allowance = func(context.Context, string, string) (bool, string, model.Plan, error) {
+	rn.Allowance = func(context.Context, string, string, string) (bool, string, model.Plan, error) {
 		return false, "", model.Plan{}, errors.New("down")
 	}
 	if err := f.fire(ctx, fi); err == nil || errors.As(err, &credits) {

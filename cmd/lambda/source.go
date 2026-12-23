@@ -32,9 +32,6 @@ import (
 //	                          without it, AccountShare of the cap. A paying
 //	                          account's share is never below it, and grows
 //	                          with its plan (model.DailyCap)
-//	AGENTS_BEDROCK_TRIAL_DAILY_USD
-//	                          an account with no plan's share, in US dollars;
-//	                          without it, TrialShareUSD
 //	AGENTS_BEDROCK_UNBOUNDED_DAILY_USD
 //	                          an unbounded account's share (an agreement, or
 //	                          internal), in US dollars; without it,
@@ -61,7 +58,6 @@ type sourceConfig struct {
 	Fallback       bool
 	CapMicro       int64
 	AccountMicro   int64
-	TrialMicro     int64
 	UnboundedMicro int64
 	ReservedTo     map[string]bool
 	ReserveMicro   int64
@@ -75,15 +71,10 @@ type sourceConfig struct {
 //     shares.
 //   - UnboundedShare: an unbounded account's share ($200 of $500): nothing
 //     in KIFF bounds its runs, so this does.
-//
-// TrialShareUSD is an account with no plan's share, in US dollars: above
-// what KIFF lets its Coach spend ($0.54) and one Coach turn's worst case
-// (about $0.87), so KIFF's stop comes first.
 const (
 	AccountShare   = 10
 	ReservedShare  = 20
 	UnboundedShare = 40
-	TrialShareUSD  = 3
 )
 
 func sourceConfigFrom(getenv func(string) string) (sourceConfig, error) {
@@ -112,9 +103,6 @@ func sourceConfigFrom(getenv func(string) string) (sourceConfig, error) {
 	}
 	var err error
 	if sc.AccountMicro, err = dollars(getenv, "AGENTS_BEDROCK_ACCOUNT_DAILY_USD", sc.CapMicro*AccountShare/100); err != nil {
-		return sc, err
-	}
-	if sc.TrialMicro, err = dollars(getenv, "AGENTS_BEDROCK_TRIAL_DAILY_USD", TrialShareUSD*1_000_000); err != nil {
 		return sc, err
 	}
 	if sc.UnboundedMicro, err = dollars(getenv, "AGENTS_BEDROCK_UNBOUNDED_DAILY_USD", sc.CapMicro*UnboundedShare/100); err != nil {
@@ -156,13 +144,9 @@ func sourceConfigFrom(getenv func(string) string) (sourceConfig, error) {
 	}
 	// The shares are parts of what every account but the reviewers' may take
 	// of the day: one set past it would be no share at all, so it's refused.
-	// The trial's default is a fixed amount, so a small cap takes it down.
 	if room := sc.CapMicro - sc.ReserveMicro; sc.CapMicro > 0 {
-		if strings.TrimSpace(getenv("AGENTS_BEDROCK_TRIAL_DAILY_USD")) == "" {
-			sc.TrialMicro = min(sc.TrialMicro, room)
-		}
-		if sc.TrialMicro > room || sc.UnboundedMicro > room {
-			return sc, fmt.Errorf("lambda: the trial's and an unbounded account's shares are parts of AGENTS_BEDROCK_DAILY_USD less the reserved slice, within it")
+		if sc.UnboundedMicro > room {
+			return sc, fmt.Errorf("lambda: an unbounded account's share is a part of AGENTS_BEDROCK_DAILY_USD less the reserved slice, within it")
 		}
 		for _, v := range sc.TenantMicro {
 			if v > room {
@@ -207,7 +191,7 @@ func sourced(primary model.Model, sc sourceConfig, cfg aws.Config, use usage.Sto
 	}
 	s := &model.Sourced{Primary: primary, Backup: bedrock.New(cfg), Source: sc.Source, Fallback: sc.Fallback, FallsBack: anthropic.FallsBack, Log: log}
 	if sc.CapMicro > 0 && use != nil {
-		s.Cap = &model.DailyCap{MicroUSD: sc.CapMicro, AccountMicroUSD: sc.AccountMicro, TrialMicroUSD: sc.TrialMicro, MaxMicroUSD: sc.UnboundedMicro,
+		s.Cap = &model.DailyCap{MicroUSD: sc.CapMicro, AccountMicroUSD: sc.AccountMicro, MaxMicroUSD: sc.UnboundedMicro,
 			ReservedMicroUSD: sc.ReserveMicro, Reserved: sc.ReservedTo, TenantMicroUSD: sc.TenantMicro,
 			Spend: daySpend{use: use, log: log}, PriceFactor: bedrock.GeoFactor}
 	}

@@ -57,8 +57,8 @@ type Sourced struct {
 // An account's share follows its plan, as KIFF said it at its run's start
 // (Request.Plan, Share): KIFF's balance stays what stops a run for credits,
 // and the share only bounds a run away.
-//   - No plan (the trial): TrialMicroUSD. KIFF stops Coach's runs there long
-//     before it.
+//   - No plan: AccountMicroUSD, the flat share. KIFF holds what each of its runs
+//     may cost, and stops them at the day's ceiling, one place for every model.
 //   - Solo and Company: what the period's balance can pay for, a tenth more
 //     and ShareHeadroomMicroUSD, never below AccountMicroUSD, so an account
 //     with credits left is never stopped by its share.
@@ -74,7 +74,6 @@ type Sourced struct {
 type DailyCap struct {
 	MicroUSD         int64
 	AccountMicroUSD  int64
-	TrialMicroUSD    int64
 	MaxMicroUSD      int64
 	ReservedMicroUSD int64
 	Reserved         map[string]bool
@@ -91,6 +90,16 @@ type DailyCap struct {
 type Plan struct {
 	Kind           string `json:"kind,omitempty"`
 	PeriodMicroUSD int64  `json:"period_micro_usd,omitempty"`
+	// RunMicroUSD is the most this one run may cost, where KIFF holds that much
+	// for it: a run of Coach's at KIFF's own cost, under a day's ceiling. 0: KIFF
+	// holds nothing, and the run's own cap stands.
+	RunMicroUSD int64 `json:"run_micro_usd,omitempty"`
+	// RunLast: that's all the allowance had left, so a run that reaches it has
+	// used it up. Without it, the run has only reached its own share.
+	RunLast bool `json:"run_last,omitempty"`
+	// OthersHold comes with a refusal alone, so no run keeps it: nothing is left
+	// for this run only because others hold it, and some may be once they end.
+	OthersHold bool `json:"-"`
 }
 
 // The plans' kinds, as KIFF names them (its balance's kind).
@@ -319,10 +328,6 @@ func (c *DailyCap) Share(tenant string, plan Plan) int64 {
 	}
 	share := c.AccountMicroUSD
 	switch plan.Kind {
-	case PlanNone:
-		if c.TrialMicroUSD > 0 {
-			share = c.TrialMicroUSD
-		}
 	case PlanSolo, PlanCompany:
 		if p := plan.PeriodMicroUSD; p > 0 {
 			share = max(share, p+p/10+ShareHeadroomMicroUSD)
