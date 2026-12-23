@@ -477,7 +477,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   `runner.Runner.KeepSends`; off unless set). A run with no person behind it
   (a door's, a schedule's) can post before it knows how its other calls went:
   a bot told a writer "done" while the refund it spoke of was refused. With
-  the setting on, such a run keeps each call that can't be undone until it
+  the setting on, such a run keeps each call that reaches a person until it
   ends (`agent.keeps`), and the model reads that it wasn't sent
   (`agent.KeptText`). Its result event, recorded and streamed, says `kept`
   beside `not_made`, so a caller shows it as kept, not as refused back. What's kept is decided by what the call does, as KIFF
@@ -491,6 +491,20 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   owner already), nor a write KIFF reviewed as undoable (the run reads its
   result, a ticket's id, before it posts it). A run its person watches, and a
   trial, keep nothing.
+  - **Of the calls that can't be undone, only those that reach a person,**
+    as KIFF lists what a tool's calls do (`_meta["dev.kiff/does"]`, from the
+    same record: `[{"fact": "lets_in", "by": ["folder_id"]}]`, `tool.Fact`).
+    A call has a fact only when it sends one of the arguments in `by`, or
+    always without `by`. It also has it when the tool's own fields lack one
+    of them: a connection can rename an argument or fix it out of sight, and
+    then the call can't show it. One with none that reaches a person goes as its Card
+    allows, in its place: a sheet made, a row added, which the run's next step
+    needs. One that takes something out (`takes_out`) goes too, unless a call
+    of the run already missed: then it's kept, and waits for the owner. A
+    fact this runtime doesn't know, a listing it can't read, and a KIFF that
+    lists none keep the call. It only ever keeps less than the class does.
+    Until 23 December the class alone decided, so a taf asked to log quotes in
+    a new sheet read that the sheet would be made when it ended, and stopped.
   - **At its end** (`agent.settle`): when the run answered and its count has
     no call held, refused, failed or of unknown outcome, it makes the kept
     calls, in order, each as a call of its own (`<call id>_end`). Otherwise
@@ -503,10 +517,12 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     when the post breaks another of the Card's limits (a cap, a value limit,
     a recipient) on a Card set to "it stops": that one is recorded refused,
     not sent. Placing a hold is no call a cap refuses.
-  - A held one pauses the run (`run.Turn.Settling`). When the owner answers,
-    the run records what came of each (approved and sent once; declined, or
-    its hold expired: not sent) and ends with what it answered, with no model
-    turn more.
+  - A held one pauses the run, as any held call does. When the owner answers,
+    the run reads what came of each (approved and sent once; declined, or its
+    hold expired: not sent) and goes on, within the same caps. It's asked for
+    its last message again, whole, with what really happened
+    (`agent.KeptAnswered`): that one was written before the answer. If a cap
+    or its owner stops it first, the message it had written stands.
   - Kept calls go with a paused turn, and an acting turn's checkpoint
     (`run.Turn.Kept`), so a run that pauses or carries on after a crash still
     makes or holds them. One that its owner stopped, or that ended on an
