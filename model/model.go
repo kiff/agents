@@ -98,6 +98,17 @@ type Block struct {
 	// file's Bytes they live only while the run does, never in a stored
 	// message or event: the record keeps the text.
 	Images []Image `json:"-"`
+	// Files belong to a ToolResult block: the files the call gave.
+	Files []GivenFile `json:"files,omitempty"`
+}
+
+// GivenFile is a file a tool's call gave, kept with its chat as one a person
+// attached is (Block's Ref, MediaType and Name). Bytes are for a turn alone.
+type GivenFile struct {
+	Ref       string `json:"ref"`
+	MediaType string `json:"media_type"`
+	Name      string `json:"name"`
+	Bytes     []byte `json:"-"`
 }
 
 // Image is a picture a tool returned, as the model reads it.

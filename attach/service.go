@@ -3,6 +3,7 @@ package attach
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,9 +12,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/tool"
 )
 
 // Service is attachments over their records and their bytes.
@@ -214,13 +217,8 @@ func (s *Service) Load(ctx context.Context, tenant string, msgs []model.Message)
 		current--
 	}
 	for i := len(msgs) - 1; i >= 0; i-- {
-		blocks := msgs[i].Blocks
-		for j := len(blocks) - 1; j >= 0; j-- {
-			b := &blocks[j]
-			if b.Kind != model.File || b.Ref == "" {
-				continue
-			}
-			a, err := s.Store.Get(ctx, tenant, b.Ref)
+		for _, f := range filesOf(msgs[i].Blocks) {
+			a, err := s.Store.Get(ctx, tenant, f.ref)
 			if errors.Is(err, ErrNotFound) {
 				continue
 			}
@@ -228,7 +226,7 @@ func (s *Service) Load(ctx context.Context, tenant string, msgs []model.Message)
 				return err
 			}
 			key, size := a.Key(), a.Size
-			if b.MediaType == model.FileText && a.Kind() != Text {
+			if f.mediaType == model.FileText && a.Kind() != Text {
 				key, size = a.TextKey(), MaxText
 			}
 			if size > budget {
@@ -238,11 +236,11 @@ func (s *Service) Load(ctx context.Context, tenant string, msgs []model.Message)
 			if err != nil {
 				continue // gone with its message: shown as out of view
 			}
-			n := Tokens(b.MediaType, data)
+			n := Tokens(f.mediaType, data)
 			if n > tokens || (i < current && n > earlier) {
 				continue
 			}
-			b.Bytes = data
+			*f.bytes = data
 			budget -= int64(len(data))
 			tokens -= n
 			if i < current {
@@ -251,6 +249,119 @@ func (s *Service) Load(ctx context.Context, tenant string, msgs []model.Message)
 		}
 	}
 	return nil
+}
+
+// inTurn is a file in a turn's messages: its record's id, how the model reads it, and where its bytes go.
+type inTurn struct {
+	ref, mediaType string
+	bytes          *[]byte
+}
+
+// filesOf are the files in blocks, newest first: those a person attached, and those a tool's call gave.
+func filesOf(blocks []model.Block) []inTurn {
+	var out []inTurn
+	for i := len(blocks) - 1; i >= 0; i-- {
+		b := &blocks[i]
+		if b.Kind == model.File && b.Ref != "" {
+			out = append(out, inTurn{b.Ref, b.MediaType, &b.Bytes})
+		}
+		for j := len(b.Files) - 1; j >= 0; j-- {
+			f := &b.Files[j]
+			out = append(out, inTurn{f.Ref, f.MediaType, &f.Bytes})
+		}
+	}
+	return out
+}
+
+// Keep is a file a tool gave tenant's agent in a run, kept as one a person
+// attached is: its type held to its bytes, whatever its giver called it, with
+// its session until expires, as the model reads it, its bytes in.
+// It's nobody's to download: it has no Owner. An error says, for the model,
+// why the file can't be read.
+func (s *Service) Keep(ctx context.Context, tenant, agent, session, run string, expires time.Time, f tool.File) (model.GivenFile, error) {
+	mediaType, data := typeOf(f), f.Bytes
+	t, ok := Types[mediaType]
+	switch {
+	case mediaType == "image/heic" || mediaType == "image/heif":
+		return model.GivenFile{}, errors.New("it's a photo in the iPhone's own format (HEIC), which can't be read here yet: the same photo as a JPEG can, or attached in this chat from the tafs app on a phone")
+	case !ok:
+		return model.GivenFile{}, errors.New("it isn't a kind that can be read: photos, PDFs, text, CSV, Word and Excel can")
+	case int64(len(data)) > t.Max:
+		return model.GivenFile{}, TooBig{Name: "it", Size: int64(len(data)), Limit: t.Max}
+	}
+	if t.Kind == Image {
+		var err error
+		if data, mediaType, err = fitPicture(ctx, mediaType, data); err != nil {
+			return model.GivenFile{}, err
+		}
+	}
+	a := Attachment{ID: newID(), Tenant: tenant, Agent: agent, MediaType: mediaType, Name: GivenName(f.Name),
+		Size: int64(len(data)), Created: s.now()}
+	sum := sha256.Sum256(data)
+	a.SHA256 = hex.EncodeToString(sum[:])
+	text, err := Verify(a, data)
+	if err != nil {
+		return model.GivenFile{}, errors.New("it couldn't be opened: it may be damaged, locked with a password, or too long")
+	}
+	if err := s.keep(ctx, a, data, text, session, run, expires); err != nil {
+		return model.GivenFile{}, fmt.Errorf("%w: %w", ErrNotKept, err)
+	}
+	given := model.GivenFile{Ref: a.ID, MediaType: a.MediaType, Name: a.Name, Bytes: data}
+	if t.Kind == Text || text != nil {
+		given.MediaType = model.FileText
+	}
+	if text != nil {
+		given.Bytes = text
+	}
+	return given, nil
+}
+
+// ErrNotKept is a file that could be read and that our own store didn't take: for our log, never the model.
+var ErrNotKept = errors.New("attach: a given file wasn't kept")
+
+// keep records a, then its bytes: a record with none is swept within the hour, and bytes with no record never are.
+func (s *Service) keep(ctx context.Context, a Attachment, data, text []byte, session, run string, expires time.Time) error {
+	if err := s.Store.Create(ctx, a); err != nil {
+		return err
+	}
+	if err := s.Blobs.Put(ctx, a.Key(), a.MediaType, data); err != nil {
+		return err
+	}
+	if text != nil {
+		if err := s.Blobs.Put(ctx, a.TextKey(), model.FileText, text); err != nil {
+			return err
+		}
+	}
+	if err := s.Store.Check(ctx, a.Tenant, a.ID); err != nil {
+		return err
+	}
+	return s.Store.Bind(ctx, a.Tenant, a.ID, session, run, s.now(), expires)
+}
+
+// GivenName is a given file's name as the model reads it, beside our own words: its base, with no query, and nothing in
+// it that can't be seen or that turns the text around it.
+func GivenName(n string) string {
+	n, _, _ = strings.Cut(n, "?")
+	return name(strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) || r == '[' || r == ']' {
+			return -1
+		}
+		return r
+	}, n))
+}
+
+// typeOf is f's type: what its giver says when that's one a file can be, and its bytes agree; else the first its bytes
+// are. A Word and an Excel file start alike, so between them the giver's word stands, and opening it decides.
+func typeOf(f tool.File) string {
+	if _, ok := Types[f.MediaType]; ok && sniff(f.MediaType, f.Bytes) {
+		return f.MediaType
+	}
+	for _, t := range []string{"application/pdf", "image/jpeg", "image/png", "image/gif", "image/webp", "text/plain"} {
+		if sniff(t, f.Bytes) {
+			return t
+		}
+	}
+	return f.MediaType
 }
 
 // RemoveSession removes a session's attachments, records and bytes.
