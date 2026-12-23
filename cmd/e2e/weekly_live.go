@@ -30,11 +30,20 @@ type liveWeeklyCloud struct {
 func (c *liveWeeklyCloud) client(sign bool) *client {
 	t := c.t
 	return &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: func(req *http.Request, body []byte) {
-		req.Header.Set("Authorization", "Bearer "+t.cfg.session)
+		t.cfg.asPerson(req, body)
 		if sign {
 			req.Header.Set("KIFF-Device-Signature", deviceSignature(t.pk, t.tenant, req, body, time.Now()))
 		}
 	}}
+}
+
+// asPerson is a call to tafs cloud by the person's own device: their session, and the zone the device is in, as the
+// apps send it (X-Time-Zone), so an hour they say is an hour where they are.
+func (c config) asPerson(req *http.Request, _ []byte) {
+	req.Header.Set("Authorization", "Bearer "+c.session)
+	if c.zone != "" {
+		req.Header.Set("X-Time-Zone", c.zone)
+	}
 }
 
 // deviceSignature is KIFF's setup-call signature over a request, as the
