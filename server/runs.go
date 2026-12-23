@@ -21,6 +21,7 @@ import (
 	"github.com/kiff/agents/schedule"
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool/show"
+	"github.com/kiff/cloud/contract"
 )
 
 // MaxInput bounds what a run is asked, in bytes.
@@ -102,6 +103,8 @@ type Start struct {
 	// Requester is who asked (run.Run.Requester): a new session is theirs,
 	// and an existing one must be theirs, or have no owner.
 	Requester run.Requester
+	// OnePerson is whether the account is one person's own (run.Run.OnePerson).
+	OnePerson bool
 	// Grant is the account's run grant the requester came from (run.Run.Grant).
 	Grant string
 	Input string
@@ -115,6 +118,9 @@ type Start struct {
 	// Said is the requester's own words in Input as tafs cloud's masker leaves them (run.Run.Said): kept only
 	// when the requester is a member.
 	Said string
+	// DeliverTo is the one address the requester keeps for what they buy (run.Run.DeliverTo): kept only when the
+	// requester is a member.
+	DeliverTo *contract.CardAddress
 	// AsideTools names the only tools a run with an Aside is offered (run.Run.AsideTools): required with
 	// one, and none at all is a turn that only answers.
 	AsideTools []string
@@ -177,9 +183,12 @@ type runView struct {
 	Follows string     `json:"follows,omitempty"`
 	Status  run.Status `json:"status"`
 	Stop    string     `json:"stop,omitempty"`
-	Refusal string     `json:"refusal,omitempty"`
-	Output  string     `json:"output,omitempty"`
-	Error   string     `json:"error,omitempty"`
+	// StopWhy is "allowance_share" or "allowance_used" where cost_cap was what KIFF
+	// held for the run, one of Coach's at KIFF's own cost (run.Run.StopWhy).
+	StopWhy string `json:"stop_why,omitempty"`
+	Refusal string `json:"refusal,omitempty"`
+	Output  string `json:"output,omitempty"`
+	Error   string `json:"error,omitempty"`
 	// Code is Error's code when a client may treat it apart
 	// (run.ErrorCode): "ai_unavailable", "ai_limit_account" or
 	// "ai_limit_service".
@@ -230,7 +239,7 @@ func (s *Server) viewRun(r run.Run) runView { return viewRunAt(r, s.now()) }
 
 func viewRunAt(r run.Run, now time.Time) runView {
 	w := r.WorkAt(now)
-	return runView{State: w.State, Reason: w.Reason, Try: w.Try, Of: w.Of, NextAt: w.NextAt, ID: r.ID, Agent: r.Agent, Session: r.Session, After: r.After, Trigger: r.Trigger, Source: r.Source, Outcome: r.Outcome, Requester: r.Requester, NewSession: r.NewSession, Follows: r.Follows, Status: r.Status, Stop: r.Stop, Refusal: r.Refusal,
+	return runView{State: w.State, Reason: w.Reason, Try: w.Try, Of: w.Of, NextAt: w.NextAt, ID: r.ID, Agent: r.Agent, Session: r.Session, After: r.After, Trigger: r.Trigger, Source: r.Source, Outcome: r.Outcome, Requester: r.Requester, NewSession: r.NewSession, Follows: r.Follows, Status: r.Status, Stop: r.Stop, StopWhy: r.StopWhy, Refusal: r.Refusal,
 		Output: r.Output, Error: r.Error, Code: run.ErrorCode(r.Error), ResetsAt: run.ResetsAt(r), Cost: r.Cost, Turns: r.Turns, Requirements: r.Requirements, Done: r.Done, Withheld: r.Withheld, Sent: r.Sent, Tally: r.Tally,
 		CancelRequested: r.Cancel && !r.Status.Final(), Steering: r.Steering, AgentVersion: r.AgentVersion, Draft: r.Draft,
 		Created: r.Created, Updated: r.Updated}
@@ -816,6 +825,12 @@ type startBody struct {
 	// they typed, masked, never what tafs cloud adds around it. Kept only on a member's run, and ignored on
 	// any other; at most MaxSaid bytes.
 	Said string `json:"said,omitempty"`
+	// DeliverTo is the one address the person keeps for what they buy, as tafs cloud reads it from their settings
+	// (run.Run.DeliverTo). Kept only on a member's run, and ignored on any other. KIFF reads the address on the Card it
+	// goes on, and refuses one it can't take.
+	DeliverTo *contract.CardAddress `json:"deliver_to,omitempty"`
+	// OnePerson is whether the account is one person's own (run.Run.OnePerson): with a member's message alone.
+	OnePerson bool `json:"one_person,omitempty"`
 	// AsideTools names the only tools the run is offered while it reads Aside, by the name the model sees:
 	// required with aside ([] is none), refused without one. The page can steer a call as any input can,
 	// so the sender says which tools a page may lead to, and a sender that forgets is refused rather than
@@ -1248,7 +1263,8 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	if q.Kind == run.ByMember {
 		// A door's, a manager's or another agent's run has no words that count as the person's: a said sent
 		// with one is ignored.
-		st.Said = body.Said
+		st.Said, st.DeliverTo = body.Said, body.DeliverTo
+		st.OnePerson = body.OnePerson
 	}
 	if len(st.Skills) > 0 {
 		// The session's skills are the definition's, by name and version:
@@ -2111,16 +2127,27 @@ func (s *Server) scheduleFirings(ctx context.Context, c Caller, r *http.Request)
 // CreditsRefusal refuses a run KIFF's balance doesn't allow: the account's
 // tafs wait for credits, and no new run starts until they go on; a run
 // already going finishes. Why is KIFF's code (credits_used_up,
-// limit_reached or no_plan), which the 409 carries.
-type CreditsRefusal struct{ Why string }
+// limit_reached, no_plan or making_paused), which the 409 carries. making_paused
+// is Coach's alone, and about neither credits nor a plan: KIFF pays for making a
+// taf up to a day's ceiling, and it goes on the next day. Running, beside it, says
+// other runs hold what's left of the day: a short wait may be enough.
+type CreditsRefusal struct {
+	Why     string
+	Running bool
+}
 
 func (e *CreditsRefusal) Error() string {
+	if e.Why == makingPaused {
+		return e.Why + ": the day's ceiling for making tafs is reached; Coach goes on the next day (UTC)"
+	}
 	return e.Why + ": the account's tafs wait for credits; no new run starts until they go on"
 }
 
 // creditsCodes are the codes a credits refusal carries; any other KIFF
 // sends reads as credits_used_up's kind: waiting.
-var creditsCodes = []string{"credits_used_up", "limit_reached", "no_plan"}
+var creditsCodes = []string{"credits_used_up", "limit_reached", "no_plan", makingPaused}
+
+const makingPaused = "making_paused"
 
 // getAIUsage answers the period's spend.
 func (s *Server) getAIUsage(ctx context.Context, c Caller, r *http.Request) (int, any, error) {

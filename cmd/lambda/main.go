@@ -338,7 +338,8 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	}, Collect: kiff.Collect, Settle: kiff.Settle, Usage: use, Days: dynamodb.NewDays(db, table), Log: log,
 		// Before each new run, KIFF's balance, with the agent's own key: an
 		// allowed answer is kept a minute per agent, a refusal never.
-		Allowance: kiff.AllowanceChecker(agents, keys, runHTTP(allowanceTimeout), kiffAPI, nil)}
+		Allowance: kiff.AllowanceChecker(agents, keys, runHTTP(allowanceTimeout), kiffAPI, nil),
+		Unstarted: runs.Report}
 	// What a chat keeps of its reads for its next messages, sealed under the
 	// tenant's own key (#172): off unless set, so nothing is kept by default.
 	var sealingRecords *dynamodb.SealingKeys

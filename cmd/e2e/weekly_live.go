@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,11 +31,20 @@ type liveWeeklyCloud struct {
 func (c *liveWeeklyCloud) client(sign bool) *client {
 	t := c.t
 	return &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: func(req *http.Request, body []byte) {
-		req.Header.Set("Authorization", "Bearer "+t.cfg.session)
+		t.cfg.asPerson(req, body)
 		if sign {
 			req.Header.Set("KIFF-Device-Signature", deviceSignature(t.pk, t.tenant, req, body, time.Now()))
 		}
 	}}
+}
+
+// asPerson is a call to tafs cloud by the person's own device: their session, and the zone the device is in, as the
+// apps send it (X-Time-Zone), so an hour they say is an hour where they are.
+func (c config) asPerson(req *http.Request, _ []byte) {
+	req.Header.Set("Authorization", "Bearer "+c.session)
+	if c.zone != "" {
+		req.Header.Set("X-Time-Zone", c.zone)
+	}
 }
 
 // deviceSignature is KIFF's setup-call signature over a request, as the
@@ -67,6 +77,8 @@ func (c *liveWeeklyCloud) decide(ctx context.Context, cl *client, path string, b
 	}
 	if code, _ := a.Body["code"].(string); a.Status == http.StatusConflict && code == "card_not_waiting" {
 		return weeklyDecision{}, errNotWaiting
+	} else if a.Status == http.StatusConflict && code == "sign_in_not_confirmed" {
+		return weeklyDecision{}, errConnecting
 	}
 	if err := a.Err(); err != nil {
 		return weeklyDecision{}, err
@@ -86,11 +98,34 @@ func (c *liveWeeklyCloud) Approval(ctx context.Context, component string, body m
 }
 
 func (c *liveWeeklyCloud) Report(ctx context.Context, component, ask string, body map[string]any) (weeklyDecision, error) {
-	d, err := c.decide(ctx, c.client(true), c.componentPath(component)+"/"+url.PathEscape(ask), body)
+	d, err := reported(ctx, pollWait(5*time.Second), func() (weeklyDecision, error) {
+		return c.decide(ctx, c.client(true), c.componentPath(component)+"/"+url.PathEscape(ask), body)
+	})
 	if errors.Is(err, errNotWaiting) {
 		return d, errors.New("what was signed couldn't be reported: the card stopped waiting") // signed already: never tried again
 	}
 	return d, err
+}
+
+// errConnecting is a card that was signed while its apps are still being
+// connected ("Connecting …"): there's nothing more to sign, and the same report
+// asks again.
+var errConnecting = errors.New("the apps of the signed card aren't all connected yet")
+
+// connectingReports is how many times a report is made while they are.
+const connectingReports = 24
+
+// reported makes a report until its apps are connected, or it has waited enough.
+func reported(ctx context.Context, wait func(context.Context) error, report func() (weeklyDecision, error)) (weeklyDecision, error) {
+	for n := 1; ; n++ {
+		d, err := report()
+		if !errors.Is(err, errConnecting) || n == connectingReports {
+			return d, err
+		}
+		if err := wait(ctx); err != nil {
+			return d, err
+		}
+	}
 }
 
 // liveWeeklyPhone is the phone's own calls: planque's grant as it reads it,
@@ -206,3 +241,7 @@ func (p liveWeeklyPhone) ApproveConnect(ctx context.Context, grant string, body 
 	}
 	return status, nil
 }
+
+// suffixed is a catalog tool's name as planque gives it a taf: the name, or
+// the name and "_" and four letters or digits of the grant.
+var suffixed = regexp.MustCompile(`^_[a-z0-9]{4}$`)

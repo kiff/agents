@@ -77,3 +77,24 @@ func SteeringWaitsFrom(ctx context.Context) SteeringWaits {
 	}
 	return func(context.Context) bool { return false }
 }
+
+type wroteKey struct{}
+
+// Wrote is what the person wrote in this chat, as one text: their messages, and their answers to the cards they were
+// shown. Set by the agent's loop from the chat's own record, never by the model; a tool reads it to check that a word is
+// theirs.
+type Wrote func() string
+
+// WithWrote marks ctx with the person's own words.
+func WithWrote(ctx context.Context, w Wrote) context.Context {
+	return context.WithValue(ctx, wroteKey{}, w)
+}
+
+// WroteFrom is the person's own words ctx is marked with; ok is false when nobody said what they wrote.
+func WroteFrom(ctx context.Context) (words string, ok bool) {
+	w, ok := ctx.Value(wroteKey{}).(Wrote)
+	if !ok || w == nil {
+		return "", false
+	}
+	return w(), true
+}

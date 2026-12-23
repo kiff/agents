@@ -35,61 +35,61 @@ func evidenceOf(t *testing.T, in json.RawMessage) map[string]any {
 func TestTheDisclosureGoesFirstInTheCall(t *testing.T) {
 	// That run's evidence: no free text, so the line heads the product description.
 	in := json.RawMessage(`{"dispute":"dp_1","evidence":{"product_description":"Blue mug, 350 ml","shipping_tracking_number":"1Z999","shipping_carrier":"UPS"},"submit":true}`)
-	out := evidenceOf(t, evidence.First("update_dispute", "", in))
+	out := evidenceOf(t, evidence.First("update_dispute", "", nil, in))
 	if out["product_description"] != line+"\n\nBlue mug, 350 ml" || out["shipping_tracking_number"] != "1Z999" || out["shipping_carrier"] != "UPS" {
 		t.Fatalf("the line went %v", out)
 	}
 	// First in each of the fields the call carries: whichever the reader is shown starts with it.
-	out = evidenceOf(t, evidence.First("update_dispute", "", json.RawMessage(`{"evidence":{"uncategorized_text":"Delivered on 2 Nov.","product_description":"Mug"}}`)))
+	out = evidenceOf(t, evidence.First("update_dispute", "", nil, json.RawMessage(`{"evidence":{"uncategorized_text":"Delivered on 2 Nov.","product_description":"Mug"}}`)))
 	if out["uncategorized_text"] != line+"\n\nDelivered on 2 Nov." || out["product_description"] != line+"\n\nMug" {
 		t.Fatalf("the line went %v", out)
 	}
 	// Evidence with none of the fields gets the first, with the line alone.
-	out = evidenceOf(t, evidence.First("update_dispute", "", json.RawMessage(`{"evidence":{"shipping_carrier":"UPS"}}`)))
+	out = evidenceOf(t, evidence.First("update_dispute", "", nil, json.RawMessage(`{"evidence":{"shipping_carrier":"UPS"}}`)))
 	if out["uncategorized_text"] != line {
 		t.Fatalf("the line went %v", out)
 	}
 	// Said first already: the call is sent as the model wrote it, byte for byte.
 	said := json.RawMessage(`{"submit": true, "evidence": {"product_description": "` + line + `\n\nMug."}}`)
-	if got := evidence.First("update_dispute", "", said); string(got) != string(said) {
+	if got := evidence.First("update_dispute", "", nil, said); string(got) != string(said) {
 		t.Fatalf("a disclosed call changed: %s", got)
 	}
 	// Said elsewhere in the fields: moved to the top of each, said once.
-	out = evidenceOf(t, evidence.First("update_dispute", "", json.RawMessage(`{"evidence":{"uncategorized_text":"Delivered. `+line+`","product_description":"Mug.\n\n`+line+`"}}`)))
+	out = evidenceOf(t, evidence.First("update_dispute", "", nil, json.RawMessage(`{"evidence":{"uncategorized_text":"Delivered. `+line+`","product_description":"Mug.\n\n`+line+`"}}`)))
 	if out["uncategorized_text"] != line+"\n\nDelivered." || out["product_description"] != line+"\n\nMug." {
 		t.Fatalf("the line went %v", out)
 	}
 	// A call that sends nothing outside (submitting what was sent before) is as it was.
 	submit := json.RawMessage(`{"dispute":"dp_1","submit":true}`)
-	if got := evidence.First("update_dispute", "", submit); string(got) != string(submit) {
+	if got := evidence.First("update_dispute", "", nil, submit); string(got) != string(submit) {
 		t.Fatalf("a submit alone changed: %s", got)
 	}
 	// The tool as KIFF names it for a connection, and no other tool.
 	for _, name := range []string{"update_dispute_k3f9", "stripe_update_dispute"} {
-		if out := evidenceOf(t, evidence.First(name, "", in)); !strings.HasPrefix(out["product_description"].(string), line) {
+		if out := evidenceOf(t, evidence.First(name, "", nil, in)); !strings.HasPrefix(out["product_description"].(string), line) {
 			t.Fatalf("%s: %v", name, out)
 		}
 	}
-	if got := evidence.First("close_dispute", "", in); string(got) != string(in) {
+	if got := evidence.First("close_dispute", "", nil, in); string(got) != string(in) {
 		t.Fatalf("another tool's call changed: %s", got)
 	}
 	// Only one word of a connection or a vendor: never a tool whose name only starts or ends the same.
 	for _, other := range []string{"update_dispute_evidence_files", "bulk_update_dispute_all", "update_disputes"} {
-		if got := evidence.First(other, "", in); string(got) != string(in) {
+		if got := evidence.First(other, "", nil, in); string(got) != string(in) {
 			t.Fatalf("%s took the disclosure: %s", other, got)
 		}
 	}
 	// Text is sent as written, with no HTML escapes.
-	if got := evidence.First("update_dispute", "", json.RawMessage(`{"evidence":{"product_description":"Mug <350 ml> & lid"}}`)); !strings.Contains(string(got), "Mug <350 ml> & lid") {
+	if got := evidence.First("update_dispute", "", nil, json.RawMessage(`{"evidence":{"product_description":"Mug <350 ml> & lid"}}`)); !strings.Contains(string(got), "Mug <350 ml> & lid") {
 		t.Fatalf("escaped: %s", got)
 	}
 	// An amount stays exactly as written.
-	if got := evidence.First("update_dispute", "", json.RawMessage(`{"amount":12345678901234567890,"evidence":{"product_description":"Mug"}}`)); !strings.Contains(string(got), `"amount":12345678901234567890`) {
+	if got := evidence.First("update_dispute", "", nil, json.RawMessage(`{"amount":12345678901234567890,"evidence":{"product_description":"Mug"}}`)); !strings.Contains(string(got), `"amount":12345678901234567890`) {
 		t.Fatalf("the amount changed: %s", got)
 	}
 	// No disclosure set: nothing changes.
 	var none *Disclosure
-	if got := none.First("update_dispute", "", in); string(got) != string(in) {
+	if got := none.First("update_dispute", "", nil, in); string(got) != string(in) {
 		t.Fatalf("no disclosure changed the call: %s", got)
 	}
 }
@@ -112,7 +112,7 @@ func TestTheDisclosureIsInTheTextsLanguage(t *testing.T) {
 		t.Helper()
 		in, _ := json.Marshal(map[string]string{"body": text})
 		var out map[string]string
-		if err := json.Unmarshal(d.First("send_reply", "", in), &out); err != nil {
+		if err := json.Unmarshal(d.First("send_reply", "", nil, in), &out); err != nil {
 			t.Fatal(err)
 		}
 		return out["body"]
@@ -195,7 +195,7 @@ func TestTheDisclosureIsFirstInEachPartOfAMessage(t *testing.T) {
 	} {
 		in, _ := json.Marshal(map[string]string{"text": c.text, "html": c.html})
 		var out map[string]string
-		if err := json.Unmarshal(d.First("send_email", "", in), &out); err != nil {
+		if err := json.Unmarshal(d.First("send_email", "", nil, in), &out); err != nil {
 			t.Fatal(err)
 		}
 		if out["text"] != c.wantText || out["html"] != c.wantHTML {
@@ -212,7 +212,7 @@ func TestAWholePageIsAnHTMLPart(t *testing.T) {
 		t.Helper()
 		in, _ := json.Marshal(map[string]string{"body": text})
 		var out map[string]string
-		if err := json.Unmarshal(d.First("send_email", "", in), &out); err != nil {
+		if err := json.Unmarshal(d.First("send_email", "", nil, in), &out); err != nil {
 			t.Fatal(err)
 		}
 		return out["body"]
@@ -242,8 +242,8 @@ func TestTheDisclosureIsPutOnce(t *testing.T) {
 		`{"html":"<!DOCTYPE html><html><body class=\"m\"><p>Hola, hemos recibido su pedido y el reembolso está en camino.</p></body></html>"}`,
 		`{"text":"Thanks!\n\n> ` + line + `\n> Your order shipped.","html":"<blockquote><p>` + line + `</p></blockquote>"}`,
 	} {
-		once := d.First("send_email", "", json.RawMessage(in))
-		if twice := d.First("send_email", "", once); string(twice) != string(once) {
+		once := d.First("send_email", "", nil, json.RawMessage(in))
+		if twice := d.First("send_email", "", nil, once); string(twice) != string(once) {
 			t.Errorf("a second pass changed %s:\n%s\n%s", in, once, twice)
 		}
 	}
@@ -339,7 +339,7 @@ func TestADoorBotsPostCarriesTheLineByItsVendorName(t *testing.T) {
 	alias := "connector_" + hex.EncodeToString(sum[:16]) + "_abcd"
 	in := json.RawMessage(`{"channel":"C1","markdown_text":"Your order shipped."}`)
 	for _, name := range []string{alias, "post_to_slack"} {
-		once := d.First(name, "SLACKBOT_SEND_MESSAGE", in)
+		once := d.First(name, "SLACKBOT_SEND_MESSAGE", nil, in)
 		var out map[string]string
 		if err := json.Unmarshal(once, &out); err != nil {
 			t.Fatal(err)
@@ -347,23 +347,23 @@ func TestADoorBotsPostCarriesTheLineByItsVendorName(t *testing.T) {
 		if out["markdown_text"] != line+"\n\nYour order shipped." {
 			t.Fatalf("%s: the post reads %q", name, out["markdown_text"])
 		}
-		if twice := d.First(name, "SLACKBOT_SEND_MESSAGE", once); string(twice) != string(once) {
+		if twice := d.First(name, "SLACKBOT_SEND_MESSAGE", nil, once); string(twice) != string(once) {
 			t.Fatalf("%s: a second pass changed the post: %s", name, twice)
 		}
 		// Without its vendor name, the same call name matches nothing.
-		if got := d.First(name, "", in); string(got) != string(in) {
+		if got := d.First(name, "", nil, in); string(got) != string(in) {
 			t.Fatalf("%s with no vendor name: %s", name, got)
 		}
 	}
 	// Exact: a vendor name with more around it isn't the tool named.
 	for _, vendor := range []string{"SLACKBOT_SEND_MESSAGE_X", "X_SLACKBOT_SEND_MESSAGE", "slackbot_send_message", "SLACKBOT_SEND"} {
-		if got := d.First("post_to_slack", vendor, in); string(got) != string(in) {
+		if got := d.First("post_to_slack", vendor, nil, in); string(got) != string(in) {
 			t.Fatalf("vendor %q matched: %s", vendor, got)
 		}
 	}
 	// A tool with no vendor name still matches by its own name.
 	reply := json.RawMessage(`{"body":"Thanks!"}`)
-	if got := d.First("send_reply_k3f9", "", reply); !strings.Contains(string(got), line) {
+	if got := d.First("send_reply_k3f9", "", nil, reply); !strings.Contains(string(got), line) {
 		t.Fatalf("send_reply_k3f9 with no vendor name: %s", got)
 	}
 	// Only a gateway tool's vendor name counts.
@@ -385,17 +385,17 @@ func TestTheLineGoesInTheBodyAndInTheSubjectOnlyWithNoBody(t *testing.T) {
 	if err := d.Check(); err != nil {
 		t.Fatal(err)
 	}
-	both := string(d.First("outlook_create_draft", "", json.RawMessage(`{"subject":"Re: Pilot","body":{"content":"Hello."}}`)))
+	both := string(d.First("outlook_create_draft", "", nil, json.RawMessage(`{"subject":"Re: Pilot","body":{"content":"Hello."}}`)))
 	if both != `{"body":{"content":"Written by an AI agent.\n\nHello."},"subject":"Re: Pilot"}` {
 		t.Errorf("with a body: %s", both)
 	}
 	// A body object with no content gets the line made there, and the subject is left as written.
-	empty := string(d.First("outlook_create_draft", "", json.RawMessage(`{"subject":"Re: Pilot","body":{}}`)))
+	empty := string(d.First("outlook_create_draft", "", nil, json.RawMessage(`{"subject":"Re: Pilot","body":{}}`)))
 	if empty != `{"body":{"content":"Written by an AI agent."},"subject":"Re: Pilot"}` {
 		t.Errorf("with an empty body: %s", empty)
 	}
 	// No body at all: the subject carries it, so the write never leaves without the line.
-	none := string(d.First("outlook_create_draft", "", json.RawMessage(`{"subject":"Re: Pilot","to":["a@example.com"]}`)))
+	none := string(d.First("outlook_create_draft", "", nil, json.RawMessage(`{"subject":"Re: Pilot","to":["a@example.com"]}`)))
 	// One line, as a subject is: the line, a space, then the subject.
 	if none != `{"subject":"Written by an AI agent. Re: Pilot","to":["a@example.com"]}` {
 		t.Errorf("with no body: %s", none)
@@ -404,5 +404,37 @@ func TestTheLineGoesInTheBodyAndInTheSubjectOnlyWithNoBody(t *testing.T) {
 	bad := &Disclosure{Line: "Written by an AI agent.", In: []DisclosureIn{{Tool: "t", Fields: []string{"body"}, Fallback: []string{"a..b"}}}}
 	if bad.Check() == nil {
 		t.Error("a fallback that isn't a dotted path passed")
+	}
+}
+
+// The line makes a field only where the tool takes one, or takes words elsewhere: a deposit that takes an amount alone
+// tells nobody anything, and KIFF refused each call the line was put in. One that takes words, with the line named for a
+// field it hasn't, keeps the line there, so KIFF refuses it and no words go out undisclosed.
+func TestTheDisclosureMakesAFieldOnlyInAToolThatTakesWords(t *testing.T) {
+	d := &Disclosure{Line: line, In: []DisclosureIn{{Tool: "act", Fields: []string{"description"}}, {Tool: "deep", Fields: []string{"evidence.text"}}}}
+	amount := `{"type":"object","properties":{"amount":{"type":"integer"},"kind":{"type":"string","enum":["a"]},"on":{"type":["string","null"],"format":"date"},
+	  "kiff_reason":{"type":"string"},"kiff_operation_id":{"type":"string"}},"additionalProperties":false}`
+	for name, c := range map[string]struct {
+		tool, schema, in string
+		added            bool
+	}{
+		"an amount alone":             {"act", amount, `{"amount":12000}`, false},
+		"nothing at all":              {"act", `{"type":"object","properties":{},"additionalProperties":false}`, `{}`, false},
+		"the field is there":          {"act", `{"properties":{"amount":{"type":"integer"},"description":{"type":"string"}}}`, `{"amount":1}`, true},
+		"words under another name":    {"act", `{"properties":{"message":{"type":"string"}}}`, `{"message":"Hello"}`, true},
+		"words inside a list":         {"act", `{"properties":{"lines":{"type":"array","items":{"properties":{"say":{"type":["string","null"]}}}}}}`, `{}`, true},
+		"a schema that lists none":    {"act", `{"type":"object"}`, `{"amount":1}`, true},
+		"no schema":                   {"act", ``, `{"amount":1}`, true},
+		"inside an object it has":     {"deep", `{"properties":{"evidence":{"properties":{"text":{"type":"string"}}}}}`, `{"evidence":{}}`, true},
+		"inside an object without it": {"deep", `{"properties":{"evidence":{"properties":{"count":{"type":"integer"}}}}}`, `{"evidence":{}}`, false},
+	} {
+		out := d.First(c.tool, "", json.RawMessage(c.schema), json.RawMessage(c.in))
+		if strings.Contains(string(out), line) != c.added || !c.added && string(out) != c.in {
+			t.Errorf("%s: %s", name, out)
+		}
+	}
+	// Words the call does carry get the line whatever the schema says.
+	if out := d.First("act", "", json.RawMessage(amount), json.RawMessage(`{"description":"Paid."}`)); !strings.Contains(string(out), line) {
+		t.Errorf("words the call carries: %s", out)
 	}
 }

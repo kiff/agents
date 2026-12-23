@@ -38,6 +38,8 @@ func New(base string, hc *http.Client) *Client {
 type Error struct {
 	Status  int
 	Message string
+	// Code is KIFF's code for the refusal, where it gives one beside its words; "" where its words are all there is.
+	Code string
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("KIFF answered %d: %s", e.Status, e.Message) }
@@ -68,14 +70,14 @@ func (c *Client) do(ctx context.Context, method, path, bearer string, body []byt
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(raw, &e)
-		msg := e.Error
+		msg, code := e.Error, ""
 		if e.Message != "" {
-			msg = e.Message
+			msg, code = e.Message, e.Error
 		}
 		if msg == "" {
 			msg = http.StatusText(resp.StatusCode)
 		}
-		return &Error{Status: resp.StatusCode, Message: msg}
+		return &Error{Status: resp.StatusCode, Message: msg, Code: code}
 	}
 	return json.Unmarshal(raw, out)
 }

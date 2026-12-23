@@ -121,8 +121,8 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 	}
 	var b strings.Builder
 	if len(early) > 0 {
-		fmt.Fprintf(&b, " %s %s on a connection that isn't connected yet: it waits for the owner, and KIFF knows a connection's tools only once it's connected. "+
-			"Show the owner its approval first, then draft the Cards once it's connected. Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.", strings.Join(early, ", "), isAre(len(early)))
+		fmt.Fprintf(&b, " %s %s on a connection that isn't connected yet: KIFF knows a connection's tools once the owner has signed in and you've set them. "+
+			"So its sign-in comes first, then its tools, and then the Cards (a browser's, once it's connected). Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.", strings.Join(early, ", "), isAre(len(early)))
 	}
 	if len(ended) > 0 {
 		fmt.Fprintf(&b, " %s %s on a connection that won't connect as it is (%s): KIFF won't know its tools. "+
@@ -135,7 +135,7 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 		}
 		b.WriteString(".")
 		if pending && len(early) == 0 {
-			b.WriteString(" One of its connections waits for the owner: KIFF knows its tools only once it's connected, so show its approval first.")
+			b.WriteString(" One of its connections waits for the owner: KIFF knows its tools once it's signed in and you've set them, so that comes first.")
 		}
 	}
 	if len(ended) > 0 || len(unknown) > 0 && len(named) == 0 {
@@ -196,7 +196,7 @@ func liveGrants(grants []tool.GrantTools) (connected, waiting []tool.GrantTools)
 }
 
 // next is what follows a draft KIFF took, for its answer to the model: nothing when planque can't say.
-func (t *Tool) next(ctx context.Context, d drafts.Draft) string {
+func (t *Tool) next(ctx context.Context, d drafts.Draft, cards []contract.Card, connects bool) string {
 	var grants []tool.GrantTools
 	l, read := t.granted.(grantLister)
 	if read {
@@ -207,10 +207,60 @@ func (t *Tool) next(ctx context.Context, d drafts.Draft) string {
 	if d.Revision {
 		return revisionHint(grants)
 	}
+	if connects {
+		return rulesHint(grants, cards) + jobHint(grants, d.ID)
+	}
 	if !read {
 		return ""
 	}
-	return approvalHint(grants, d.ID)
+	hint := approvalHint(grants, d.ID)
+	if hint == "" {
+		return ""
+	}
+	return rulesHint(grants, cards) + hint
+}
+
+// rulesHint names the tools a new taf's rules have to answer for, from the Cards just drafted and planque's own list of
+// its connections: the notice was written from memory once, left out the one tool the job was for, and the person's yes
+// was refused for it (a taf that adds rows to a sheet). Empty when no Card covers a connection's tool.
+func rulesHint(grants []tool.GrantTools, cards []contract.Card) string {
+	covered := map[string]bool{}
+	for _, c := range cards {
+		for _, g := range c.Grants {
+			covered[strings.ToLower(g.Action)] = true
+		}
+	}
+	connected, waiting := liveGrants(grants)
+	var names []string
+	for _, g := range append(connected, waiting...) {
+		for _, n := range g.Names {
+			if covered[strings.ToLower(n)] {
+				names = append(names, n)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	slices.Sort(names)
+	return "\nIts Cards cover " + strings.Join(slices.Compact(names), ", ") + ". The rules notice has a rule for each of these that does more than read, or the owner's yes is refused."
+}
+
+// jobHint is what follows a draft that names the taf's connections: one approval, of the draft, agrees to its Cards and
+// connects them all. One that isn't signed in yet can't be named, so its tools are on no Card of this draft either.
+func jobHint(grants []tool.GrantTools, draft string) string {
+	text := fmt.Sprintf("\nNext, below the rules notice of its Cards: approval {draft: %q}, once, with no grant. It agrees to every Card and connects the taf's apps, "+
+		"so none of them has an approval of its own. Once it's approved, show the result with this draft: the taf isn't made before.", draft)
+	var left []string
+	for _, g := range grants {
+		if g.ID != "" && approvableStatus[g.Status] && len(g.Connection) == 0 {
+			left = append(left, strings.TrimSpace(g.ID+" "+g.Vendor))
+		}
+	}
+	if len(left) > 0 {
+		text += " Not in it, since the owner hasn't signed in or its tools aren't asked for: " + strings.Join(left, ", ") + ". If the job needs one, finish that first and submit the draft again."
+	}
+	return text
 }
 
 // approvalHint says which approval a new taf's draft goes on, from planque's own list of
@@ -231,11 +281,27 @@ func approvalHint(grants []tool.GrantTools, draft string) string {
 	const next = "\nNext, below the rules notice of its Cards: "
 	// The owner's yes comes back as "approved" alone, and a draft that's confirmed makes no taf by itself.
 	const after = " Once it's approved, show the result with this draft: the taf isn't made before."
+	// An app with no tools yet is on no Card, so this draft's approval can't carry it: it's finished first, and the draft goes
+	// again with it, for one approval of the whole job. One the job does without leaves the draft as it is.
+	var unfinished []tool.GrantTools
+	waiting = slices.DeleteFunc(waiting, func(g tool.GrantTools) bool {
+		if len(g.Names) == 0 {
+			unfinished = append(unfinished, g)
+		}
+		return len(g.Names) == 0
+	})
+	if len(unfinished) > 0 {
+		first := fmt.Sprintf("\nNot ready for the owner's yes: %s has no tools yet. Finish its sign-in and set its tools, then submit this draft again with them on its Cards.", named(unfinished))
+		if len(connected)+len(waiting) == 0 {
+			return first
+		}
+		return first + " If the job does without it, it's ready." + approvalHint(append(connected, waiting...), draft)
+	}
 	switch {
 	case len(grants) == 0:
 		return next + fmt.Sprintf("approval {draft: %q}, with no grant: this taf has no app.", draft) + after
 	case len(waiting) > 1:
-		return next + fmt.Sprintf("the approvals of its connections that still wait (%s), each once: all but the last with no draft, and the last with draft %q, which carries every Card.", named(waiting), draft) + after
+		return next + fmt.Sprintf("the approvals of its keys and browsers that still wait (%s), each once: all but the last with no draft, and the last with draft %q, which carries every Card.", named(waiting), draft) + after
 	case len(waiting) == 1:
 		return next + fmt.Sprintf("approval {grant: %q, draft: %q}. That connection still waits, and its approval carries every Card.", waiting[0].ID, draft) + after
 	case len(connected) > 0:
@@ -284,7 +350,9 @@ func (t *Tool) Spec() model.ToolSpec {
 			`and one that opens a delete with no total of the owner's carries {quantity: \"count\", limit: 0, window: \"calendar_day\"} and on_exceed \"owner\", so each delete asks. Totals are [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
 			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one)}], ` +
-			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\"}. ` +
+			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\", ` +
+			`hold_expiry?: how long a call held for the owner waits for their answer before it's refused, such as \"8h\", where this job needs another wait than KIFF's own, longer when they may be away ` +
+			`or shorter when a late yes would do harm. Left out, KIFF writes its own on a new Card, and a changed Card keeps the one it has; the Card's lines say which}. ` +
 			`on_exceed is the Card's one answer past any of its limits: it goes on the Card, never in a grant, a per_action_max or a total. ` +
 			`Where the agreed rules ask past one figure and refuse past another, those are two Cards on the same action: ` +
 			`one with on_exceed \"owner\" and the figures that ask, one with on_exceed \"refuse\" and the figures that refuse. ` +
@@ -295,8 +363,9 @@ func (t *Tool) Spec() model.ToolSpec {
 			`(in the currency's minor units: 5.00 EUR is 500), purchases_per_hour?, purchases_per_day? (in either mode KIFF refuses a purchase over one of these figures and never asks, ` +
 			`so a Card can't yet let purchases run by themselves up to a figure and ask above it, and the owner chooses between asked each time and never above it), categories: 1 to 20 merchant categories, as the card issuer names them ` +
 			`(\"stationery_stores_office_and_school_supply_stores\", \"book_stores\"), ` +
-			`deliver_to: the one address its purchases are delivered to, as the owner gave it: {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}; ` +
-			`KIFF refuses a checkout whose delivery address isn't that one, so a Card that buys carries it, never the taf's instructions; ` +
+			`deliver_to: only an address the owner gave for this taf {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}. ` +
+			`With none given, leave it out. The one address the owner saved goes on the Card by itself, and the answer says whether it did; ` +
+			`KIFF refuses a checkout whose delivery address isn't the Card's, so a Card that buys carries one, never the taf's instructions; ` +
 			`ways: the ways the owner agreed to, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\"), as their agreed rule has them: KIFF refuses a purchase in any other way}. ` +
 			`A pay declares no amount argument (KIFF counts its checkout's signed total), so its grant has no per_action_max and no total sums one. ` +
 			`A limit goes on the Card, never in the taf's instructions. ` +
@@ -483,14 +552,21 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				"A taf's draft is for the agent its planque grant names (the grant's agent): submit it again under that id, unchanged otherwise.", in.AgentID), IsError: true}, nil
 		}
 	}
+	delivers := savedAddress(ctx, cards)
 	// Each id goes as the model named it, so a Card the agent holds is
 	// revised. An account keeps the Cards of tafs made before (an Eval's
 	// earlier runs), and KIFF refuses a draft naming one (409), which cost the
 	// setup a turn each time (Eval 42206117004): the Card KIFF names goes
 	// again under the agent's own name, once each, never a Card it accepted.
 	var renamed []string
+	conns := t.connections(ctx, in.AgentID, cards)
+	connects := conns.named
 	for {
-		body, _ := json.Marshal(map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards})
+		ask := map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards}
+		if len(connects) > 0 {
+			ask["connections"] = connects
+		}
+		body, _ := json.Marshal(ask)
 		d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, in.Label))
 		if i := refusedCard(err); i >= 0 && i < len(cards) {
 			if was, ok := underAgent(in.AgentID, &cards[i]); ok {
@@ -499,11 +575,18 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			}
 		}
 		var ke *kiffapi.Error
+		if errors.As(err, &ke) && ke.Code == connectsNewTaf && len(connects) > 0 {
+			connects = nil // a change to a taf at work: its new app has an approval of its own
+			continue
+		}
 		if errors.As(err, &ke) {
 			text := ke.Error()
 			if l, ok := t.granted.(grantLister); ok && ke.Status == http.StatusBadRequest {
 				if grants, err := l.AgentGrantTools(ctx, in.AgentID); err == nil {
 					text += undeclaredHint(grants, cards)
+				}
+				if len(connects) > 0 {
+					text += conns.bare
 				}
 			}
 			return tool.Result{Text: text, IsError: true}, nil
@@ -517,9 +600,109 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			text += fmt.Sprintf("\nKIFF has a Card with the id %s that this agent doesn't hold alone and in force, so the draft names it under the agent's name (%s-…): "+
 				"a new Card, not a revision of that one.", strings.Join(renamed, ", "), in.AgentID)
 		}
-		text += t.next(ctx, d)
+		text += delivers
+		text += t.next(ctx, d, cards, len(connects) > 0)
+		if !d.Revision {
+			text += conns.left
+		}
 		return tool.Result{Text: text}, nil
 	}
+}
+
+// savedAddress puts the one address the person keeps for what they buy (run.Run.DeliverTo, from tafs cloud) on each
+// purchase the model drafted with none, and says what came of it. An address the person named for this taf stands. The
+// model is told that an address is there, never which: KIFF's line says it to the person, above their yes. KIFF refuses
+// every purchase on a Card with none, so a purchase left without one is said too, or the taf would be signed and never buy.
+func savedAddress(ctx context.Context, cards []contract.Card) string {
+	saved, ok := run.DeliverToFrom(ctx)
+	put, none := false, false
+	for i := range cards {
+		for j := range cards[i].Grants {
+			p := cards[i].Grants[j].Purchase
+			switch {
+			case p == nil || p.DeliverTo != nil:
+			case ok:
+				a := saved
+				p.DeliverTo, put = &a, true
+			default:
+				none = true
+			}
+		}
+	}
+	switch {
+	case put:
+		return "\nWhat it buys is delivered to the address the owner saved in Settings, Buying: it's on the Card, and the approval says it. Don't ask for it."
+	case none:
+		return "\nWhat it buys has nowhere to go: no address is on the Card, and KIFF refuses each purchase without one. " +
+			"Before you show the approval, ask the owner where it's delivered, and submit again with that address as the purchase's deliver_to."
+	}
+	return ""
+}
+
+// connectsNewTaf is KIFF's code for its refusal of connections on a draft that revises the Cards of a taf at work.
+const connectsNewTaf = "connections_new_taf_only"
+
+// waiting are a taf's connections that wait only for its draft's approval (Tool.connections).
+type waiting struct {
+	named []json.RawMessage // each as planque names it, for the draft
+	bare  string            // which of them would connect a tool no Card names, said beside KIFF's refusal
+	left  string            // what a new taf's approval doesn't connect, since planque didn't say it so that it could be read
+}
+
+// connections are the taf's connections its draft's one approval connects too: each that waits only for that, as planque
+// names it. Coach writes none of it. KIFF says first whether the draft is a new taf's (connectsNewTaf), and only then
+// refuses one that holds a tool no Card names, so nothing is refused here: a change to a taf at work connects nothing.
+func (t *Tool) connections(ctx context.Context, agent string, cards []contract.Card) (w waiting) {
+	l, ok := t.granted.(grantLister)
+	if !ok {
+		return w
+	}
+	grants, err := l.AgentGrantTools(ctx, agent)
+	if err != nil {
+		w.left = "\nThe taf's connections couldn't be read from planque, so this draft connects none of them. Submit it again in a moment."
+		return w
+	}
+	covered := map[string]bool{}
+	for _, c := range cards {
+		for _, g := range c.Grants {
+			covered[g.Action] = true
+		}
+	}
+	var unread []string
+	for _, g := range grants {
+		var c struct {
+			Tools []string `json:"tools"`
+		}
+		if len(g.Connection) == 0 || string(g.Connection) == "null" {
+			continue
+		}
+		if json.Unmarshal(g.Connection, &c) != nil || len(c.Tools) == 0 {
+			unread = append(unread, strings.TrimSpace(g.ID+" "+g.Vendor))
+			continue
+		}
+		var bare []string
+		for _, name := range c.Tools {
+			if !covered[name] {
+				bare = append(bare, name)
+			}
+		}
+		if len(bare) > 0 {
+			w.bare += fmt.Sprintf(" %s would connect %s too, and no Card names %s. The owner reads and approves the job's connections with its Cards: "+
+				"put each on a Card, or ask for the connection's tools again without it (tools {grant: %q, tools}), then submit again.", g.Vendor, strings.Join(bare, ", "), itThem(len(bare)), g.ID)
+		}
+		w.named = append(w.named, g.Connection)
+	}
+	if len(unread) > 0 {
+		w.left = "\nThis draft doesn't connect " + strings.Join(unread, ", ") + ": what planque says of it can't be read. Submit it again in a moment, and if it stays so, say that this app can't be connected now."
+	}
+	return w
+}
+
+func itThem(n int) string {
+	if n == 1 {
+		return "it"
+	}
+	return "them"
 }
 
 // submitNoTools submits a draft for an agent with no Card (KIFF's no_tools): a taf with no app, which works only
@@ -548,7 +731,7 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 		return tool.Result{}, err
 	}
 	b, _ := json.Marshal(d)
-	return tool.Result{Text: string(b) + t.next(ctx, d)}, nil
+	return tool.Result{Text: string(b) + t.next(ctx, d, cards, false)}, nil
 }
 
 // itemCardActions are tafs cloud's two item Cards (draft-the-card), by id, with the actions each may grant: a taf's own

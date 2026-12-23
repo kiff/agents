@@ -432,7 +432,7 @@ func TestTheToolSaysHowAPayIsGranted(t *testing.T) {
 	spec := tooldrafts.New(&drafts.Service{Store: m, Keys: m}, "t1", "k").Spec()
 	for _, s := range []string{`opens?: [{class: \"money\"}]`, `purchase {mode: \"ask_each_time\"`, `\"within_limits\"`, "5.00 EUR is 500",
 		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "never in the taf's instructions",
-		"deliver_to: the one address its purchases are delivered to", "postal_code", "two-letter code",
+		"deliver_to: only an address the owner gave for this taf", "goes on the Card by itself", "postal_code", "two-letter code",
 		`ways: the ways the owner agreed to, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\")`} {
 		if !strings.Contains(string(spec.InputSchema), s) {
 			t.Errorf("the schema doesn't say %s", s)
@@ -578,13 +578,13 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 	// The connection waits for the owner: the Card's own names are on it.
 	r := call(lists{all: pending}, `[{"id":"c0","grants":[{"action":"browse_open_1tsw"},{"action":"browse_read_1tsw"}]}]`)
 	if !strings.HasPrefix(r.Text, "KIFF answered 400: ") || !strings.Contains(r.Text, "browse_open_1tsw, browse_read_1tsw are on a connection that isn't connected yet") ||
-		!strings.Contains(r.Text, "Show the owner its approval first") {
+		!strings.Contains(r.Text, "So its sign-in comes first, then its tools, and then the Cards") {
 		t.Errorf("waiting: %q", r.Text)
 	}
 	// And it says the model makes up no total: KIFF counts a Card that only reads, and a total KIFF still finds
 	// missing is the owner's, to propose for them to change or to ask for (21 Dec, bench 01: Coach read "a mandate with no aggregate bounds nothing" as a
 	// figure to ask the person for, on a reads Card).
-	if !strings.Contains(r.Text, "draft the Cards once it's connected. Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. "+
+	if !strings.Contains(r.Text, "then the Cards (a browser's, once it's connected). Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. "+
 		"If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.") {
 		t.Errorf("waiting, no total: %q", r.Text)
 	}
@@ -709,9 +709,12 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 		"two wait": {[]tool.GrantTools{conn("g1", "Google Drive", "pending"), conn("g2", "Google Sheets", "pending")}, nil,
 			`(g1 Google Drive, g2 Google Sheets), each once: all but the last with no draft, and the last with draft "drf_1"`},
 		"one signed in with no tools asked": {[]tool.GrantTools{conn("g0", "Google Sheets", "listed"), conn("g1", "Google Drive", "connected")}, nil, `approval {grant: "g1", draft: "drf_1"}, once.`},
-		"no app":                            {nil, nil, `approval {draft: "drf_1"}, with no grant: this taf has no app.`},
-		"none live":                         {[]tool.GrantTools{conn("g1", "Google Drive", "disconnected")}, nil, ""},
-		"planque can't be read":             {nil, errors.New("down"), ""},
+		"one not signed in to": {[]tool.GrantTools{conn("g1", "Google Drive", "connected"), {ID: "g2", Vendor: "Google Sheets", Status: "pending"}}, nil,
+			`Not ready for the owner's yes: g2 Google Sheets has no tools yet. Finish its sign-in and set its tools, then submit this draft again with them on its Cards. If the job does without it, it's ready.` + "\n" +
+				`Next, below the rules notice of its Cards: approval {grant: "g1", draft: "drf_1"}, once.`},
+		"no app":                {nil, nil, `approval {draft: "drf_1"}, with no grant: this taf has no app.`},
+		"none live":             {[]tool.GrantTools{conn("g1", "Google Drive", "disconnected")}, nil, ""},
+		"planque can't be read": {nil, errors.New("down"), ""},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(201)
@@ -733,6 +736,33 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 		if c.want == "" && strings.Contains(text, "approval") || !strings.Contains(text, c.want) || !strings.Contains(text, `"id":"drf_1"`) {
 			t.Errorf("%s: %s", name, text)
 		}
+	}
+}
+
+// A taf that reads mail and adds rows to a sheet was drafted whole, and its rules notice left the row out: the yes was
+// refused. The draft's answer names the tools its Cards cover, over every connection, so the rules come from the same list.
+func TestADraftsAnswerNamesTheToolsItsRulesAnswerFor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(201)
+		w.Write([]byte(`{"id":"drf_1","agent_id":"leave-x","status":"draft","claim_secret":"kiff_claim_s"}`))
+	}))
+	defer srv.Close()
+	m := memory.NewDrafts()
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+	tl.CheckGrants(lists{all: []tool.GrantTools{
+		{ID: "g1", Vendor: "Outlook", Status: "connected", Names: []string{"query_mail_a1", "send_mail_a1"}},
+		{ID: "g2", Vendor: "Google Sheets", Status: "pending", Names: []string{"append_row_b2"}},
+		{ID: "g3", Vendor: "Slack", Status: "disconnected", Names: []string{"post_c3"}},
+	}})
+	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"leave-x","label":"Leave","cards":[{"id":"c0","grants":[{"action":"QUERY_MAIL_A1"},{"action":"append_row_b2"}]},{"id":"c1","grants":[{"action":"append_row_b2"},{"action":"send_mail_a1"}]}]}`))
+	if err != nil || r.IsError {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if want := "Its Cards cover append_row_b2, query_mail_a1, send_mail_a1. The rules notice has a rule for each of these that does more than read"; !strings.Contains(r.Text, want) {
+		t.Fatalf("the rules' tools: %s", r.Text)
+	}
+	if strings.Contains(r.Text, "post_c3") {
+		t.Fatalf("a connection that's over: %s", r.Text)
 	}
 }
 
@@ -817,5 +847,87 @@ func TestARefusalForAConnectionThatCantBeUsedHasThePersonTold(t *testing.T) {
 		if err != nil || !r.IsError || strings.Contains(r.Text, told) != c.want {
 			t.Errorf("%s: %+v %v", name, r, err)
 		}
+	}
+}
+
+// One job, one yes: a new taf's draft names each of its connections that waits only for that, in planque's own bytes, and
+// one approval, of the draft, is all there is to show. Coach writes nothing of them.
+func TestANewTafsDraftNamesItsConnections(t *testing.T) {
+	const mail, sheet = `{"grant":"g1","digest":"aa","app":"Outlook","account":"ana@example.com","profile":"","tools":["read_mail"]}`, `{"grant":"g2","digest":"bb","app":"Google Sheets","account":"","profile":"cc","tools":["add_rows"]}`
+	waits := func(id, vendor, connection string, names ...string) tool.GrantTools {
+		return tool.GrantTools{ID: id, Vendor: vendor, Status: "pending", Names: names, Connection: json.RawMessage(connection)}
+	}
+	both := []tool.GrantTools{waits("g1", "Outlook", mail, "read_mail"), waits("g2", "Google Sheets", sheet, "add_rows")}
+	const cards = `[{"id":"c0","grants":[{"action":"read_mail"},{"action":"add_rows"}]}]`
+	for name, c := range map[string]struct {
+		all      []tool.GrantTools
+		err      error
+		cards    string
+		atWork   bool
+		sent     []string // the connections of each submit KIFF received
+		want     string
+		never    string
+		refused  bool
+		revision bool
+	}{
+		"two apps signed in": {all: both, cards: cards, sent: []string{"[" + mail + "," + sheet + "]"},
+			want: `approval {draft: "drf_1"}, once, with no grant. It agrees to every Card and connects the taf's apps`, never: "each once"},
+		"two apps signed in, the rules' tools named": {all: both, cards: cards, sent: []string{"[" + mail + "," + sheet + "]"},
+			want: "Its Cards cover add_rows, read_mail. The rules notice has a rule for each of these that does more than read, or the owner's yes is refused.\nNext, below the rules notice"},
+		"one connected already, one waits": {all: []tool.GrantTools{{ID: "g1", Vendor: "Outlook", Status: "connected", Names: []string{"read_mail"}}, both[1]}, cards: cards,
+			sent: []string{"[" + sheet + "]"}, want: `approval {draft: "drf_1"}, once, with no grant`},
+		"one not signed in yet": {all: []tool.GrantTools{both[0], {ID: "g2", Vendor: "Google Sheets", Status: "pending"}}, cards: `[{"id":"c0","grants":[{"action":"read_mail"}]}]`,
+			sent: []string{"[" + mail + "]"}, want: "Not in it, since the owner hasn't signed in or its tools aren't asked for: g2 Google Sheets."},
+		"a tool no Card names": {all: both, cards: `[{"id":"c0","grants":[{"action":"read_mail"}]}]`, refused: true, sent: []string{"[" + mail + "," + sheet + "]"},
+			want: "Google Sheets would connect add_rows too, and no Card names it"},
+		"a change to a taf at work, with another app waiting": {all: both, cards: `[{"id":"c0","grants":[{"action":"read_mail"}]}]`, atWork: true, sent: []string{"[" + mail + "," + sheet + "]", ""}, revision: true,
+			want: "This draft revises Cards the taf works under now", never: "add_rows"},
+		"planque's list can't be read": {err: errors.New("down"), cards: cards, sent: []string{""}, want: "connects none of them. Submit it again in a moment"},
+		"one that can't be read": {all: []tool.GrantTools{both[0], waits("g2", "Google Sheets", `{"tools":"add_rows"}`, "add_rows")}, cards: cards, sent: []string{"[" + mail + "]"},
+			want: "This draft doesn't connect g2 Google Sheets: what planque says of it can't be read"},
+		"one that names no tool": {all: []tool.GrantTools{both[0], waits("g2", "Google Sheets", `{"grant":"g2","tools":[]}`, "add_rows")}, cards: cards, sent: []string{"[" + mail + "]"},
+			want: "This draft doesn't connect g2 Google Sheets: what planque says of it can't be read"},
+		"a change to a taf at work": {all: both, cards: cards, atWork: true, sent: []string{"[" + mail + "," + sheet + "]", ""}, revision: true,
+			want: "This draft revises Cards the taf works under now", never: "once, with no grant"},
+		"no connection waits": {all: []tool.GrantTools{{ID: "g1", Vendor: "Outlook", Status: "connected", Names: []string{"read_mail", "add_rows"}}}, cards: cards,
+			sent: []string{""}, want: `approval {grant: "g1", draft: "drf_1"}, once.`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var sent []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var in struct {
+					Connections json.RawMessage `json:"connections"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&in)
+				sent = append(sent, string(in.Connections))
+				if c.atWork && len(in.Connections) > 0 {
+					w.WriteHeader(409)
+					w.Write([]byte(`{"error":"connections_new_taf_only","message":"connections go on a new taf's draft"}`))
+					return
+				}
+				if c.refused { // as KIFF answers a connection's tool that no Card names
+					w.WriteHeader(400)
+					w.Write([]byte(`{"error":"the connection to Google Sheets would connect add_rows, which no Card of this draft names"}`))
+					return
+				}
+				w.WriteHeader(201)
+				if c.revision {
+					w.Write([]byte(`{"id":"drf_1","agent_id":"quotes-x","status":"draft","revision":true}`))
+					return
+				}
+				w.Write([]byte(`{"id":"drf_1","agent_id":"quotes-x","status":"draft","claim_secret":"kiff_claim_s"}`))
+			}))
+			defer srv.Close()
+			m := memory.NewDrafts()
+			tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+			tl.CheckGrants(lists{all: c.all, err: c.err})
+			r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"quotes-x","label":"Quotes","cards":`+c.cards+`}`))
+			if err != nil || r.IsError != c.refused || !strings.Contains(r.Text, c.want) || c.never != "" && strings.Contains(r.Text, c.never) {
+				t.Fatalf("%+v %v", r, err)
+			}
+			if !slices.Equal(sent, c.sent) {
+				t.Fatalf("KIFF was sent %q, want %q", sent, c.sent)
+			}
+		})
 	}
 }

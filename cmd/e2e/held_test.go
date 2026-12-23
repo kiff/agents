@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -155,7 +156,7 @@ func TestTheYesIsToThisTafsHeldCallsOnce(t *testing.T) {
 	// One that's approved and never made is said so.
 	h.list = func(context.Context) ([]heldCall, error) { return now("held"), nil }
 	stop := func(context.Context) error { return context.DeadlineExceeded }
-	if n, err := h.approve(context.Background(), "deposits", time.Minute, stop); n != 1 || err == nil {
+	if n, err := h.approve(context.Background(), "deposits", time.Minute, stop); n != 1 || !errors.Is(err, errNotMade) {
 		t.Fatalf("approved %d and never made: %v", n, err)
 	}
 }

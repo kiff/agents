@@ -109,7 +109,10 @@ of its eight kinds):
   50(1)).
   - **It goes first, in each part:** at the top of each of `fields` (dotted
     paths) the call carries as text, or as the first field when the call
-    carries its parent and none of them. `fallback` (dotted paths, such as a
+    carries its parent and none of them. That last only when
+    the tool's own input schema has that field or takes words elsewhere: a
+    payment that takes an amount alone carries no line, and a field a tool
+    doesn't take is refused by KIFF. `fallback` (dotted paths, such as a
     mail's `subject`) takes it only when the call carries none of `fields` and
     no parent for the first: then each fallback the call carries as text starts
     with the line and a space, since a subject is one line. With a body there,

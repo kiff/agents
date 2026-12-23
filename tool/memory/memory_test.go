@@ -116,15 +116,19 @@ func TestListIsAnIndexAndReadGivesANoteWhole(t *testing.T) {
 	today := time.Now().UTC().Format("2006-01-02")
 	want := "2 notes. read one by name to see it in full.\n" +
 		"- legacy (no version, " + today + "): From before versions.\n" +
-		"- policy (version 3, " + today + "): Refunds up to 50.…"
+		"- policy (version 3, " + today + "): Refunds up to 50.…\n" + toolmemory.OnlyRead
 	if got != want {
 		t.Fatalf("list\n%q\nwant\n%q", got, want)
 	}
 	if strings.Contains(got, "Never to a new card.") {
 		t.Fatal("list gave a note's whole text")
 	}
-	if r := call(m, ctx, `{"action":"read","name":"policy"}`); r.IsError || r.Text != "## policy (version 3, "+today+")\nRefunds up to 50.\nNever to a new card." {
+	if r := call(m, ctx, `{"action":"read","name":"policy"}`); r.IsError || r.Text != "## policy (version 3, "+today+")\nRefunds up to 50.\nNever to a new card.\n\n"+toolmemory.OnlyRead {
 		t.Fatalf("read = %+v", r)
+	}
+	// Only what saved a note says so: a taf that had just read its notes told its person that it had noted something.
+	if r := call(m, ctx, `{"action":"write","name":"policy","text":"Refunds up to 50.\nNever to a new card."}`); r.Text != "Saved policy." {
+		t.Fatalf("write = %+v", r)
 	}
 	if r := call(m, ctx, `{"action":"read","name":"nothing"}`); !r.IsError {
 		t.Fatalf("read of no note = %+v", r)
@@ -135,10 +139,10 @@ func TestListIsAnIndexAndReadGivesANoteWhole(t *testing.T) {
 	// A person's own note comes before a shared one of the same name, as list shows both.
 	ana := run.WithRequester(ctx, run.Requester{Kind: run.ByMember, ID: "ana"})
 	call(m, ana, `{"action":"write","name":"policy","text":"Ana wants it short."}`)
-	if r := call(m, ana, `{"action":"read","name":"policy"}`); !strings.HasSuffix(r.Text, "\nAna wants it short.") || !strings.Contains(r.Text, "from conversations with this person") {
+	if r := call(m, ana, `{"action":"read","name":"policy"}`); !strings.HasSuffix(r.Text, "\nAna wants it short.\n\n"+toolmemory.OnlyRead) || !strings.Contains(r.Text, "from conversations with this person") {
 		t.Fatalf("ana reads %q", r.Text)
 	}
-	if r := call(m, ctx, `{"action":"read","name":"policy"}`); !strings.HasSuffix(r.Text, "\nNever to a new card.") {
+	if r := call(m, ctx, `{"action":"read","name":"policy"}`); !strings.HasSuffix(r.Text, "\nNever to a new card.\n\n"+toolmemory.OnlyRead) {
 		t.Fatalf("the schedule reads %q", r.Text)
 	}
 }

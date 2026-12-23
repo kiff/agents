@@ -9,7 +9,7 @@ func (r Run) Erase() Run {
 	e := r
 	e.Erased = true
 	e.Input, e.Aside, e.Said, e.Output, e.Error = "", "", "", "", ""
-	e.Attachments, e.AsideTools = nil, nil
+	e.Attachments, e.AsideTools, e.DeliverTo = nil, nil, nil
 	e.Paused, e.Acting = nil, nil
 	e.Steering = nil
 	for i := range r.Steering {

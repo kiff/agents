@@ -108,6 +108,38 @@ func TestSayTakesARestrictedTestKeyAlone(t *testing.T) {
 	}
 }
 
+// An hour somebody says is an hour where they are: their device's zone goes with the message and with each card's
+// answer, and a plan that names none sends none.
+func TestThePersonsZoneGoesWithEachCall(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Authorization")+" "+strings.Join(r.Header.Values("X-Time-Zone"), ","))
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer srv.Close()
+	for zone, want := range map[string]string{"Europe/Paris": "Bearer s Europe/Paris", "": "Bearer s "} {
+		got = nil
+		p, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.","zone":"` + zone + `"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tt := &test{hc: srv.Client(), cfg: config{cloud: srv.URL, session: "s", zone: p.Zone}}
+		for _, cl := range []*client{(&liveWeeklyChat{t: tt}).cloud(), (&liveWeeklyCloud{t: tt}).client(false)} {
+			if _, err := cl.Do(context.Background(), http.MethodPost, "/v1/x", map[string]any{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !slices.Equal(got, []string{want, want}) {
+			t.Errorf("zone %q: sent %q, want %q twice", zone, got, want)
+		}
+	}
+	for _, bad := range []string{"Paris", "Local", "+01:00"} {
+		if _, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.","zone":"` + bad + `"}`)); err == nil {
+			t.Errorf("the zone %q was taken", bad)
+		}
+	}
+}
+
 // The key is read before the account, the chat or the app is called.
 func TestSayStopsOnAnotherKeyBeforeAnyCall(t *testing.T) {
 	plan := filepath.Join(t.TempDir(), "say.json")
@@ -169,6 +201,9 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	if err := sayConnection(sandbox(read, payment("amount"))); err != nil {
 		t.Fatal(err)
 	}
+	if err := sayConnection(sandbox(testaccount.GrantTool{Tool: "GetPaymentIntentsIntent"}, payment("amount"))); err != nil {
+		t.Fatalf("one payment read, beside taking it: %v", err)
+	}
 	mail := sandbox(read)
 	mail.Request.Server = "https://mail.example.com"
 	near := sandbox(read)
@@ -176,7 +211,8 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	signIn := sandbox(read)
 	signIn.Request.Kind = "mcp"
 	person := payment("amount", "customer", "payment_method", "description")
-	person.Fixed = map[string]any{"currency": "eur", "confirm": true}
+	person.Fixed = map[string]any{"currency": "eur", "confirm": true, "capture_method": "automatic", "off_session": true,
+		"error_on_requires_action": true, "automatic_payment_methods.enabled": true, "description": "A deposit"}
 	if err := sayConnection(sandbox(read, person)); err != nil {
 		t.Fatalf("the payment Coach asks a person for: %v", err)
 	}
@@ -185,6 +221,8 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	for name, g := range map[string]testaccount.Grant{
 		"a mail app": mail, "a host that only starts like Stripe's": near, "a sign-in": signIn, "no tool": sandbox(),
 		"a delete":                          sandbox(read, testaccount.GrantTool{Tool: "DeleteCustomersCustomer"}),
+		"a refund":                          sandbox(read, testaccount.GrantTool{Tool: "PostRefunds"}),
+		"a write that only sounds like one": sandbox(testaccount.GrantTool{Tool: "Getaway"}),
 		"a payment that can reach a person": sandbox(payment("amount", "receipt_email")),
 		"a payment with no amount":          sandbox(payment()),
 		"a payment that can be shipped":     sandbox(payment("amount", "shipping")),
@@ -201,6 +239,291 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	}
 }
 
+// A stand-in shop is signed in to, listed and nothing else, and only when this run's sentence names it.
+func TestSayConnectsItsOwnShopsForALookAlone(t *testing.T) {
+	shop := func(server, kind string, tools ...string) testaccount.Grant {
+		g := testaccount.Grant{Digest: "d1"}
+		g.Request.Server, g.Request.Kind = server, kind
+		for _, tl := range tools {
+			g.Request.Tools = append(g.Request.Tools, testaccount.GrantTool{Tool: tl})
+		}
+		return g
+	}
+	const one, two = "https://one.example.com/mcp", "https://two.example.com/mcp"
+	for name, c := range map[string]struct {
+		grant testaccount.Grant
+		shops []string
+		taken bool
+	}{
+		"signed in to, no tool yet":      {shop(one, "mcp"), []string{one}, true},
+		"its look":                       {shop(two, "mcp", "list_charges"), []string{one, two}, true},
+		"a shop the sentence never said": {shop(two, "mcp", "list_charges"), []string{one}, false},
+		"no shop in the sentence":        {shop(one, "mcp", "list_charges"), nil, false},
+		"a refund at a shop":             {shop(one, "mcp", "list_charges", "create_refund"), []string{one}, false},
+		"a shop asked by a key":          {shop(one, "api_key", "list_charges"), []string{one}, false},
+	} {
+		plain, keys := &plainPhone{}, &fakeKeys{grant: c.grant}
+		p := &sayPhone{weeklyPhone: plain, keys: keys, shops: c.shops}
+		ours, err := p.SignInTo(context.Background(), "g")
+		if ours != slices.Contains(c.shops, c.grant.Request.Server) {
+			t.Errorf("%s: this run's own to sign in to: %v", name, ours)
+		}
+		if (ours && err == nil) != c.taken || (keys.signedIn == 1) != c.taken || (p.signIns == 1) != c.taken || p.yeses != 0 {
+			t.Errorf("%s: signed in %d, counted %d, approvals %d, %v", name, keys.signedIn, p.signIns, p.yeses, err)
+		}
+		keys.grant.SignedIn = true
+		_, err = p.ApproveConnect(context.Background(), "g", json.RawMessage(`{"digest":"d1"}`))
+		if (err == nil) != c.taken || (plain.approved == 1) != c.taken || (p.yeses == 1) != c.taken {
+			t.Errorf("%s: approved %d, approvals %d, %v", name, plain.approved, p.yeses, err)
+		}
+	}
+}
+
+// A shop already signed in to isn't signed in to again: approving it there would pass for a sign-in.
+func TestASignInCardForAShopSignedInToIsNoSignIn(t *testing.T) {
+	const one = "https://one.example.com/mcp"
+	g := testaccount.Grant{Digest: "d1", SignedIn: true}
+	g.Request.Server, g.Request.Kind = one, "mcp"
+	keys := &fakeKeys{grant: g}
+	p := &sayPhone{keys: keys, shops: []string{one}}
+	if ours, err := p.SignInTo(context.Background(), "g"); !ours || err == nil || keys.signedIn != 0 || p.signIns != 0 {
+		t.Fatalf("ours %v, %v, signed in %d, counted %d", ours, err, keys.signedIn, p.signIns)
+	}
+}
+
+// A sign-in card is answered as the app answers it: signed in at the shop, then said, with nothing approved.
+func TestASignInCardIsAnsweredOnceThePersonHasSignedIn(t *testing.T) {
+	g := testaccount.Grant{Digest: "d1"}
+	g.Request.Server, g.Request.Kind = "https://one.example.com/mcp", "mcp"
+	in, result := card("sign_in", "s1"), card("result", "r1")
+	in.Card.Grant = "g"
+	keys, inner := &fakeKeys{grant: g}, &fakeWeeklyPhone{}
+	phone := &askedPhone{sayPhone{weeklyPhone: inner, keys: keys, shops: []string{"https://one.example.com/mcp"}}}
+	chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{in}}, {Cards: []weeklyThreadCard{result}}}}
+	cloud := &fakeTafsCloud{}
+	r, err := driveCoach(context.Background(), chat, cloud, phone, sayPlan{Say: "Compare my shops.", Fact: "They're mine.", GoOn: true}.chat(phone.shown, 2), "t1", noWait)
+	if err != nil || keys.signedIn != 1 || chat.answers["s1"] != signedIn || phone.yeses != 0 || len(r.Approvals) != 0 || !slices.Equal(r.Grants, []string{"g"}) {
+		t.Fatalf("signed in %d, answered %v, approvals %v (%d), to take away %v, %v", keys.signedIn, chat.answers, r.Approvals, phone.yeses, r.Grants, err)
+	}
+}
+
+// Coach may ask for a shop on an approval card too, before its tools are chosen: approved, then signed in to, and both
+// are said. Any other app's card with no tools is refused, and so is a shop's whose request changed.
+func TestAnApprovalCardForAShopOpensItsSignIn(t *testing.T) {
+	const one = "https://one.example.com/mcp"
+	for name, c := range map[string]struct {
+		server, digest string
+		taken          bool
+	}{
+		"this run's shop":        {one, "d1", true},
+		"another app":            {"https://other.example.com/mcp", "d1", false},
+		"a request that changed": {one, "d2", false},
+	} {
+		g := testaccount.Grant{Digest: c.digest}
+		g.Request.Server, g.Request.Kind = c.server, "mcp"
+		keys, inner := &fakeKeys{grant: g}, &fakeWeeklyPhone{digest: "d1"}
+		phone := &sayPhone{weeklyPhone: inner, keys: keys, shops: []string{one}}
+		cloud := &fakeTafsCloud{approval: weeklyDecision{Outcome: "sign", Ask: signAsk("connect", "tafs.connect.v1|t1|g1|d1")},
+			report: weeklyDecision{Outcome: "answered", Answer: "listed"}}
+		_, err := approveCard(context.Background(), cloud, phone, weeklyShown{ID: "c1", Grant: "g1"}, "t1", phone.shown)
+		if err != nil && c.taken {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := keys.signedIn == 1 && phone.signIns == 1 && phone.yeses == 1 && len(phone.did) == 2; got != c.taken {
+			t.Errorf("%s: signed in %d, counted %d and %d, %v, %v", name, keys.signedIn, phone.signIns, phone.yeses, phone.did, err)
+		}
+		if c.taken && cloud.reported["result"] != "listed" {
+			t.Errorf("%s: reported %v", name, cloud.reported)
+		}
+	}
+}
+
+// Coach may show two cards in one turn: the first keeps reading open until the second has its answer too, since the run
+// goes on from both. Each is answered once, as the app does.
+func TestTwoCardsOfOneTurnAreEachAnsweredOnce(t *testing.T) {
+	const one, two = "https://one.example.com/mcp", "https://two.example.com/mcp"
+	cards := func(id, grant string) weeklyThreadCard {
+		c := card("sign_in", id)
+		c.Card.Grant = grant
+		return c
+	}
+	first, second, result := cards("s1", "g1"), cards("s2", "g2"), card("result", "r1")
+	first.Seq, second.Seq = 3, 4
+	anew := first
+	anew.Seq = 9
+	both := weeklyThread{Said: coachAsks.Said, Cards: []weeklyThreadCard{first, second}}
+	saidMore := weeklyThread{Said: append(slices.Clone(coachAsks.Said), weeklyLine{"agent", "I'm waiting for you to sign in to both."}), Cards: []weeklyThreadCard{first, second}}
+	in := first // signed in to, and open still: nothing is left to sign on it
+	in.NoButton = true
+	oneIn := weeklyThread{Said: coachAsks.Said, Cards: []weeklyThreadCard{in, second}}
+	again := weeklyThread{Said: append(slices.Clone(coachAsks.Said), weeklyLine{"agent", "That sign-in didn't finish. Once more."}), Cards: []weeklyThreadCard{first, anew}}
+	for name, c := range map[string]struct {
+		threads []weeklyThread
+		signIns int
+	}{
+		"both open until both are answered":   {[]weeklyThread{both, both, both, {Cards: []weeklyThreadCard{result}}}, 2},
+		"the first has no button any more":    {[]weeklyThread{both, oneIn, oneIn, {Cards: []weeklyThreadCard{result}}}, 2},
+		"Coach says more after the first":     {[]weeklyThread{both, saidMore, saidMore, {Cards: []weeklyThreadCard{result}}}, 2},
+		"the first asked again, after a word": {[]weeklyThread{both, both, again, {Cards: []weeklyThreadCard{result}}}, 3},
+	} {
+		g := testaccount.Grant{Digest: "d1"}
+		g.Request.Server, g.Request.Kind = one, "mcp"
+		keys := &fakeKeys{grant: g}
+		phone := &askedPhone{sayPhone{weeklyPhone: &fakeWeeklyPhone{}, keys: keys, shops: []string{one, two}}}
+		chat := &fakeChat{threads: c.threads}
+		r, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, phone, sayPlan{Say: "Compare my shops.", Fact: "They're mine.", GoOn: true}.chat(phone.shown, 6), "t1", noWait)
+		if err != nil || keys.signedIn != c.signIns || len(chat.answers) != 2 || r.Late != 0 {
+			t.Errorf("%s: signed in %d times, answered %v, waited %d reads for a button, %v", name, keys.signedIn, chat.answers, r.Late, err)
+		}
+	}
+}
+
+// A card drawn before its connections could be read has nothing to sign yet. A person waits for its button, and so does
+// the run. One that never gets a button is tapped as it is, since tafs cloud answers that tap by itself.
+func TestACardWithNoButtonYetIsReadAgain(t *testing.T) {
+	bare, ready := card("approval", "a1"), card("approval", "a1")
+	bare.Card.Draft, ready.Card.Draft = "dr1", "dr1"
+	bare.NoButton = true
+	shown := func(c weeklyThreadCard) weeklyThread {
+		return weeklyThread{Said: coachAsks.Said, Cards: []weeklyThreadCard{c}}
+	}
+	done := weeklyThread{Cards: []weeklyThreadCard{card("result", "r1")}}
+	never := slices.Repeat([]weeklyThread{shown(bare)}, buttonReads+1)
+	for name, c := range map[string]struct {
+		threads []weeklyThread
+		late    int
+	}{
+		"its button comes at the third read": {[]weeklyThread{shown(bare), shown(bare), shown(ready), done}, 2},
+		"its button never comes":             {append(never, done), buttonReads},
+	} {
+		chat := &fakeChat{threads: c.threads}
+		cloud := &fakeTafsCloud{approval: weeklyDecision{Outcome: "answered", Answer: "already approved"}}
+		f := weeklyFamily{Ask: "Take my deposits.", Job: func([]weeklyTool) bool { return true }, CapUSD: 1, MaxTurn: 3, InWords: true}
+		r, err := driveCoach(context.Background(), chat, cloud, &fakeWeeklyPhone{version: "v1"}, f, "t1", noWait)
+		if err != nil || r.Late != c.late || len(r.Approvals) != 1 {
+			t.Errorf("%s: read again %d times, approved %v, %v", name, r.Late, r.Approvals, err)
+		}
+	}
+	th, err := threadOf([]byte(`{"messages":[],"components":[{"session":"s","component":{"type":"approval","id":"a","signs":{"card":false,"takes":"none"}}},{"session":"s","run":"r7","seq":12,"component":{"type":"approval","id":"b","signs":{"card":true,"takes":"critical"}}}]}`))
+	if err != nil || len(th.Cards) != 2 || !th.Cards[0].NoButton || th.Cards[1].NoButton || th.Cards[1].showing() != "b r7 12" {
+		t.Errorf("the mark as tafs cloud serves it: %+v, %v", th.Cards, err)
+	}
+}
+
+// turnsDown is tafs cloud turning the first card down at the tap.
+type turnsDown struct {
+	fakeTafsCloud
+	taps int
+}
+
+func (c *turnsDown) Approval(ctx context.Context, id string, body map[string]any) (weeklyDecision, error) {
+	if c.taps++; c.taps == 1 {
+		return weeklyDecision{Outcome: "answered", Answer: "failed: the draft's Cards differ"}, nil
+	}
+	return c.fakeTafsCloud.Approval(ctx, id, body)
+}
+
+// A card that fails at the tap isn't the end for a person: Coach is told why, and shows another. The run goes on and
+// counts it. A proof stops there, as before.
+func TestACardThatFailsAtTheTapIsCountedAndTheRunGoesOn(t *testing.T) {
+	first, second := card("approval", "a1"), card("approval", "a2")
+	first.Card.Draft, second.Card.Draft = "dr1", "dr2"
+	for _, inWords := range []bool{true, false} {
+		chat := &fakeChat{threads: []weeklyThread{
+			{Said: coachAsks.Said, Cards: []weeklyThreadCard{first}},
+			{Said: append(slices.Clone(coachAsks.Said), weeklyLine{"agent", "Drafted again."}), Cards: []weeklyThreadCard{second}},
+			{Cards: []weeklyThreadCard{card("result", "r1")}},
+		}}
+		cloud := &turnsDown{fakeTafsCloud: fakeTafsCloud{approval: weeklyDecision{Outcome: "answered", Answer: "already approved"}}}
+		f := weeklyFamily{Ask: "Take my deposits.", Job: func([]weeklyTool) bool { return true }, CapUSD: 1, MaxTurn: 6, InWords: inWords}
+		r, err := driveCoach(context.Background(), chat, cloud, &fakeWeeklyPhone{version: "v1"}, f, "t1", noWait)
+		if inWords && (err != nil || cloud.taps != 2 || len(r.TurnedDown) != 1 || len(r.Approvals) != 1) {
+			t.Errorf("a person's sentence: %d taps, failed %v, approved %v, %v", cloud.taps, r.TurnedDown, r.Approvals, err)
+		}
+		if !inWords && (!errors.Is(err, errTurnedDown) || cloud.taps != 1) {
+			t.Errorf("a proof went on: %d taps, %v", cloud.taps, err)
+		}
+	}
+}
+
+// askedPhone is a phone whose connections were all asked for by this run's Coach.
+type askedPhone struct{ sayPhone }
+
+func (*askedPhone) Asked(context.Context, string) (bool, error) { return true, nil }
+
+// The plan's words stand for the shops' addresses, which are the run's to know: the first ones, each its own, by https.
+func TestAPlansShopsAreTheFirstOnesItWasGiven(t *testing.T) {
+	const given = "https://one.example.com/mcp https://two.example.com/mcp"
+	for name, c := range map[string]struct {
+		say, given string
+		n          int
+		fails      bool
+	}{
+		"none":               {"Take my deposits.", given, 0, false},
+		"two":                {"Compare {shop-one} and {shop-two}.", given, 2, false},
+		"the second alone":   {"Read {shop-two}.", given, 0, true},
+		"more than it has":   {"Compare {shop-one}, {shop-two} and {shop-three}.", given, 0, true},
+		"the same one twice": {"Compare {shop-one} and {shop-two}.", "https://one.example.com/mcp https://one.example.com/mcp", 0, true},
+		"not https":          {"Read {shop-one}.", "http://one.example.com/mcp", 0, true},
+	} {
+		p, err := readSayPlan([]byte(`{"say":"` + c.say + `","fact":"They're mine."}`))
+		var shops []string
+		if err == nil {
+			var n int
+			n, err = p.named()
+			if err == nil {
+				shops, err = sayShops(c.given, n)
+			}
+		}
+		if (err != nil) != c.fails || len(shops) != c.n {
+			t.Errorf("%s: %v, %v", name, shops, err)
+			continue
+		}
+		if said := p.at(shops).Say; !c.fails && (strings.Contains(said, "{shop-") || strings.Count(said, "https://") != c.n) {
+			t.Errorf("%s: said %q", name, said)
+		}
+	}
+}
+
+// What the job took of the person and what it connected, for the public log: counts, and an app that's in without being on
+// the card they signed.
+func TestTheLogCountsTheApprovalsAndTheAppsTheyConnected(t *testing.T) {
+	var log strings.Builder
+	onCard := draftGrants(map[string]any{"connections": []any{map[string]any{"grant": "g1"}, map[string]any{"grant": "g2"}}})
+	writeYeses(&log, &sayPhone{signIns: 2, yeses: 1}, onCard, []testaccount.Grant{{ID: "g1", Status: "connected"}, {ID: "g2", Status: "pending"}, {ID: "g3", Status: "connected"}})
+	for _, want := range []string{"2 sign-in(s), 1 approval(s)", "connected: 2 app(s); the signed draft names 2; connected and not named there: 1"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("missing %q in %s", want, log.String())
+		}
+	}
+	if strings.Contains(log.String(), "g1") {
+		t.Errorf("an id in the log: %s", log.String())
+	}
+}
+
+// A signed card whose apps are still going in is reported again until they are, and nothing else is.
+func TestAReportIsMadeAgainWhileItsAppsConnect(t *testing.T) {
+	for name, c := range map[string]struct {
+		answers []error
+		made    int
+		fails   bool
+	}{
+		"at once":          {[]error{nil}, 1, false},
+		"after two":        {[]error{errConnecting, errConnecting, nil}, 3, false},
+		"never":            {[]error{errConnecting}, connectingReports, true},
+		"refused outright": {[]error{errors.New("no")}, 1, true},
+	} {
+		made := 0
+		_, err := reported(context.Background(), noWait, func() (weeklyDecision, error) {
+			made++
+			return weeklyDecision{}, c.answers[min(made, len(c.answers))-1]
+		})
+		if made != c.made || (err != nil) != c.fails {
+			t.Errorf("%s: %d reports, %v", name, made, err)
+		}
+	}
+}
+
 func TestAConnectionAlreadyThereIsCounted(t *testing.T) {
 	if n := sayConnected([]testaccount.Grant{{Status: "connected"}, {Status: "listed"}, {Status: "disconnected"}, {Status: "asked"}}); n != 2 {
 		t.Fatalf("counted %d", n)
@@ -208,8 +531,8 @@ func TestAConnectionAlreadyThereIsCounted(t *testing.T) {
 }
 
 type fakeKeys struct {
-	grant testaccount.Grant
-	given int
+	grant           testaccount.Grant
+	given, signedIn int
 }
 
 func (*fakeKeys) Grants(context.Context) ([]testaccount.Grant, error) { return nil, nil }
@@ -218,6 +541,11 @@ func (f *fakeKeys) Grant(context.Context, string) (testaccount.Grant, error) { r
 func (f *fakeKeys) GiveKey(context.Context, testaccount.Grant) (string, error) {
 	f.given++
 	return "the key given on the phone: connected", nil
+}
+
+func (f *fakeKeys) ApproveAndSignIn(context.Context, testaccount.Grant) (string, error) {
+	f.signedIn++
+	return "signed in at the vendor, confirmed: listed", nil
 }
 
 type plainPhone struct {
@@ -275,7 +603,7 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 	}
 	wf := string(b)
 	for _, want := range []string{"  workflow_dispatch:\n", "    environment: test\n", "    if: github.ref == 'refs/heads/main'\n", "  group: test-account-2\n",
-		"--workflow eval.yml", "E2E_STACK: test\n", "E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}",
+		"E2E_STACK: test\n", "E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}",
 		"PLAN: ${{ inputs.plan }}", "-transcript say.md"} {
 		if !strings.Contains(wf, want) {
 			t.Errorf("e2e-say.yml is missing %q", want)
@@ -488,7 +816,7 @@ func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The log is public in CI: a chat is written to the private transcript alone.
-	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 2 {
+	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 3 {
 		t.Fatalf("%d uses of writeChat, %d to the private transcript", n-1, p)
 	}
 }
@@ -614,6 +942,46 @@ func TestAQuestionIsAnsweredInThePersonsWords(t *testing.T) {
 	r, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, f, "t1", noWait)
 	if err != nil || !slices.Equal(chat.sent, []string{f.Fact}) || len(chat.answers) != 0 || len(r.Taps) != 0 || r.Session != "s1" {
 		t.Fatalf("said %q, tapped %v, %+v, %v", chat.sent, chat.answers, r.Taps, err)
+	}
+}
+
+// A run for Coach's first answer ends there: its question stays unanswered, and what would come after it is no plan.
+func TestAFirstTurnRunEndsAtCoachsFirstAnswer(t *testing.T) {
+	plan, err := readSayPlan([]byte(`{"say":"Put school dates in my calendar.","fact":"My daughter's school.","first_turn":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := card("questions", "q1")
+	chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{ask}}, {Cards: []weeklyThreadCard{ask, card("result", "r1")}}}}
+	r, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, plan.chat(nil, 2), "t1", noWait)
+	if err != nil || r.Turns != 1 || len(r.Chat.Cards) != 1 || len(chat.sent) != 0 || len(chat.answers) != 0 {
+		t.Fatalf("turns %d, cards %d, said %q, answered %v, %v", r.Turns, len(r.Chat.Cards), chat.sent, chat.answers, err)
+	}
+	for _, after := range []string{`"then":["Now."]`, `"coach":["How did it go?"]`, `"start":true`, `"yes":true`, `"go_on":true`, `"answer":"no"`} {
+		if _, err := readSayPlan([]byte(`{"say":"Put it in.","fact":"Mine.","first_turn":true,` + after + `}`)); err == nil {
+			t.Errorf("taken with %s", after)
+		}
+	}
+}
+
+// Each question to Coach is put in a chat of its own, within what's left to spend. What Coach says of the job is kept
+// from the public log.
+func TestTheQuestionsToCoachArePutAfterTheJob(t *testing.T) {
+	said := weeklyThread{Said: []weeklyLine{{From: "taf", Text: "One of its five steps failed."}}, Spent: 40}
+	chat := &fakeChat{threads: []weeklyThread{said}}
+	var public, private strings.Builder
+	asks := []string{"How did it go?", "And before?"}
+	if err := sayToCoach(context.Background(), chat, asks, 100, noWait, &public, &private); err != nil {
+		t.Fatal(err)
+	}
+	if len(chat.sent) != 0 || chat.started != asks[1] || !strings.Contains(private.String(), "then, to Coach: "+asks[0]) {
+		t.Fatalf("not each in a chat of its own: started with %q, sent %q", chat.started, chat.sent)
+	}
+	if strings.Contains(public.String(), "failed") || strings.Count(private.String(), "One of its five steps failed.") != 2 {
+		t.Fatalf("the log: %s\nthe transcript: %s", public.String(), private.String())
+	}
+	if err := sayToCoach(context.Background(), chat, asks, 40, noWait, &public, &private); !errors.Is(err, errCostCap) {
+		t.Fatalf("past what's left to spend: %v", err)
 	}
 }
 

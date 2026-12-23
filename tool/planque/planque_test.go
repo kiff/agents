@@ -47,7 +47,7 @@ func fake(t *testing.T, enrolled bool) (*httptest.Server, *[]string) {
 			w.Write([]byte(`{"error":"the owner's phone is not enrolled with planque for this account yet"}`))
 		case r.Method == "POST" && r.URL.Path == "/v1/accounts/tnt_1/grants":
 			w.WriteHeader(201)
-			w.Write([]byte(`{"id":"grt_1","status":"pending","text":"Connect your account at mcp.stripe.com…","digest":"abc","request":{"v":"planque.grant.v1"},"audience":"https://planque.example/mcp/tnt_1/grt_1","events":[{"what":"requested"}]}`))
+			w.Write([]byte(`{"id":"grt_1","status":"pending","text":"Connect your account at mcp.stripe.com…","digest":"abc","request":{"v":"planque.grant.v1","tools":[{"tool":"stripe_api_write"}]},"audience":"https://planque.example/mcp/tnt_1/grt_1","events":[{"what":"requested"}]}`))
 		case r.Method == "GET" && r.URL.Path == "/v1/accounts/tnt_1/grants/grt_1":
 			w.Write([]byte(`{"id":"grt_1","status":"connected","tools":["stripe_refund"],"digest":"abc"}`))
 		default:
@@ -290,6 +290,23 @@ func TestALargeCatalogIsBounded(t *testing.T) {
 	}
 	if _, isErr := call(t, tl, `{"action":"catalog","grant":"grt_1","tool":"tool_x"}`); !isErr {
 		t.Fatal("a tool the catalog doesn't have")
+	}
+}
+
+// What a tool runs with, asking nobody, reaches the model with its catalog row, also where the rest of the row was cut.
+func TestTheModelReadsWhatAToolRunsWith(t *testing.T) {
+	long := strings.Repeat("d", planque.MaxDescription+1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/guide") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(`{"grant":"grt_1","tools":[{"name":"make_sheet","description":"` + long + `","runs_with":["title"]},{"name":"add_row","description":"Adds a row"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	text, isErr := call(t, planque.New(srv.URL, "tnt_1", "k_setup", nil), `{"action":"catalog","grant":"grt_1"}`)
+	if isErr || strings.Count(text, `"runs_with"`) != 1 || !strings.Contains(text, `"runs_with":["title"]`) {
+		t.Fatalf("%.400s", text)
 	}
 }
 
@@ -1211,11 +1228,12 @@ func TestAgentHoldsAnyGrant(t *testing.T) {
 func TestAgentGrantToolsReadsEachConnection(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"grants":[{"id":"g1","vendor":"Google Drive","status":"connected","tools":[{"name":"find_file"},{"name":"about","setup_reads":true}]},` +
-			`{"id":"g2","vendor":"Google Sheets","status":"pending","tools":[{"name":"add_row"}]}]}`))
+			`{"id":"g2","vendor":"Google Sheets","status":"pending","tools":[{"name":"add_row"}],"job_connection":{"grant":"g2","tools":["add_row"]}}]}`))
 	}))
 	defer srv.Close()
 	got, err := planque.New(srv.URL, "t1", "kiff_key_setup", nil).AgentGrantTools(context.Background(), "receipts-x")
-	want := []tool.GrantTools{{ID: "g1", Vendor: "Google Drive", Status: "connected", Names: []string{"find_file"}}, {ID: "g2", Vendor: "Google Sheets", Status: "pending", Names: []string{"add_row"}}}
+	want := []tool.GrantTools{{ID: "g1", Vendor: "Google Drive", Status: "connected", Names: []string{"find_file"}}, {ID: "g2", Vendor: "Google Sheets", Status: "pending", Names: []string{"add_row"},
+		Connection: json.RawMessage(`{"grant":"g2","tools":["add_row"]}`)}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, %v", got, err)
 	}

@@ -145,7 +145,6 @@ shows what the keep rules dropped.
 | Runs with a status, requirements and cost | Built ([#12](12-runs.md)) |
 | Sessions and events per run | Built ([#1](01-sessions.md), [#12](12-runs.md)) |
 | Following a run's events live | Built for tenants (`resume`, [#13](13-server.md)); the `/ops` version reuses it |
-| Grading a run of this runtime | Built (`eval.Load`, [#3](03-evals.md)) |
 | Listing runs across tenants | Built: `Runs.ListAll`, `Runs.ListPaused` (#65) |
 | Usage per agent per day | Not built: needs an aggregate the stores don't keep |
 | Operator sign-in through KIFF | Built: `console.SignIn` (#67) |

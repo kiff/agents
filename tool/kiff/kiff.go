@@ -23,12 +23,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/kiff/agents/attach"
 	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
@@ -163,7 +165,7 @@ func (c *Client) Tools(ctx context.Context) ([]tool.Tool, error) {
 			var vendor, class string
 			_ = json.Unmarshal(t.Meta[MetaVendorTool], &vendor) // a name that isn't a string is none
 			_ = json.Unmarshal(t.Meta[MetaClass], &class)       // so is a class
-			out = append(out, &gatewayTool{c: c, access: access, session: session, result: t.OutputSchema, vendor: vendor, class: class,
+			out = append(out, &gatewayTool{c: c, access: access, session: session, result: t.OutputSchema, vendor: vendor, class: class, does: doesListed(t.Meta[MetaDoes]),
 				spec: model.ToolSpec{Name: t.Name, Description: t.Description, InputSchema: schema}})
 		}
 		if page.NextCursor == "" {
@@ -198,6 +200,9 @@ type gatewayTool struct {
 	// class is the tool's class as the gateway lists it from KIFF's record
 	// (MetaClass); "" when it lists none.
 	class string
+	// does is what the tool's calls do as the gateway lists it from KIFF's
+	// record (MetaDoes); none when it lists nothing.
+	does []tool.Fact
 }
 
 // MetaClass is the _meta key KIFF's gateway lists a tool's class under:
@@ -205,6 +210,25 @@ type gatewayTool struct {
 // as KIFF classes it from its record of the approved connection tool, never
 // the tool server's.
 const MetaClass = "dev.kiff/class"
+
+// MetaDoes is the _meta key KIFF's gateway lists what a tool's calls do
+// under, each fact with the arguments that carry it (tool.Fact), from the same
+// record as the class.
+const MetaDoes = "dev.kiff/does"
+
+// doesListed reads MetaDoes: none when the gateway lists nothing. One listed
+// and not readable, or empty, is one fact this runtime doesn't know, so it's
+// never taken for a tool that does nothing.
+func doesListed(raw json.RawMessage) []tool.Fact {
+	if len(raw) == 0 {
+		return nil
+	}
+	var facts []tool.Fact
+	if json.Unmarshal(raw, &facts) != nil || len(facts) == 0 {
+		return []tool.Fact{{}}
+	}
+	return facts
+}
 
 // MetaVendorTool is the _meta key KIFF's gateway lists a tool's vendor name
 // under: the tool's own name at its vendor, from KIFF's record of the approved
@@ -279,6 +303,9 @@ func (t *gatewayTool) VendorTool() string { return t.vendor }
 
 // KIFFClass is the tool's class as the gateway lists it (MetaClass).
 func (t *gatewayTool) KIFFClass() string { return t.class }
+
+// KIFFDoes is what the tool's calls do as the gateway lists it (MetaDoes).
+func (t *gatewayTool) KIFFDoes() []tool.Fact { return t.does }
 
 // Call calls the tool through the gateway and reads the gateway's state from
 // the result's _meta.
@@ -379,6 +406,13 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 			// An image's (MCP's image content): base64 data and its type.
 			Data     string `json:"data"`
 			MimeType string `json:"mimeType"`
+			// A file's (MCP's embedded resource): its name in uri, and base64 bytes.
+			Resource struct {
+				URI      string `json:"uri"`
+				MimeType string `json:"mimeType"`
+				Text     string `json:"text"`
+				Blob     string `json:"blob"`
+			} `json:"resource"`
 		} `json:"content"`
 		IsError bool `json:"isError"`
 		// Meta is kept opaque: the gateway passes other namespaces through
@@ -399,8 +433,24 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 	}
 	var text []string
 	var images []model.Image
+	var files []tool.File
 	for _, c := range res.Content {
 		switch c.Type {
+		case "resource":
+			// A file the call gave (a receipt, an invoice's PDF): the run keeps and reads it, or says why it can't.
+			if c.Resource.Blob == "" {
+				text = append(text, c.Resource.Text)
+				continue
+			}
+			name := fileName(c.Resource.URI)
+			switch b, err := base64.StdEncoding.DecodeString(c.Resource.Blob); {
+			case err != nil || len(b) == 0:
+				text = append(text, fmt.Sprintf("[%s: a file this call gave, which can't be read: it came damaged]", name))
+			case len(files) >= attach.MaxPerMessage:
+				text = append(text, fmt.Sprintf("[%s: a file this call gave, not opened: a call gives at most %d]", name, attach.MaxPerMessage))
+			default:
+				files = append(files, tool.File{Name: name, MediaType: c.Resource.MimeType, Bytes: b})
+			}
 		case "text":
 			text = append(text, c.Text)
 		case "image":
@@ -449,7 +499,7 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 		// there and is no longer in view (#339).
 		text = append(text, fmt.Sprintf("[%d image(s) with this answer, for this run only: not kept once it pauses]", len(images)))
 	}
-	out := tool.Result{Text: strings.Join(text, "\n"), IsError: res.IsError, State: m.State, Invocation: str(m.Invocation), Images: images}
+	out := tool.Result{Text: strings.Join(text, "\n"), IsError: res.IsError, State: m.State, Invocation: str(m.Invocation), Images: images, Files: files}
 	// Whose session a browser call read its page with, as planque marks its answer (MetaRead): from the answer's
 	// _meta only, never its content, which a site writes. A mark that names neither session is none at all.
 	out.ReadSession = readSession(res.Meta[MetaRead])
@@ -753,6 +803,16 @@ type Error struct {
 
 func (e *Error) Error() string { return fmt.Sprintf("kiff: %s: %s (%d)", e.Method, e.Message, e.Code) }
 
+// invalidParams is JSON-RPC's code for a request whose parameters don't fit.
+const invalidParams = -32602
+
+// Is says a tools/call the gateway refused for its arguments was not sent
+// (tool.ErrNotSent): it reads them before it decides or forwards anything, and
+// an app's own error is a call's result, never this one.
+func (e *Error) Is(target error) bool {
+	return target == tool.ErrNotSent && e.Method == "tools/call" && e.Code == invalidParams
+}
+
 // post sends one JSON-RPC message. A request (withID) waits for its response,
 // as JSON or as a server-sent event stream; a notification wants a 2xx only.
 func (c *Client) post(ctx context.Context, method string, params any, withID bool, out any) error {
@@ -943,3 +1003,15 @@ func busyOf(structured json.RawMessage) int {
 // BusyUnit is what a connection's retry_after counts in: a second (a
 // variable for tests).
 var BusyUnit = time.Second
+
+// fileName is the name a file's uri ends in, or "file".
+func fileName(uri string) string {
+	if _, rest, ok := strings.Cut(uri, ":"); ok {
+		uri = rest
+	}
+	uri = uri[strings.LastIndex(uri, "/")+1:]
+	if n, err := url.PathUnescape(uri); err == nil {
+		uri = n
+	}
+	return attach.GivenName(uri)
+}

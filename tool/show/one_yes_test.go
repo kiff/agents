@@ -14,12 +14,13 @@ func TestAnApprovalAfterNewRulesTakesANewID(t *testing.T) {
 }
 
 // One approval agrees to the rules and their Cards: the tool asks for no
-// confirm of the rules before it, with or without the kept endings.
+// confirm of the rules before it, and offers none.
 func TestTheRulesAreAgreedByTheApprovalOfTheirCards(t *testing.T) {
-	for name, words := range map[string]KeptWords{"text": nil, "kept": {"en": {}}} {
-		said := rulesNoticeSpec(Tool{keptWords: words})
-		if !strings.Contains(said, "the approval of the Cards comes after it and agrees to both in one tap, so no confirm asks for the rules") {
-			t.Errorf("%s: the rules notice doesn't say one approval agrees to it: %q", name, said)
-		}
+	spec := New().Spec()
+	if !strings.Contains(spec.Description, "that approval agrees to both in one tap, so no confirm asks for the rules") {
+		t.Errorf("the rules notice doesn't say one approval agrees to it: %q", spec.Description)
+	}
+	if strings.Contains(string(spec.InputSchema), `"agrees"`) {
+		t.Error("show still offers a confirm that agrees to rules")
 	}
 }
