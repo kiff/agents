@@ -517,16 +517,14 @@ type Component struct {
 	// the read a run repeated, and how many pages it read, for tafs cloud to
 	// word the card in the owner's language.
 	Loop *Loop `json:"loop,omitempty"`
-	// Rules are a rules notice's, beside its words: what the owner agrees to
-	// for each tool the draft will cover (rules.go). Agrees is the confirm's
-	// that agrees to them: the notice's id.
+	// Rules are a rules notice's, beside its words: for each tool the draft
+	// will cover, what the owner agrees to with the approval after it
+	// (rules.go). Agrees is the notice's id on a confirm shown before the
+	// approval alone agreed to rules: one still waiting is answered, and no new
+	// one is shown (agreesNoMore). Lang is the language the notice is written in.
 	Rules  []Rule `json:"rules,omitempty"`
 	Agrees string `json:"agrees,omitempty"`
-	// Lines are a rules notice's, each with where it's kept (kept.go), and
-	// Lang the owner's language they're written in: show writes Text from
-	// them, each line's ending from the definition's KeptWords.
-	Lines []Line `json:"lines,omitempty"`
-	Lang  string `json:"lang,omitempty"`
+	Lang   string `json:"lang,omitempty"`
 	// Waits says the run pauses on this card until it's answered, and who
 	// answers it: WaitsOwner (Answerable: the person) or WaitsService
 	// (ByService: the service that hands the owner over). The show tool sets
@@ -557,7 +555,7 @@ func waitsOn(t string) string {
 // fields lists the fields each type may carry, besides type and id.
 var fields = map[string][]string{
 	"steps":     {"title", "steps"},
-	"notice":    {"tone", "title", "text", "rules", "lines", "lang"},
+	"notice":    {"tone", "title", "text", "rules", "lang"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
 	"approval":  {"grant", "draft", "hands_off"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
@@ -575,8 +573,6 @@ type Tool struct {
 	types []string
 	// wording: what the definition says its cards may not say (WithWording).
 	wording []Wording
-	// keptWords: a rules notice's endings, by language (WithKeptWords).
-	keptWords KeptWords
 }
 
 // New returns the show tool, for types alone when given (a taf's
@@ -605,7 +601,7 @@ func (t Tool) Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Show the owner a component in the chat; the app draws it. Showing an id again replaces that component in place (to advance steps). " +
-			"steps {title, steps:[{label, status: pending|active|done|failed|skipped, call?}]}, where call names the tool a step waits on, and the step is done only once that call went through; notice {tone: info|success|warning|error, title?, text}, " + rulesNoticeSpec(t) + "" +
+			"steps {title, steps:[{label, status: pending|active|done|failed|skipped, call?}]}, where call names the tool a step waits on, and the step is done only once that call went through; notice {tone: info|success|warning|error, title?, text}, " + rulesNoticeSpec +
 			"confirm {text, options:[{value, label}], 2 to 4}: the owner's choice comes back as their next message, \"[confirm <id>] <value>\"; " +
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 1 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: several questions the owner answers together, when none depends on another's answer; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
@@ -626,7 +622,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"id":{"type":"string","description":"1 to 64 of a-z 0-9 - _; the same id replaces the component. An approval shown after a new rules notice takes a new id: the owner never signs one drawn before the rules it is for"},` +
 			`"title":{"type":"string"},"text":{"type":"string"},` +
 			`"tone":{"type":"string","enum":["info","success","warning","error"]},` +
-			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, one per tool the draft will cover, what the owner agrees to past its limit and the limit's figures",` +
+			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, one per tool the draft will cover, as data beside its text: what happens past its limit and the limit's figures",` +
 			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"planque's name for the tool, before KIFF's suffix"},"over":{"type":"string","enum":["ask","refuse"],"description":"what happens past the rule's limits. A rule with no limits says with it what each call does instead, ask for a call that asks the owner every time, refuse for one that goes ahead without asking, with nothing to refuse past. So a plain change they gave no number for is refuse, never ask"},` +
 			`"limits":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"quantity":{"type":"string","description":"count, or sum(<arg>) such as sum(amount)"},` +
 			`"window":{"type":"string","enum":["call","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"call, or the window of the Card's aggregate: rolling_7d for a week (any 7 days), lifetime for in all"},` +
@@ -634,17 +630,15 @@ func (t Tool) Spec() model.ToolSpec {
 			`"over":{"type":"string","enum":["ask","refuse"],"description":"what happens past this figure, when it isn't the rule's over"},` +
 			`"per_label":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"with per only: what per counts, the noun alone and singular (customer, not each customer), no figure"},` +
 			`"suggested":{"type":"boolean","description":"true for a figure you proposed: the owner sees it named as your suggestion. Leave it out for one they gave, or gave in place of yours"}},"required":["quantity","window","limit"]}},` +
-			`"title":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"a short name, at most ` + strconv.Itoa(MaxRuleTitle) + ` characters: the tool in the notice's own words (replies to customers), no figure"},` +
+			`"title":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"a short name, at most ` + strconv.Itoa(MaxRuleTitle) + ` characters: the tool in the owner's words (replies to customers), no figure"},` +
 			`"currency":{"type":"string","description":"a rule with a sum(<arg>) limit: the ISO 4217 code of its amounts (EUR)"},` +
-			`"deliver_to":{"type":"object","description":"a checkout pay's rule only (browse_pay): the one address its purchases are delivered to, as the owner gave it, which its Card's purchase rule carries; the notice writes it",` +
+			`"deliver_to":{"type":"object","description":"a checkout pay's rule only (browse_pay): the one address its purchases are delivered to, as the owner gave it, which its Card's purchase rule carries",` +
 			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
 			`"country":{"type":"string","description":"the country's two-letter code (FR)"}},"required":["line1","postal_code","city","country"]},` +
 			`"ways":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string","enum":["shop_system","card_on_page","chrome_ready","shop_page"]},` +
 			`"description":"a checkout pay's rule only (browse_pay): how the owner pays, the ways they agreed to, each once, in their order, which its Card's purchase rule carries"},` +
-			`"line":{"type":"string","maxLength":` + strconv.Itoa(MaxLine) + `,"description":"the notice's row for this rule, in the owner's language, every limit it holds in digits, an amount beside its currency, a time as 07:30, never 7.30, which reads as money: with a line on every rule, show writes the notice's text from them, one a row, and the notice sends no text"},` +
 			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed: they see it named as your suggestion"}},"required":["tool","over"]}},` +
-			linesSchema(t) +
-			`"agrees":{"type":"string","description":"a confirm that agrees to a rules notice no approval follows (a change to how the taf works, with no Card): the notice's id; it has an option with value agree"},` +
+			`"lang":{"type":"string","description":"a rules notice: the language its text is written in, as a tafs language code (such as de or pt-BR)"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
 			`"call":{"type":"string","description":"the tool the step waits on, by name: done only once that call went through"}},"required":["label","status"]}},` +
 			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"}},"required":["value","label"]}},` +
@@ -724,13 +718,8 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	if err := stepsDone(c, tool.OutcomesFrom(ctx)); err != nil {
 		return tool.Result{Text: err.Error(), IsError: true}, nil
 	}
-	// A rules notice's lines: checked, and its text written from them with each line's ending.
-	setAside := ""
-	if ownTextSetAside(c) {
-		setAside = SetAsideNote
-	}
-	if err := t.drawLines(&c, c.Text != ""); err != nil {
-		return tool.Result{Text: err.Error(), IsError: true}, nil
+	if c.Agrees != "" {
+		return tool.Result{Text: agreesNoMore, IsError: true}, nil
 	}
 	// The definition's wording rules: a card that breaks one is redrawn, never recorded or drawn.
 	if msg := worded(c, t.wording); msg != "" {
@@ -744,9 +733,9 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 		if slices.Contains(ByService, c.Type) {
 			who = "what came of the hand-over"
 		}
-		return tool.Result{Text: "shown: " + c.Type + " " + c.ID + ", waiting for " + who + setAside, Component: b, State: tool.StateAwaiting}, nil
+		return tool.Result{Text: "shown: " + c.Type + " " + c.ID + ", waiting for " + who, Component: b, State: tool.StateAwaiting}, nil
 	}
-	return tool.Result{Text: "shown: " + c.Type + " " + c.ID + setAside, Component: b}, nil
+	return tool.Result{Text: "shown: " + c.Type + " " + c.ID, Component: b}, nil
 }
 
 // clean takes any tag of the model's format out of the words the owner reads on
@@ -833,6 +822,9 @@ func Parse(input json.RawMessage) (Component, error) {
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
+		if err := linesOfRules(input); err != nil {
+			return Component{}, err
+		}
 		// A money rule's currency anywhere but on its rule: said where it goes, so
 		// one retry fixes it (Setup Evals 50168392323, on a limit, and 50259639093,
 		// four rounds of the decoder's bare "unknown field currency").
@@ -865,7 +857,7 @@ func Parse(input json.RawMessage) (Component, error) {
 }
 
 // currencyMisplaced is where a rules notice carries a currency that only its
-// rule takes: on the notice itself, one of a notice's lines, a rule's limit or a
+// rule takes: on the notice itself, a rule's limit or a
 // rule's delivery address, or "" when none does or it's another card, which
 // has no rule to send it to. Each place is read on its
 // own, so a stray shape in one never hides a currency in another.
@@ -879,14 +871,8 @@ func currencyMisplaced(input json.RawMessage) string {
 	if hasCurrency(input) {
 		return "the notice"
 	}
-	var lines, rules []json.RawMessage
-	_ = json.Unmarshal(c["lines"], &lines)
+	var rules []json.RawMessage
 	_ = json.Unmarshal(c["rules"], &rules)
-	for _, l := range lines {
-		if hasCurrency(l) {
-			return "a line"
-		}
-	}
 	for _, raw := range rules {
 		var r map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &r)
@@ -982,12 +968,10 @@ func (c Component) check() error {
 		if err := text("title", c.Title, false, MaxLabel); err != nil {
 			return err
 		}
-		if err := checkRules(c.Rules); err != nil {
+		if err := checkRules(c.Rules, c.Lang); err != nil {
 			return err
 		}
-		// A notice with lines gets its text from show (kept.go), so it may come without one.
-		// Text, or lines, or its rules' own lines: show writes the text from either.
-		return text("text", c.Text, len(c.Lines) == 0 && ruleLines(c.Rules) == 0, MaxText)
+		return text("text", c.Text, true, MaxText)
 	case "confirm":
 		if err := text("text", c.Text, true, MaxText); err != nil {
 			return err
@@ -1312,28 +1296,12 @@ func stepsDone(c Component, outcomes tool.Outcomes) error {
 	return nil
 }
 
-// linesSchema is the notice's lines and lang in show's schema, offered only
-// when the definition carries kept words (WithKeptWords): a Coach whose
-// definition has none (written before them, until its next Upgrade) is never
-// offered fields show would refuse, and sends a notice's own text instead.
-func linesSchema(t Tool) string {
-	if len(t.keptWords) == 0 {
-		return ""
-	}
-	return `"lines":{"type":"array","maxItems":32,"description":"a rules notice's lines, beside its rules: show writes the notice's text from them, with each line's ending","items":{"type":"object","properties":{"text":{"type":"string","description":"the rule in the owner's words, plain, one line, without where it's kept"},` +
-		`"kept":{"type":"string","enum":["card","connection","kiff","instructions"]},"tools":{"type":"array","items":{"type":"string"},"description":"card and connection: the tools of this notice's rules it's about"},` +
-		`"what":{"type":"string","enum":["disclosure","reads_total","held_approval"],"description":"kiff only: what KIFF does"}},"required":["text","kept"]}},` +
-		`"lang":{"type":"string","description":"a rules notice: the language its text is written in, on every rules notice, as a tafs language code (such as de or pt-BR); tafs writes the notice's gate lines in it"},`
-}
+// rulesNoticeSpec is the rules notice in show's description: the job in the agent's words, and the rules as data. What the
+// owner agrees to is said once, by KIFF, on the approval.
+const rulesNoticeSpec = "and a rules notice {tone, title?, text, rules, lang?}: text says in a sentence or two what the taf will do, the job as the owner would tell it, " +
+	"and rules carry each tool and its limits as data. What runs, what asks and each limit are KIFF's lines, which the owner reads on the approval after it, so the text gives none of them; " +
+	"that approval agrees to both in one tap, so no confirm asks for the rules; "
 
-// rulesNoticeSpec is the rules notice in show's description, as its schema
-// offers it: with lines only when the definition carries kept words
-// (linesSchema), else with its own text, a row a rule. Told to send lines its
-// schema didn't offer, a Coach sent a lead-in as its text beside them, and the
-// owner read the lead-in alone over an Agree (5 Dec).
-func rulesNoticeSpec(t Tool) string {
-	if len(t.keptWords) == 0 {
-		return "and a rules notice {tone, title?, rules}: with a line on every rule, no text, since show writes it from the rules' lines, one a row (a text sent beside them is set aside); with no rule lines, its text written out with a row for each rule, one rule a line; never lines or lang; the approval of the Cards comes after it and agrees to both in one tap, so no confirm asks for the rules; "
-	}
-	return "and a rules notice {tone, title?, rules, lang, lines:[{text, kept, tools?, what?}]} with no text: each line one rule in plain words, kept card (tools: the rules' tools it is), connection (tools it holds for), kiff (what: disclosure, reads_total or held_approval) or instructions, and never its ending, which show adds; the approval of the Cards comes after it and agrees to both in one tap, so no confirm asks for the rules; "
-}
+// agreesNoMore is what a confirm that agrees to rules gets back, unshown: their words are KIFF's lines, and stand on the
+// approval alone, so an Agree anywhere else is for rules the owner can't read.
+const agreesNoMore = "a confirm agrees to no rules: show the approval of their Cards after the notice, and its one tap agrees to both. A change with no Card is a question: ask it in the confirm's own text, with no agrees"

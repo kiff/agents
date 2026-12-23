@@ -100,10 +100,10 @@ func TestEveryFloorCheckIsMapped(t *testing.T) {
 // top-level Test function in a _test.go file of the package it names.
 func TestAFloorGuardIsATestOfItsPackage(t *testing.T) {
 	tests := testFuncs(t, filepath.Join("..", ".."))
-	if !tests["agent"]["TestAConfirmForAnUnshownNoticeIsNotMadeNotFailed"] {
+	if !tests["agent"]["TestAnApprovalForAnUnshownNoticeIsNotMadeNotFailed"] {
 		t.Fatal("a known guard isn't found: the scan is broken, and every guard would read as gone")
 	}
-	if tests["agent"]["confirmAgrees"] || tests["tool/kiff"]["TestAConfirmForAnUnshownNoticeIsNotMadeNotFailed"] {
+	if tests["agent"]["confirmAgrees"] || tests["tool/kiff"]["TestAnApprovalForAnUnshownNoticeIsNotMadeNotFailed"] {
 		t.Fatal("a helper, or a test of another package, reads as a guard")
 	}
 }

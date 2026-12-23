@@ -2133,9 +2133,8 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 	for i, r := range results {
 		results[i] = a.keepFiles(ctx, r, &budget)
 		r = results[i]
-		// A confirm that agrees to rules, and an approval of a taf's Cards, are
-		// shown only below their rules notice: the owner never sees "Agree?" or
-		// Approve for rules they weren't shown.
+		// An approval of a taf's Cards is shown only below its rules notice: the
+		// owner never sees Approve for a job they weren't told.
 		if shows(byName[r.Tool]) && !r.IsError && len(r.Component) > 0 {
 			why, err := unshownRules(ctx, rec, r.Component)
 			if err != nil {
@@ -2368,14 +2367,6 @@ func Summarize(ctx context.Context, a Agent, rec *session.Recording, prior strin
 	return out, cost, nil
 }
 
-// UnshownNotice is what a confirm that agrees to a rules notice the
-// conversation hasn't shown gets back, unshown.
-const UnshownNotice = "show the rules notice first; it wasn't shown: agrees names a rules notice shown in this conversation"
-
-// IsUnshownNotice says whether a refusal is UnshownNotice: its fixed words,
-// and after them, when the notice's last show was refused, why.
-func IsUnshownNotice(s string) bool { return strings.HasPrefix(s, UnshownNotice) }
-
 // UnshownRules is what an approval of a taf's Cards gets back, unshown, when
 // this conversation shows no rules notice above it.
 const UnshownRules = "show the rules notice first, then this approval: it wasn't shown to the owner. That one tap agrees to the rules and signs the draft's Cards, and this conversation shows no rules notice (a notice with rules, one per tool the draft covers)"
@@ -2385,34 +2376,26 @@ const UnshownRules = "show the rules notice first, then this approval: it wasn't
 const StaleApproval = "show this approval under a new id: it wasn't shown to the owner again. The rules were shown after it, and an id keeps its place in the chat, so its tap would agree to rules that come below it"
 
 // unshownRules is why component can't be shown: it asks for the owner's yes to
-// rules they weren't shown. A confirm names its notice (agrees). An approval
-// with a draft is for the newest one, by tafs cloud's own reading at the tap
+// rules they weren't shown. An approval
+// with a draft is for the newest notice, by tafs cloud's own reading at the tap
 // (kiff/tafs rules.ts: rulesAgreement, rules_required; rulesSince, "read
 // again"), so what it would refuse there is never drawn. "" for anything else:
 // a connection's approval alone signs no Card.
 func unshownRules(ctx context.Context, rec *session.Recording, component json.RawMessage) (string, error) {
-	var c struct{ Type, ID, Agrees, Grant, Draft string }
-	if json.Unmarshal(component, &c) != nil {
-		return "", nil
-	}
-	approval := c.Type == "approval" && c.Draft != ""
-	if !approval && (c.Type != "confirm" || c.Agrees == "") {
+	var c struct{ Type, ID, Grant, Draft string }
+	if json.Unmarshal(component, &c) != nil || c.Type != "approval" || c.Draft == "" {
 		return "", nil
 	}
 	events, err := rec.Events(ctx)
 	if err != nil {
 		return "", err
 	}
-	if !approval {
-		shown, refused := noticeShown(events, c.Agrees)
-		return unshownWhy(UnshownNotice, "its confirm", shown, refused), nil
-	}
 	newest, stale := newestRules(events, c.ID)
 	// A taf with no app names its draft alone. It has no Card, so it may have no
 	// rules, but never rules that came after its approval.
 	if c.Grant != "" {
 		shown, refused := noticeShown(events, newest)
-		if why := unshownWhy(UnshownRules, "this approval", shown, refused); why != "" {
+		if why := unshownWhy(shown, refused); why != "" {
 			return why, nil
 		}
 	}
@@ -2425,14 +2408,14 @@ func unshownRules(ctx context.Context, rec *session.Recording, component json.Ra
 // unshownWhy is what a card for an unshown notice gets back, with what show
 // said of that notice, so the next draft fixes it and shows the notice again,
 // before the card (runs 50690170254's 09 and 16). "" once it was shown.
-func unshownWhy(why, then string, shown bool, refused string) string {
+func unshownWhy(shown bool, refused string) string {
 	switch {
 	case shown:
 		return ""
 	case refused != "":
-		return why + "; its last show was refused (" + cutText(refused, 300) + "): fix that and show the notice again, then " + then
+		return UnshownRules + "; its last show was refused (" + cutText(refused, 300) + "): fix that and show the notice again, then this approval"
 	}
-	return why
+	return UnshownRules
 }
 
 // noticeShown says whether the rules notice by id stands in the conversation:

@@ -25,16 +25,16 @@ func TestARefusedReshowUnshowsTheNotice(t *testing.T) {
 		want    []string
 		refused bool
 	}{
-		"shown, then its reshow refused":                   {[]model.Reply{calls(rulesNotice), calls(refusedRules), calls(agreeToN1)}, []string{"notice:n1"}, true},
-		"shown, then its reshow refused, in one batch":     {[]model.Reply{calls(rulesNotice), calls(refusedRules, agreeToN1)}, []string{"notice:n1"}, true},
-		"shown, then refused with its id past the cut":     {[]model.Reply{calls(rulesNotice), calls(longRefused), calls(agreeToN1)}, []string{"notice:n1"}, true},
-		"refused, then shown":                              {[]model.Reply{calls(refusedRules), calls(rulesNotice), calls(agreeToN1)}, []string{"notice:n1", "confirm:c1"}, false},
-		"shown, refused, shown again":                      {[]model.Reply{calls(rulesNotice), calls(refusedRules), calls(rulesNotice, agreeToN1)}, []string{"notice:n1", "notice:n1", "confirm:c1"}, false},
-		"another id's show refused, its id past the cut":   {[]model.Reply{calls(rulesNotice), calls(longRefusedN2), calls(agreeToN1)}, []string{"notice:n1", "confirm:c1"}, false},
-		"another id's show refused":                        {[]model.Reply{calls(rulesNotice), calls(refusedN2), calls(agreeToN1)}, []string{"notice:n1", "confirm:c1"}, false},
-		"a refused card with no id":                        {[]model.Reply{calls(rulesNotice), calls(noID), calls(agreeToN1)}, []string{"notice:n1"}, true},
-		"a refused card that isn't an object":              {[]model.Reply{calls(rulesNotice), calls(`["n1"]`), calls(agreeToN1)}, []string{"notice:n1"}, true},
-		"a refused card with no id, then the notice again": {[]model.Reply{calls(rulesNotice), calls(noID), calls(rulesNotice), calls(agreeToN1)}, []string{"notice:n1", "notice:n1", "confirm:c1"}, false},
+		"shown, then its reshow refused":                   {[]model.Reply{calls(rulesNotice), calls(refusedRules), calls(approveCards)}, []string{"notice:n1"}, true},
+		"shown, then its reshow refused, in one batch":     {[]model.Reply{calls(rulesNotice), calls(refusedRules, approveCards)}, []string{"notice:n1"}, true},
+		"shown, then refused with its id past the cut":     {[]model.Reply{calls(rulesNotice), calls(longRefused), calls(approveCards)}, []string{"notice:n1"}, true},
+		"refused, then shown":                              {[]model.Reply{calls(refusedRules), calls(rulesNotice), calls(approveCards)}, []string{"notice:n1", "approval:a1"}, false},
+		"shown, refused, shown again":                      {[]model.Reply{calls(rulesNotice), calls(refusedRules), calls(rulesNotice, approveCards)}, []string{"notice:n1", "notice:n1", "approval:a1"}, false},
+		"another id's show refused, its id past the cut":   {[]model.Reply{calls(rulesNotice), calls(longRefusedN2), calls(approveCards)}, []string{"notice:n1", "approval:a1"}, false},
+		"another id's show refused":                        {[]model.Reply{calls(rulesNotice), calls(refusedN2), calls(approveCards)}, []string{"notice:n1", "approval:a1"}, false},
+		"a refused card with no id":                        {[]model.Reply{calls(rulesNotice), calls(noID), calls(approveCards)}, []string{"notice:n1"}, true},
+		"a refused card that isn't an object":              {[]model.Reply{calls(rulesNotice), calls(`["n1"]`), calls(approveCards)}, []string{"notice:n1"}, true},
+		"a refused card with no id, then the notice again": {[]model.Reply{calls(rulesNotice), calls(noID), calls(rulesNotice), calls(approveCards)}, []string{"notice:n1", "notice:n1", "approval:a1"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, r := start(t, session.KindChat)

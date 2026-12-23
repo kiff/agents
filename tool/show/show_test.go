@@ -150,7 +150,7 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Agree"},{"value":"n","label":"N"}],"rules":[{"tool":"t","over":"ask"}]}`: `on a notice of their own (type notice, with rules), then the approval of their Cards`,
 		// An Agree that names no rules notice agrees to nothing the owner can read: every app draws it as "the rules didn't
 		// come through", so it's refused here and Coach shows the notice with its rules and a confirm that names it.
-		`{"type":"confirm","id":"a","text":"Agree?","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change"}]}`: `set agrees to the id of the rules notice`,
+		`{"type":"confirm","id":"a","text":"Agree?","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change"}]}`: `the approval of their Cards agrees to rules`,
 		// A ways question offers the four ways, each once: one that offers some leaves the owner's pick to the agent, and
 		// tafs cloud counts only the four (rules.ts waysQuestionOf), so the owner would be asked twice.
 		`{"type":"questions","id":"a","text":"?","questions":[{"id":"ways","text":"How should it pay?","multi":true,"options":[{"value":"shop_system","label":"A"},{"value":"card_on_page","label":"B"}]}]}`: `offers all four ways`,
@@ -586,7 +586,7 @@ func TestARuleNamesItsToolAndCurrency(t *testing.T) {
 		t.Fatalf("a rule without them gained them: %s", b)
 	}
 	spec := show.New().Spec()
-	for _, f := range []string{`"title":{"type":"string","maxLength":`, "the tool in the notice's own words", `"currency":{`, `"per_label":{`} {
+	for _, f := range []string{`"title":{"type":"string","maxLength":`, "the tool in the owner's words", `"currency":{`, `"per_label":{`} {
 		if !strings.Contains(string(spec.InputSchema), f) {
 			t.Fatalf("the schema has no %s", f)
 		}

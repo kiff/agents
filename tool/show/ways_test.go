@@ -17,11 +17,8 @@ func TestAPaysRuleCarriesTheWaysTheOwnerPicked(t *testing.T) {
 		return `"rules":[{"tool":"` + tool + `","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},` +
 			`{"quantity":"sum(amount)","window":"calendar_day","limit":1500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":6,"over":"refuse"}]` + ways + `}]`
 	}
-	line := func(text string) string { return `{"text":"` + text + `","kept":"card","tools":["browse_pay_k3"]}` }
-	lines := `"lines":[` + strings.Join([]string{line("Buying asks you each time"), line("Up to €5 a purchase"), line("Up to €15 a day"),
-		line("6 purchases a day"), line("Pays through the shop's own system, or on its page")}, ",") + `]`
 	notice := func(r string) string {
-		return `{"type":"notice","id":"rules","tone":"info","lang":"en",` + r + `,` + lines + `}`
+		return `{"type":"notice","id":"rules","tone":"info","lang":"en","text":"Buys what the office runs out of.",` + r + `}`
 	}
 	for _, ways := range []string{`["shop_system","card_on_page"]`, `["chrome_ready"]`, `["shop_page","shop_system","card_on_page","chrome_ready"]`} {
 		if _, why := shown(t, notice(rules("browse_pay_k3", `,"ways":`+ways))); why != "" {

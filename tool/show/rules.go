@@ -2,6 +2,7 @@ package show
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"github.com/kiff/cloud/contract"
 	"regexp"
@@ -11,15 +12,15 @@ import (
 	"unicode/utf8"
 )
 
-// A rules notice says, beside its words, what the owner agrees to for each
-// tool the draft will cover: what happens past its limit (Over), and the
-// figures of those limits (Limits). The confirm that agrees to them names the
-// notice (Component.Agrees), and the owner agrees by tapping its option whose
-// value is Agree. tafs cloud checks the draft's Cards against the newest rules
-// the owner agreed, at Approve (kiff/tafs, runtime/src/cloud/rules.ts): the
-// limits here are what it reads, published for it in testdata/rules-notice.json
-// (which it pins), so a notice it would read as carrying no rules is refused
-// here instead.
+// A rules notice says the job, in the agent's words, and carries beside them,
+// as data, the rules the draft will cover: what happens past each tool's limit
+// (Over), and the figures of those limits (Limits). Its words hold no rule:
+// what runs, what asks and each limit are KIFF's lines, drawn on the approval
+// that comes after it, and that one tap is the owner's yes. tafs cloud checks
+// the draft's Cards against the newest rules, at Approve (kiff/tafs,
+// runtime/src/cloud/rules.ts): the limits here are what it reads, published for
+// it in testdata/rules-notice.json (which it pins), so a notice it would read
+// as carrying no rules is refused here instead.
 const (
 	MaxRules      = 64
 	MaxRuleLimits = 4
@@ -32,8 +33,8 @@ const (
 	// it checked would not be the one the owner agreed (as KIFF and planque
 	// refuse past it).
 	MaxRuleLimit = 1<<53 - 1
-	// Agree is the value of a confirm's option by which the owner agrees to
-	// the rules notice it names.
+	// Agree is the value of the option by which the owner agreed to a rules
+	// notice, on a confirm shown before the approval alone did.
 	Agree = "agree"
 )
 
@@ -42,29 +43,21 @@ const (
 // tools are declared; Over is ask or refuse: what happens past a limit that
 // doesn't say its own.
 //
-// Title and Currency are optional, for the lines tafs cloud writes from the
-// figures (limit_lines): Title is the tool in the notice's own words
+// Title and Currency are optional: Title is the tool in the owner's own words
 // ("replies to customers"), never a figure, which come only from Limits;
-// Currency is the ISO 4217 code of a sum(<arg>) figure's minor units, so a
-// line says €5.00 and not 500. A rule without them is read as before. A
-// checkout pay's rule carries it with no sum: the currency the owner gave for
+// Currency is the ISO 4217 code of a sum(<arg>) figure's minor units, so 500
+// is €5.00. A rule without them is read as before. A checkout pay's rule carries it with no sum: the currency the owner gave for
 // its purchases, which its Card's purchase rule carries (KIFF's currency).
 //
 // DeliverTo is a checkout pay's only: the one address its purchases are
 // delivered to, as the owner gave it, which its Card's purchase rule carries
-// (KIFF's deliver_to) and tafs cloud checks the draft's against. The notice
-// writes it, so its numbers (a street's, a postcode) are figures it may say.
+// (KIFF's deliver_to) and tafs cloud checks the draft's against.
 //
 // Ways are a checkout pay's only too: how the owner pays, the ways they
 // picked, each once, in their order (shop_system, card_on_page, chrome_ready,
 // shop_page), which its Card's purchase rule carries (KIFF's ways). tafs cloud
 // signs no paying Card whose agreed rule has none, and checks the draft's
 // against them.
-//
-// Line is the notice's row for this rule, in the owner's words, every limit
-// in digits. When every rule carries one, show writes the notice's text from
-// them, one a row, so the notice can't hold fewer rows than rules however
-// Coach writes (an Eval saw three rules on one line, three rounds running).
 //
 // Suggested marks a tool the agent proposed and the owner didn't ask for;
 // Limit's marks a figure. tafs cloud labels the row as the agent's idea, so
@@ -78,7 +71,6 @@ type Rule struct {
 	Currency  string   `json:"currency,omitempty"`
 	DeliverTo *Address `json:"deliver_to,omitempty"`
 	Ways      []string `json:"ways,omitempty"`
-	Line      string   `json:"line,omitempty"`
 	Suggested bool     `json:"suggested,omitempty"`
 }
 
@@ -178,7 +170,26 @@ var (
 	sumPattern   = regexp.MustCompile(`^sum\([A-Za-z0-9_.]{1,64}\)$`)
 	foldRuleTool = func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 	currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+	// checkoutPay matches a browser's pay as planque names its tool: browse_pay, or browse_pay_ and its suffix.
+	checkoutPay = regexp.MustCompile(`^browse_pay(_[a-z0-9]+)?$`)
+	// noticeLang is a rules notice's lang: the language its text is written in, as tafs codes it ("de", "pt-BR", "zh-Hant").
+	noticeLang = regexp.MustCompile(`^[a-z]{2}(-[A-Z][A-Za-z]{1,3})?$`)
 )
+
+// linesOfRules says how to send a rules notice again that carries its rules' words, as notices did before KIFF's lines were
+// drawn on the approval, or nil. A conversation that showed one may send its like.
+func linesOfRules(input json.RawMessage) error {
+	var c struct {
+		Type  string                       `json:"type"`
+		Lines json.RawMessage              `json:"lines"`
+		Rules []map[string]json.RawMessage `json:"rules"`
+	}
+	_ = json.Unmarshal(input, &c)
+	if c.Type != "notice" || c.Lines == nil && !slices.ContainsFunc(c.Rules, func(r map[string]json.RawMessage) bool { return r["line"] != nil }) {
+		return nil
+	}
+	return fmt.Errorf("a rules notice carries no lines: leave out line and lines, and say in text what the taf will do. What runs, what asks and each limit are KIFF's lines, on the approval after it")
+}
 
 // ruleWords checks a rule's title or a limit's per_label: short, one line,
 // and no digit, so it can never carry a figure of its own beside the agreed
@@ -198,7 +209,10 @@ func ruleWords(name, s string) error {
 // checkRules: a rules notice's rules, one per tool. An empty list is the
 // rules of a taf with no tools: nothing is limited, and the owner's Agree
 // names the notice's words, never nothing; it agrees to no tool.
-func checkRules(rules []Rule) error {
+func checkRules(rules []Rule, lang string) error {
+	if lang != "" && !noticeLang.MatchString(lang) {
+		return fmt.Errorf("lang is the language the notice is written in: a tafs language code, such as de or pt-BR")
+	}
 	if len(rules) > MaxRules {
 		return fmt.Errorf("rules has at most %d rules, one per tool", MaxRules)
 	}
@@ -313,9 +327,9 @@ func checkWays(i int, r Rule, name string) error {
 func checkAgrees(agrees string, options []Option) error {
 	if agrees == "" {
 		// An Agree with no notice named agrees to nothing the owner can read: every app draws it as rules that didn't
-		// come through. It's refused here, so the agent shows the notice with its rules and a confirm naming it.
+		// come through.
 		if slices.ContainsFunc(options, func(o Option) bool { return o.Value == Agree }) {
-			return fmt.Errorf("a confirm with an option %q agrees to rules: set agrees to the id of the rules notice (type notice, with rules) shown before it, and show that notice first if it wasn't", Agree)
+			return fmt.Errorf("a confirm has no option with value %q: the approval of their Cards agrees to rules, with its one tap", Agree)
 		}
 		return nil
 	}
