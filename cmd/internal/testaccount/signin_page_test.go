@@ -12,10 +12,11 @@ import (
 )
 
 // openPage is planque's "open tafs" page as server.go's openTmpl writes it
-// for an Android phone's finished sign-in: html/template escapes the link's
+// for an Android phone's finished sign-in, its pictures in it: html/template escapes the link's
 // "&" as "&amp;".
 func openPage(link string) string {
 	return `<!doctype html><html lang="en"><meta charset="utf-8"><title>Signed in · planque</title>` +
+		`<img src="data:image/png;base64,` + strings.Repeat("A", 90<<10) + `" alt="">` +
 		`<h1>Signed in</h1><p>You're signed in to Desk. Open tafs to finish.</p><p><a id="open" href="` +
 		strings.ReplaceAll(link, "&", "&amp;") + `">Open tafs</a></p><script>location.href=document.getElementById("open").href;</script>`
 }

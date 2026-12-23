@@ -278,6 +278,18 @@ func TestSayConnectsItsOwnShopsForALookAlone(t *testing.T) {
 	}
 }
 
+// A shop already signed in to isn't signed in to again: approving it there would pass for a sign-in.
+func TestASignInCardForAShopSignedInToIsNoSignIn(t *testing.T) {
+	const one = "https://one.example.com/mcp"
+	g := testaccount.Grant{Digest: "d1", SignedIn: true}
+	g.Request.Server, g.Request.Kind = one, "mcp"
+	keys := &fakeKeys{grant: g}
+	p := &sayPhone{keys: keys, shops: []string{one}}
+	if ours, err := p.SignInTo(context.Background(), "g"); !ours || err == nil || keys.signedIn != 0 || p.signIns != 0 {
+		t.Fatalf("ours %v, %v, signed in %d, counted %d", ours, err, keys.signedIn, p.signIns)
+	}
+}
+
 // A sign-in card is answered as the app answers it: signed in at the shop, then said, with nothing approved.
 func TestASignInCardIsAnsweredOnceThePersonHasSignedIn(t *testing.T) {
 	g := testaccount.Grant{Digest: "d1"}
