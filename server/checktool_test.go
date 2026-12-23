@@ -197,3 +197,25 @@ func TestALookSaysWhetherTheAppAnswered(t *testing.T) {
 		t.Fatalf("made %v", made)
 	}
 }
+
+// A check's look has to hold the check's list: what it lacks is said in our words and its fields' names, never the app's.
+func TestALookWithACheckSaysWhatItsAnswerLacks(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "inbox")
+	f.server.Schedules.HasTool = tools
+	f.server.Schedules.Probe = func(context.Context, string, string, schedule.Check) (string, error) {
+		return `{"value":[{"id":"1","subject":"the app's own words","receivedDateTime":"2026-12-05T14:00:00Z"}]}`, nil
+	}
+	ask := func(cursor string) map[string]any {
+		code, body := f.do("t1", "POST", "/agents/inbox/check-tool", map[string]any{"tool": "calendar__list_events", "look": true, "items": "emails", "cursor": cursor})
+		f.want(200, code, body, cursor)
+		return body
+	}
+	if b := ask("receivedDateTime"); b["looked"] != true || b["check"] != nil {
+		t.Errorf("a check that reads: %v", b)
+	}
+	b := ask("created")
+	if b["looked"] != false || b["reason"] != "no_cursor_field" || b["refused"] != nil || b["check"] != `the check's items have no "created" field; those that hold a time are "receivedDateTime"` {
+		t.Errorf("a check that can't: %v", b)
+	}
+}

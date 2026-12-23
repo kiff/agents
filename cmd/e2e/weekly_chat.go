@@ -21,7 +21,7 @@ type liveWeeklyChat struct {
 }
 
 func (c *liveWeeklyChat) cloud() *client {
-	return &client{Base: strings.TrimRight(c.t.cfg.cloud, "/"), HTTP: c.t.hc, Auth: bearerAuth(c.t.cfg.session)}
+	return &client{Base: strings.TrimRight(c.t.cfg.cloud, "/"), HTTP: c.t.hc, Auth: c.t.cfg.asPerson}
 }
 
 // coachOf is the account's Coach on tafs cloud.

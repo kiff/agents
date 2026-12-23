@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiff/agents/attach"
+	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/tool/kiff"
 )
 
@@ -60,6 +62,34 @@ func TestAToolsImagesComeWithItsText(t *testing.T) {
 	for range kiff.MaxImages {
 		content = append(content, map[string]any{"type": "image", "data": b64(photo), "mimeType": "image/jpeg"})
 	}
+	got := calledWith(t, content)
+	if len(got.Images) != kiff.MaxImages || got.Images[0].MediaType != "image/png" || !bytes.Equal(got.Images[0].Bytes, shot) || got.Images[1].MediaType != "image/jpeg" {
+		kept := make([]string, len(got.Images))
+		for i, img := range got.Images {
+			kept[i] = fmt.Sprintf("%s (%d bytes)", img.MediaType, len(img.Bytes))
+		}
+		t.Fatalf("images kept: %v", kept)
+	}
+	for _, line := range []string{"Tapped Run now", "[an image the tool sent that couldn't be read]", "an image of 3001×1 pixels, over the 3000 a side",
+		"over the 1048576 a tool's image may be", "[more than 4 images: the rest left out]", "[4 image(s) with this answer, for this run only: not kept once it pauses]"} {
+		if !strings.Contains(got.Text, line) {
+			t.Errorf("text %q is missing %q", got.Text, line)
+		}
+	}
+	// Not base64, an unchecked type, cut short, a PNG sent as a JPEG, a header alone: each says so.
+	if n := strings.Count(got.Text, "couldn't be read"); n != 5 {
+		t.Errorf("%d bad images said so, want 5: %q", n, got.Text)
+	}
+	// The recorded form never carries them, only the line that they were there.
+	rec, _ := json.Marshal(got)
+	if strings.Contains(string(rec), b64(shot)) || strings.Contains(string(rec), `"images"`) || strings.Contains(string(rec), `"Images"`) {
+		t.Fatalf("recorded: %.300s", rec)
+	}
+}
+
+// calledWith is what a call answers when the gateway's tool gives content.
+func calledWith(t *testing.T, content []any) tool.Result {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var msg struct {
 			ID     *int64 `json:"id"`
@@ -93,26 +123,31 @@ func TestAToolsImagesComeWithItsText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Images) != kiff.MaxImages || got.Images[0].MediaType != "image/png" || !bytes.Equal(got.Images[0].Bytes, shot) || got.Images[1].MediaType != "image/jpeg" {
-		kept := make([]string, len(got.Images))
-		for i, img := range got.Images {
-			kept[i] = fmt.Sprintf("%s (%d bytes)", img.MediaType, len(img.Bytes))
+	return got
+}
+
+// A file a call gave comes as MCP embeds one: its name out of the uri, its bytes for the run to keep and read. One that
+// came damaged, and one past what a call gives, are lines saying so.
+func TestAToolsFilesComeWithItsText(t *testing.T) {
+	block := func(uri, blob string) any {
+		return map[string]any{"type": "resource", "resource": map[string]any{"uri": uri, "mimeType": "application/pdf", "blob": blob}}
+	}
+	b64 := base64.StdEncoding.EncodeToString([]byte("%PDF-1.7"))
+	content := []any{map[string]any{"type": "text", "text": "Downloaded"}, block("attachment:re%C3%A7u%201.pdf", b64), block("attachment:bad.pdf", "not base64!"),
+		map[string]any{"type": "resource", "resource": map[string]any{"uri": "attachment:note.txt", "text": "a note"}}}
+	for i := range attach.MaxPerMessage {
+		content = append(content, block(fmt.Sprintf("attachment:%d.pdf", i), b64))
+	}
+	r := calledWith(t, content)
+	if len(r.Files) != attach.MaxPerMessage || r.Files[0].Name != "reçu 1.pdf" || r.Files[0].MediaType != "application/pdf" || string(r.Files[0].Bytes) != "%PDF-1.7" {
+		t.Fatalf("files: %+v", r.Files)
+	}
+	for _, want := range []string{"Downloaded", "a note", "[bad.pdf: a file this call gave, which can't be read: it came damaged]", "4.pdf: a file this call gave, not opened"} {
+		if !strings.Contains(r.Text, want) {
+			t.Errorf("no %q in %s", want, r.Text)
 		}
-		t.Fatalf("images kept: %v", kept)
 	}
-	for _, line := range []string{"Tapped Run now", "[an image the tool sent that couldn't be read]", "an image of 3001×1 pixels, over the 3000 a side",
-		"over the 1048576 a tool's image may be", "[more than 4 images: the rest left out]", "[4 image(s) with this answer, for this run only: not kept once it pauses]"} {
-		if !strings.Contains(got.Text, line) {
-			t.Errorf("text %q is missing %q", got.Text, line)
-		}
-	}
-	// Not base64, an unchecked type, cut short, a PNG sent as a JPEG, a header alone: each says so.
-	if n := strings.Count(got.Text, "couldn't be read"); n != 5 {
-		t.Errorf("%d bad images said so, want 5: %q", n, got.Text)
-	}
-	// The recorded form never carries them, only the line that they were there.
-	rec, _ := json.Marshal(got)
-	if strings.Contains(string(rec), b64(shot)) || strings.Contains(string(rec), `"images"`) || strings.Contains(string(rec), `"Images"`) {
-		t.Fatalf("recorded: %.300s", rec)
+	if recorded, _ := json.Marshal(r); bytes.Contains(recorded, []byte("JVBER")) {
+		t.Errorf("the recorded result holds the file: %s", recorded)
 	}
 }
