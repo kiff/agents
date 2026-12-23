@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/kiff/agents/tool/planque"
@@ -29,7 +30,7 @@ func TestAnAppsCardIsItsSignInAndItsToolsWaitForTheDraft(t *testing.T) {
 			`{"id":"grt_1","status":"pending","declared":true,"request":{"kind":"api_key","tools":[{"tool":"PAY"}]}}`, ""},
 		"tools set that no draft can name": {`{"action":"tools","grant":"grt_1","tools":[{"tool":"PAY","title":"Take a payment"}]}`,
 			`{"id":"grt_1","status":"pending","signed_in":true,"request":{"tools":[{"tool":"PAY"}]}}`, ""},
-		"signed in": {`{"action":"status","grant":"grt_1"}`, `{"id":"grt_1","status":"listed","signed_in":true,"request":{"tools":[]}}`, ""},
+		"signed in": {`{"action":"status","grant":"grt_1"}`, `{"id":"grt_1","status":"listed","signed_in":true,"request":{"tools":[]}}`, planque.ToItsTools},
 		"connected": {`{"action":"status","grant":"grt_1"}`, `{"id":"grt_1","status":"connected","signed_in":true,"request":{"tools":[{"tool":"PAY"}]}}`, ""},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,5 +43,9 @@ func TestAnAppsCardIsItsSignInAndItsToolsWaitForTheDraft(t *testing.T) {
 		if err := json.Unmarshal([]byte(text), &got); err != nil || isErr || got.ID != "grt_1" || got.Next != c.next {
 			t.Errorf("%s: next %q, want %q (%s)", name, got.Next, c.next, text)
 		}
+	}
+	// And an answer with no next is an approval's only while it's pending: a connected one waits for nobody.
+	if d := planque.New("https://planque.example", "tnt_1", "k_setup", nil).Spec().Description; !strings.Contains(d, "A pending one with none waits for the owner's approval") {
+		t.Errorf("what an answer without next means isn't said of a pending one alone")
 	}
 }

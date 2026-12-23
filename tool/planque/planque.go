@@ -131,7 +131,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`e.g. {"tool":"post_reply","title":"Reply to a ticket","resource_argument":"ticket","fixed_arguments":{"workspace":"w_1"},` +
 			`"arguments":{"ticket":{"path":"ticket","type":"string","required":true},"body":{"path":"body","type":"string","required":true}}} ` +
 			"pins the workspace and makes the ticket and the reply required, so no reply leaves them out or goes elsewhere. " +
-			"Each answer is the grant's id, status and the text the owner will read (each tool by its title; its exact terms are under Details). Asking grants nothing. An answer with next says what follows it; one with none waits for the owner's approval: show it with the grant id. " +
+			"Each answer is the grant's id, status and the text the owner will read (each tool by its title; its exact terms are under Details). Asking grants nothing. An answer with next says what follows it. A pending one with none waits for the owner's approval: show it with the grant id. " +
 			"setup_reads: true, on a read-only tool, lets you read it yourself once the owner approved it: read {grant, tool, arguments}, with the name the grant lists. " +
 			"A setup read KIFF refuses as closed on your reader Card opens only on the owner's approval, here: tell them what you couldn't look at, and only if they say yes, reads_again {grant, setup_reads} asks for it on the connected grant (nothing else changes), then show {type: \"approval\", grant}. " +
 			"A first request that connects first takes your setup reads: request {entry, setup_reads} or {server, tools: [], setup_reads}, by the vendor's tool names, approved with the sign-in and connected once signed in (checked against what it lists), so no second approval; with tools at once, a key or reuse, they go on the tools. " +
@@ -924,9 +924,11 @@ type grantView struct {
 	Next string `json:"next,omitempty"`
 }
 
-// ToTheDraft and ToTheSignIn are what follows a connection that a draft's one approval can carry, and one its owner hasn't
-// signed in to. Any other that waits (a key, a browser) is approved by itself, and its answer says nothing here.
+// ToTheDraft, ToTheSignIn and ToItsTools are what follows a connection that a draft's one approval can carry, one its owner
+// hasn't signed in to, and one they just did. Any other that's pending (a key, a browser) is approved by itself, and its
+// answer says nothing here.
 const (
+	ToItsTools = "Signed in. Show the owner nothing for it: choose its tools from catalog {grant} and set them with tools {grant, tools}."
 	ToTheDraft = "Show no approval for it. Once every app the job needs is signed in with its tools set, draft the taf's Cards over them (kiff_draft submit): " +
 		"its answer names what the owner approves, once for the whole job."
 	ToTheSignIn = "Show approval {grant}, with no draft: its button opens the app's own sign-in, and it gives the taf nothing yet. An app each has one, and those of a job go together."
@@ -965,6 +967,8 @@ func nextStep(raw []byte) string {
 	switch {
 	case len(g.JobConnection) > 0 && string(g.JobConnection) != "null":
 		return ToTheDraft
+	case g.Status == "listed":
+		return ToItsTools
 	case g.Status == "pending" && !g.SignedIn && !given:
 		return ToTheSignIn
 	}
