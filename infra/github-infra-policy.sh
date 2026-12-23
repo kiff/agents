@@ -48,7 +48,7 @@ POLICY
 # infra_role_policy REGION ACCOUNT REPORTS ATTACHMENTS prints the Infra
 # workflow's own policy: what infra/aws.sh does, on agents' own names alone.
 #
-# Its IAM is the six roles infra/aws.sh makes, by exact name, and each one
+# Its IAM is the four roles infra/aws.sh makes, by exact name, and each one
 # made, or its policy written, only while it carries the boundary above; the
 # boundary itself can only be read. A run can't change a role's trust (a
 # person does: infra/aws.sh leaves an unchanged trust alone), remove or
@@ -60,7 +60,7 @@ POLICY
 infra_role_policy() {
   local region=$1 account=$2 reports=$3 attachments=$4
   local role="arn:aws:iam::$account:role"
-  local roles="\"$role/agents-lambda\",\"$role/agents-kiffalerts\",\"$role/agents-scheduler\",\"$role/agents-github-deploy\",\"$role/agents-github-eval\",\"$role/agents-github-eval-branches\""
+  local roles="\"$role/agents-lambda\",\"$role/agents-kiffalerts\",\"$role/agents-scheduler\",\"$role/agents-github-deploy\""
   local boundary="arn:aws:iam::$account:policy/agents-boundary"
   local fns="\"arn:aws:lambda:$region:$account:function:agents\",\"arn:aws:lambda:$region:$account:function:agents-kiffalerts\""
   cat <<POLICY

@@ -127,3 +127,15 @@ func jsonList(v any) []map[string]any {
 	}
 	return out
 }
+
+// draftVersion is the version KIFF shows for draft now: the one an
+// approval is asked at, as an app sends the version it read.
+func (t *test) draftVersion(ctx context.Context, draft string) (string, error) {
+	d, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(draft), nil)
+	if err != nil || d.Err() != nil {
+		return "", fmt.Errorf("reading the draft %s: %v %v", draft, err, d.Err())
+	}
+	version, _ := d.Body["version"].(string)
+	t.keepView(draft, d.Body)
+	return version, nil
+}

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -240,3 +241,7 @@ func (p liveWeeklyPhone) ApproveConnect(ctx context.Context, grant string, body 
 	}
 	return status, nil
 }
+
+// suffixed is a catalog tool's name as planque gives it a taf: the name, or
+// the name and "_" and four letters or digits of the grant.
+var suffixed = regexp.MustCompile(`^_[a-z0-9]{4}$`)
