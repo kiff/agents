@@ -45,10 +45,13 @@ type weeklyLine struct{ From, Text string }
 
 // weeklyThreadCard is one card in the chat, and whether it's answered.
 type weeklyThreadCard struct {
-	Session  string
-	Card     component
-	Tools    []string
-	Signs    *bool
+	Session string
+	Card    component
+	Tools   []string
+	Signs   *bool
+	// NoButton says there's nothing to sign on the card now (signs.takes "none"): often it's drawn before its
+	// connections could be read, and a later read has the button.
+	NoButton bool
 	Answered bool
 	// TafID is the finished taf's own id, once tafs cloud has set it up: what every route of it takes. The card's
 	// taf.agent is its name at KIFF, which none does.
@@ -96,6 +99,8 @@ type weeklyResult struct {
 	// TurnedDown are tafs cloud's reasons for each card that failed at the
 	// person's tap, before anything was signed. Coach heard them too.
 	TurnedDown []string
+	// Late is how many times a card was read again because it had nothing to sign yet.
+	Late int
 	// Told is what the person's answer to a suggestion met, when they had one.
 	Told sayTold
 }
@@ -129,10 +134,11 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 	inWords := map[string]bool{} // the yes-or-no cards answered in the person's words
 	given := map[string]string{} // the cards answered, by what they were then
 	for r.Turns = 1; r.Turns <= f.MaxTurn; r.Turns++ {
-		th, err := settled(ctx, chat, session, wait)
+		th, late, err := signable(ctx, chat, session, wait)
 		if err != nil {
 			return r, err
 		}
+		r.Late += late
 		r.Chat = th
 		if r.Spent = th.Spent; r.Spent >= limit {
 			return r, fmt.Errorf("%w: US$%.2f spent of US$%.2f", errCostCap, float64(r.Spent)/1e6, f.CapUSD)
@@ -308,6 +314,26 @@ func (c weeklyThreadCard) shown(th weeklyThread) string {
 func (th weeklyThread) unheard() bool {
 	return (len(th.Said) == 0 || th.Said[len(th.Said)-1].From == "owner") &&
 		!slices.ContainsFunc(th.Cards, func(c weeklyThreadCard) bool { return !c.Answered })
+}
+
+// buttonReads is how many times in a row a card with nothing to sign is read
+// again before it's tapped as it is: tafs cloud then answers it with no step.
+const buttonReads = 12
+
+// signable is the chat once Coach has stopped, and once no open approval is
+// still drawn without its button, and how many reads that took. A person can't
+// sign such a card either: the app reads the chat again, and the button comes.
+func signable(ctx context.Context, chat weeklyChat, session string, wait func(context.Context) error) (weeklyThread, int, error) {
+	th, err := settled(ctx, chat, session, wait)
+	for late := 0; ; late++ {
+		if err != nil || late >= buttonReads || !slices.ContainsFunc(th.Cards, func(c weeklyThreadCard) bool { return c.NoButton && c.toRead(session) }) {
+			return th, late, err
+		}
+		if err := wait(ctx); err != nil {
+			return th, late, err
+		}
+		th, err = settled(ctx, chat, session, wait)
+	}
 }
 
 // startReads is how many reads in a row an unheard message is given to start.

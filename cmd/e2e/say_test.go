@@ -369,6 +369,38 @@ func TestTwoCardsOfOneTurnAreEachAnsweredOnce(t *testing.T) {
 	}
 }
 
+// A card drawn before its connections could be read has nothing to sign yet. A person waits for its button, and so does
+// the run. One that never gets a button is tapped as it is, since tafs cloud answers that tap by itself.
+func TestACardWithNoButtonYetIsReadAgain(t *testing.T) {
+	bare, ready := card("approval", "a1"), card("approval", "a1")
+	bare.Card.Draft, ready.Card.Draft = "dr1", "dr1"
+	bare.NoButton = true
+	shown := func(c weeklyThreadCard) weeklyThread {
+		return weeklyThread{Said: coachAsks.Said, Cards: []weeklyThreadCard{c}}
+	}
+	done := weeklyThread{Cards: []weeklyThreadCard{card("result", "r1")}}
+	never := slices.Repeat([]weeklyThread{shown(bare)}, buttonReads+1)
+	for name, c := range map[string]struct {
+		threads []weeklyThread
+		late    int
+	}{
+		"its button comes at the third read": {[]weeklyThread{shown(bare), shown(bare), shown(ready), done}, 2},
+		"its button never comes":             {append(never, done), buttonReads},
+	} {
+		chat := &fakeChat{threads: c.threads}
+		cloud := &fakeTafsCloud{approval: weeklyDecision{Outcome: "answered", Answer: "already approved"}}
+		f := weeklyFamily{Ask: "Take my deposits.", Job: func([]weeklyTool) bool { return true }, CapUSD: 1, MaxTurn: 3, InWords: true}
+		r, err := driveCoach(context.Background(), chat, cloud, &fakeWeeklyPhone{version: "v1"}, f, "t1", noWait)
+		if err != nil || r.Late != c.late || len(r.Approvals) != 1 {
+			t.Errorf("%s: read again %d times, approved %v, %v", name, r.Late, r.Approvals, err)
+		}
+	}
+	th, err := threadOf([]byte(`{"messages":[],"components":[{"session":"s","component":{"type":"approval","id":"a","signs":{"card":false,"takes":"none"}}},{"session":"s","component":{"type":"approval","id":"b","signs":{"card":true,"takes":"critical"}}}]}`))
+	if err != nil || len(th.Cards) != 2 || !th.Cards[0].NoButton || th.Cards[1].NoButton {
+		t.Errorf("the mark as tafs cloud serves it: %+v, %v", th.Cards, err)
+	}
+}
+
 // turnsDown is tafs cloud turning the first card down at the tap.
 type turnsDown struct {
 	fakeTafsCloud
