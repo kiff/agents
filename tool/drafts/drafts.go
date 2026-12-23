@@ -334,7 +334,9 @@ func (t *Tool) Spec() model.ToolSpec {
 			`and one that opens a delete with no total of the owner's carries {quantity: \"count\", limit: 0, window: \"calendar_day\"} and on_exceed \"owner\", so each delete asks. Totals are [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
 			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
 			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one)}], ` +
-			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\"}. ` +
+			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\", ` +
+			`hold_expiry?: how long a call held for the owner waits for their answer before it's refused, such as \"8h\", where this job needs another wait than KIFF's own, longer when they may be away ` +
+			`or shorter when a late yes would do harm. Left out, KIFF writes its own on a new Card, and a changed Card keeps the one it has; the Card's lines say which}. ` +
 			`on_exceed is the Card's one answer past any of its limits: it goes on the Card, never in a grant, a per_action_max or a total. ` +
 			`Where the agreed rules ask past one figure and refuse past another, those are two Cards on the same action: ` +
 			`one with on_exceed \"owner\" and the figures that ask, one with on_exceed \"refuse\" and the figures that refuse. ` +
