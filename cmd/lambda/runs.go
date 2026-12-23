@@ -636,14 +636,15 @@ func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c sch
 	}
 	if res.IsError || (res.State != "" && res.State != tool.StateForwarded) {
 		vendor := ""
-		if res.IsError && (res.State == "" || res.State == tool.StateForwarded) {
+		app := res.IsError && (res.State == "" || res.State == tool.StateForwarded)
+		if app {
 			vendor = schedule.VendorAnswer(res.Text)
 		}
 		msg := res.State
 		if vendor != "" {
 			msg += ", the app answered " + vendor
 		}
-		return "", &schedule.CheckError{Reason: schedule.ReasonReadNotMade, Vendor: vendor,
+		return "", &schedule.CheckError{Reason: schedule.ReasonReadNotMade, Vendor: vendor, App: app,
 			Err: fmt.Errorf("lambda: the check's read %s wasn't made: %s", c.Tool, msg)}
 	}
 	return res.Text, nil

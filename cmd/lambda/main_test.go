@@ -430,7 +430,7 @@ func TestProbeTakesAForwardedRead(t *testing.T) {
 		list.res = &res
 		_, err := probe(ctx, b, "t1", "disputes", check)
 		var ce *schedule.CheckError
-		if !errors.As(err, &ce) || ce.Reason != schedule.ReasonReadNotMade {
+		if !errors.As(err, &ce) || ce.Reason != schedule.ReasonReadNotMade || ce.App != res.IsError {
 			t.Fatalf("%+v: %v", res, err)
 		}
 	}

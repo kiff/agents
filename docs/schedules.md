@@ -192,9 +192,10 @@ A check's read is asked before it's set, from the same list a firing reads with
 - **With `look: true` and `arguments?`** it makes that read too, once, through the
   agent's own Card and without the model: a new taf's first look, so whoever set it
   up hears whether its app answers. `{tool, looked: true}`, or `{tool, looked: false,
-  reason, vendor?}`: `reason` is one of the reasons above, `halted`, or `not_looked`
+  reason, refused?, vendor?}`: `reason` is one of the reasons above, `halted`, or `not_looked`
   when KIFF doesn't make this read before the taf's Start, so nobody knows yet how the
-  app answers. `vendor` is how the app refused it, such as `400 FAILED_PRECONDITION`.
+  app answers. `refused: true` says the read went out and an error came back, and
+  `vendor` which, when it gave one, such as `400 FAILED_PRECONDITION`.
   What the app answered never comes back. A new taf's hand-over names the read
   (`taf.look`), unless it has a check, which is that read.
 - **An update that sets a check to another read** (or moves the schedule to

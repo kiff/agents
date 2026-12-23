@@ -1403,9 +1403,9 @@ type checkToolBody struct {
 // code is no_tool or not_a_read when it surely hasn't; 200 {tool, checked: false} when the list
 // couldn't be read now. tafs cloud asks it with a version's check before that version goes live.
 //
-// With look, the read is made: 200 {tool, looked: true} when the app answered, or {tool, looked: false, reason, vendor?},
+// With look, the read is made: 200 {tool, looked: true} when the app answered, or {tool, looked: false, reason, refused?, vendor?},
 // where reason is a CheckReason (not_looked: KIFF doesn't make this one before the taf's Start, so how the app answers
-// isn't known) and vendor how the app refused it ("400 FAILED_PRECONDITION"). What it answered never comes back.
+// isn't known), refused that the app's side answered with an error, and vendor how ("400 FAILED_PRECONDITION"). What it answered never comes back.
 func (s *Server) checkTool(ctx context.Context, c Caller, r *http.Request) (int, any, error) {
 	var body checkToolBody
 	dec := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
@@ -1448,6 +1448,9 @@ func looked(tool string, err error) map[string]any {
 	case err == nil:
 	case errors.As(err, &ce):
 		out["reason"] = string(ce.Reason)
+		if ce.App {
+			out["refused"] = true
+		}
 		if ce.Vendor != "" {
 			out["vendor"] = ce.Vendor
 		}

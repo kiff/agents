@@ -164,17 +164,19 @@ func TestALookSaysWhetherTheAppAnswered(t *testing.T) {
 	for _, c := range []struct {
 		err            error
 		reason, vendor any
+		refused        any
 	}{
-		{&schedule.CheckError{Reason: schedule.ReasonReadNotMade, Vendor: "400 FAILED_PRECONDITION", Err: errors.New("the app's own words")}, "read_not_made", "400 FAILED_PRECONDITION"},
-		{&schedule.CheckError{Reason: schedule.ReasonNotLooked, Err: errors.New("waits")}, "not_looked", nil},
-		{schedule.ErrHalted, "halted", nil},
-		{schedule.ErrSwitching, "not_looked", nil},
-		{errors.New("the app's own words"), "read_failed", nil},
+		{&schedule.CheckError{Reason: schedule.ReasonReadNotMade, Vendor: "400 FAILED_PRECONDITION", App: true, Err: errors.New("the app's own words")}, "read_not_made", "400 FAILED_PRECONDITION", true},
+		{&schedule.CheckError{Reason: schedule.ReasonReadNotMade, Err: errors.New("held")}, "read_not_made", nil, nil},
+		{&schedule.CheckError{Reason: schedule.ReasonNotLooked, Err: errors.New("waits")}, "not_looked", nil, nil},
+		{schedule.ErrHalted, "halted", nil, nil},
+		{schedule.ErrSwitching, "not_looked", nil, nil},
+		{errors.New("the app's own words"), "read_failed", nil, nil},
 	} {
 		fails = c.err
 		code, body = ask(look)
 		f.want(200, code, body, "a look that failed")
-		if body["looked"] != false || body["reason"] != c.reason || body["vendor"] != c.vendor {
+		if body["looked"] != false || body["reason"] != c.reason || body["vendor"] != c.vendor || body["refused"] != c.refused {
 			t.Fatalf("%v: %v", c.err, body)
 		}
 		if b, _ := json.Marshal(body); strings.Contains(string(b), "own words") {

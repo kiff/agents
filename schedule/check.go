@@ -203,6 +203,9 @@ type CheckError struct {
 	// ("400 FAILED_PRECONDITION"); empty when the read never reached the app or the answer gives
 	// neither.
 	Vendor string
+	// App says the read went out and what answered was an error: the app's side refused it, whether or
+	// not it gave a status. Unset when KIFF held or refused the read, or it wasn't made.
+	App bool
 }
 
 func (e *CheckError) Error() string { return e.Err.Error() }
