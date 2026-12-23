@@ -600,7 +600,7 @@ role "$EVAL_ROLE" "$(cat <<EOF
 EOF
 )"
 # On the test stack the Eval reads which commit its agents function runs from
-# that function's commit tag (infra/eval-deployed.sh), so its role may also
+# that function's commit tag, so its role may also
 # list that one function's tags, and nothing else of it (not its settings or
 # code). Production's reads it from the deploy runs.
 EVAL_READS=""
@@ -656,8 +656,7 @@ say "checked: notify URL, attachments bucket and run grants are as expected"
 
 # The Bedrock backup (model/bedrock, cmd/lambda's sourceConfig): permission for
 # the API function to call Claude through the EU inference profiles, and
-# nothing broader. Main's Eval role gets it from infra/eval-bedrock.sh alone,
-# and the branches' Eval role never: a branch's Eval stays on the Claude API.
+# nothing broader. No other role gets it from here.
 # Off unless AGENTS_BEDROCK=on, so running this script turns nothing on by
 # itself; the function's own settings
 # (AGENTS_MODEL_SOURCE, AGENTS_BEDROCK_FALLBACK, AGENTS_BEDROCK_DAILY_USD)
@@ -666,7 +665,7 @@ say "checked: notify URL, attachments bucket and run grants are as expected"
 if [ "${AGENTS_BEDROCK:-}" = "on" ]; then
   bedrock_policy=$(bedrock_policy "$REGION" "$ACCOUNT")
   aws iam put-role-policy --role-name "$ROLE" --policy-name bedrock-backup --policy-document "$bedrock_policy"
-  say "Bedrock backup: $ROLE may call the eu. Claude profiles (main's Eval role: infra/eval-bedrock.sh)"
+  say "Bedrock backup: $ROLE may call the eu. Claude profiles"
 fi
 
 echo "api:    $(aws lambda get-function-url-config --function-name "$FN" --query FunctionUrl)"

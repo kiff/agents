@@ -5,10 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -92,87 +89,5 @@ func TestArchiveTakesOneTafByItsPrefixAndReadsItBack(t *testing.T) {
 	}
 	if err := archiveAgent(ctx, kiffc, "agt_stay", &out); err == nil || !strings.Contains(err.Error(), "still in the test account's access") {
 		t.Fatalf("a taf still there after its archive was taken as done: %v", err)
-	}
-}
-
-// Every step of the Eval that runs a model stops on its own limit, and those
-// limits fit inside the job's: a stuck suite fails its step, and the sweep
-// and the report after it still run.
-func TestEachEvalSuiteStopsOnItsOwnLimit(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
-	// The eval job's own block: another job (scheduled-on-bedrock) may come first, with a limit of its own.
-	if _, job, ok := strings.Cut(s, "\n  eval:\n"); ok {
-		s = job
-	} else {
-		t.Fatal("eval.yml has no eval job")
-	}
-	limit := func(block string) int {
-		for _, l := range strings.Split(block, "\n") {
-			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "timeout-minutes:"); ok {
-				v = strings.TrimSpace(v)
-				n, err := strconv.Atoi(v)
-				if err != nil {
-					t.Fatalf("timeout-minutes %q", v)
-				}
-				return n
-			}
-		}
-		return 0
-	}
-	steps := strings.Split(s, "\n      - ")
-	job := limit(steps[0])
-	sum, suites := 0, 0
-	for _, step := range steps[1:] {
-		if !strings.Contains(step, "ANTHROPIC_API_KEY") {
-			continue
-		}
-		suites++
-		name, _, _ := strings.Cut(step, "\n")
-		n := limit(step)
-		if n == 0 {
-			t.Errorf("%s has no limit of its own", name)
-		}
-		sum += n
-	}
-	if suites < 5 {
-		t.Fatalf("%d steps run a model, want the 5 suites at least", suites)
-	}
-	// Ten minutes for the checkout, the definitions, the sweep and the report.
-	if job < sum+10 {
-		t.Fatalf("the job's limit (%d) doesn't leave the sweep room after the suites' (%d in all)", job, sum)
-	}
-}
-
-// Every step that runs a model comes right after fresh AWS credentials: the
-// Eval role's sessions last an hour, a full Eval much longer, so a step that
-// shared the one before's session could run out of it partway through and
-// fail as an AWS error rather than on its own limit.
-func TestEachModelStepGetsFreshCredentialsFirst(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "eval.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, job, ok := strings.Cut(string(b), "\n  eval:\n")
-	if !ok {
-		t.Fatal("eval.yml has no eval job")
-	}
-	steps := strings.Split(job, "\n      - ")
-	suites := 0
-	for i := 1; i < len(steps); i++ {
-		if !strings.Contains(steps[i], "ANTHROPIC_API_KEY") {
-			continue
-		}
-		suites++
-		name, _, _ := strings.Cut(steps[i], "\n")
-		if !strings.HasPrefix(steps[i-1], "uses: aws-actions/configure-aws-credentials@") {
-			t.Errorf("%s: the step before it doesn't refresh the AWS credentials", name)
-		}
-	}
-	if suites < 5 {
-		t.Fatalf("%d steps run a model, want the 5 suites at least", suites)
 	}
 }

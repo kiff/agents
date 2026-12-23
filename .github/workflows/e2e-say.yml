@@ -16,11 +16,9 @@ on:
 permissions:
   contents: read
   id-token: write
-  actions: read
-# The same group as E2E and the Eval: they share the setup agent and its grants.
-# e2e-enrol and e2e-eval-cards use the same session in groups of their own, so they
-# don't push out a queued Eval. Neither starts Coach nor asks for a connection, so
-# neither can put an ask of its own before this run's phone.
+# The same group as the proofs: they share the setup agent and its grants.
+# e2e-enrol uses the same session in a group of its own; it neither starts Coach
+# nor asks for a connection, so it can't put an ask before this run's phone.
 concurrency:
   group: test-account-2
   cancel-in-progress: false
@@ -37,13 +35,6 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: No Eval is running
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow eval.yml --json status --jq '[.[] | select(.status != "completed")] | length')
-          [ "$n" = 0 ] || { echo "an Eval is running or queued: the test account changes never during one; dispatch again after it" >&2; exit 1; }
       - name: The sentence, to the signature and after
         env:
           E2E_STACK: test
