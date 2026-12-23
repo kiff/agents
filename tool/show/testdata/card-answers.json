@@ -1,0 +1,7 @@
+{
+  "about": "Every answer kiff/agents takes to a card whose answer is a word: the words that stand alone, and the ones a reason follows, never empty and at most why_max characters. tafs cloud sends nothing else: what Coach should know besides goes to Coach another way, since an answer with more in it is refused and the person's yes is lost. kiff/agents keeps the same file as tool/show/testdata/card-answers.json, read by the check that takes the answers (tool/show/answer.go); here the tests' stand-in for kiff/agents reads it (runtime/test/fakes.ts).",
+  "why_max": 2000,
+  "approval": {"alone": ["approved", "declined"], "with_why": ["already approved:", "failed:"]},
+  "sign_in": {"alone": ["signed in", "not now"], "with_why": ["failed:"]},
+  "drive": {"alone": ["approved: the drive is on", "declined"], "with_why": []}
+}

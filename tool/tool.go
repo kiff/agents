@@ -6,12 +6,14 @@
 package tool
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -393,6 +395,91 @@ func ClassOf(t Tool) string {
 		t = u.Unwrap()
 	}
 	return ""
+}
+
+// Fact is one thing a tool's call does, as KIFF lists it from its record
+// (dev.kiff/does), and the arguments that carry it: a call has the fact only
+// when it sends one of By, or always when By is empty. Making a file lets
+// nobody in, unless the call names a shared folder to put it in.
+type Fact struct {
+	Fact string   `json:"fact"`
+	By   []string `json:"by"`
+}
+
+// The facts KIFF lists. Any other word is one this runtime doesn't know.
+const (
+	FactReads    = "read"      // it changes nothing
+	FactPlain    = "plain"     // it changes something that can be put back
+	FactTakesOut = "takes_out" // it removes, or writes over, what was there
+)
+
+// In says whether a call of a tool with this input schema has the fact. An
+// input that can't be read has it. So does every call of a tool whose own
+// fields lack one of By: KIFF names an argument as the vendor does, and a
+// connection may rename it, fix it out of sight or put it inside another, so
+// the input can't say it isn't sent.
+func (f Fact) In(schema, input json.RawMessage) bool {
+	if len(f.By) == 0 {
+		return true
+	}
+	var own struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if json.Unmarshal(schema, &own) != nil {
+		return true
+	}
+	for _, by := range f.By {
+		if _, ok := own.Properties[by]; !ok {
+			return true
+		}
+	}
+	// Key by key, not into a map: a vendor may read a key in another case, or
+	// the first of two where a map keeps the last.
+	d := json.NewDecoder(bytes.NewReader(input))
+	if open, err := d.Token(); err != nil || open != json.Delim('{') {
+		return true
+	}
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return true
+		}
+		var v json.RawMessage
+		if d.Decode(&v) != nil {
+			return true
+		}
+		name, _ := key.(string)
+		if string(v) != "null" && slices.ContainsFunc(f.By, func(by string) bool { return strings.EqualFold(by, name) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// Doer is a gateway tool that says what its calls do, as KIFF lists it from
+// its record of the approved connection tool, never from the tool server or
+// the model. None means KIFF lists nothing (an older KIFF).
+type Doer interface {
+	KIFFDoes() []Fact
+}
+
+// DoesOf is what t's calls do as KIFF lists it (Doer), read through every
+// wrapper (Unwrapper); none when it lists nothing, or t isn't a gateway tool.
+func DoesOf(t Tool) []Fact {
+	if t == nil || !t.Gateway() {
+		return nil
+	}
+	for t != nil {
+		if d, ok := t.(Doer); ok {
+			return d.KIFFDoes()
+		}
+		u, ok := t.(Unwrapper)
+		if !ok {
+			return nil
+		}
+		t = u.Unwrap()
+	}
+	return nil
 }
 
 // ErrNotSent means a call was not sent, and no vendor saw it: an adapter's

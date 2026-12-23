@@ -19,22 +19,17 @@ func stackSh(t *testing.T, env []string, line string) (string, bool) {
 	return strings.TrimSpace(string(out)), err == nil
 }
 
-// Production's three GitHub roles keep exactly the subjects they had: main for
-// the deploy and eval roles, pushed branches for the branch role. None trusts
-// an environment, so a run in the test environment can't take one.
-func TestProductionSubjectsAreUnchanged(t *testing.T) {
+// Production's three GitHub roles: the deploy's trusts the environment a person opens, and it alone; the eval role trusts
+// main and the branch role pushed branches, as before, and no environment, so a run in the test one can't take either.
+func TestProductionSubjects(t *testing.T) {
 	want := map[string]string{
-		"deploy":        "ref:refs/heads/main",
+		"deploy":        "environment:production",
 		"eval":          "ref:refs/heads/main",
 		"eval-branches": "ref:refs/heads/*",
 	}
 	for role, sub := range want {
-		got, ok := stackSh(t, nil, "github_subject production "+role)
-		if !ok || got != sub {
+		if got, ok := stackSh(t, nil, "github_subject production "+role); !ok || got != sub {
 			t.Errorf("production %s: got %q (ok %v), want %q", role, got, ok, sub)
-		}
-		if strings.Contains(got, "environment:") {
-			t.Errorf("production %s trusts an environment: %q", role, got)
 		}
 	}
 }
@@ -266,5 +261,19 @@ func TestEvalDeployedReadsTheTagWithListTags(t *testing.T) {
 	}
 	if strings.Contains(s, "aws lambda get-function ") {
 		t.Error("eval-deployed.sh still calls get-function, which the test eval role may not")
+	}
+}
+
+// Production's deploy waits for its environment's reviewer, and its role trusts that environment alone: the workflow and
+// the trust say the same, or a merge would either deploy by itself or never.
+func TestProductionDeploysBehindItsEnvironment(t *testing.T) {
+	b, err := os.ReadFile("../.github/workflows/deploy.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, job, ok := strings.Cut(string(b), "\n  deploy:\n")
+	got, trusted := stackSh(t, nil, "github_subject production deploy")
+	if !ok || !trusted || !strings.Contains(job, "\n    "+strings.Replace(got, ":", ": ", 1)+"\n") {
+		t.Fatalf("the deploy job doesn't run in %q", got)
 	}
 }

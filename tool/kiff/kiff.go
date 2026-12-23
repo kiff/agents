@@ -165,7 +165,7 @@ func (c *Client) Tools(ctx context.Context) ([]tool.Tool, error) {
 			var vendor, class string
 			_ = json.Unmarshal(t.Meta[MetaVendorTool], &vendor) // a name that isn't a string is none
 			_ = json.Unmarshal(t.Meta[MetaClass], &class)       // so is a class
-			out = append(out, &gatewayTool{c: c, access: access, session: session, result: t.OutputSchema, vendor: vendor, class: class,
+			out = append(out, &gatewayTool{c: c, access: access, session: session, result: t.OutputSchema, vendor: vendor, class: class, does: doesListed(t.Meta[MetaDoes]),
 				spec: model.ToolSpec{Name: t.Name, Description: t.Description, InputSchema: schema}})
 		}
 		if page.NextCursor == "" {
@@ -200,6 +200,9 @@ type gatewayTool struct {
 	// class is the tool's class as the gateway lists it from KIFF's record
 	// (MetaClass); "" when it lists none.
 	class string
+	// does is what the tool's calls do as the gateway lists it from KIFF's
+	// record (MetaDoes); none when it lists nothing.
+	does []tool.Fact
 }
 
 // MetaClass is the _meta key KIFF's gateway lists a tool's class under:
@@ -207,6 +210,25 @@ type gatewayTool struct {
 // as KIFF classes it from its record of the approved connection tool, never
 // the tool server's.
 const MetaClass = "dev.kiff/class"
+
+// MetaDoes is the _meta key KIFF's gateway lists what a tool's calls do
+// under, each fact with the arguments that carry it (tool.Fact), from the same
+// record as the class.
+const MetaDoes = "dev.kiff/does"
+
+// doesListed reads MetaDoes: none when the gateway lists nothing. One listed
+// and not readable, or empty, is one fact this runtime doesn't know, so it's
+// never taken for a tool that does nothing.
+func doesListed(raw json.RawMessage) []tool.Fact {
+	if len(raw) == 0 {
+		return nil
+	}
+	var facts []tool.Fact
+	if json.Unmarshal(raw, &facts) != nil || len(facts) == 0 {
+		return []tool.Fact{{}}
+	}
+	return facts
+}
 
 // MetaVendorTool is the _meta key KIFF's gateway lists a tool's vendor name
 // under: the tool's own name at its vendor, from KIFF's record of the approved
@@ -281,6 +303,9 @@ func (t *gatewayTool) VendorTool() string { return t.vendor }
 
 // KIFFClass is the tool's class as the gateway lists it (MetaClass).
 func (t *gatewayTool) KIFFClass() string { return t.class }
+
+// KIFFDoes is what the tool's calls do as the gateway lists it (MetaDoes).
+func (t *gatewayTool) KIFFDoes() []tool.Fact { return t.does }
 
 // Call calls the tool through the gateway and reads the gateway's state from
 // the result's _meta.

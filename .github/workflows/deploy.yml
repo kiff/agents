@@ -1,11 +1,13 @@
 name: Deploy
-# Ships main to AWS once the Go workflow has passed on it: the code of both
+# Ships main to AWS once the Go workflow has passed on it and the reviewer of
+# the production environment has approved the run: the code of both
 # functions, nothing else. infra/aws.sh makes and repairs everything around
 # them; this only updates what they run.
 #
 # On once infra/aws.sh has run: the repository variable AGENTS_DEPLOY=on, and
 # the secret AWS_DEPLOY_ROLE holding the role infra/aws.sh prints. That role
-# trusts only this repository's main and may only update the two functions.
+# trusts only this repository's production environment, which only main may
+# use, and may only update the two functions.
 on:
   workflow_run:
     workflows: [Go]
@@ -52,6 +54,9 @@ jobs:
   deploy:
     needs: fresh
     if: needs.fresh.outputs.sha != ''
+    # Production waits for the reviewer of its environment, as tafs cloud's and KIFF's do: a merge alone reaches nobody.
+    # The deploy role trusts this environment (infra/stack.sh), so a run without it can't deploy.
+    environment: production
     # Every waiting deploy keeps its place (queue: max; the default keeps one
     # and cancels it when another queues), so an older one admitted late can't
     # cancel a newer one. Each checks main's head again when its turn comes.
