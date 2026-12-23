@@ -1304,7 +1304,7 @@ func linesSchema(t Tool) string {
 	return `"lines":{"type":"array","maxItems":32,"description":"a rules notice's lines, beside its rules: show writes the notice's text from them, with each line's ending","items":{"type":"object","properties":{"text":{"type":"string","description":"the rule in the owner's words, plain, one line, without where it's kept"},` +
 		`"kept":{"type":"string","enum":["card","connection","kiff","instructions"]},"tools":{"type":"array","items":{"type":"string"},"description":"card and connection: the tools of this notice's rules it's about"},` +
 		`"what":{"type":"string","enum":["disclosure","reads_total","held_approval"],"description":"kiff only: what KIFF does"}},"required":["text","kept"]}},` +
-		`"lang":{"type":"string","description":"a rules notice with lines: the owner's language, as a two-letter code"},`
+		`"lang":{"type":"string","description":"a rules notice: the language its text is written in, on every rules notice, as a tafs language code (such as de or pt-BR); tafs writes the notice's gate lines in it"},`
 }
 
 // rulesNoticeSpec is the rules notice in show's description, as its schema

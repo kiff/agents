@@ -57,6 +57,11 @@ func TestARulesNoticesTextIsWrittenFromItsLines(t *testing.T) {
 	if why != "" || c.Text != "Lit les lignes\nSaute qui a déjà reçu un message (dans ses instructions)" {
 		t.Fatalf("%q %s", c.Text, why)
 	}
+	// A regional code takes its language's endings and is kept as written, for tafs cloud's gate lines (23 Dec).
+	c, why = shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"fr-CA",`+lineRules+`,"lines":[{"text":"Lit les lignes","kept":"card","tools":["read_rows"]},{"text":"Saute qui a déjà reçu un message","kept":"instructions"}]}`)
+	if why != "" || c.Text != "Lit les lignes\nSaute qui a déjà reçu un message (dans ses instructions)" || c.Lang != "fr-CA" {
+		t.Fatalf("fr-CA: %q %q %s", c.Text, c.Lang, why)
+	}
 }
 
 func TestARulesNoticesLinesAreRefusedUnlessEachSaysWhereItsKept(t *testing.T) {
@@ -232,13 +237,13 @@ func TestADefinitionWithoutKeptWordsTakesTheNoticesOwnText(t *testing.T) {
 	if why != "" {
 		t.Fatalf("lines without kept words, refused: %q", why)
 	}
-	if c.Text != "Adds at most 50 rows a day\nSkips anyone" || c.Lines != nil || c.Lang != "" || len(c.Rules) != 2 {
+	if c.Text != "Adds at most 50 rows a day\nSkips anyone" || c.Lines != nil || c.Lang != "en" || len(c.Rules) != 2 {
 		t.Fatalf("shown as %q, lines %v, lang %q, %d rules", c.Text, c.Lines, c.Lang, len(c.Rules))
 	}
 	// Its own text and lines: the lines go under its text, one a row, never dropped (5 Dec: the owner read a lead-in
 	// alone over two rules' Agree).
 	c, why = call(`{"type":"notice","id":"rules","tone":"info","text":"Inbox summaries' rules.","lang":"en",` + lineRules + `,"lines":[{"text":"Adds at most 50 rows a day","kept":"card","tools":["append_row"]},{"text":"Skips anyone","kept":"instructions"}]}`)
-	if why != "" || c.Text != "Inbox summaries' rules.\nAdds at most 50 rows a day\nSkips anyone" || c.Lines != nil || c.Lang != "" {
+	if why != "" || c.Text != "Inbox summaries' rules.\nAdds at most 50 rows a day\nSkips anyone" || c.Lines != nil || c.Lang != "en" {
 		t.Fatalf("own text with lines: %q, %q, lines %v", why, c.Text, c.Lines)
 	}
 	// A lead-in alone over two rules: refused, with what to fix, so no Agree comes under rules not drawn.
