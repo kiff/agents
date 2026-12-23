@@ -1100,6 +1100,9 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 	// always pauses the run, so its answer is in msgs before the loop starts.
 	approved := show.ApprovedIn(msgs)
 	ctx = show.WithApproved(ctx, func(draft string) bool { return approved[draft] })
+	// What the person wrote, for a tool that checks whose word an app's name is. Read as it stands at the call: a message
+	// taken while the run went is in msgs, which is written only between batches.
+	ctx = tool.WithWrote(ctx, func() string { return wroteIn(msgs) })
 	nudged := false  // CloseInText's one more turn, at most once a run
 	reworded := 0    // messages held back for a wording rule (Reworded at most)
 	var listed pages // reads of the same list in a row: LoopPages of them ask the owner
