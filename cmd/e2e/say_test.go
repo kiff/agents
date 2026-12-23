@@ -353,12 +353,16 @@ func TestTwoCardsOfOneTurnAreEachAnsweredOnce(t *testing.T) {
 	anew.Seq = 9
 	both := weeklyThread{Said: coachAsks.Said, Cards: []weeklyThreadCard{first, second}}
 	saidMore := weeklyThread{Said: append(slices.Clone(coachAsks.Said), weeklyLine{"agent", "I'm waiting for you to sign in to both."}), Cards: []weeklyThreadCard{first, second}}
+	in := first // signed in to, and open still: nothing is left to sign on it
+	in.NoButton = true
+	oneIn := weeklyThread{Said: coachAsks.Said, Cards: []weeklyThreadCard{in, second}}
 	again := weeklyThread{Said: append(slices.Clone(coachAsks.Said), weeklyLine{"agent", "That sign-in didn't finish. Once more."}), Cards: []weeklyThreadCard{first, anew}}
 	for name, c := range map[string]struct {
 		threads []weeklyThread
 		signIns int
 	}{
 		"both open until both are answered":   {[]weeklyThread{both, both, both, {Cards: []weeklyThreadCard{result}}}, 2},
+		"the first has no button any more":    {[]weeklyThread{both, oneIn, oneIn, {Cards: []weeklyThreadCard{result}}}, 2},
 		"Coach says more after the first":     {[]weeklyThread{both, saidMore, saidMore, {Cards: []weeklyThreadCard{result}}}, 2},
 		"the first asked again, after a word": {[]weeklyThread{both, both, again, {Cards: []weeklyThreadCard{result}}}, 3},
 	} {
@@ -367,9 +371,9 @@ func TestTwoCardsOfOneTurnAreEachAnsweredOnce(t *testing.T) {
 		keys := &fakeKeys{grant: g}
 		phone := &askedPhone{sayPhone{weeklyPhone: &fakeWeeklyPhone{}, keys: keys, shops: []string{one, two}}}
 		chat := &fakeChat{threads: c.threads}
-		_, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, phone, sayPlan{Say: "Compare my shops.", Fact: "They're mine.", GoOn: true}.chat(phone.shown, 6), "t1", noWait)
-		if err != nil || keys.signedIn != c.signIns || len(chat.answers) != 2 {
-			t.Errorf("%s: signed in %d times, answered %v, %v", name, keys.signedIn, chat.answers, err)
+		r, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, phone, sayPlan{Say: "Compare my shops.", Fact: "They're mine.", GoOn: true}.chat(phone.shown, 6), "t1", noWait)
+		if err != nil || keys.signedIn != c.signIns || len(chat.answers) != 2 || r.Late != 0 {
+			t.Errorf("%s: signed in %d times, answered %v, waited %d reads for a button, %v", name, keys.signedIn, chat.answers, r.Late, err)
 		}
 	}
 }
