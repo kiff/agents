@@ -520,7 +520,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   - A held one pauses the run, as any held call does. When the owner answers,
     the run reads what came of each (approved and sent once; declined, or its
     hold expired: not sent) and goes on, within the same caps. It's asked for
-    its last message again, whole, with what really happened
+    its last message again, whole, the lines for its owner in it, with what really happened
     (`agent.KeptAnswered`): that one was written before the answer. If a cap
     or its owner stops it first, the message it had written stands.
   - Kept calls go with a paused turn, and an acting turn's checkpoint
