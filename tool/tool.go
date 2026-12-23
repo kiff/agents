@@ -402,11 +402,25 @@ const (
 	FactTakesOut = "takes_out" // it removes, or writes over, what was there
 )
 
-// In says whether a call with this input has the fact. An input that can't be
-// read has it.
-func (f Fact) In(input json.RawMessage) bool {
+// In says whether a call of a tool with this input schema has the fact. An
+// input that can't be read has it. So does every call of a tool whose own
+// fields lack one of By: KIFF names an argument as the vendor does, and a
+// connection may rename it, fix it out of sight or put it inside another, so
+// the input can't say it isn't sent.
+func (f Fact) In(schema, input json.RawMessage) bool {
 	if len(f.By) == 0 {
 		return true
+	}
+	var own struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if json.Unmarshal(schema, &own) != nil {
+		return true
+	}
+	for _, by := range f.By {
+		if _, ok := own.Properties[by]; !ok {
+			return true
+		}
 	}
 	// Key by key, not into a map: a vendor may read a key in another case, or
 	// the first of two where a map keeps the last.

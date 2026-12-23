@@ -27,6 +27,7 @@ type classedTool struct {
 	name        string
 	class       string
 	does        []tool.Fact // what KIFF lists its calls do; none: an older KIFF
+	schema      string      // its input schema; none: every argument its facts name
 	vendor      string
 	result      tool.Result
 	refusesHold bool
@@ -38,7 +39,18 @@ type classedTool struct {
 }
 
 func (c *classedTool) Spec() model.ToolSpec {
-	return model.ToolSpec{Name: c.name, InputSchema: json.RawMessage(`{"type":"object"}`)}
+	schema := c.schema
+	if schema == "" {
+		props := map[string]any{}
+		for _, f := range c.does {
+			for _, by := range f.By {
+				props[by] = map[string]string{"type": "string"}
+			}
+		}
+		b, _ := json.Marshal(map[string]any{"type": "object", "properties": props})
+		schema = string(b)
+	}
+	return model.ToolSpec{Name: c.name, InputSchema: json.RawMessage(schema)}
 }
 func (c *classedTool) Access() tool.Access {
 	if c.readOnly {
@@ -695,6 +707,37 @@ func TestARunAtItsCapKeepsTheAnswerItHadWritten(t *testing.T) {
 	}
 	if len(done.Done) != 1 || done.Done[0].Tool != p.name {
 		t.Fatalf("done %+v", done.Done)
+	}
+}
+
+// KIFF names an argument as the vendor does, and a connection may give it a
+// name of its own, fix it where the taf never sees it, or put it inside
+// another. The call can't say then that it lets nobody in, so it's kept.
+func TestAFactWhoseArgumentTheToolDoesntShowIsKept(t *testing.T) {
+	for name, c := range map[string]struct {
+		schema, input string
+		wantIn        bool
+	}{
+		"shown, and not sent":     {`{"type":"object","properties":{"title":{},"folder_id":{},"folder_name":{}}}`, `{"title":"Q"}`, true},
+		"renamed, and sent":       {`{"type":"object","properties":{"title":{},"where":{},"folder_name":{}}}`, `{"where":"f1"}`, false},
+		"renamed, and not sent":   {`{"type":"object","properties":{"title":{},"where":{},"folder_name":{}}}`, `{"title":"Q"}`, false},
+		"fixed by the connection": {`{"type":"object","properties":{"title":{},"folder_name":{}}}`, `{"title":"Q"}`, false},
+		"inside another":          {`{"type":"object","properties":{"file":{"type":"object","properties":{"folder_id":{},"folder_name":{}}}}}`, `{"file":{"folder_id":"f1"}}`, false},
+		"a schema that isn't one": {`"none"`, `{"title":"Q"}`, false},
+		"a schema with no fields": {`{"type":"object"}`, `{"title":"Q"}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			create, _ := sheets()
+			create.schema = c.schema
+			m := &script{replies: []model.Reply{use("c1", create.name, c.input), say("Ended.")}}
+			_, r := start(t, session.KindRun)
+			if _, _, err := agent.Run(door(), keeping(m, create), r, nil, "Go.", nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, ids := create.made(); len(ids) != 1 || (ids[0] == "c1") != c.wantIn {
+				t.Fatalf("made as %v, want in its place %v", ids, c.wantIn)
+			}
+		})
 	}
 }
 

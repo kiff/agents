@@ -94,7 +94,7 @@ func (a Agent) keeps(ctx context.Context, t tool.Tool, name string, input json.R
 		return true
 	}
 	for _, f := range does {
-		if !f.In(input) {
+		if !f.In(t.Spec().InputSchema, input) {
 			continue
 		}
 		switch f.Fact {
@@ -113,7 +113,7 @@ func (a Agent) keeps(ctx context.Context, t tool.Tool, name string, input json.R
 // takesOut is whether a call takes something out, as KIFF lists it: beside
 // other calls in its turn, it goes after them, to be kept if one missed.
 func takesOut(t tool.Tool, input json.RawMessage) bool {
-	return slices.ContainsFunc(tool.DoesOf(t), func(f tool.Fact) bool { return f.Fact == tool.FactTakesOut && f.In(input) })
+	return slices.ContainsFunc(tool.DoesOf(t), func(f tool.Fact) bool { return f.Fact == tool.FactTakesOut && f.In(t.Spec().InputSchema, input) })
 }
 
 // missedOne is whether a call that acts didn't go through, as a count has it.
