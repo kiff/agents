@@ -16,13 +16,14 @@ import (
 // A run with no person behind it (a door's, a schedule's) can post before it
 // knows how its other calls went: a door bot told the writer "done" while the
 // refund it spoke of was refused, and the owner saw it only afterwards. So,
-// with KeepSends on, such a run keeps each call that can't be undone until it
-// ends (keeps). At its end, when every call it made went through, it makes
+// with KeepSends on, such a run keeps each call that reaches a person until it
+// ends (keeps). Every other call goes as its Card allows: what the run does
+// next may need it (the sheet its rows go in). At its end, when every call it made went through, it makes
 // them, in order, as calls of its own. When one didn't (held, refused, failed
 // or of unknown outcome, as its count has them), or the run was cut short, it
 // asks KIFF to hold each one for the owner (run.WithHold, KIFF-Hold), who sees
 // it beside the reason. What's kept is decided by what the call does, as KIFF
-// classes it (tool.ClassOf), never by a list of apps.
+// lists it (tool.DoesOf, tool.ClassOf), never by a list of apps.
 
 // KeptText is what the model reads for a kept call: it wasn't made, so it
 // can't be said to have been.
@@ -42,11 +43,21 @@ const (
 // call of its own, beside the kept one in the record, never the same ID twice.
 const KeptSuffix = "_end"
 
+// KeptAnswered follows the results of the kept calls a run waited for at its
+// end, once the owner answered: the run had given its answer before them, so
+// it goes on, and gives it again as things now stand.
+const KeptAnswered = "[tafs] These calls were kept until you had finished, and the owner has now answered. Your last message was written before that. Do what's left of the job, if anything. Then write that message again to the same reader, whole, with every line your instructions ask it to end with, and with what really happened: only a call whose result says it went through was sent or done."
+
 // keeps is whether a call is kept until the run ends: KeepSends is on, no
 // person is behind the run (attended), it isn't a trial (which sends nothing),
 // and the call goes through KIFF's gateway with a class that can't be undone
 // (irreversible or delete, as KIFF lists it from its record: tool.ClassOf),
-// or a class this runtime doesn't know, which fails closed. KIFF's class
+// or a class this runtime doesn't know, which fails closed. Of those, one
+// goes as it comes when KIFF lists what it does (tool.DoesOf) and none of it
+// reaches a person: a sheet made, a row added. One that takes something out
+// goes too, unless a call of the run already missed: a run that went wrong
+// doesn't then remove things on its own. Money among them, or a fact this
+// runtime doesn't know, keeps the call, and so does a KIFF that lists none. KIFF's class
 // stands over the tool's read-only hint, which KIFF's class doesn't follow:
 // a send listed read-only is still kept. A tool the disclosure goes in
 // (Agent.Disclose) is kept whatever its class or hint, so a review that calls
@@ -56,7 +67,7 @@ const KeptSuffix = "_end"
 // of it. Nor is a write KIFF reviewed as undoable: the run reads its result
 // (a ticket's id) before it posts it. A call the runtime's own tool says only
 // reads (tool.Reader) is never kept.
-func (a Agent) keeps(ctx context.Context, t tool.Tool, name string, input json.RawMessage) bool {
+func (a Agent) keeps(ctx context.Context, t tool.Tool, name string, input json.RawMessage, missed bool) bool {
 	if !a.KeepSends || attended(ctx) || t == nil || !t.Gateway() || t.Access() == tool.Own {
 		return false
 	}
@@ -70,14 +81,50 @@ func (a Agent) keeps(ctx context.Context, t tool.Tool, name string, input json.R
 		return true
 	}
 	switch tool.ClassOf(t) {
-	case "irreversible", "delete":
-		return true
 	case "read", "write", "money":
 		return false
 	case "":
 		return acts(t, input)
+	case "irreversible", "delete":
+	default:
+		return true
 	}
-	return true
+	does := tool.DoesOf(t)
+	if len(does) == 0 {
+		return true
+	}
+	for _, f := range does {
+		if !f.In(t.Spec().InputSchema, input) {
+			continue
+		}
+		switch f.Fact {
+		case tool.FactReads, tool.FactPlain:
+		case tool.FactTakesOut:
+			if missed {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// takesOut is whether a call takes something out, as KIFF lists it: beside
+// other calls in its turn, it goes after them, to be kept if one missed.
+func takesOut(t tool.Tool, input json.RawMessage) bool {
+	return slices.ContainsFunc(tool.DoesOf(t), func(f tool.Fact) bool { return f.Fact == tool.FactTakesOut && f.In(t.Spec().InputSchema, input) })
+}
+
+// missedOne is whether a call that acts didn't go through, as a count has it.
+func (a Agent) missedOne(t tool.Tool, c model.Block, r ToolResultBody) bool {
+	oc := outcome(r, "")
+	if r.Trial != nil || !counts(t, c.Input, oc, a.RecordTotals) || TallyOf(oc) == "" {
+		return false
+	}
+	one := tally{}
+	one.add(c.Tool, oc)
+	return missed(one)
 }
 
 // missed is whether a count has a call that didn't go through: held,
@@ -118,8 +165,8 @@ func (a Agent) settle(ctx context.Context, rec *session.Recording, msgs []model.
 // through; held for the owner otherwise (run.WithHold), and so is every one
 // after a call that waits, so none goes before the owner's answer. Placing a
 // hold is no call a cap refuses: a run cut short by one still places them.
-// A held one pauses the run (Settling): when the owner answers, it records
-// what came of them and ends.
+// A held one pauses the run, as any held call does: when the owner answers,
+// it goes on (Continue, KeptAnswered).
 func (a Agent) makeKept(ctx context.Context, rec *session.Recording, msgs []model.Message, out Outcome, kept []model.Block, emit func(Event)) (Outcome, []model.Message, error) {
 	byName := make(map[string]tool.Tool, len(a.Tools))
 	for _, t := range a.Tools {
@@ -165,33 +212,40 @@ func (a Agent) makeKept(ctx context.Context, rec *session.Recording, msgs []mode
 	if !waiting {
 		return out, msgs, nil
 	}
-	// Paused on its end: the turn is its last answer and the calls as made,
-	// which no model turn reads again (Continue, Settling).
+	// Paused on its end: the turn is its last answer and the calls as made.
 	reply := model.Message{Role: model.Assistant}
 	if out.Text != "" {
 		reply.Blocks = append(reply.Blocks, model.Block{Kind: model.Text, Text: out.Text})
 	}
 	reply.Blocks = append(reply.Blocks, made...)
-	turn := run.Turn{Reply: reply, Before: before(append(msgs, reply), a.history), Preface: append([]model.Block(nil), a.Preface...), Tally: out.tally, Settling: true}
+	turn := run.Turn{Reply: reply, Before: before(append(msgs, reply), a.history), Preface: append([]model.Block(nil), a.Preface...), Tally: out.tally}
 	a.waitsOn(&turn, results, &out)
 	out.Stop, out.Turn = Paused, &turn
 	return out, msgs, nil
 }
 
-// settled ends a run continued from its end (run.Turn.Settling): the held
-// calls' outcomes are recorded and counted (Continue), and it answers with
-// what it answered before it paused, with no model turn more. msgs are the
-// conversation up to the run's turns before its end (run.Turn.Before).
-func settled(r run.Run, msgs []model.Message, out Outcome) (Outcome, []model.Message) {
-	var said []string
-	for _, b := range r.Paused.Reply.Blocks {
+// atEnd reports whether a run waited, at its end, for calls it had kept
+// (makeKept).
+func atEnd(held []ToolResultBody) bool {
+	return slices.ContainsFunc(held, func(h ToolResultBody) bool { return strings.HasSuffix(h.CallID, KeptSuffix) })
+}
+
+// beforeEnd is a paused run's own turns (run.Turn.Before) without its last
+// answer, when the paused turn is that answer again, with its kept calls.
+func beforeEnd(turns []model.Message) []model.Message {
+	if n := len(turns); n > 0 && turns[n-1].Role == model.Assistant {
+		return turns[:n-1]
+	}
+	return turns
+}
+
+// textOf is what a message says.
+func textOf(m model.Message) string {
+	var said strings.Builder
+	for _, b := range m.Blocks {
 		if b.Kind == model.Text {
-			said = append(said, b.Text)
+			said.WriteString(b.Text)
 		}
 	}
-	out.Stop, out.Text = Answered, strings.Join(said, "")
-	if out.Text != "" && (len(msgs) == 0 || msgs[len(msgs)-1].Role != model.Assistant) {
-		msgs = append(msgs, model.Message{Role: model.Assistant, Blocks: []model.Block{{Kind: model.Text, Text: out.Text}}})
-	}
-	return out, msgs
+	return said.String()
 }
