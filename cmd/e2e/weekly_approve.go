@@ -55,6 +55,16 @@ type weeklyKeyAndCard interface {
 	GiveKeyAndCard(ctx context.Context, grant, digest, draft, version string) (string, error)
 }
 
+// weeklySignsIn is a phone that signs in at an app from a sign-in card, before
+// the app's tools are chosen. ours is false for an app it doesn't sign in to:
+// its card is then answered as an approval.
+type weeklySignsIn interface {
+	SignInTo(ctx context.Context, grant string) (ours bool, err error)
+}
+
+// signedIn is what the app answers a sign-in card once the person has signed in.
+const signedIn = `"signed in"`
+
 // weeklyShown is an approval card as the thread shows it.
 type weeklyShown struct {
 	ID, Session  string

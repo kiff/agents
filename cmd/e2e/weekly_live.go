@@ -129,12 +129,7 @@ func reported(ctx context.Context, wait func(context.Context) error, report func
 
 // liveWeeklyPhone is the phone's own calls: planque's grant as it reads it,
 // KIFF's draft, and the calls an ask names.
-type liveWeeklyPhone struct {
-	t *test
-	// signsIn follows an app's own sign-in, as a person would in their browser:
-	// only for a stand-in app that agrees on its own (say_shops.go).
-	signsIn bool
-}
+type liveWeeklyPhone struct{ t *test }
 
 // Asked reads planque's asked-grants with the setup agent's key.
 func (p liveWeeklyPhone) Asked(ctx context.Context, grant string) (bool, error) {
@@ -228,32 +223,20 @@ func (p liveWeeklyPhone) ApproveConnect(ctx context.Context, grant string, body 
 	link, _ := a.Body["sign_in_url"].(string)
 	code, _ := a.Body["confirm"].(string)
 	switch {
-	case link != "" && !p.signsIn:
-		return "sign_in_needed", nil
 	case link != "":
-		code, err := p.t.phone.SignIn(ctx, link)
+		return "sign_in_needed", nil
+	case status == "signed_in" && code != "":
+		c, err := p.t.phone.Planque.Do(ctx, http.MethodPost, p.t.phone.AccountPath()+"/grants/"+url.PathEscape(grant)+"/confirm", map[string]string{"confirm": code})
 		if err != nil {
 			return "", err
 		}
-		return p.confirmConnect(ctx, grant, code)
-	case status == "signed_in" && code != "":
-		return p.confirmConnect(ctx, grant, code)
+		if err := c.Err(); err != nil {
+			return "", err
+		}
+		st, _ := c.Body["status"].(string)
+		return st, nil
 	case status == "":
 		return "", errors.New("planque's approve answered no status")
 	}
 	return status, nil
-}
-
-// confirmConnect gives planque the one-use code a sign-in ended with, and
-// returns the connection's status.
-func (p liveWeeklyPhone) confirmConnect(ctx context.Context, grant, code string) (string, error) {
-	c, err := p.t.phone.Planque.Do(ctx, http.MethodPost, p.t.phone.AccountPath()+"/grants/"+url.PathEscape(grant)+"/confirm", map[string]string{"confirm": code})
-	if err != nil {
-		return "", err
-	}
-	if err := c.Err(); err != nil {
-		return "", err
-	}
-	st, _ := c.Body["status"].(string)
-	return st, nil
 }
