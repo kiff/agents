@@ -239,6 +239,111 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	}
 }
 
+// A stand-in shop is signed in to, listed and nothing else, and only when this run's sentence names it.
+func TestSayConnectsItsOwnShopsForALookAlone(t *testing.T) {
+	shop := func(server, kind string, tools ...string) testaccount.Grant {
+		g := testaccount.Grant{Digest: "d1"}
+		g.Request.Server, g.Request.Kind = server, kind
+		for _, tl := range tools {
+			g.Request.Tools = append(g.Request.Tools, testaccount.GrantTool{Tool: tl})
+		}
+		return g
+	}
+	const one, two = "https://one.example.com/mcp", "https://two.example.com/mcp"
+	for name, c := range map[string]struct {
+		grant testaccount.Grant
+		shops []string
+		taken bool
+	}{
+		"signed in to, no tool yet":      {shop(one, "mcp"), []string{one}, true},
+		"its look":                       {shop(two, "mcp", "list_charges"), []string{one, two}, true},
+		"a shop the sentence never said": {shop(two, "mcp", "list_charges"), []string{one}, false},
+		"no shop in the sentence":        {shop(one, "mcp", "list_charges"), nil, false},
+		"a refund at a shop":             {shop(one, "mcp", "list_charges", "create_refund"), []string{one}, false},
+		"a shop asked by a key":          {shop(one, "api_key", "list_charges"), []string{one}, false},
+	} {
+		plain := &plainPhone{}
+		p := &sayPhone{weeklyPhone: plain, keys: &fakeKeys{grant: c.grant}, shops: c.shops}
+		_, err := p.ApproveConnect(context.Background(), "g", json.RawMessage(`{"digest":"d1"}`))
+		if (err == nil) != c.taken || (plain.approved == 1) != c.taken || (p.signIns == 1) != c.taken || p.yeses != 0 {
+			t.Errorf("%s: approved %d, sign-ins %d, approvals %d, %v", name, plain.approved, p.signIns, p.yeses, err)
+		}
+	}
+}
+
+// The plan's words stand for the shops' addresses, which are the run's to know: the first ones, each its own, by https.
+func TestAPlansShopsAreTheFirstOnesItWasGiven(t *testing.T) {
+	const given = "https://one.example.com/mcp https://two.example.com/mcp"
+	for name, c := range map[string]struct {
+		say, given string
+		n          int
+		fails      bool
+	}{
+		"none":               {"Take my deposits.", given, 0, false},
+		"two":                {"Compare {shop-one} and {shop-two}.", given, 2, false},
+		"the second alone":   {"Read {shop-two}.", given, 0, true},
+		"more than it has":   {"Compare {shop-one}, {shop-two} and {shop-three}.", given, 0, true},
+		"the same one twice": {"Compare {shop-one} and {shop-two}.", "https://one.example.com/mcp https://one.example.com/mcp", 0, true},
+		"not https":          {"Read {shop-one}.", "http://one.example.com/mcp", 0, true},
+	} {
+		p, err := readSayPlan([]byte(`{"say":"` + c.say + `","fact":"They're mine."}`))
+		var shops []string
+		if err == nil {
+			var n int
+			n, err = p.named()
+			if err == nil {
+				shops, err = sayShops(c.given, n)
+			}
+		}
+		if (err != nil) != c.fails || len(shops) != c.n {
+			t.Errorf("%s: %v, %v", name, shops, err)
+			continue
+		}
+		if said := p.at(shops).Say; !c.fails && (strings.Contains(said, "{shop-") || strings.Count(said, "https://") != c.n) {
+			t.Errorf("%s: said %q", name, said)
+		}
+	}
+}
+
+// What the job took of the person and what it connected, for the public log: counts, and an app that's in without being on
+// the card they signed.
+func TestTheLogCountsTheApprovalsAndTheAppsTheyConnected(t *testing.T) {
+	var log strings.Builder
+	onCard := draftGrants(map[string]any{"connections": []any{map[string]any{"grant": "g1"}, map[string]any{"grant": "g2"}}})
+	writeYeses(&log, &sayPhone{signIns: 2, yeses: 1}, onCard, []testaccount.Grant{{ID: "g1", Status: "connected"}, {ID: "g2", Status: "pending"}, {ID: "g3", Status: "connected"}})
+	for _, want := range []string{"2 sign-in(s), 1 approval(s)", "connected: 2 app(s); the signed draft names 2; connected and not named there: 1"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("missing %q in %s", want, log.String())
+		}
+	}
+	if strings.Contains(log.String(), "g1") {
+		t.Errorf("an id in the log: %s", log.String())
+	}
+}
+
+// A signed card whose apps are still going in is reported again until they are, and nothing else is.
+func TestAReportIsMadeAgainWhileItsAppsConnect(t *testing.T) {
+	for name, c := range map[string]struct {
+		answers []error
+		made    int
+		fails   bool
+	}{
+		"at once":          {[]error{nil}, 1, false},
+		"after two":        {[]error{errConnecting, errConnecting, nil}, 3, false},
+		"never":            {[]error{errConnecting}, connectingReports, true},
+		"refused outright": {[]error{errors.New("no")}, 1, true},
+	} {
+		made := 0
+		_, err := reported(context.Background(), noWait, func() (weeklyDecision, error) {
+			made++
+			return weeklyDecision{}, c.answers[min(made, len(c.answers))-1]
+		})
+		if made != c.made || (err != nil) != c.fails {
+			t.Errorf("%s: %d reports, %v", name, made, err)
+		}
+	}
+}
+
 func TestAConnectionAlreadyThereIsCounted(t *testing.T) {
 	if n := sayConnected([]testaccount.Grant{{Status: "connected"}, {Status: "listed"}, {Status: "disconnected"}, {Status: "asked"}}); n != 2 {
 		t.Fatalf("counted %d", n)
