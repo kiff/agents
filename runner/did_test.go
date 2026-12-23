@@ -126,3 +126,51 @@ type unlisted struct{ run.Runs }
 func (unlisted) List(context.Context, string, string, int) ([]run.Run, error) {
 	return nil, errors.New("down")
 }
+
+// look is a tool that only reads.
+type look struct{ *gatewayTool }
+
+func (look) Access() tool.Access { return tool.Read }
+
+// A taf ran, and its app refused the look it needed. Asked "did you do it?" a minute later, it said it hadn't tried.
+func TestAChatHearsOfARunThatOnlyLooked(t *testing.T) {
+	const refusal, today = "The key may not list charges", `{"since":"today"}`
+	f := newFixture(t, use("c1", "stripe_list", today), say("Stripe refused it."))
+	list := &gatewayTool{name: "stripe_list", result: tool.Result{Text: refusal, IsError: true}}
+	f.extra = []tool.Tool{look{list}}
+	f.execute(f.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Input: "today's payments"}))
+	got := f.ask(ana, true)
+	if !strings.Contains(got, "you ran (your schedule), and it ended. Its record has no change. Looks that went through: 0. Looks that didn't: ") ||
+		!strings.Contains(got, today+" → "+agent.OutcomeFailed) || !strings.Contains(got, refusal) {
+		t.Fatalf("a look that was refused: %q", got)
+	}
+	// On an account with more people in it: that it ran and what came of it, and nothing of what it asked or was told.
+	if got := f.ask(ana, false); !strings.Contains(got, "stripe_list → "+agent.OutcomeFailed+"; "+runner.DidOthers) || strings.Contains(got, refusal) || strings.Contains(got, today) {
+		t.Fatalf("shared: %q", got)
+	}
+
+	// A person's own run is theirs: another hears nothing of what it looked at.
+	f.model.add(use("c1", "stripe_list", `{"about":"Rosa"}`), say("Refused."))
+	f.execute(f.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.ByOwner, Requester: ana, Input: "Run now."}))
+	if got := f.ask(ana, false); !strings.Contains(got, "(this person asked)") || !strings.Contains(got, `"Rosa"`) {
+		t.Fatalf("their own: %q", got)
+	}
+	if got := f.ask(bo, true); strings.Contains(got, "this person asked") || strings.Contains(got, "Rosa") {
+		t.Fatalf("another person's: %q", got)
+	}
+}
+
+// A job that only looks may run every hour: it's heard of a few times, and what was done before it is still there.
+func TestLooksNeverCrowdOutWhatWasDone(t *testing.T) {
+	f := newFixture(t, use("c1", "stripe_refund", trip), say("Added."))
+	f.extra = []tool.Tool{look{&gatewayTool{name: "stripe_list", result: tool.Result{Text: "none"}}}}
+	f.execute(f.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Input: "check the mail"}))
+	for range runner.DidActs + 2 {
+		f.model.add(use("c1", "stripe_list", `{}`), say("Nothing new."))
+		f.execute(f.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Input: "look"}))
+	}
+	got := f.ask(ana, true)
+	if strings.Count(got, "Looks that went through: 1") != runner.DidLooks || !strings.Contains(got, trip+" → "+agent.OutcomeDone) || !strings.Contains(got, runner.DidMore) {
+		t.Fatalf("%d looks: %q", strings.Count(got, "Looks that went through: 1"), got)
+	}
+}
