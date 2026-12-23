@@ -102,6 +102,8 @@ type Start struct {
 	// Requester is who asked (run.Run.Requester): a new session is theirs,
 	// and an existing one must be theirs, or have no owner.
 	Requester run.Requester
+	// OnePerson is whether the account is one person's own (run.Run.OnePerson).
+	OnePerson bool
 	// Grant is the account's run grant the requester came from (run.Run.Grant).
 	Grant string
 	Input string
@@ -816,6 +818,8 @@ type startBody struct {
 	// they typed, masked, never what tafs cloud adds around it. Kept only on a member's run, and ignored on
 	// any other; at most MaxSaid bytes.
 	Said string `json:"said,omitempty"`
+	// OnePerson is whether the account is one person's own (run.Run.OnePerson): with a member's message alone.
+	OnePerson bool `json:"one_person,omitempty"`
 	// AsideTools names the only tools the run is offered while it reads Aside, by the name the model sees:
 	// required with aside ([] is none), refused without one. The page can steer a call as any input can,
 	// so the sender says which tools a page may lead to, and a sender that forgets is refused rather than
@@ -1249,6 +1253,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		// A door's, a manager's or another agent's run has no words that count as the person's: a said sent
 		// with one is ignored.
 		st.Said = body.Said
+		st.OnePerson = body.OnePerson
 	}
 	if len(st.Skills) > 0 {
 		// The session's skills are the definition's, by name and version:

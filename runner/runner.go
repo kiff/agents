@@ -348,6 +348,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		r.Said = s.Said
 	}
 	r.AsideTools = slices.Clone(s.AsideTools)
+	r.OnePerson = s.OnePerson
 	r.NoTools = s.NoTools
 	r.Outcomes = s.Outcomes
 	r.Requester = s.Requester
