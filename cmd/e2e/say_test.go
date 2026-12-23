@@ -108,6 +108,38 @@ func TestSayTakesARestrictedTestKeyAlone(t *testing.T) {
 	}
 }
 
+// An hour somebody says is an hour where they are: their device's zone goes with the message and with each card's
+// answer, and a plan that names none sends none.
+func TestThePersonsZoneGoesWithEachCall(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Authorization")+" "+strings.Join(r.Header.Values("X-Time-Zone"), ","))
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer srv.Close()
+	for zone, want := range map[string]string{"Europe/Paris": "Bearer s Europe/Paris", "": "Bearer s "} {
+		got = nil
+		p, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.","zone":"` + zone + `"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tt := &test{hc: srv.Client(), cfg: config{cloud: srv.URL, session: "s", zone: p.Zone}}
+		for _, cl := range []*client{(&liveWeeklyChat{t: tt}).cloud(), (&liveWeeklyCloud{t: tt}).client(false)} {
+			if _, err := cl.Do(context.Background(), http.MethodPost, "/v1/x", map[string]any{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !slices.Equal(got, []string{want, want}) {
+			t.Errorf("zone %q: sent %q, want %q twice", zone, got, want)
+		}
+	}
+	for _, bad := range []string{"Paris", "Local", "+01:00"} {
+		if _, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.","zone":"` + bad + `"}`)); err == nil {
+			t.Errorf("the zone %q was taken", bad)
+		}
+	}
+}
+
 // The key is read before the account, the chat or the app is called.
 func TestSayStopsOnAnotherKeyBeforeAnyCall(t *testing.T) {
 	plan := filepath.Join(t.TempDir(), "say.json")

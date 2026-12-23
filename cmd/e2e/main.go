@@ -63,6 +63,7 @@ func main() {
 type config struct {
 	session, setupKey, planque string
 	cloud                      string // tafs cloud
+	zone                       string // the zone of the person's device, sent with each call to tafs cloud; "" sends none
 	phone                      string
 	approvalKey                string // E2E_APPROVAL_KEY: the phone's approval key (testaccount.ApprovalKeyReady)
 	made                       string // -made: the file each taf this run makes is added to, for -sweep
