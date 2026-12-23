@@ -21,6 +21,7 @@ import (
 
 	"github.com/kiff/agents/attach"
 	"github.com/kiff/agents/model"
+	"github.com/kiff/cloud/contract"
 )
 
 // Status is where a run is. COMPLETED, ERROR and CANCELLED are final.
@@ -137,6 +138,22 @@ func WithRequester(ctx context.Context, q Requester) context.Context {
 func RequesterFrom(ctx context.Context) (Requester, bool) {
 	q, ok := ctx.Value(requesterKey{}).(Requester)
 	return q, ok
+}
+
+// deliverToKey keys the requester's saved delivery address on a context.
+type deliverToKey struct{}
+
+// WithDeliverTo marks ctx with the run's DeliverTo: set by the runner from
+// the stored run, so the tool that drafts a Card writes it there and the
+// model never sees it.
+func WithDeliverTo(ctx context.Context, a contract.CardAddress) context.Context {
+	return context.WithValue(ctx, deliverToKey{}, a)
+}
+
+// DeliverToFrom is the saved address ctx is marked with, and whether it is.
+func DeliverToFrom(ctx context.Context) (contract.CardAddress, bool) {
+	a, ok := ctx.Value(deliverToKey{}).(contract.CardAddress)
+	return a, ok
 }
 
 // grantKey keys a run's grant on a context.
@@ -285,6 +302,11 @@ type Run struct {
 	// (agent.Agent.Said). Only a member's run keeps it, from tafs cloud's start, never from the app or the
 	// model; empty, nothing the person wrote counts. Kept until the run ends, as Aside is.
 	Said string `json:"said,omitempty"`
+	// DeliverTo is the one address the requester keeps for what they buy, as tafs cloud read it from their settings when
+	// it started the run: what kiff_draft writes on the Card of a tool that pays, unless the person named another. Only
+	// a member's run has one, from tafs cloud's start, never from the app or the model. The model is never given it, and
+	// no event, log or API view holds it. Kept until the run ends, as Said is.
+	DeliverTo *contract.CardAddress `json:"deliver_to,omitempty"`
 	// AsideTools names the only tools the run is offered while it has an Aside (the sender's choice, since
 	// the page can steer a call as any input can). Dropped with Aside when the run ends.
 	AsideTools []string `json:"aside_tools,omitempty"`

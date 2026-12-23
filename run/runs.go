@@ -278,8 +278,8 @@ func Change(ctx context.Context, runs Runs, r Run, now time.Time, change func(*R
 	}
 	if next.Status.Final() {
 		// A final run moves no more, so this is the change that ended it. What the person had open
-		// (Aside), and their words as masked (Said), are kept no longer than the run.
-		next.Paused, next.Ended, next.Aside, next.AsideTools, next.Said = nil, now.UTC(), "", nil, ""
+		// (Aside), their words as masked (Said), and their address (DeliverTo) are kept no longer than the run.
+		next.Paused, next.Ended, next.Aside, next.AsideTools, next.Said, next.DeliverTo = nil, now.UTC(), "", nil, "", nil
 	}
 	next.Holds = HoldsOf(r, next)
 	next.ID, next.Tenant, next.Agent, next.Session, next.Created = r.ID, r.Tenant, r.Agent, r.Session, r.Created
@@ -318,6 +318,10 @@ func (r Run) clone() Run {
 	c.Attachments = slices.Clone(r.Attachments)
 	c.Outcomes = slices.Clone(r.Outcomes)
 	c.AsideTools = slices.Clone(r.AsideTools)
+	if r.DeliverTo != nil {
+		a := *r.DeliverTo
+		c.DeliverTo = &a
+	}
 	c.Holds = slices.Clone(r.Holds)
 	c.NotAgain = nil
 	for _, k := range r.NotAgain {
