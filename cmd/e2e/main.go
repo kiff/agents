@@ -3,7 +3,6 @@
 //	-say           one sentence typed to Coach on tafs cloud, answered, connected and signed as a phone does, and what the
 //	               taf then does with it (say.go)
 //	-weekly        the weekly proof of one family of apps: a real Coach chat, approved through its component alone
-//	-proof         the proof of one app, with no model
 //	-signin, -enrol and the other single steps set a test account's phone up, read what its services hold, or tidy it
 //
 // Coach and the tafs run where a person's do: in tafs cloud and kiff/agents as deployed. Nothing here calls a model, plays
@@ -143,14 +142,10 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"the session's token and the key to this new file (0600; an existing one is never overwritten)")
 	keyFile := fs.String("key", "", "-signin and -pilot-signin: the file -phone-key wrote (without it, a new key is made)")
 	account := fs.String("account", "", "-signin: the test's own account's id (by default the account E2E_KIFF_SESSION is on)")
-	proofName := fs.String("proof", "", "only this: the proof of one app (proof.go), "+
-		"model-free, on the test account, posted to KIFF from a GitHub run: "+strings.Join(proofAppNames(), ", ")+
-		". Needs PROOF_TENANT, PROOF_PHONE_KEY, PROOF_KIFF_SESSION, E2E_SETUP_KEY and the app's sandbox key, from the kiff-test environment")
 	weeklyName := fs.String("weekly", "", "only this: the weekly proof of one family (weekly_main.go): a real Coach chat on tafs cloud, approved through "+
 		"its component route alone, on the test account. Needs PROOF_TENANT, PROOF_PHONE_KEY, PROOF_KIFF_SESSION, E2E_SETUP_KEY and the family's sandbox key")
 	weeklySheetsRun := fs.Bool("weekly-sheets", false, "only this, by hand: the Sheets dry run (weekly_sheets.go), a real Coach chat on tafs cloud "+
 		"up to its approval card, never approved, then a second new chat. Needs PROOF_TENANT, PROOF_PHONE_KEY, PROOF_KIFF_SESSION and E2E_SETUP_KEY")
-	proofDry := fs.Bool("proof-dry", false, "-proof with nothing asked, signed or posted: what the proof would ask for, its Cards and its checks. Needs no key")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -162,12 +157,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	if *weeklyName != "" {
 		return runWeeklyMode(ctx, *weeklyName, stdout, env)
-	}
-	if *proofName != "" || *proofDry {
-		if *proofName == "" {
-			return errors.New("-proof-dry goes with -proof <app>")
-		}
-		return runProofMode(ctx, *proofName, *proofDry, stdout, env)
 	}
 	var cancel context.CancelFunc
 	ctx, cancel = context.WithTimeout(ctx, 20*time.Minute)
@@ -300,7 +289,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	if *disconnect != "" {
 		return runDisconnect(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, *disconnect, stdout)
 	}
-	return errors.New("say what to run: -say, -weekly, -proof, or one of the account's own tools (-h lists them)")
+	return errors.New("say what to run: -say, -weekly, or one of the account's own tools (-h lists them)")
 }
 
 // test is one run of the scenario, and what it must clean up.
@@ -370,6 +359,7 @@ func (t *test) enrol(ctx context.Context) error {
 // askedGrant is a grant as planque lists it to the agent that asked for it.
 type askedGrant struct {
 	ID     string `json:"id"`
+	Agent  string `json:"agent"`
 	Status string `json:"status"`
 }
 

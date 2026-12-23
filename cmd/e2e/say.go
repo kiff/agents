@@ -211,6 +211,8 @@ type sayPhone struct {
 	// signIns and yeses are what the job took of the person: apps signed in to,
 	// and approvals signed.
 	signIns, yeses int
+	// did is each of them, in order, by the card it was on.
+	did []string
 }
 
 // sayKeys is what the phone needs to give an app's key (testaccount.Phone).
@@ -245,24 +247,24 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if err := p.takes(g); err != nil {
 		return "", err
 	}
+	if p.signsInFirst(g) {
+		return p.approveThenSignIn(ctx, g, body)
+	}
 	if g.SignedIn || g.Request.Kind != "api_key" {
 		status, err := p.weeklyPhone.ApproveConnect(ctx, grant, body)
 		if err == nil {
-			p.yeses++
+			p.approved("an app, on its approval card")
 		}
 		return status, err
 	}
-	var shown struct {
-		Digest string `json:"digest"`
-	}
-	if err := json.Unmarshal(body, &shown); err != nil || shown.Digest == "" || shown.Digest != g.Digest {
+	if !shownDigest(body, g) {
 		return "", errors.New("the connection isn't the one the card showed: no key given")
 	}
 	said, err := p.keys.GiveKey(ctx, g)
 	if err != nil {
 		return "", err
 	}
-	p.yeses++
+	p.approved("an app, with its key")
 	if strings.HasPrefix(said, "the key given on the phone: listed") {
 		return "listed", nil
 	}
@@ -303,7 +305,7 @@ func (p *sayPhone) GiveKeyAndCard(ctx context.Context, grant, digest, draft, ver
 	status, err := signer.KeyWithCard(ctx, g, draft, version)
 	if err == nil && status == "connected" {
 		p.signed = append(p.signed, draft)
-		p.yeses++
+		p.approved("an app's key and the job's Card, in one")
 	}
 	return status, err
 }
@@ -313,7 +315,7 @@ func (p *sayPhone) ConfirmDraft(ctx context.Context, draft, version string) erro
 		return err
 	}
 	p.signed = append(p.signed, draft)
-	p.yeses++
+	p.approved("the job's Card")
 	return nil
 }
 
@@ -734,6 +736,10 @@ func sayToCoach(ctx context.Context, coach weeklyChat, asks []string, left int64
 	return nil
 }
 
+// madeWait is how long a call with its yes is watched for. The test stack's
+// agents aren't told of a yes, so there it ends unseen, and the run says so.
+const madeWait = 45 * time.Second
+
 // sayThen makes the plan's requests to the finished taf, each in a chat of its
 // own, and gives back what's left to spend.
 func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk weeklyChat, left int64, stdout *redacting, private io.Writer) (int64, error) {
@@ -754,11 +760,13 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		left -= th.Spent
 		if plan.Yes {
 			yes := heldCalls{list: t.held, answer: t.answerHold}
-			n, err := yes.approve(ctx, r.Taf, 3*time.Minute, pollWait(5*time.Second))
+			n, err := yes.approve(ctx, r.Taf, madeWait, pollWait(5*time.Second))
 			if n > 0 {
 				fmt.Fprintf(stdout, "  %d call(s) waited for a yes, and got one\n", n)
 			}
-			if err != nil {
+			if errors.Is(err, errNotMade) && ctx.Err() == nil {
+				fmt.Fprintf(stdout, "  NOT SEEN: the call after that yes. KIFF tells production's agents of a yes, and not this stack's\n")
+			} else if err != nil {
 				return left, fmt.Errorf("the yes to a held call of %q: %w", ask, err)
 			}
 		}

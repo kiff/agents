@@ -347,8 +347,9 @@ func (t *Tool) Spec() model.ToolSpec {
 			`(in the currency's minor units: 5.00 EUR is 500), purchases_per_hour?, purchases_per_day? (in either mode KIFF refuses a purchase over one of these figures and never asks, ` +
 			`so a Card can't yet let purchases run by themselves up to a figure and ask above it, and the owner chooses between asked each time and never above it), categories: 1 to 20 merchant categories, as the card issuer names them ` +
 			`(\"stationery_stores_office_and_school_supply_stores\", \"book_stores\"), ` +
-			`deliver_to: the one address its purchases are delivered to, as the owner gave it: {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}; ` +
-			`KIFF refuses a checkout whose delivery address isn't that one, so a Card that buys carries it, never the taf's instructions; ` +
+			`deliver_to: only an address the owner gave for this taf {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}. ` +
+			`With none given, leave it out. The one address the owner saved goes on the Card by itself, and the answer says whether it did; ` +
+			`KIFF refuses a checkout whose delivery address isn't the Card's, so a Card that buys carries one, never the taf's instructions; ` +
 			`ways: the ways the owner agreed to, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\"), as their agreed rule has them: KIFF refuses a purchase in any other way}. ` +
 			`A pay declares no amount argument (KIFF counts its checkout's signed total), so its grant has no per_action_max and no total sums one. ` +
 			`A limit goes on the Card, never in the taf's instructions. ` +
@@ -535,6 +536,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				"A taf's draft is for the agent its planque grant names (the grant's agent): submit it again under that id, unchanged otherwise.", in.AgentID), IsError: true}, nil
 		}
 	}
+	delivers := savedAddress(ctx, cards)
 	// Each id goes as the model named it, so a Card the agent holds is
 	// revised. An account keeps the Cards of tafs made before (an Eval's
 	// earlier runs), and KIFF refuses a draft naming one (409), which cost the
@@ -582,12 +584,43 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			text += fmt.Sprintf("\nKIFF has a Card with the id %s that this agent doesn't hold alone and in force, so the draft names it under the agent's name (%s-…): "+
 				"a new Card, not a revision of that one.", strings.Join(renamed, ", "), in.AgentID)
 		}
+		text += delivers
 		text += t.next(ctx, d, cards, len(connects) > 0)
 		if !d.Revision {
 			text += conns.left
 		}
 		return tool.Result{Text: text}, nil
 	}
+}
+
+// savedAddress puts the one address the person keeps for what they buy (run.Run.DeliverTo, from tafs cloud) on each
+// purchase the model drafted with none, and says what came of it. An address the person named for this taf stands. The
+// model is told that an address is there, never which: KIFF's line says it to the person, above their yes. KIFF refuses
+// every purchase on a Card with none, so a purchase left without one is said too, or the taf would be signed and never buy.
+func savedAddress(ctx context.Context, cards []contract.Card) string {
+	saved, ok := run.DeliverToFrom(ctx)
+	put, none := false, false
+	for i := range cards {
+		for j := range cards[i].Grants {
+			p := cards[i].Grants[j].Purchase
+			switch {
+			case p == nil || p.DeliverTo != nil:
+			case ok:
+				a := saved
+				p.DeliverTo, put = &a, true
+			default:
+				none = true
+			}
+		}
+	}
+	switch {
+	case put:
+		return "\nWhat it buys is delivered to the address the owner saved in Settings, Buying: it's on the Card, and the approval says it. Don't ask for it."
+	case none:
+		return "\nWhat it buys has nowhere to go: no address is on the Card, and KIFF refuses each purchase without one. " +
+			"Before you show the approval, ask the owner where it's delivered, and submit again with that address as the purchase's deliver_to."
+	}
+	return ""
 }
 
 // connectsNewTaf is KIFF's code for its refusal of connections on a draft that revises the Cards of a taf at work.

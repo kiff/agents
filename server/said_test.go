@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -37,4 +38,25 @@ func TestOnlyAMembersMessageCarriesSaid(t *testing.T) {
 	code, out := f.do("t1", "POST", "/agents/payouts/runs", map[string]any{"input": "hi", "said": strings.Repeat("x", server.MaxSaid+1),
 		"background": true, "requester": map[string]any{"kind": "member", "id": "ana"}})
 	f.want(400, code, out, "said past the bound")
+}
+
+// The address a person saved reaches the run only on their own message, and no answer about the run says it.
+func TestOnlyAMembersMessageCarriesTheirAddress(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	home := map[string]any{"line1": "1 rue de la Paix", "postal_code": "75002", "city": "Paris", "country": "FR"}
+	for kind, want := range map[string]bool{"member": true, "door": false, "manager": false} {
+		code, out := f.do("t1", "POST", "/agents/payouts/runs", map[string]any{"input": "buy pens", "deliver_to": home, "background": true,
+			"requester": map[string]any{"kind": kind, "id": "ana"}})
+		f.want(202, code, out, kind)
+		f.runner.mu.Lock()
+		got := f.runner.starts[len(f.runner.starts)-1].DeliverTo
+		f.runner.mu.Unlock()
+		if (got != nil) != want || (want && (got.Line1 != "1 rue de la Paix" || got.Country != "FR")) {
+			t.Fatalf("a %s's message: %+v", kind, got)
+		}
+		if b, _ := json.Marshal(out); strings.Contains(string(b), "rue de la Paix") {
+			t.Fatalf("the answer says the address: %s", b)
+		}
+	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -115,8 +116,56 @@ func (p *sayPhone) SignInTo(ctx context.Context, grant string) (ours bool, err e
 	if _, err := p.keys.ApproveAndSignIn(ctx, g); err != nil {
 		return true, err
 	}
-	p.signIns++
+	p.signedInto("on its sign-in card")
 	return true, nil
+}
+
+func (p *sayPhone) approved(what string) { p.yeses++; p.did = append(p.did, "approved "+what) }
+func (p *sayPhone) signedInto(where string) {
+	p.signIns++
+	p.did = append(p.did, "signed in to an app, "+where)
+}
+
+// signsInFirst is whether g is one of this run's shops that nobody signed in to
+// yet: approving it opens its sign-in.
+func (p *sayPhone) signsInFirst(g testaccount.Grant) bool {
+	return !g.SignedIn && g.Request.Kind != "api_key" && slices.Contains(p.shops, g.Request.Server)
+}
+
+// OpensSignIn is whether an approval card is for a shop to sign in to, whose
+// tools are chosen after: such a card names none.
+func (p *sayPhone) OpensSignIn(ctx context.Context, grant string) (bool, error) {
+	g, err := p.keys.Grant(ctx, grant)
+	if err != nil {
+		return false, err
+	}
+	return p.signsInFirst(g), p.takes(g)
+}
+
+// approveThenSignIn is what the app does from an approval card for an app nobody
+// signed in to: the approval, then the app's sign-in. It costs the person both.
+func (p *sayPhone) approveThenSignIn(ctx context.Context, g testaccount.Grant, body json.RawMessage) (string, error) {
+	if !shownDigest(body, g) {
+		return "", errors.New("the connection isn't the one the card showed: nothing was approved")
+	}
+	said, err := p.keys.ApproveAndSignIn(ctx, g)
+	if err != nil {
+		return "", err
+	}
+	p.approved("an app, on its approval card")
+	p.signedInto("after that approval")
+	if strings.Contains(said, "confirmed: listed") {
+		return "listed", nil
+	}
+	return "connected", nil
+}
+
+// shownDigest is whether an approve body carries the digest of g as it is now.
+func shownDigest(body json.RawMessage, g testaccount.Grant) bool {
+	var shown struct {
+		Digest string `json:"digest"`
+	}
+	return json.Unmarshal(body, &shown) == nil && shown.Digest != "" && shown.Digest == g.Digest
 }
 
 // draftGrants are the connections a signed draft names: what its one approval
@@ -135,6 +184,9 @@ func draftGrants(draft map[string]any) []string {
 // app now connected, held against the ones the signed drafts name.
 func writeYeses(w io.Writer, p *sayPhone, onCard []string, now []testaccount.Grant) {
 	fmt.Fprintf(w, "  the person: %d sign-in(s), %d approval(s)\n", p.signIns, p.yeses)
+	for _, d := range p.did {
+		fmt.Fprintf(w, "    %s\n", d)
+	}
 	in, beside := 0, 0
 	for _, g := range now {
 		if sayConnected([]testaccount.Grant{g}) == 0 {
