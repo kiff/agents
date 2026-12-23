@@ -109,6 +109,9 @@ func (p *sayPhone) SignInTo(ctx context.Context, grant string) (ours bool, err e
 	if err := p.takes(g); err != nil {
 		return true, err
 	}
+	if g.SignedIn {
+		return true, errors.New("a sign-in card for a shop already signed in to: answering it would approve its tools, and count as a sign-in")
+	}
 	if _, err := p.keys.ApproveAndSignIn(ctx, g); err != nil {
 		return true, err
 	}

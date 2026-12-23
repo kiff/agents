@@ -451,6 +451,10 @@ var signInTransport http.RoundTripper
 // link is the app's with the confirmation code.
 var openButton = regexp.MustCompile(`<a id="open" href="([^"]+)"`)
 
+// maxOpenPage bounds planque's open page. It carries its pictures in itself,
+// ahead of the button: about 85 KB today.
+const maxOpenPage = 1 << 20
+
 func signIn(ctx context.Context, link, planqueHost string) (string, error) {
 	if link == "" {
 		return "", errors.New("approve gave no sign-in link")
@@ -474,7 +478,7 @@ func signIn(ctx context.Context, link, planqueHost string) (string, error) {
 	raw := resp.Header.Get("Location")
 	if resp.StatusCode == http.StatusOK && planqueHost != "" && resp.Request.URL.Host == planqueHost &&
 		strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
-		b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		b, err := io.ReadAll(io.LimitReader(resp.Body, maxOpenPage))
 		if err != nil {
 			return "", err
 		}
