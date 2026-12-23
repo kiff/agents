@@ -46,9 +46,12 @@ type weeklyLine struct{ From, Text string }
 // weeklyThreadCard is one card in the chat, and whether it's answered.
 type weeklyThreadCard struct {
 	Session string
-	Card    component
-	Tools   []string
-	Signs   *bool
+	// Run and Seq are where in the chat's record Coach showed it.
+	Run   string
+	Seq   int64
+	Card  component
+	Tools []string
+	Signs *bool
 	// NoButton says there's nothing to sign on the card now (signs.takes "none"): often it's drawn before its
 	// connections could be read, and a later read has the button.
 	NoButton bool
@@ -132,7 +135,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 	r.Session = session
 	limit := int64(f.CapUSD * 1e6)
 	inWords := map[string]bool{} // the yes-or-no cards answered in the person's words
-	given := map[string]string{} // the cards answered, by what they were then
+	given := map[string]bool{}   // the cards answered, by their showing
 	for r.Turns = 1; r.Turns <= f.MaxTurn; r.Turns++ {
 		th, late, err := signable(ctx, chat, session, wait)
 		if err != nil {
@@ -162,7 +165,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		acted := false
 		for _, c := range th.Cards {
 			// Answered, and still open while another card of the same turn waits: its answer is on its way, as the app says.
-			if !c.toRead(session) || c.Card.Type != "result" && given[c.Card.ID] == c.shown(th) {
+			if !c.toRead(session) || c.Card.Type != "result" && given[c.showing()] {
 				continue
 			}
 			stale := false
@@ -261,11 +264,11 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 			}
 			acted = true
 			if !stale {
-				given[c.Card.ID] = c.shown(th)
+				given[c.showing()] = true
 			}
 			break
 		}
-		if !acted && slices.ContainsFunc(th.Cards, func(c weeklyThreadCard) bool { return c.toRead(session) && given[c.Card.ID] == c.shown(th) }) {
+		if !acted && slices.ContainsFunc(th.Cards, func(c weeklyThreadCard) bool { return c.toRead(session) && given[c.showing()] }) {
 			// Every open card has its answer: Coach goes on from it, and nothing is said twice.
 			if err := wait(ctx); err != nil {
 				return r, err
@@ -299,12 +302,9 @@ func (c weeklyThreadCard) toRead(session string) bool {
 	return c.Session == session && (!c.Answered || c.Card.Type == "result")
 }
 
-// shown is a card as the person met it, at this point of the chat. One that
-// Coach shows again under its id has other content, or comes after more words.
-func (c weeklyThreadCard) shown(th weeklyThread) string {
-	b, _ := json.Marshal([]any{len(th.Said), c.Card.Type, c.Card.Grant, c.Card.Draft, c.Card.Title, c.Card.Text})
-	return string(b)
-}
+// showing is one time Coach showed a card. A card shown again under its id is another showing, and asks again; one that
+// stays open while Coach says more, or while its words are served anew, is still the one the person answered.
+func (c weeklyThreadCard) showing() string { return fmt.Sprintf("%s %s %d", c.Card.ID, c.Run, c.Seq) }
 
 // unheard is whether the chat's last word is the person's, with nothing shown
 // after it that waits for them: Coach hasn't begun on it yet, however idle the

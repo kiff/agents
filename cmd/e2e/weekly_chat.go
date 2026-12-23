@@ -106,6 +106,8 @@ func threadOf(raw []byte) (weeklyThread, error) {
 		} `json:"usage"`
 		Components []struct {
 			Session   string          `json:"session"`
+			Run       string          `json:"run"`
+			Seq       int64           `json:"seq"`
 			Component json.RawMessage `json:"component"`
 			Answer    json.RawMessage `json:"answer"`
 		} `json:"components"`
@@ -145,7 +147,7 @@ func threadOf(raw []byte) (weeklyThread, error) {
 	}
 	for _, s := range w.Components {
 		var c weeklyThreadCard
-		c.Session = s.Session
+		c.Session, c.Run, c.Seq = s.Session, s.Run, s.Seq
 		if err := json.Unmarshal(s.Component, &c.Card); err != nil {
 			continue
 		}
