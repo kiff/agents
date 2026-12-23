@@ -124,6 +124,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 	r.Session = session
 	limit := int64(f.CapUSD * 1e6)
 	inWords := map[string]bool{} // the yes-or-no cards answered in the person's words
+	given := map[string]string{} // the cards answered, by what they were then
 	for r.Turns = 1; r.Turns <= f.MaxTurn; r.Turns++ {
 		th, err := settled(ctx, chat, session, wait)
 		if err != nil {
@@ -151,9 +152,11 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		}
 		acted := false
 		for _, c := range th.Cards {
-			if !c.toRead(session) {
+			// Answered, and still open while another card of the same turn waits: its answer is on its way, as the app says.
+			if !c.toRead(session) || c.Card.Type != "result" && given[c.Card.ID] == c.shown(th) {
 				continue
 			}
+			stale := false
 			switch c.Card.Type {
 			case "approval", "sign_in":
 				if r.Told.left[c.Card.ID] {
@@ -187,7 +190,8 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				}
 				answer, err := approveCard(ctx, cloud, phone, weeklyShown{ID: c.Card.ID, Session: session, Grant: c.Card.Grant, Draft: c.Card.Draft, Tools: c.Tools, SignsCard: c.Signs}, tenant, f.Job)
 				if errors.Is(err, errNotWaiting) {
-					break // Coach showed it again since: read the chat, as the app does
+					stale = true // Coach showed it again since: read the chat, as the app does
+					break
 				}
 				if err != nil {
 					return r, err
@@ -242,7 +246,17 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				continue
 			}
 			acted = true
+			if !stale {
+				given[c.Card.ID] = c.shown(th)
+			}
 			break
+		}
+		if !acted && slices.ContainsFunc(th.Cards, func(c weeklyThreadCard) bool { return c.toRead(session) && given[c.Card.ID] == c.shown(th) }) {
+			// Every open card has its answer: Coach goes on from it, and nothing is said twice.
+			if err := wait(ctx); err != nil {
+				return r, err
+			}
+			continue
 		}
 		if !acted && len(inWords) > 0 && len(th.Said) > 0 && th.Said[len(th.Said)-1].From == "owner" {
 			// They've just answered a card in words, and it still reads open: Coach hasn't begun, so nothing is said twice.
@@ -269,6 +283,13 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 // soon as it has set the taf up, so the run mostly finds it answered.
 func (c weeklyThreadCard) toRead(session string) bool {
 	return c.Session == session && (!c.Answered || c.Card.Type == "result")
+}
+
+// shown is a card as the person met it, at this point of the chat. One that
+// Coach shows again under its id has other content, or comes after more words.
+func (c weeklyThreadCard) shown(th weeklyThread) string {
+	b, _ := json.Marshal([]any{len(th.Said), c.Card.Type, c.Card.Grant, c.Card.Draft, c.Card.Title, c.Card.Text})
+	return string(b)
 }
 
 // unheard is whether the chat's last word is the person's, with nothing shown

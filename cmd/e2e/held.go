@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -124,6 +125,9 @@ type heldCalls struct {
 	answer func(ctx context.Context, exception, answer string) error
 }
 
+// errNotMade is a call that has its yes, and wasn't made while the run watched.
+var errNotMade = errors.New("approved, and not made since")
+
 // approve says yes, once, to each call held for taf now, and to no other taf's, then waits until each was made: an
 // approval is KIFF's leave for that one call, and the taf goes on with it a moment later. It gives how many it approved.
 func (h heldCalls) approve(ctx context.Context, taf string, within time.Duration, wait func(context.Context) error) (int, error) {
@@ -152,7 +156,7 @@ func (h heldCalls) approve(ctx context.Context, taf string, within time.Duration
 			return len(open), nil
 		}
 		if err := wait(ctx); err != nil {
-			return len(open), fmt.Errorf("approved, and not made since: %w", err)
+			return len(open), fmt.Errorf("%w: %w", errNotMade, err)
 		}
 		if all, err = h.list(ctx); err != nil {
 			return len(open), err
