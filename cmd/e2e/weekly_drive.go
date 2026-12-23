@@ -76,6 +76,8 @@ type weeklyFamily struct {
 	// as a person who has something to say does (-say). A proof has nobody to
 	// say it: there such a card fails the run, or its no is tapped.
 	InWords bool
+	// FirstTurn ends the chat at Coach's first answer: nothing is answered, given or signed.
+	FirstTurn bool
 }
 
 // weeklyResult is what came of a weekly proof's chat.
@@ -130,6 +132,9 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		r.Chat = th
 		if r.Spent = th.Spent; r.Spent >= limit {
 			return r, fmt.Errorf("%w: US$%.2f spent of US$%.2f", errCostCap, float64(r.Spent)/1e6, f.CapUSD)
+		}
+		if f.FirstTurn {
+			return r, nil
 		}
 		// The rules notices this chat showed, by id: what a confirm may agree to.
 		notices := map[string]bool{}

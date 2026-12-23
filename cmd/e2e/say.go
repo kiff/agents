@@ -48,6 +48,9 @@ type sayPlan struct {
 	// Yes approves, once each, the calls KIFF holds for the person's yes while
 	// the taf does what it's asked. Without it, a held call is left waiting.
 	Yes bool `json:"yes"`
+	// FirstTurn ends the run at Coach's first answer, with nothing answered: for what is read there alone, such as the
+	// language it speaks, many times over.
+	FirstTurn bool `json:"first_turn"`
 	// Zone is where the person's device is, such as Europe/Paris. Without it
 	// the device names none, and tafs cloud takes the account's.
 	Zone string `json:"zone"`
@@ -55,7 +58,7 @@ type sayPlan struct {
 
 // chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
 func (p sayPlan) chat(job weeklyJob, maxCost float64) weeklyFamily {
-	return weeklyFamily{Name: "say", Ask: p.Say, Fact: p.Fact, Job: job, CapUSD: maxCost, MaxTurn: 8, Answer: p.Answer, GoesOn: p.GoOn, InWords: true}
+	return weeklyFamily{Name: "say", Ask: p.Say, Fact: p.Fact, Job: job, CapUSD: maxCost, MaxTurn: 8, Answer: p.Answer, GoesOn: p.GoOn, InWords: true, FirstTurn: p.FirstTurn}
 }
 
 // startWait is how long a refused Start is tried again for.
@@ -80,6 +83,9 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if _, err := time.LoadLocation(p.Zone); err != nil || p.Zone == "Local" {
 		return p, fmt.Errorf("-say: the zone %q isn't an IANA name, such as Europe/Paris", p.Zone)
+	}
+	if p.FirstTurn && (len(p.Then) > 0 || p.Start || p.Yes || p.GoOn || p.Answer != "") {
+		return p, errors.New("-say: a run that ends at Coach's first answer has nothing after it")
 	}
 	if p.Answer != "" && p.Answer != sayNo && p.Answer != sayYes {
 		return p, fmt.Errorf("-say: the answer is %q or %q", sayNo, sayYes)

@@ -655,6 +655,25 @@ func TestAQuestionIsAnsweredInThePersonsWords(t *testing.T) {
 	}
 }
 
+// A run for Coach's first answer ends there: its question stays unanswered, and what would come after it is no plan.
+func TestAFirstTurnRunEndsAtCoachsFirstAnswer(t *testing.T) {
+	plan, err := readSayPlan([]byte(`{"say":"Put school dates in my calendar.","fact":"My daughter's school.","first_turn":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := card("questions", "q1")
+	chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{ask}}, {Cards: []weeklyThreadCard{ask, card("result", "r1")}}}}
+	r, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, plan.chat(nil, 2), "t1", noWait)
+	if err != nil || r.Turns != 1 || len(r.Chat.Cards) != 1 || len(chat.sent) != 0 || len(chat.answers) != 0 {
+		t.Fatalf("turns %d, cards %d, said %q, answered %v, %v", r.Turns, len(r.Chat.Cards), chat.sent, chat.answers, err)
+	}
+	for _, after := range []string{`"then":["Now."]`, `"start":true`, `"yes":true`, `"go_on":true`, `"answer":"no"`} {
+		if _, err := readSayPlan([]byte(`{"say":"Put it in.","fact":"Mine.","first_turn":true,` + after + `}`)); err == nil {
+			t.Errorf("taken with %s", after)
+		}
+	}
+}
+
 // A card that agrees to rules this chat showed is agreed to by its own tap, never in words: the fact isn't sent for it.
 func TestACardThatAgreesToRulesIsNeverAnsweredInWords(t *testing.T) {
 	notice, agree, result := card("notice", "rules1"), card("confirm", "agree1"), card("result", "r1")
