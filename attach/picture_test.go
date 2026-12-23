@@ -161,3 +161,12 @@ func TestAGivenFilesNameIsPlain(t *testing.T) {
 		}
 	}
 }
+
+// An iPhone's own format is a photo to its person: they hear which photos can be read, never that theirs isn't one.
+func TestAnIPhonesOwnFormatIsSaidAsAPhoto(t *testing.T) {
+	s, blobs, _ := counted()
+	_, err := keep(t, s, "IMG_1.HEIC", "image/heic", []byte("\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic"))
+	if err == nil || !strings.Contains(err.Error(), "as a JPEG can") || blobs.n != 0 {
+		t.Fatalf("%v, %d kept", err, blobs.n)
+	}
+}

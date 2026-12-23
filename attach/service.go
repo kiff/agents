@@ -282,6 +282,8 @@ func (s *Service) Keep(ctx context.Context, tenant, agent, session, run string, 
 	mediaType, data := typeOf(f), f.Bytes
 	t, ok := Types[mediaType]
 	switch {
+	case mediaType == "image/heic" || mediaType == "image/heif":
+		return model.GivenFile{}, errors.New("it's a photo in the iPhone's own format (HEIC), which can't be read here yet: the same photo as a JPEG can, or attached in this chat from the tafs app on a phone")
 	case !ok:
 		return model.GivenFile{}, errors.New("it isn't a kind that can be read: photos, PDFs, text, CSV, Word and Excel can")
 	case int64(len(data)) > t.Max:

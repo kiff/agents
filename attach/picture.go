@@ -9,6 +9,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"sync"
 )
 
 // PictureSide is the most pixels a side of a picture a tool gave may have as
@@ -20,6 +21,9 @@ const PictureSide = 2000
 // maxPixels is the most a picture may unpack to: a phone's largest photos fit,
 // and a small file that says it's enormous is never opened.
 const maxPixels = 60 << 20
+
+// opening is held while a picture is unpacked: the largest takes some 250 MB, so one at a time.
+var opening sync.Mutex
 
 var errPicture = errors.New("it couldn't be opened: it may be damaged, or too large")
 
@@ -37,6 +41,8 @@ func fitPicture(mediaType string, data []byte) ([]byte, string, error) {
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxPixels/cfg.Height {
 		return nil, "", errPicture
 	}
+	opening.Lock()
+	defer opening.Unlock()
 	var img image.Image
 	switch format {
 	case "jpeg":
