@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,7 +74,7 @@ func (rn *Runner) did(ctx context.Context, sess session.Session, current run.Run
 			more = true
 			break
 		}
-		if len(r.Tally) == 0 && len(r.Requirements) == 0 && looked == DidLooks {
+		if looked == DidLooks && onlyLooks(r, reads) {
 			more = true
 			continue
 		}
@@ -89,8 +90,12 @@ func (rn *Runner) did(ctx context.Context, sess session.Session, current run.Run
 		mine, persons := r.Requester == current.Requester, r.Requester.Kind == run.ByMember || r.Requester.Kind == run.ByManager
 		whole := mine || current.OnePerson && !persons
 		acts, looks := actsOf(events, r.Tally, reads)
-		if len(acts) == 0 && (mine || !persons) && looked < DidLooks {
-			if line := lookedLine(r, looks, whole); line != "" {
+		if len(acts) == 0 && (mine || !persons) {
+			switch line := lookedLine(r, looks, mine, whole); {
+			case line == "":
+			case looked == DidLooks:
+				more = true
+			default:
 				lines = append(lines, line)
 				looked++
 			}
@@ -125,43 +130,70 @@ type act struct {
 	at time.Time
 }
 
-// actsOf is a run's calls that its count has or that still wait, oldest first, each once: a call held or waiting is recorded again when it
-// ends, and only its end is told. looks are its other calls that were made: a tool that only reads, whatever came of it.
-func actsOf(events []session.Event, tally map[string]run.Tally, reads map[string]bool) (out, looks []act) {
+// onlyLooks says, before its record is read, that a run made no call but looks: none that its count has or that waited.
+func onlyLooks(r run.Run, reads map[string]bool) bool {
+	for name := range r.Tally {
+		if !reads[name] {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(r.Requirements, func(q run.Requirement) bool { return !reads[q.Tool] })
+}
+
+// actsOf is a run's calls that act, oldest first: those its count has, and those that still wait. looks are its other calls that
+// were made. Each is told once: a call held or waiting is recorded again when it ends, and only its end is told. So a call's
+// end takes its wait's place before the call is sorted, or a look somebody approved would be told as waiting for them still.
+func actsOf(events []session.Event, tally map[string]run.Tally, reads map[string]bool) (acts, looks []act) {
+	var made []act
 	for _, e := range events {
 		var b agent.CalledBody
 		if e.Kind != session.Called || json.Unmarshal(e.Body, &b) != nil || agent.TallyOf(b.Outcome) == "" {
 			continue
 		}
-		// A call that waits is counted when it ends, so it's known by its outcome. A look KIFF refused may be in the count
-		// (agent.Agent.RecordTotals), and is a look all the same.
-		if _, ok := tally[b.Tool]; (!ok || reads[b.Tool]) && !agent.Pending(b.Outcome) {
-			looks = append(looks, act{b, e.Time})
+		waited := slices.IndexFunc(made, func(a act) bool {
+			return a.Tool == b.Tool && string(a.Input) == string(b.Input) && agent.Pending(a.Outcome)
+		})
+		if waited >= 0 {
+			made[waited] = act{b, e.Time}
 			continue
 		}
-		ended := false
-		for i := range out {
-			if out[i].Tool == b.Tool && string(out[i].Input) == string(b.Input) && agent.Pending(out[i].Outcome) {
-				out[i], ended = act{b, e.Time}, true
-				break
-			}
-		}
-		if !ended {
-			out = append(out, act{b, e.Time})
+		made = append(made, act{b, e.Time})
+	}
+	for _, a := range made {
+		// A look KIFF refused may be in the count (agent.Agent.RecordTotals), and is a look all the same. A call that waits is
+		// counted when it ends, so it's known by its outcome.
+		if _, counted := tally[a.Tool]; reads[a.Tool] || !counted && !agent.Pending(a.Outcome) {
+			looks = append(looks, a)
+		} else {
+			acts = append(acts, a)
 		}
 	}
-	return out, looks
+	return acts, looks
 }
 
-// lookedLine is a run that changed nothing: when, what set it off, how it ended, and each look that didn't go through, once a
-// tool. "" for a chat turn that called nothing and ended well: it's talk, and not something done.
-func lookedLine(r run.Run, looks []act, whole bool) string {
+// setOff is what set a run off, as its taf's person hears it. By who asked before what triggered it: a message somebody sent to
+// a door runs as the owner's does.
+func setOff(r run.Run, mine bool) string {
+	switch {
+	case mine:
+		return "this person asked"
+	case r.Requester.Kind == run.ByDoor:
+		return "somebody wrote in from outside"
+	case r.Requester.Kind == run.ByAgent:
+		return "another agent of the account asked"
+	case r.Trigger == run.BySchedule:
+		return "your schedule"
+	case r.Trigger == run.ByEvent:
+		return "something came in"
+	}
+	return "set off outside this chat"
+}
+
+// lookedLine is a run that changed nothing: when, what set it off, how it ended, and each look that didn't go through or
+// still waits, once for each way a tool's ended. "" for a chat turn that called nothing and ended well: it's talk, and not something done.
+func lookedLine(r run.Run, looks []act, mine, whole bool) string {
 	if len(looks) == 0 && r.Trigger == run.ByOwner && r.Status != run.Error {
 		return ""
-	}
-	by := map[run.Trigger]string{run.ByOwner: "this person asked", run.BySchedule: "your schedule", run.ByEvent: "something came in"}[r.Trigger]
-	if by == "" {
-		by = "set off outside this chat"
 	}
 	ended := map[run.Status]string{run.Completed: "it ended", run.Error: "it stopped on an error", run.Cancelled: "it was stopped", run.Paused: "it waits"}[r.Status]
 	if ended == "" {
@@ -175,10 +207,10 @@ func lookedLine(r run.Run, looks []act, whole bool) string {
 			well++
 			continue
 		}
-		if told[b.Tool] {
+		if told[b.Tool+" "+b.Outcome] {
 			continue
 		}
-		told[b.Tool] = true
+		told[b.Tool+" "+b.Outcome] = true
 		if whole {
 			failed = append(failed, agent.CalledLine(b))
 			continue
@@ -186,9 +218,9 @@ func lookedLine(r run.Run, looks []act, whole bool) string {
 		b.Input, b.Reason = nil, ""
 		failed = append(failed, agent.NoteLine(b, true)+"; "+DidOthers)
 	}
-	line := fmt.Sprintf("- %s: you ran (%s), and %s. Its record has no change. Looks that went through: %d", r.Created.UTC().Format("2006-01-02 15:04 UTC"), by, ended, well)
+	line := fmt.Sprintf("- %s: you ran (%s), and %s. Its record has no change. Looks that went through: %d", r.Created.UTC().Format("2006-01-02 15:04 UTC"), setOff(r, mine), ended, well)
 	if len(failed) > 0 {
-		line += ". Looks that didn't: " + strings.Join(failed, "; ")
+		line += ". Looks that didn't, or still wait: " + strings.Join(failed, "; ")
 	}
 	return line
 }
