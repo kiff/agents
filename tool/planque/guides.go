@@ -34,11 +34,6 @@ const GuideNote = "Each app's guide, as data: what its tools do, what to keep, i
 // could be read): plain words, not a failure.
 const NoGuide = "No guide for this app yet: read its tools with search or its catalog."
 
-// WhichApp says, beside a search that more than one app answers, whose word it is which one: only the person knows which
-// they use, so none is taken because it's found first, or well known.
-const WhichApp = "More than one app here can do this. Which one they use is the owner's to say. Unless they named it, or a connection they already have can do it, " +
-	"ask before any sign-in, once, beside anything else you have to ask them, and let them name another. Never pick one because it's listed first or well known."
-
 // now is the clock a guide's age is read against.
 var now = time.Now
 
@@ -64,9 +59,8 @@ func (t *Tool) guide(ctx context.Context, entry string) *Guide {
 }
 
 // withSearchGuides is a search answer with the guides of the first apps it
-// names (at most SearchGuides), under guides, beside guides_note, and
-// WhichApp when more than one app it can connect answers; the answer as it
-// was when it names one or none and none has a guide.
+// names (at most SearchGuides), under guides, beside guides_note; the
+// answer as it was when it names none or none has a guide.
 func (t *Tool) withSearchGuides(ctx context.Context, raw []byte) []byte {
 	var answer map[string]json.RawMessage
 	if json.Unmarshal(raw, &answer) != nil {
@@ -74,17 +68,13 @@ func (t *Tool) withSearchGuides(ctx context.Context, raw []byte) []byte {
 	}
 	var tools []struct {
 		Entry string `json:"entry"`
-		State string `json:"app_state"`
 	}
 	if json.Unmarshal(answer["tools"], &tools) != nil {
 		return raw
 	}
 	var guides []*Guide
-	seen, offered := map[string]bool{}, map[string]bool{}
+	seen := map[string]bool{}
 	for _, tl := range tools {
-		if tl.Entry != "" && tl.State != "needs_setup" {
-			offered[tl.Entry] = true
-		}
 		if tl.Entry == "" || seen[tl.Entry] || len(seen) >= SearchGuides {
 			continue
 		}
@@ -93,16 +83,11 @@ func (t *Tool) withSearchGuides(ctx context.Context, raw []byte) []byte {
 			guides = append(guides, g)
 		}
 	}
-	if len(guides) == 0 && len(offered) < 2 {
+	if len(guides) == 0 {
 		return raw
 	}
-	if len(offered) > 1 {
-		answer["which_app"], _ = json.Marshal(WhichApp)
-	}
-	if len(guides) > 0 {
-		answer["guides"], _ = json.Marshal(guides)
-		answer["guides_note"], _ = json.Marshal(GuideNote)
-	}
+	answer["guides"], _ = json.Marshal(guides)
+	answer["guides_note"], _ = json.Marshal(GuideNote)
 	out, err := json.Marshal(answer)
 	if err != nil {
 		return raw

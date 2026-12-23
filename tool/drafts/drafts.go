@@ -580,8 +580,11 @@ func (t *Tool) connections(ctx context.Context, agent string, cards []contract.C
 		var c struct {
 			Tools []string `json:"tools"`
 		}
-		if len(g.Connection) == 0 || json.Unmarshal(g.Connection, &c) != nil {
+		if len(g.Connection) == 0 || string(g.Connection) == "null" {
 			continue
+		}
+		if json.Unmarshal(g.Connection, &c) != nil || len(c.Tools) == 0 {
+			return nil, fmt.Sprintf("Not submitted: what planque says of %s (grant %s) can't be read, so the job's approval couldn't connect it. Nothing was changed: submit again in a moment, and if it stays so, say that this app can't be connected now.", g.Vendor, g.ID)
 		}
 		var bare []string
 		for _, name := range c.Tools {
