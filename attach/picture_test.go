@@ -9,7 +9,6 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -116,24 +115,6 @@ func TestTheLargestPhonesPhotoIsRead(t *testing.T) {
 	}
 	if cfg, _, err := image.DecodeConfig(bytes.NewReader(f.Bytes)); err != nil || cfg.Width != 2000 || cfg.Height != 1500 {
 		t.Fatalf("%v %v", cfg, err)
-	}
-}
-
-// Every picture is opened in the memory counted for it, before and after: a refused one takes none.
-func TestAPictureTakesNoMoreMemoryThanCounted(t *testing.T) {
-	s, _, _ := service()
-	img := image.NewNRGBA64(image.Rect(0, 0, 8192, 7600))
-	img.Pix[7] = 1
-	var b bytes.Buffer
-	_ = (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&b, img)
-	img = nil
-	runtime.GC()
-	var was, now runtime.MemStats
-	runtime.ReadMemStats(&was)
-	_, _ = keep(t, s, "p.png", "image/png", b.Bytes())
-	runtime.ReadMemStats(&now)
-	if took := now.TotalAlloc - was.TotalAlloc; took > 50<<20 {
-		t.Fatalf("it took %d MB", took>>20)
 	}
 }
 

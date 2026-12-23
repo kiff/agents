@@ -21,7 +21,7 @@ const PictureSide = 2000
 // maxUnpacked is the most memory a picture may take while it's opened, beside a
 // run in the 512 MB these processes have: a phone's largest photos fit, and a
 // small file that unpacks to more is never opened.
-const maxUnpacked = 150 << 20
+const maxUnpacked = 120 << 20
 
 // opening holds the one picture being unpacked: maxUnpacked is for one at a time.
 var opening = make(chan struct{}, 1)
@@ -69,8 +69,12 @@ func fitPicture(ctx context.Context, mediaType string, data []byte) ([]byte, str
 	if max(cfg.Width, cfg.Height) <= PictureSide && turn == 1 {
 		return data, mediaType, nil
 	}
+	whole, ok := img.(image.RGBA64Image) // every picture Go decodes: a pixel read this way leaves nothing behind it
+	if !ok {
+		return nil, "", errPicture
+	}
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, drawn(img, turn), &jpeg.Options{Quality: 88}); err != nil {
+	if err := jpeg.Encode(&out, drawn(whole, turn), &jpeg.Options{Quality: 88}); err != nil {
 		return nil, "", errPicture
 	}
 	return out.Bytes(), "image/jpeg", nil
@@ -132,30 +136,10 @@ func jpegSamples(data []byte) (int64, bool) {
 	return 16, true
 }
 
-// pixelsOf reads img's pixels as At does: straight from its bytes for what a photo or a screenshot decodes to, since a
-// large one has tens of millions.
-func pixelsOf(img image.Image) func(x, y int) (r, g, b, a uint32) {
-	switch m := img.(type) {
-	case *image.YCbCr:
-		return func(x, y int) (uint32, uint32, uint32, uint32) {
-			c := m.COffset(x, y)
-			r, g, b := color.YCbCrToRGB(m.Y[m.YOffset(x, y)], m.Cb[c], m.Cr[c])
-			return uint32(r) * 0x101, uint32(g) * 0x101, uint32(b) * 0x101, 0xffff
-		}
-	case *image.NRGBA:
-		return func(x, y int) (uint32, uint32, uint32, uint32) {
-			p := m.Pix[m.PixOffset(x, y):]
-			a := uint32(p[3]) * 0x101
-			return uint32(p[0]) * 0x101 * a / 0xffff, uint32(p[1]) * 0x101 * a / 0xffff, uint32(p[2]) * 0x101 * a / 0xffff, a
-		}
-	}
-	return func(x, y int) (uint32, uint32, uint32, uint32) { return img.At(x, y).RGBA() }
-}
-
 // drawn is img at most PictureSide a side, each pixel the mean of those it
 // stands for, on white, turned as its camera says (EXIF's orientation, 1 to 8).
-func drawn(img image.Image, turn int) image.Image {
-	b, at := img.Bounds(), pixelsOf(img)
+func drawn(img image.RGBA64Image, turn int) image.Image {
+	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	nw, nh := w, h
 	if side := max(w, h); side > PictureSide {
@@ -173,9 +157,9 @@ func drawn(img image.Image, turn int) image.Image {
 			var r, g, bl, n uint64
 			for sy := y0; sy < y1; sy++ {
 				for sx := x0; sx < x1; sx++ {
-					cr, cg, cb, ca := at(b.Min.X+sx, b.Min.Y+sy)
-					white := uint64(0xffff - ca)
-					r, g, bl, n = r+uint64(cr)+white, g+uint64(cg)+white, bl+uint64(cb)+white, n+1
+					c := img.RGBA64At(b.Min.X+sx, b.Min.Y+sy)
+					white := uint64(0xffff - c.A)
+					r, g, bl, n = r+uint64(c.R)+white, g+uint64(c.G)+white, bl+uint64(c.B)+white, n+1
 				}
 			}
 			px, py := x, y

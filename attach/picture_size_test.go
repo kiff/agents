@@ -1,11 +1,90 @@
 package attach
 
 import (
+	"bytes"
+	"context"
 	"encoding/binary"
 	"image"
 	"image/color"
+	"image/jpeg"
+	"image/png"
+	"runtime"
+	"sync/atomic"
 	"testing"
+	"time"
 )
+
+// peak is the most heap f takes at once, in MB, read while it runs.
+func peak(f func()) int64 {
+	heap := func() int64 {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapInuse)
+	}
+	runtime.GC()
+	was := heap()
+	var top atomic.Int64
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(2 * time.Millisecond):
+				top.Store(max(top.Load(), heap()))
+			}
+		}
+	}()
+	f()
+	close(stop)
+	<-done
+	return (top.Load() - was) >> 20
+}
+
+// The limit is held by what opening a picture takes, measured: the worst of each kind just under it takes little more
+// than it, decoded and drawn smaller; one past it takes nothing. A phone's 48 megapixels stay well under.
+func TestOpeningAPictureStaysUnderItsLimit(t *testing.T) {
+	encoded := func(img image.Image) []byte {
+		var b bytes.Buffer
+		if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&b, img); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	deep := func(side int) []byte {
+		img := image.NewNRGBA64(image.Rect(0, 0, side, side))
+		img.Pix[7] = 1 // not opaque, so it's kept whole
+		return encoded(img)
+	}
+	clear := image.NewNRGBA(image.Rect(0, 0, 5600, 5600))
+	clear.Pix[3] = 1
+	photo := func(r image.Rectangle, ratio image.YCbCrSubsampleRatio) []byte {
+		var b bytes.Buffer
+		if err := jpeg.Encode(&b, image.NewYCbCr(r, ratio), nil); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	const limit = maxUnpacked >> 20
+	for name, c := range map[string]struct {
+		mediaType string
+		data      []byte
+		kept      bool
+		most      int64
+	}{
+		"16 bits, just under": {"image/png", deep(3960), true, limit + 40},
+		"16 bits, past it":    {"image/png", deep(4400), false, 10},
+		"8 bits, just under":  {"image/png", encoded(clear), true, limit + 40},
+		"a phone's largest":   {"image/jpeg", photo(image.Rect(0, 0, 8064, 6048), image.YCbCrSubsampleRatio420), true, limit},
+	} {
+		var err error
+		took := peak(func() { _, _, err = fitPicture(context.Background(), c.mediaType, c.data) })
+		if (err == nil) != c.kept || took > c.most {
+			t.Errorf("%s: %v, %d MB at its most, want at most %d", name, err, took, c.most)
+		}
+	}
+}
 
 // frame is a JPEG up to its frame's header, all that's read of it before it's opened: its kind, its size, and each
 // colour's sampling.
