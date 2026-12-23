@@ -32,6 +32,9 @@ type GrantTools struct {
 	Vendor string
 	Status string
 	Names  []string
+	// Connection is the connection as a new taf's draft names it, in planque's own bytes, for the draft's one approval to
+	// connect it: one that's signed in, its tools set, waiting only for that. Nil for any other.
+	Connection json.RawMessage
 }
 
 // Access is what a tool can change.

@@ -121,8 +121,8 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 	}
 	var b strings.Builder
 	if len(early) > 0 {
-		fmt.Fprintf(&b, " %s %s on a connection that isn't connected yet: it waits for the owner, and KIFF knows a connection's tools only once it's connected. "+
-			"Show the owner its approval first, then draft the Cards once it's connected. Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.", strings.Join(early, ", "), isAre(len(early)))
+		fmt.Fprintf(&b, " %s %s on a connection that isn't connected yet: KIFF knows a connection's tools once the owner has signed in and you've asked for them. "+
+			"Show the owner its approval first, and draft the Cards once it's signed in with its tools asked for (a browser, once it's connected). Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.", strings.Join(early, ", "), isAre(len(early)))
 	}
 	if len(ended) > 0 {
 		fmt.Fprintf(&b, " %s %s on a connection that won't connect as it is (%s): KIFF won't know its tools. "+
@@ -135,7 +135,7 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 		}
 		b.WriteString(".")
 		if pending && len(early) == 0 {
-			b.WriteString(" One of its connections waits for the owner: KIFF knows its tools only once it's connected, so show its approval first.")
+			b.WriteString(" One of its connections waits for the owner: KIFF knows its tools once it's signed in and you've asked for them, so show its approval first.")
 		}
 	}
 	if len(ended) > 0 || len(unknown) > 0 && len(named) == 0 {
@@ -196,7 +196,7 @@ func liveGrants(grants []tool.GrantTools) (connected, waiting []tool.GrantTools)
 }
 
 // next is what follows a draft KIFF took, for its answer to the model: nothing when planque can't say.
-func (t *Tool) next(ctx context.Context, d drafts.Draft) string {
+func (t *Tool) next(ctx context.Context, d drafts.Draft, connects bool) string {
 	var grants []tool.GrantTools
 	l, read := t.granted.(grantLister)
 	if read {
@@ -207,10 +207,30 @@ func (t *Tool) next(ctx context.Context, d drafts.Draft) string {
 	if d.Revision {
 		return revisionHint(grants)
 	}
+	if connects {
+		return jobHint(grants, d.ID)
+	}
 	if !read {
 		return ""
 	}
 	return approvalHint(grants, d.ID)
+}
+
+// jobHint is what follows a draft that names the taf's connections: one approval, of the draft, agrees to its Cards and
+// connects them all. One that isn't signed in yet can't be named, so its tools are on no Card of this draft either.
+func jobHint(grants []tool.GrantTools, draft string) string {
+	text := fmt.Sprintf("\nNext, below the rules notice of its Cards: approval {draft: %q}, once, with no grant. It agrees to every Card and connects the taf's apps, "+
+		"so none of them has an approval of its own. Once it's approved, show the result with this draft: the taf isn't made before.", draft)
+	var left []string
+	for _, g := range grants {
+		if g.ID != "" && approvableStatus[g.Status] && len(g.Connection) == 0 {
+			left = append(left, strings.TrimSpace(g.ID+" "+g.Vendor))
+		}
+	}
+	if len(left) > 0 {
+		text += " Not in it, since the owner hasn't signed in or its tools aren't asked for: " + strings.Join(left, ", ") + ". If the job needs one, finish that first and submit the draft again."
+	}
+	return text
 }
 
 // approvalHint says which approval a new taf's draft goes on, from planque's own list of
@@ -489,8 +509,16 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	// setup a turn each time (Eval 42206117004): the Card KIFF names goes
 	// again under the agent's own name, once each, never a Card it accepted.
 	var renamed []string
+	connects, missing := t.connections(ctx, in.AgentID, cards)
+	if missing != "" {
+		return tool.Result{Text: missing, IsError: true}, nil
+	}
 	for {
-		body, _ := json.Marshal(map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards})
+		ask := map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards}
+		if len(connects) > 0 {
+			ask["connections"] = connects
+		}
+		body, _ := json.Marshal(ask)
 		d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, in.Label))
 		if i := refusedCard(err); i >= 0 && i < len(cards) {
 			if was, ok := underAgent(in.AgentID, &cards[i]); ok {
@@ -499,6 +527,10 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			}
 		}
 		var ke *kiffapi.Error
+		if errors.As(err, &ke) && ke.Code == connectsNewTaf && len(connects) > 0 {
+			connects = nil // a change to a taf at work: its new app has an approval of its own
+			continue
+		}
 		if errors.As(err, &ke) {
 			text := ke.Error()
 			if l, ok := t.granted.(grantLister); ok && ke.Status == http.StatusBadRequest {
@@ -517,9 +549,60 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			text += fmt.Sprintf("\nKIFF has a Card with the id %s that this agent doesn't hold alone and in force, so the draft names it under the agent's name (%s-…): "+
 				"a new Card, not a revision of that one.", strings.Join(renamed, ", "), in.AgentID)
 		}
-		text += t.next(ctx, d)
+		text += t.next(ctx, d, len(connects) > 0)
 		return tool.Result{Text: text}, nil
 	}
+}
+
+// connectsNewTaf is KIFF's code for its refusal of connections on a draft that revises the Cards of a taf at work.
+const connectsNewTaf = "connections_new_taf_only"
+
+// connections are the taf's connections its draft's one approval connects too: each that waits only for that, as planque
+// names it. Coach writes none of it. A tool of one that no Card names is said before anything is submitted, since its
+// person would connect what they never read. None when planque can't say: KIFF then answers what's missing.
+func (t *Tool) connections(ctx context.Context, agent string, cards []contract.Card) ([]json.RawMessage, string) {
+	l, ok := t.granted.(grantLister)
+	if !ok {
+		return nil, ""
+	}
+	grants, err := l.AgentGrantTools(ctx, agent)
+	if err != nil {
+		return nil, ""
+	}
+	covered := map[string]bool{}
+	for _, c := range cards {
+		for _, g := range c.Grants {
+			covered[g.Action] = true
+		}
+	}
+	var out []json.RawMessage
+	for _, g := range grants {
+		var c struct {
+			Tools []string `json:"tools"`
+		}
+		if len(g.Connection) == 0 || json.Unmarshal(g.Connection, &c) != nil {
+			continue
+		}
+		var bare []string
+		for _, name := range c.Tools {
+			if !covered[name] {
+				bare = append(bare, name)
+			}
+		}
+		if len(bare) > 0 {
+			return nil, fmt.Sprintf("Not submitted: %s would connect %s too, and no Card names %s. The owner reads and approves the job's connections with its Cards: "+
+				"put each on a Card, or ask for the connection's tools again without it (tools {grant: %q, tools}), then submit again.", g.Vendor, strings.Join(bare, ", "), itThem(len(bare)), g.ID)
+		}
+		out = append(out, g.Connection)
+	}
+	return out, ""
+}
+
+func itThem(n int) string {
+	if n == 1 {
+		return "it"
+	}
+	return "them"
 }
 
 // submitNoTools submits a draft for an agent with no Card (KIFF's no_tools): a taf with no app, which works only
@@ -548,7 +631,7 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 		return tool.Result{}, err
 	}
 	b, _ := json.Marshal(d)
-	return tool.Result{Text: string(b) + t.next(ctx, d)}, nil
+	return tool.Result{Text: string(b) + t.next(ctx, d, false)}, nil
 }
 
 // itemCardActions are tafs cloud's two item Cards (draft-the-card), by id, with the actions each may grant: a taf's own

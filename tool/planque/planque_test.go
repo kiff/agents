@@ -1211,11 +1211,12 @@ func TestAgentHoldsAnyGrant(t *testing.T) {
 func TestAgentGrantToolsReadsEachConnection(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"grants":[{"id":"g1","vendor":"Google Drive","status":"connected","tools":[{"name":"find_file"},{"name":"about","setup_reads":true}]},` +
-			`{"id":"g2","vendor":"Google Sheets","status":"pending","tools":[{"name":"add_row"}]}]}`))
+			`{"id":"g2","vendor":"Google Sheets","status":"pending","tools":[{"name":"add_row"}],"job_connection":{"grant":"g2","tools":["add_row"]}}]}`))
 	}))
 	defer srv.Close()
 	got, err := planque.New(srv.URL, "t1", "kiff_key_setup", nil).AgentGrantTools(context.Background(), "receipts-x")
-	want := []tool.GrantTools{{ID: "g1", Vendor: "Google Drive", Status: "connected", Names: []string{"find_file"}}, {ID: "g2", Vendor: "Google Sheets", Status: "pending", Names: []string{"add_row"}}}
+	want := []tool.GrantTools{{ID: "g1", Vendor: "Google Drive", Status: "connected", Names: []string{"find_file"}}, {ID: "g2", Vendor: "Google Sheets", Status: "pending", Names: []string{"add_row"},
+		Connection: json.RawMessage(`{"grant":"g2","tools":["add_row"]}`)}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, %v", got, err)
 	}

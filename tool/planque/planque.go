@@ -1011,6 +1011,7 @@ func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantT
 				Name       string `json:"name"`
 				SetupReads *bool  `json:"setup_reads"`
 			} `json:"tools"`
+			JobConnection json.RawMessage `json:"job_connection"`
 		} `json:"grants"`
 	}
 	if err := json.Unmarshal(raw, &list); err != nil {
@@ -1018,7 +1019,7 @@ func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantT
 	}
 	out := make([]tool.GrantTools, 0, len(list.Grants))
 	for _, g := range list.Grants {
-		gt := tool.GrantTools{ID: g.ID, Vendor: g.Vendor, Status: g.Status}
+		gt := tool.GrantTools{ID: g.ID, Vendor: g.Vendor, Status: g.Status, Connection: g.JobConnection}
 		for _, tl := range g.Tools {
 			if (tl.SetupReads != nil && *tl.SetupReads) || tl.Name == "" || slices.Contains(gt.Names, tl.Name) {
 				continue
