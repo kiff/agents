@@ -77,6 +77,9 @@ const (
 	// sent yet": another attempt of the same call may still send it), and a
 	// result with no state at all, may have: see MaySend.
 	StateFailed = "failed"
+	// StateTrial is a call KIFF decided and didn't make: a trial's, or a new
+	// taf's that waits for its person's Start and isn't a look KIFF is sure of.
+	StateTrial = "trial"
 )
 
 // MaySend reports whether a call with this result may have reached the
