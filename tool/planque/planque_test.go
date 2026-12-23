@@ -47,7 +47,7 @@ func fake(t *testing.T, enrolled bool) (*httptest.Server, *[]string) {
 			w.Write([]byte(`{"error":"the owner's phone is not enrolled with planque for this account yet"}`))
 		case r.Method == "POST" && r.URL.Path == "/v1/accounts/tnt_1/grants":
 			w.WriteHeader(201)
-			w.Write([]byte(`{"id":"grt_1","status":"pending","text":"Connect your account at mcp.stripe.com…","digest":"abc","request":{"v":"planque.grant.v1"},"audience":"https://planque.example/mcp/tnt_1/grt_1","events":[{"what":"requested"}]}`))
+			w.Write([]byte(`{"id":"grt_1","status":"pending","text":"Connect your account at mcp.stripe.com…","digest":"abc","request":{"v":"planque.grant.v1","tools":[{"tool":"stripe_api_write"}]},"audience":"https://planque.example/mcp/tnt_1/grt_1","events":[{"what":"requested"}]}`))
 		case r.Method == "GET" && r.URL.Path == "/v1/accounts/tnt_1/grants/grt_1":
 			w.Write([]byte(`{"id":"grt_1","status":"connected","tools":["stripe_refund"],"digest":"abc"}`))
 		default:
