@@ -736,6 +736,33 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 	}
 }
 
+// A taf that reads mail and adds rows to a sheet was drafted whole, and its rules notice left the row out: the yes was
+// refused. The draft's answer names the tools its Cards cover, over every connection, so the rules come from the same list.
+func TestADraftsAnswerNamesTheToolsItsRulesAnswerFor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(201)
+		w.Write([]byte(`{"id":"drf_1","agent_id":"leave-x","status":"draft","claim_secret":"kiff_claim_s"}`))
+	}))
+	defer srv.Close()
+	m := memory.NewDrafts()
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+	tl.CheckGrants(lists{all: []tool.GrantTools{
+		{ID: "g1", Vendor: "Outlook", Status: "connected", Names: []string{"query_mail_a1", "send_mail_a1"}},
+		{ID: "g2", Vendor: "Google Sheets", Status: "pending", Names: []string{"append_row_b2"}},
+		{ID: "g3", Vendor: "Slack", Status: "disconnected", Names: []string{"post_c3"}},
+	}})
+	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"leave-x","label":"Leave","cards":[{"id":"c0","grants":[{"action":"QUERY_MAIL_A1"},{"action":"append_row_b2"}]},{"id":"c1","grants":[{"action":"append_row_b2"},{"action":"send_mail_a1"}]}]}`))
+	if err != nil || r.IsError {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if want := "Its Cards cover append_row_b2, query_mail_a1, send_mail_a1. The rules notice has a rule for each of these that does more than read"; !strings.Contains(r.Text, want) {
+		t.Fatalf("the rules' tools: %s", r.Text)
+	}
+	if strings.Contains(r.Text, "post_c3") {
+		t.Fatalf("a connection that's over: %s", r.Text)
+	}
+}
+
 // An improvement's draft revises the Cards its taf runs on now, so its answer never names an approval: the owner confirms
 // it when they switch to the new version. KIFF says which it is (revision), whatever connections the taf has.
 func TestADraftThatRevisesCardsInForceNamesNoApproval(t *testing.T) {
