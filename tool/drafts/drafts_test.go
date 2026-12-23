@@ -831,6 +831,7 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 	const cards = `[{"id":"c0","grants":[{"action":"read_mail"},{"action":"add_rows"}]}]`
 	for name, c := range map[string]struct {
 		all      []tool.GrantTools
+		err      error
 		cards    string
 		atWork   bool
 		sent     []string // the connections of each submit KIFF received
@@ -845,12 +846,15 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 			sent: []string{"[" + sheet + "]"}, want: `approval {draft: "drf_1"}, once, with no grant`},
 		"one not signed in yet": {all: []tool.GrantTools{both[0], {ID: "g2", Vendor: "Google Sheets", Status: "pending"}}, cards: `[{"id":"c0","grants":[{"action":"read_mail"}]}]`,
 			sent: []string{"[" + mail + "]"}, want: "Not in it, since the owner hasn't signed in or its tools aren't asked for: g2 Google Sheets."},
-		"a tool no Card names": {all: both, cards: `[{"id":"c0","grants":[{"action":"read_mail"}]}]`, refused: true,
+		"a tool no Card names": {all: both, cards: `[{"id":"c0","grants":[{"action":"read_mail"}]}]`, refused: true, sent: []string{"[" + mail + "," + sheet + "]"},
 			want: "Google Sheets would connect add_rows too, and no Card names it"},
-		"one that can't be read": {all: []tool.GrantTools{both[0], waits("g2", "Google Sheets", `{"tools":"add_rows"}`, "add_rows")}, cards: cards, refused: true,
-			want: "what planque says of Google Sheets (grant g2) can't be read"},
-		"one that names no tool": {all: []tool.GrantTools{both[0], waits("g2", "Google Sheets", `{"grant":"g2","tools":[]}`, "add_rows")}, cards: cards, refused: true,
-			want: "what planque says of Google Sheets (grant g2) can't be read"},
+		"a change to a taf at work, with another app waiting": {all: both, cards: `[{"id":"c0","grants":[{"action":"read_mail"}]}]`, atWork: true, sent: []string{"[" + mail + "," + sheet + "]", ""}, revision: true,
+			want: "This draft revises Cards the taf works under now", never: "add_rows"},
+		"planque's list can't be read": {err: errors.New("down"), cards: cards, sent: []string{""}, want: "connects none of them. Submit it again in a moment"},
+		"one that can't be read": {all: []tool.GrantTools{both[0], waits("g2", "Google Sheets", `{"tools":"add_rows"}`, "add_rows")}, cards: cards, sent: []string{"[" + mail + "]"},
+			want: "This draft doesn't connect g2 Google Sheets: what planque says of it can't be read"},
+		"one that names no tool": {all: []tool.GrantTools{both[0], waits("g2", "Google Sheets", `{"grant":"g2","tools":[]}`, "add_rows")}, cards: cards, sent: []string{"[" + mail + "]"},
+			want: "This draft doesn't connect g2 Google Sheets: what planque says of it can't be read"},
 		"a change to a taf at work": {all: both, cards: cards, atWork: true, sent: []string{"[" + mail + "," + sheet + "]", ""}, revision: true,
 			want: "This draft revises Cards the taf works under now", never: "once, with no grant"},
 		"no connection waits": {all: []tool.GrantTools{{ID: "g1", Vendor: "Outlook", Status: "connected", Names: []string{"read_mail", "add_rows"}}}, cards: cards,
@@ -869,6 +873,11 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 					w.Write([]byte(`{"error":"connections_new_taf_only","message":"connections go on a new taf's draft"}`))
 					return
 				}
+				if c.refused { // as KIFF answers a connection's tool that no Card names
+					w.WriteHeader(400)
+					w.Write([]byte(`{"error":"the connection to Google Sheets would connect add_rows, which no Card of this draft names"}`))
+					return
+				}
 				w.WriteHeader(201)
 				if c.revision {
 					w.Write([]byte(`{"id":"drf_1","agent_id":"quotes-x","status":"draft","revision":true}`))
@@ -879,7 +888,7 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 			defer srv.Close()
 			m := memory.NewDrafts()
 			tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
-			tl.CheckGrants(lists{all: c.all})
+			tl.CheckGrants(lists{all: c.all, err: c.err})
 			r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"quotes-x","label":"Quotes","cards":`+c.cards+`}`))
 			if err != nil || r.IsError != c.refused || !strings.Contains(r.Text, c.want) || c.never != "" && strings.Contains(r.Text, c.never) {
 				t.Fatalf("%+v %v", r, err)

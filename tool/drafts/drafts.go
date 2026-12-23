@@ -509,10 +509,8 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	// setup a turn each time (Eval 42206117004): the Card KIFF names goes
 	// again under the agent's own name, once each, never a Card it accepted.
 	var renamed []string
-	connects, missing := t.connections(ctx, in.AgentID, cards)
-	if missing != "" {
-		return tool.Result{Text: missing, IsError: true}, nil
-	}
+	conns := t.connections(ctx, in.AgentID, cards)
+	connects := conns.named
 	for {
 		ask := map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards}
 		if len(connects) > 0 {
@@ -537,6 +535,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				if grants, err := l.AgentGrantTools(ctx, in.AgentID); err == nil {
 					text += undeclaredHint(grants, cards)
 				}
+				if len(connects) > 0 {
+					text += conns.bare
+				}
 			}
 			return tool.Result{Text: text, IsError: true}, nil
 		}
@@ -550,6 +551,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				"a new Card, not a revision of that one.", strings.Join(renamed, ", "), in.AgentID)
 		}
 		text += t.next(ctx, d, len(connects) > 0)
+		if !d.Revision {
+			text += conns.left
+		}
 		return tool.Result{Text: text}, nil
 	}
 }
@@ -557,17 +561,25 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 // connectsNewTaf is KIFF's code for its refusal of connections on a draft that revises the Cards of a taf at work.
 const connectsNewTaf = "connections_new_taf_only"
 
+// waiting are a taf's connections that wait only for its draft's approval (Tool.connections).
+type waiting struct {
+	named []json.RawMessage // each as planque names it, for the draft
+	bare  string            // which of them would connect a tool no Card names, said beside KIFF's refusal
+	left  string            // what a new taf's approval doesn't connect, since planque didn't say it so that it could be read
+}
+
 // connections are the taf's connections its draft's one approval connects too: each that waits only for that, as planque
-// names it. Coach writes none of it. A tool of one that no Card names is said before anything is submitted, since its
-// person would connect what they never read. None when planque can't say: KIFF then answers what's missing.
-func (t *Tool) connections(ctx context.Context, agent string, cards []contract.Card) ([]json.RawMessage, string) {
+// names it. Coach writes none of it. KIFF says first whether the draft is a new taf's (connectsNewTaf), and only then
+// refuses one that holds a tool no Card names, so nothing is refused here: a change to a taf at work connects nothing.
+func (t *Tool) connections(ctx context.Context, agent string, cards []contract.Card) (w waiting) {
 	l, ok := t.granted.(grantLister)
 	if !ok {
-		return nil, ""
+		return w
 	}
 	grants, err := l.AgentGrantTools(ctx, agent)
 	if err != nil {
-		return nil, ""
+		w.left = "\nThe taf's connections couldn't be read from planque, so this draft connects none of them. Submit it again in a moment."
+		return w
 	}
 	covered := map[string]bool{}
 	for _, c := range cards {
@@ -575,7 +587,7 @@ func (t *Tool) connections(ctx context.Context, agent string, cards []contract.C
 			covered[g.Action] = true
 		}
 	}
-	var out []json.RawMessage
+	var unread []string
 	for _, g := range grants {
 		var c struct {
 			Tools []string `json:"tools"`
@@ -584,7 +596,8 @@ func (t *Tool) connections(ctx context.Context, agent string, cards []contract.C
 			continue
 		}
 		if json.Unmarshal(g.Connection, &c) != nil || len(c.Tools) == 0 {
-			return nil, fmt.Sprintf("Not submitted: what planque says of %s (grant %s) can't be read, so the job's approval couldn't connect it. Nothing was changed: submit again in a moment, and if it stays so, say that this app can't be connected now.", g.Vendor, g.ID)
+			unread = append(unread, strings.TrimSpace(g.ID+" "+g.Vendor))
+			continue
 		}
 		var bare []string
 		for _, name := range c.Tools {
@@ -593,12 +606,15 @@ func (t *Tool) connections(ctx context.Context, agent string, cards []contract.C
 			}
 		}
 		if len(bare) > 0 {
-			return nil, fmt.Sprintf("Not submitted: %s would connect %s too, and no Card names %s. The owner reads and approves the job's connections with its Cards: "+
+			w.bare += fmt.Sprintf(" %s would connect %s too, and no Card names %s. The owner reads and approves the job's connections with its Cards: "+
 				"put each on a Card, or ask for the connection's tools again without it (tools {grant: %q, tools}), then submit again.", g.Vendor, strings.Join(bare, ", "), itThem(len(bare)), g.ID)
 		}
-		out = append(out, g.Connection)
+		w.named = append(w.named, g.Connection)
 	}
-	return out, ""
+	if len(unread) > 0 {
+		w.left = "\nThis draft doesn't connect " + strings.Join(unread, ", ") + ": what planque says of it can't be read. Submit it again in a moment, and if it stays so, say that this app can't be connected now."
+	}
+	return w
 }
 
 func itThem(n int) string {
