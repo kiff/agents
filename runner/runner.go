@@ -345,7 +345,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	r.Plan = plan
 	r.Aside = s.Aside
 	if s.Requester.Kind == run.ByMember {
-		r.Said = s.Said
+		r.Said, r.DeliverTo = s.Said, s.DeliverTo
 	}
 	r.AsideTools = slices.Clone(s.AsideTools)
 	r.OnePerson = s.OnePerson
@@ -623,6 +623,10 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	if r.Requester.Key() != "" {
 		ctx = run.WithRequester(ctx, r.Requester)
 		loop = run.WithRequester(loop, r.Requester)
+	}
+	if r.DeliverTo != nil && r.Requester.Kind == run.ByMember {
+		ctx = run.WithDeliverTo(ctx, *r.DeliverTo)
+		loop = run.WithDeliverTo(loop, *r.DeliverTo)
 	}
 	if r.Grant != "" {
 		ctx = run.WithGrant(ctx, r.Grant)

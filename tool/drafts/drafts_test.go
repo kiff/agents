@@ -432,7 +432,7 @@ func TestTheToolSaysHowAPayIsGranted(t *testing.T) {
 	spec := tooldrafts.New(&drafts.Service{Store: m, Keys: m}, "t1", "k").Spec()
 	for _, s := range []string{`opens?: [{class: \"money\"}]`, `purchase {mode: \"ask_each_time\"`, `\"within_limits\"`, "5.00 EUR is 500",
 		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "never in the taf's instructions",
-		"deliver_to: the one address its purchases are delivered to", "postal_code", "two-letter code",
+		"deliver_to: only an address the owner gave for this taf", "goes on the Card by itself", "postal_code", "two-letter code",
 		`ways: the ways the owner agreed to, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\")`} {
 		if !strings.Contains(string(spec.InputSchema), s) {
 			t.Errorf("the schema doesn't say %s", s)

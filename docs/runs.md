@@ -88,7 +88,7 @@ A run KIFF holds a call of, as `Runs.Get` returns it (JSON):
 - `source`: set when a schedule or an event started the run (the schedule's ID).
 - `ended`: when the run moved to a final status, kept however it's written after.
 - `erased`: its person deleted the thread it ran in (`DELETE /sessions/{id}`). What was written in it is gone:
-  `input`, `said`, `aside`, the files sent with it, `output`, `error`, the text of what was written while it went, the
+  `input`, `said`, `aside`, `deliver_to`, the files sent with it, `output`, `error`, the text of what was written while it went, the
   calls' inputs and results (`withheld`'s included), and its turns. What stays is the record that it ran and what it cost: ids, status,
   times, turns, tokens, cost and meter, the tools called with KIFF's ids for them, how each held call was answered,
   and `stop` and `refusal`, which are categories, never words. A thread whose run hasn't ended can't be deleted
@@ -551,6 +551,12 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     `TestAPausedRunReadsThePageAgainAndEndsWithoutIt`, `TestOnlyAPersonsOwnMessageCarriesWhatTheyHadOpen`,
     `TestAPageTurnsAnswerIsReadAsDataByLaterTurns`, `TestASummaryKeepsAPageTurnsAnswerAsData`.
 
+- **Where what it buys is delivered** (`deliver_to`). tafs cloud sends, with a member's own chat message to the agent that
+  drafts, the one address the person keeps for what they buy (`POST /agents/{id}/runs` with `deliver_to`, in the shape of a
+  Card's: `run.Run.DeliverTo`). `kiff_draft` writes it on each purchase drafted with no address; one the person named for this
+  taf stands. The model is told that an address is on the Card, never which, and KIFF's line says it to the person above
+  their yes. A purchase left with none is said to the model at the draft, since KIFF refuses each purchase on such a Card.
+  Kept only on a member's run, in no event, log or API view, and gone when the run ends, as `said` is.
 - **Where a typed value came from** (`said`, and a browser act's or open's mark). Each value a browser act types
   (planque's `browse_act`, a `fill` step's `value`) goes to KIFF with the runtime's mark of where it came from, by the
   ref of the field it fills, in the call's `_meta` as `dev.kiff/provenance` (`kiff.MetaProvenance`), beside the
