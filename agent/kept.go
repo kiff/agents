@@ -56,8 +56,8 @@ const KeptAnswered = "[tafs] These calls were kept until you had finished, and t
 // goes as it comes when KIFF lists what it does (tool.DoesOf) and none of it
 // reaches a person: a sheet made, a row added. One that takes something out
 // goes too, unless a call of the run already missed: a run that went wrong
-// doesn't then remove things on its own. A fact this runtime doesn't know
-// keeps the call, and so does a KIFF that lists none. KIFF's class
+// doesn't then remove things on its own. Money among them, or a fact this
+// runtime doesn't know, keeps the call, and so does a KIFF that lists none. KIFF's class
 // stands over the tool's read-only hint, which KIFF's class doesn't follow:
 // a send listed read-only is still kept. A tool the disclosure goes in
 // (Agent.Disclose) is kept whatever its class or hint, so a review that calls
@@ -85,6 +85,9 @@ func (a Agent) keeps(ctx context.Context, t tool.Tool, name string, input json.R
 		return false
 	case "":
 		return acts(t, input)
+	case "irreversible", "delete":
+	default:
+		return true
 	}
 	does := tool.DoesOf(t)
 	if len(does) == 0 {
@@ -95,7 +98,7 @@ func (a Agent) keeps(ctx context.Context, t tool.Tool, name string, input json.R
 			continue
 		}
 		switch f.Fact {
-		case tool.FactReads, tool.FactPlain, tool.FactPays:
+		case tool.FactReads, tool.FactPlain:
 		case tool.FactTakesOut:
 			if missed {
 				return true
@@ -105,6 +108,23 @@ func (a Agent) keeps(ctx context.Context, t tool.Tool, name string, input json.R
 		}
 	}
 	return false
+}
+
+// takesOut is whether a call takes something out, as KIFF lists it: beside
+// other calls in its turn, it goes after them, to be kept if one missed.
+func takesOut(t tool.Tool, input json.RawMessage) bool {
+	return slices.ContainsFunc(tool.DoesOf(t), func(f tool.Fact) bool { return f.Fact == tool.FactTakesOut && f.In(input) })
+}
+
+// missedOne is whether a call that acts didn't go through, as a count has it.
+func (a Agent) missedOne(t tool.Tool, c model.Block, r ToolResultBody) bool {
+	oc := outcome(r, "")
+	if r.Trial != nil || !counts(t, c.Input, oc, a.RecordTotals) || TallyOf(oc) == "" {
+		return false
+	}
+	one := tally{}
+	one.add(c.Tool, oc)
+	return missed(one)
 }
 
 // missed is whether a count has a call that didn't go through: held,

@@ -6,12 +6,14 @@
 package tool
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -397,7 +399,6 @@ type Fact struct {
 const (
 	FactReads    = "read"      // it changes nothing
 	FactPlain    = "plain"     // it changes something that can be put back
-	FactPays     = "money"     // it moves money: KIFF's class and holds decide it
 	FactTakesOut = "takes_out" // it removes, or writes over, what was there
 )
 
@@ -407,12 +408,23 @@ func (f Fact) In(input json.RawMessage) bool {
 	if len(f.By) == 0 {
 		return true
 	}
-	var args map[string]json.RawMessage
-	if json.Unmarshal(input, &args) != nil {
+	// Key by key, not into a map: a vendor may read a key in another case, or
+	// the first of two where a map keeps the last.
+	d := json.NewDecoder(bytes.NewReader(input))
+	if open, err := d.Token(); err != nil || open != json.Delim('{') {
 		return true
 	}
-	for _, by := range f.By {
-		if v, sent := args[by]; sent && string(v) != "null" {
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return true
+		}
+		var v json.RawMessage
+		if d.Decode(&v) != nil {
+			return true
+		}
+		name, _ := key.(string)
+		if string(v) != "null" && slices.ContainsFunc(f.By, func(by string) bool { return strings.EqualFold(by, name) }) {
 			return true
 		}
 	}

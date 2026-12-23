@@ -2031,7 +2031,15 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 	// call goes side by side, as before.
 	var wg sync.WaitGroup
 	lanes := map[string][]int{}
+	// In a run nobody watches, a call that takes something out goes after the
+	// others of its turn, so it's kept when one of them misses (keeps).
+	var last []int
+	alone := stops != nil && a.KeepSends && !attended(ctx)
 	for i, c := range calls {
+		if alone && len(calls) > 1 && takesOut(byName[c.Tool], c.Input) {
+			last = append(last, i)
+			continue
+		}
 		if lane := BrowserLane(c.Tool); lane != "" {
 			lanes[lane] = append(lanes[lane], i)
 			continue
@@ -2052,6 +2060,19 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 		}()
 	}
 	wg.Wait()
+	if len(last) > 0 {
+		for i, c := range calls {
+			if !slices.Contains(last, i) && a.missedOne(byName[c.Tool], c, results[i]) {
+				stops.missed = true
+			}
+		}
+		for _, i := range last {
+			runOne(i, calls[i])
+			if a.missedOne(byName[calls[i].Tool], calls[i], results[i]) {
+				stops.missed = true
+			}
+		}
+	}
 	for i, r := range results {
 		// A confirm that agrees to rules, and an approval of a taf's Cards, are
 		// shown only below their rules notice: the owner never sees "Agree?" or

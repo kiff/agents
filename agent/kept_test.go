@@ -631,7 +631,12 @@ func TestWhatTheCallDoesDecidesWhatIsKept(t *testing.T) {
 		"held for review":                         {"irreversible", []tool.Fact{{Fact: "held"}}, `{}`, false, false},
 		"a fact it doesn't know":                  {"irreversible", []tool.Fact{{Fact: "teleports"}}, `{}`, false, false},
 		"a listing it can't read":                 {"irreversible", []tool.Fact{{}}, `{}`, false, false},
-		"a class it doesn't know, a known fact":   {"teleport", []tool.Fact{{Fact: tool.FactPlain}}, `{}`, false, true},
+		"a class it doesn't know, a known fact":   {"teleport", []tool.Fact{{Fact: tool.FactPlain}}, `{}`, false, false},
+		"money in a call that can't be undone":    {"irreversible", []tool.Fact{{Fact: "money"}}, `{}`, false, false},
+		"money in a delete":                       {"delete", []tool.Fact{{Fact: tool.FactTakesOut}, {Fact: "money"}}, `{}`, false, false},
+		"a shared folder, its key in capitals":    {"irreversible", folder, `{"FOLDER_ID":"f1"}`, false, false},
+		"a shared folder, named twice":            {"irreversible", folder, `{"folder_id":"f1","folder_id":null}`, false, false},
+		"an input that isn't an object":           {"irreversible", folder, `["f1"]`, false, false},
 		"rows added":                              {"delete", []tool.Fact{{Fact: tool.FactTakesOut}}, `{}`, false, true},
 		"a delete after a miss":                   {"delete", []tool.Fact{{Fact: tool.FactTakesOut}}, `{}`, true, false},
 		"a delete that mails somebody":            {"delete", []tool.Fact{{Fact: tool.FactTakesOut}, {Fact: "outside", By: []string{"notify"}}}, `{"notify":true}`, false, false},
@@ -690,5 +695,46 @@ func TestARunAtItsCapKeepsTheAnswerItHadWritten(t *testing.T) {
 	}
 	if len(done.Done) != 1 || done.Done[0].Tool != p.name {
 		t.Fatalf("done %+v", done.Done)
+	}
+}
+
+// A call that takes something out goes after the others of its turn, and is
+// kept when one of them misses: side by side, it was gone before anyone knew.
+// Two of them side by side both go when nothing missed.
+func TestADeleteWaitsForTheCallsBesideIt(t *testing.T) {
+	both := func(a, b string) model.Reply {
+		r := use("c1", a, `{}`)
+		r.Blocks = append(r.Blocks, use("c2", b, `{}`).Blocks...)
+		return r
+	}
+	for name, c := range map[string]struct {
+		beside  tool.Result
+		inPlace bool
+	}{"beside one that failed": {failed, false}, "beside one that's refused": {refused, false}, "beside one that went": {sent, true}} {
+		t.Run(name, func(t *testing.T) {
+			_, del := sheets()
+			it := &classedTool{name: "app_write_k3f9", class: "write", result: c.beside}
+			m := &script{replies: []model.Reply{both(del.name, it.name), say("Ended.")}}
+			_, r := start(t, session.KindRun)
+			if _, _, err := agent.Run(door(), keeping(m, del, it), r, nil, "Go.", nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, ids := it.made(); len(ids) != 1 {
+				t.Fatalf("the call beside it made as %v", ids)
+			}
+			holds, ids := del.made()
+			if len(ids) != 1 || (ids[0] == "c1") != c.inPlace || holds[0] == c.inPlace {
+				t.Fatalf("made as %v with holds %v, want in its place %v", ids, holds, c.inPlace)
+			}
+		})
+	}
+	_, rows := sheets()
+	m := &script{replies: []model.Reply{both(rows.name, rows.name), say("Two added.")}}
+	_, r := start(t, session.KindRun)
+	if _, _, err := agent.Run(door(), keeping(m, rows), r, nil, "Go.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if holds, ids := rows.made(); len(ids) != 2 || holds[0] || holds[1] || ids[0] != "c1" || ids[1] != "c2" {
+		t.Fatalf("two rows made as %v with holds %v", ids, holds)
 	}
 }
