@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -92,6 +93,27 @@ func (p *sayPhone) takes(g testaccount.Grant) error {
 		}
 	}
 	return nil
+}
+
+// SignInTo signs the person in to one of this run's shops, as the app does from
+// a sign-in card: at planque, with nothing of a Card approved. ours is false for
+// any other app, whose sign-in is a person's to make.
+func (p *sayPhone) SignInTo(ctx context.Context, grant string) (ours bool, err error) {
+	g, err := p.keys.Grant(ctx, grant)
+	if err != nil {
+		return false, err
+	}
+	if !slices.Contains(p.shops, g.Request.Server) {
+		return false, nil
+	}
+	if err := p.takes(g); err != nil {
+		return true, err
+	}
+	if _, err := p.keys.ApproveAndSignIn(ctx, g); err != nil {
+		return true, err
+	}
+	p.signIns++
+	return true, nil
 }
 
 // draftGrants are the connections a signed draft names: what its one approval

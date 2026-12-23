@@ -217,6 +217,8 @@ type sayPhone struct {
 type sayKeys interface {
 	Grant(ctx context.Context, id string) (testaccount.Grant, error)
 	GiveKey(ctx context.Context, g testaccount.Grant) (string, error)
+	// ApproveAndSignIn signs the person in at the app, and returns what came of it.
+	ApproveAndSignIn(ctx context.Context, g testaccount.Grant) (string, error)
 }
 
 // Grant reads a connection for the card, and refuses it before anything is
@@ -245,10 +247,8 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	}
 	if g.SignedIn || g.Request.Kind != "api_key" {
 		status, err := p.weeklyPhone.ApproveConnect(ctx, grant, body)
-		if err == nil && g.SignedIn {
+		if err == nil {
 			p.yeses++
-		} else if err == nil {
-			p.signIns++
 		}
 		return status, err
 	}
@@ -587,7 +587,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	owner.Phone.VendorKey = t.phone.VendorKey
 	t.kiff, t.phone = owner.KIFF, owner.Phone
 	// With nothing connected before it, the taf can call only what this run connects.
-	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t, signsIn: len(shops) > 0}, plan.GoOn)
+	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t}, plan.GoOn)
 	if err != nil {
 		return err
 	}
