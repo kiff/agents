@@ -196,7 +196,7 @@ func liveGrants(grants []tool.GrantTools) (connected, waiting []tool.GrantTools)
 }
 
 // next is what follows a draft KIFF took, for its answer to the model: nothing when planque can't say.
-func (t *Tool) next(ctx context.Context, d drafts.Draft) string {
+func (t *Tool) next(ctx context.Context, d drafts.Draft, cards []contract.Card) string {
 	var grants []tool.GrantTools
 	l, read := t.granted.(grantLister)
 	if read {
@@ -210,7 +210,37 @@ func (t *Tool) next(ctx context.Context, d drafts.Draft) string {
 	if !read {
 		return ""
 	}
-	return approvalHint(grants, d.ID)
+	hint := approvalHint(grants, d.ID)
+	if hint == "" {
+		return ""
+	}
+	return rulesHint(grants, cards) + hint
+}
+
+// rulesHint names the tools a new taf's rules have to answer for, from the Cards just drafted and planque's own list of
+// its connections: the notice was written from memory once, left out the one tool the job was for, and the person's yes
+// was refused for it (a taf that adds rows to a sheet). Empty when no Card covers a connection's tool.
+func rulesHint(grants []tool.GrantTools, cards []contract.Card) string {
+	covered := map[string]bool{}
+	for _, c := range cards {
+		for _, g := range c.Grants {
+			covered[strings.ToLower(g.Action)] = true
+		}
+	}
+	connected, waiting := liveGrants(grants)
+	var names []string
+	for _, g := range append(connected, waiting...) {
+		for _, n := range g.Names {
+			if covered[strings.ToLower(n)] {
+				names = append(names, n)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	slices.Sort(names)
+	return "\nIts Cards cover " + strings.Join(slices.Compact(names), ", ") + ". The rules notice has a rule for each of these that does more than read, or the owner's yes is refused."
 }
 
 // approvalHint says which approval a new taf's draft goes on, from planque's own list of
@@ -517,7 +547,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			text += fmt.Sprintf("\nKIFF has a Card with the id %s that this agent doesn't hold alone and in force, so the draft names it under the agent's name (%s-…): "+
 				"a new Card, not a revision of that one.", strings.Join(renamed, ", "), in.AgentID)
 		}
-		text += t.next(ctx, d)
+		text += t.next(ctx, d, cards)
 		return tool.Result{Text: text}, nil
 	}
 }
@@ -548,7 +578,7 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 		return tool.Result{}, err
 	}
 	b, _ := json.Marshal(d)
-	return tool.Result{Text: string(b) + t.next(ctx, d)}, nil
+	return tool.Result{Text: string(b) + t.next(ctx, d, cards)}, nil
 }
 
 // itemCardActions are tafs cloud's two item Cards (draft-the-card), by id, with the actions each may grant: a taf's own
