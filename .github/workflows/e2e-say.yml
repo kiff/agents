@@ -55,6 +55,8 @@ jobs:
           E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
           # Restricted, in Stripe's test mode; -say refuses any other before its first call.
           E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}
+          # planque's stand-in app on the test stack, two or three copies: a plan names them {shop-one}, {shop-two}, {shop-three}.
+          E2E_SAY_SHOPS: ${{ secrets.TEST_E2E_SAY_SHOPS }}
           PLAN: ${{ inputs.plan }}
         run: |
           set -euo pipefail

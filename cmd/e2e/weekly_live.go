@@ -76,6 +76,8 @@ func (c *liveWeeklyCloud) decide(ctx context.Context, cl *client, path string, b
 	}
 	if code, _ := a.Body["code"].(string); a.Status == http.StatusConflict && code == "card_not_waiting" {
 		return weeklyDecision{}, errNotWaiting
+	} else if a.Status == http.StatusConflict && code == "sign_in_not_confirmed" {
+		return weeklyDecision{}, errConnecting
 	}
 	if err := a.Err(); err != nil {
 		return weeklyDecision{}, err
@@ -95,16 +97,44 @@ func (c *liveWeeklyCloud) Approval(ctx context.Context, component string, body m
 }
 
 func (c *liveWeeklyCloud) Report(ctx context.Context, component, ask string, body map[string]any) (weeklyDecision, error) {
-	d, err := c.decide(ctx, c.client(true), c.componentPath(component)+"/"+url.PathEscape(ask), body)
+	d, err := reported(ctx, pollWait(5*time.Second), func() (weeklyDecision, error) {
+		return c.decide(ctx, c.client(true), c.componentPath(component)+"/"+url.PathEscape(ask), body)
+	})
 	if errors.Is(err, errNotWaiting) {
 		return d, errors.New("what was signed couldn't be reported: the card stopped waiting") // signed already: never tried again
 	}
 	return d, err
 }
 
+// errConnecting is a card that was signed while its apps are still being
+// connected ("Connecting …"): there's nothing more to sign, and the same report
+// asks again.
+var errConnecting = errors.New("the apps of the signed card aren't all connected yet")
+
+// connectingReports is how many times a report is made while they are.
+const connectingReports = 24
+
+// reported makes a report until its apps are connected, or it has waited enough.
+func reported(ctx context.Context, wait func(context.Context) error, report func() (weeklyDecision, error)) (weeklyDecision, error) {
+	for n := 1; ; n++ {
+		d, err := report()
+		if !errors.Is(err, errConnecting) || n == connectingReports {
+			return d, err
+		}
+		if err := wait(ctx); err != nil {
+			return d, err
+		}
+	}
+}
+
 // liveWeeklyPhone is the phone's own calls: planque's grant as it reads it,
 // KIFF's draft, and the calls an ask names.
-type liveWeeklyPhone struct{ t *test }
+type liveWeeklyPhone struct {
+	t *test
+	// signsIn follows an app's own sign-in, as a person would in their browser:
+	// only for a stand-in app that agrees on its own (say_shops.go).
+	signsIn bool
+}
 
 // Asked reads planque's asked-grants with the setup agent's key.
 func (p liveWeeklyPhone) Asked(ctx context.Context, grant string) (bool, error) {
@@ -198,20 +228,32 @@ func (p liveWeeklyPhone) ApproveConnect(ctx context.Context, grant string, body 
 	link, _ := a.Body["sign_in_url"].(string)
 	code, _ := a.Body["confirm"].(string)
 	switch {
-	case link != "":
+	case link != "" && !p.signsIn:
 		return "sign_in_needed", nil
-	case status == "signed_in" && code != "":
-		c, err := p.t.phone.Planque.Do(ctx, http.MethodPost, p.t.phone.AccountPath()+"/grants/"+url.PathEscape(grant)+"/confirm", map[string]string{"confirm": code})
+	case link != "":
+		code, err := p.t.phone.SignIn(ctx, link)
 		if err != nil {
 			return "", err
 		}
-		if err := c.Err(); err != nil {
-			return "", err
-		}
-		st, _ := c.Body["status"].(string)
-		return st, nil
+		return p.confirmConnect(ctx, grant, code)
+	case status == "signed_in" && code != "":
+		return p.confirmConnect(ctx, grant, code)
 	case status == "":
 		return "", errors.New("planque's approve answered no status")
 	}
 	return status, nil
+}
+
+// confirmConnect gives planque the one-use code a sign-in ended with, and
+// returns the connection's status.
+func (p liveWeeklyPhone) confirmConnect(ctx context.Context, grant, code string) (string, error) {
+	c, err := p.t.phone.Planque.Do(ctx, http.MethodPost, p.t.phone.AccountPath()+"/grants/"+url.PathEscape(grant)+"/confirm", map[string]string{"confirm": code})
+	if err != nil {
+		return "", err
+	}
+	if err := c.Err(); err != nil {
+		return "", err
+	}
+	st, _ := c.Body["status"].(string)
+	return st, nil
 }

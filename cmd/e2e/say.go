@@ -93,6 +93,9 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	if p.Answer != "" && p.Answer != sayNo && p.Answer != sayYes {
 		return p, fmt.Errorf("-say: the answer is %q or %q", sayNo, sayYes)
 	}
+	if _, err := p.named(); err != nil {
+		return p, err
+	}
 	// Then every figure on the Card is Coach's, so the answer can be read there.
 	if p.Answer != "" && len(figures(p.Say)) > 0 {
 		return p, errors.New("-say: an answer to a suggestion goes with a sentence that has no figure")
@@ -203,6 +206,11 @@ type sayPhone struct {
 	there map[string]bool
 	// computer signs a key and its Card one after the other.
 	computer bool
+	// shops are the stand-in apps this run's sentence names (say_shops.go).
+	shops []string
+	// signIns and yeses are what the job took of the person: apps signed in to,
+	// and approvals signed.
+	signIns, yeses int
 }
 
 // sayKeys is what the phone needs to give an app's key (testaccount.Phone).
@@ -218,7 +226,7 @@ func (p *sayPhone) Grant(ctx context.Context, id string) (string, []weeklyTool, 
 	if err != nil {
 		return "", nil, err
 	}
-	if err := sayConnection(g); err != nil {
+	if err := p.takes(g); err != nil {
 		return "", nil, err
 	}
 	return p.weeklyPhone.Grant(ctx, id)
@@ -232,11 +240,17 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if err != nil {
 		return "", err
 	}
-	if err := sayConnection(g); err != nil {
+	if err := p.takes(g); err != nil {
 		return "", err
 	}
-	if g.SignedIn {
-		return p.weeklyPhone.ApproveConnect(ctx, grant, body)
+	if g.SignedIn || g.Request.Kind != "api_key" {
+		status, err := p.weeklyPhone.ApproveConnect(ctx, grant, body)
+		if err == nil && g.SignedIn {
+			p.yeses++
+		} else if err == nil {
+			p.signIns++
+		}
+		return status, err
 	}
 	var shown struct {
 		Digest string `json:"digest"`
@@ -248,6 +262,7 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if err != nil {
 		return "", err
 	}
+	p.yeses++
 	if strings.HasPrefix(said, "the key given on the phone: listed") {
 		return "listed", nil
 	}
@@ -288,6 +303,7 @@ func (p *sayPhone) GiveKeyAndCard(ctx context.Context, grant, digest, draft, ver
 	status, err := signer.KeyWithCard(ctx, g, draft, version)
 	if err == nil && status == "connected" {
 		p.signed = append(p.signed, draft)
+		p.yeses++
 	}
 	return status, err
 }
@@ -297,6 +313,7 @@ func (p *sayPhone) ConfirmDraft(ctx context.Context, draft, version string) erro
 		return err
 	}
 	p.signed = append(p.signed, draft)
+	p.yeses++
 	return nil
 }
 
@@ -537,6 +554,21 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err := sayKey(env(sayKeyEnv)); err != nil {
 		return err
 	}
+	named, err := plan.named()
+	if err != nil {
+		return err
+	}
+	shops, err := sayShops(env(sayShopsEnv), named)
+	if err != nil {
+		return err
+	}
+	for i, s := range shops {
+		stdout.hide(s, shopWords[i])
+		if u, err := url.Parse(s); err == nil {
+			stdout.hide(u.Host, shopWords[i])
+		}
+	}
+	plan = plan.at(shops)
 	private, err := os.OpenFile(transcript, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -555,10 +587,11 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	owner.Phone.VendorKey = t.phone.VendorKey
 	t.kiff, t.phone = owner.KIFF, owner.Phone
 	// With nothing connected before it, the taf can call only what this run connects.
-	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t}, plan.GoOn)
+	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t, signsIn: len(shops) > 0}, plan.GoOn)
 	if err != nil {
 		return err
 	}
+	phone.shops = shops
 	// A new person allows AI use before anything else: tafs cloud takes no
 	// message from them until they do.
 	if err := allowAIUse(ctx, &someone{name: "the person", cloud: chat.cloud()}, func(format string, v ...any) {
@@ -637,6 +670,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	fmt.Fprintf(stdout, "  signed: %d draft(s)\n", len(phone.signed))
 	// What was signed is printed even when the chat failed after it.
 	var cards [][]map[string]any
+	var onCard []string
 	for _, d := range phone.signed {
 		a, rerr := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(d), nil)
 		if rerr == nil {
@@ -649,6 +683,12 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return errors.Join(err, werr)
 		}
 		cards = append(cards, jsonList(a.Body["cards"]))
+		onCard = append(onCard, draftGrants(a.Body)...)
+	}
+	if now, gerr := t.phone.Grants(ctx); gerr != nil {
+		fmt.Fprintln(stdout, "  what's connected couldn't be read")
+	} else {
+		writeYeses(stdout, phone, onCard, now)
 	}
 	if err != nil {
 		return err
