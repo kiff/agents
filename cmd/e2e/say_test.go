@@ -271,6 +271,7 @@ func TestSayConnectsItsOwnShopsForALookAlone(t *testing.T) {
 		if (ours && err == nil) != c.taken || (keys.signedIn == 1) != c.taken || (p.signIns == 1) != c.taken || p.yeses != 0 {
 			t.Errorf("%s: signed in %d, counted %d, approvals %d, %v", name, keys.signedIn, p.signIns, p.yeses, err)
 		}
+		keys.grant.SignedIn = true
 		_, err = p.ApproveConnect(context.Background(), "g", json.RawMessage(`{"digest":"d1"}`))
 		if (err == nil) != c.taken || (plain.approved == 1) != c.taken || (p.yeses == 1) != c.taken {
 			t.Errorf("%s: approved %d, approvals %d, %v", name, plain.approved, p.yeses, err)
@@ -303,6 +304,37 @@ func TestASignInCardIsAnsweredOnceThePersonHasSignedIn(t *testing.T) {
 	r, err := driveCoach(context.Background(), chat, cloud, phone, sayPlan{Say: "Compare my shops.", Fact: "They're mine.", GoOn: true}.chat(phone.shown, 2), "t1", noWait)
 	if err != nil || keys.signedIn != 1 || chat.answers["s1"] != signedIn || phone.yeses != 0 || len(r.Approvals) != 0 || !slices.Equal(r.Grants, []string{"g"}) {
 		t.Fatalf("signed in %d, answered %v, approvals %v (%d), to take away %v, %v", keys.signedIn, chat.answers, r.Approvals, phone.yeses, r.Grants, err)
+	}
+}
+
+// Coach may ask for a shop on an approval card too, before its tools are chosen: approved, then signed in to, and both
+// are said. Any other app's card with no tools is refused, and so is a shop's whose request changed.
+func TestAnApprovalCardForAShopOpensItsSignIn(t *testing.T) {
+	const one = "https://one.example.com/mcp"
+	for name, c := range map[string]struct {
+		server, digest string
+		taken          bool
+	}{
+		"this run's shop":        {one, "d1", true},
+		"another app":            {"https://other.example.com/mcp", "d1", false},
+		"a request that changed": {one, "d2", false},
+	} {
+		g := testaccount.Grant{Digest: c.digest}
+		g.Request.Server, g.Request.Kind = c.server, "mcp"
+		keys, inner := &fakeKeys{grant: g}, &fakeWeeklyPhone{digest: "d1"}
+		phone := &sayPhone{weeklyPhone: inner, keys: keys, shops: []string{one}}
+		cloud := &fakeTafsCloud{approval: weeklyDecision{Outcome: "sign", Ask: signAsk("connect", "tafs.connect.v1|t1|g1|d1")},
+			report: weeklyDecision{Outcome: "answered", Answer: "listed"}}
+		_, err := approveCard(context.Background(), cloud, phone, weeklyShown{ID: "c1", Grant: "g1"}, "t1", phone.shown)
+		if err != nil && c.taken {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := keys.signedIn == 1 && phone.signIns == 1 && phone.yeses == 1 && len(phone.did) == 2; got != c.taken {
+			t.Errorf("%s: signed in %d, counted %d and %d, %v, %v", name, keys.signedIn, phone.signIns, phone.yeses, phone.did, err)
+		}
+		if c.taken && cloud.reported["result"] != "listed" {
+			t.Errorf("%s: reported %v", name, cloud.reported)
+		}
 	}
 }
 

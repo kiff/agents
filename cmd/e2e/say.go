@@ -211,6 +211,8 @@ type sayPhone struct {
 	// signIns and yeses are what the job took of the person: apps signed in to,
 	// and approvals signed.
 	signIns, yeses int
+	// did is each of them, in order, by the card it was on.
+	did []string
 }
 
 // sayKeys is what the phone needs to give an app's key (testaccount.Phone).
@@ -245,24 +247,24 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if err := p.takes(g); err != nil {
 		return "", err
 	}
+	if p.signsInFirst(g) {
+		return p.approveThenSignIn(ctx, g, body)
+	}
 	if g.SignedIn || g.Request.Kind != "api_key" {
 		status, err := p.weeklyPhone.ApproveConnect(ctx, grant, body)
 		if err == nil {
-			p.yeses++
+			p.approved("an app, on its approval card")
 		}
 		return status, err
 	}
-	var shown struct {
-		Digest string `json:"digest"`
-	}
-	if err := json.Unmarshal(body, &shown); err != nil || shown.Digest == "" || shown.Digest != g.Digest {
+	if !shownDigest(body, g) {
 		return "", errors.New("the connection isn't the one the card showed: no key given")
 	}
 	said, err := p.keys.GiveKey(ctx, g)
 	if err != nil {
 		return "", err
 	}
-	p.yeses++
+	p.approved("an app, with its key")
 	if strings.HasPrefix(said, "the key given on the phone: listed") {
 		return "listed", nil
 	}
@@ -303,7 +305,7 @@ func (p *sayPhone) GiveKeyAndCard(ctx context.Context, grant, digest, draft, ver
 	status, err := signer.KeyWithCard(ctx, g, draft, version)
 	if err == nil && status == "connected" {
 		p.signed = append(p.signed, draft)
-		p.yeses++
+		p.approved("an app's key and the job's Card, in one")
 	}
 	return status, err
 }
@@ -313,7 +315,7 @@ func (p *sayPhone) ConfirmDraft(ctx context.Context, draft, version string) erro
 		return err
 	}
 	p.signed = append(p.signed, draft)
-	p.yeses++
+	p.approved("the job's Card")
 	return nil
 }
 
