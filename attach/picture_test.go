@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -102,15 +103,85 @@ func TestAPhonesPhotoIsReadUprightAndSmaller(t *testing.T) {
 	}
 }
 
+// A phone's 48 megapixels are kept: 72 MB while they're opened.
+func TestTheLargestPhonesPhotoIsRead(t *testing.T) {
+	s, _, _ := service()
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, image.NewYCbCr(image.Rect(0, 0, 8064, 6048), image.YCbCrSubsampleRatio420), nil); err != nil {
+		t.Fatal(err)
+	}
+	f, err := keep(t, s, "IMG_48.jpg", "image/jpeg", b.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(f.Bytes)); err != nil || cfg.Width != 2000 || cfg.Height != 1500 {
+		t.Fatalf("%v %v", cfg, err)
+	}
+}
+
+// Every picture is opened in the memory counted for it, before and after: a refused one takes none.
+func TestAPictureTakesNoMoreMemoryThanCounted(t *testing.T) {
+	s, _, _ := service()
+	img := image.NewNRGBA64(image.Rect(0, 0, 8192, 7600))
+	img.Pix[7] = 1
+	var b bytes.Buffer
+	_ = (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&b, img)
+	img = nil
+	runtime.GC()
+	var was, now runtime.MemStats
+	runtime.ReadMemStats(&was)
+	_, _ = keep(t, s, "p.png", "image/png", b.Bytes())
+	runtime.ReadMemStats(&now)
+	if took := now.TotalAlloc - was.TotalAlloc; took > 50<<20 {
+		t.Fatalf("it took %d MB", took>>20)
+	}
+}
+
+// Drawn from its bytes, a picture reads as it does pixel by pixel.
+func TestAClearPictureIsDrawnOnWhite(t *testing.T) {
+	s, _, _ := service()
+	img := image.NewNRGBA(image.Rect(0, 0, 2400, 100))
+	for x := range 1200 {
+		for y := range 100 {
+			img.SetNRGBA(x, y, color.NRGBA{255, 0, 0, 128})
+		}
+	}
+	var b bytes.Buffer
+	_ = png.Encode(&b, img)
+	f, err := keep(t, s, "a.png", "image/png", b.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := image.Decode(bytes.NewReader(f.Bytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	near := func(c color.Color, r, g, b int) bool {
+		cr, cg, cb, _ := c.RGBA()
+		d := func(v uint32, w int) bool { return int(v>>8)-w < 8 && w-int(v>>8) < 8 }
+		return d(cr, r) && d(cg, g) && d(cb, b)
+	}
+	if !near(got.At(400, 40), 255, 127, 127) || !near(got.At(1600, 40), 255, 255, 255) {
+		t.Fatalf("%v %v", got.At(400, 40), got.At(1600, 40))
+	}
+}
+
 // A picture the model would refuse is never kept: it would fail every later turn of the chat.
 func TestAPictureThatCantBeReadIsNeverKept(t *testing.T) {
 	var big bytes.Buffer
 	_ = png.Encode(&big, scene(8, 8))
 	var enormous bytes.Buffer // a few KB that unpack to 64 million pixels
 	_ = png.Encode(&enormous, image.NewPaletted(image.Rect(0, 0, 8000, 8000), color.Palette{color.Black}))
+	// 16 bits a channel: 641 KB of file, and near a gigabyte once open.
+	deep := image.NewNRGBA64(image.Rect(0, 0, 8192, 7600))
+	deep.Pix[7] = 1
+	var wide bytes.Buffer
+	_ = (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&wide, deep)
+	deep = nil
 	webp := append([]byte("RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00"), 0x0f, 0x27, 0, 0x0f, 0x27, 0, 0, 0)
 	for name, c := range map[string]struct{ mt, data string }{
 		"enormous":     {"image/png", enormous.String()},
+		"16 bits":      {"image/png", wide.String()},
 		"cut short":    {"image/png", string(big.Bytes()[:big.Len()/2])},
 		"a header":     {"image/jpeg", "\xff\xd8\xff\xe0 and nothing"},
 		"a large webp": {"image/webp", string(webp)},

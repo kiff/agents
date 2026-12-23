@@ -2,6 +2,7 @@ package attach
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"image"
@@ -9,7 +10,6 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
-	"sync"
 )
 
 // PictureSide is the most pixels a side of a picture a tool gave may have as
@@ -18,19 +18,20 @@ import (
 // one of the chat that carries it.
 const PictureSide = 2000
 
-// maxPixels is the most a picture may unpack to: a phone's largest photos fit,
-// and a small file that says it's enormous is never opened.
-const maxPixels = 60 << 20
+// maxUnpacked is the most memory a picture may take while it's opened, beside a
+// run in the 512 MB these processes have: a phone's largest photos fit, and a
+// small file that unpacks to more is never opened.
+const maxUnpacked = 150 << 20
 
-// opening is held while a picture is unpacked: the largest takes some 250 MB, so one at a time.
-var opening sync.Mutex
+// opening holds the one picture being unpacked: maxUnpacked is for one at a time.
+var opening = make(chan struct{}, 1)
 
 var errPicture = errors.New("it couldn't be opened: it may be damaged, or too large")
 
 // fitPicture is a picture as the model can read it: as it came when it's small
 // enough and stands the right way up, else drawn again, smaller, upright, as a
 // JPEG. It's decoded either way, so one that can't be read is never kept.
-func fitPicture(mediaType string, data []byte) ([]byte, string, error) {
+func fitPicture(ctx context.Context, mediaType string, data []byte) ([]byte, string, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		if w, h, ok := webpSize(data); ok && mediaType == "image/webp" && max(w, h) <= PictureSide {
@@ -38,11 +39,15 @@ func fitPicture(mediaType string, data []byte) ([]byte, string, error) {
 		}
 		return nil, "", errPicture
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxPixels/cfg.Height {
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxUnpacked/cfg.Height || unpacked(cfg, format, data) > maxUnpacked {
 		return nil, "", errPicture
 	}
-	opening.Lock()
-	defer opening.Unlock()
+	select {
+	case opening <- struct{}{}:
+		defer func() { <-opening }()
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
+	}
 	var img image.Image
 	switch format {
 	case "jpeg":
@@ -71,10 +76,86 @@ func fitPicture(mediaType string, data []byte) ([]byte, string, error) {
 	return out.Bytes(), "image/jpeg", nil
 }
 
+// unpacked is how many bytes Go takes to decode a picture of cfg, read from its header alone.
+func unpacked(cfg image.Config, format string, data []byte) int64 {
+	pixels := int64(cfg.Width) * int64(cfg.Height)
+	if format == "jpeg" {
+		samples, progressive := jpegSamples(data)
+		if progressive {
+			samples *= 5 // each sample's coefficient, 4 bytes, kept until the last scan
+		}
+		return pixels * samples / 4
+	}
+	size := int64(4)
+	switch cfg.ColorModel {
+	case color.Gray16Model:
+		size = 2
+	case color.RGBA64Model, color.NRGBA64Model:
+		size = 8
+	}
+	if format == "png" && len(data) > 28 && data[28] != 0 {
+		size *= 2 // interlaced: each pass is drawn beside the whole
+	}
+	return pixels * size
+}
+
+// jpegSamples is how many samples a JPEG keeps for each 4 of its pixels, from its frame's header, and whether it's
+// progressive. One whose header can't be read counts as the most a JPEG has.
+func jpegSamples(data []byte) (int64, bool) {
+	for i := 2; i+4 <= len(data) && data[i] == 0xff; {
+		marker, size := data[i+1], int(binary.BigEndian.Uint16(data[i+2:]))
+		if marker == 0xff { // a fill byte
+			i++
+			continue
+		}
+		if marker >= 0xc0 && marker <= 0xc2 {
+			frame := data[i+4:]
+			if len(frame) < 6 || len(frame) < 6+3*int(frame[5]) {
+				break
+			}
+			var top, all int64
+			for c := range int(frame[5]) {
+				hv := int64(frame[6+3*c+1])
+				n := (hv >> 4) * (hv & 15)
+				top, all = max(top, n), all+n
+			}
+			if top == 0 {
+				break
+			}
+			return (4*all + top - 1) / top, marker == 0xc2
+		}
+		if size < 2 {
+			break
+		}
+		i += 2 + size
+	}
+	return 16, true
+}
+
+// pixelsOf reads img's pixels as At does: straight from its bytes for what a photo or a screenshot decodes to, since a
+// large one has tens of millions.
+func pixelsOf(img image.Image) func(x, y int) (r, g, b, a uint32) {
+	switch m := img.(type) {
+	case *image.YCbCr:
+		return func(x, y int) (uint32, uint32, uint32, uint32) {
+			c := m.COffset(x, y)
+			r, g, b := color.YCbCrToRGB(m.Y[m.YOffset(x, y)], m.Cb[c], m.Cr[c])
+			return uint32(r) * 0x101, uint32(g) * 0x101, uint32(b) * 0x101, 0xffff
+		}
+	case *image.NRGBA:
+		return func(x, y int) (uint32, uint32, uint32, uint32) {
+			p := m.Pix[m.PixOffset(x, y):]
+			a := uint32(p[3]) * 0x101
+			return uint32(p[0]) * 0x101 * a / 0xffff, uint32(p[1]) * 0x101 * a / 0xffff, uint32(p[2]) * 0x101 * a / 0xffff, a
+		}
+	}
+	return func(x, y int) (uint32, uint32, uint32, uint32) { return img.At(x, y).RGBA() }
+}
+
 // drawn is img at most PictureSide a side, each pixel the mean of those it
 // stands for, on white, turned as its camera says (EXIF's orientation, 1 to 8).
 func drawn(img image.Image, turn int) image.Image {
-	b := img.Bounds()
+	b, at := img.Bounds(), pixelsOf(img)
 	w, h := b.Dx(), b.Dy()
 	nw, nh := w, h
 	if side := max(w, h); side > PictureSide {
@@ -92,7 +173,7 @@ func drawn(img image.Image, turn int) image.Image {
 			var r, g, bl, n uint64
 			for sy := y0; sy < y1; sy++ {
 				for sx := x0; sx < x1; sx++ {
-					cr, cg, cb, ca := img.At(b.Min.X+sx, b.Min.Y+sy).RGBA()
+					cr, cg, cb, ca := at(b.Min.X+sx, b.Min.Y+sy)
 					white := uint64(0xffff - ca)
 					r, g, bl, n = r+uint64(cr)+white, g+uint64(cg)+white, bl+uint64(cb)+white, n+1
 				}

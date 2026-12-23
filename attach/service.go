@@ -291,7 +291,7 @@ func (s *Service) Keep(ctx context.Context, tenant, agent, session, run string, 
 	}
 	if t.Kind == Image {
 		var err error
-		if data, mediaType, err = fitPicture(mediaType, data); err != nil {
+		if data, mediaType, err = fitPicture(ctx, mediaType, data); err != nil {
 			return model.GivenFile{}, err
 		}
 	}
