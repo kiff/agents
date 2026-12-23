@@ -46,7 +46,7 @@ const KeptSuffix = "_end"
 // KeptAnswered follows the results of the kept calls a run waited for at its
 // end, once the owner answered: the run had given its answer before them, so
 // it goes on, and gives it again as things now stand.
-const KeptAnswered = "[tafs] These calls were kept until you had finished, and the owner has now answered. Your last message was written before that. Do what's left of the job, if anything. Then write that message again, whole and to the same reader, with what really happened: only a call whose result says it went through was sent or done."
+const KeptAnswered = "[tafs] These calls were kept until you had finished, and the owner has now answered. Your last message was written before that. Do what's left of the job, if anything. Then write that message again to the same reader, whole, with every line your instructions ask it to end with, and with what really happened: only a call whose result says it went through was sent or done."
 
 // keeps is whether a call is kept until the run ends: KeepSends is on, no
 // person is behind the run (attended), it isn't a trial (which sends nothing),
