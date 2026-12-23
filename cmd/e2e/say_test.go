@@ -338,6 +338,37 @@ func TestAnApprovalCardForAShopOpensItsSignIn(t *testing.T) {
 	}
 }
 
+// Coach may show two cards in one turn: the first keeps reading open until the second has its answer too, since the run
+// goes on from both. Each is answered once, as the app does.
+func TestTwoCardsOfOneTurnAreEachAnsweredOnce(t *testing.T) {
+	const one, two = "https://one.example.com/mcp", "https://two.example.com/mcp"
+	cards := func(id, grant string) weeklyThreadCard {
+		c := card("sign_in", id)
+		c.Card.Grant = grant
+		return c
+	}
+	first, second, result := cards("s1", "g1"), cards("s2", "g2"), card("result", "r1")
+	both := weeklyThread{Said: coachAsks.Said, Cards: []weeklyThreadCard{first, second}}
+	again := weeklyThread{Said: append(slices.Clone(coachAsks.Said), weeklyLine{"agent", "That sign-in didn't finish. Once more."}), Cards: []weeklyThreadCard{first}}
+	for name, c := range map[string]struct {
+		threads []weeklyThread
+		signIns int
+	}{
+		"both open until both are answered":   {[]weeklyThread{both, both, both, {Cards: []weeklyThreadCard{result}}}, 2},
+		"the first asked again, after a word": {[]weeklyThread{both, both, again, {Cards: []weeklyThreadCard{result}}}, 3},
+	} {
+		g := testaccount.Grant{Digest: "d1"}
+		g.Request.Server, g.Request.Kind = one, "mcp"
+		keys := &fakeKeys{grant: g}
+		phone := &askedPhone{sayPhone{weeklyPhone: &fakeWeeklyPhone{}, keys: keys, shops: []string{one, two}}}
+		chat := &fakeChat{threads: c.threads}
+		_, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, phone, sayPlan{Say: "Compare my shops.", Fact: "They're mine.", GoOn: true}.chat(phone.shown, 6), "t1", noWait)
+		if err != nil || keys.signedIn != c.signIns || len(chat.answers) != 2 {
+			t.Errorf("%s: signed in %d times, answered %v, %v", name, keys.signedIn, chat.answers, err)
+		}
+	}
+}
+
 // askedPhone is a phone whose connections were all asked for by this run's Coach.
 type askedPhone struct{ sayPhone }
 
