@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       plan:
-        description: 'JSON: {"say": "the sentence", "fact": "what Coach may be told, with no figure the sentence lacks", "then": ["a request to the taf"]}'
+        description: 'JSON: {"say": "the sentence", "fact": "what Coach may be told, with no figure the sentence lacks", "then": ["a request to the taf"], "coach": ["a question to Coach after it"]}'
         type: string
         required: true
 permissions:
