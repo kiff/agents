@@ -81,8 +81,6 @@ func (a Agent) keeps(ctx context.Context, t tool.Tool, name string, input json.R
 		return true
 	}
 	switch tool.ClassOf(t) {
-	case "irreversible", "delete":
-		return true
 	case "read", "write", "money":
 		return false
 	case "":
