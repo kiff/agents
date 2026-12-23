@@ -179,6 +179,9 @@ const (
 	ReasonReadFailed CheckReason = "read_failed"
 	// ReasonReadNotMade: KIFF didn't let the read through, or the tool answered with an error.
 	ReasonReadNotMade CheckReason = "read_not_made"
+	// ReasonNotLooked: KIFF decided the read and didn't make it, since the taf waits for its person's Start and KIFF
+	// isn't sure enough of this one to make it before that. Nobody knows yet how the app would answer.
+	ReasonNotLooked CheckReason = "not_looked"
 	// ReasonNotARead: the check's tool isn't a read through the gateway.
 	ReasonNotARead CheckReason = "not_a_read"
 	// ReasonNoTool: the agent has no tool by the check's name.

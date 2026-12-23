@@ -434,4 +434,11 @@ func TestProbeTakesAForwardedRead(t *testing.T) {
 			t.Fatalf("%+v: %v", res, err)
 		}
 	}
+	// Decided and not made, since the taf waits for its person's Start: how the app answers isn't known.
+	list.res = &tool.Result{Text: "KIFF didn't make this call", State: tool.StateTrial}
+	_, err := probe(ctx, b, "t1", "disputes", check)
+	var ce *schedule.CheckError
+	if !errors.As(err, &ce) || ce.Reason != schedule.ReasonNotLooked {
+		t.Fatalf("a read kept for after the Start: %v", err)
+	}
 }

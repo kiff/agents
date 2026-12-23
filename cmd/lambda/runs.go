@@ -631,6 +631,9 @@ func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c sch
 	// or one whose sending isn't settled) is a read the check can't use.
 	// When the app itself refused it, how it answered goes with the error (its status and code,
 	// never its words), so the taf can say why it didn't run.
+	if res.State == tool.StateTrial {
+		return "", &schedule.CheckError{Reason: schedule.ReasonNotLooked, Err: fmt.Errorf("lambda: the check's read %s wasn't made: the taf waits for its person's Start", c.Tool)}
+	}
 	if res.IsError || (res.State != "" && res.State != tool.StateForwarded) {
 		vendor := ""
 		if res.IsError && (res.State == "" || res.State == tool.StateForwarded) {

@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -130,4 +131,67 @@ func TestAScheduleUpdateRefusesACheckOfAReadTheAgentHasnt(t *testing.T) {
 	flaky.AppCheck = &schedule.Check{Tool: "flaky__list", Items: "data", Cursor: "id"}
 	code, body = f.do("t1", "PUT", "/schedules/morning", flaky)
 	f.want(200, code, body, "a list that can't be read")
+}
+
+// With look the read is made, once and with its arguments, and the answer says how it went in fixed
+// words: never what the app answered. A read that isn't the agent's is refused before anything is made.
+func TestALookSaysWhetherTheAppAnswered(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "inbox")
+	f.server.Schedules.HasTool = tools
+	ask := func(body map[string]any) (int, map[string]any) {
+		return f.do("t1", "POST", "/agents/inbox/check-tool", body)
+	}
+	look := map[string]any{"tool": "calendar__list_events", "look": true, "arguments": map[string]any{"max": 1}}
+
+	code, body := ask(look)
+	f.want(200, code, body, "a service that makes no read")
+	if body["looked"] != false || body["reason"] != "not_looked" {
+		t.Fatalf("no probe: %v", body)
+	}
+
+	var made []schedule.Check
+	var fails error
+	f.server.Schedules.Probe = func(_ context.Context, _, _ string, c schedule.Check) (string, error) {
+		made = append(made, c)
+		return "the app's own words", fails
+	}
+	code, body = ask(look)
+	f.want(200, code, body, "looked")
+	if body["looked"] != true || body["reason"] != nil || len(made) != 1 || string(made[0].Arguments) != `{"max":1}` {
+		t.Fatalf("looked: %v, made %v", body, made)
+	}
+	for _, c := range []struct {
+		err            error
+		reason, vendor any
+	}{
+		{&schedule.CheckError{Reason: schedule.ReasonReadNotMade, Vendor: "400 FAILED_PRECONDITION", Err: errors.New("the app's own words")}, "read_not_made", "400 FAILED_PRECONDITION"},
+		{&schedule.CheckError{Reason: schedule.ReasonNotLooked, Err: errors.New("waits")}, "not_looked", nil},
+		{schedule.ErrHalted, "halted", nil},
+		{schedule.ErrSwitching, "not_looked", nil},
+		{errors.New("the app's own words"), "read_failed", nil},
+	} {
+		fails = c.err
+		code, body = ask(look)
+		f.want(200, code, body, "a look that failed")
+		if body["looked"] != false || body["reason"] != c.reason || body["vendor"] != c.vendor {
+			t.Fatalf("%v: %v", c.err, body)
+		}
+		if b, _ := json.Marshal(body); strings.Contains(string(b), "own words") {
+			t.Fatalf("the app's words came back: %s", b)
+		}
+	}
+
+	made = nil
+	code, body = ask(map[string]any{"tool": "mail__send", "look": true})
+	f.want(409, code, body, "a look with what isn't a read")
+	code, body = ask(map[string]any{"tool": "calendar__list_events"})
+	f.want(200, code, body, "asked, not made")
+	code, body = ask(map[string]any{"tool": "calendar__list_events", "arguments": map[string]any{}})
+	f.want(400, code, body, "arguments with no look")
+	code, body = ask(map[string]any{"tool": "calendar__list_events", "look": true, "arguments": []any{}})
+	f.want(400, code, body, "arguments that aren't an object")
+	if len(made) != 0 {
+		t.Fatalf("made %v", made)
+	}
 }
