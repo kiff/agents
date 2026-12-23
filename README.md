@@ -33,8 +33,6 @@ More: [runs, by example](docs/runs.md) and [schedules](docs/schedules.md).
   through KIFF's gateway (`mcp.kiff.dev`), which checks every call against the
   agent's Card first. When KIFF holds a call, the agent stops and says what it
   waits for. It never retries around the hold.
-- **Evals gate changes.** What a good agent does is written down as cases that
-  run in CI. A change that lowers the score doesn't merge.
 
 ## Licence
 

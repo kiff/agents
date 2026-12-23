@@ -495,7 +495,7 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 	}
 	wf := string(b)
 	for _, want := range []string{"  workflow_dispatch:\n", "    environment: test\n", "    if: github.ref == 'refs/heads/main'\n", "  group: test-account-2\n",
-		"--workflow eval.yml", "E2E_STACK: test\n", "E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}",
+		"E2E_STACK: test\n", "E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}",
 		"PLAN: ${{ inputs.plan }}", "-transcript say.md"} {
 		if !strings.Contains(wf, want) {
 			t.Errorf("e2e-say.yml is missing %q", want)

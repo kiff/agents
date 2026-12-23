@@ -1,5 +1,5 @@
 name: E2E handling read
-# A one-off on the Eval and E2E test account (cmd/e2e -handling-read,
+# A one-off on the test account (cmd/e2e -handling-read,
 # handlingread.go): each of its own tafs' running list ("What I'm handling",
 # the handling field on GET /v1/tafs/{id}/conversation), read through tafs
 # cloud's API on the account's session alone, with the GET the apps make when
@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# The test account's group: it never runs beside an Eval or E2E run.
+# The test account's group: it never runs beside a proof or a sentence.
 concurrency:
   group: test-account-2
   cancel-in-progress: false
