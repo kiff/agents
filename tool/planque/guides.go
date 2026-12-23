@@ -1,10 +1,12 @@
 package planque
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -65,9 +67,11 @@ func (t *Tool) guide(ctx context.Context, entry string) *Guide {
 
 // withSearchGuides is a search answer with the guides of the first apps it
 // names (at most SearchGuides), under guides, beside guides_note, and
-// WhichApp when more than one app it can connect answers; the answer as it
-// was when it names one or none and none has a guide.
-func (t *Tool) withSearchGuides(ctx context.Context, raw []byte) []byte {
+// WhichApp when more than one app it can connect answers, or when the search
+// left out an app nobody but the model named (without: said, with the words
+// it went out with); the answer as it was when it names one or none and none
+// has a guide.
+func (t *Tool) withSearchGuides(ctx context.Context, raw []byte, without *searched) []byte {
 	var answer map[string]json.RawMessage
 	if json.Unmarshal(raw, &answer) != nil {
 		return raw
@@ -93,10 +97,18 @@ func (t *Tool) withSearchGuides(ctx context.Context, raw []byte) []byte {
 			guides = append(guides, g)
 		}
 	}
-	if len(guides) == 0 && len(offered) < 2 {
+	if len(guides) == 0 && len(offered) < 2 && without == nil {
 		return raw
 	}
-	if len(offered) > 1 {
+	switch {
+	case without != nil:
+		var names []string
+		for _, a := range without.Without {
+			names = append(names, cmp.Or(a.Title, a.App))
+		}
+		answer["searched_for"], _ = json.Marshal(without.Job)
+		answer["which_app"], _ = json.Marshal("Your search named " + strings.Join(names, ", ") + ", and the owner didn't: this answer is for the job alone, in searched_for. " + WhichApp)
+	case len(offered) > 1:
 		answer["which_app"], _ = json.Marshal(WhichApp)
 	}
 	if len(guides) > 0 {
