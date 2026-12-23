@@ -174,6 +174,9 @@ func WorstCase(req Request, p Price, factor float64, window int64) int64 {
 			for _, img := range b.Images {
 				in += max(int64(len(img.Bytes)), ImageAllowance)
 			}
+			for _, f := range b.Files {
+				in += fileTokens(f.MediaType, len(f.Bytes))
+			}
 		}
 	}
 	if window > 0 {

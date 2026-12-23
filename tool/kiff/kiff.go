@@ -23,12 +23,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/kiff/agents/attach"
 	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
@@ -404,6 +406,13 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 			// An image's (MCP's image content): base64 data and its type.
 			Data     string `json:"data"`
 			MimeType string `json:"mimeType"`
+			// A file's (MCP's embedded resource): its name in uri, and base64 bytes.
+			Resource struct {
+				URI      string `json:"uri"`
+				MimeType string `json:"mimeType"`
+				Text     string `json:"text"`
+				Blob     string `json:"blob"`
+			} `json:"resource"`
 		} `json:"content"`
 		IsError bool `json:"isError"`
 		// Meta is kept opaque: the gateway passes other namespaces through
@@ -424,8 +433,24 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 	}
 	var text []string
 	var images []model.Image
+	var files []tool.File
 	for _, c := range res.Content {
 		switch c.Type {
+		case "resource":
+			// A file the call gave (a receipt, an invoice's PDF): the run keeps and reads it, or says why it can't.
+			if c.Resource.Blob == "" {
+				text = append(text, c.Resource.Text)
+				continue
+			}
+			name := fileName(c.Resource.URI)
+			switch b, err := base64.StdEncoding.DecodeString(c.Resource.Blob); {
+			case err != nil || len(b) == 0:
+				text = append(text, fmt.Sprintf("[%s: a file this call gave, which can't be read: it came damaged]", name))
+			case len(files) >= attach.MaxPerMessage:
+				text = append(text, fmt.Sprintf("[%s: a file this call gave, not opened: a call gives at most %d]", name, attach.MaxPerMessage))
+			default:
+				files = append(files, tool.File{Name: name, MediaType: c.Resource.MimeType, Bytes: b})
+			}
 		case "text":
 			text = append(text, c.Text)
 		case "image":
@@ -474,7 +499,7 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 		// there and is no longer in view (#339).
 		text = append(text, fmt.Sprintf("[%d image(s) with this answer, for this run only: not kept once it pauses]", len(images)))
 	}
-	out := tool.Result{Text: strings.Join(text, "\n"), IsError: res.IsError, State: m.State, Invocation: str(m.Invocation), Images: images}
+	out := tool.Result{Text: strings.Join(text, "\n"), IsError: res.IsError, State: m.State, Invocation: str(m.Invocation), Images: images, Files: files}
 	// Whose session a browser call read its page with, as planque marks its answer (MetaRead): from the answer's
 	// _meta only, never its content, which a site writes. A mark that names neither session is none at all.
 	out.ReadSession = readSession(res.Meta[MetaRead])
@@ -968,3 +993,15 @@ func busyOf(structured json.RawMessage) int {
 // BusyUnit is what a connection's retry_after counts in: a second (a
 // variable for tests).
 var BusyUnit = time.Second
+
+// fileName is the name a file's uri ends in, or "file".
+func fileName(uri string) string {
+	if _, rest, ok := strings.Cut(uri, ":"); ok {
+		uri = rest
+	}
+	uri = uri[strings.LastIndex(uri, "/")+1:]
+	if n, err := url.PathUnescape(uri); err == nil {
+		uri = n
+	}
+	return attach.GivenName(uri)
+}

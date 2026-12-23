@@ -178,6 +178,11 @@ type Taf struct {
 	// something new (schedule.Check). Required with Cron, so a quiet firing
 	// costs nothing, unless the taf is Timed.
 	Check *Check `json:"check,omitempty"`
+	// Look is the read a new taf with no Check makes once when it's set up,
+	// inside its signed Card and without the model, so its owner hears
+	// whether its app answers before they rely on it. A taf with a Check
+	// makes that read. Required when the taf has tools.
+	Look *Look `json:"look,omitempty"`
 	// Sources are what a new taf's job works from, each a form, sheet,
 	// folder or board the job names, with the id its connection gives it
 	// (kiff/tafs#2227): resolved while the owner is in the setup chat, so the
@@ -348,6 +353,47 @@ type Check struct {
 	First     string          `json:"first,omitempty"`
 }
 
+// Look is the read a new taf's job begins with (Taf.Look), or None when none
+// of its tools reads: a taf that only sends has nothing to look at first.
+type Look struct {
+	Tool      string          `json:"tool,omitempty"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+	None      bool            `json:"none,omitempty"`
+}
+
+// checkLook says what's wrong with a new taf's look, if anything.
+func checkLook(t *Taf, tools []string) error {
+	switch l := t.Look; {
+	case l == nil && t.Check == nil && len(tools) > 0:
+		return fmt.Errorf("a new taf looks once when it's set up, so its owner hears whether its app answers: add taf.look, the read its job begins with (tool, one of tools, and arguments), or {none: true} when none of its tools reads")
+	case l == nil:
+		return nil
+	case t.Check != nil:
+		return fmt.Errorf("taf.look is for a taf with no taf.check: a taf's check is its first look, so leave taf.look out")
+	case l.None && (l.Tool != "" || len(l.Arguments) > 0):
+		return fmt.Errorf("taf.look is {tool, arguments} or {none: true}, not both")
+	case l.None:
+		return nil
+	case l.Tool == "" || len(l.Tool) > MaxDisclose.Length:
+		return fmt.Errorf("taf.look.tool is the read the taf's job begins with, as KIFF names it")
+	case !slices.Contains(tools, l.Tool):
+		return fmt.Errorf("taf.look.tool %s isn't among the result's tools: name the read the taf's job begins with, as tools names it", l.Tool)
+	}
+	return readArguments("taf.look", t.Look.Arguments)
+}
+
+// readArguments says what's wrong with a read's input, if anything.
+func readArguments(field string, raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var args map[string]any
+	if len(raw) > MaxCheckArguments || json.Unmarshal(raw, &args) != nil || args == nil {
+		return fmt.Errorf("%s.arguments is the read's input, a JSON object of at most %d bytes", field, MaxCheckArguments)
+	}
+	return nil
+}
+
 // MaxCheckArguments bounds a check's arguments, as JSON.
 const MaxCheckArguments = 2048
 
@@ -380,13 +426,7 @@ func checkCheck(c *Check, tools []string) error {
 	if err := field("id", c.ID, false); err != nil {
 		return err
 	}
-	if len(c.Arguments) > 0 {
-		var args map[string]any
-		if len(c.Arguments) > MaxCheckArguments || json.Unmarshal(c.Arguments, &args) != nil || args == nil {
-			return fmt.Errorf("taf.check.arguments is the read's input, a JSON object of at most %d bytes", MaxCheckArguments)
-		}
-	}
-	return nil
+	return readArguments("taf.check", c.Arguments)
 }
 
 // writesFor says what's wrong with a result's taf.writes_for, if anything:
@@ -556,7 +596,7 @@ func (t Tool) Spec() model.ToolSpec {
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: the dial version you drafted for a taf (taf_dial's answer), which the app draws from tafs cloud's words, with the switch to it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
-			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, or unscheduled, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times that reads no work list, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
+			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times that reads no work list, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
 			"to improve a taf instead, result {taf:{agent, name, job, improves, note, notes?, draft?, summary?}, text, tools}: improves is the taf's tafs id, note what changed, notes its full new instructions from the owner (omit to keep them), " +
 			"and draft the KIFF draft revising its Cards, which the owner confirms only when they switch to the new version, never in this chat. " +
 			"A result waits while the taf or its version is made for the owner; what came of it is the call's result: {taf_id} (set up; with check, set up but its first check couldn't read its work: say so and what to fix, never that it's working), {version} (the new version) or {failed} (why not): then say why, and hand over again once it's fixed. " +
@@ -618,6 +658,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input, e.g. only open requests"},` +
 			`"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},` +
 			`"id":{"type":"string","description":"the field naming an item; id when empty"},"first":{"type":"string","enum":["all","new"],"description":"all: the first check works the queue already there; new: only what comes after"}},"required":["tool","cursor"]},` +
+			`"look":{"type":"object","description":"a new taf with tools and no check: the read its job begins with, made once when it's set up, so its owner hears whether its app answers before they rely on it. Pick one that answers whatever is there today (an empty list is a good answer), never one that needs an id nobody has yet",` +
+			`"properties":{"tool":{"type":"string","description":"the read, one of tools"},"arguments":{"type":"object","description":"its input, as small as answers it"},"none":{"type":"boolean","description":"true, alone, when none of its tools reads"}}},` +
 			`"sources":{"type":"array","description":"a new taf: each form, sheet, folder or board its job names, with the id its connection gives it, found by name in the connection's list or asked of the owner; never a placeholder for the id",` +
 			`"items":{"type":"object","properties":{"kind":{"type":"string","enum":["form","sheet","folder","board"]},"name":{"type":"string","description":"as the owner knows it"},"id":{"type":"string","description":"as its connection returns it"}},"required":["kind","name","id"]}},` +
 			`"disclose":{"type":"array","description":"each of the taf's tools that writes to someone outside the company (an email, a reply, evidence), by its name in KIFF, with its free-text fields' dotted paths: each such call then ends with its AI disclosure; an improvement's adds to the taf's",` +
@@ -1090,6 +1132,9 @@ func (c Component) check() error {
 					return err
 				}
 			}
+			if err := checkLook(c.Taf, c.Tools); err != nil {
+				return err
+			}
 		} else {
 			if !idPattern.MatchString(c.Taf.Job) {
 				return fmt.Errorf("taf.job is the taf's job, as tafs has it")
@@ -1111,6 +1156,9 @@ func (c Component) check() error {
 			}
 			if c.Taf.timed() {
 				return fmt.Errorf("taf.timed is for a new taf: an improvement keeps its schedule")
+			}
+			if c.Taf.Look != nil {
+				return fmt.Errorf("taf.look is for a new taf: an improvement is tried by its owner")
 			}
 			if c.Taf.Check != nil {
 				return fmt.Errorf("taf.check is for a new taf: an improvement keeps its schedule, and the dial changes its check")

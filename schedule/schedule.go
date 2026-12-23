@@ -707,6 +707,23 @@ func (sv *Service) ToolChecked(ctx context.Context, tenant, agent, tool string) 
 	return err == nil, nil
 }
 
+// Look makes one read of the agent's, as a check does, and answers nil when the app answered it: never what it answered. With
+// c's Cursor, it's a check's own read, so it has to hold the check's list too, or the error says what its answer lacks.
+// ErrNoLook when this service makes none; otherwise the read's own error (a *CheckError with why, ErrHalted, ErrSwitching).
+func (sv *Service) Look(ctx context.Context, tenant, agent string, c Check) error {
+	if sv.Probe == nil {
+		return ErrNoLook
+	}
+	result, err := sv.Probe(ctx, tenant, agent, c)
+	if err == nil && c.Cursor != "" {
+		_, _, _, _, err = c.batch("", result)
+	}
+	return err
+}
+
+// ErrNoLook is Look's answer from a service that makes no read.
+var ErrNoLook = errors.New("schedule: no read is made here")
+
 // Put stores s and sets it to fire. Its agent must exist: schedules are
 // made only for live agents. One switched from off to on loses its
 // failing. If setting it fails, the schedule is stored but

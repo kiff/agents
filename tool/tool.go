@@ -74,6 +74,9 @@ const (
 	// sent yet": another attempt of the same call may still send it), and a
 	// result with no state at all, may have: see MaySend.
 	StateFailed = "failed"
+	// StateTrial is a call KIFF decided and didn't make: a trial's, or a new
+	// taf's that waits for its person's Start and isn't a look KIFF is sure of.
+	StateTrial = "trial"
 )
 
 // MaySend reports whether a call with this result may have reached the
@@ -104,6 +107,13 @@ const CodeCoachRequest = "coach_request"
 func IsCode(s string) bool { return codeShape.MatchString(s) }
 
 var codeShape = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+
+// File is a file a call gave: its name, the type its giver says it is, and its bytes.
+type File struct {
+	Name      string
+	MediaType string
+	Bytes     []byte
+}
 
 // Result is what a call returned. State is the gateway's word on the call,
 // empty for tools that don't go through it.
@@ -153,6 +163,10 @@ type Result struct {
 	// app Coach drives, kiff/tafs#544): the model reads them with the text
 	// while the run lives; the record keeps the text alone.
 	Images []model.Image `json:"-"`
+	// Files are the files the call gave (a receipt, an invoice's PDF), as the
+	// gateway passed them: the run keeps each with its chat, and the model
+	// reads it as it reads one a person attached. Never in the recorded result.
+	Files []File `json:"-"`
 	// ReadSession is whose session a browser call read its page with, as
 	// planque marks its answer: ReadPerson or ReadNone, "" when it says
 	// neither. KIFF's gateway client sets it from the answer's _meta only,
