@@ -526,7 +526,7 @@ func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The log is public in CI: a chat is written to the private transcript alone.
-	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 2 {
+	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 3 {
 		t.Fatalf("%d uses of writeChat, %d to the private transcript", n-1, p)
 	}
 }
@@ -667,10 +667,31 @@ func TestAFirstTurnRunEndsAtCoachsFirstAnswer(t *testing.T) {
 	if err != nil || r.Turns != 1 || len(r.Chat.Cards) != 1 || len(chat.sent) != 0 || len(chat.answers) != 0 {
 		t.Fatalf("turns %d, cards %d, said %q, answered %v, %v", r.Turns, len(r.Chat.Cards), chat.sent, chat.answers, err)
 	}
-	for _, after := range []string{`"then":["Now."]`, `"start":true`, `"yes":true`, `"go_on":true`, `"answer":"no"`} {
+	for _, after := range []string{`"then":["Now."]`, `"coach":["How did it go?"]`, `"start":true`, `"yes":true`, `"go_on":true`, `"answer":"no"`} {
 		if _, err := readSayPlan([]byte(`{"say":"Put it in.","fact":"Mine.","first_turn":true,` + after + `}`)); err == nil {
 			t.Errorf("taken with %s", after)
 		}
+	}
+}
+
+// Each question to Coach is put in a chat of its own, within what's left to spend. What Coach says of the job is kept
+// from the public log.
+func TestTheQuestionsToCoachArePutAfterTheJob(t *testing.T) {
+	said := weeklyThread{Said: []weeklyLine{{From: "taf", Text: "One of its five steps failed."}}, Spent: 40}
+	chat := &fakeChat{threads: []weeklyThread{said}}
+	var public, private strings.Builder
+	asks := []string{"How did it go?", "And before?"}
+	if err := sayToCoach(context.Background(), chat, asks, 100, noWait, &public, &private); err != nil {
+		t.Fatal(err)
+	}
+	if len(chat.sent) != 0 || chat.started != asks[1] || !strings.Contains(private.String(), "then, to Coach: "+asks[0]) {
+		t.Fatalf("not each in a chat of its own: started with %q, sent %q", chat.started, chat.sent)
+	}
+	if strings.Contains(public.String(), "failed") || strings.Count(private.String(), "One of its five steps failed.") != 2 {
+		t.Fatalf("the log: %s\nthe transcript: %s", public.String(), private.String())
+	}
+	if err := sayToCoach(context.Background(), chat, asks, 40, noWait, &public, &private); !errors.Is(err, errCostCap) {
+		t.Fatalf("past what's left to spend: %v", err)
 	}
 }
 
