@@ -659,7 +659,12 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	}
 	msgs := append(append([]model.Message(nil), history...), model.Message{Role: model.User, Blocks: asked})
 	// Paired again here: a run paused before pairing was kept may hold half a pair.
-	msgs = append(msgs, pairedServer(r.Paused.Before)...)
+	ended := atEnd(held)
+	if ended {
+		msgs = append(msgs, pairedServer(beforeEnd(r.Paused.Before))...)
+	} else {
+		msgs = append(msgs, pairedServer(r.Paused.Before)...)
+	}
 	// The count goes on from the paused turn's, the calls the run waited
 	// for counted as they ended, and follows the results as in any turn
 	// that acted.
@@ -691,6 +696,9 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	if note := a.recordNote(r, held); note != "" {
 		results = append(results, model.Block{Kind: model.Text, Text: note})
 	}
+	if ended {
+		results = append(results, model.Block{Kind: model.Text, Text: KeptAnswered})
+	}
 	// What changed since the preface was first sent goes here, after the
 	// results: the conversation before them is the one the run sent.
 	results = append(results, a.Since...)
@@ -719,18 +727,16 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	}
 	refused, declined := refusals(r, held)
 	out := Outcome{Cost: r.Cost + a.Spent, Turns: r.Turns, Tokens: r.Tokens, since: r.Turns, Done: done, Refused: refused, Declined: declined, Sent: sent, tally: count, kept: slices.Clone(r.Paused.Kept)}
-	if r.Paused.Settling {
-		// Paused on its kept calls at its end (makeKept): it ends as it
-		// answered, with what came of them recorded and counted above. One
-		// the owner declined, or whose hold expired, wasn't sent.
+	if ended {
+		// Its answer stands until it gives it again: a cap, or its owner, may
+		// stop it first.
+		out.Text = textOf(r.Paused.Reply)
+		// A kept call the owner declined, or whose hold expired, wasn't sent.
 		for _, h := range held {
-			if !wentThrough(h) && !maySend(h) {
+			if strings.HasSuffix(h.CallID, KeptSuffix) && !wentThrough(h) && !maySend(h) {
 				out.Withheld = append(out.Withheld, run.Done{CallID: h.CallID, Tool: h.Tool, Input: requirementInput(r, h.CallID)})
 			}
 		}
-		prior := append(append([]model.Message(nil), history...), model.Message{Role: model.User, Blocks: asked})
-		out, msgs := settled(r, append(prior, pairedServer(r.Paused.Before)...), out)
-		return out, msgs, nil
 	}
 	if stopReading {
 		// The owner chose to stop reading, or didn't answer: one turn with
@@ -1190,6 +1196,7 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 		}
 		// The tools see what the run has done so far: stored before this went, and since.
 		done := append(slices.Clip(run.DoneFrom(ctx)), out.Done...)
+		stops.missed = missed(out.tally)
 		results, err := a.callTools(run.WithDone(ctx, done), rec, byName, calls, msgs, stops, emit)
 		if err != nil {
 			// Their results never came back: each call that acts may have gone out.
@@ -1995,7 +2002,7 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 				return
 			}
 			// A call that can't be undone waits for the run's end (keeps).
-			if a.keeps(ctx, byName[c.Tool], c.Tool, c.Input) {
+			if a.keeps(ctx, byName[c.Tool], c.Tool, c.Input, stops.missed) {
 				kept := c
 				results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: KeptText}, NotMade: true, Kept: true, kept: &kept}
 				results[i].batch = len(calls)
@@ -2024,7 +2031,15 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 	// call goes side by side, as before.
 	var wg sync.WaitGroup
 	lanes := map[string][]int{}
+	// In a run nobody watches, a call that takes something out goes after the
+	// others of its turn, so it's kept when one of them misses (keeps).
+	var last []int
+	alone := stops != nil && a.KeepSends && !attended(ctx)
 	for i, c := range calls {
+		if alone && len(calls) > 1 && takesOut(byName[c.Tool], c.Input) {
+			last = append(last, i)
+			continue
+		}
 		if lane := BrowserLane(c.Tool); lane != "" {
 			lanes[lane] = append(lanes[lane], i)
 			continue
@@ -2045,6 +2060,19 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 		}()
 	}
 	wg.Wait()
+	if len(last) > 0 {
+		for i, c := range calls {
+			if !slices.Contains(last, i) && a.missedOne(byName[c.Tool], c, results[i]) {
+				stops.missed = true
+			}
+		}
+		for _, i := range last {
+			runOne(i, calls[i])
+			if a.missedOne(byName[calls[i].Tool], calls[i], results[i]) {
+				stops.missed = true
+			}
+		}
+	}
 	for i, r := range results {
 		// A confirm that agrees to rules, and an approval of a taf's Cards, are
 		// shown only below their rules notice: the owner never sees "Agree?" or
