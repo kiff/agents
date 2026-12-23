@@ -184,7 +184,7 @@ type runView struct {
 	Status  run.Status `json:"status"`
 	Stop    string     `json:"stop,omitempty"`
 	// StopWhy is "allowance_share" or "allowance_used" where cost_cap was what KIFF
-	// held for the run, on an account with no plan (run.Run.StopWhy).
+	// held for the run, one of Coach's at KIFF's own cost (run.Run.StopWhy).
 	StopWhy string `json:"stop_why,omitempty"`
 	Refusal string `json:"refusal,omitempty"`
 	Output  string `json:"output,omitempty"`
@@ -2127,21 +2127,27 @@ func (s *Server) scheduleFirings(ctx context.Context, c Caller, r *http.Request)
 // CreditsRefusal refuses a run KIFF's balance doesn't allow: the account's
 // tafs wait for credits, and no new run starts until they go on; a run
 // already going finishes. Why is KIFF's code (credits_used_up,
-// limit_reached or no_plan), which the 409 carries. Running, beside no_plan, says
-// the account's other runs hold what's left of its allowance: a wait for them may be
-// enough, and nobody is told they need a plan.
+// limit_reached, no_plan or making_paused), which the 409 carries. making_paused
+// is Coach's alone, and about neither credits nor a plan: KIFF pays for making a
+// taf up to a day's ceiling, and it goes on the next day. Running, beside it, says
+// other runs hold what's left of the day: a short wait may be enough.
 type CreditsRefusal struct {
 	Why     string
 	Running bool
 }
 
 func (e *CreditsRefusal) Error() string {
+	if e.Why == makingPaused {
+		return e.Why + ": the day's ceiling for making tafs is reached; Coach goes on the next day (UTC)"
+	}
 	return e.Why + ": the account's tafs wait for credits; no new run starts until they go on"
 }
 
 // creditsCodes are the codes a credits refusal carries; any other KIFF
 // sends reads as credits_used_up's kind: waiting.
-var creditsCodes = []string{"credits_used_up", "limit_reached", "no_plan"}
+var creditsCodes = []string{"credits_used_up", "limit_reached", "no_plan", makingPaused}
+
+const makingPaused = "making_paused"
 
 // getAIUsage answers the period's spend.
 func (s *Server) getAIUsage(ctx context.Context, c Caller, r *http.Request) (int, any, error) {

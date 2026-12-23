@@ -25,7 +25,7 @@ const AllowanceKept = time.Minute
 
 // Allowance asks KIFF whether a new run of the key's agent may start: GET
 // /v1/me/credits/allowance with the agent's own key, and the run's id, which KIFF
-// holds money under on an account with no plan until the run's report. It answers whether,
+// holds money under for a run it pays for itself, until the run's report. It answers whether,
 // and why not: KIFF's code (credits_used_up, limit_reached or no_plan), and
 // the account's plan as KIFF says it ("ai"), for its share of Bedrock's day
 // (model.DailyCap.Share). Any other answer is an error, a 404 included, and

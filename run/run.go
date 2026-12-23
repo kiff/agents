@@ -36,9 +36,9 @@ const (
 	Cancelled Status = "CANCELLED" // cancelled; it doesn't undo what a tool already did
 )
 
-// The StopWhy of a run that stopped at what KIFF held for it, on an account with no
-// plan, not at the taf's own limit: its share of the one allowance, with some left
-// for another run, or the last of it. Stop stays cost_cap, the word every client reads.
+// The StopWhy of a run that stopped at what KIFF held for it, one it pays for, not at
+// the agent's own limit: its share of the day's ceiling, with some left for another
+// run, or the last of it. Stop stays cost_cap, the word every client reads.
 const (
 	StopShare     = "allowance_share"
 	StopAllowance = "allowance_used"

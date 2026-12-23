@@ -56,7 +56,8 @@ func TestACreditsRefusal(t *testing.T) {
 		{&server.CreditsRefusal{Why: "credits_used_up"}, 409, "credits_used_up", "wait for credits"},
 		{&server.CreditsRefusal{Why: "limit_reached"}, 409, "limit_reached", "wait for credits"},
 		{&server.CreditsRefusal{Why: "no_plan"}, 409, "no_plan", "wait for credits"},
-		{&server.CreditsRefusal{Why: "no_plan", Running: true}, 409, "no_plan", "wait for credits"},
+		{&server.CreditsRefusal{Why: "making_paused"}, 409, "making_paused", "goes on the next day"},
+		{&server.CreditsRefusal{Why: "making_paused", Running: true}, 409, "making_paused", "goes on the next day"},
 		{&server.CreditsRefusal{Why: "something_new"}, 409, "credits_used_up", "wait for credits"},
 		{server.KIFFUnanswered("KIFF didn't say whether a run may start"), 502, "kiff_unanswered", "KIFF didn't say"},
 	} {

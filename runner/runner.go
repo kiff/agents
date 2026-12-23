@@ -150,7 +150,7 @@ type Runner struct {
 	// answering fails the start, as any KIFF outage does. Nil asks nothing.
 	// It also says the account's plan, which the run keeps (run.Run.Plan) for
 	// its share of Bedrock's day (model.DailyCap.Share).
-	// run is the run's id, which an account with no plan has money held under.
+	// run is the run's id, which KIFF holds money under for a run it pays for.
 	Allowance func(ctx context.Context, tenant, agent, run string) (allowed bool, why string, plan model.Plan, err error)
 	// Unstarted tells KIFF that a run it said yes to never started (its usage
 	// report, at nothing), so what it holds for it is let go. Nil tells nothing.
@@ -304,7 +304,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	// No new run starts while the account's tafs wait for credits; a run
 	// already going finishes. KIFF's answer is the agent's: Coach's within
 	// its fair use goes on. Asked after every check of the start's own and
-	// before anything is written: with no plan, a yes holds money for the run until
+	// before anything is written: for a run KIFF pays for, a yes holds money until
 	// it reports.
 	var plan model.Plan
 	if rn.Allowance != nil {
