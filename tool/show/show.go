@@ -132,6 +132,10 @@ type Taf struct {
 	// Summary is one short line on what the taf does, in the owner's
 	// language: its job line once the taf, or this version, goes live.
 	Summary string `json:"summary,omitempty"`
+	// OwnerLang is the language Coach is answering the owner in (one of tafs'
+	// languages, such as "es" or "pt-BR"): the taf speaks it to its owner
+	// on a run nobody wrote to, and tafs cloud keeps it as theirs.
+	OwnerLang string `json:"owner_lang,omitempty"`
 	// Notes are the taf's instructions from the owner for the new version,
 	// in full; empty keeps them as they are (an improvement).
 	Notes string `json:"notes,omitempty"`
@@ -649,6 +653,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"withdraws":{"type":"array","items":{"type":"integer"},"description":"with repoints: versions made by mistake for the same change"},` +
 			`"recipe":{"type":"string","description":"a new taf: the id of the recipe it was built from"},` +
 			`"summary":{"type":"string","description":"one short line on what the taf does, in the owner's language: its job line once it goes live"},` +
+			`"owner_lang":{"type":"string","description":"the language you are answering the owner in (a tafs language code, such as es or pt-BR): the taf speaks it to them when nobody wrote to it"},` +
 			`"unscheduled":{"type":"boolean","description":"a new taf whose tools can't find its work by themselves: no schedule, the owner hands it work in its chat"},` +
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner"},` +
