@@ -67,16 +67,15 @@ schedule/scheduletest the checks every Schedules store must pass
 schedule/eventbridge adapter: the Scheduler on EventBridge Scheduler
 server/             the HTTP API, scoped by the verified caller; port Runner
 server/lambdaurl    adapter: a Lambda function URL with AWS_IAM auth, streaming
-eval/               eval cases, checks, the judge; grading runs
 cmd/chat            a terminal chat against KIFF, for test mode
-cmd/eval            grades runs against the eval cases
+cmd/e2e             tries tafs as a person meets them, on our own test accounts
 cmd/lambda          the server and schedule firings on Lambda
 docs/issues/        what each issue delivers, with the tests that guard it
 logsafe/            what of an error a log line may hold: never its words
 logsafe/awslog      adapter: an AWS call's service, operation and error code, from the SDK's types
 ```
 
-Model, tools, the run loop and evals follow the same shape: a core package
+Model, tools and the run loop follow the same shape: a core package
 with its port, and one package per adapter (for example `model/anthropic`).
 Wiring happens in `cmd/`. ARCHITECTURE.md lists the packages still to build
 (`console`, `hook`) and where each fits;

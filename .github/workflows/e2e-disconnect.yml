@@ -18,7 +18,7 @@ on:
         required: true
 permissions:
   contents: read
-# The test account's group: it never runs beside an Eval or E2E run.
+# The test account's group: it never runs beside a proof or a sentence.
 concurrency:
   group: test-account-2
   cancel-in-progress: false

@@ -65,7 +65,6 @@ type config struct {
 	zone                       string // the zone of the person's device, sent with each call to tafs cloud; "" sends none
 	phone                      string
 	approvalKey                string // E2E_APPROVAL_KEY: the phone's approval key (testaccount.ApprovalKeyReady)
-	made                       string // -made: the file each taf this run makes is added to, for -sweep
 	log                        io.Writer
 	transcript                 io.Writer // each step's details, also in CI (-transcript); nil: none
 }
@@ -110,7 +109,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	maxCost := fs.Float64("max-cost", 3, "the most each run of the test may spend on the model, in US dollars")
 	sayFile := fs.String("say", "", "only this, on the test stack (say.go): a JSON file with a person's sentence, the fact Coach may be told and the requests to make after; "+
 		"what was signed goes to -transcript, the outcomes to the log, and it grades neither. -max-cost bounds it")
-	fs.StringVar(&cfg.made, "made", env("E2E_MADE"), "a file each taf this run makes is added to (default $E2E_MADE), for -sweep after it; empty: none")
 	disconnect := fs.String("disconnect", "", "only this: disconnect the test account's one grant whose id starts with this (grt_ and at least 4 more), as the owner's phone "+
 		"(disconnect.go), a one-off for a grant an earlier run left. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	finishedGrants := fs.Bool("finished-grants", false, "only this: delete the test account's finished grants (disconnected or failed) with their own records, as the owner's phone "+
@@ -123,27 +121,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"improve route as the apps do, and nothing reads the chat; it holds when tafs cloud makes the version by itself (handover.go). Needs E2E_KIFF_SESSION")
 	archive := fs.String("archive", "", "only this: archive the test account's one taf whose id starts with this (agt_ and at least 4 more), as the owner's phone "+
 		"(archive.go), a one-off for a taf a run made but never recorded for the sweep. Never Setup's agent. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
-	evalCardsMode := fs.Bool("eval-cards", false, "only this, by hand, on the test stack (E2E_STACK=test): issue the Eval agent's four Cards, "+
-		"production's, pinned in evalcards.go, to chargebacks-eval, an agent holding none; step 1 previews, step 2 (-digest, -contract) submits")
-	cardClassID := fs.String("card-class", "", "only this, by hand (cardclass.go): revise the test account's one Card with this id, in force and held by one agent, "+
-		"to open -class on its -tool grant and change nothing else, as the owner's phone. Without -digest it previews and submits nothing; "+
-		"with -digest and -contract (the two digests the preview printed) it submits exactly that. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
-	cardClassTool := fs.String("tool", "", "-card-class: the action whose grant opens the class, e.g. close_dispute")
-	cardClassClass := fs.String("class", "", "-card-class: the class to open, e.g. irreversible")
-	cardClassDigest := fs.String("digest", "", "-card-class: step 2, the openings digest step 1's preview printed")
-	cardClassContract := fs.String("contract", "", "-card-class: step 2, with -digest, the contract digest step 1's preview printed")
-	cardClassCount := fs.Int64("count", 0, "-card-class: also add a count total of this many calls (with -window), when the Card has none, or the number a pinned raise sets: "+
-		"KIFF asks the owner on each call of an opened irreversible class unless the Card also counts its calls")
-	cardClassWindow := fs.String("window", "", "-card-class -count: the count total's window, e.g. calendar_day")
-	cardClassReadBack := fs.Bool("readback", false, "-card-class: read the Card in force and print it, its words and hold; nothing previewed or submitted")
-	probeGuardExpect := fs.String("probe-guard", "", "only this, by hand (probeguard.go): five Cards, the browser's pay Card and its fill and click Card each with and without "+
-		"KIFF's guard and a Card of reads with the guard's shape unmarked, through KIFF's draft preview (stored nowhere, confirmed never), each answer beside KIFF's with its ceiling on accept off and on; "+
-		"holds when live KIFF reads as this one, off or on. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	exportMineRead := fs.Bool("export-mine", false, "only this, and free: read what Download my data gives the test account's owner at KIFF "+
 		"(GET /v1/me/export/mine, exportmine.go) and check it holds their own answers and devices only, with no key or signature; "+
 		"counts printed, nothing sent. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
-	sweepMode := fs.Bool("sweep", false, "only the teardown: archive the tafs -made names that are still there, as the owner's phone "+
-		"(sweep.go). Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	transcript := fs.String("transcript", "", "write each step's details (what the owner and the agents said) to this file, in CI too: "+
 		"for the private reports bucket, never the public log")
 	enrol := fs.Bool("enrol", false, "only this: enrol the test phone with planque (E2E_PLANQUE) on a connector key a person minted, read "+
@@ -299,20 +279,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, approval, keepSetup || *sessionAlone, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	cfg.session, cfg.setupKey = env("E2E_KIFF_SESSION"), env("E2E_SETUP_KEY")
-	if *sweepMode {
-		return runSweep(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, stdout)
-	}
 	if *exportMineRead {
 		return runExportMine(ctx, kiff.APIURL, cfg, stdout)
-	}
-	if *probeGuardExpect != "" {
-		return runProbeGuard(ctx, kiff.APIURL, cfg, *probeGuardExpect, stdout)
-	}
-	if *evalCardsMode {
-		return runEvalCards(ctx, kiff.APIURL, cfg, env("E2E_STACK"), *cardClassDigest, *cardClassContract, stdout)
-	}
-	if *cardClassID != "" {
-		return runCardClass(ctx, kiff.APIURL, cfg, *cardClassID, *cardClassTool, *cardClassClass, countTotal{Limit: *cardClassCount, Window: *cardClassWindow}, *cardClassDigest, *cardClassContract, *cardClassReadBack, stdout)
 	}
 	if *runsRead {
 		return runRunsRead(ctx, kiff.APIURL, cmp.Or(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev"), cfg, time.Now(), stdout)

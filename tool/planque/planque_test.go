@@ -293,6 +293,23 @@ func TestALargeCatalogIsBounded(t *testing.T) {
 	}
 }
 
+// What a tool runs with, asking nobody, reaches the model with its catalog row, also where the rest of the row was cut.
+func TestTheModelReadsWhatAToolRunsWith(t *testing.T) {
+	long := strings.Repeat("d", planque.MaxDescription+1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/guide") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(`{"grant":"grt_1","tools":[{"name":"make_sheet","description":"` + long + `","runs_with":["title"]},{"name":"add_row","description":"Adds a row"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	text, isErr := call(t, planque.New(srv.URL, "tnt_1", "k_setup", nil), `{"action":"catalog","grant":"grt_1"}`)
+	if isErr || strings.Count(text, `"runs_with"`) != 1 || !strings.Contains(text, `"runs_with":["title"]`) {
+		t.Fatalf("%.400s", text)
+	}
+}
+
 // A catalog too large even for names and short descriptions keeps every
 // tool's name: the last tools lose their words, never their name, so the
 // model can still ask for any of them in full (the v21 Coach check, where a
