@@ -707,7 +707,7 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 		"one still waits": {[]tool.GrantTools{conn("g1", "Google Drive", "connected"), conn("g2", "Google Sheets", "pending")}, nil,
 			`approval {grant: "g2", draft: "drf_1"}. That connection still waits`},
 		"two wait": {[]tool.GrantTools{conn("g1", "Google Drive", "pending"), conn("g2", "Google Sheets", "pending")}, nil,
-			`(g1 Google Drive, g2 Google Sheets), each once: all but the last with no draft, and the last with draft "drf_1"`},
+			`(g1 Google Drive, g2 Google Sheets), each once and each with draft "drf_1", in any order: the last one they approve carries every Card.`},
 		"one signed in with no tools asked": {[]tool.GrantTools{conn("g0", "Google Sheets", "listed"), conn("g1", "Google Drive", "connected")}, nil, `approval {grant: "g1", draft: "drf_1"}, once.`},
 		"no app":                            {nil, nil, `approval {draft: "drf_1"}, with no grant: this taf has no app.`},
 		"none live":                         {[]tool.GrantTools{conn("g1", "Google Drive", "disconnected")}, nil, ""},

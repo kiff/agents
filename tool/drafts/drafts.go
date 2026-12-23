@@ -235,7 +235,7 @@ func approvalHint(grants []tool.GrantTools, draft string) string {
 	case len(grants) == 0:
 		return next + fmt.Sprintf("approval {draft: %q}, with no grant: this taf has no app.", draft) + after
 	case len(waiting) > 1:
-		return next + fmt.Sprintf("the approvals of its connections that still wait (%s), each once: all but the last with no draft, and the last with draft %q, which carries every Card.", named(waiting), draft) + after
+		return next + fmt.Sprintf("the approvals of its connections that still wait (%s), each once and each with draft %q, in any order: the last one they approve carries every Card.", named(waiting), draft) + after
 	case len(waiting) == 1:
 		return next + fmt.Sprintf("approval {grant: %q, draft: %q}. That connection still waits, and its approval carries every Card.", waiting[0].ID, draft) + after
 	case len(connected) > 0:
