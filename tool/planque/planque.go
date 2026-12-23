@@ -113,6 +113,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"ask for a new sign-in or key only when there's none, planque refuses the reuse, or the owner wants another account at the app: request {entry, new_sign_in: true} (planque reuses a held sign-in to the app otherwise, the same account). Each tool is {tool, name?, title, read_only?, setup_reads?, amount_argument?, amount_unit?, amount_scale?, resource_argument?, unit_lookup?, fixed_arguments?, arguments?}: " +
 			"title says what the tool does, in the owner's words and language, on one line (e.g. Reply to a ticket, Read an event): the owner's approval, KIFF's Card and the record name the tool by it, never by its name. " +
 			"fixed_arguments pins a vendor argument (by dotted path) to a value; arguments are then the only ones the taf may give, each {path, type, required?}. " +
+			"A catalog tool with runs_with asks the owner on every call that sends any other argument (a folder others share, a guest). Where the job never needs one, ask for the tool with those of runs_with it uses as its arguments: it then runs by itself, and its Card says just that. Where the job does need one, leave it open and tell the owner that such a call asks them. " +
 			"Every argument's path is a field the vendor's operation takes, read from the vendor's own description of it (its OpenAPI description, or the vendor tool that describes an operation's fields), never made up: " +
 			"to narrow a broad tool (one that takes an operation's name and its parameters) to one operation, connect the describing tool first, with setup_reads, and add the write after the owner approved it. " +
 			StripeRefundAsk + " " +
@@ -1133,6 +1134,9 @@ type catalogTool struct {
 	// (data.messages, data.spreadsheetId), as planque reads them from the
 	// vendor's description: where a check's items are, and what a taf keeps.
 	Returns []string `json:"returns,omitempty"`
+	// RunsWith are the arguments the tool runs with, asking nobody, where
+	// another it takes is what it's held for: KIFF's word.
+	RunsWith []string `json:"runs_with,omitempty"`
 	// Shortened: the description was cut, or the arguments left out to
 	// keep the catalog bounded; catalog {grant, tool} shows it in full.
 	Shortened bool `json:"shortened,omitempty"`
