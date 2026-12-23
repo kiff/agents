@@ -271,6 +271,45 @@ func TestAPostBeforeARefusedCallIsHeldAtTheEnd(t *testing.T) {
 	}
 }
 
+// A door sends a run's last message to whoever wrote in, without the lines the
+// taf marked for its owner, as its instructions ask. Said again after the owner
+// answered a kept post, it still has them, marked: it reads what it had written,
+// that line in it, and is asked for every such line again.
+func TestAMessageSaidAgainKeepsTheLinesForTheOwner(t *testing.T) {
+	const reply, line = "The refund was refused.", "FOR THE OWNER: ch_1 is over your limit."
+	p := post()
+	m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"Done!"}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say(reply + "\n" + line), say(reply + "\n" + line)}}
+	a := keeping(m, p, money(refused))
+	_, rec, r := startDoor(t)
+	out, _, err := agent.Run(door(), a, r, nil, "Refund ch_1.", nil)
+	if err != nil || out.Stop != agent.Paused {
+		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	if err := r.Pause(door()); err != nil {
+		t.Fatal(err)
+	}
+	stored := run.Run{ID: "r1", Tenant: "t1", Agent: "rae", Session: r.Session().ID, Status: run.Running, Input: "Refund ch_1.",
+		Cost: out.Cost, Turns: out.Turns, Requirements: out.Requirements, Paused: out.Turn}
+	stored.Requirements[0].Answer = "approved"
+	r2, err := rec.Resume(door(), r.Session(), "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, _, err := agent.Continue(door(), a, r2, nil, stored, []agent.ToolResultBody{{CallID: "c1" + agent.KeptSuffix, Tool: "chat_post_k3f9", Result: tool.Result{Text: `{"ok":true}`, State: "allowed"}}}, nil)
+	if err != nil || !strings.HasSuffix(done.Text, line) {
+		t.Fatalf("continued %+v, %v", done, err)
+	}
+	sent := m.reqs[len(m.reqs)-1].Messages
+	if said := sent[len(sent)-2]; said.Blocks[0].Text != reply+"\n"+line {
+		t.Fatalf("it reads its last message as %q", said.Blocks[0].Text)
+	}
+	if !slices.ContainsFunc(sent[len(sent)-1].Blocks, func(b model.Block) bool {
+		return strings.Contains(b.Text, "write that message again to the same reader, whole, with every line your instructions ask it to end with")
+	}) {
+		t.Fatalf("it isn't asked for those lines: %+v", sent[len(sent)-1].Blocks)
+	}
+}
+
 // Every kind of miss in the run's count holds the kept post: held, refused,
 // failed, and of unknown outcome. A held call pauses the run first: the
 // post stays kept across the pause (run.Turn.Kept), and is held at the end
