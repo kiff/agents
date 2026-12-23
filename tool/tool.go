@@ -384,6 +384,67 @@ func ClassOf(t Tool) string {
 	return ""
 }
 
+// Fact is one thing a tool's call does, as KIFF lists it from its record
+// (dev.kiff/does), and the arguments that carry it: a call has the fact only
+// when it sends one of By, or always when By is empty. Making a file lets
+// nobody in, unless the call names a shared folder to put it in.
+type Fact struct {
+	Fact string   `json:"fact"`
+	By   []string `json:"by"`
+}
+
+// The facts KIFF lists. Any other word is one this runtime doesn't know.
+const (
+	FactReads    = "read"      // it changes nothing
+	FactPlain    = "plain"     // it changes something that can be put back
+	FactPays     = "money"     // it moves money: KIFF's class and holds decide it
+	FactTakesOut = "takes_out" // it removes, or writes over, what was there
+)
+
+// In says whether a call with this input has the fact. An input that can't be
+// read has it.
+func (f Fact) In(input json.RawMessage) bool {
+	if len(f.By) == 0 {
+		return true
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(input, &args) != nil {
+		return true
+	}
+	for _, by := range f.By {
+		if v, sent := args[by]; sent && string(v) != "null" {
+			return true
+		}
+	}
+	return false
+}
+
+// Doer is a gateway tool that says what its calls do, as KIFF lists it from
+// its record of the approved connection tool, never from the tool server or
+// the model. None means KIFF lists nothing (an older KIFF).
+type Doer interface {
+	KIFFDoes() []Fact
+}
+
+// DoesOf is what t's calls do as KIFF lists it (Doer), read through every
+// wrapper (Unwrapper); none when it lists nothing, or t isn't a gateway tool.
+func DoesOf(t Tool) []Fact {
+	if t == nil || !t.Gateway() {
+		return nil
+	}
+	for t != nil {
+		if d, ok := t.(Doer); ok {
+			return d.KIFFDoes()
+		}
+		u, ok := t.(Unwrapper)
+		if !ok {
+			return nil
+		}
+		t = u.Unwrap()
+	}
+	return nil
+}
+
 // ErrNotSent means a call was not sent, and no vendor saw it: an adapter's
 // error says so with errors.Is, and the run records the call as refused,
 // not sent (agent.call), never as failed or of unknown outcome.

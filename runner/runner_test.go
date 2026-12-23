@@ -975,7 +975,7 @@ func (c *classedTool) Call(context.Context, json.RawMessage) (tool.Result, error
 func TestARunKeepsTheKeptCallsThatWerentSent(t *testing.T) {
 	refused := tool.Result{Text: "Refused by the Card.", IsError: true, State: tool.StateRefused}
 	f := newFixture(t, use("c0", "stripe_pay", `{"order":42}`), use("p1", "slack_post", `{"text":"one"}`), use("p2", "slack_post", `{"text":"two"}`),
-		say("The payment was refused."))
+		say("The payment was refused."), say("The payment was refused, and nobody was told."))
 	f.extra = []tool.Tool{
 		&classedTool{name: "stripe_pay", class: "money", results: []tool.Result{refused}},
 		// The first kept post's hold is refused (a Card set to stop), the second's is placed.

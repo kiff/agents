@@ -359,7 +359,7 @@ func (t *Turn) clone() *Turn {
 	}
 	// Its count too: a copy without it started a continued run's count from
 	// nothing, so after a pause the model read only what came after it.
-	c := Turn{Reply: model.Message{Role: t.Reply.Role, Blocks: cloneBlocks(t.Reply.Blocks)}, Results: cloneBlocks(t.Results), Preface: cloneBlocks(t.Preface), Tally: maps.Clone(t.Tally), Kept: cloneBlocks(t.Kept), Settling: t.Settling}
+	c := Turn{Reply: model.Message{Role: t.Reply.Role, Blocks: cloneBlocks(t.Reply.Blocks)}, Results: cloneBlocks(t.Results), Preface: cloneBlocks(t.Preface), Tally: maps.Clone(t.Tally), Kept: cloneBlocks(t.Kept)}
 	for _, m := range t.Before {
 		c.Before = append(c.Before, model.Message{Role: m.Role, Blocks: cloneBlocks(m.Blocks)})
 	}

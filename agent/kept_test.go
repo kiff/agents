@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,7 @@ import (
 type classedTool struct {
 	name        string
 	class       string
+	does        []tool.Fact // what KIFF lists its calls do; none: an older KIFF
 	vendor      string
 	result      tool.Result
 	refusesHold bool
@@ -44,9 +46,10 @@ func (c *classedTool) Access() tool.Access {
 	}
 	return tool.Write
 }
-func (c *classedTool) Gateway() bool      { return true }
-func (c *classedTool) KIFFClass() string  { return c.class }
-func (c *classedTool) VendorTool() string { return c.vendor }
+func (c *classedTool) Gateway() bool         { return true }
+func (c *classedTool) KIFFClass() string     { return c.class }
+func (c *classedTool) VendorTool() string    { return c.vendor }
+func (c *classedTool) KIFFDoes() []tool.Fact { return c.does }
 func (c *classedTool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -173,8 +176,8 @@ func TestAKeptPostGoesAtTheEndOfACleanRun(t *testing.T) {
 // owner at the run's end, whatever came before it: never sent first. KIFF
 // holds it on a Card set to "it stops" too, unless it breaks another of
 // the Card's limits, so it comes back to the owner with its words. The run pauses on
-// it, and when the owner answers, ends as it answered, with no model turn
-// more.
+// it, and when the owner answers, goes on: it reads what came of the post, and
+// gives its answer again as things now stand.
 func TestAPostBeforeARefusedCallIsHeldAtTheEnd(t *testing.T) {
 	for name, answer := range map[string]struct {
 		res     tool.Result
@@ -188,11 +191,11 @@ func TestAPostBeforeARefusedCallIsHeldAtTheEnd(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := post()
 			refund := money(refused)
-			m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"Done!"}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("The refund was refused.")}}
+			m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"Done!"}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("The refund was refused."), say("The refund was refused. The post: " + name + ".")}}
 			a := keeping(m, p, refund)
 			store, rec, r := startDoor(t)
 			out, _, err := agent.Run(door(), a, r, nil, "Refund ch_1.", nil)
-			if err != nil || out.Stop != agent.Paused || out.Turn == nil || !out.Turn.Settling {
+			if err != nil || out.Stop != agent.Paused || out.Turn == nil {
 				t.Fatalf("outcome %+v, %v", out, err)
 			}
 			holds, _ := p.made()
@@ -224,11 +227,20 @@ func TestAPostBeforeARefusedCallIsHeldAtTheEnd(t *testing.T) {
 				t.Fatal(err)
 			}
 			done, _, err := agent.Continue(door(), a, r2, nil, stored, []agent.ToolResultBody{{CallID: "c1" + agent.KeptSuffix, Tool: "chat_post_k3f9", Result: answer.res}}, nil)
-			if err != nil || done.Stop != agent.Answered || done.Text != "The refund was refused." {
+			if err != nil || done.Stop != agent.Answered || done.Text != "The refund was refused. The post: "+name+"." {
 				t.Fatalf("continued %+v, %v", done, err)
 			}
-			if len(m.reqs) != 3 {
-				t.Fatalf("a run continued from its end took a model turn")
+			if len(m.reqs) != 4 {
+				t.Fatalf("%d model turns: want one more, to say what came of the post", len(m.reqs))
+			}
+			// It reads its answer once, the post as made, and what came of it.
+			sent := m.reqs[3].Messages
+			said, last := sent[len(sent)-2], sent[len(sent)-1]
+			if said.Role != model.Assistant || sent[len(sent)-3].Role != model.User || len(said.Blocks) != 2 || said.Blocks[1].CallID != "c1"+agent.KeptSuffix {
+				t.Fatalf("the turn it goes on from: %+v", sent)
+			}
+			if last.Blocks[0].Kind != model.ToolResult || last.Blocks[0].Result != answer.res.Text || !slices.ContainsFunc(last.Blocks, func(b model.Block) bool { return b.Text == agent.KeptAnswered }) {
+				t.Fatalf("it read %+v", last.Blocks)
 			}
 			// Nothing the run does after the owner's answer makes the post again.
 			if holds, _ := p.made(); len(holds) != 1 {
@@ -263,7 +275,7 @@ func TestEveryMissHoldsTheKeptPost(t *testing.T) {
 			m := &script{replies: []model.Reply{use("c1", "chat_post_k3f9", `{"text":"Done!"}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("Here's where it stands.")}}
 			_, r := start(t, session.KindRun)
 			out, _, err := agent.Run(door(), keeping(m, p, refund), r, nil, "Refund ch_1.", nil)
-			if err != nil || out.Stop != agent.Paused || !out.Turn.Settling {
+			if err != nil || out.Stop != agent.Paused || !strings.HasSuffix(out.Requirements[0].CallID, agent.KeptSuffix) {
 				t.Fatalf("outcome %+v, %v", out, err)
 			}
 			if holds, _ := p.made(); len(holds) != 1 || !holds[0] {
@@ -286,7 +298,7 @@ func TestEveryMissHoldsTheKeptPost(t *testing.T) {
 			a := keeping(m, p, refund)
 			_, rec, r := startDoor(t)
 			out, _, err := agent.Run(door(), a, r, nil, "Refund ch_1.", nil)
-			if err != nil || out.Stop != agent.Paused || out.Turn.Settling || len(out.Turn.Kept) != 1 || out.Turn.Kept[0].CallID != "c1" {
+			if err != nil || out.Stop != agent.Paused || len(out.Turn.Kept) != 1 || out.Turn.Kept[0].CallID != "c1" {
 				t.Fatalf("outcome %+v, %v", out, err)
 			}
 			if holds, _ := p.made(); len(holds) != 0 {
@@ -326,7 +338,7 @@ func TestARunCutShortStillPlacesItsHolds(t *testing.T) {
 	a.MaxTurns = 1
 	_, r := start(t, session.KindRun)
 	out, _, err := agent.Run(door(), a, r, nil, "Answer.", nil)
-	if err != nil || out.Stop != agent.Paused || !out.Turn.Settling {
+	if err != nil || out.Stop != agent.Paused || !strings.HasSuffix(out.Requirements[0].CallID, agent.KeptSuffix) {
 		t.Fatalf("outcome %+v, %v", out, err)
 	}
 	if holds, _ := p.made(); len(holds) != 1 || !holds[0] {
@@ -534,5 +546,119 @@ func TestAKeptCallIsMadeAsKeptWithItsDisclosureOnce(t *testing.T) {
 	defer p.mu.Unlock()
 	if len(p.calls) != 1 || strings.Count(string(p.calls[0]), "Written by an AI agent.") != 1 || !strings.Contains(string(p.calls[0]), "Hello.") {
 		t.Fatalf("made with %s", p.calls)
+	}
+}
+
+// sheets are the calls of a job with two steps, as KIFF lists them: making a
+// sheet is irreversible because a folder can show it to others, and adding a
+// row is a delete because it can write over what's there.
+func sheets() (create, rows *classedTool) {
+	return &classedTool{name: "create_sheet_k3f9", class: "irreversible", does: []tool.Fact{{Fact: "lets_in", By: []string{"folder_id", "folder_name"}}}, result: tool.Result{Text: `{"id":"s1"}`}},
+		&classedTool{name: "append_rows_k3f9", class: "delete", does: []tool.Fact{{Fact: tool.FactTakesOut}}, result: tool.Result{Text: `{"added":3}`}}
+}
+
+// A run nobody watches whose second step needs its first finishes: it reads
+// the sheet's id and adds the rows, each once and with no hold asked. It used
+// to read that the sheet would be made when it ended, and stopped there.
+func TestAJobOfTwoStepsFinishesWithNobodyWatching(t *testing.T) {
+	create, rows := sheets()
+	m := &script{replies: []model.Reply{use("c1", create.name, `{"title":"Quotes"}`), use("c2", rows.name, `{"id":"s1"}`), say("Three rows added.")}}
+	_, r := start(t, session.KindRun)
+	out, _, err := agent.Run(door(), keeping(m, create, rows), r, nil, "Log the quotes.", nil)
+	if err != nil || out.Stop != agent.Answered || out.Text != "Three rows added." || len(out.Done) != 2 {
+		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	if got := m.reqs[1].Messages[len(m.reqs[1].Messages)-1].Blocks[0].Result; got != `{"id":"s1"}` {
+		t.Fatalf("the model read %q for the sheet", got)
+	}
+	for _, c := range []*classedTool{create, rows} {
+		if holds, ids := c.made(); len(holds) != 1 || holds[0] || strings.HasSuffix(ids[0], agent.KeptSuffix) {
+			t.Errorf("%s made with holds %v as %v", c.name, holds, ids)
+		}
+	}
+}
+
+// Its Card holds the first step: the run waits there, and the owner's yes
+// carries it on to the second in place.
+func TestAYesOnTheFirstStepCarriesTheRunOn(t *testing.T) {
+	create, rows := sheets()
+	create.result = held
+	m := &script{replies: []model.Reply{use("c1", create.name, `{"title":"Quotes"}`), say("Waiting for you."), use("c2", rows.name, `{"id":"s1"}`), say("Three rows added.")}}
+	a := keeping(m, create, rows)
+	_, rec, r := startDoor(t)
+	out, _, err := agent.Run(door(), a, r, nil, "Log the quotes.", nil)
+	if err != nil || out.Stop != agent.Paused || len(out.Requirements) != 1 || out.Requirements[0].CallID != "c1" {
+		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	if err := r.Pause(door()); err != nil {
+		t.Fatal(err)
+	}
+	stored := run.Run{ID: "r1", Tenant: "t1", Agent: "rae", Session: r.Session().ID, Status: run.Running, Input: "Log the quotes.",
+		Cost: out.Cost, Turns: out.Turns, Requirements: out.Requirements, Paused: out.Turn}
+	stored.Requirements[0].Answer = "approved"
+	r2, err := rec.Resume(door(), r.Session(), "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, _, err := agent.Continue(door(), a, r2, nil, stored, []agent.ToolResultBody{{CallID: "c1", Tool: create.name, Result: tool.Result{Text: `{"id":"s1"}`, State: "allowed"}}}, nil)
+	if err != nil || done.Stop != agent.Answered || done.Text != "Three rows added." {
+		t.Fatalf("continued %+v, %v", done, err)
+	}
+	if holds, _ := rows.made(); len(holds) != 1 || holds[0] {
+		t.Fatalf("rows made with holds %v", holds)
+	}
+}
+
+// What KIFF lists of a call decides whether it's kept, by the arguments it
+// sends, and only ever keeps less than the class does. A call that takes
+// something out goes, and is kept once a call of the run missed. A fact this
+// runtime doesn't know, or a listing with none it can read, keeps the call.
+func TestWhatTheCallDoesDecidesWhatIsKept(t *testing.T) {
+	folder := []tool.Fact{{Fact: "lets_in", By: []string{"folder_id"}}}
+	for name, c := range map[string]struct {
+		class  string
+		does   []tool.Fact
+		input  string
+		miss   bool
+		wantIn bool // made in its place, not kept
+	}{
+		"a sheet of one's own":                    {"irreversible", folder, `{"title":"x"}`, false, true},
+		"a sheet of one's own, after a miss":      {"irreversible", folder, `{"title":"x"}`, true, true},
+		"a sheet, its folder null":                {"irreversible", folder, `{"folder_id":null}`, false, true},
+		"a sheet in a shared folder":              {"irreversible", folder, `{"folder_id":"f1"}`, false, false},
+		"a file shared":                           {"irreversible", []tool.Fact{{Fact: "lets_in"}}, `{}`, false, false},
+		"a message":                               {"irreversible", []tool.Fact{{Fact: "outside"}}, `{}`, false, false},
+		"held for review":                         {"irreversible", []tool.Fact{{Fact: "held"}}, `{}`, false, false},
+		"a fact it doesn't know":                  {"irreversible", []tool.Fact{{Fact: "teleports"}}, `{}`, false, false},
+		"a listing it can't read":                 {"irreversible", []tool.Fact{{}}, `{}`, false, false},
+		"a class it doesn't know, a known fact":   {"teleport", []tool.Fact{{Fact: tool.FactPlain}}, `{}`, false, true},
+		"rows added":                              {"delete", []tool.Fact{{Fact: tool.FactTakesOut}}, `{}`, false, true},
+		"a delete after a miss":                   {"delete", []tool.Fact{{Fact: tool.FactTakesOut}}, `{}`, true, false},
+		"a delete that mails somebody":            {"delete", []tool.Fact{{Fact: tool.FactTakesOut}, {Fact: "outside", By: []string{"notify"}}}, `{"notify":true}`, false, false},
+		"no facts listed":                         {"delete", nil, `{}`, false, false},
+		"a payment":                               {"money", []tool.Fact{{Fact: "money"}, {Fact: "outside"}}, `{}`, false, true},
+		"no class listed, whatever the facts say": {"", []tool.Fact{{Fact: tool.FactPlain}}, `{}`, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first := money(sent)
+			if c.miss {
+				first = money(failed)
+			}
+			it := &classedTool{name: "app_call_k3f9", class: c.class, does: c.does, result: tool.Result{Text: "ok"}}
+			m := &script{replies: []model.Reply{use("c0", first.name, `{}`), use("c1", it.name, c.input), say("Ended.")}}
+			_, r := start(t, session.KindRun)
+			out, _, err := agent.Run(door(), keeping(m, first, it), r, nil, "Go.", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			holds, ids := it.made()
+			if len(ids) != 1 || (ids[0] == "c1") != c.wantIn {
+				t.Fatalf("made as %v, want in its place %v (outcome %s)", ids, c.wantIn, out.Stop)
+			}
+			// Kept after a miss, it waits for the owner; in its place, its Card decides.
+			if holds[0] != (c.miss && !c.wantIn) {
+				t.Fatalf("made with hold %v", holds[0])
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -116,6 +117,51 @@ func TestAToolsClassIsWhatKIFFLists(t *testing.T) {
 		}
 		if got := tool.ClassOf(tools[0]); got != class {
 			t.Errorf("class %q, want %q", got, class)
+		}
+	}
+}
+
+// What a tool's calls do is KIFF's too, from tools/list's _meta. A listing
+// that can't be read, or that says nothing, is a fact nobody knows, and never
+// a tool that does nothing.
+func TestWhatAToolDoesIsWhatKIFFLists(t *testing.T) {
+	for raw, want := range map[string][]tool.Fact{
+		``: nil,
+		`[{"fact":"lets_in","by":["folder_id"]}]`: {{Fact: "lets_in", By: []string{"folder_id"}}},
+		`[{"fact":"takes_out"}]`:                  {{Fact: "takes_out"}},
+		`[]`:                                      {{}},
+		`null`:                                    {{}},
+		`"plain"`:                                 {{}},
+		`[{"fact":7}]`:                            {{}},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var msg struct {
+				ID     *int64 `json:"id"`
+				Method string `json:"method"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&msg)
+			if msg.ID == nil {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			result := map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}}
+			if msg.Method == "tools/list" {
+				meta := map[string]any{kiff.MetaClass: "irreversible"}
+				if raw != "" {
+					meta[kiff.MetaDoes] = json.RawMessage(raw)
+				}
+				result = map[string]any{"tools": []any{map[string]any{"name": "app_call_k3f9", "inputSchema": map[string]any{"type": "object"}, "_meta": meta}}}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": *msg.ID, "result": result})
+		}))
+		tools, err := kiff.New(srv.URL, testKey, srv.Client()).Tools(context.Background())
+		srv.Close()
+		if err != nil || len(tools) != 1 {
+			t.Fatalf("%s: %v, %v", raw, tools, err)
+		}
+		if got := tool.DoesOf(tools[0]); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, want %+v", raw, got, want)
 		}
 	}
 }
