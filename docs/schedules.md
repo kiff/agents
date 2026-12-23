@@ -77,8 +77,10 @@ untrusted data.
 ```
 
 - `items` is the dotted path to the list in the read's result (empty: the
-  result is the list); `cursor` the field compared with the last check's value
-  (numbers as numbers, anything else as text); `id` names an item for good
+  result is the list). It's written before anybody has seen an answer, so with no
+  list there, the check reads the only list whose items have its `cursor` field,
+  wherever it is; with more than one, it fails and names them. `cursor` is the field
+  compared with the last check's value (numbers as numbers, anything else as text); `id` names an item for good
   (`id` when empty).
 - `first` says what the first check does. `"new"` (the default) hands only
   what came after the check was stored (`since`, kept by the service): when
@@ -196,7 +198,10 @@ A check's read is asked before it's set, from the same list a firing reads with
   when KIFF doesn't make this read before the taf's Start, so nobody knows yet how the
   app answers. `refused: true` says the read went out and an error came back, and
   `vendor` which, when it gave one, such as `400 FAILED_PRECONDITION`.
-  What the app answered never comes back. A new taf's hand-over names the read
+  What the app answered never comes back. With a check's `items` and `cursor`, its answer
+  has to hold the check's list too: one that doesn't is `looked: false` with the reasons
+  above (`no_items_path`, `not_a_list`, `no_cursor_field`), and `check` says in our own
+  words what it lacks, by its fields' names. A new taf's hand-over names the read
   (`taf.look`), unless it has a check, which is that read.
 - **An update that sets a check to another read** (or moves the schedule to
   another agent) is refused the same way, a 409 `no_tool` or `not_a_read`, and

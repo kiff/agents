@@ -140,7 +140,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"failed (with a reason) or disconnected. Only connected means the taf can use the tools; the owner's word in the chat is not enough. " +
 			"Before connecting anything, when the owner names no app: search {q} finds tools across every app the catalog can connect, by a few words from the job " +
 			"(\"overdue invoice\", \"send reminder email\"; two or three short searches beat one long one), each tool with its app (entry, app_title) and the app's state: " +
-			"available, or needs_setup (not connectable until an operator sets it up: say so, and offer another app). apps narrows a search to the apps named (their app slugs). " +
+			"available, or needs_setup (not connectable until an operator sets it up: say so, and offer another app). q says the job. An app the owner didn't name, and hasn't connected, is left out of it: which one they use is theirs to say. apps narrows a search to the apps named (their app slugs). " +
 			"Propose the apps to the owner, then connect each chosen one with request {entry} (the entry search gave, such as connector:composio:gmail, never a URL) and name or agent, with no tools, " +
 			"and uses: the slugs of the tools search found that the taf will use, so the app's sign-in asks only for what they need (else the owner reads that it asks for more than the taf uses); " +
 			"once the owner signed in, pick its tools with catalog {grant} and ask for them with tools {grant, tools, profile}. " +
@@ -539,18 +539,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				return tool.Result{Text: "apps are app slugs as the catalog names them, such as gmail", IsError: true}, nil
 			}
 		}
-		params := url.Values{"q": {q}}
-		if len(in.Apps) > 0 {
-			params.Set("apps", strings.Join(in.Apps, ","))
-		}
-		if in.Cursor != "" {
-			params.Set("cursor", in.Cursor)
-		}
-		raw, refused, err := t.do(ctx, http.MethodGet, "/v1/accounts/"+url.PathEscape(t.tenant)+"/catalog/tools?"+params.Encode(), nil)
-		if err != nil || refused != nil {
-			return deref(refused), err
-		}
-		return tool.Result{Text: string(t.withSearchGuides(ctx, raw))}, nil
+		return t.search(ctx, q, in.Apps, in.Cursor)
 	case "events":
 		// An app's events, before connecting (by its catalog entry) or once
 		// connected (by the grant), so an event is picked as an action is.

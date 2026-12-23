@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"regexp"
@@ -267,19 +268,9 @@ func (c Check) batch(input, result string) (runInput string, next Check, n, tooL
 	if err := json.Unmarshal([]byte(result), &root); err != nil {
 		return "", c, 0, 0, &CheckError{Reason: ReasonNotJSON, Err: fmt.Errorf("schedule: the check's read isn't JSON: %w", err)}
 	}
-	list := root
-	if c.Items != "" {
-		for _, k := range strings.Split(c.Items, ".") {
-			m, ok := list.(map[string]any)
-			if !ok {
-				return "", c, 0, 0, &CheckError{Reason: ReasonNoItems, Err: fmt.Errorf("schedule: the check's read has no %q; %s", c.Items, listsAt(root))}
-			}
-			list = m[k]
-		}
-	}
-	arr, ok := list.([]any)
-	if !ok {
-		return "", c, 0, 0, &CheckError{Reason: ReasonNotAList, Err: fmt.Errorf("schedule: the check's read has no list at %q; %s", c.Items, listsAt(root))}
+	arr, err := c.itemsIn(root)
+	if err != nil {
+		return "", c, 0, 0, err
 	}
 	type item struct {
 		cur, digest string
@@ -338,7 +329,7 @@ func (c Check) batch(input, result string) (runInput string, next Check, n, tooL
 	// see one as new and would stay quiet for good. It fails instead, so
 	// the schedule's failing count says so.
 	if len(arr) > 0 && carried == 0 {
-		return "", c, 0, 0, &CheckError{Reason: ReasonNoCursor, Err: fmt.Errorf("schedule: the check's items have no %q field", c.Cursor)}
+		return "", c, 0, 0, &CheckError{Reason: ReasonNoCursor, Err: fmt.Errorf("schedule: the check's items have no %q field%s", c.Cursor, timesIn(arr))}
 	}
 	if taking {
 		return "", next, 0, 0, nil
@@ -411,6 +402,83 @@ func (c Check) batch(input, result string) (runInput string, next Check, n, tooL
 		fmt.Fprintf(&b, tooLargeNote, tooLarge)
 	}
 	return strings.TrimSpace(b.String()), next, n, tooLarge, nil
+}
+
+// itemsIn is the check's list in root, a read's answer: the one at c.Items; or, with none there, the only list the answer
+// has that a check by c.Cursor can read. Items is written before anybody has seen an answer, so a path that isn't there is
+// a guess, and the answer itself says where its list is. When it could be more than one, none is picked: it's an error
+// that names them, as for an answer with none.
+func (c Check) itemsIn(root any) ([]any, error) {
+	list, missing := root, false
+	if c.Items != "" {
+		for _, k := range strings.Split(c.Items, ".") {
+			m, ok := list.(map[string]any)
+			if !ok {
+				missing = true
+				break
+			}
+			list = m[k]
+		}
+	}
+	if arr, ok := list.([]any); ok && !missing {
+		return arr, nil
+	}
+	if arr, ok := c.onlyList(root); ok {
+		return arr, nil
+	}
+	if missing {
+		return nil, &CheckError{Reason: ReasonNoItems, Err: fmt.Errorf("schedule: the check's read has no %q; %s", c.Items, listsAt(root))}
+	}
+	return nil, &CheckError{Reason: ReasonNotAList, Err: fmt.Errorf("schedule: the check's read has no list at %q; %s", c.Items, listsAt(root))}
+}
+
+// onlyList is the one list in root whose items carry the check's cursor field; or, when none's do, the one list of objects,
+// whose lack of it is then what's said; or, with no item anywhere to tell by, the one empty list. A list inside a list's items is an item's own.
+func (c Check) onlyList(root any) ([]any, bool) {
+	var with, objects, empty [][]any
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case []any:
+			switch {
+			case len(v) == 0:
+				empty = append(empty, v)
+			case slices.ContainsFunc(v, func(it any) bool { m, _ := it.(map[string]any); _, ok := m[c.Cursor]; return ok }):
+				with = append(with, v)
+			case slices.ContainsFunc(v, func(it any) bool { _, ok := it.(map[string]any); return ok }):
+				objects = append(objects, v)
+			}
+		case map[string]any:
+			for _, e := range v {
+				walk(e)
+			}
+		}
+	}
+	walk(root)
+	for _, lists := range [][][]any{with, objects, empty} {
+		if len(lists) > 0 {
+			return lists[0], len(lists) == 1
+		}
+	}
+	return nil, false
+}
+
+// timesIn says which fields of a list's items hold a time, for whoever names a check's cursor: their names, never a value.
+func timesIn(arr []any) string {
+	names := map[string]bool{}
+	for _, it := range arr {
+		m, _ := it.(map[string]any)
+		for k, v := range m {
+			if _, ok := cursorTime(cursorText(v), k); ok && fieldName.MatchString(k) {
+				names[strconv.Quote(k)] = true
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	sorted := slices.Sorted(maps.Keys(names))
+	return "; those that hold a time are " + strings.Join(sorted[:min(len(sorted), 5)], ", ")
 }
 
 // identity is what names an item across reads: its ID field's value, or,
