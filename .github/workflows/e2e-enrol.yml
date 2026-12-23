@@ -23,10 +23,8 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
-# Its own group, never the Eval's (one pending run per group: it would push out
-# a queued Eval); it refuses to start while an Eval runs instead.
+# Its own group: one pending run per group, so it can't push out a queued sentence.
 concurrency:
   group: e2e-enrol
   cancel-in-progress: false
@@ -43,13 +41,6 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: No Eval is running
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow eval.yml --json status --jq '[.[] | select(.status != "completed")] | length')
-          [ "$n" = 0 ] || { echo "an Eval is running or queued: the test account changes never during one; dispatch again after it" >&2; exit 1; }
       - name: Enrol the phone with planque-test
         env:
           E2E_STACK: test

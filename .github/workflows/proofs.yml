@@ -6,18 +6,18 @@ name: Proofs
 # this file's workflow_ref.
 #
 # The proofs (cmd/e2e -proof, proof.go) run once a day, every app, and by
-# hand, one app or all, one at a time: the test account is the Eval's, so they share eval.yml's
-# concurrency group and never run during an Eval. A proof uses no model; the
+# hand, one app or all, one at a time: the sentences tried by hand (e2e-say.yml) use the same test
+# account, so they share its concurrency group. A proof uses no model; the
 # weekly job (cmd/e2e -weekly) is the exception: it runs Coach, so it spends
 # model money, capped per family. Its
 # keys come only from the kiff-test environment (main only) and are masked;
 # the log says each check and nothing of the account or the vendor. With dry,
 # a proof asks, signs and posts nothing, and needs no key.
 #
-# A real proof's credentials, all in kiff-test: PROOF_TENANT (the Eval
+# A real proof's credentials, all in kiff-test: PROOF_TENANT (the test
 # account; a proof anywhere else does nothing), PROOF_PHONE_KEY (the proof
 # key, paired to that account as a phone) and PROOF_KIFF_SESSION (that
-# phone's KIFF session, from the e2e sign-in for the Eval account, 90 days),
+# phone's KIFF session, from the e2e sign-in for the test account, 90 days),
 # E2E_SETUP_KEY, and each app's sandbox key. When the session ends or the key
 # is unpaired, every proof ends as the runner's error, never counted against
 # an app; KIFF alerts after three, and the session is signed in again.
@@ -33,8 +33,7 @@ on:
   # set and a scheduled run would only fail. To turn them back on, add
   #   schedule:
   #     - cron: "41 3 * * *"
-  # (off the hour, and before the Monday Eval's 04:07, which shares the test
-  # account). The weekly proof (two real Coach chats, model spend) runs by hand
+  # (off the hour). The weekly proof (two real Coach chats, model spend) runs by hand
   # only: a run that spends on the model goes only on the owner's word.
   workflow_dispatch:
     inputs:
@@ -106,13 +105,12 @@ jobs:
     # only from this workflow on main.
     if: ${{ !inputs.dry && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    # A few minutes per app; this stops a stuck run well before the next
-    # Eval would wait on it.
+    # A few minutes per app; this stops a stuck run before others wait on it.
     timeout-minutes: 40
     environment: kiff-test
-    # The Eval's: one run on the test account at a time. One job runs every
-    # app in turn, so a proof never takes a waiting Eval's place in the group
-    # (it holds one pending job).
+    # One run on the test account at a time. One job runs every app in turn, so
+    # a proof never takes a waiting sentence's place in the group (it holds one
+    # pending job).
     concurrency:
       group: test-account-2
       cancel-in-progress: false
@@ -156,7 +154,7 @@ jobs:
   weekly:
     # A real Coach chat per family on tafs cloud, its approval through the
     # component route alone (cmd/e2e -weekly, weekly_main.go). Main only, in
-    # kiff-test, in the Eval's group: one run on the test account at a time.
+    # kiff-test, in the test account's group: one run on it at a time.
     # By hand only: never on the daily schedule, which is model-free.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run == 'weekly' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest

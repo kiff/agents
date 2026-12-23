@@ -5,7 +5,7 @@ triggered job. It keeps one ID and one status for its whole life, through any
 number of pauses. A session is the thread of runs it belongs to.
 
 Packages: `run` (the type, its moves, the store port), `runner` (start and
-execute), `chat` (a conversation), `agent` (the loop), `eval` (grading runs).
+execute), `chat` (a conversation), `agent` (the loop).
 
 ## A run, as stored
 
@@ -305,40 +305,6 @@ settings turn it on:
   an alarm, tells the owner before and when it bites. A turn refused for its
   account's share logs *"bedrock: a turn was refused, its account's share of
   today's cap is spent"*, with the account.
-- **The Eval** runs on Bedrock with `-model-source bedrock` (or
-  `AGENTS_MODEL_SOURCE=bedrock`), its judge too, without the daily cap, and its
-  report names where the turns ran. `cmd/e2e` takes the same flag for the setup
-  agent and its judges, and says at the start where its turns run.
-  - **The live judge** (`judge-live.yml`): with `EVAL_MODEL_SOURCE=bedrock`, a
-    PR's `live` shows a notice and doesn't run. After merging a change to a
-    judge, dispatch `judge-live` on main and post its result before the next
-    release.
-  - **In the workflow:** `eval.yml` sets `AGENTS_MODEL_SOURCE=bedrock` only on
-    main, and only once the repository variable `EVAL_MODEL_SOURCE` is
-    `bedrock`. Main's Eval role may call the EU profiles once
-    `infra/eval-bedrock.sh` has run (the same document, that role alone).
-    Each suite's step takes fresh credentials first, since the role's sessions
-    last an hour.
-  - **A branch's run** goes to Bedrock once the repository variable
-    `EVAL_BRANCH_MODEL_SOURCE` is `bedrock`, with the branches' role
-    (`AWS_EVAL_BRANCH_ROLE`, trusted from any pushed branch of kiff/agents,
-    never from a pull request's or a fork's run). `infra/eval-bedrock.sh
-    branches` lets that role call **Sonnet only**, the judges' model, so a
-    branch's run on Opus is refused. The Eval has no daily cap of ours, so
-    the script refuses that grant unless the AWS budget
-    `agents-eval-branches-bedrock` (`AGENTS_EVAL_BRANCH_BUDGET`) exists, on
-    that role's Bedrock spend, with an action. A budget action can't remove
-    the inline grant, so the action attaches to the role a managed policy
-    denying `bedrock:InvokeModel*`, which wins over the grant: past the
-    daily amount, run automatically (not waiting for approval). The Deny
-    comes off the next day, by hand or with the action's reset. Until the
-    variable is set, a branch's run stays on the Claude API.
-  - **By hand only, for now:** while the variable is `bedrock`, the
-    Eval skips its scheduled runs. It's dispatched from main. The condition comes out once Bedrock's turns are paid for by
-    credits.
-  - **The cap:** `-max-cost` counts each turn from the usage Bedrock's reply
-    gives, at the list price times the EU profiles' 1.1 (`GeoFactor`), and so
-    does the judges' reported spend.
 
 ## Usage by day
 
@@ -1188,18 +1154,6 @@ whole account's waiting steps is one read, whatever its agents' histories.
 runs are. Another tenant's runs are never in it. A run paused before this list
 existed is only in the operators' list until it leaves PAUSED: read it there,
 or wait it out, rather than counting on this route for it.
-
-## Evals
-
-```go
-rec, _ := session.NewRecorder(store, eval.Policy(30*24*time.Hour)) // keeps tool calls
-// ... run the case as a run with Trigger: run.ByEval ...
-er, err := eval.Load(ctx, store, runs, "t1", runID)
-res, err := evalCase.Grade(ctx, er, judge)
-```
-
-`eval.Policy` keeps tool calls and results; the default rules drop them when
-the run ends, and `Calls()` would grade nothing.
 
 ## Storage (DynamoDB)
 

@@ -1,7 +1,7 @@
 # Runs: what #12 delivers
 
 **Issue:** [#12](https://github.com/kiff/agents/issues/12) · **Status:** delivered. Continuing a paused run in production waits on [#15](15-continue-on-hold.md).
-**PRs:** #18 (shared types), #20 (the `run` package and stores), #26 (a run's source), #28 (the loop pauses and continues), #29, #31, #32, #36 (the runner), #37 (evals read runs, see [#3](03-evals.md)), #38, #34 (chat on the runner)
+**PRs:** #18 (shared types), #20 (the `run` package and stores), #26 (a run's source), #28 (the loop pauses and continues), #29, #31, #32, #36 (the runner), #37 (evals read runs, see [#3](https://github.com/kiff/agents/issues/3)), #38, #34 (chat on the runner)
 **By example:** [docs/runs.md](../runs.md) shows a stored run, and the runner, chat and evals in use.
 
 ## What it's for
