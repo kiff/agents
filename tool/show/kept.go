@@ -71,6 +71,21 @@ var now = time.Now
 
 var langCode = regexp.MustCompile(`^[a-z]{2}$`)
 
+// noticeLang is a rules notice's lang: the language its text is written in, as
+// tafs codes it ("de", "pt-BR", "zh-Hant", "sr-Latn"). tafs cloud writes the
+// notice's gate lines in it, and takes only a code it has; without one they
+// come in the account's language, English inside German (23 Dec).
+var noticeLang = regexp.MustCompile(`^[a-z]{2}(-[A-Z][A-Za-z]{1,3})?$`)
+
+// checkNoticeLang says what's wrong with a notice's lang, or nil: none, or a
+// language code as tafs writes them.
+func checkNoticeLang(lang string) error {
+	if lang != "" && !noticeLang.MatchString(lang) {
+		return fmt.Errorf("lang is the language the notice is written in: a tafs language code, such as de or pt-BR")
+	}
+	return nil
+}
+
 // CheckKeptWords says what's wrong with a definition's endings, or nil: each
 // language has a two-letter code and all three endings, each 1 to
 // MaxKeptWords characters, on one line.
@@ -117,8 +132,8 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 		if len(c.Rules) > 0 && !now().Before(TextOnlyUntil) {
 			return fmt.Errorf("a rules notice sends lines: [{text, kept: card|connection|kiff|instructions, tools?, what?}] and lang, and no text: show writes the text")
 		}
-		if c.Lang != "" {
-			return fmt.Errorf("lang goes with lines")
+		if err := checkNoticeLang(c.Lang); err != nil {
+			return err
 		}
 		if err := rowEachRule(c); err != nil {
 			return err
@@ -149,7 +164,11 @@ func (t Tool) drawLines(c *Component, ownText bool) error {
 	if len(c.Lines) > MaxLines {
 		return fmt.Errorf("lines: at most %d", MaxLines)
 	}
-	words, ok := t.keptWords[c.Lang]
+	if err := checkNoticeLang(c.Lang); err != nil {
+		return err
+	}
+	// The endings are kept by two letters ("pt" for pt-BR too).
+	words, ok := t.keptWords[c.Lang[:min(2, len(c.Lang))]]
 	if !ok {
 		return fmt.Errorf("lang is the owner's language, one of %s", strings.Join(t.langs(), ", "))
 	}
@@ -243,8 +262,8 @@ func ruleRows(c *Component) error {
 	if n := ruleLines(c.Rules); n < len(c.Rules) {
 		return fmt.Errorf("every rule carries its line, or none does: %d of %d rules have one", n, len(c.Rules))
 	}
-	if c.Lang != "" {
-		return fmt.Errorf("lang goes with lines")
+	if err := checkNoticeLang(c.Lang); err != nil {
+		return err
 	}
 	rows := make([]string, 0, len(c.Rules))
 	for i, r := range c.Rules {
@@ -291,7 +310,8 @@ func textOnly(c *Component) error {
 	if utf8.RuneCountInString(c.Text) > MaxText {
 		return fmt.Errorf("the lines come to more than %d characters: fewer or shorter lines", MaxText)
 	}
-	c.Lines, c.Lang = nil, ""
+	// Its lang stays: tafs cloud writes the gate lines in it.
+	c.Lines = nil
 	return nil
 }
 
