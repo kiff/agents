@@ -526,7 +526,7 @@ func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The log is public in CI: a chat is written to the private transcript alone.
-	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 2 {
+	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 3 {
 		t.Fatalf("%d uses of writeChat, %d to the private transcript", n-1, p)
 	}
 }
