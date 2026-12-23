@@ -265,6 +265,9 @@ func TestSayConnectsItsOwnShopsForALookAlone(t *testing.T) {
 		plain, keys := &plainPhone{}, &fakeKeys{grant: c.grant}
 		p := &sayPhone{weeklyPhone: plain, keys: keys, shops: c.shops}
 		ours, err := p.SignInTo(context.Background(), "g")
+		if ours != slices.Contains(c.shops, c.grant.Request.Server) {
+			t.Errorf("%s: this run's own to sign in to: %v", name, ours)
+		}
 		if (ours && err == nil) != c.taken || (keys.signedIn == 1) != c.taken || (p.signIns == 1) != c.taken || p.yeses != 0 {
 			t.Errorf("%s: signed in %d, counted %d, approvals %d, %v", name, keys.signedIn, p.signIns, p.yeses, err)
 		}
