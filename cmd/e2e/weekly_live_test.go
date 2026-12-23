@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -46,5 +50,30 @@ func TestAGrantToolIsReadByItsCatalogName(t *testing.T) {
 		if got := catalogName(testaccount.GrantTool{Name: name}); got != want {
 			t.Errorf("catalogName(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+// tafs cloud gives an approval and a report the same card_not_waiting. Before
+// anything is signed the chat is read again; after, the run ends, or the card
+// shown since would be signed too.
+func TestACardThatStoppedWaitingIsReadAgainOnlyBeforeItsSigned(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":"this card isn't waiting for an answer","code":"card_not_waiting"}`)
+	}))
+	defer srv.Close()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt := &test{tenant: "t1", pk: k, hc: srv.Client(), cfg: config{cloud: srv.URL, session: "session"},
+		out: &redacting{w: io.Discard, ci: true}, phone: testaccount.NewPhone(k, srv.URL, "t1", srv.Client())}
+	c := &liveWeeklyCloud{t: tt, coach: "coach"}
+	if _, err := c.Approval(context.Background(), "c1", map[string]any{"decision": "approve"}); !errors.Is(err, errNotWaiting) {
+		t.Fatalf("an approval nobody signed yet: %v, want errNotWaiting", err)
+	}
+	if _, err := c.Report(context.Background(), "c1", "a1", map[string]any{"result": "connected"}); err == nil || errors.Is(err, errNotWaiting) {
+		t.Fatalf("a report of what was signed: %v, want an error that ends the run", err)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/kiff/agents/schedule"
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool/show"
+	"github.com/kiff/cloud/contract"
 )
 
 // MaxInput bounds what a run is asked, in bytes.
@@ -102,6 +103,8 @@ type Start struct {
 	// Requester is who asked (run.Run.Requester): a new session is theirs,
 	// and an existing one must be theirs, or have no owner.
 	Requester run.Requester
+	// OnePerson is whether the account is one person's own (run.Run.OnePerson).
+	OnePerson bool
 	// Grant is the account's run grant the requester came from (run.Run.Grant).
 	Grant string
 	Input string
@@ -115,6 +118,9 @@ type Start struct {
 	// Said is the requester's own words in Input as tafs cloud's masker leaves them (run.Run.Said): kept only
 	// when the requester is a member.
 	Said string
+	// DeliverTo is the one address the requester keeps for what they buy (run.Run.DeliverTo): kept only when the
+	// requester is a member.
+	DeliverTo *contract.CardAddress
 	// AsideTools names the only tools a run with an Aside is offered (run.Run.AsideTools): required with
 	// one, and none at all is a turn that only answers.
 	AsideTools []string
@@ -819,6 +825,12 @@ type startBody struct {
 	// they typed, masked, never what tafs cloud adds around it. Kept only on a member's run, and ignored on
 	// any other; at most MaxSaid bytes.
 	Said string `json:"said,omitempty"`
+	// DeliverTo is the one address the person keeps for what they buy, as tafs cloud reads it from their settings
+	// (run.Run.DeliverTo). Kept only on a member's run, and ignored on any other. KIFF reads the address on the Card it
+	// goes on, and refuses one it can't take.
+	DeliverTo *contract.CardAddress `json:"deliver_to,omitempty"`
+	// OnePerson is whether the account is one person's own (run.Run.OnePerson): with a member's message alone.
+	OnePerson bool `json:"one_person,omitempty"`
 	// AsideTools names the only tools the run is offered while it reads Aside, by the name the model sees:
 	// required with aside ([] is none), refused without one. The page can steer a call as any input can,
 	// so the sender says which tools a page may lead to, and a sender that forgets is refused rather than
@@ -1251,7 +1263,8 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	if q.Kind == run.ByMember {
 		// A door's, a manager's or another agent's run has no words that count as the person's: a said sent
 		// with one is ignored.
-		st.Said = body.Said
+		st.Said, st.DeliverTo = body.Said, body.DeliverTo
+		st.OnePerson = body.OnePerson
 	}
 	if len(st.Skills) > 0 {
 		// The session's skills are the definition's, by name and version:

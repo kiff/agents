@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -138,26 +137,5 @@ func TestTheSweepSignsItsArchive(t *testing.T) {
 	}
 	if SignedPath(http.MethodGet, "/v1/me/access") {
 		t.Fatal("reading the phone's access is signed")
-	}
-}
-
-// Each taf a run makes is added to -made, once, and a job with no run that
-// got that far has none.
-func TestARunRecordsItsTafsForTheSweep(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "made.txt")
-	for _, a := range []string{"taf_a", "taf_b", "taf_a"} {
-		if err := RecordMade(path, a); err != nil {
-			t.Fatal(err)
-		}
-	}
-	made, err := ReadMade(path)
-	if err != nil || !slices.Equal(made, []string{"taf_a", "taf_b"}) {
-		t.Fatalf("made %v, %v", made, err)
-	}
-	if made, err := ReadMade(filepath.Join(t.TempDir(), "none.txt")); err != nil || made != nil {
-		t.Fatalf("no file: %v, %v", made, err)
-	}
-	if err := RecordMade("", "taf_a"); err != nil {
-		t.Fatal(err)
 	}
 }

@@ -96,6 +96,10 @@ type stop struct {
 	// about (itemsOf), until a read of the tool answers: none for a read
 	// that named no item.
 	refused map[string][][]string
+	// missed is whether a call of the run didn't go through (missed), by its
+	// count before the turn's calls: a call that takes something out is then
+	// kept for the run's end (keeps).
+	missed bool
 	// pages is the run's page opens on each site (pages.go): counted as
 	// each call comes back (callTools), or from the run's own messages for
 	// a resumed run (stopIn).

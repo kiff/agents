@@ -19,22 +19,15 @@ func stackSh(t *testing.T, env []string, line string) (string, bool) {
 	return strings.TrimSpace(string(out)), err == nil
 }
 
-// Production's three GitHub roles keep exactly the subjects they had: main for
-// the deploy and eval roles, pushed branches for the branch role. None trusts
-// an environment, so a run in the test environment can't take one.
-func TestProductionSubjectsAreUnchanged(t *testing.T) {
-	want := map[string]string{
-		"deploy":        "ref:refs/heads/main",
-		"eval":          "ref:refs/heads/main",
-		"eval-branches": "ref:refs/heads/*",
+// Production has one GitHub role, the deploy's, and it trusts the environment a person opens, and it alone: no other run,
+// on main or on a branch, can take a role there.
+func TestProductionSubjects(t *testing.T) {
+	if got, ok := stackSh(t, nil, "github_subject production deploy"); !ok || got != "environment:production" {
+		t.Errorf("production deploy: got %q (ok %v), want environment:production", got, ok)
 	}
-	for role, sub := range want {
-		got, ok := stackSh(t, nil, "github_subject production "+role)
-		if !ok || got != sub {
-			t.Errorf("production %s: got %q (ok %v), want %q", role, got, ok, sub)
-		}
-		if strings.Contains(got, "environment:") {
-			t.Errorf("production %s trusts an environment: %q", role, got)
+	for _, role := range []string{"eval", "eval-branches"} {
+		if got, ok := stackSh(t, nil, "github_subject production "+role); ok {
+			t.Errorf("production %s: got %q, want a refusal", role, got)
 		}
 	}
 }
@@ -61,12 +54,12 @@ func TestAwsShTakesEverySubjectFromTheStack(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, role := range []string{"deploy", "eval", "eval-branches"} {
+	for _, role := range []string{"deploy", "eval"} {
 		if !strings.Contains(s, `$SUB:$(github_subject "$STACK" `+role+`)`) {
 			t.Errorf("aws.sh doesn't take the %s role's subject from github_subject", role)
 		}
 	}
-	for _, v := range []string{`"$DEPLOY_SUB"`, `"$EVAL_SUB"`, `"$BRANCH_SUB"`} {
+	for _, v := range []string{`"$DEPLOY_SUB"`, `"$EVAL_SUB"`} {
 		if !strings.Contains(s, `token.actions.githubusercontent.com:sub":`+v) {
 			t.Errorf("aws.sh's trust doesn't use %s", v)
 		}
@@ -237,34 +230,38 @@ func TestProductionAccountPin(t *testing.T) {
 	}
 }
 
-// The test stack's eval role may list its own agents function's tags (its
-// commit tag) and nothing else of Lambda; production's eval role gets nothing more.
-// eval-deployed.sh reads the tag with list-tags, the one call that grant allows.
-func TestEvalRoleReadsOnlyItsFunctionOnTest(t *testing.T) {
+// The reports' bucket and its role are the test stack's alone, and that role may list its own agents function's tags (its
+// commit tag) and nothing else of Lambda.
+func TestTheReportsRoleIsTheTestStacksAlone(t *testing.T) {
 	b, err := os.ReadFile("aws.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := string(b)
-	want := `[ "$STACK" = production ] || EVAL_READS=',{"Effect":"Allow","Action":"lambda:ListTags","Resource":"'"$ARN_FN"'"}'`
-	if !strings.Contains(s, want) {
-		t.Error("aws.sh doesn't limit the test eval role's Lambda read to its own function, on test only")
+	_, section, ok := strings.Cut(string(b), "if [ \"$STACK\" = test ]; then\nEVAL_ROLE=")
+	section, rest, closed := strings.Cut(section, "\nfi\n\n")
+	if !ok || !closed {
+		t.Fatal("aws.sh doesn't keep the reports' role inside the test stack's own section")
 	}
-	if !strings.Contains(s, "EVAL_READS=\"\"\n") {
-		t.Error("the eval role's extra reads don't start empty, so production's would get them")
+	for _, s := range []string{`role "$EVAL_ROLE"`, `--role-name "$EVAL_ROLE"`, `create-bucket --bucket "$REPORTS"`} {
+		if !strings.Contains(section, s) || strings.Contains(rest, s) {
+			t.Errorf("aws.sh does %s outside the test stack's section", s)
+		}
+	}
+	if n := strings.Count(section, `"Action":"lambda:`); n != 1 || !strings.Contains(section, `"Action":"lambda:ListTags","Resource":"'"$ARN_FN"'"`) {
+		t.Errorf("the reports' role may do more of Lambda than list its own function's tags (%d Lambda actions)", n)
 	}
 }
 
-func TestEvalDeployedReadsTheTagWithListTags(t *testing.T) {
-	b, err := os.ReadFile("eval-deployed.sh")
+// Production's deploy waits for its environment's reviewer, and its role trusts that environment alone: the workflow and
+// the trust say the same, or a merge would either deploy by itself or never.
+func TestProductionDeploysBehindItsEnvironment(t *testing.T) {
+	b, err := os.ReadFile("../.github/workflows/deploy.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := string(b)
-	if !strings.Contains(s, `aws lambda list-tags --resource "$arn" --query 'Tags.commit'`) {
-		t.Error("eval-deployed.sh doesn't read the commit tag with list-tags")
-	}
-	if strings.Contains(s, "aws lambda get-function ") {
-		t.Error("eval-deployed.sh still calls get-function, which the test eval role may not")
+	_, job, ok := strings.Cut(string(b), "\n  deploy:\n")
+	got, trusted := stackSh(t, nil, "github_subject production deploy")
+	if !ok || !trusted || !strings.Contains(job, "\n    "+strings.Replace(got, ":", ": ", 1)+"\n") {
+		t.Fatalf("the deploy job doesn't run in %q", got)
 	}
 }

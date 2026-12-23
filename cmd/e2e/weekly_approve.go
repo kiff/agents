@@ -55,6 +55,19 @@ type weeklyKeyAndCard interface {
 	GiveKeyAndCard(ctx context.Context, grant, digest, draft, version string) (string, error)
 }
 
+// weeklySignsIn is a phone that signs in at an app from a sign-in card, before
+// the app's tools are chosen. ours is false for an app it doesn't sign in to:
+// its card is then answered as an approval.
+type weeklySignsIn interface {
+	SignInTo(ctx context.Context, grant string) (ours bool, err error)
+	// OpensSignIn is whether approving grant opens such a sign-in, with the
+	// app's tools chosen after it.
+	OpensSignIn(ctx context.Context, grant string) (bool, error)
+}
+
+// signedIn is what the app answers a sign-in card once the person has signed in.
+const signedIn = `"signed in"`
+
 // weeklyShown is an approval card as the thread shows it.
 type weeklyShown struct {
 	ID, Session  string
@@ -128,7 +141,13 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 		if len(shown) == 0 {
 			shown = names
 		}
-		if !sameTools(names, shown, names) || !job(tools) {
+		first := false
+		if at, can := phone.(weeklySignsIn); can && len(names) == 0 {
+			if first, err = at.OpensSignIn(ctx, c.Grant); err != nil {
+				return "", fmt.Errorf("the phone's read of the grant: %w", err)
+			}
+		}
+		if !first && (!sameTools(names, shown, names) || !job(tools)) {
 			return "", errMoreThanTheJob
 		}
 		card.ShownDigest, card.Tools = digest, names
@@ -159,7 +178,11 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 	}
 	switch d.Outcome {
 	case "answered":
-		return answered(d)
+		a, err := answered(d)
+		if err != nil {
+			return a, fmt.Errorf("%w: %w", errTurnedDown, err)
+		}
+		return a, nil
 	case "read_again":
 		return "", fmt.Errorf("tafs cloud says the card is out of date: %s", d.Note)
 	case "sign":
@@ -178,7 +201,7 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 		return "", errors.New("the ask isn't this card's: the phone signs nothing it can't rebuild")
 	}
 	if !stepMatchesMark(card.SignsCard, ask.Step) {
-		return "", errors.New("the ask's step isn't what the card drew")
+		return "", fmt.Errorf("the ask's step isn't what the card drew: card %q says it signs the Card: %t, and the ask's step is %q", c.ID, *card.SignsCard, ask.Step)
 	}
 	report := map[string]any{"session": c.Session}
 	switch ask.Step {
@@ -234,6 +257,10 @@ func asksKeyAndCard(ask weeklyAsk, c weeklyCard) bool {
 // and docs/secure-connection.md): Coach shows the approval again for the Card
 // alone, and the person reads "Gmail is connected. Next, its Card."
 const cardNext = " is connected; its Card is next: show the approval again for its Card alone"
+
+// errTurnedDown is a card tafs cloud turned down at the person's tap: nothing
+// was signed, and Coach was told why.
+var errTurnedDown = errors.New("turned down before the person signed")
 
 // answered is tafs cloud's answer to Coach, or an error for one it answered
 // as failed.

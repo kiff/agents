@@ -6,13 +6,13 @@ name: E2E finished grants
 # what is finished and keeps one that still holds a secret; the run counts
 # the account's grants before and after, and fails if a live one changed.
 #
-# By hand only, and never beside an Eval or E2E run. The log is public:
+# By hand only, and never beside a proof or a sentence. The log is public:
 # it says counts, never a grant's id.
 on:
   workflow_dispatch:
 permissions:
   contents: read
-# The test account's group: it never runs beside an Eval or E2E run.
+# The test account's group: it never runs beside a proof or a sentence.
 concurrency:
   group: test-account-2
   cancel-in-progress: false

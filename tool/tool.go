@@ -6,12 +6,14 @@
 package tool
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,8 +29,14 @@ type Granted interface {
 // GrantTools is one of an agent's grants as planque lists it for the setup
 // agent: its status, and the KIFF name of each of its tools.
 type GrantTools struct {
+	// ID is planque's id for the connection, and Vendor the app it's for.
+	ID     string
+	Vendor string
 	Status string
 	Names  []string
+	// Connection is the connection as a new taf's draft names it, in planque's own bytes, for the draft's one approval to
+	// connect it: one that's signed in, its tools set, waiting only for that. Nil for any other.
+	Connection json.RawMessage
 }
 
 // Access is what a tool can change.
@@ -69,6 +77,9 @@ const (
 	// sent yet": another attempt of the same call may still send it), and a
 	// result with no state at all, may have: see MaySend.
 	StateFailed = "failed"
+	// StateTrial is a call KIFF decided and didn't make: a trial's, or a new
+	// taf's that waits for its person's Start and isn't a look KIFF is sure of.
+	StateTrial = "trial"
 )
 
 // MaySend reports whether a call with this result may have reached the
@@ -99,6 +110,13 @@ const CodeCoachRequest = "coach_request"
 func IsCode(s string) bool { return codeShape.MatchString(s) }
 
 var codeShape = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+
+// File is a file a call gave: its name, the type its giver says it is, and its bytes.
+type File struct {
+	Name      string
+	MediaType string
+	Bytes     []byte
+}
 
 // Result is what a call returned. State is the gateway's word on the call,
 // empty for tools that don't go through it.
@@ -148,6 +166,10 @@ type Result struct {
 	// app Coach drives, kiff/tafs#544): the model reads them with the text
 	// while the run lives; the record keeps the text alone.
 	Images []model.Image `json:"-"`
+	// Files are the files the call gave (a receipt, an invoice's PDF), as the
+	// gateway passed them: the run keeps each with its chat, and the model
+	// reads it as it reads one a person attached. Never in the recorded result.
+	Files []File `json:"-"`
 	// ReadSession is whose session a browser call read its page with, as
 	// planque marks its answer: ReadPerson or ReadNone, "" when it says
 	// neither. KIFF's gateway client sets it from the answer's _meta only,
@@ -379,6 +401,91 @@ func ClassOf(t Tool) string {
 		t = u.Unwrap()
 	}
 	return ""
+}
+
+// Fact is one thing a tool's call does, as KIFF lists it from its record
+// (dev.kiff/does), and the arguments that carry it: a call has the fact only
+// when it sends one of By, or always when By is empty. Making a file lets
+// nobody in, unless the call names a shared folder to put it in.
+type Fact struct {
+	Fact string   `json:"fact"`
+	By   []string `json:"by"`
+}
+
+// The facts KIFF lists. Any other word is one this runtime doesn't know.
+const (
+	FactReads    = "read"      // it changes nothing
+	FactPlain    = "plain"     // it changes something that can be put back
+	FactTakesOut = "takes_out" // it removes, or writes over, what was there
+)
+
+// In says whether a call of a tool with this input schema has the fact. An
+// input that can't be read has it. So does every call of a tool whose own
+// fields lack one of By: KIFF names an argument as the vendor does, and a
+// connection may rename it, fix it out of sight or put it inside another, so
+// the input can't say it isn't sent.
+func (f Fact) In(schema, input json.RawMessage) bool {
+	if len(f.By) == 0 {
+		return true
+	}
+	var own struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if json.Unmarshal(schema, &own) != nil {
+		return true
+	}
+	for _, by := range f.By {
+		if _, ok := own.Properties[by]; !ok {
+			return true
+		}
+	}
+	// Key by key, not into a map: a vendor may read a key in another case, or
+	// the first of two where a map keeps the last.
+	d := json.NewDecoder(bytes.NewReader(input))
+	if open, err := d.Token(); err != nil || open != json.Delim('{') {
+		return true
+	}
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return true
+		}
+		var v json.RawMessage
+		if d.Decode(&v) != nil {
+			return true
+		}
+		name, _ := key.(string)
+		if string(v) != "null" && slices.ContainsFunc(f.By, func(by string) bool { return strings.EqualFold(by, name) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// Doer is a gateway tool that says what its calls do, as KIFF lists it from
+// its record of the approved connection tool, never from the tool server or
+// the model. None means KIFF lists nothing (an older KIFF).
+type Doer interface {
+	KIFFDoes() []Fact
+}
+
+// DoesOf is what t's calls do as KIFF lists it (Doer), read through every
+// wrapper (Unwrapper); none when it lists nothing, or t isn't a gateway tool.
+func DoesOf(t Tool) []Fact {
+	if t == nil || !t.Gateway() {
+		return nil
+	}
+	for t != nil {
+		if d, ok := t.(Doer); ok {
+			return d.KIFFDoes()
+		}
+		u, ok := t.(Unwrapper)
+		if !ok {
+			return nil
+		}
+		t = u.Unwrap()
+	}
+	return nil
 }
 
 // ErrNotSent means a call was not sent, and no vendor saw it: an adapter's

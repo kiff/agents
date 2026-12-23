@@ -564,8 +564,7 @@ SUB=$(gh api repos/kiff/agents/actions/oidc/customization/sub --jq .sub_claim_pr
 OIDC="arn:aws:iam::$ACCOUNT:oidc-provider/token.actions.githubusercontent.com"
 # Each role's subject, computed first so an unknown one stops the run here.
 DEPLOY_SUB="$SUB:$(github_subject "$STACK" deploy)" || exit 1
-EVAL_SUB="$SUB:$(github_subject "$STACK" eval)" || exit 1
-if [ "$STACK" = production ]; then BRANCH_SUB="$SUB:$(github_subject "$STACK" eval-branches)" || exit 1; fi
+if [ "$STACK" = test ]; then EVAL_SUB="$SUB:$(github_subject "$STACK" eval)" || exit 1; fi
 role "$DEPLOY_ROLE" "$(cat <<EOF
 {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"$OIDC"},"Action":"sts:AssumeRoleWithWebIdentity",
  "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$DEPLOY_SUB"}}}]}
@@ -577,12 +576,12 @@ aws iam put-role-policy --role-name "$DEPLOY_ROLE" --policy-name deploy-agents -
 # The workflow reads the role from the secret AWS_DEPLOY_ROLE, never from code.
 echo "deploy role: set it as the secret AWS_DEPLOY_ROLE: aws iam get-role --role-name $DEPLOY_ROLE --query Role.Arn --output text | gh secret set AWS_DEPLOY_ROLE --repo kiff/agents" >&2
 
-# --- The eval's reports, private (#78) --------------------------------------
+# --- The reports of sentences tried by hand, private (#78), test stack only --
 
-# The nightly eval's log is public, so its full report (each run's checks and
-# why, with the run's ids) goes to this bucket instead: private, encrypted,
-# kept 90 days. Its role may only write reports, from main's workflow runs;
-# a branch's runs have their own, below.
+# e2e-say's log is public, so its full report (each run's checks and why, with
+# the run's ids) goes to this bucket instead: private, encrypted, kept 90 days.
+# Its role may only write reports, from the protected test environment.
+if [ "$STACK" = test ]; then
 EVAL_ROLE=agents$S-github-eval
 if ! aws s3api head-bucket --bucket "$REPORTS" >/dev/null 2>&1; then
   aws s3api create-bucket --bucket "$REPORTS" --create-bucket-configuration LocationConstraint="$REGION" >/dev/null
@@ -599,35 +598,12 @@ role "$EVAL_ROLE" "$(cat <<EOF
  "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$EVAL_SUB"}}}]}
 EOF
 )"
-# On the test stack the Eval reads which commit its agents function runs from
-# that function's commit tag (infra/eval-deployed.sh), so its role may also
-# list that one function's tags, and nothing else of it (not its settings or
-# code). Production's reads it from the deploy runs.
-EVAL_READS=""
-[ "$STACK" = production ] || EVAL_READS=',{"Effect":"Allow","Action":"lambda:ListTags","Resource":"'"$ARN_FN"'"}'
+# It reads which commit its agents function runs from that function's commit
+# tag, so it may also list that one function's tags, and nothing else of it
+# (not its settings or code).
 aws iam put-role-policy --role-name "$EVAL_ROLE" --policy-name eval-reports --policy-document \
-  '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::'"$REPORTS"'/reports/*"}'"$EVAL_READS"']}'
-echo "eval role: set it as the secret AWS_EVAL_ROLE: aws iam get-role --role-name $EVAL_ROLE --query Role.Arn --output text | gh secret set AWS_EVAL_ROLE --repo kiff/agents" >&2
-
-# A branch's eval (an eval/tafs-<sha> measure, a PR's branch) keeps its full
-# report too, so a check that fails there can be read: under
-# reports/branches/, never over main's, with PutObject alone (no Get, List or
-# Delete). Its role is trusted from pushed branches only (refs/heads/*); a
-# pull request's run (refs/pull/*), a fork's included, doesn't match. Only
-# people who may push to kiff/agents push its branches. The reports hold the
-# eval account's test data only.
-if [ "$STACK" = production ]; then
-EVAL_BRANCH_ROLE=agents-github-eval-branches
-role "$EVAL_BRANCH_ROLE" "$(cat <<EOF
-{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"$OIDC"},"Action":"sts:AssumeRoleWithWebIdentity",
- "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com"},"StringLike":{"token.actions.githubusercontent.com:sub":"$BRANCH_SUB"}}}]}
-EOF
-)"
-aws iam put-role-policy --role-name "$EVAL_BRANCH_ROLE" --policy-name eval-branch-reports --policy-document \
-  '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::'"$REPORTS"'/reports/branches/*"}]}'
-echo "eval branch role: set it as the secret AWS_EVAL_BRANCH_ROLE: aws iam get-role --role-name $EVAL_BRANCH_ROLE --query Role.Arn --output text | gh secret set AWS_EVAL_BRANCH_ROLE --repo kiff/agents" >&2
-else
-  say "no branch eval role on the $STACK stack: a branch never reaches it"
+  '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::'"$REPORTS"'/reports/*"},{"Effect":"Allow","Action":"lambda:ListTags","Resource":"'"$ARN_FN"'"}]}'
+echo "eval role: set it as the secret TEST_AWS_EVAL_ROLE: aws iam get-role --role-name $EVAL_ROLE --query Role.Arn --output text | gh secret set TEST_AWS_EVAL_ROLE --repo kiff/agents" >&2
 fi
 
 # --- It checks itself ------------------------------------------------------
@@ -656,8 +632,7 @@ say "checked: notify URL, attachments bucket and run grants are as expected"
 
 # The Bedrock backup (model/bedrock, cmd/lambda's sourceConfig): permission for
 # the API function to call Claude through the EU inference profiles, and
-# nothing broader. Main's Eval role gets it from infra/eval-bedrock.sh alone,
-# and the branches' Eval role never: a branch's Eval stays on the Claude API.
+# nothing broader. No other role gets it from here.
 # Off unless AGENTS_BEDROCK=on, so running this script turns nothing on by
 # itself; the function's own settings
 # (AGENTS_MODEL_SOURCE, AGENTS_BEDROCK_FALLBACK, AGENTS_BEDROCK_DAILY_USD)
@@ -666,7 +641,7 @@ say "checked: notify URL, attachments bucket and run grants are as expected"
 if [ "${AGENTS_BEDROCK:-}" = "on" ]; then
   bedrock_policy=$(bedrock_policy "$REGION" "$ACCOUNT")
   aws iam put-role-policy --role-name "$ROLE" --policy-name bedrock-backup --policy-document "$bedrock_policy"
-  say "Bedrock backup: $ROLE may call the eu. Claude profiles (main's Eval role: infra/eval-bedrock.sh)"
+  say "Bedrock backup: $ROLE may call the eu. Claude profiles"
 fi
 
 echo "api:    $(aws lambda get-function-url-config --function-name "$FN" --query FunctionUrl)"

@@ -6,14 +6,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
-
-	runs "github.com/kiff/agents/run"
 )
 
 // The owner answers a held call on the phone, as the tafs app does (kiff/tafs
@@ -94,30 +94,72 @@ func (t *test) answerHold(ctx context.Context, exception, answer string) error {
 	return nil
 }
 
-// heldThenAnswered sends ask to the taf, expects KIFF to hold its refund,
-// answers the hold on the phone with answer, records it on the paused run
-// as kiff/agents' alerts would, and continues the run. It returns the run as
-// it ended and the hold's exception.
-func (t *test) heldThenAnswered(ctx context.Context, send func(string) (runs.Run, error), ask, answer string) (runs.Run, string, error) {
-	r, err := send(ask)
+// heldCall is a call KIFF asks its person about, or asked.
+type heldCall struct {
+	ID      string `json:"id"`
+	Subject string `json:"subject"`
+	Status  string `json:"status"`
+}
+
+// held reads the account's calls KIFF asked its person about, as the app's list of what needs them does.
+func (t *test) held(ctx context.Context) ([]heldCall, error) {
+	a, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/card-exceptions", nil)
 	if err != nil {
-		return r, "", err
+		return nil, err
 	}
-	if r.Status != runs.Paused || len(r.Requirements) != 1 || r.Requirements[0].Exception == "" {
-		return r, "", fmt.Errorf("%q: the run ended %s with %d held calls; want it paused on one hold", ask, r.Status, len(r.Requirements))
+	if err := a.Err(); err != nil {
+		return nil, err
 	}
-	exception := r.Requirements[0].Exception
-	t.out.hide(exception, "<a hold>")
-	if err := t.answerHold(ctx, exception, answer); err != nil {
-		return r, exception, err
+	var w struct {
+		Exceptions []heldCall `json:"exceptions"`
 	}
-	outcome := map[string]string{"approve-once": "approved", "reject": "refused"}[answer]
-	if _, err := runs.Answer(ctx, t.rn.Runs, t.tenant, exception, outcome, time.Now()); err != nil {
-		return r, exception, fmt.Errorf("recording the answer on the run: %w", err)
+	if err := json.Unmarshal([]byte(a.Raw), &w); err != nil {
+		return nil, fmt.Errorf("KIFF's held calls: %w", err)
 	}
-	r, err = t.rn.Execute(ctx, t.tenant, r.ID, nil)
+	return w.Exceptions, nil
+}
+
+// heldCalls is the person who says yes to what a taf's Card asks them.
+type heldCalls struct {
+	list   func(context.Context) ([]heldCall, error)
+	answer func(ctx context.Context, exception, answer string) error
+}
+
+// errNotMade is a call that has its yes, and wasn't made while the run watched.
+var errNotMade = errors.New("approved, and not made since")
+
+// approve says yes, once, to each call held for taf now, and to no other taf's, then waits until each was made: an
+// approval is KIFF's leave for that one call, and the taf goes on with it a moment later. It gives how many it approved.
+func (h heldCalls) approve(ctx context.Context, taf string, within time.Duration, wait func(context.Context) error) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	all, err := h.list(ctx)
 	if err != nil {
-		return r, exception, fmt.Errorf("continuing the run: %w", err)
+		return 0, err
 	}
-	return r, exception, nil
+	open := map[string]bool{}
+	for _, c := range all {
+		if c.Subject != taf || c.Status != "held" {
+			continue
+		}
+		if err := h.answer(ctx, c.ID, "approve-once"); err != nil {
+			return len(open), err
+		}
+		open[c.ID] = true
+	}
+	for {
+		waiting := false
+		for _, c := range all {
+			waiting = waiting || open[c.ID] && (c.Status == "held" || c.Status == "approved")
+		}
+		if !waiting {
+			return len(open), nil
+		}
+		if err := wait(ctx); err != nil {
+			return len(open), fmt.Errorf("%w: %w", errNotMade, err)
+		}
+		if all, err = h.list(ctx); err != nil {
+			return len(open), err
+		}
+	}
 }

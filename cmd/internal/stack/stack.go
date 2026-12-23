@@ -22,8 +22,7 @@ var productionHosts = []string{hostOf(Planque), hostOf(Cloud)}
 // Check says whether a run may start on the stack it names (E2E_STACK): none,
 // or "production", reads production as before. "test" starts only when every
 // host it reads is the test stack's: E2E_PLANQUE and E2E_TAFS_CLOUD set, and
-// none of them, nor the fake vendor's or the fake shop's (E2E_VENDOR,
-// E2E_SHOP), on a production host. Anything else is refused. It says which
+// none of them, nor the fake vendor's (E2E_VENDOR), on a production host. Anything else is refused. It says which
 // setting is wrong, never its value.
 func Check(env func(string) string) error {
 	switch s := env("E2E_STACK"); s {
@@ -38,7 +37,7 @@ func Check(env func(string) string) error {
 			return fmt.Errorf("a test run needs %s: left empty it would read production's", k)
 		}
 	}
-	for _, k := range []string{"E2E_PLANQUE", "E2E_TAFS_CLOUD", "E2E_VENDOR", "E2E_SHOP"} {
+	for _, k := range []string{"E2E_PLANQUE", "E2E_TAFS_CLOUD", "E2E_VENDOR"} {
 		v := env(k)
 		if v == "" {
 			continue

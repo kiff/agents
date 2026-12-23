@@ -38,6 +38,11 @@ const ListBudget = 16 << 10
 // FirstLine bounds the first line list shows of each note, in bytes.
 const FirstLine = 160
 
+// OnlyRead closes each answer that only read the notes. A taf that had opened them told its person "I noted that I read the
+// junk folder too", and had written nothing: the person learns it from tomorrow's list. It's said here, where the taf is when
+// it could think so, and not checked in its words, which no list of ours could tell in every language.
+const OnlyRead = "This read your notes and saved nothing. You've noted something only once write has answered Saved: until then, never say that you noted it or will remember it."
+
 // Tool is one agent's memory.
 type Tool struct {
 	notes         session.Notes
@@ -109,9 +114,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		}
 		notes := session.NotesFor(all, scope)
 		if len(notes) == 0 {
-			return tool.Result{Text: "No notes yet."}, nil
+			return tool.Result{Text: "No notes yet.\n" + OnlyRead}, nil
 		}
-		return tool.Result{Text: index(notes, scope, strings.TrimSpace(in.After))}, nil
+		return tool.Result{Text: index(notes, scope, strings.TrimSpace(in.After)) + "\n" + OnlyRead}, nil
 	case "read":
 		if name == "" {
 			return tool.Result{Text: "read needs a name", IsError: true}, nil
@@ -125,7 +130,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		for _, own := range []bool{true, false} {
 			for _, n := range notes {
 				if n.Name == name && (n.Scope == scope) == own {
-					return tool.Result{Text: "## " + heading(n, scope) + "\n" + n.Text}, nil
+					return tool.Result{Text: "## " + heading(n, scope) + "\n" + n.Text + "\n\n" + OnlyRead}, nil
 				}
 			}
 		}

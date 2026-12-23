@@ -444,7 +444,7 @@ Tests drive the routes against `store/memory`. No test touches AWS.
     account at run time.
   - The model key's secret is a replica of tafs cloud's key in the region
     (`AGENTS_MODEL_KEY_SECRET`), outside the agents' prefix.
-  - After the first run, `.github/workflows/deploy.yml` ships main's code
+  - After the first run, `.github/workflows/deploy.yml` ships main's code, behind the `production` environment's approval,
     once the Go workflow passes on it. Its role trusts only this
     repository's main and may only update the two functions.
   - **Checked live:** the sweep fires every minute and ends without error;

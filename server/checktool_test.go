@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -130,4 +131,91 @@ func TestAScheduleUpdateRefusesACheckOfAReadTheAgentHasnt(t *testing.T) {
 	flaky.AppCheck = &schedule.Check{Tool: "flaky__list", Items: "data", Cursor: "id"}
 	code, body = f.do("t1", "PUT", "/schedules/morning", flaky)
 	f.want(200, code, body, "a list that can't be read")
+}
+
+// With look the read is made, once and with its arguments, and the answer says how it went in fixed
+// words: never what the app answered. A read that isn't the agent's is refused before anything is made.
+func TestALookSaysWhetherTheAppAnswered(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "inbox")
+	f.server.Schedules.HasTool = tools
+	ask := func(body map[string]any) (int, map[string]any) {
+		return f.do("t1", "POST", "/agents/inbox/check-tool", body)
+	}
+	look := map[string]any{"tool": "calendar__list_events", "look": true, "arguments": map[string]any{"max": 1}}
+
+	code, body := ask(look)
+	f.want(200, code, body, "a service that makes no read")
+	if body["looked"] != false || body["reason"] != "not_looked" {
+		t.Fatalf("no probe: %v", body)
+	}
+
+	var made []schedule.Check
+	var fails error
+	f.server.Schedules.Probe = func(_ context.Context, _, _ string, c schedule.Check) (string, error) {
+		made = append(made, c)
+		return "the app's own words", fails
+	}
+	code, body = ask(look)
+	f.want(200, code, body, "looked")
+	if body["looked"] != true || body["reason"] != nil || len(made) != 1 || string(made[0].Arguments) != `{"max":1}` {
+		t.Fatalf("looked: %v, made %v", body, made)
+	}
+	for _, c := range []struct {
+		err            error
+		reason, vendor any
+		refused        any
+	}{
+		{&schedule.CheckError{Reason: schedule.ReasonReadNotMade, Vendor: "400 FAILED_PRECONDITION", App: true, Err: errors.New("the app's own words")}, "read_not_made", "400 FAILED_PRECONDITION", true},
+		{&schedule.CheckError{Reason: schedule.ReasonReadNotMade, Err: errors.New("held")}, "read_not_made", nil, nil},
+		{&schedule.CheckError{Reason: schedule.ReasonNotLooked, Err: errors.New("waits")}, "not_looked", nil, nil},
+		{schedule.ErrHalted, "halted", nil, nil},
+		{schedule.ErrSwitching, "not_looked", nil, nil},
+		{errors.New("the app's own words"), "read_failed", nil, nil},
+	} {
+		fails = c.err
+		code, body = ask(look)
+		f.want(200, code, body, "a look that failed")
+		if body["looked"] != false || body["reason"] != c.reason || body["vendor"] != c.vendor || body["refused"] != c.refused {
+			t.Fatalf("%v: %v", c.err, body)
+		}
+		if b, _ := json.Marshal(body); strings.Contains(string(b), "own words") {
+			t.Fatalf("the app's words came back: %s", b)
+		}
+	}
+
+	made = nil
+	code, body = ask(map[string]any{"tool": "mail__send", "look": true})
+	f.want(409, code, body, "a look with what isn't a read")
+	code, body = ask(map[string]any{"tool": "calendar__list_events"})
+	f.want(200, code, body, "asked, not made")
+	code, body = ask(map[string]any{"tool": "calendar__list_events", "arguments": map[string]any{}})
+	f.want(400, code, body, "arguments with no look")
+	code, body = ask(map[string]any{"tool": "calendar__list_events", "look": true, "arguments": []any{}})
+	f.want(400, code, body, "arguments that aren't an object")
+	if len(made) != 0 {
+		t.Fatalf("made %v", made)
+	}
+}
+
+// A check's look has to hold the check's list: what it lacks is said in our words and its fields' names, never the app's.
+func TestALookWithACheckSaysWhatItsAnswerLacks(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "inbox")
+	f.server.Schedules.HasTool = tools
+	f.server.Schedules.Probe = func(context.Context, string, string, schedule.Check) (string, error) {
+		return `{"value":[{"id":"1","subject":"the app's own words","receivedDateTime":"2026-12-05T14:00:00Z"}]}`, nil
+	}
+	ask := func(cursor string) map[string]any {
+		code, body := f.do("t1", "POST", "/agents/inbox/check-tool", map[string]any{"tool": "calendar__list_events", "look": true, "items": "emails", "cursor": cursor})
+		f.want(200, code, body, cursor)
+		return body
+	}
+	if b := ask("receivedDateTime"); b["looked"] != true || b["check"] != nil {
+		t.Errorf("a check that reads: %v", b)
+	}
+	b := ask("created")
+	if b["looked"] != false || b["reason"] != "no_cursor_field" || b["refused"] != nil || b["check"] != `the check's items have no "created" field; those that hold a time are "receivedDateTime"` {
+		t.Errorf("a check that can't: %v", b)
+	}
 }

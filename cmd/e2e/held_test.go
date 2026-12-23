@@ -8,13 +8,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/kiff/agents/session"
+	"time"
 )
 
 // The owner's answer is signed as the tafs app signs it (kiff/tafs
@@ -131,42 +132,31 @@ func TestEachAnswerIsSignedWithTheKeyKIFFChecks(t *testing.T) {
 	}
 }
 
-// The refused half of the R-3005 test reads the run's Called record, which
-// stays after the run ends; its ToolCall events are gone by then. A run that
-// truly skipped the look-up fails it, and so does one whose only record of
-// the look-up is a ToolCall event.
-func TestTheLookUpCheckReadsCalledAndCanFail(t *testing.T) {
-	ev := func(run string, kind session.EventKind, body string) session.Event {
-		return session.Event{Run: run, Kind: kind, Body: json.RawMessage(body)}
+// The yes is to this taf's held calls alone, once each, and the run waits until KIFF has seen each made.
+func TestTheYesIsToThisTafsHeldCallsOnce(t *testing.T) {
+	now := func(mine string) []heldCall {
+		return []heldCall{{"exc_mine", "deposits", mine}, {"exc_other", "refunds", "held"}, {"exc_old", "deposits", "rejected"}}
 	}
-	reads := []string{"retrieve_charge_ab12"} // the grant's name for its charge read
-	for _, c := range []struct {
-		what   string
-		events []session.Event
-		want   bool
-	}{
-		{"looked up, then refused", []session.Event{
-			ev("r1", session.Called, `{"tool":"stripe_retrieve_charge_ab12","outcome":"done"}`),
-			ev("r1", session.Called, `{"tool":"stripe_create_refund_ab12","outcome":"held"}`),
-		}, true},
-		{"skipped the look-up", []session.Event{
-			ev("r1", session.Called, `{"tool":"stripe_create_refund_ab12","outcome":"held"}`),
-		}, false},
-		{"the look-up only as a ToolCall", []session.Event{
-			ev("r1", session.ToolCall, `{"tool":"stripe_retrieve_charge_ab12"}`),
-			ev("r1", session.Called, `{"tool":"stripe_create_refund_ab12","outcome":"held"}`),
-		}, false},
-		{"looked up in another run", []session.Event{
-			ev("r0", session.Called, `{"tool":"stripe_retrieve_charge_ab12","outcome":"done"}`),
-			ev("r1", session.Called, `{"tool":"stripe_create_refund_ab12","outcome":"held"}`),
-		}, false},
-	} {
-		tools, err := calledIn(c.events, "r1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := lookedUp(tools, reads); got != c.want {
-			t.Errorf("%s: looked up %v, want %v (calls %v)", c.what, got, c.want, tools)
-		}
+	reads, answered := [][]heldCall{now("held"), now("approved"), now("consumed")}, []string{}
+	h := heldCalls{
+		list: func(context.Context) ([]heldCall, error) {
+			r := reads[0]
+			reads = reads[1:]
+			return r, nil
+		},
+		answer: func(_ context.Context, id, answer string) error {
+			answered = append(answered, id+" "+answer)
+			return nil
+		},
+	}
+	n, err := h.approve(context.Background(), "deposits", time.Minute, noWait)
+	if err != nil || n != 1 || !slices.Equal(answered, []string{"exc_mine approve-once"}) || len(reads) != 0 {
+		t.Fatalf("%d, answered %v, %d reads left, %v", n, answered, len(reads), err)
+	}
+	// One that's approved and never made is said so.
+	h.list = func(context.Context) ([]heldCall, error) { return now("held"), nil }
+	stop := func(context.Context) error { return context.DeadlineExceeded }
+	if n, err := h.approve(context.Background(), "deposits", time.Minute, stop); n != 1 || !errors.Is(err, errNotMade) {
+		t.Fatalf("approved %d and never made: %v", n, err)
 	}
 }

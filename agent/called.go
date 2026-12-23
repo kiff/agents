@@ -273,8 +273,8 @@ type OwnRefusedBody struct {
 	// a closing turn): a wording miss, kept so it never passes silently.
 	Said bool `json:"said,omitempty"`
 	// ID is a refused card's id, read from the call's whole input (Input is
-	// cut), and IDUnread says a refused card's id couldn't be read: a confirm
-	// never agrees to a notice whose latest show was refused (unshownAgrees).
+	// cut), and IDUnread says a refused card's id couldn't be read: an approval
+	// never stands on a notice whose latest show was refused (unshownRules).
 	ID       string `json:"id,omitempty"`
 	IDUnread bool   `json:"id_unread,omitempty"`
 }

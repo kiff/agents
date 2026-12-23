@@ -369,9 +369,10 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	r.Plan = plan
 	r.Aside = s.Aside
 	if s.Requester.Kind == run.ByMember {
-		r.Said = s.Said
+		r.Said, r.DeliverTo = s.Said, s.DeliverTo
 	}
 	r.AsideTools = slices.Clone(s.AsideTools)
+	r.OnePerson = s.OnePerson
 	r.NoTools = s.NoTools
 	r.Outcomes = s.Outcomes
 	r.Requester = s.Requester
@@ -407,10 +408,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	if len(files) > 0 {
 		// The files go when the message does: its keep rule's retention, or
 		// with its session.
-		var expires time.Time
-		if rule := d.Keep.Rule(session.OwnerMessage); rule.Keep == session.Kept && rule.Retention > 0 {
-			expires = rn.now().Add(rule.Retention)
-		}
+		expires := filesExpire(rn.now(), d.Keep)
 		if err := rn.Files.Bind(ctx, files, s.Session, r.ID, expires); err != nil {
 			// Sent meanwhile by another message: this one isn't stored.
 			cleanup := context.WithoutCancel(ctx)
@@ -649,6 +647,10 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		ctx = run.WithRequester(ctx, r.Requester)
 		loop = run.WithRequester(loop, r.Requester)
 	}
+	if r.DeliverTo != nil && r.Requester.Kind == run.ByMember {
+		ctx = run.WithDeliverTo(ctx, *r.DeliverTo)
+		loop = run.WithDeliverTo(loop, *r.DeliverTo)
+	}
 	if r.Grant != "" {
 		ctx = run.WithGrant(ctx, r.Grant)
 		loop = run.WithGrant(loop, r.Grant)
@@ -683,6 +685,15 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	a.Aside = r.Aside
 	if rn.Files != nil {
 		a.Load = func(ctx context.Context, msgs []model.Message) error { return rn.Files.Load(ctx, tenant, msgs) }
+		a.KeepFile = func(ctx context.Context, f tool.File) (model.GivenFile, error) {
+			given, err := rn.Files.Keep(ctx, tenant, r.Agent, r.Session, r.ID, filesExpire(rn.now(), d.Keep), f)
+			if errors.Is(err, attach.ErrNotKept) {
+				// Our own store's word is for our log: the model hears what to do.
+				slog.WarnContext(ctx, "runner: a file a call gave wasn't kept", slog.String("run", r.ID), logsafe.Attr(err))
+				err = errors.New("it couldn't be opened just now; make the call again")
+			}
+			return given, err
+		}
 	}
 	sess, events, err := rn.Sessions.Read(ctx, tenant, r.Session)
 	if err != nil {
@@ -821,6 +832,9 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		// the conversation's first message, and nothing after it would read
 		// from the cache. What changed goes after the continuation's results.
 		a.Preface, a.Since = r.Paused.Preface, since(r.Paused.Preface, a.Preface)
+	}
+	if p.later != "" {
+		a.Since = append(a.Since, model.Block{Kind: model.Text, Text: p.later})
 	}
 	out, msgs, err := agent.Continue(loop, a, recording, history, r, held, emit)
 	out, err = x.more(loop, a, recording, msgs, out, err, emit)
@@ -1747,4 +1761,12 @@ func (rn *Runner) untilNextRun(ctx context.Context, r run.Run, reqs []run.Requir
 		}
 	}
 	return out
+}
+
+// filesExpire is when a file kept with a chat's message goes: with its keep rule's retention, or, zero, with its session.
+func filesExpire(now time.Time, keep session.Policy) time.Time {
+	if rule := keep.Rule(session.OwnerMessage); rule.Keep == session.Kept && rule.Retention > 0 {
+		return now.Add(rule.Retention)
+	}
+	return time.Time{}
 }

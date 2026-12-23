@@ -1,7 +1,10 @@
 package show_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -221,5 +224,60 @@ func TestAQuestionsAnswerIsThePersonsOwnWords(t *testing.T) {
 	open := card(t, `{"type":"ask_owner","id":"note","text":"What should the note say?"}`)
 	if _, err := show.Answer(open, json.RawMessage(`"anything"`)); err == nil {
 		t.Error("a question with no options took an answer: its answer is a message")
+	}
+}
+
+// The answers a card takes are one list with tafs cloud's (kiff/tafs contracts/card-answers.json, the same file): each one on
+// it is taken, and nothing else is. 23 Dec: tafs cloud put a sentence after "approved", its own test's stand-in took it, and
+// here it was refused, so the person's yes was lost.
+func TestTheAnswersTakenAreTheListTafsCloudSends(t *testing.T) {
+	b, err := os.ReadFile("testdata/card-answers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answers struct {
+		Alone   []string `json:"alone"`
+		WithWhy []string `json:"with_why"`
+	}
+	var list struct {
+		About    string  `json:"about"`
+		WhyMax   int     `json:"why_max"`
+		Approval answers `json:"approval"`
+		SignIn   answers `json:"sign_in"`
+		Drive    answers `json:"drive"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	if list.WhyMax != show.MaxOwn {
+		t.Fatalf("the list's room for a reason is %d, and here it's %d", list.WhyMax, show.MaxOwn)
+	}
+	types := map[string]answers{"approval": list.Approval, "sign_in": list.SignIn, "drive": list.Drive}
+	takes := func(card, answer string) bool {
+		raw, _ := json.Marshal(answer)
+		_, err := show.Answer(show.Component{Type: card}, raw)
+		return err == nil
+	}
+	everyWord, everyWhy := []string{"", "yes"}, []string{}
+	for _, a := range types {
+		everyWord, everyWhy = append(everyWord, a.Alone...), append(everyWhy, a.WithWhy...)
+	}
+	for card, a := range types {
+		for _, w := range everyWord {
+			if got, want := takes(card, w), slices.Contains(a.Alone, w); got != want {
+				t.Errorf("%s: %q taken %v, and the list says %v", card, w, got, want)
+			}
+			if w != "" && takes(card, w+"; and more") {
+				t.Errorf("%s: %q was taken with more after it", card, w)
+			}
+		}
+		for _, w := range everyWhy {
+			on := slices.Contains(a.WithWhy, w)
+			if takes(card, w+" "+strings.Repeat("é", list.WhyMax)) != on || takes(card, w+" "+strings.Repeat("é", list.WhyMax+1)) || takes(card, w) {
+				t.Errorf("%s: %q isn't taken as the list says", card, w)
+			}
+		}
 	}
 }

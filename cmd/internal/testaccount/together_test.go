@@ -78,3 +78,21 @@ func TestAKeyAndItsCardGoUnderOneSignature(t *testing.T) {
 		}
 	}
 }
+
+// The two hashes are signed in sorted order, so either service can rebuild the
+// message knowing only its own and the other's.
+func TestOneSignatureTakesItsRequestsInEitherOrder(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	low, high := strings.Repeat("0", 64), strings.Repeat("f", 64)
+	sum := sha256.Sum256([]byte(strings.Join([]string{"kiff.requests.v1", "acct", "at", low, high}, "\n")))
+	for _, pair := range [][2]string{{low, high}, {high, low}} {
+		s, err := signTogether(key, "acct", "at", pair[0], pair[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig, _ := base64.StdEncoding.DecodeString(s)
+		if !ecdsa.VerifyASN1(&key.PublicKey, sum[:], sig) {
+			t.Errorf("signed %.4s then %.4s: not the sorted pair", pair[0], pair[1])
+		}
+	}
+}

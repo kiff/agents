@@ -594,8 +594,8 @@ func TestHistoryWhenAPausedRunsEventsExpired(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs := f.model.requests()
-	if got := ownTexts(reqs[len(reqs)-1].Messages); !slices.Equal(got, []string{"user: original request"}) {
-		t.Fatalf("the continued run saw %q, want only its own input", got)
+	if got := ownTexts(reqs[len(reqs)-1].Messages); !slices.Equal(got, []string{"user: original request", "user: " + runner.LaterNote + "\n\nThem: later request\n\nYou: Later answer."}) {
+		t.Fatalf("the continued run saw %q, want its own input, then what was said since", got)
 	}
 }
 
@@ -975,7 +975,7 @@ func (c *classedTool) Call(context.Context, json.RawMessage) (tool.Result, error
 func TestARunKeepsTheKeptCallsThatWerentSent(t *testing.T) {
 	refused := tool.Result{Text: "Refused by the Card.", IsError: true, State: tool.StateRefused}
 	f := newFixture(t, use("c0", "stripe_pay", `{"order":42}`), use("p1", "slack_post", `{"text":"one"}`), use("p2", "slack_post", `{"text":"two"}`),
-		say("The payment was refused."))
+		say("The payment was refused."), say("The payment was refused, and nobody was told."))
 	f.extra = []tool.Tool{
 		&classedTool{name: "stripe_pay", class: "money", results: []tool.Result{refused}},
 		// The first kept post's hold is refused (a Card set to stop), the second's is placed.
@@ -1067,7 +1067,7 @@ func TestANewMessageWhilePaused(t *testing.T) {
 		t.Fatalf("saw %q, want the paused run's words and none of its held call", got)
 	}
 
-	// Continued, the paused run sees what came before it, not what came after.
+	// Continued, the paused run's own conversation is what came before it; what was said since comes after its results.
 	f.answer(r)
 	f.r.Collect = func(context.Context, agent.Agent, []run.Requirement) ([]agent.ToolResultBody, error) {
 		return []agent.ToolResultBody{{CallID: "c1", Tool: "stripe_refund", Result: tool.Result{Text: "refunded"}}}, nil
@@ -1077,8 +1077,8 @@ func TestANewMessageWhilePaused(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs = f.model.requests()
-	if got := ownTexts(reqs[len(reqs)-1].Messages); !slices.Equal(got, []string{"user: refund order 42"}) {
-		t.Fatalf("the continued run saw %q, want only its own input", got)
+	if got := ownTexts(reqs[len(reqs)-1].Messages); !slices.Equal(got, []string{"user: refund order 42", "user: " + runner.LaterNote + "\n\nThem: hi\n\nYou: Hello."}) {
+		t.Fatalf("the continued run saw %q, want its own input, then what was said since", got)
 	}
 }
 

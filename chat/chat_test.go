@@ -211,14 +211,14 @@ func TestTheMemoryToolKeepsNotes(t *testing.T) {
 		t.Fatal(r.Text)
 	}
 	// list names it, with the version that wrote it (none here) and when, and its first line; read gives it whole.
-	if r := call(`{"action":"list"}`); !strings.HasPrefix(r.Text, "1 note. read it by name to see it in full.\n- acme (no version, ") || !strings.HasSuffix(r.Text, "): Ask first.") {
+	if r := call(`{"action":"list"}`); !strings.HasPrefix(r.Text, "1 note. read it by name to see it in full.\n- acme (no version, ") || !strings.HasSuffix(r.Text, "): Ask first.\n"+toolmemory.OnlyRead) {
 		t.Fatalf("list = %q", r.Text)
 	}
-	if r := call(`{"action":"read","name":"acme"}`); !strings.HasPrefix(r.Text, "## acme (no version, ") || !strings.HasSuffix(r.Text, ")\nAsk first.") {
+	if r := call(`{"action":"read","name":"acme"}`); !strings.HasPrefix(r.Text, "## acme (no version, ") || !strings.HasSuffix(r.Text, ")\nAsk first.\n\n"+toolmemory.OnlyRead) {
 		t.Fatalf("read = %q", r.Text)
 	}
 	other, _ := toolmemory.New(store, "t1", "max", 0).Call(ctx, json.RawMessage(`{"action":"list"}`))
-	if other.Text != "No notes yet." {
+	if other.Text != "No notes yet.\n"+toolmemory.OnlyRead {
 		t.Fatalf("another agent read %q", other.Text)
 	}
 	if r := call(`{"action":"forget","name":"acme"}`); r.IsError {

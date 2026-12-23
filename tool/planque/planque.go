@@ -85,34 +85,35 @@ func (t *Tool) Spec() model.ToolSpec {
 		Name: Name,
 		Description: "Ask planque for access to a vendor account for a taf, and follow the request. planque keeps the vendor's sign-in; you never see a token. " +
 			"A taf with no app needs no connection: never request one for it; draft it with kiff_draft submit {agent_id, label, no_tools: true, cards: []}. " +
-			"To look before you choose: request {server, agent} with no tools connects first. Once the owner approved and signed in, the grant is listed, " +
+			"To look before you choose: request {server, agent} with no tools connects first. Once the owner signed in, the grant is listed, " +
 			"and catalog {grant} shows the vendor's tools (name, description, arguments, read_only) and the account the sign-in acts in; nothing is called. " +
 			"The catalog follows vendor pages and lists tools by name. If next_cursor is present, catalog {grant, cursor: next_cursor} continues the list; keep going to find tools on later pages. In a large catalog some tools are shortened (shortened: true: arguments or description left out); catalog {grant, tool} searches the pages for one in full, so ask for the ones you need. " +
 			"A long catalog is never a reason to stop: catalog {grant, q} searches it by words (name and description, every word must match) across its pages and answers the matches in full, so ask with words from the job (\"find page\", \"list invoices\") and pick from them. " +
-			"Then tools {grant, tools} sets the taf's tools from that catalog, and the owner approves them, with no second sign-in. " +
+			"Then tools {grant, tools} sets the taf's tools from that catalog, and the owner is shown nothing for them yet: the taf's draft comes next, and its one approval connects every app of the job. " +
 			"On a connected grant, tools {grant, tools} adds the tools sent (only those to add) to what it has: the owner approves the addition once, " +
 			"with no sign-in, and its tools keep working meanwhile. So a taf has one connection per vendor: grants {agent} lists the connections you asked for a taf's agent " +
 			"(id, agent, vendor, server, status, created, kind, tools); add to the one for that vendor rather than requesting another. " +
-			"grants with no agent lists every connection you asked for on the account, each with its agent: when you no longer have a taf's agent id " +
-			"or a grant's id, find it there, never ask for a new connection or the owner to sign in again. " +
+			"grants with no agent lists every connection asked for on the account, each with its agent, and says when it was another chat that asked: when you no longer have the agent id " +
+			"or grant id of a taf you set up in this chat, find it there, never ask for a new connection or the owner to sign in again. " +
 			"Each grant's kind is how it reaches its vendor: vendor_sign_in (the vendor's own server, signed in on the vendor's page: request {server} asks for the same), " +
 			"provider (a provider's app: request {entry} with its entry; its mode and mode_words say live, test, or not known yet, treated as live), " +
 			"key (a REST key: request {api} with its api) or browser. Before proposing an app for a vendor the account already connects, " +
 			"read grants with no agent: the same kind is the one to offer first. " +
-			"request {server, agent, tools} asks for known tools at once. server is the vendor's MCP server URL. " +
+			"request {server, agent, tools} asks for known tools at once, with an approval of its own: an app of a new taf is connected first, with no tools. server is the vendor's MCP server URL. " +
 			"A vendor with a REST API and no MCP server is reached by its key instead: request {api: {url, base, auth: {in, name}}, agent, tools}, " +
 			"where url is the vendor's published OpenAPI description (JSON), base the URL its operations' paths start from, and auth where the key goes " +
 			"(in: header or query, name: the header or parameter the vendor's docs name). The owner gives the key on their phone, with the approval, straight to planque; never ask for it. " +
 			"name marks a new taf's KIFF agent (e.g. support): the tool makes the agent's id from taf_name, never from name, with a random part so it is new, " +
 			"and the answer's agent is that id, to use from then on (its draft, its result); agent, instead of name, is an id already made, sent as given. " +
 			"With either, taf_name is the taf's name as the owner will read it (e.g. Overdue invoice reminders): the approval names the taf by it, never by its agent id. " +
-			"When the account already has a connected grant to the vendor (grants with no agent lists them), request {reuse: <its id>, name or agent, taf_name, tools} instead: the new taf's grant uses that sign-in or key, and the owner approves the tools alone; " +
+			"When the account already has a connected grant to the vendor (grants with no agent lists them), request {reuse: <its id>, name or agent, taf_name, tools} instead: the new taf's grant uses that sign-in or key; " +
 			"a provider's app (entry) is reused with tools: [] and nothing more (no entry, uses or setup_reads), its tools picked after from catalog {grant}; " +
 			"A taf that works on websites: request {entry: \"browser@1\", name or agent, taf_name, browser: {sites, acts?, currency?, driver?, chrome_name?}, tools}, where sites are only the hosts the owner named (when the Chrome line says the Card limits it: only the hosts the job writes on, none if it only reads, with acts giving each its kinds, sign_in, submit or upload; never a scope), currency only with browse_pay, driver \"extension\" for the owner's own Chrome (none for planque's hosted browser, which runs it whenever it's offered), and chrome_name, with that driver, the paired Chrome the owner chose, as its name is listed, when more than one is paired; the answer's way (chrome, with its chrome_name, or hosted) is where planque made it run: tell the owner that way, never the one you meant to ask for, and tools are planque's browse_open, browse_read, browse_act, browse_checkout and browse_pay, each {tool, title}; " +
 			"in the owner's own Chrome, browse_hand and browse_hand_result too, only when a step is the person's to do in the page (a card number, a check, a click the taf mustn't make): the taf hands it over and reads their answer, never doing that step itself. " +
 			"ask for a new sign-in or key only when there's none, planque refuses the reuse, or the owner wants another account at the app: request {entry, new_sign_in: true} (planque reuses a held sign-in to the app otherwise, the same account). Each tool is {tool, name?, title, read_only?, setup_reads?, amount_argument?, amount_unit?, amount_scale?, resource_argument?, unit_lookup?, fixed_arguments?, arguments?}: " +
 			"title says what the tool does, in the owner's words and language, on one line (e.g. Reply to a ticket, Read an event): the owner's approval, KIFF's Card and the record name the tool by it, never by its name. " +
 			"fixed_arguments pins a vendor argument (by dotted path) to a value; arguments are then the only ones the taf may give, each {path, type, required?}. " +
+			"A catalog tool with runs_with asks the owner on every call that sends any other argument (a folder others share, a guest). Where the job never needs one, ask for the tool with those of runs_with it uses as its arguments: it then runs by itself, and its Card says just that. Where the job does need one, leave it open and tell the owner that such a call asks them. " +
 			"Every argument's path is a field the vendor's operation takes, read from the vendor's own description of it (its OpenAPI description, or the vendor tool that describes an operation's fields), never made up: " +
 			"to narrow a broad tool (one that takes an operation's name and its parameters) to one operation, connect the describing tool first, with setup_reads, and add the write after the owner approved it. " +
 			StripeRefundAsk + " " +
@@ -130,9 +131,9 @@ func (t *Tool) Spec() model.ToolSpec {
 			`e.g. {"tool":"post_reply","title":"Reply to a ticket","resource_argument":"ticket","fixed_arguments":{"workspace":"w_1"},` +
 			`"arguments":{"ticket":{"path":"ticket","type":"string","required":true},"body":{"path":"body","type":"string","required":true}}} ` +
 			"pins the workspace and makes the ticket and the reply required, so no reply leaves them out or goes elsewhere. " +
-			"Each answer is the grant's id, status and the text the owner will read (each tool by its title; its exact terms are under Details). Asking grants nothing: show an approval with the grant id. " +
+			"Each answer is the grant's id, status and the text the owner will read (each tool by its title; its exact terms are under Details). Asking grants nothing. An answer with next says what follows it. A pending one with none waits for the owner's approval: show it with the grant id. " +
 			"setup_reads: true, on a read-only tool, lets you read it yourself once the owner approved it: read {grant, tool, arguments}, with the name the grant lists. " +
-			"A setup read KIFF refuses as closed on your reader Card stays closed: go on without it, as the refusal's text says, and never ask for it again. " +
+			"A setup read KIFF refuses as closed on your reader Card opens only on the owner's approval, here: tell them what you couldn't look at, and only if they say yes, reads_again {grant, setup_reads} asks for it on the connected grant (nothing else changes), then show {type: \"approval\", grant}. " +
 			"A first request that connects first takes your setup reads: request {entry, setup_reads} or {server, tools: [], setup_reads}, by the vendor's tool names, approved with the sign-in and connected once signed in (checked against what it lists), so no second approval; with tools at once, a key or reuse, they go on the tools. " +
 			"Tools set while they wait for the owner come back declared: true, in KIFF but unusable until approved: draft the taf's Card over them then, and one approval signs both. Declined, withdraw {grant} takes them back out of KIFF. " +
 			"Use it for a vendor's tool that lists an operation's fields, so you name each argument's path from the vendor, never by guess. " +
@@ -140,7 +141,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"failed (with a reason) or disconnected. Only connected means the taf can use the tools; the owner's word in the chat is not enough. " +
 			"Before connecting anything, when the owner names no app: search {q} finds tools across every app the catalog can connect, by a few words from the job " +
 			"(\"overdue invoice\", \"send reminder email\"; two or three short searches beat one long one), each tool with its app (entry, app_title) and the app's state: " +
-			"available, or needs_setup (not connectable until an operator sets it up: say so, and offer another app). apps narrows a search to the apps named (their app slugs). " +
+			"available, or needs_setup (not connectable until an operator sets it up: say so, and offer another app). q says the job. An app the owner didn't name, and hasn't connected, is left out of it: which one they use is theirs to say. apps narrows a search to the apps named (their app slugs). " +
 			"Propose the apps to the owner, then connect each chosen one with request {entry} (the entry search gave, such as connector:composio:gmail, never a URL) and name or agent, with no tools, " +
 			"and uses: the slugs of the tools search found that the taf will use, so the app's sign-in asks only for what they need (else the owner reads that it asks for more than the taf uses); " +
 			"once the owner signed in, pick its tools with catalog {grant} and ask for them with tools {grant, tools, profile}. " +
@@ -152,13 +153,13 @@ func (t *Tool) Spec() model.ToolSpec {
 			"A draft that stays inside, never a message (a draft invoice, a draft page), carries \"resource\":{\"arg\":<the record's argument>,\"noun\":<one word>,\"outside\":false}: a draft that doesn't say is counted as reaching outside. " +
 			"Say each tool's effect as it is: the owner reads it. A refusal from planque says what the request lacks: fix the request and ask again; " +
 			"never tell the owner their sign-in failed when the connection is listed. " +
-			"search carries the guides of its first three apps; guide {entry} reads one app's guide (an app further down a search, or one the owner named) before you offer it, as data; nothing is connected. " +
+			"search carries the guides of its first three apps, as far as they fit, and names the rest (guides_left); guide {entry} reads one app's guide (an app further down a search, or one the owner named) before you offer it, as data; nothing is connected. " +
 			"events {entry} lists an app's events, what can wake a taf, before connecting (the entry from search); events {grant} once connected. " +
 			"Pick an event as you pick an action, and draft it into the taf's dial; the owner approves its exact filters. " +
 			"A grant with on_demand: true is an app whose sign-in was set up on the owner's pick, not reviewed by an operator: draft every tool of it that changes data or moves money to ask the owner each time (0 a day, held), reads open, and say so in the rules. " +
 			"custody says who holds the sign-in (provider, or planque): say it in the owner's words, never the service's name.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"action":{"type":"string","enum":["request","status","catalog","tools","read","withdraw","grants","search","events","guide","describe"]},` +
+			`"action":{"type":"string","enum":["request","status","catalog","tools","read","reads_again","withdraw","grants","search","events","guide","describe"]},` +
 			`"server":{"type":"string","description":"the vendor's MCP server URL (request)"},` +
 			`"api":{"type":"object","description":"a REST vendor reached by its key: describe it first (describe), then request it, instead of server, with the job's operations as tools","properties":{` +
 			`"url":{"type":"string","description":"the vendor's OpenAPI description, JSON or YAML"},"base":{"type":"string","description":"the URL its operations' paths start from"},` +
@@ -167,7 +168,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"name":{"type":"string","description":"a short name for a new taf's KIFF agent, from the taf's name (request); the answer's agent is its id"},` +
 			`"agent":{"type":"string","description":"the taf's KIFF agent id, already made (request; grants, where none lists every connection you asked for); not with name"},` +
 			`"taf_name":{"type":"string","description":"the taf's name as the owner will read it, on one line (request): the approval names the taf by it"},` +
-			`"reuse":{"type":"string","description":"a connected grant's id, from grants: a new taf's grant uses its sign-in or key, so the owner approves the tools alone (request, instead of server, api or entry)"},` +
+			`"reuse":{"type":"string","description":"a connected grant's id, from grants: a new taf's grant uses its sign-in or key (request, instead of server, api or entry)"},` +
 			`"tools":{"type":"array","description":"the vendor tools to grant (request, tools). For a key request (api), the job's operations by the names describe gives, never none, so the key and the Card are one approval; none only to connect a sign-in first. Each with its full spec, as on a connected grant; before a key, from describe's arguments","items":{"type":"object","properties":{` +
 			`"tool":{"type":"string"},"title":{"type":"string","minLength":1},"name":{"type":"string","description":"its own name, one per operation"},` +
 			`"read_only":{"type":"boolean"},"setup_reads":{"type":"boolean"},` +
@@ -182,13 +183,13 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"grant":{"type":"string","description":"the grant's id (status, catalog, tools)"},` +
 			`"tool":{"type":"string","description":"one tool of the catalog, to read it in full (catalog); a setup_reads tool, by the name the grant lists (read)"},` +
 			`"cursor":{"type":"string","description":"the previous answer's next_cursor, to continue listing or searching (catalog, search, events)"},` +
-			`"q":{"type":"string","description":"a few words to find tools by: across apps before connecting (search), in a connected grant's catalog (catalog), or in a key vendor's API before requesting it (describe): a big API answers its count until you give words from the job"},` +
+			`"q":{"type":"string","description":"a few words to find tools by, in English whatever language the owner writes in (the apps name their tools in English): across apps before connecting (search), in a connected grant's catalog (catalog), or in a key vendor's API before requesting it (describe): a big API answers its count until you give words from the job"},` +
 			`"apps":{"type":"array","description":"the apps to search in, by their app slugs; none searches every app (search)","items":{"type":"string"}},` +
 			`"entry":{"type":"string","description":"a catalog entry from search, such as connector:composio:gmail: the app to connect (request, instead of server or api), or whose events to list before connecting (events; or grant, once connected), or whose guide to read (guide)"},` +
 			`"uses":{"type":"array","items":{"type":"string"},"maxItems":20,"description":"with request {entry}: the slugs of the app's tools the taf will use, as search named them: the sign-in asks only for what they need"},` +
 			`"browser":{"type":"object","description":"with request {entry: browser@1}: the sites the taf's browser may open, only the hosts the owner named, the one currency browse_pay pays in, driver extension for the owner's own Chrome (omit it for planque's hosted browser), and with it chrome_name, the paired Chrome the owner chose, as its name is listed, when more than one is paired","properties":{"sites":{"type":"array","items":{"type":"string"},"maxItems":20},"acts":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string","enum":["sign_in","submit","upload"]},"uniqueItems":true}},"currency":{"type":"string"},"driver":{"type":"string","enum":["extension"]},"chrome_name":{"type":"string","maxLength":64}}},` +
 			`"new_sign_in":{"type":"boolean","description":"with request {entry} for a provider's app: a sign-in of its own, so the owner can choose another account at the app; without it, a sign-in the account already holds to the app is reused"},` +
-			`"setup_reads":{"type":"array","items":{"type":"string"},"maxItems":10,"description":"with a first request that connects first, {entry} or {server} with tools []: your own setup reads, by the vendor's tool names; the owner approves them with the sign-in."},` +
+			`"setup_reads":{"type":"array","items":{"type":"string"},"maxItems":10,"description":"with a first request that connects first, {entry} or {server} with tools []: your own setup reads, by the vendor's tool names; the owner approves them with the sign-in. With reads_again {grant}: the closed reads the owner said yes to"},` +
 			`"arguments":{"type":"object","description":"the read's arguments (read)"},` +
 			`"profile":{"type":"object","description":"a managed app's drafted profile, kiff.profile.v1, sent with its tools (tools)"}},` +
 			`"required":["action"]}`),
@@ -279,7 +280,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// The runner's chat, never the model's: planque marks each grant this
 		// chat asked for (asked_here), so Setup tells the person what it asked
 		// here apart from what another chat asked.
+		inChat := false
 		if ref, ok := run.RefFrom(ctx); ok && sessionShape.MatchString(ref.Session) {
+			inChat = in.Agent == ""
 			at += "?session=" + url.QueryEscape(ref.Session)
 		}
 		if in.Agent != "" {
@@ -291,6 +294,11 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		raw, refused, err := t.do(ctx, http.MethodGet, at, nil)
 		if err != nil || refused != nil {
 			return deref(refused), err
+		}
+		// With no chat named, and in a taf's own list, planque marks none as
+		// asked here, which says nothing of who asked.
+		if inChat {
+			return tool.Result{Text: whoAsked(raw)}, nil
 		}
 		return tool.Result{Text: string(raw)}, nil
 	case "request":
@@ -430,7 +438,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 					return tool.Result{}, fmt.Errorf("planque: an answer that isn't a grant")
 				}
 			}
-			made.Grant.Agent = agent
+			made.Grant.Agent, made.Grant.Next = agent, nextStep(grantOf(raw))
 			b, _ := json.Marshal(made.Grant)
 			// The app's guide comes with its connection, as data, so it's read before the tools are picked.
 			if g := t.guide(ctx, in.Entry); g != nil {
@@ -532,18 +540,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				return tool.Result{Text: "apps are app slugs as the catalog names them, such as gmail", IsError: true}, nil
 			}
 		}
-		params := url.Values{"q": {q}}
-		if len(in.Apps) > 0 {
-			params.Set("apps", strings.Join(in.Apps, ","))
-		}
-		if in.Cursor != "" {
-			params.Set("cursor", in.Cursor)
-		}
-		raw, refused, err := t.do(ctx, http.MethodGet, "/v1/accounts/"+url.PathEscape(t.tenant)+"/catalog/tools?"+params.Encode(), nil)
-		if err != nil || refused != nil {
-			return deref(refused), err
-		}
-		return tool.Result{Text: string(t.withSearchGuides(ctx, raw))}, nil
+		return t.search(ctx, q, in.Apps, in.Cursor)
 	case "events":
 		// An app's events, before connecting (by its catalog entry) or once
 		// connected (by the grant), so an event is picked as an action is.
@@ -587,7 +584,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			Note string `json:"guides_note"`
 		}{g, GuideNote})
 		return tool.Result{Text: string(b)}, nil
-	case "status", "catalog", "tools", "read", "withdraw":
+	case "status", "catalog", "tools", "read", "reads_again", "withdraw":
 		if !pathSafe(in.Grant) {
 			return tool.Result{Text: in.Action + " needs the grant's id", IsError: true}, nil
 		}
@@ -599,6 +596,19 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			// Tools the owner declined, declared while they waited: out of
 			// KIFF now, not after their day (kiff/planque#175).
 			return t.grant(ctx, http.MethodDelete, at+"/tools", nil)
+		case "reads_again":
+			// Setup's reads asked again on a connected grant, and nothing
+			// more: the owner's approval of it re-issues Setup's read Card,
+			// where they may say a read only reads. planque takes the asking
+			// agent from this key, never from the model.
+			if len(in.SetupReads) == 0 {
+				return tool.Result{Text: "reads_again needs setup_reads: the closed reads to ask for, by the vendor's tool names", IsError: true, Code: tool.CodeCoachRequest}, nil
+			}
+			if msg := checkSetupReads(in.SetupReads); msg != "" {
+				return tool.Result{Text: msg, IsError: true, Code: tool.CodeCoachRequest}, nil
+			}
+			body, _ := json.Marshal(withSession(ctx, map[string]any{"setup_reads": in.SetupReads}))
+			return t.reasked(ctx, at+"/setup-reads", body)
 		case "read":
 			// A tool the owner approved for Setup to read (setup_reads), by
 			// the name the grant lists (kiff/tafs#174). It goes through KIFF's
@@ -638,7 +648,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	}
 	// describe is gone (kiff/planque#23): nothing is read from the owner's
 	// account before they approve the tools that read it. Ask which mode.
-	return tool.Result{Text: "action is request, status, catalog, tools, read, withdraw, grants, search, events, guide or describe", IsError: true}, nil
+	return tool.Result{Text: "action is request, status, catalog, tools, read, reads_again, withdraw, grants, search, events, guide or describe", IsError: true}, nil
 }
 
 // NoKeyTools refuses a key request with no tools: it would never be
@@ -697,7 +707,7 @@ const (
 )
 
 // NoTafName is the refusal of a new taf's request without taf_name.
-const NoTafName = "request with name (a new taf) also needs taf_name, the taf's name as the owner will read it (e.g. Refunds): the approval names the taf by it, never by its agent id. Nothing was sent: add it and ask again."
+const NoTafName = "request with name (a new taf) also needs taf_name, the taf's name as the owner will read it: the approval names the taf by it, never by its agent id. Nothing was sent: add it and ask again."
 
 // noApp is the refusal of a request that names no app and no tools: a taf
 // with no app needs no connection, and is drafted under agent with no Card.
@@ -730,7 +740,7 @@ func untitled(tools json.RawMessage) string {
 	if len(missing) == 0 {
 		return ""
 	}
-	return "each tool needs a title, what it does in the owner's words and language on one line (e.g. Refund a payment): the owner's approval names the tool by it, never by its name. " +
+	return "each tool needs a title, what it does in the owner's words and language on one line: the owner's approval names the tool by it, never by its name. " +
 		strings.Join(missing, ", ") + " has none. Nothing was sent: add the titles and ask again."
 }
 
@@ -775,6 +785,42 @@ func (t *Tool) State(ctx context.Context, shown []json.RawMessage) (string, erro
 		b.WriteString(l)
 	}
 	return b.String(), nil
+}
+
+// AskedElsewhere is what a listed connection says when another chat asked for it
+// and nobody has given it yet: it's that chat's taf, under that taf's name. Coach
+// went on with one, name and all, for somebody who had asked for another job (22
+// Dec). planque marks them (asked_here); said here as what it means.
+const AskedElsewhere = "another chat asked for this, for the taf it names, and the owner hasn't given it yet. It isn't this chat's: say it's waiting and ask whether they want to go on with it, or ask for this job's own connection, under this job's own name"
+
+// whoAsked is planque's listing of the connections asked for, each that another
+// chat asked for and that still waits saying so (AskedElsewhere). A connection the
+// account has is left as it is: its sign-in is there to reuse, whoever asked. As
+// listed when it can't be read.
+func whoAsked(raw []byte) string {
+	var list, grant map[string]json.RawMessage
+	var grants []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil || json.Unmarshal(list["grants"], &grants) != nil {
+		return string(raw)
+	}
+	elsewhere, _ := json.Marshal(AskedElsewhere)
+	for i, g := range grants {
+		var v struct {
+			Status string `json:"status"`
+			Here   *bool  `json:"asked_here"`
+		}
+		grant = nil
+		if json.Unmarshal(g, &v) != nil || json.Unmarshal(g, &grant) != nil || v.Here == nil || *v.Here {
+			continue
+		}
+		if v.Status == "pending" || v.Status == "approved" || v.Status == "signed_in" {
+			grant["asked_elsewhere"] = elsewhere
+			grants[i], _ = json.Marshal(grant)
+		}
+	}
+	list["grants"], _ = json.Marshal(grants)
+	out, _ := json.Marshal(list)
+	return string(out)
 }
 
 // tafName is the taf's name as planque takes it (agent_name): one line, its
@@ -874,6 +920,59 @@ type grantView struct {
 	// for: with both offered, a request that names no driver runs hosted.
 	Way    string `json:"way,omitempty"`
 	Chrome string `json:"chrome_name,omitempty"`
+	// Next is what follows, said where Coach is when it needs it (nextStep), and never by planque.
+	Next string `json:"next,omitempty"`
+}
+
+// ToTheDraft, ToTheSignIn and ToItsTools are what follows a connection that a draft's one approval can carry, one its owner
+// hasn't signed in to, and one they just did. Any other that's pending (a key, a browser) is approved by itself, and its
+// answer says nothing here.
+const (
+	ToItsTools = "Signed in. Show the owner nothing for it: choose its tools from catalog {grant} and set them with tools {grant, tools}."
+	ToTheDraft = "Show no approval for it. Once every app the job needs is signed in with its tools set, draft the taf's Cards over them (kiff_draft submit): " +
+		"its answer names what the owner approves, once for the whole job."
+	ToTheSignIn = "Show approval {grant}, with no draft: its button opens the app's own sign-in, and it gives the taf nothing yet. An app each has one, and those of a job go together."
+)
+
+// grantOf is the grant in a catalog request's answer, wrapped or flat.
+func grantOf(raw []byte) []byte {
+	var made struct {
+		Grant json.RawMessage `json:"grant"`
+	}
+	if json.Unmarshal(raw, &made) == nil && len(made.Grant) > 0 {
+		return made.Grant
+	}
+	return raw
+}
+
+// nextStep says what follows a grant, from planque's own view of it: job_connection is there while the connection is
+// signed in, with its tools set, and waits for nothing but a yes. A taf over two shops took five of them (23 Dec): each
+// app's tools were shown for approval before Coach had met the draft whose one approval carries them all.
+func nextStep(raw []byte) string {
+	var g struct {
+		Status        string          `json:"status"`
+		SignedIn      bool            `json:"signed_in"`
+		JobConnection json.RawMessage `json:"job_connection"`
+		Request       struct {
+			Tools []struct {
+				SetupReads bool `json:"setup_reads"`
+			} `json:"tools"`
+		} `json:"request"`
+	}
+	_ = json.Unmarshal(raw, &g)
+	given := false // a tool of the taf's, and not only what Coach reads while it sets up
+	for _, t := range g.Request.Tools {
+		given = given || !t.SetupReads
+	}
+	switch {
+	case len(g.JobConnection) > 0 && string(g.JobConnection) != "null":
+		return ToTheDraft
+	case g.Status == "listed":
+		return ToItsTools
+	case g.Status == "pending" && !g.SignedIn && !given:
+		return ToTheSignIn
+	}
+	return ""
 }
 
 // UnmarshalJSON reads planque's grant, with its connector's usual_access and
@@ -948,11 +1047,14 @@ func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantT
 	}
 	var list struct {
 		Grants []struct {
+			ID     string `json:"id"`
+			Vendor string `json:"vendor"`
 			Status string `json:"status"`
 			Tools  []struct {
 				Name       string `json:"name"`
 				SetupReads *bool  `json:"setup_reads"`
 			} `json:"tools"`
+			JobConnection json.RawMessage `json:"job_connection"`
 		} `json:"grants"`
 	}
 	if err := json.Unmarshal(raw, &list); err != nil {
@@ -960,7 +1062,7 @@ func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantT
 	}
 	out := make([]tool.GrantTools, 0, len(list.Grants))
 	for _, g := range list.Grants {
-		gt := tool.GrantTools{Status: g.Status}
+		gt := tool.GrantTools{ID: g.ID, Vendor: g.Vendor, Status: g.Status, Connection: g.JobConnection}
 		for _, tl := range g.Tools {
 			if (tl.SetupReads != nil && *tl.SetupReads) || tl.Name == "" || slices.Contains(gt.Names, tl.Name) {
 				continue
@@ -982,6 +1084,7 @@ func (t *Tool) grant(ctx context.Context, method, path string, body []byte) (too
 	if err := json.Unmarshal(raw, &g); err != nil || g.ID == "" {
 		return tool.Result{}, fmt.Errorf("planque: an answer that isn't a grant")
 	}
+	g.Next = nextStep(raw)
 	b, _ := json.Marshal(g)
 	return tool.Result{Text: string(b)}, nil
 }
@@ -1038,13 +1141,32 @@ func stripeRefundRefused(status int, code, said string) bool {
 // (blocked: mandate_category_closed). …"): a code, never words to match.
 var closedSaid = regexp.MustCompile(`\bmandate_category_closed\b`)
 
-// ClosedRead follows a setup read KIFF refused as closed on the reader Card:
-// it stays closed, so Setup goes on without it and says so in one plain
-// sentence, never asking for it again in any request or connection.
-const ClosedRead = "This setup read is closed on your reader Card, and it stays closed: never ask for it again, in any request or connection. " +
-	"Go on without it: name only the arguments the vendor's input schema declares, and tell the owner in one plain sentence what you couldn't look at " +
-	"(\"I couldn't look at how its details are read, so I'll set it up from what the app lists\"), never why it was refused or the refusal's name. " +
-	"Never send the owner to a Card screen, Settings or anywhere outside this chat."
+// ClosedRead follows a setup read KIFF refused as closed on the reader Card.
+// What's closed is the owner's to open: Setup says what it couldn't look at,
+// goes on, and asks for the read only on their yes, in this chat.
+const ClosedRead = "This setup read is closed until the owner opens it. Tell them in one plain sentence what you couldn't look at and that they can let you, and go on meanwhile from what the app lists " +
+	"(\"I couldn't look at how its details are read, so I'm setting it up from what the app lists. I can ask you to open it if you'd like me to check\"), naming only the arguments the vendor's input schema declares. " +
+	"Only if they say yes, ask with reads_again {grant, setup_reads: [this tool]}, then show {type: \"approval\", grant}. If they say no or don't answer it, go on without it and don't raise it again. " +
+	"Don't call it again before they approve, never say the refusal's name, and never send the owner to a Card screen, Settings or anywhere outside this chat."
+
+// reasked answers planque's re-ask of Setup's reads: the grant, that it
+// waits for the owner (reads_pending), and the reads asked.
+func (t *Tool) reasked(ctx context.Context, path string, body []byte) (tool.Result, error) {
+	raw, refused, err := t.do(ctx, http.MethodPost, path, body)
+	if err != nil || refused != nil {
+		return deref(refused), err
+	}
+	var a struct {
+		ID         string   `json:"id"`
+		Status     string   `json:"status"`
+		SetupReads []string `json:"setup_reads"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil || a.ID == "" {
+		return tool.Result{}, fmt.Errorf("planque: an answer that isn't a grant's re-ask")
+	}
+	b, _ := json.Marshal(a)
+	return tool.Result{Text: string(b)}, nil
+}
 
 // The catalog goes into the model's context, as the vendor wrote it: it is
 // bounded, and says when it was shortened.
@@ -1066,6 +1188,9 @@ type catalogTool struct {
 	// (data.messages, data.spreadsheetId), as planque reads them from the
 	// vendor's description: where a check's items are, and what a taf keeps.
 	Returns []string `json:"returns,omitempty"`
+	// RunsWith are the arguments the tool runs with, asking nobody, where
+	// another it takes is what it's held for: KIFF's word.
+	RunsWith []string `json:"runs_with,omitempty"`
 	// Shortened: the description was cut, or the arguments left out to
 	// keep the catalog bounded; catalog {grant, tool} shows it in full.
 	Shortened bool `json:"shortened,omitempty"`

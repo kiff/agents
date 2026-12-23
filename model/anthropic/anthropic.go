@@ -642,7 +642,7 @@ func imagesDropped(req model.Request) int {
 // its images, each an image block in the result, but for the oldest ones
 // past ImagesKept, each a line saying so. seen counts the images so far.
 func toolResultBlock(b model.Block, seen *int, dropBefore int) sdk.ContentBlockParamUnion {
-	if len(b.Images) == 0 {
+	if len(b.Images) == 0 && len(b.Files) == 0 {
 		return sdk.NewToolResultBlock(b.CallID, b.Result, b.IsError)
 	}
 	content := []sdk.ToolResultBlockParamContentUnion{{OfText: &sdk.TextBlockParam{Text: b.Result}}}
@@ -656,7 +656,26 @@ func toolResultBlock(b model.Block, seen *int, dropBefore int) sdk.ContentBlockP
 			Source: sdk.ImageBlockParamSourceUnion{OfBase64: &sdk.Base64ImageSourceParam{Data: base64.StdEncoding.EncodeToString(img.Bytes), MediaType: sdk.Base64ImageSourceMediaType(img.MediaType)}},
 		}})
 	}
+	for _, f := range b.Files {
+		content = append(content, givenFile(f))
+	}
 	return sdk.ContentBlockParamUnion{OfToolResult: &sdk.ToolResultBlockParam{ToolUseID: b.CallID, Content: content, IsError: sdk.Bool(b.IsError)}}
+}
+
+// givenFile is a file a tool's call gave, inside its result: read as one the
+// owner attached. One this turn doesn't carry is a line saying so.
+func givenFile(f model.GivenFile) sdk.ToolResultBlockParamContentUnion {
+	if len(f.Bytes) > 0 {
+		if b, err := fileBlock(model.Block{Kind: model.File, MediaType: f.MediaType, Name: f.Name, Bytes: f.Bytes}); err == nil {
+			switch {
+			case b.OfImage != nil:
+				return sdk.ToolResultBlockParamContentUnion{OfImage: b.OfImage}
+			case b.OfDocument != nil:
+				return sdk.ToolResultBlockParamContentUnion{OfDocument: b.OfDocument}
+			}
+		}
+	}
+	return sdk.ToolResultBlockParamContentUnion{OfText: &sdk.TextBlockParam{Text: fmt.Sprintf("[%s: read earlier, no longer in view; make the call again if you need more of it]", f.Name)}}
 }
 
 // fileBlock is a file the owner attached, as the model reads it: a photo as

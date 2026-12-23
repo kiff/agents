@@ -73,6 +73,18 @@ const MaxAsk = 500
 // cloud's delivery).
 const MaxHandsOff = 2
 
+// MaxHandOffName is how long a hand-off's taf name may be: tafs cloud cuts a taf's name at 60 for its own lines.
+const MaxHandOffName = 60
+
+// handOffName says whether a hand-off entry is a taf as the person names it, or its id: one line, with no control
+// character, and not blank.
+func handOffName(s string) bool {
+	if strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > MaxHandOffName && !refPattern.MatchString(s) {
+		return false
+	}
+	return !strings.ContainsFunc(s, unicode.IsControl)
+}
+
 var (
 	idPattern  = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 	refPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
@@ -132,6 +144,10 @@ type Taf struct {
 	// Summary is one short line on what the taf does, in the owner's
 	// language: its job line once the taf, or this version, goes live.
 	Summary string `json:"summary,omitempty"`
+	// OwnerLang is the language Coach is answering the owner in (one of tafs'
+	// languages, such as "es" or "pt-BR"): the taf speaks it to its owner
+	// on a run nobody wrote to, and tafs cloud keeps it as theirs.
+	OwnerLang string `json:"owner_lang,omitempty"`
 	// Notes are the taf's instructions from the owner for the new version,
 	// in full; empty keeps them as they are (an improvement).
 	Notes string `json:"notes,omitempty"`
@@ -178,6 +194,11 @@ type Taf struct {
 	// something new (schedule.Check). Required with Cron, so a quiet firing
 	// costs nothing, unless the taf is Timed.
 	Check *Check `json:"check,omitempty"`
+	// Look is the read a new taf with no Check makes once when it's set up,
+	// inside its signed Card and without the model, so its owner hears
+	// whether its app answers before they rely on it. A taf with a Check
+	// makes that read. Required when the taf has tools.
+	Look *Look `json:"look,omitempty"`
 	// Sources are what a new taf's job works from, each a form, sheet,
 	// folder or board the job names, with the id its connection gives it
 	// (kiff/tafs#2227): resolved while the owner is in the setup chat, so the
@@ -348,6 +369,47 @@ type Check struct {
 	First     string          `json:"first,omitempty"`
 }
 
+// Look is the read a new taf's job begins with (Taf.Look), or None when none
+// of its tools reads: a taf that only sends has nothing to look at first.
+type Look struct {
+	Tool      string          `json:"tool,omitempty"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+	None      bool            `json:"none,omitempty"`
+}
+
+// checkLook says what's wrong with a new taf's look, if anything.
+func checkLook(t *Taf, tools []string) error {
+	switch l := t.Look; {
+	case l == nil && t.Check == nil && len(tools) > 0:
+		return fmt.Errorf("a new taf looks once when it's set up, so its owner hears whether its app answers: add taf.look, the read its job begins with (tool, one of tools, and arguments), or {none: true} when none of its tools reads")
+	case l == nil:
+		return nil
+	case t.Check != nil:
+		return fmt.Errorf("taf.look is for a taf with no taf.check: a taf's check is its first look, so leave taf.look out")
+	case l.None && (l.Tool != "" || len(l.Arguments) > 0):
+		return fmt.Errorf("taf.look is {tool, arguments} or {none: true}, not both")
+	case l.None:
+		return nil
+	case l.Tool == "" || len(l.Tool) > MaxDisclose.Length:
+		return fmt.Errorf("taf.look.tool is the read the taf's job begins with, as KIFF names it")
+	case !slices.Contains(tools, l.Tool):
+		return fmt.Errorf("taf.look.tool %s isn't among the result's tools: name the read the taf's job begins with, as tools names it", l.Tool)
+	}
+	return readArguments("taf.look", t.Look.Arguments)
+}
+
+// readArguments says what's wrong with a read's input, if anything.
+func readArguments(field string, raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var args map[string]any
+	if len(raw) > MaxCheckArguments || json.Unmarshal(raw, &args) != nil || args == nil {
+		return fmt.Errorf("%s.arguments is the read's input, a JSON object of at most %d bytes", field, MaxCheckArguments)
+	}
+	return nil
+}
+
 // MaxCheckArguments bounds a check's arguments, as JSON.
 const MaxCheckArguments = 2048
 
@@ -380,13 +442,7 @@ func checkCheck(c *Check, tools []string) error {
 	if err := field("id", c.ID, false); err != nil {
 		return err
 	}
-	if len(c.Arguments) > 0 {
-		var args map[string]any
-		if len(c.Arguments) > MaxCheckArguments || json.Unmarshal(c.Arguments, &args) != nil || args == nil {
-			return fmt.Errorf("taf.check.arguments is the read's input, a JSON object of at most %d bytes", MaxCheckArguments)
-		}
-	}
-	return nil
+	return readArguments("taf.check", c.Arguments)
 }
 
 // writesFor says what's wrong with a result's taf.writes_for, if anything:
@@ -432,7 +488,9 @@ type Component struct {
 	Grant     string     `json:"grant,omitempty"`
 	Draft     string     `json:"draft,omitempty"`
 	// HandsOff is an approval's hand-off: the tafs its new taf hands its results to (a result place at a taf), at most
-	// two, each by its tafs id. The owner reads it on the one approval, which approves it with the Cards.
+	// two, each as the person names it or by its tafs id: tafs cloud finds the one taf it is, and draws its own name for
+	// it (23 Dec: Coach is no longer handed every taf's name). The owner reads it on the one approval, which approves it
+	// with the Cards.
 	HandsOff []string `json:"hands_off,omitempty"`
 	Service  string   `json:"service,omitempty"`
 	Taf      *Taf     `json:"taf,omitempty"`
@@ -459,16 +517,14 @@ type Component struct {
 	// the read a run repeated, and how many pages it read, for tafs cloud to
 	// word the card in the owner's language.
 	Loop *Loop `json:"loop,omitempty"`
-	// Rules are a rules notice's, beside its words: what the owner agrees to
-	// for each tool the draft will cover (rules.go). Agrees is the confirm's
-	// that agrees to them: the notice's id.
+	// Rules are a rules notice's, beside its words: for each tool the draft
+	// will cover, what the owner agrees to with the approval after it
+	// (rules.go). Agrees is the notice's id on a confirm shown before the
+	// approval alone agreed to rules: one still waiting is answered, and no new
+	// one is shown (agreesNoMore). Lang is the language the notice is written in.
 	Rules  []Rule `json:"rules,omitempty"`
 	Agrees string `json:"agrees,omitempty"`
-	// Lines are a rules notice's, each with where it's kept (kept.go), and
-	// Lang the owner's language they're written in: show writes Text from
-	// them, each line's ending from the definition's KeptWords.
-	Lines []Line `json:"lines,omitempty"`
-	Lang  string `json:"lang,omitempty"`
+	Lang   string `json:"lang,omitempty"`
 	// Waits says the run pauses on this card until it's answered, and who
 	// answers it: WaitsOwner (Answerable: the person) or WaitsService
 	// (ByService: the service that hands the owner over). The show tool sets
@@ -499,7 +555,7 @@ func waitsOn(t string) string {
 // fields lists the fields each type may carry, besides type and id.
 var fields = map[string][]string{
 	"steps":     {"title", "steps"},
-	"notice":    {"tone", "title", "text", "rules", "lines", "lang"},
+	"notice":    {"tone", "title", "text", "rules", "lang"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
 	"approval":  {"grant", "draft", "hands_off"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
@@ -517,8 +573,6 @@ type Tool struct {
 	types []string
 	// wording: what the definition says its cards may not say (WithWording).
 	wording []Wording
-	// keptWords: a rules notice's endings, by language (WithKeptWords).
-	keptWords KeptWords
 }
 
 // New returns the show tool, for types alone when given (a taf's
@@ -547,7 +601,7 @@ func (t Tool) Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Show the owner a component in the chat; the app draws it. Showing an id again replaces that component in place (to advance steps). " +
-			"steps {title, steps:[{label, status: pending|active|done|failed|skipped, call?}]}, where call names the tool a step waits on, and the step is done only once that call went through; notice {tone: info|success|warning|error, title?, text}, " + rulesNoticeSpec(t) + "" +
+			"steps {title, steps:[{label, status: pending|active|done|failed|skipped, call?}]}, where call names the tool a step waits on, and the step is done only once that call went through; notice {tone: info|success|warning|error, title?, text}, " + rulesNoticeSpec +
 			"confirm {text, options:[{value, label}], 2 to 4}: the owner's choice comes back as their next message, \"[confirm <id>] <value>\"; " +
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 1 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: several questions the owner answers together, when none depends on another's answer; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
@@ -556,7 +610,7 @@ func (t Tool) Spec() model.ToolSpec {
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: the dial version you drafted for a taf (taf_dial's answer), which the app draws from tafs cloud's words, with the switch to it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
-			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, or unscheduled, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times that reads no work list, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
+			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times that reads no work list, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
 			"to improve a taf instead, result {taf:{agent, name, job, improves, note, notes?, draft?, summary?}, text, tools}: improves is the taf's tafs id, note what changed, notes its full new instructions from the owner (omit to keep them), " +
 			"and draft the KIFF draft revising its Cards, which the owner confirms only when they switch to the new version, never in this chat. " +
 			"A result waits while the taf or its version is made for the owner; what came of it is the call's result: {taf_id} (set up; with check, set up but its first check couldn't read its work: say so and what to fix, never that it's working), {version} (the new version) or {failed} (why not): then say why, and hand over again once it's fixed. " +
@@ -565,26 +619,26 @@ func (t Tool) Spec() model.ToolSpec {
 			"A component grants nothing: after an approval, check the grant's status in planque before going on.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"type":{"type":"string","enum":["steps","notice","confirm","questions","approval","sign_in","result","knob","door","drive"]},` +
-			`"id":{"type":"string","description":"1 to 64 of a-z 0-9 - _; the same id replaces the component"},` +
+			`"id":{"type":"string","description":"1 to 64 of a-z 0-9 - _; the same id replaces the component. An approval shown after a new rules notice takes a new id: the owner never signs one drawn before the rules it is for"},` +
 			`"title":{"type":"string"},"text":{"type":"string"},` +
 			`"tone":{"type":"string","enum":["info","success","warning","error"]},` +
-			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, one per tool the draft will cover, what the owner agrees to past its limit and the limit's figures",` +
-			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"planque's name for the tool, before KIFF's suffix"},"over":{"type":"string","enum":["ask","refuse"]},` +
+			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, one per tool the draft will cover, as data beside its text: what happens past its limit and the limit's figures",` +
+			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"planque's name for the tool, before KIFF's suffix"},"over":{"type":"string","enum":["ask","refuse"],"description":"what happens past the rule's limits. A rule with no limits says with it what each call does instead, ask for a call that asks the owner every time, refuse for one that goes ahead without asking, with nothing to refuse past. So a plain change they gave no number for is refuse, never ask"},` +
 			`"limits":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"quantity":{"type":"string","description":"count, or sum(<arg>) such as sum(amount)"},` +
-			`"window":{"type":"string","enum":["call","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"call or calendar_day; with per, the window of the Card's aggregate"},` +
+			`"window":{"type":"string","enum":["call","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"call, or the window of the Card's aggregate: rolling_7d for a week (any 7 days), lifetime for in all"},` +
 			`"per":{"type":"string","description":"a total for each item: the argument the Card's aggregate counts it by (its per)"},"limit":{"type":"integer","minimum":0,"description":"in the Card's own units: minor units of the connection's currency for an amount"},` +
 			`"over":{"type":"string","enum":["ask","refuse"],"description":"what happens past this figure, when it isn't the rule's over"},` +
-			`"per_label":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"with per only: what per counts, the noun alone and singular (customer, not each customer), no figure"}},"required":["quantity","window","limit"]}},` +
-			`"title":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"a short name, at most ` + strconv.Itoa(MaxRuleTitle) + ` characters: the tool in the notice's own words (replies to customers), no figure"},` +
+			`"per_label":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"with per only: what per counts, the noun alone and singular (customer, not each customer), no figure"},` +
+			`"suggested":{"type":"boolean","description":"true for a figure you proposed: the owner sees it named as your suggestion. Leave it out for one they gave, or gave in place of yours"}},"required":["quantity","window","limit"]}},` +
+			`"title":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"a short name, at most ` + strconv.Itoa(MaxRuleTitle) + ` characters: the tool in the owner's words (replies to customers), no figure"},` +
 			`"currency":{"type":"string","description":"a rule with a sum(<arg>) limit: the ISO 4217 code of its amounts (EUR)"},` +
-			`"deliver_to":{"type":"object","description":"a checkout pay's rule only (browse_pay): the one address its purchases are delivered to, as the owner gave it, which its Card's purchase rule carries; the notice writes it",` +
+			`"deliver_to":{"type":"object","description":"a checkout pay's rule only (browse_pay): the one address its purchases are delivered to, as the owner gave it, which its Card's purchase rule carries",` +
 			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
 			`"country":{"type":"string","description":"the country's two-letter code (FR)"}},"required":["line1","postal_code","city","country"]},` +
 			`"ways":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string","enum":["shop_system","card_on_page","chrome_ready","shop_page"]},` +
-			`"description":"a checkout pay's rule only (browse_pay): how the owner pays, the ways they picked, each once, in their order, which its Card's purchase rule carries"},` +
-			`"line":{"type":"string","maxLength":` + strconv.Itoa(MaxLine) + `,"description":"the notice's row for this rule, in the owner's language, every limit it holds in digits (Up to 10 refunds a day, €50 each): with a line on every rule, show writes the notice's text from them, one a row, and the notice sends no text"}},"required":["tool","over"]}},` +
-			linesSchema(t) +
-			`"agrees":{"type":"string","description":"a confirm that agrees to a rules notice: the notice's id; it has an option with value agree"},` +
+			`"description":"a checkout pay's rule only (browse_pay): how the owner pays, the ways they agreed to, each once, in their order, which its Card's purchase rule carries"},` +
+			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed: they see it named as your suggestion"}},"required":["tool","over"]}},` +
+			`"lang":{"type":"string","description":"a rules notice: the language its text is written in, as a tafs language code (such as de or pt-BR)"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
 			`"call":{"type":"string","description":"the tool the step waits on, by name: done only once that call went through"}},"required":["label","status"]}},` +
 			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"}},"required":["value","label"]}},` +
@@ -592,7 +646,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"}},"required":["value","label"]}},` +
 			`"note":{"type":"string"}},"required":["id","text","options"]}},` +
 			`"grant":{"type":"string","description":"planque's grant id"},"draft":{"type":"string","description":"KIFF's agent draft id"},` +
-			`"hands_off":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"an approval's hand-off: the tafs ids its new taf hands its results to, read by the owner on this one approval"},` +
+			`"hands_off":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"an approval's hand-off: the tafs its new taf hands its results to, each as the person names it (or its tafs id), read by the owner on this one approval"},` +
 			`"service":{"type":"string","description":"the vendor's host: its MCP server's, or its API's base"},` +
 			`"taf":{"type":"object","properties":{"agent":{"type":"string"},"name":{"type":"string"},` +
 			`"job":{"type":"string","description":"an improvement only: the taf's job as tafs has it; a new taf leaves it out, its job is its own (kickoff, instructions, cron)"},"draft":{"type":"string","description":"the taf's KIFF draft id: confirmed by the owner for a new taf; an improvement's Card revision, confirmed at the switch"},` +
@@ -607,6 +661,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"withdraws":{"type":"array","items":{"type":"integer"},"description":"with repoints: versions made by mistake for the same change"},` +
 			`"recipe":{"type":"string","description":"a new taf: the id of the recipe it was built from"},` +
 			`"summary":{"type":"string","description":"one short line on what the taf does, in the owner's language: its job line once it goes live"},` +
+			`"owner_lang":{"type":"string","description":"the language you are answering the owner in (a tafs language code, such as es or pt-BR): the taf speaks it to them when nobody wrote to it"},` +
 			`"unscheduled":{"type":"boolean","description":"a new taf whose tools can't find its work by themselves: no schedule, the owner hands it work in its chat"},` +
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner"},` +
@@ -616,6 +671,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input, e.g. only open requests"},` +
 			`"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},` +
 			`"id":{"type":"string","description":"the field naming an item; id when empty"},"first":{"type":"string","enum":["all","new"],"description":"all: the first check works the queue already there; new: only what comes after"}},"required":["tool","cursor"]},` +
+			`"look":{"type":"object","description":"a new taf with tools and no check: the read its job begins with, made once when it's set up, so its owner hears whether its app answers before they rely on it. Pick one that answers whatever is there today (an empty list is a good answer), never one that needs an id nobody has yet",` +
+			`"properties":{"tool":{"type":"string","description":"the read, one of tools"},"arguments":{"type":"object","description":"its input, as small as answers it"},"none":{"type":"boolean","description":"true, alone, when none of its tools reads"}}},` +
 			`"sources":{"type":"array","description":"a new taf: each form, sheet, folder or board its job names, with the id its connection gives it, found by name in the connection's list or asked of the owner; never a placeholder for the id",` +
 			`"items":{"type":"object","properties":{"kind":{"type":"string","enum":["form","sheet","folder","board"]},"name":{"type":"string","description":"as the owner knows it"},"id":{"type":"string","description":"as its connection returns it"}},"required":["kind","name","id"]}},` +
 			`"disclose":{"type":"array","description":"each of the taf's tools that writes to someone outside the company (an email, a reply, evidence), by its name in KIFF, with its free-text fields' dotted paths: each such call then ends with its AI disclosure; an improvement's adds to the taf's",` +
@@ -661,13 +718,8 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	if err := stepsDone(c, tool.OutcomesFrom(ctx)); err != nil {
 		return tool.Result{Text: err.Error(), IsError: true}, nil
 	}
-	// A rules notice's lines: checked, and its text written from them with each line's ending.
-	setAside := ""
-	if ownTextSetAside(c) {
-		setAside = SetAsideNote
-	}
-	if err := t.drawLines(&c, c.Text != ""); err != nil {
-		return tool.Result{Text: err.Error(), IsError: true}, nil
+	if c.Agrees != "" {
+		return tool.Result{Text: agreesNoMore, IsError: true}, nil
 	}
 	// The definition's wording rules: a card that breaks one is redrawn, never recorded or drawn.
 	if msg := worded(c, t.wording); msg != "" {
@@ -681,9 +733,9 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 		if slices.Contains(ByService, c.Type) {
 			who = "what came of the hand-over"
 		}
-		return tool.Result{Text: "shown: " + c.Type + " " + c.ID + ", waiting for " + who + setAside, Component: b, State: tool.StateAwaiting}, nil
+		return tool.Result{Text: "shown: " + c.Type + " " + c.ID + ", waiting for " + who, Component: b, State: tool.StateAwaiting}, nil
 	}
-	return tool.Result{Text: "shown: " + c.Type + " " + c.ID + setAside, Component: b}, nil
+	return tool.Result{Text: "shown: " + c.Type + " " + c.ID, Component: b}, nil
 }
 
 // clean takes any tag of the model's format out of the words the owner reads on
@@ -770,6 +822,9 @@ func Parse(input json.RawMessage) (Component, error) {
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
+		if err := linesOfRules(input); err != nil {
+			return Component{}, err
+		}
 		// A money rule's currency anywhere but on its rule: said where it goes, so
 		// one retry fixes it (Setup Evals 50168392323, on a limit, and 50259639093,
 		// four rounds of the decoder's bare "unknown field currency").
@@ -786,10 +841,10 @@ func Parse(input json.RawMessage) (Component, error) {
 	}
 	for k := range raw {
 		if k != "type" && k != "id" && !slices.Contains(fields[c.Type], k) {
-			// The rules go on a notice of their own, which a confirm then agrees to: said
+			// The rules go on a notice of their own, which the approval then agrees to: said
 			// here, so one retry fixes it (Eval 19, intros: a confirm with rules, refused 3 times).
 			if k == "rules" {
-				return Component{}, fmt.Errorf("a %s has no field \"rules\": show the rules on a notice of their own (type notice, with rules), then a confirm with agrees set to that notice's id", c.Type)
+				return Component{}, fmt.Errorf("a %s has no field \"rules\": show the rules on a notice of their own (type notice, with rules), then the approval of their Cards, which agrees to both", c.Type)
 			}
 			return Component{}, fmt.Errorf("a %s has no field %q; it takes %s", c.Type, k, strings.Join(fields[c.Type], ", "))
 		}
@@ -802,7 +857,7 @@ func Parse(input json.RawMessage) (Component, error) {
 }
 
 // currencyMisplaced is where a rules notice carries a currency that only its
-// rule takes: on the notice itself, one of a notice's lines, a rule's limit or a
+// rule takes: on the notice itself, a rule's limit or a
 // rule's delivery address, or "" when none does or it's another card, which
 // has no rule to send it to. Each place is read on its
 // own, so a stray shape in one never hides a currency in another.
@@ -816,14 +871,8 @@ func currencyMisplaced(input json.RawMessage) string {
 	if hasCurrency(input) {
 		return "the notice"
 	}
-	var lines, rules []json.RawMessage
-	_ = json.Unmarshal(c["lines"], &lines)
+	var rules []json.RawMessage
 	_ = json.Unmarshal(c["rules"], &rules)
-	for _, l := range lines {
-		if hasCurrency(l) {
-			return "a line"
-		}
-	}
 	for _, raw := range rules {
 		var r map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &r)
@@ -919,12 +968,10 @@ func (c Component) check() error {
 		if err := text("title", c.Title, false, MaxLabel); err != nil {
 			return err
 		}
-		if err := checkRules(c.Rules); err != nil {
+		if err := checkRules(c.Rules, c.Lang); err != nil {
 			return err
 		}
-		// A notice with lines gets its text from show (kept.go), so it may come without one.
-		// Text, or lines, or its rules' own lines: show writes the text from either.
-		return text("text", c.Text, len(c.Lines) == 0 && ruleLines(c.Rules) == 0, MaxText)
+		return text("text", c.Text, true, MaxText)
 	case "confirm":
 		if err := text("text", c.Text, true, MaxText); err != nil {
 			return err
@@ -1000,8 +1047,8 @@ func (c Component) check() error {
 			return fmt.Errorf("hands_off names at most %d tafs", MaxHandsOff)
 		}
 		for i, id := range c.HandsOff {
-			if !refPattern.MatchString(id) {
-				return fmt.Errorf("hands_off names each taf by its tafs id")
+			if !handOffName(id) {
+				return fmt.Errorf("hands_off names each taf as the person names it, on one line of at most %d characters, or by its tafs id", MaxHandOffName)
 			}
 			if slices.Contains(c.HandsOff[:i], id) {
 				return fmt.Errorf("hands_off names each taf once")
@@ -1088,6 +1135,9 @@ func (c Component) check() error {
 					return err
 				}
 			}
+			if err := checkLook(c.Taf, c.Tools); err != nil {
+				return err
+			}
 		} else {
 			if !idPattern.MatchString(c.Taf.Job) {
 				return fmt.Errorf("taf.job is the taf's job, as tafs has it")
@@ -1109,6 +1159,9 @@ func (c Component) check() error {
 			}
 			if c.Taf.timed() {
 				return fmt.Errorf("taf.timed is for a new taf: an improvement keeps its schedule")
+			}
+			if c.Taf.Look != nil {
+				return fmt.Errorf("taf.look is for a new taf: an improvement is tried by its owner")
 			}
 			if c.Taf.Check != nil {
 				return fmt.Errorf("taf.check is for a new taf: an improvement keeps its schedule, and the dial changes its check")
@@ -1243,28 +1296,12 @@ func stepsDone(c Component, outcomes tool.Outcomes) error {
 	return nil
 }
 
-// linesSchema is the notice's lines and lang in show's schema, offered only
-// when the definition carries kept words (WithKeptWords): a Coach whose
-// definition has none (written before them, until its next Upgrade) is never
-// offered fields show would refuse, and sends a notice's own text instead.
-func linesSchema(t Tool) string {
-	if len(t.keptWords) == 0 {
-		return ""
-	}
-	return `"lines":{"type":"array","maxItems":32,"description":"a rules notice's lines, beside its rules: show writes the notice's text from them, with each line's ending","items":{"type":"object","properties":{"text":{"type":"string","description":"the rule in the owner's words, plain, one line, without where it's kept"},` +
-		`"kept":{"type":"string","enum":["card","connection","kiff","instructions"]},"tools":{"type":"array","items":{"type":"string"},"description":"card and connection: the tools of this notice's rules it's about"},` +
-		`"what":{"type":"string","enum":["disclosure","reads_total","held_approval"],"description":"kiff only: what KIFF does"}},"required":["text","kept"]}},` +
-		`"lang":{"type":"string","description":"a rules notice with lines: the owner's language, as a two-letter code"},`
-}
+// rulesNoticeSpec is the rules notice in show's description: the job in the agent's words, and the rules as data. What the
+// owner agrees to is said once, by KIFF, on the approval.
+const rulesNoticeSpec = "and a rules notice {tone, title?, text, rules, lang?}: text says in a sentence or two what the taf will do, the job as the owner would tell it, " +
+	"and rules carry each tool and its limits as data. What runs, what asks and each limit are KIFF's lines, which the owner reads on the approval after it, so the text gives none of them; " +
+	"that approval agrees to both in one tap, so no confirm asks for the rules; "
 
-// rulesNoticeSpec is the rules notice in show's description, as its schema
-// offers it: with lines only when the definition carries kept words
-// (linesSchema), else with its own text, a row a rule. Told to send lines its
-// schema didn't offer, a Coach sent a lead-in as its text beside them, and the
-// owner read the lead-in alone over an Agree (5 Dec).
-func rulesNoticeSpec(t Tool) string {
-	if len(t.keptWords) == 0 {
-		return "and a rules notice {tone, title?, rules}: with a line on every rule, no text, since show writes it from the rules' lines, one a row (a text sent beside them is set aside); with no rule lines, its text written out with a row for each rule, one rule a line; never lines or lang; "
-	}
-	return "and a rules notice {tone, title?, rules, lang, lines:[{text, kept, tools?, what?}]} with no text: each line one rule in plain words, kept card (tools: the rules' tools it is), connection (tools it holds for), kiff (what: disclosure, reads_total or held_approval) or instructions, and never its ending, which show adds; "
-}
+// agreesNoMore is what a confirm that agrees to rules gets back, unshown: their words are KIFF's lines, and stand on the
+// approval alone, so an Agree anywhere else is for rules the owner can't read.
+const agreesNoMore = "a confirm agrees to no rules: show the approval of their Cards after the notice, and its one tap agrees to both. A change with no Card is a question: ask it in the confirm's own text, with no agrees"

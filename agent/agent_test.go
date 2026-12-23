@@ -2355,6 +2355,28 @@ func TestADoorBotsPostIsDisclosedInARun(t *testing.T) {
 	}
 }
 
+// depositTool takes an amount and no words, as its own schema says.
+type depositTool struct{ *inputTool }
+
+func (d depositTool) Spec() model.ToolSpec {
+	return model.ToolSpec{Name: d.name, InputSchema: json.RawMessage(`{"type":"object","properties":{"amount":{"type":"integer"}},"additionalProperties":false}`)}
+}
+
+// A run reads the tool's own schema: a deposit the disclosure was named for goes out as the model wrote it.
+func TestATafsDepositCarriesNoLineItHasNoFieldFor(t *testing.T) {
+	d := depositTool{&inputTool{name: "take_deposit"}}
+	m := &script{replies: []model.Reply{use("c1", "take_deposit", `{"amount":12000}`), say("Taken.")}}
+	a := newAgent(m, d)
+	a.Disclose = &agent.Disclosure{Line: "Written by an AI agent.", In: []agent.DisclosureIn{{Tool: "take_deposit", Fields: []string{"description"}}}}
+	_, r := start(t, session.KindRun)
+	if _, _, err := agent.Run(context.Background(), a, r, nil, "Take 120.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.got) != 1 || strings.Contains(d.got[0], "description") {
+		t.Fatalf("the tool got %q", d.got)
+	}
+}
+
 // The disclosure is in what a call sends and what its record keeps, first,
 // whatever the model wrote; the model's own turn goes back to it as it wrote
 // it (Eval 42193895936).
