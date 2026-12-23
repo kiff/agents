@@ -662,3 +662,33 @@ func TestWhatTheCallDoesDecidesWhatIsKept(t *testing.T) {
 		})
 	}
 }
+
+// A run already at its cost cap when the owner answers takes no turn more:
+// the message it had written stands, and the post isn't lost from its record.
+func TestARunAtItsCapKeepsTheAnswerItHadWritten(t *testing.T) {
+	p := post()
+	m := &script{replies: []model.Reply{use("c1", p.name, `{"text":"Done!"}`), use("c2", "stripe_refund", `{"charge":"ch_1"}`), say("The refund was refused.")}}
+	a := keeping(m, p, money(refused))
+	_, rec, r := startDoor(t)
+	out, _, err := agent.Run(door(), a, r, nil, "Refund ch_1.", nil)
+	if err != nil || out.Stop != agent.Paused {
+		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	if err := r.Pause(door()); err != nil {
+		t.Fatal(err)
+	}
+	stored := run.Run{ID: "r1", Tenant: "t1", Agent: "rae", Session: r.Session().ID, Status: run.Running, Input: "Refund ch_1.",
+		Cost: a.MaxCost, Turns: out.Turns, Requirements: out.Requirements, Paused: out.Turn}
+	stored.Requirements[0].Answer = "approved"
+	r2, err := rec.Resume(door(), r.Session(), "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, _, err := agent.Continue(door(), a, r2, nil, stored, []agent.ToolResultBody{{CallID: "c1" + agent.KeptSuffix, Tool: p.name, Result: tool.Result{Text: `{"ok":true}`, State: "allowed"}}}, nil)
+	if err != nil || done.Stop != agent.CostCap || done.Text != "The refund was refused." || len(m.reqs) != 3 {
+		t.Fatalf("continued %+v after %d turns, %v", done, len(m.reqs), err)
+	}
+	if len(done.Done) != 1 || done.Done[0].Tool != p.name {
+		t.Fatalf("done %+v", done.Done)
+	}
+}
