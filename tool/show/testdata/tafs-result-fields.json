@@ -8,7 +8,7 @@
       "browse": {"way": "cloud", "reason": "door"},
       "sources": [{"kind": "sheet", "name": "Finds", "id": "Sh33t1d"}],
       "disclose": [{"tool": "browse_open_aaa1", "fields": ["url"]}],
-      "writes_for": "Example Co"}},
+      "writes_for": "Example Co", "owner_lang": "es"}},
   "improvement": {"type": "result", "id": "v4", "text": "Version 4 is ready to try.", "tools": ["browse_open_aaa1", "browse_read_aaa1"],
     "taf": {"agent": "scout-aaa1", "name": "Scout", "job": "custom", "improves": "taf-0123456789abcdef0123", "draft": "drf_02",
       "note": "Six sites, and search.", "notes": "Cheapest first.", "how": "Only public pages of these six sites; you may open a site's own search address.",
@@ -17,7 +17,7 @@
       "keep_both": ["otto"],
       "sources": [{"kind": "sheet", "name": "Finds", "id": "Sh33t1d"}],
       "disclose": [{"tool": "browse_read_aaa1", "fields": ["url"]}],
-      "writes_for": "Example Co"}},
+      "writes_for": "Example Co", "owner_lang": "es"}},
   "repoint": {"type": "result", "id": "rp", "text": "Version 4 now uses the new sign-in.",
     "taf": {"agent": "scout-aaa1", "name": "Scout", "job": "custom", "improves": "taf-0123456789abcdef0123", "draft": "drf_03",
       "note": "Uses the fresh sign-in.", "repoints": 4, "withdraws": [5]}}

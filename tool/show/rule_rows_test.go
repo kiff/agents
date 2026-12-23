@@ -107,9 +107,13 @@ func TestARulesLineIsHeldToItsPaysFigures(t *testing.T) {
 			t.Errorf("%s: shown", name)
 		}
 	}
-	// lang goes with lines, never with rule lines.
-	if _, why := shownPlain(t, `{"type":"notice","id":"rules","tone":"info","lang":"en",`+fourRuleLines+`}`); !strings.Contains(why, "lang goes with lines") {
-		t.Errorf("lang with rule lines: %q", why)
+	// A notice says the language it's written in, with rule lines too: tafs writes its gate lines in it (23 Dec, English
+	// gate lines inside German rules). A code that isn't one is refused.
+	if c, why := shownPlain(t, `{"type":"notice","id":"rules","tone":"info","lang":"de",`+fourRuleLines+`}`); why != "" || c.Lang != "de" {
+		t.Errorf("lang with rule lines: %q, kept %q", why, c.Lang)
+	}
+	if _, why := shownPlain(t, `{"type":"notice","id":"rules","tone":"info","lang":"German",`+fourRuleLines+`}`); !strings.Contains(why, "a tafs language code") {
+		t.Errorf("lang not a code: %q", why)
 	}
 	// The rows are held to the notice's whole length.
 	long := strings.Repeat("a", MaxLine)

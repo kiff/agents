@@ -236,6 +236,9 @@ type Run struct {
 	// Requester is who asked for the run (#219); zero for a run no one
 	// asked for (a schedule's, an event's) or from before requesters.
 	Requester Requester `json:"requester,omitzero"`
+	// OnePerson is whether the account is one person's own, as tafs cloud says it from KIFF when it starts a person's chat
+	// turn. False when it isn't said: what a run nobody asked for held is then not told to whoever asks.
+	OnePerson bool `json:"one_person,omitempty"`
 	// Grant is the account's run grant for a member's run: who asked, as
 	// KIFF signed it, sent on each of the run's gateway calls so KIFF
 	// records them as that person's. Kept with the run, never shown.

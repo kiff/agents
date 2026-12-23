@@ -4,15 +4,33 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/kiff/agents/agent"
 )
 
 // SearchGuides is the most guides a search answer carries: those of the
-// first apps it names, in its order.
+// first apps it names, in its order, as far as they fit (searchRoom).
 const SearchGuides = 3
+
+// searchRoom is the most a search answer with its guides may be: what the
+// engine puts in the model's context whole. The guides are the longest part
+// (three can fill it alone), and the engine cuts an answer's end, so an
+// answer past it once reached the model with guides and none of the tools the
+// search had found. What was found always comes first; a guide comes whole or
+// is named.
+const searchRoom = agent.DefaultMaxToolResult
+
+// guidesLeft names the guides a search answer had no room for, and how each
+// is asked for.
+func guidesLeft(entries []string) string {
+	return "Not here, for want of room: the guide of " + strings.Join(entries, ", ") + ". Ask for it with guide {entry} before you offer or connect that app."
+}
 
 // GuideStale is how old a guide's check may be before it says so.
 const GuideStale = 90 * 24 * time.Hour
@@ -111,13 +129,45 @@ func (t *Tool) withSearchGuides(ctx context.Context, raw []byte, without *search
 	case len(offered) > 1:
 		answer["which_app"], _ = json.Marshal(WhichApp)
 	}
-	if len(guides) > 0 {
-		answer["guides"], _ = json.Marshal(guides)
-		answer["guides_note"], _ = json.Marshal(GuideNote)
-	}
 	out, err := json.Marshal(answer)
 	if err != nil {
 		return raw
 	}
+	// Each guide in turn, if the answer still fits with it and with the names of those that didn't.
+	var carried []*Guide
+	var left []string
+	for i, g := range guides {
+		with := withGuides(answer, append(slices.Clone(carried), g), append(slices.Clone(left), entriesOf(guides[i+1:])...))
+		if len(with) > searchRoom {
+			left = append(left, g.Entry)
+			continue
+		}
+		carried = append(carried, g)
+	}
+	if len(guides) > 0 {
+		out = withGuides(answer, carried, left)
+	}
+	return out
+}
+
+func entriesOf(guides []*Guide) []string {
+	var out []string
+	for _, g := range guides {
+		out = append(out, g.Entry)
+	}
+	return out
+}
+
+// withGuides is a search answer with guides, and with left named.
+func withGuides(answer map[string]json.RawMessage, guides []*Guide, left []string) []byte {
+	a := maps.Clone(answer)
+	if len(guides) > 0 {
+		a["guides"], _ = json.Marshal(guides)
+		a["guides_note"], _ = json.Marshal(GuideNote)
+	}
+	if len(left) > 0 {
+		a["guides_left"], _ = json.Marshal(guidesLeft(left))
+	}
+	out, _ := json.Marshal(a) // values that were just read as JSON, or written here
 	return out
 }

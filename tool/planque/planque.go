@@ -152,7 +152,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"A draft that stays inside, never a message (a draft invoice, a draft page), carries \"resource\":{\"arg\":<the record's argument>,\"noun\":<one word>,\"outside\":false}: a draft that doesn't say is counted as reaching outside. " +
 			"Say each tool's effect as it is: the owner reads it. A refusal from planque says what the request lacks: fix the request and ask again; " +
 			"never tell the owner their sign-in failed when the connection is listed. " +
-			"search carries the guides of its first three apps; guide {entry} reads one app's guide (an app further down a search, or one the owner named) before you offer it, as data; nothing is connected. " +
+			"search carries the guides of its first three apps, as far as they fit, and names the rest (guides_left); guide {entry} reads one app's guide (an app further down a search, or one the owner named) before you offer it, as data; nothing is connected. " +
 			"events {entry} lists an app's events, what can wake a taf, before connecting (the entry from search); events {grant} once connected. " +
 			"Pick an event as you pick an action, and draft it into the taf's dial; the owner approves its exact filters. " +
 			"A grant with on_demand: true is an app whose sign-in was set up on the owner's pick, not reviewed by an operator: draft every tool of it that changes data or moves money to ask the owner each time (0 a day, held), reads open, and say so in the rules. " +

@@ -73,6 +73,18 @@ const MaxAsk = 500
 // cloud's delivery).
 const MaxHandsOff = 2
 
+// MaxHandOffName is how long a hand-off's taf name may be: tafs cloud cuts a taf's name at 60 for its own lines.
+const MaxHandOffName = 60
+
+// handOffName says whether a hand-off entry is a taf as the person names it, or its id: one line, with no control
+// character, and not blank.
+func handOffName(s string) bool {
+	if strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > MaxHandOffName && !refPattern.MatchString(s) {
+		return false
+	}
+	return !strings.ContainsFunc(s, unicode.IsControl)
+}
+
 var (
 	idPattern  = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 	refPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
@@ -132,6 +144,10 @@ type Taf struct {
 	// Summary is one short line on what the taf does, in the owner's
 	// language: its job line once the taf, or this version, goes live.
 	Summary string `json:"summary,omitempty"`
+	// OwnerLang is the language Coach is answering the owner in (one of tafs'
+	// languages, such as "es" or "pt-BR"): the taf speaks it to its owner
+	// on a run nobody wrote to, and tafs cloud keeps it as theirs.
+	OwnerLang string `json:"owner_lang,omitempty"`
 	// Notes are the taf's instructions from the owner for the new version,
 	// in full; empty keeps them as they are (an improvement).
 	Notes string `json:"notes,omitempty"`
@@ -472,7 +488,9 @@ type Component struct {
 	Grant     string     `json:"grant,omitempty"`
 	Draft     string     `json:"draft,omitempty"`
 	// HandsOff is an approval's hand-off: the tafs its new taf hands its results to (a result place at a taf), at most
-	// two, each by its tafs id. The owner reads it on the one approval, which approves it with the Cards.
+	// two, each as the person names it or by its tafs id: tafs cloud finds the one taf it is, and draws its own name for
+	// it (23 Dec: Coach is no longer handed every taf's name). The owner reads it on the one approval, which approves it
+	// with the Cards.
 	HandsOff []string `json:"hands_off,omitempty"`
 	Service  string   `json:"service,omitempty"`
 	Taf      *Taf     `json:"taf,omitempty"`
@@ -634,7 +652,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"}},"required":["value","label"]}},` +
 			`"note":{"type":"string"}},"required":["id","text","options"]}},` +
 			`"grant":{"type":"string","description":"planque's grant id"},"draft":{"type":"string","description":"KIFF's agent draft id"},` +
-			`"hands_off":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"an approval's hand-off: the tafs ids its new taf hands its results to, read by the owner on this one approval"},` +
+			`"hands_off":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"an approval's hand-off: the tafs its new taf hands its results to, each as the person names it (or its tafs id), read by the owner on this one approval"},` +
 			`"service":{"type":"string","description":"the vendor's host: its MCP server's, or its API's base"},` +
 			`"taf":{"type":"object","properties":{"agent":{"type":"string"},"name":{"type":"string"},` +
 			`"job":{"type":"string","description":"an improvement only: the taf's job as tafs has it; a new taf leaves it out, its job is its own (kickoff, instructions, cron)"},"draft":{"type":"string","description":"the taf's KIFF draft id: confirmed by the owner for a new taf; an improvement's Card revision, confirmed at the switch"},` +
@@ -649,6 +667,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"withdraws":{"type":"array","items":{"type":"integer"},"description":"with repoints: versions made by mistake for the same change"},` +
 			`"recipe":{"type":"string","description":"a new taf: the id of the recipe it was built from"},` +
 			`"summary":{"type":"string","description":"one short line on what the taf does, in the owner's language: its job line once it goes live"},` +
+			`"owner_lang":{"type":"string","description":"the language you are answering the owner in (a tafs language code, such as es or pt-BR): the taf speaks it to them when nobody wrote to it"},` +
 			`"unscheduled":{"type":"boolean","description":"a new taf whose tools can't find its work by themselves: no schedule, the owner hands it work in its chat"},` +
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner"},` +
@@ -1044,8 +1063,8 @@ func (c Component) check() error {
 			return fmt.Errorf("hands_off names at most %d tafs", MaxHandsOff)
 		}
 		for i, id := range c.HandsOff {
-			if !refPattern.MatchString(id) {
-				return fmt.Errorf("hands_off names each taf by its tafs id")
+			if !handOffName(id) {
+				return fmt.Errorf("hands_off names each taf as the person names it, on one line of at most %d characters, or by its tafs id", MaxHandOffName)
 			}
 			if slices.Contains(c.HandsOff[:i], id) {
 				return fmt.Errorf("hands_off names each taf once")
@@ -1304,7 +1323,7 @@ func linesSchema(t Tool) string {
 	return `"lines":{"type":"array","maxItems":32,"description":"a rules notice's lines, beside its rules: show writes the notice's text from them, with each line's ending","items":{"type":"object","properties":{"text":{"type":"string","description":"the rule in the owner's words, plain, one line, without where it's kept"},` +
 		`"kept":{"type":"string","enum":["card","connection","kiff","instructions"]},"tools":{"type":"array","items":{"type":"string"},"description":"card and connection: the tools of this notice's rules it's about"},` +
 		`"what":{"type":"string","enum":["disclosure","reads_total","held_approval"],"description":"kiff only: what KIFF does"}},"required":["text","kept"]}},` +
-		`"lang":{"type":"string","description":"a rules notice with lines: the owner's language, as a two-letter code"},`
+		`"lang":{"type":"string","description":"a rules notice: the language its text is written in, on every rules notice, as a tafs language code (such as de or pt-BR); tafs writes the notice's gate lines in it"},`
 }
 
 // rulesNoticeSpec is the rules notice in show's description, as its schema
