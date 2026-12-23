@@ -84,11 +84,7 @@ func fitPicture(ctx context.Context, mediaType string, data []byte) ([]byte, str
 func unpacked(cfg image.Config, format string, data []byte) int64 {
 	pixels := int64(cfg.Width) * int64(cfg.Height)
 	if format == "jpeg" {
-		samples, progressive := jpegSamples(data)
-		if progressive {
-			samples *= 5 // each sample's coefficient, 4 bytes, kept until the last scan
-		}
-		return pixels * samples / 4
+		return pixels * jpegBytes(data) / 4
 	}
 	size := int64(4)
 	switch cfg.ColorModel {
@@ -103,9 +99,9 @@ func unpacked(cfg image.Config, format string, data []byte) int64 {
 	return pixels * size
 }
 
-// jpegSamples is how many samples a JPEG keeps for each 4 of its pixels, from its frame's header, and whether it's
-// progressive. One whose header can't be read counts as the most a JPEG has.
-func jpegSamples(data []byte) (int64, bool) {
+// jpegBytes is how many bytes Go takes to decode each 4 pixels of a JPEG, from its frame's header. One whose header can't
+// be read counts as the most a JPEG takes.
+func jpegBytes(data []byte) int64 {
 	for i := 2; i+4 <= len(data) && data[i] == 0xff; {
 		marker, size := data[i+1], int(binary.BigEndian.Uint16(data[i+2:]))
 		if marker == 0xff { // a fill byte
@@ -126,14 +122,22 @@ func jpegSamples(data []byte) (int64, bool) {
 			if top == 0 {
 				break
 			}
-			return (4*all + top - 1) / top, marker == 0xc2
+			took := (4*all + top - 1) / top
+			whole := all == top*int64(frame[5])
+			if marker == 0xc2 { // progressive: each sample's coefficient, 4 bytes, is kept until the last scan
+				took *= 5
+			}
+			if whole && frame[5] >= 3 { // in RGB or CMYK it's drawn into a second picture; only its size here says it may be
+				took += 16
+			}
+			return took
 		}
 		if size < 2 {
 			break
 		}
 		i += 2 + size
 	}
-	return 16, true
+	return 16*5 + 16
 }
 
 // drawn is img at most PictureSide a side, each pixel the mean of those it
