@@ -15,13 +15,11 @@ stack_name() {
 }
 
 # github_subject <stack> <role>: what a GitHub role's OIDC subject ends with,
-# after the repository's immutable prefix. role is deploy, eval or
-# eval-branches. The test stack has no branch role: a branch never reaches it.
+# after the repository's immutable prefix. role is deploy, or eval
+# on the test stack alone: production has no role but its deploy's.
 github_subject() {
   case "$1:$2" in
     production:deploy) printf 'environment:production' ;;
-    production:eval) printf 'ref:refs/heads/main' ;;
-    production:eval-branches) printf 'ref:refs/heads/*' ;;
     test:deploy | test:eval) printf 'environment:test' ;;
     *) echo "no GitHub role $2 on the $1 stack" >&2; return 1 ;;
   esac

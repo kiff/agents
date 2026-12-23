@@ -70,7 +70,7 @@ else
 fi
 # The roles infra/aws.sh made before the boundary get it now, so the Infra
 # role can write their policies.
-for r in agents-lambda agents-kiffalerts agents-scheduler agents-github-deploy agents-github-eval agents-github-eval-branches; do
+for r in agents-lambda agents-kiffalerts agents-scheduler agents-github-deploy; do
   if have=$(aws iam get-role --role-name "$r" --query Role.PermissionsBoundary.PermissionsBoundaryArn 2>/dev/null) && [ "$have" != "$BOUNDARY" ]; then
     aws iam put-role-permissions-boundary --role-name "$r" --permissions-boundary "$BOUNDARY"
     echo "role $r: boundary agents-boundary" >&2

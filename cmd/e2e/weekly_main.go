@@ -87,7 +87,7 @@ func weeklySkip(f weeklyFamily, w io.Writer, env func(string) string) (bool, err
 }
 
 // runWeeklyMode is -weekly <family>: a real Coach chat on tafs cloud, as the
-// owner's phone, on the test account only (the daily proof's pin), its
+// owner's phone, on the test account only (proofaccount.go's pin), its
 // approval through the component route alone, and after the hand-over the
 // taf's kept tools checked both ways. Whatever happens, what this run made is
 // cleaned up, and earlier runs' proof-weekly-<family>- tafs and grants with it.
@@ -188,7 +188,7 @@ func runWeeklyMode(ctx context.Context, family string, stdout *redacting, env fu
 
 // weeklyAccount is the test account as a weekly run reaches it: the owner's
 // phone and session from the kiff-test environment, pinned to the proof's
-// account (the daily proof's pin), and Coach's chat on tafs cloud. keyEnv is
+// account (proofaccount.go's pin), and Coach's chat on tafs cloud. keyEnv is
 // the sandbox key the run's app takes, or "" for an app connected by a
 // sign-in. pin refuses any other account, before anything is changed.
 func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) string, keyEnv string, pin func(tenant, fingerprint string) error) (*test, *liveWeeklyChat, error) {
@@ -263,18 +263,6 @@ func weeklyCleanup(r weeklyResult, before map[string]bool, log io.Writer, discon
 		}
 	}
 	return mine
-}
-
-// sweepWeekly takes away what weekly proofs of a family made: the grants the
-// setup agent asked for proof-weekly-<family>- agents, and those agents, and
-// nothing else (the daily proof's narrow sweep).
-func sweepWeekly(ctx context.Context, t *test, family string) (int, error) {
-	prefix := "weekly-" + family
-	p := &liveProof{t: t}
-	if t.cfg.setupKey == "" {
-		return 0, errors.New("no setup key to list the asked grants")
-	}
-	return p.Sweep(ctx, proofApp{Name: prefix})
 }
 
 // weeklySummary is a family's weekly result for the job's summary: the
