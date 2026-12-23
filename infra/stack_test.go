@@ -234,7 +234,6 @@ func TestProductionAccountPin(t *testing.T) {
 
 // The test stack's eval role may list its own agents function's tags (its
 // commit tag) and nothing else of Lambda; production's eval role gets nothing more.
-// eval-deployed.sh reads the tag with list-tags, the one call that grant allows.
 func TestEvalRoleReadsOnlyItsFunctionOnTest(t *testing.T) {
 	b, err := os.ReadFile("aws.sh")
 	if err != nil {
@@ -247,20 +246,6 @@ func TestEvalRoleReadsOnlyItsFunctionOnTest(t *testing.T) {
 	}
 	if !strings.Contains(s, "EVAL_READS=\"\"\n") {
 		t.Error("the eval role's extra reads don't start empty, so production's would get them")
-	}
-}
-
-func TestEvalDeployedReadsTheTagWithListTags(t *testing.T) {
-	b, err := os.ReadFile("eval-deployed.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
-	if !strings.Contains(s, `aws lambda list-tags --resource "$arn" --query 'Tags.commit'`) {
-		t.Error("eval-deployed.sh doesn't read the commit tag with list-tags")
-	}
-	if strings.Contains(s, "aws lambda get-function ") {
-		t.Error("eval-deployed.sh still calls get-function, which the test eval role may not")
 	}
 }
 

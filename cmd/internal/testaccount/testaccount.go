@@ -5,7 +5,6 @@
 package testaccount
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -21,7 +20,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -124,10 +122,6 @@ type Phone struct {
 	// planque asks KIFF whether it signed, as the tafs app does
 	// (kiff/planque#12). Empty signs with the key alone.
 	Device string
-	// Words reads KIFF's words for a grant's profile, checked as the phone
-	// checks them (Account.ProfileWords): what a grant with a profile is
-	// approved with. Nil: this phone approves no grant that has one.
-	Words func(ctx context.Context, profile json.RawMessage) (ProfileDigests, error)
 	// signIn completes the vendor's sign-in and returns the code from the
 	// app's link: on its own at the fake vendor, by a person at Stripe.
 	SignIn func(ctx context.Context, link string) (string, error)
@@ -372,19 +366,10 @@ func (p *Phone) ApproveSeen(ctx context.Context, g Grant) (status string, askedS
 		return status, false, err
 	}
 	body := map[string]any{"digest": g.Digest}
-	// A grant with a profile (a purchase's, say) is approved as the phone
-	// approves it: with KIFF's words for the profile, checked, and both
-	// digests beside the grant's (kiff_profile). planque refuses it without
-	// them ("approve the profile and KIFF's words on the phone first").
+	// A grant with a profile is approved with KIFF's words for it, which this
+	// phone doesn't read: planque would refuse the digest alone.
 	if len(g.Request.Profile) > 0 && string(g.Request.Profile) != "null" {
-		if p.Words == nil {
-			return "", false, errors.New("approve: the grant has a profile, and this phone reads no KIFF words to approve it with")
-		}
-		d, err := p.Words(ctx, g.Request.Profile)
-		if err != nil {
-			return "", false, fmt.Errorf("approve: %w", err)
-		}
-		body["kiff_profile"] = d
+		return "", false, errors.New("approve: the grant has a profile, and this phone reads no KIFF words to approve it with")
 	}
 	a, err := p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/approve", body)
 	if err != nil {
@@ -691,43 +676,6 @@ func PhoneAccess(ctx context.Context, kiffc *Client) (there map[string]bool, set
 		there[id] = true
 	}
 	return there, out.SetupAgent, nil
-}
-
-// recordMade appends a taf this run made to -made, for the sweep after it.
-func RecordMade(path, agent string) error {
-	if path == "" {
-		return nil
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(f, agent)
-	return errors.Join(err, f.Close())
-}
-
-// readMade is the tafs this job's runs made; none when no run got that far.
-func ReadMade(path string) ([]string, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) || path == "" {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return MadeFrom(f)
-}
-
-func MadeFrom(r io.Reader) ([]string, error) {
-	var made []string
-	s := bufio.NewScanner(r)
-	for s.Scan() {
-		if a := strings.TrimSpace(s.Text()); a != "" && !slices.Contains(made, a) {
-			made = append(made, a)
-		}
-	}
-	return made, s.Err()
 }
 
 // Left is how many of the swept tafs are still there after the sweep.

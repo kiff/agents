@@ -1,5 +1,5 @@
 # bedrock_policy REGION ACCOUNT [MODEL...] prints the one Bedrock policy
-# document the backup's callers get (infra/aws.sh, infra/eval-bedrock.sh): to
+# document the backup's callers get (infra/aws.sh): to
 # call Claude through the EU inference profiles, and nothing broader.
 #   - InvokeModel and InvokeModelWithResponseStream only;
 #   - on the eu. profiles of MODEL (claude-sonnet-5-5 and claude-opus-5-5

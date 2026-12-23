@@ -8,7 +8,7 @@ far, with the tests that guard it, is in [docs/](docs/README.md).
 ## In one picture
 
 ```
- console ─────────────────┐  (operators: runs, evals, cost)
+ console ─────────────────┐  (operators: runs, cost)
  tafs app ──► tafs cloud ─┴─► server (cmd/lambda) ──► run loop ──► model (Anthropic first)
    phone       auth, push      agents, runs,           │  │
    signs                       sessions, memory,       │  └──► tools ──► KIFF gateway ──► the company's tools
@@ -33,7 +33,6 @@ did, under keep rules the operator sets, and never decides on KIFF's behalf.
 | **Requirement** | What a paused run waits for. Here, one call KIFF holds for the owner. | A held call on the "Needs you" screen |
 | **Memory** | Notes an agent keeps across sessions, by name; the owner can read and forget each. | What a taf remembers |
 | **Schedule** | When an agent runs by itself: cron, time zone, the input, on or off. Each firing is an ordinary run. | A taf's schedule |
-| **Eval run** | One run of a suite: its cases, each one an ordinary run in an eval session, with the judge, tool-call and scorer results, the score and the cost per item. | How good a taf is, over time |
 
 The tenant is the KIFF account. It is never taken from a request body: the
 server gets it from the verified caller, and every store call is scoped by it.
@@ -180,11 +179,10 @@ needs and the logic; adapters import the core; wiring is in `cmd/`.
 | `registry` | Stored agent definitions, each bounded as stored; built per request for their tenant, with its gateway on the server's list and its KIFF key by reference; ports `Agents`, `Secrets` | Built (#16): definitions, `Build`, memory and DynamoDB stores, the routes, removing an agent and what is kept for it, the Secrets Manager adapter (`registry/secretsmanager`; by example in [docs/registry.md](docs/registry.md)). Removing an agent withdraws its paused runs' holds first (#15) |
 | `schedule` | Schedules: five-field cron in a time zone, at most every 15 minutes, on or off; ports `Schedules`, `Scheduler` (EventBridge Scheduler, `schedule/eventbridge`). A firing reads the stored schedule and heals the Scheduler when the two disagree | Built (#17): the core, memory and DynamoDB stores, the EventBridge adapter, the routes (#13), firings starting runs (one per firing, named by its key), `/schedules/{id}/trigger`, triggers (`POST /agents/{id}/events`, one run per event key) |
 | `server`, `server/lambdaurl` | The HTTP API below, SSE streaming, auth hand-off from tafs cloud; the `Runner` port | Built (#13): agents, memory, sessions, schedules and run routes; the IAM function URL adapter, streaming. `continue` and the `/kiff/alerts` handler (step 4, #15). The `/ops` run routes (#14). A tenant's active runs are capped (429). Still to come: `/evals`, `/usage`, the rest of `/ops` (step 3) |
-| `eval` | Suites of cases: judge, expected tool calls, scorers in code; CI exit codes and a JSON report | Built (#3): the harness, Refunds and Chargebacks, the Managed Agents baseline reader; `Policy` and `Load` grade runs of this runtime (#12). Still to come: `cmd/eval` starting cases as runs, stored eval runs (step 3) |
-| `console` | The operators' web UI over the API: runs, one run's timeline, evals, sessions and memory, agents and schedules, cost. Go, templ, htmx and plain CSS, like kiff.dev: no Node | To build |
+| `console` | The operators' web UI over the API: runs, one run's timeline, sessions and memory, agents and schedules, cost. Go, templ, htmx and plain CSS, like kiff.dev: no Node | To build |
 | `attach`, `store/s3` | Files a person attaches to a chat message (kiff/tafs#209): what can be attached and how much, the upload URL for exactly the declared file, its bytes read back and held to their real type, Word and Excel turned into text, binding to its message, loading for a turn within a budget, and removal with the message, the chat, the agent or the tenant; ports `Store`, `Blobs` (S3, `store/s3`) | Built (kiff/tafs#209). See [docs/issues/209-attachments.md](docs/issues/209-attachments.md) |
 | `store/memory`, `store/dynamodb` | Adapters for every store port | Built for sessions, runs, agents, schedules and attachments; grow with each port |
-| `cmd/chat`, `cmd/eval` | Terminal chat, eval runner | Built |
+| `cmd/chat`, `cmd/e2e` | Terminal chat; one sentence tried as a person meets it, on our own test accounts | Built |
 | `cmd/lambda` | The server on Lambda | Built (#13): one function behind an `AWS_IAM` function URL in `RESPONSE_STREAM` mode; the runner, with agents' keys and the model key from Secrets Manager; background runs as asynchronous invocations of the same function; the sweep every minute, which also continues resolved paused runs; schedule firings, each starting one run and executing it in its own invocation. Still to come: the deploy |
 | `cmd/kiffalerts` | KIFF's alerts on Lambda | Built (#13): its own function behind a URL with no IAM auth, serving only `POST /kiff/alerts`; KIFF accounts from Secrets Manager; it records answers only, and `cmd/lambda`'s sweep continues the resolved runs. The answer to the alert that leaves a run ready names it (`{"run":{"id","agent"}}`), so tafs cloud continues it at once through `…/continue` (kiff/tafs#138). Still to come: the deploy |
 
@@ -217,7 +215,6 @@ verified; the phone never calls it directly.
 | `/schedules` (create, list, get, update, delete, enable, disable, trigger, runs) | Schedules and the runs they started |
 | `POST /agents/{id}/events` | Work that came in (a Stripe event, an e-invoice), verified by the caller: one background run per event key |
 | `POST /kiff/alerts` | KIFF's signed hold-answered alert: resolve the requirement, continue the run in the background. Answers 200 once the answer is recorded, whatever the run's state (a repeat, a cancelled run), so KIFF stops redelivering |
-| `GET /evals`, `GET /evals/{id}` | Eval runs and their cases, each linked to the run it produced |
 | `GET /usage?agent_id=&from=&to=` | Runs, tokens and cost per agent and per day: what a price is set from |
 | `GET /ops/runs`, `GET /ops/runs/paused`, `GET /ops/tenants/{tenant}/runs/{id}` | Operators only, read-only, across tenants: a run's state, cost and held tools, never its content (no input, output, steering, requester or session events) |
 | `GET /agents/{id}/runs/{run_id}/requester/access` | What the person who asked for the run may do now, asked of KIFF with the agent's own key and kept nowhere: `{requester, use, cards_manage?}`. `cards_manage` is there only when KIFF says it, which it does only to the account's Setup's key. A service checks it before it acts for them (a result's hand-over). 409 `no_requester` for a run no person asked for, 502 `kiff_unanswered` when KIFF doesn't answer |
@@ -244,7 +241,6 @@ tafs.
 |---|---|
 | Runs | Every run: status, stop reason, cost, trigger; paused runs first, with what KIFF holds |
 | A run | Its timeline: messages, tool calls and results while kept, KIFF's decisions linked to app.kiff.dev, usage; live while it runs |
-| Evals | Eval runs: cases with their results, score and cost per item over time, each case linked to its run |
 | Sessions and memory | Threads with their runs; an agent's notes |
 | Agents and schedules | Definitions; schedules with their next firing and history |
 | Cost | Per agent, per run and per item over time |
@@ -353,10 +349,9 @@ Each step is useful to tafs on its own:
 1. **Runs:** first, in a PR of its own, the shared types: `Run` and
    `Requirement`, events that carry their run, keep rules scoped to the run.
    Then the `run` package, runs in the session store, the lease and the sweep,
-   and the loop pauses and resumes. Evals read runs.
+   and the loop pauses and resumes.
 2. **The server:** runs, sessions and memory routes; `cmd/lambda`.
-3. **The console, first pages:** runs, one run's timeline, evals (eval runs are
-   stored from here on).
+3. **The console, first pages:** runs, one run's timeline.
 4. **Continue on a hold:** `tool/kiff` records KIFF's operation IDs;
    `/kiff/alerts`, requirements resolved from KIFF, continue in the background;
    cancel withdraws held calls in KIFF (shipped: KIFF

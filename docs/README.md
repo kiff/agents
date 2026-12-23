@@ -17,7 +17,7 @@ follow-ups).
 |---|---|---|---|
 | [#1](https://github.com/kiff/agents/issues/1) Sessions | — | Delivered; SQLite deferred | [01-sessions.md](issues/01-sessions.md) |
 | [#2](https://github.com/kiff/agents/issues/2) The model, the loop, KIFF's gateway as tools | — | Closed, delivered | [02-chat-loop.md](issues/02-chat-loop.md) |
-| [#3](https://github.com/kiff/agents/issues/3) Evals | — | Harness, both cases, `eval -run` on this runtime and the cases' Stripe tools behind KIFF built; first Chargebacks numbers posted; Refunds tools, the baseline and the nightly run to do | [03-evals.md](issues/03-evals.md) |
+| [#3](https://github.com/kiff/agents/issues/3) Evals | — | Taken out in December 2026: tafs are tried as a person meets them (`cmd/e2e -say`) | — |
 | [#12](https://github.com/kiff/agents/issues/12) Runs | 1 | Delivered (chat on runs: #34) | [12-runs.md](issues/12-runs.md) |
 | [#13](https://github.com/kiff/agents/issues/13) Server on Lambda | 2 | Built: routes, auth, streaming, runs, background runs, the sweep, firings, KIFF's alerts, the 429 cap. Not deployed (the tafs#42 session deploys) | [13-server.md](issues/13-server.md) |
 | [#14](https://github.com/kiff/agents/issues/14) Console | 3 | In progress: `/ops` runs across tenants, operator sign-in; pages next | [14-console.md](issues/14-console.md) |
@@ -46,12 +46,6 @@ The shortest path to tafs switching over: #15, then the deploy. #14 is independe
   (kiff/tafs#42). What's left is SQLite, deferred since 2026-10-15 because
   nothing needs it. **Suggested:** close #1, and open SQLite as its own issue
   only when something needs it.
-- **#3 (Evals).** Its "done when" isn't met: the baseline score and cost
-  aren't posted, and the nightly run (#9) has had no review since
-  2026-10-15. #10 (the Chargebacks seed) is a draft. The baseline waits on a
-  Stripe test-mode run set up on the tafs side (kiff/tafs#22).
-  **Suggested:** review #9; agree on #3 who grades this runtime from
-  `cmd/eval`, now that the runner exists.
 - **#12 (Runs).** Its "done when" holds: the transition table is tested
   against both stores, a paused run continues in a fresh `Runner`, and the
   benchmarks exist, and chat on runs merged (#34). **Suggested:** close #12.
