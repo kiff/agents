@@ -173,6 +173,18 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 					}
 					r.Grants = append(r.Grants, c.Card.Grant)
 				}
+				if at, can := phone.(weeklySignsIn); can && c.Card.Type == "sign_in" {
+					ours, err := at.SignInTo(ctx, c.Card.Grant)
+					if err != nil {
+						return r, fmt.Errorf("signing in at the app: %w", err)
+					}
+					if ours {
+						if err := chat.Answer(ctx, c.Card.ID, json.RawMessage(signedIn), session); err != nil {
+							return r, err
+						}
+						break
+					}
+				}
 				answer, err := approveCard(ctx, cloud, phone, weeklyShown{ID: c.Card.ID, Session: session, Grant: c.Card.Grant, Draft: c.Card.Draft, Tools: c.Tools, SignsCard: c.Signs}, tenant, f.Job)
 				if errors.Is(err, errNotWaiting) {
 					break // Coach showed it again since: read the chat, as the app does

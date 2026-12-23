@@ -262,14 +262,39 @@ func TestSayConnectsItsOwnShopsForALookAlone(t *testing.T) {
 		"a refund at a shop":             {shop(one, "mcp", "list_charges", "create_refund"), []string{one}, false},
 		"a shop asked by a key":          {shop(one, "api_key", "list_charges"), []string{one}, false},
 	} {
-		plain := &plainPhone{}
-		p := &sayPhone{weeklyPhone: plain, keys: &fakeKeys{grant: c.grant}, shops: c.shops}
-		_, err := p.ApproveConnect(context.Background(), "g", json.RawMessage(`{"digest":"d1"}`))
-		if (err == nil) != c.taken || (plain.approved == 1) != c.taken || (p.signIns == 1) != c.taken || p.yeses != 0 {
-			t.Errorf("%s: approved %d, sign-ins %d, approvals %d, %v", name, plain.approved, p.signIns, p.yeses, err)
+		plain, keys := &plainPhone{}, &fakeKeys{grant: c.grant}
+		p := &sayPhone{weeklyPhone: plain, keys: keys, shops: c.shops}
+		ours, err := p.SignInTo(context.Background(), "g")
+		if (ours && err == nil) != c.taken || (keys.signedIn == 1) != c.taken || (p.signIns == 1) != c.taken || p.yeses != 0 {
+			t.Errorf("%s: signed in %d, counted %d, approvals %d, %v", name, keys.signedIn, p.signIns, p.yeses, err)
+		}
+		_, err = p.ApproveConnect(context.Background(), "g", json.RawMessage(`{"digest":"d1"}`))
+		if (err == nil) != c.taken || (plain.approved == 1) != c.taken || (p.yeses == 1) != c.taken {
+			t.Errorf("%s: approved %d, approvals %d, %v", name, plain.approved, p.yeses, err)
 		}
 	}
 }
+
+// A sign-in card is answered as the app answers it: signed in at the shop, then said, with nothing approved.
+func TestASignInCardIsAnsweredOnceThePersonHasSignedIn(t *testing.T) {
+	g := testaccount.Grant{Digest: "d1"}
+	g.Request.Server, g.Request.Kind = "https://one.example.com/mcp", "mcp"
+	in, result := card("sign_in", "s1"), card("result", "r1")
+	in.Card.Grant = "g"
+	keys, inner := &fakeKeys{grant: g}, &fakeWeeklyPhone{}
+	phone := &askedPhone{sayPhone{weeklyPhone: inner, keys: keys, shops: []string{"https://one.example.com/mcp"}}}
+	chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{in}}, {Cards: []weeklyThreadCard{result}}}}
+	cloud := &fakeTafsCloud{}
+	r, err := driveCoach(context.Background(), chat, cloud, phone, sayPlan{Say: "Compare my shops.", Fact: "They're mine.", GoOn: true}.chat(phone.shown, 2), "t1", noWait)
+	if err != nil || keys.signedIn != 1 || chat.answers["s1"] != signedIn || phone.yeses != 0 || len(r.Approvals) != 0 || !slices.Equal(r.Grants, []string{"g"}) {
+		t.Fatalf("signed in %d, answered %v, approvals %v (%d), to take away %v, %v", keys.signedIn, chat.answers, r.Approvals, phone.yeses, r.Grants, err)
+	}
+}
+
+// askedPhone is a phone whose connections were all asked for by this run's Coach.
+type askedPhone struct{ sayPhone }
+
+func (*askedPhone) Asked(context.Context, string) (bool, error) { return true, nil }
 
 // The plan's words stand for the shops' addresses, which are the run's to know: the first ones, each its own, by https.
 func TestAPlansShopsAreTheFirstOnesItWasGiven(t *testing.T) {
@@ -351,8 +376,8 @@ func TestAConnectionAlreadyThereIsCounted(t *testing.T) {
 }
 
 type fakeKeys struct {
-	grant testaccount.Grant
-	given int
+	grant           testaccount.Grant
+	given, signedIn int
 }
 
 func (*fakeKeys) Grants(context.Context) ([]testaccount.Grant, error) { return nil, nil }
@@ -361,6 +386,11 @@ func (f *fakeKeys) Grant(context.Context, string) (testaccount.Grant, error) { r
 func (f *fakeKeys) GiveKey(context.Context, testaccount.Grant) (string, error) {
 	f.given++
 	return "the key given on the phone: connected", nil
+}
+
+func (f *fakeKeys) ApproveAndSignIn(context.Context, testaccount.Grant) (string, error) {
+	f.signedIn++
+	return "signed in at the vendor, confirmed: listed", nil
 }
 
 type plainPhone struct {
