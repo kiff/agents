@@ -179,6 +179,9 @@ const (
 	ReasonReadFailed CheckReason = "read_failed"
 	// ReasonReadNotMade: KIFF didn't let the read through, or the tool answered with an error.
 	ReasonReadNotMade CheckReason = "read_not_made"
+	// ReasonNotLooked: KIFF decided the read and didn't make it, since the taf waits for its person's Start and KIFF
+	// isn't sure enough of this one to make it before that. Nobody knows yet how the app would answer.
+	ReasonNotLooked CheckReason = "not_looked"
 	// ReasonNotARead: the check's tool isn't a read through the gateway.
 	ReasonNotARead CheckReason = "not_a_read"
 	// ReasonNoTool: the agent has no tool by the check's name.
@@ -200,6 +203,9 @@ type CheckError struct {
 	// ("400 FAILED_PRECONDITION"); empty when the read never reached the app or the answer gives
 	// neither.
 	Vendor string
+	// App says the read went out and what answered was an error: the app's side refused it, whether or
+	// not it gave a status. Unset when KIFF held or refused the read, or it wasn't made.
+	App bool
 }
 
 func (e *CheckError) Error() string { return e.Err.Error() }

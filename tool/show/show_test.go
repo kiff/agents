@@ -695,6 +695,40 @@ func TestATimedTafKeepsItsCronWithNoCheck(t *testing.T) {
 	}
 }
 
+// A new taf looks once when it's set up. What it looks with is said, never guessed from a tool's name.
+func TestANewTafNamesItsFirstLook(t *testing.T) {
+	taf := func(extra, tools string) string {
+		return `{"type":"result","id":"n","text":"t","tools":[` + tools + `],"taf":{"agent":"a","name":"A","draft":"drf_01","kickoff":"Do it.",` + extra + `}}`
+	}
+	timed, chat, list := `"timed":true,"cron":"0 9 * * *"`, `"unscheduled":true`, `"c__list","m__send"`
+	check := `"cron":"0 9 * * *","check":{"tool":"c__list","cursor":"created"}`
+	for _, ok := range []string{
+		taf(timed+`,"look":{"tool":"c__list","arguments":{"max":1}}`, list),
+		taf(chat+`,"look":{"tool":"c__list"}`, list),
+		taf(chat+`,"look":{"none":true}`, `"m__send"`),
+		taf(check, list), // its check is its first look
+		taf(chat, ``),    // no app, nothing to look at
+	} {
+		if _, err := show.Parse(json.RawMessage(ok)); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for in, want := range map[string]string{
+		taf(timed, list):                                             "add taf.look",
+		taf(chat, list):                                              "add taf.look",
+		taf(chat+`,"look":{}`, list):                                 "taf.look.tool is the read",
+		taf(chat+`,"look":{"tool":"x__list"}`, list):                 "isn't among the result's tools",
+		taf(chat+`,"look":{"tool":"c__list","none":true}`, list):     "not both",
+		taf(chat+`,"look":{"tool":"c__list","arguments":[1]}`, list): "taf.look.arguments",
+		taf(check+`,"look":{"tool":"c__list"}`, list):                "a taf's check is its first look",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","look":{"none":true}}}`: "taf.look is for a new taf",
+	} {
+		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", in, err, want)
+		}
+	}
+}
+
 func fieldJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)

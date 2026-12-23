@@ -189,6 +189,15 @@ A check's read is asked before it's set, from the same list a firing reads with
   it with a version's check before that version goes live, so a version that
   moved a taf to another connection while its check kept the old read never
   goes live to fail at every firing.
+- **With `look: true` and `arguments?`** it makes that read too, once, through the
+  agent's own Card and without the model: a new taf's first look, so whoever set it
+  up hears whether its app answers. `{tool, looked: true}`, or `{tool, looked: false,
+  reason, refused?, vendor?}`: `reason` is one of the reasons above, `halted`, or `not_looked`
+  when KIFF doesn't make this read before the taf's Start, so nobody knows yet how the
+  app answers. `refused: true` says the read went out and an error came back, and
+  `vendor` which, when it gave one, such as `400 FAILED_PRECONDITION`.
+  What the app answered never comes back. A new taf's hand-over names the read
+  (`taf.look`), unless it has a check, which is that read.
 - **An update that sets a check to another read** (or moves the schedule to
   another agent) is refused the same way, a 409 `no_tool` or `not_a_read`, and
   the schedule stays as it was. One that keeps reading what it read is never

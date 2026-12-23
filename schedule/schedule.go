@@ -14,6 +14,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/kiff/agents/logsafe"
@@ -706,6 +707,19 @@ func (sv *Service) ToolChecked(ctx context.Context, tenant, agent, tool string) 
 	}
 	return err == nil, nil
 }
+
+// Look makes one read of the agent's, as a check does, and answers nil when the app answered it: never what it answered.
+// ErrNoLook when this service makes none; otherwise the read's own error (a *CheckError with why, ErrHalted, ErrSwitching).
+func (sv *Service) Look(ctx context.Context, tenant, agent, tool string, arguments json.RawMessage) error {
+	if sv.Probe == nil {
+		return ErrNoLook
+	}
+	_, err := sv.Probe(ctx, tenant, agent, Check{Tool: tool, Arguments: arguments})
+	return err
+}
+
+// ErrNoLook is Look's answer from a service that makes no read.
+var ErrNoLook = errors.New("schedule: no read is made here")
 
 // Put stores s and sets it to fire. Its agent must exist: schedules are
 // made only for live agents. One switched from off to on loses its
