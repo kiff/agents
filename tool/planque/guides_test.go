@@ -153,9 +153,9 @@ func TestASearchSaysWhoseWordTheAppIs(t *testing.T) {
 		tools string
 		want  bool
 	}{
-		"two apps":                         {`{"entry":"a@1","slug":"READ","state":"available"},{"entry":"b@1","slug":"GET","state":"available"}`, true},
-		"one app, two tools":               {`{"entry":"a@1","slug":"READ","state":"available"},{"entry":"a@1","slug":"FIND","state":"available"}`, false},
-		"the other can't be connected yet": {`{"entry":"a@1","slug":"READ","state":"available"},{"entry":"b@1","slug":"GET","state":"needs_setup"}`, false},
+		"two apps":                         {`{"entry":"a@1","slug":"READ","app_state":"available"},{"entry":"b@1","slug":"GET","app_state":"available"}`, true},
+		"one app, two tools":               {`{"entry":"a@1","slug":"READ","app_state":"available"},{"entry":"a@1","slug":"FIND","app_state":"available"}`, false},
+		"the other can't be connected yet": {`{"entry":"a@1","slug":"READ","app_state":"available"},{"entry":"b@1","slug":"GET","app_state":"needs_setup"}`, false},
 		"none":                             {``, false},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -74,7 +74,7 @@ func (t *Tool) withSearchGuides(ctx context.Context, raw []byte) []byte {
 	}
 	var tools []struct {
 		Entry string `json:"entry"`
-		State string `json:"state"`
+		State string `json:"app_state"`
 	}
 	if json.Unmarshal(answer["tools"], &tools) != nil {
 		return raw
