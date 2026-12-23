@@ -348,13 +348,18 @@ func TestTwoCardsOfOneTurnAreEachAnsweredOnce(t *testing.T) {
 		return c
 	}
 	first, second, result := cards("s1", "g1"), cards("s2", "g2"), card("result", "r1")
+	first.Seq, second.Seq = 3, 4
+	anew := first
+	anew.Seq = 9
 	both := weeklyThread{Said: coachAsks.Said, Cards: []weeklyThreadCard{first, second}}
-	again := weeklyThread{Said: append(slices.Clone(coachAsks.Said), weeklyLine{"agent", "That sign-in didn't finish. Once more."}), Cards: []weeklyThreadCard{first}}
+	saidMore := weeklyThread{Said: append(slices.Clone(coachAsks.Said), weeklyLine{"agent", "I'm waiting for you to sign in to both."}), Cards: []weeklyThreadCard{first, second}}
+	again := weeklyThread{Said: append(slices.Clone(coachAsks.Said), weeklyLine{"agent", "That sign-in didn't finish. Once more."}), Cards: []weeklyThreadCard{first, anew}}
 	for name, c := range map[string]struct {
 		threads []weeklyThread
 		signIns int
 	}{
 		"both open until both are answered":   {[]weeklyThread{both, both, both, {Cards: []weeklyThreadCard{result}}}, 2},
+		"Coach says more after the first":     {[]weeklyThread{both, saidMore, saidMore, {Cards: []weeklyThreadCard{result}}}, 2},
 		"the first asked again, after a word": {[]weeklyThread{both, both, again, {Cards: []weeklyThreadCard{result}}}, 3},
 	} {
 		g := testaccount.Grant{Digest: "d1"}
@@ -395,8 +400,8 @@ func TestACardWithNoButtonYetIsReadAgain(t *testing.T) {
 			t.Errorf("%s: read again %d times, approved %v, %v", name, r.Late, r.Approvals, err)
 		}
 	}
-	th, err := threadOf([]byte(`{"messages":[],"components":[{"session":"s","component":{"type":"approval","id":"a","signs":{"card":false,"takes":"none"}}},{"session":"s","component":{"type":"approval","id":"b","signs":{"card":true,"takes":"critical"}}}]}`))
-	if err != nil || len(th.Cards) != 2 || !th.Cards[0].NoButton || th.Cards[1].NoButton {
+	th, err := threadOf([]byte(`{"messages":[],"components":[{"session":"s","component":{"type":"approval","id":"a","signs":{"card":false,"takes":"none"}}},{"session":"s","run":"r7","seq":12,"component":{"type":"approval","id":"b","signs":{"card":true,"takes":"critical"}}}]}`))
+	if err != nil || len(th.Cards) != 2 || !th.Cards[0].NoButton || th.Cards[1].NoButton || th.Cards[1].showing() != "b r7 12" {
 		t.Errorf("the mark as tafs cloud serves it: %+v, %v", th.Cards, err)
 	}
 }
