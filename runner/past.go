@@ -69,6 +69,8 @@ type past struct {
 	// later is what was said in the chat after this run began, in messages of
 	// their own, for a run that goes on after a pause (LaterNote).
 	later string
+	// did is what the agent did in its other runs, for a person's chat (did).
+	did string
 }
 
 // prevEnd is where, in history (as history() gives it), the history of the
@@ -266,6 +268,7 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 		if follows != "" {
 			p.carried, p.carriedUnread = rn.carried(ctx, sess, follows, d)
 		}
+		p.did = rn.did(ctx, sess, current, tools)
 	}
 	return p, nil
 }
@@ -546,6 +549,9 @@ func state(ctx context.Context, tools []tool.Tool, shown []json.RawMessage) stri
 // own.
 func (p past) preface(ctx context.Context, tools []tool.Tool, now time.Time) []model.Block {
 	_, out := p.history()
+	if p.did != "" {
+		out = append(out, model.Block{Kind: model.Text, Text: p.did})
+	}
 	if s := state(ctx, tools, p.shown); s != "" {
 		out = append(out, model.Block{Kind: model.Text, Text: s})
 	}
