@@ -495,7 +495,9 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     as KIFF lists what a tool's calls do (`_meta["dev.kiff/does"]`, from the
     same record: `[{"fact": "lets_in", "by": ["folder_id"]}]`, `tool.Fact`).
     A call has a fact only when it sends one of the arguments in `by`, or
-    always without `by`. One with none that reaches a person goes as its Card
+    always without `by`. It also has it when the tool's own fields lack one
+    of them: a connection can rename an argument or fix it out of sight, and
+    then the call can't show it. One with none that reaches a person goes as its Card
     allows, in its place: a sheet made, a row added, which the run's next step
     needs. One that takes something out (`takes_out`) goes too, unless a call
     of the run already missed: then it's kept, and waits for the owner. A
