@@ -60,6 +60,9 @@ type weeklyKeyAndCard interface {
 // its card is then answered as an approval.
 type weeklySignsIn interface {
 	SignInTo(ctx context.Context, grant string) (ours bool, err error)
+	// OpensSignIn is whether approving grant opens such a sign-in, with the
+	// app's tools chosen after it.
+	OpensSignIn(ctx context.Context, grant string) (bool, error)
 }
 
 // signedIn is what the app answers a sign-in card once the person has signed in.
@@ -138,7 +141,13 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 		if len(shown) == 0 {
 			shown = names
 		}
-		if !sameTools(names, shown, names) || !job(tools) {
+		first := false
+		if at, can := phone.(weeklySignsIn); can && len(names) == 0 {
+			if first, err = at.OpensSignIn(ctx, c.Grant); err != nil {
+				return "", fmt.Errorf("the phone's read of the grant: %w", err)
+			}
+		}
+		if !first && (!sameTools(names, shown, names) || !job(tools)) {
 			return "", errMoreThanTheJob
 		}
 		card.ShownDigest, card.Tools = digest, names
