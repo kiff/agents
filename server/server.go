@@ -1396,6 +1396,10 @@ type checkToolBody struct {
 	// answers before anybody relies on it.
 	Look      bool            `json:"look"`
 	Arguments json.RawMessage `json:"arguments"`
+	// Items and Cursor are a check's, when the look is a check's read (schedule.Check): its answer then has to hold the
+	// check's list, so a check that could never find its work is known before anybody waits for it.
+	Items  string `json:"items"`
+	Cursor string `json:"cursor"`
 }
 
 // checkTool says whether the agent has a read named tool for a schedule's check, from the
@@ -1411,7 +1415,10 @@ func (s *Server) checkTool(ctx context.Context, c Caller, r *http.Request) (int,
 	dec := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		return 0, nil, bad("the body is {tool, look?, arguments?}: %v", err)
+		return 0, nil, bad("the body is {tool, look?, arguments?, items?, cursor?}: %v", err)
+	}
+	if !body.Look && body.Items+body.Cursor != "" {
+		return 0, nil, bad("items and cursor are a look's")
 	}
 	if args := bytes.TrimSpace(body.Arguments); len(args) > 0 && (!body.Look || args[0] != '{') {
 		return 0, nil, bad("arguments are the look's input, an object")
@@ -1435,7 +1442,7 @@ func (s *Server) checkTool(ctx context.Context, c Caller, r *http.Request) (int,
 		return http.StatusOK, map[string]any{"tool": t, "checked": false}, nil
 	}
 	if body.Look {
-		return http.StatusOK, looked(t, s.Schedules.Look(ctx, c.Tenant, id, t, body.Arguments)), nil
+		return http.StatusOK, looked(t, s.Schedules.Look(ctx, c.Tenant, id, schedule.Check{Tool: t, Arguments: body.Arguments, Items: body.Items, Cursor: body.Cursor})), nil
 	}
 	return http.StatusOK, map[string]any{"tool": t, "has": true}, nil
 }
@@ -1448,6 +1455,11 @@ func looked(tool string, err error) map[string]any {
 	case err == nil:
 	case errors.As(err, &ce):
 		out["reason"] = string(ce.Reason)
+		switch ce.Reason {
+		case schedule.ReasonNotJSON, schedule.ReasonNoItems, schedule.ReasonNotAList, schedule.ReasonNoCursor:
+			// The app answered: what's wrong is the check, in our own words and its fields' names.
+			out["check"] = strings.TrimPrefix(ce.Error(), "schedule: ")
+		}
 		if ce.App {
 			out["refused"] = true
 		}
