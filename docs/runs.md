@@ -731,6 +731,10 @@ for _, q := range r.Requirements {
   `KIFF held this call for the owner, who approved it. KIFF then sent it,
   once. The tool answered: …`, or that it was refused, expired or withdrawn
   and not sent.
+- In a chat, a message sent while a run waits starts a run of its own. When the
+  first one goes on, it reads after its results what was said there since: the
+  person's words and answers and the agent's, never a call, the newest within
+  `runner.CarriedTokens`. Without them it would ask again what they had answered.
 - Cancelling a paused run withdraws KIFF's held calls first
   (`server.Server.Withdraw`), records what became of each and sets `cancel`;
   it is then claimed again, records the outcomes and ends CANCELLED. A run

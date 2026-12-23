@@ -794,6 +794,9 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		// from the cache. What changed goes after the continuation's results.
 		a.Preface, a.Since = r.Paused.Preface, since(r.Paused.Preface, a.Preface)
 	}
+	if p.later != "" {
+		a.Since = append(a.Since, model.Block{Kind: model.Text, Text: p.later})
+	}
 	out, msgs, err := agent.Continue(loop, a, recording, history, r, held, emit)
 	out, err = x.more(loop, a, recording, msgs, out, err, emit)
 	return x.stop(ctx, recording, d.Keep, out, err)
