@@ -136,8 +136,10 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 	limit := int64(f.CapUSD * 1e6)
 	inWords := map[string]bool{} // the yes-or-no cards answered in the person's words
 	given := map[string]bool{}   // the cards answered, by their showing
+	// Answered, and still open while another card of the same turn waits: its answer is on its way, as the app says.
+	answered := func(c weeklyThreadCard) bool { return c.Card.Type != "result" && given[c.showing()] }
 	for r.Turns = 1; r.Turns <= f.MaxTurn; r.Turns++ {
-		th, late, err := signable(ctx, chat, session, wait)
+		th, late, err := signable(ctx, chat, session, answered, wait)
 		if err != nil {
 			return r, err
 		}
@@ -164,8 +166,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		}
 		acted := false
 		for _, c := range th.Cards {
-			// Answered, and still open while another card of the same turn waits: its answer is on its way, as the app says.
-			if !c.toRead(session) || c.Card.Type != "result" && given[c.showing()] {
+			if !c.toRead(session) || answered(c) {
 				continue
 			}
 			stale := false
@@ -320,13 +321,14 @@ func (th weeklyThread) unheard() bool {
 // again before it's tapped as it is: tafs cloud then answers it with no step.
 const buttonReads = 12
 
-// signable is the chat once Coach has stopped, and once no open approval is
-// still drawn without its button, and how many reads that took. A person can't
-// sign such a card either: the app reads the chat again, and the button comes.
-func signable(ctx context.Context, chat weeklyChat, session string, wait func(context.Context) error) (weeklyThread, int, error) {
+// signable is the chat once Coach has stopped, and once no approval the person
+// still has to answer is drawn without its button, and how many reads that
+// took. They can't sign such a card either: the app reads the chat again, and
+// the button comes. One they answered has none any more, and none is coming.
+func signable(ctx context.Context, chat weeklyChat, session string, answered func(weeklyThreadCard) bool, wait func(context.Context) error) (weeklyThread, int, error) {
 	th, err := settled(ctx, chat, session, wait)
 	for late := 0; ; late++ {
-		if err != nil || late >= buttonReads || !slices.ContainsFunc(th.Cards, func(c weeklyThreadCard) bool { return c.NoButton && c.toRead(session) }) {
+		if err != nil || late >= buttonReads || !slices.ContainsFunc(th.Cards, func(c weeklyThreadCard) bool { return c.NoButton && c.toRead(session) && !answered(c) }) {
 			return th, late, err
 		}
 		if err := wait(ctx); err != nil {
