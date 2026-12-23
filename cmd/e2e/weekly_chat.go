@@ -152,14 +152,15 @@ func threadOf(raw []byte) (weeklyThread, error) {
 		var extra struct {
 			Tools []string `json:"tools"`
 			Signs *struct {
-				Card bool `json:"card"`
+				Card  bool   `json:"card"`
+				Takes string `json:"takes"`
 			} `json:"signs"`
 		}
 		_ = json.Unmarshal(s.Component, &extra)
 		c.Tools = extra.Tools
 		if extra.Signs != nil {
 			card := extra.Signs.Card
-			c.Signs = &card
+			c.Signs, c.NoButton = &card, extra.Signs.Takes == "none"
 		}
 		c.Answered = len(s.Answer) > 0 && string(s.Answer) != "null"
 		var answer struct {

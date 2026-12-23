@@ -669,6 +669,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	fmt.Fprintln(private, "the chat with Coach:")
 	writeChat(private, r.Chat)
 	fmt.Fprintf(private, "tools: %s\n", strings.Join(toolNames(phone.tools), ", "))
+	if r.Late > 0 {
+		fmt.Fprintf(stdout, "  a card's button came late: the chat was read %d more time(s) for it\n", r.Late)
+	}
 	if n := len(r.TurnedDown); n > 0 {
 		fmt.Fprintf(stdout, "  FAILED AT THE TAP: %d card(s), before anything was signed; Coach was told why\n", n)
 		for _, why := range r.TurnedDown {

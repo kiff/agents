@@ -201,7 +201,7 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 		return "", errors.New("the ask isn't this card's: the phone signs nothing it can't rebuild")
 	}
 	if !stepMatchesMark(card.SignsCard, ask.Step) {
-		return "", errors.New("the ask's step isn't what the card drew")
+		return "", fmt.Errorf("the ask's step isn't what the card drew: card %q says it signs the Card: %t, and the ask's step is %q", c.ID, *card.SignsCard, ask.Step)
 	}
 	report := map[string]any{"session": c.Session}
 	switch ask.Step {
