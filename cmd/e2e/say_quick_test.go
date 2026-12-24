@@ -10,10 +10,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
+
+// lineIDShape is what tafs cloud takes as a line's id.
+var lineIDShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // quickCloud is tafs cloud and the files' storage, as far as a second line meets them.
 type quickCloud struct {
@@ -40,6 +44,11 @@ func (q *quickCloud) serve(t *testing.T) *httptest.Server {
 			q.lines, q.at = append(q.lines, m), append(q.at, time.Now())
 			if len(q.lines) == 1 {
 				fmt.Fprint(w, `{"session":"chat-1","new_session":true,"run":"run-1"}`)
+				return
+			}
+			// A line with no id of its own never joins: tafs cloud begins another run for it.
+			if id, _ := m["client_message_id"].(string); !lineIDShape.MatchString(id) || id == q.lines[0]["client_message_id"] {
+				fmt.Fprintf(w, `{"session":%q,"new_session":false,"run":"run-of-its-own"}`, q.session)
 				return
 			}
 			fmt.Fprintf(w, `{"session":%q,"new_session":false,"run":%q,"joined":true}`, q.session, q.run)

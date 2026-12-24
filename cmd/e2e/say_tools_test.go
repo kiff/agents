@@ -229,13 +229,28 @@ func TestCoachToolsAreTheContracts(t *testing.T) {
 }
 
 func TestChatsLeftWaitingAreSetAside(t *testing.T) {
-	var got string
-	c := &client{Base: "https://cloud.test", HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (int, string) {
-		got = r.Method + " " + r.URL.Path
-		return 200, `{"set_aside":["s1","s2"],"withdrawn":0}`
-	})}}
-	var out bytes.Buffer
-	if err := setCoachAside(context.Background(), c, &out); err != nil || got != "POST /v1/home/coach-waiting/set-aside" || !strings.Contains(out.String(), "2 chat(s)") {
-		t.Errorf("%v, %s, said %q", err, got, out.String())
+	for name, c := range map[string]struct {
+		answers []string
+		said    string
+		fails   bool
+	}{
+		"none":             {answers: []string{`{"set_aside":[]}`}},
+		"one read of them": {answers: []string{`{"set_aside":["s1","s2"]}`, `{"set_aside":[]}`}, said: "2 chat(s)"},
+		"more than a read": {answers: []string{`{"set_aside":["s1","s2"]}`, `{"set_aside":["s3"]}`, `{"set_aside":[]}`}, said: "3 chat(s)"},
+		"never at an end":  {answers: []string{`{"set_aside":["s1"]}`}, fails: true},
+	} {
+		n := 0
+		cl := &client{Base: "https://cloud.test", HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (int, string) {
+			if r.Method != http.MethodPost || r.URL.Path != "/v1/home/coach-waiting/set-aside" {
+				t.Errorf("%s: %s %s", name, r.Method, r.URL.Path)
+			}
+			a := c.answers[min(n, len(c.answers)-1)]
+			n++
+			return 200, a
+		})}}
+		var out bytes.Buffer
+		if err := setCoachAside(context.Background(), cl, &out); (err != nil) != c.fails || c.said == "" && out.Len() > 0 || !strings.Contains(out.String(), c.said) {
+			t.Errorf("%s: %v, said %q", name, err, out.String())
+		}
 	}
 }
