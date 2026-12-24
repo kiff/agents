@@ -954,11 +954,13 @@ func TestATafsQuestionWaitsAndIsShownOnlyWhereNamed(t *testing.T) {
 
 // Invariant: a change is handed over in whatever chat it was said in
 // Category: correctness
-// Attack: somebody changes a figure in the chat that made their taf; nothing there ever told the agent tafs's word for its job
-// Refused: the word isn't asked for, on the tool or by a refusal, and whatever the agent says in its place holds nothing up
-func TestAChangeIsHandedOverWhereTheTafWasMade(t *testing.T) {
-	for name, job := range map[string]string{"left out": ``, "its name in place of it": `"job":"Job deposits",`, "as tafs has it": `"job":"custom",`} {
-		r := call(t, `{"type":"result","id":"deposits-v2","taf":{"agent":"job-deposits-k3f9","name":"Job deposits",`+job+`"improves":"taf-0123456789abcdef0123","draft":"drf_02","note":"Asks past 100 in a day."},"text":"Ready to switch to."}`)
+// Attack: somebody asks for another figure in a new chat, or in the one that made their taf; nothing there told the agent tafs's
+// word for its job, nor its tafs id, and it has the name KIFF gave it
+// Refused: the word isn't asked for, on the tool or by a refusal, whatever stands in its place, and either name of the taf goes
+func TestAChangeIsHandedOverInAnyChat(t *testing.T) {
+	for name, said := range map[string]string{"no job, KIFF's name": `"improves":"job-deposits-k3f9"`, "its name for its job": `"job":"Job deposits","improves":"job-deposits-k3f9"`,
+		"from Improve": `"job":"custom","improves":"taf-0123456789abcdef0123"`} {
+		r := call(t, `{"type":"result","id":"deposits-v2","taf":{"agent":"job-deposits-k3f9","name":"Job deposits",`+said+`,"draft":"drf_02","note":"Asks past 100 in a day."},"text":"Ready to switch to."}`)
 		if r.IsError {
 			t.Errorf("%s: %s", name, r.Text)
 		}

@@ -136,7 +136,7 @@ type Taf struct {
 	// its Cards, which the owner confirms only when they switch to the
 	// version. An improvement that changes no Card has none.
 	Draft string `json:"draft,omitempty"`
-	// Improves is the tafs id of the taf this is the next version of.
+	// Improves is the taf this is the next version of, by its tafs id or its agent: tafs cloud finds it by either.
 	Improves string `json:"improves,omitempty"`
 	// Note says what changed, in the owner's language (an improvement).
 	Note string `json:"note,omitempty"`
@@ -647,7 +647,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"service":{"type":"string","description":"the vendor's host: its MCP server's, or its API's base"},` +
 			`"taf":{"type":"object","properties":{"agent":{"type":"string"},"name":{"type":"string"},` +
 			`"draft":{"type":"string","description":"the taf's KIFF draft id: confirmed by the owner for a new taf; an improvement's Card revision, confirmed at the switch"},` +
-			`"improves":{"type":"string","description":"the tafs id of the taf this is the next version of"},` +
+			`"improves":{"type":"string","description":"the taf this is the next version of: its tafs id, or its agent in KIFF"},` +
 			`"note":{"type":"string","description":"what changed, in the owner's language (an improvement)"},` +
 			`"notes":{"type":"string","description":"the taf's full new instructions from the owner (an improvement); omit to keep them"},` +
 			`"how":{"type":"string","description":"an improvement of a taf with its own job: its job's own instructions (the paragraph every run reads before the owner's, its sites included), rewritten in full when the change touches what they say; omit to keep them"},` +
@@ -1132,7 +1132,7 @@ func (c Component) check() error {
 				return err
 			}
 		} else {
-			// Whose job the taf has is tafs cloud's to know, by the taf: a chat that set it up was never told the word for it.
+			// Whose job the taf has is tafs cloud's to know, by the taf: a chat not opened from Improve was never told the word for it.
 			if c.Taf.Kickoff != "" || c.Taf.Instructions != "" || c.Taf.Cron != "" {
 				return fmt.Errorf("taf.kickoff, taf.instructions and taf.cron are for a new taf; an improvement changes its notes, and its job's own instructions as taf.how")
 			}
@@ -1200,7 +1200,7 @@ func (c Component) check() error {
 				return err
 			}
 			if !refPattern.MatchString(c.Taf.Improves) {
-				return fmt.Errorf("taf.improves is the tafs id of the taf it improves")
+				return fmt.Errorf("taf.improves is the taf it improves: its tafs id, or its agent in KIFF")
 			}
 			if c.Taf.Draft != "" && !refPattern.MatchString(c.Taf.Draft) {
 				return fmt.Errorf("taf.draft is the KIFF draft id revising the taf's Cards")
