@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/registry"
@@ -126,4 +127,37 @@ func TestNothingRunsWhileTheAgentSwitches(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.start(server.Start{Input: "after the switch"})
+}
+
+// A switch nobody has a Card to confirm for, left halfway, holds the agent for
+// registry.SwitchHalfway and no longer: its scheduled runs start again, and a
+// paused one goes on, though nobody looked at the agent.
+func TestAPlainSwitchLeftHalfwayStopsHoldingTheAgent(t *testing.T) {
+	f := newFixture(t, use("c1", "stripe_refund", `{"order":42}`), say("Waiting for approval."), say("Refunded."))
+	paused := f.pause(f.start(server.Start{Input: "refund order 42"}))
+	f.answer(paused)
+	if _, err := f.agents.PutVersion(ctx, registrytest.Definition("t1", "rae"), registry.Version{Draft: "drf_1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.agents.BeginSwitch(ctx, "t1", "rae", registry.Switching{N: 2, Draft: "drf_1", Plain: true, At: f.clock.now()}); err != nil {
+		t.Fatal(err)
+	}
+	morning := server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Input: "go", Source: "morning"}
+	f.clock.add(registry.SwitchHalfway - time.Second)
+	if _, err := f.r.Start(ctx, morning); !errors.Is(err, registry.ErrSwitching) {
+		t.Fatalf("a scheduled run started in the middle of a switch: %v", err)
+	}
+	f.clock.add(time.Second)
+	if err := f.r.Startable(ctx, "t1", "rae"); err != nil {
+		t.Fatalf("a schedule's check is still held: %v", err)
+	}
+	if r, err := f.r.Start(ctx, morning); err != nil || r.AgentVersion != 1 {
+		t.Fatalf("a scheduled run past it = version %d, %v; want the live version's", r.AgentVersion, err)
+	}
+	f.r.Collect = func(_ context.Context, _ agent.Agent, held []run.Requirement) ([]agent.ToolResultBody, error) {
+		return []agent.ToolResultBody{{CallID: held[0].CallID, Tool: held[0].Tool, Result: tool.Result{Text: "refunded"}}}, nil
+	}
+	if got, err := f.r.Execute(ctx, "t1", paused.ID, nil); err != nil || got.Status != run.Completed {
+		t.Fatalf("the paused run past it = %+v, %v; want it carried on", got, err)
+	}
 }

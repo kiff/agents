@@ -53,7 +53,7 @@ func (s *Server) listVersions(ctx context.Context, c Caller, r *http.Request) (i
 		vs[i] = vs[i].Author()
 	}
 	out := map[string]any{"versions": vs}
-	sw, on, err := s.Agents.Switching(ctx, c.Tenant, r.PathValue("id"))
+	sw, on, err := registry.SwitchUnderWay(ctx, s.Agents, c.Tenant, r.PathValue("id"), s.now())
 	if err != nil {
 		return 0, nil, err
 	}
@@ -134,6 +134,8 @@ const MaxVersionCards = 50
 
 // switchVersion makes version n live, forward or back, and ends a switch to
 // n under way. While the agent switches to another version, ErrSwitching.
+// With no switch under way (it was never begun, or it lapsed and runs began
+// since), it's held to what beginning one is: a run in the way is a 409.
 // With cards, it records the Cards version n runs under, so going back to it
 // can restore them.
 func (s *Server) switchVersion(ctx context.Context, c Caller, r *http.Request) (int, any, error) {
@@ -160,12 +162,28 @@ func (s *Server) switchVersion(ctx context.Context, c Caller, r *http.Request) (
 		}
 	}
 	id := r.PathValue("id")
-	sw, on, err := s.Agents.Switching(ctx, c.Tenant, id)
+	sw, on, err := registry.SwitchUnderWay(ctx, s.Agents, c.Tenant, id, s.now())
 	if err != nil {
 		return 0, nil, err
 	}
 	if on && sw.N != n {
 		return 0, nil, registry.ErrSwitching
+	}
+	if !on {
+		v, err := s.version(ctx, c.Tenant, id, n)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !v.Live {
+			_, blocking, err := s.beginSwitch(ctx, c.Tenant, id, v, "")
+			if err != nil {
+				return 0, nil, err
+			}
+			if len(blocking) > 0 {
+				return runsInTheWay(blocking)
+			}
+			on = true
+		}
 	}
 	// The Cards first: a failed record leaves nothing switched, and a retry
 	// finds the switch as it was, not version n live with its mark kept.
@@ -219,20 +237,21 @@ func (s *Server) pendingVersion(ctx context.Context, c Caller, r *http.Request) 
 		return 0, nil, err
 	}
 	id := r.PathValue("id")
-	vs, err := s.Agents.Versions(ctx, c.Tenant, id)
+	v, err := s.version(ctx, c.Tenant, id, n)
 	if err != nil {
 		return 0, nil, err
 	}
-	i := slices.IndexFunc(vs, func(v registry.Version) bool { return v.N == n })
-	if i < 0 {
-		return 0, nil, registry.ErrNoVersion
-	}
-	if vs[i].Live {
+	if v.Live {
 		return 0, nil, conflict("version_live", "that version is live already")
 	}
 	if body.Replace {
 		if body.Draft == "" {
 			return 0, nil, bad("replace names the draft the switch waits for instead")
+		}
+		if _, on, err := registry.SwitchUnderWay(ctx, s.Agents, c.Tenant, id, s.now()); err != nil {
+			return 0, nil, err
+		} else if !on {
+			return 0, nil, registry.ErrNoSwitch
 		}
 		sw, err := s.Agents.SwitchDraft(ctx, c.Tenant, id, n, body.Draft)
 		if err != nil {
@@ -240,21 +259,49 @@ func (s *Server) pendingVersion(ctx context.Context, c Caller, r *http.Request) 
 		}
 		return http.StatusOK, map[string]any{"switching": sw}, nil
 	}
-	draft := body.Draft
-	if draft == "" {
-		draft = vs[i].Draft
-	}
-	at := s.now().UTC()
-	sw, err := s.Agents.BeginSwitch(ctx, c.Tenant, id, registry.Switching{N: n, Draft: draft, At: at})
+	sw, blocking, err := s.beginSwitch(ctx, c.Tenant, id, v, body.Draft)
 	if err != nil {
 		return 0, nil, err
+	}
+	if len(blocking) > 0 {
+		return runsInTheWay(blocking)
+	}
+	return http.StatusOK, map[string]any{"switching": sw}, nil
+}
+
+// version is the agent's version n, or registry.ErrNoVersion.
+func (s *Server) version(ctx context.Context, tenant, id string, n int) (registry.Version, error) {
+	vs, err := s.Agents.Versions(ctx, tenant, id)
+	if err != nil {
+		return registry.Version{}, err
+	}
+	i := slices.IndexFunc(vs, func(v registry.Version) bool { return v.N == n })
+	if i < 0 {
+		return registry.Version{}, registry.ErrNoVersion
+	}
+	return vs[i], nil
+}
+
+// beginSwitch marks the agent as switching to v, unless a run of it is going
+// or waiting: those are returned, and the mark is taken back. draft is the
+// one that waits for its confirmation; without one the switch is plain, and
+// lapses by itself (registry.SwitchHalfway).
+func (s *Server) beginSwitch(ctx context.Context, tenant, id string, v registry.Version, draft string) (registry.Switching, []map[string]any, error) {
+	at := s.now().UTC()
+	begin := registry.Switching{N: v.N, Draft: draft, At: at}
+	if draft == "" {
+		begin.Draft, begin.Plain = v.Draft, true
+	}
+	sw, err := s.Agents.BeginSwitch(ctx, tenant, id, begin)
+	if err != nil {
+		return registry.Switching{}, nil, err
 	}
 	// Read once the mark is stored, every run of the agent (a switch is
 	// rare): one claimed before the mark is seen here, however old, and one
 	// claimed after sees the mark (runner.Execute).
-	runs, err := s.Runs.List(ctx, c.Tenant, id, 0)
+	runs, err := s.Runs.List(ctx, tenant, id, 0)
 	if err != nil {
-		return 0, nil, err
+		return registry.Switching{}, nil, err
 	}
 	var blocking []map[string]any
 	for _, rn := range runs {
@@ -262,20 +309,21 @@ func (s *Server) pendingVersion(ctx context.Context, c Caller, r *http.Request) 
 			blocking = append(blocking, map[string]any{"id": rn.ID, "session": rn.Session, "status": rn.Status, "trigger": rn.Trigger})
 		}
 	}
-	if len(blocking) > 0 {
-		if sw.At.Equal(at) { // this request's mark: take it back
-			if err := s.Agents.EndSwitch(ctx, c.Tenant, id); err != nil {
-				return 0, nil, err
-			}
+	if len(blocking) > 0 && sw.At.Equal(at) { // this request's mark: take it back
+		if err := s.Agents.EndSwitch(ctx, tenant, id); err != nil {
+			return registry.Switching{}, nil, err
 		}
-		// The runs in the way, so the caller can offer to stop them (kiff/tafs#206).
-		return http.StatusConflict, map[string]any{
-			"error":    "runs_in_the_way",
-			"message":  "a run of this agent is going or waiting on its owner: answer it, stop it or let it finish, then switch",
-			"blocking": blocking,
-		}, nil
 	}
-	return http.StatusOK, map[string]any{"switching": sw}, nil
+	return sw, blocking, nil
+}
+
+// runsInTheWay names them, so the caller can offer to stop them (kiff/tafs#206).
+func runsInTheWay(blocking []map[string]any) (int, any, error) {
+	return http.StatusConflict, map[string]any{
+		"error":    "runs_in_the_way",
+		"message":  "a run of this agent is going or waiting on its owner: answer it, stop it or let it finish, then switch",
+		"blocking": blocking,
+	}, nil
 }
 
 // cancelSwitch drops a switch under way: the live version stays, and the
@@ -285,7 +333,7 @@ func (s *Server) cancelSwitch(ctx context.Context, c Caller, r *http.Request) (i
 	if _, err := s.Agents.Get(ctx, c.Tenant, id); err != nil {
 		return 0, nil, err
 	}
-	_, on, err := s.Agents.Switching(ctx, c.Tenant, id)
+	_, on, err := registry.SwitchUnderWay(ctx, s.Agents, c.Tenant, id, s.now())
 	if err != nil {
 		return 0, nil, err
 	}
@@ -380,7 +428,7 @@ func (s *Server) startTrial(w http.ResponseWriter, r *http.Request) {
 	// While a switch to n waits, its draft is the one KIFF will confirm (the
 	// Cards drafted again, or restored): the trial asks about that one.
 	draft := vs[i].Draft
-	sw, on, err := s.Agents.Switching(ctx, c.Tenant, id)
+	sw, on, err := registry.SwitchUnderWay(ctx, s.Agents, c.Tenant, id, s.now())
 	if err != nil {
 		s.fail(w, r, err)
 		return

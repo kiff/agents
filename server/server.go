@@ -628,7 +628,7 @@ func (s *Server) putAgent(ctx context.Context, c Caller, r *http.Request) (int, 
 	}
 	// A switch under way waits for its own version (kiff/tafs#107): nothing
 	// else replaces the definition meanwhile, an upgrade included.
-	if _, on, err := s.Agents.Switching(ctx, c.Tenant, d.ID); err != nil {
+	if _, on, err := registry.SwitchUnderWay(ctx, s.Agents, c.Tenant, d.ID, s.now()); err != nil {
 		return 0, nil, err
 	} else if on {
 		return 0, nil, registry.ErrSwitching
