@@ -205,23 +205,34 @@ func takeCoachTools(ctx context.Context, kiff kiffDoer, out io.Writer) error {
 }
 
 // setCoachAside ends the chats with Coach that earlier runs left waiting for an answer, as "Set all aside" does in the apps: a
-// new person has none, and while one waits tafs cloud doesn't offer Coach's tools.
+// new person has none, and while one waits tafs cloud doesn't offer Coach's tools. One press takes what one read of the
+// account's paused runs shows, a hundred at most, so it's pressed until nothing is left.
 func setCoachAside(ctx context.Context, cloud *client, out io.Writer) error {
-	var l struct {
-		Aside []string `json:"set_aside"`
+	n := 0
+	for range setAsidePresses {
+		var l struct {
+			Aside []string `json:"set_aside"`
+		}
+		a, err := cloud.Do(ctx, http.MethodPost, "/v1/home/coach-waiting/set-aside", map[string]any{})
+		if err == nil {
+			err = a.Err()
+		}
+		if err == nil {
+			err = json.Unmarshal([]byte(a.Raw), &l)
+		}
+		if err != nil {
+			return fmt.Errorf("the chats that earlier runs left waiting couldn't be set aside: %w", err)
+		}
+		if len(l.Aside) == 0 {
+			if n > 0 {
+				fmt.Fprintf(out, "  %d chat(s) with Coach that earlier runs left waiting: set aside\n", n)
+			}
+			return nil
+		}
+		n += len(l.Aside)
 	}
-	a, err := cloud.Do(ctx, http.MethodPost, "/v1/home/coach-waiting/set-aside", map[string]any{})
-	if err == nil {
-		err = a.Err()
-	}
-	if err == nil {
-		err = json.Unmarshal([]byte(a.Raw), &l)
-	}
-	if err != nil {
-		return fmt.Errorf("the chats that earlier runs left waiting couldn't be set aside: %w", err)
-	}
-	if n := len(l.Aside); n > 0 {
-		fmt.Fprintf(out, "  %d chat(s) with Coach that earlier runs left waiting: set aside\n", n)
-	}
-	return nil
+	return fmt.Errorf("chats with Coach still wait after %d were set aside", n)
 }
+
+// setAsidePresses is how often "Set all aside" is pressed before a run gives up.
+const setAsidePresses = 10
