@@ -307,6 +307,99 @@ func TestLiveRecordsTheCardsAVersionRunsUnder(t *testing.T) {
 }
 
 // failingCards is a registry whose SetCards fails.
+// A switch begun with no draft has no Card for anyone to confirm: its other
+// half comes at once or not at all. Left halfway it's over after
+// registry.SwitchHalfway, though nobody comes back to it, and going live after
+// that is held to the runs that began meanwhile.
+func TestAPlainSwitchLeftHalfwayIsOver(t *testing.T) {
+	f := newRunFixture(t)
+	clock := now
+	f.server.Now = func() time.Time { return clock }
+	f.putAgent("t1", "payouts")
+	for _, note := range []string{"two", "three"} {
+		v := agentBody("payouts")
+		v.Instructions = note
+		code, body := f.do("t1", "POST", "/agents/payouts/versions", map[string]any{"definition": v, "note": note, "draft": "drf_" + note})
+		f.want(200, code, body, "put version")
+	}
+	switching := func() any {
+		t.Helper()
+		code, body := f.do("t1", "GET", "/agents/payouts/versions", nil)
+		f.want(200, code, body, "versions")
+		return body["switching"]
+	}
+	begin := func(body map[string]any) map[string]any {
+		t.Helper()
+		code, got := f.do("t1", "POST", "/agents/payouts/versions/2/pending", body)
+		f.want(200, code, got, "pending")
+		return got["switching"].(map[string]any)
+	}
+
+	if sw := begin(map[string]any{}); sw["plain"] != true || sw["draft"] != "drf_two" {
+		t.Fatalf("begun with no draft: %v, want it plain, with the version's own draft", sw)
+	}
+	clock = now.Add(registry.SwitchHalfway - time.Second)
+	if switching() == nil {
+		t.Fatal("over before its time")
+	}
+	clock = now.Add(registry.SwitchHalfway)
+	if sw := switching(); sw != nil {
+		t.Fatalf("still switching: %v", sw)
+	}
+	code, body := f.do("t1", "POST", "/agents/payouts/versions/2/pending", map[string]any{"draft": "drf_b", "replace": true})
+	if code != 409 {
+		t.Fatalf("a draft for a switch that's over = %d %v, want 409", code, body)
+	}
+	code, body = f.do("t1", "PUT", "/agents/payouts", agentBody("payouts"))
+	f.want(200, code, body, "an upgrade past it")
+
+	// Its other half comes late: a run that began since is in the way, and nothing is left behind.
+	code, body = f.do("t1", "POST", "/agents/payouts/runs", map[string]any{"input": "Pay", "background": true})
+	f.want(202, code, body, "start run")
+	going := body["id"].(string)
+	code, body = f.do("t1", "POST", "/agents/payouts/versions/2/live", nil)
+	if b, _ := body["blocking"].([]any); code != 409 || body["error"] != "runs_in_the_way" || len(b) != 1 || b[0].(map[string]any)["id"] != going {
+		t.Fatalf("live with a run going = %d %v, want 409 naming %s", code, body, going)
+	}
+	if _, b := f.do("t1", "GET", "/agents/payouts", nil); b["instructions"] == "two" {
+		t.Fatal("a refused version went live")
+	}
+	// The live version again, its Cards recorded late, changes nothing for that run.
+	live := f.live("payouts")
+	code, body = f.do("t1", "POST", fmt.Sprintf("/agents/payouts/versions/%d/live", live), nil)
+	f.want(200, code, body, "the live version's own live")
+	if err := f.runs.Delete(ctx, "t1", going); err != nil {
+		t.Fatal(err)
+	}
+	code, body = f.do("t1", "POST", "/agents/payouts/versions/2/live", nil)
+	f.want(200, code, body, "live")
+	if sw := switching(); sw != nil || f.live("payouts") != 2 {
+		t.Fatalf("after live: version %d, switching %v", f.live("payouts"), sw)
+	}
+
+	// One that waits for a Card stands as long as its owner takes.
+	code, body = f.do("t1", "POST", "/agents/payouts/versions/3/pending", map[string]any{"draft": "drf_three"})
+	f.want(200, code, body, "pending 3")
+	clock = clock.Add(48 * time.Hour)
+	if sw, _ := switching().(map[string]any); sw["n"] != float64(3) || sw["plain"] != nil {
+		t.Fatalf("two days on: %v, want version 3 still waiting", sw)
+	}
+}
+
+// live is the agent's live version's number.
+func (f *runFixture) live(id string) int {
+	f.t.Helper()
+	code, body := f.do("t1", "GET", "/agents/"+id+"/versions", nil)
+	f.want(200, code, body, "versions")
+	for _, v := range body["versions"].([]any) {
+		if v := v.(map[string]any); v["live"] == true {
+			return int(v["n"].(float64))
+		}
+	}
+	f.t.Fatal("no version is live")
+	return 0
+}
+
 type failingCards struct{ registry.Agents }
 
 func (failingCards) SetCards(context.Context, string, string, int, []registry.CardRevision) error {

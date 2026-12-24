@@ -962,10 +962,14 @@ func TestARequestReusesASignIn(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet { // which kind of connection the sign-in is of
+			w.Write([]byte(`{"id":"grt_9","status":"connected","entry":"https://mcp.stripe.com"}`))
+			return
+		}
 		var b map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		bodies = append(bodies, map[string]any{"path": r.URL.Path, "body": b})
-		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"id":"grt_10","status":"pending","text":"You're already signed in: no second sign-in.","request":{}}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -987,6 +991,41 @@ func TestARequestReusesASignIn(t *testing.T) {
 	}
 	if len(bodies) != 1 {
 		t.Fatalf("a refused request reached planque: %v", bodies)
+	}
+}
+
+// A managed app's sign-in is taken first and its tools set after: asked for together, both are done in the one call, and where
+// the tools don't go in, the answer names the connection that was made, so it's never asked for twice.
+func TestAManagedSignInIsReusedWithItsToolsInOneCall(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		var seen []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet:
+				w.Write([]byte(`{"id":"grt_9","status":"connected","entry":"connector:composio:outlook"}`))
+				return
+			case strings.HasSuffix(r.URL.Path, "/tools") && refused:
+				w.WriteHeader(http.StatusBadRequest)
+				w.Write([]byte(`{"error":"Outlook lists no tool named OUTLOOK_NOTHING","code":"coach_request"}`))
+			case strings.HasSuffix(r.URL.Path, "/tools"):
+				w.Write([]byte(`{"id":"grt_10","status":"pending","declared":true}`))
+			default:
+				w.Write([]byte(`{"id":"grt_10","status":"listed"}`))
+			}
+			seen = append(seen, r.URL.Path+" "+string(b))
+		}))
+		t.Cleanup(srv.Close)
+		tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+		text, isErr := call(t, tl, `{"action":"request","reuse":"grt_9","agent":"mails-a1","taf_name":"Mails","tools":[{"tool":"OUTLOOK_LIST","title":"List mails"}],"profile":{"v":"kiff.profile.v1"}}`)
+		if isErr != refused || len(seen) != 2 || !strings.HasPrefix(seen[0], "/v1/accounts/tnt_1/grants {") || !strings.Contains(seen[0], `"tools":[]`) || !strings.Contains(seen[0], `"agent_name":"Mails"`) ||
+			!strings.HasPrefix(seen[1], "/v1/accounts/tnt_1/grants/grt_10/tools ") || !strings.Contains(seen[1], "OUTLOOK_LIST") || !strings.Contains(seen[1], "kiff.profile.v1") {
+			t.Fatalf("refused %v: %q %v, sent %q", refused, text, isErr, seen)
+		}
+		if refused && (!strings.Contains(text, "grt_10") || !strings.Contains(text, "lists no tool named OUTLOOK_NOTHING")) || !refused && (!strings.Contains(text, `"agent":"mails-a1"`) || !strings.Contains(text, `"declared":true`)) {
+			t.Errorf("refused %v: says %q", refused, text)
+		}
 	}
 }
 

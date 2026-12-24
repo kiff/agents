@@ -496,6 +496,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				return tool.Result{Text: "reuse is a connected grant's id, as grants lists it", IsError: true}, nil
 			}
 			ask = map[string]any{"reuse": in.Reuse, "agent": agent, "tools": tools}
+			if !connectFirst && t.managed(ctx, in.Reuse) {
+				return t.reuseManaged(ctx, in.Reuse, agent, tafName(in.TafName), tools, in.Profile)
+			}
 		}
 		if byKey {
 			// planque reads the description into a snapshot the owner approves,
@@ -1097,6 +1100,53 @@ func (t *Tool) grant(ctx context.Context, method, path string, body []byte) (too
 	g.Next = nextStep(raw)
 	b, _ := json.Marshal(g)
 	return tool.Result{Text: string(b)}, nil
+}
+
+// managed is whether a connection is through planque's managed connector, whose sign-in is used again before its tools are set.
+func (t *Tool) managed(ctx context.Context, grant string) bool {
+	raw, refused, err := t.do(ctx, http.MethodGet, "/v1/accounts/"+url.PathEscape(t.tenant)+"/grants/"+url.PathEscape(grant), nil)
+	var g struct {
+		Entry string `json:"entry"`
+	}
+	return err == nil && refused == nil && json.Unmarshal(raw, &g) == nil && strings.HasPrefix(g.Entry, "connector:")
+}
+
+// reuseManaged is a request with tools on a managed app's sign-in: planque takes the sign-in first and its tools after, so both
+// are asked here, and whoever asked for them together isn't sent back to ask twice.
+func (t *Tool) reuseManaged(ctx context.Context, reuse, agent, name string, tools, prof json.RawMessage) (tool.Result, error) {
+	ask := map[string]any{"reuse": reuse, "agent": agent, "tools": []any{}}
+	if name != "" {
+		ask["agent_name"] = name
+	}
+	body, _ := json.Marshal(withSession(ctx, ask))
+	grants := "/v1/accounts/" + url.PathEscape(t.tenant) + "/grants"
+	res, err := t.grant(ctx, http.MethodPost, grants, body)
+	if err != nil || res.IsError {
+		return res, err
+	}
+	var g grantView
+	if json.Unmarshal([]byte(res.Text), &g) != nil || g.ID == "" {
+		return res, nil
+	}
+	set := map[string]any{"tools": tools}
+	if len(prof) > 0 && prof[0] == '{' {
+		set["profile"] = prof
+	}
+	body, _ = json.Marshal(set)
+	res, err = t.grant(ctx, http.MethodPost, grants+"/"+url.PathEscape(g.ID)+"/tools", body)
+	if err != nil {
+		return res, err
+	}
+	if res.IsError {
+		res.Text = "The sign-in is on the taf's connection " + g.ID + ", for agent " + agent + ", and its tools aren't set: " + res.Text + " Set them with tools {grant: \"" + g.ID + "\", tools}; don't request it again."
+		return res, nil
+	}
+	if json.Unmarshal([]byte(res.Text), &g) == nil {
+		g.Agent = agent
+		b, _ := json.Marshal(g)
+		res.Text = string(b)
+	}
+	return res, nil
 }
 
 // read answers with the vendor's own answer to a setup_reads read, through

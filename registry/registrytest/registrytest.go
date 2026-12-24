@@ -380,6 +380,46 @@ func switching(t *testing.T, newStore func(t *testing.T) registry.Agents) {
 		}
 	})
 
+	t.Run("APlainSwitchLapses", func(t *testing.T) {
+		s := newStore(t)
+		if err := s.Put(ctx, Definition("t1", "refunds")); err != nil {
+			t.Fatal(err)
+		}
+		late := at.Add(registry.SwitchHalfway)
+		underWay := func(now time.Time) bool {
+			t.Helper()
+			_, on, err := registry.SwitchUnderWay(ctx, s, "t1", "refunds", now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return on
+		}
+		if _, err := s.BeginSwitch(ctx, "t1", "refunds", registry.Switching{N: 2, Draft: "drf_2", Plain: true, At: at}); err != nil {
+			t.Fatal(err)
+		}
+		if !underWay(late.Add(-time.Second)) || underWay(late) {
+			t.Fatalf("a plain switch holds for %v, and no longer", registry.SwitchHalfway)
+		}
+		if other, err := s.BeginSwitch(ctx, "t1", "refunds", registry.Switching{N: 3, At: late.Add(-time.Second)}); !errors.Is(err, registry.ErrSwitching) || other.N != 2 {
+			t.Fatalf("BeginSwitch before it lapses = %+v, %v; want ErrSwitching with the mark", other, err)
+		}
+		// Lapsed, it's written over: by another version's switch, or by its own begun again.
+		if sw, err := s.BeginSwitch(ctx, "t1", "refunds", registry.Switching{N: 3, Plain: true, At: late}); err != nil || sw.N != 3 || !sw.At.Equal(late) {
+			t.Fatalf("BeginSwitch over a lapsed one = %+v, %v; want version 3's", sw, err)
+		}
+		later := late.Add(registry.SwitchHalfway)
+		if sw, err := s.BeginSwitch(ctx, "t1", "refunds", registry.Switching{N: 3, Plain: true, At: later}); err != nil || !sw.At.Equal(later) {
+			t.Fatalf("the same switch begun again after it lapsed = %+v, %v; want begun at %v", sw, err, later)
+		}
+		// Waiting for a Card from here on, it stands until it's done or dropped.
+		if sw, err := s.SwitchDraft(ctx, "t1", "refunds", 3, "drf_3"); err != nil || sw.Plain {
+			t.Fatalf("SwitchDraft = %+v, %v; want it to wait for the draft", sw, err)
+		}
+		if !underWay(later.Add(48 * time.Hour)) {
+			t.Fatal("a switch that waits for a Card's confirmation lapsed")
+		}
+	})
+
 	t.Run("DeleteEndsTheSwitch", func(t *testing.T) {
 		s := newStore(t)
 		if err := s.Put(ctx, Definition("t1", "refunds")); err != nil {

@@ -307,7 +307,8 @@ func (a *Agents) Delete(ctx context.Context, tenant, id string) error {
 }
 
 // BeginSwitch writes the mark only when none is stored, in one conditional
-// write, so two switches can't both begin; one for the same version is kept.
+// write, so two switches can't both begin; one for the same version is kept,
+// and a lapsed one is written over, only while it's still the one read.
 func (a *Agents) BeginSwitch(ctx context.Context, tenant, id string, sw registry.Switching) (registry.Switching, error) {
 	if _, err := a.Get(ctx, tenant, id); err != nil {
 		return registry.Switching{}, err
@@ -325,12 +326,20 @@ func (a *Agents) BeginSwitch(ctx context.Context, tenant, id string, sw registry
 	if !errors.As(err, &failed) {
 		return sw, err
 	}
-	was, ok, err := a.Switching(ctx, tenant, id)
+	was, stored, ok, err := a.switching(ctx, tenant, id)
 	switch {
 	case err != nil:
 		return registry.Switching{}, err
 	case !ok: // ended meanwhile: begin again
 		return a.BeginSwitch(ctx, tenant, id, sw)
+	case was.Lapsed(sw.At):
+		_, err = a.db.PutItem(ctx, &ddb.PutItemInput{TableName: &a.table, Item: item,
+			ConditionExpression:       aws.String("sw = :was"),
+			ExpressionAttributeValues: map[string]types.AttributeValue{":was": s(stored)}})
+		if errors.As(err, &failed) { // another began or ended meanwhile
+			return a.BeginSwitch(ctx, tenant, id, sw)
+		}
+		return sw, err
 	case was.N != sw.N:
 		return was, registry.ErrSwitching
 	}
@@ -356,7 +365,7 @@ func (a *Agents) SwitchDraft(ctx context.Context, tenant, id string, n int, draf
 		if sw.N != n {
 			return registry.Switching{}, registry.ErrNoSwitch
 		}
-		sw.Draft = draft
+		sw.Draft, sw.Plain = draft, false
 		b, err := json.Marshal(sw)
 		if err != nil {
 			return registry.Switching{}, err
@@ -375,15 +384,23 @@ func (a *Agents) SwitchDraft(ctx context.Context, tenant, id string, n int, draf
 }
 
 func (a *Agents) Switching(ctx context.Context, tenant, id string) (registry.Switching, bool, error) {
+	sw, _, ok, err := a.switching(ctx, tenant, id)
+	return sw, ok, err
+}
+
+// switching is the agent's mark, and the text it's stored as, for a write
+// that holds only while it's still that one.
+func (a *Agents) switching(ctx context.Context, tenant, id string) (registry.Switching, string, bool, error) {
 	out, err := a.db.GetItem(ctx, &ddb.GetItemInput{TableName: &a.table, Key: pkey(switchPK(tenant), id), ConsistentRead: aws.Bool(true)})
 	if err != nil || out.Item == nil {
-		return registry.Switching{}, false, err
+		return registry.Switching{}, "", false, err
 	}
+	stored := getS(out.Item, "sw")
 	var sw registry.Switching
-	if err := json.Unmarshal([]byte(getS(out.Item, "sw")), &sw); err != nil {
-		return registry.Switching{}, false, fmt.Errorf("dynamodb: switch of %q: %w", id, err)
+	if err := json.Unmarshal([]byte(stored), &sw); err != nil {
+		return registry.Switching{}, "", false, fmt.Errorf("dynamodb: switch of %q: %w", id, err)
 	}
-	return sw, true, nil
+	return sw, stored, true, nil
 }
 
 func (a *Agents) EndSwitch(ctx context.Context, tenant, id string) error {
