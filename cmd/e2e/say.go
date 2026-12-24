@@ -63,10 +63,11 @@ type sayPlan struct {
 	// MayDecline says that a request in Then may rightly end with no call, such as one that isn't the taf's job. Without it,
 	// a request KIFF recorded no call for fails the run.
 	MayDecline bool `json:"may_decline"`
-	// Change is what the person then tells Coach to change about the taf at work, in a chat of its own, where they approve
-	// what comes of it. After are the requests made to the taf once it's changed, each in its own chat.
-	Change string   `json:"change"`
-	After  []string `json:"after"`
+	// Change is what the person then tells Coach to change about the taf at work, and they sign what comes of it. ChangeIn is
+	// where they say it: a new chat, or "improve" or "setup" (say_switch.go). After are the requests made to the taf once it's changed, each in its own chat.
+	Change   string   `json:"change"`
+	ChangeIn string   `json:"change_in"`
+	After    []string `json:"after"`
 }
 
 // chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
@@ -108,6 +109,9 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if len(p.After) > 0 && p.Change == "" {
 		return p, errors.New("-say: after is what's asked once the taf has changed, and nothing changes it")
+	}
+	if p.ChangeIn != inNewChat && (p.Change == "" || p.ChangeIn != inImprove && p.ChangeIn != inSetup) {
+		return p, fmt.Errorf("-say: change_in is %q or %q, and goes with a change", inImprove, inSetup)
 	}
 	if p.Answer != "" && p.Answer != sayNo && p.Answer != sayYes {
 		return p, fmt.Errorf("-say: the answer is %q or %q", sayNo, sayYes)
@@ -775,13 +779,31 @@ func (p sayPlan) changing(job weeklyJob, maxCost float64) weeklyFamily {
 func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat weeklyChat, cloud weeklyCloud, phone *sayPhone, left int64, stdout *redacting, private io.Writer) (int64, error) {
 	fmt.Fprintf(stdout, "== then, a change: %s\n", plan.Change)
 	signed := len(phone.signed)
-	c, err := driveCoach(ctx, chat, cloud, phone, plan.changing(phone.shown, float64(left)/1e6), t.tenant, pollWait(5*time.Second))
+	id, err := finishedTaf(ctx, chat, r.Session, r.Taf, startWait, pollWait(5*time.Second))
+	if err != nil {
+		return left, err
+	}
+	tafs := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: t.cfg.asPerson}
+	in, err := changeChat(ctx, plan, chat, tafs, r.Session, id)
+	if err != nil {
+		return left, fmt.Errorf("the change: %w", err)
+	}
+	c, err := driveCoach(ctx, in, cloud, phone, plan.changing(phone.shown, float64(left)/1e6), t.tenant, pollWait(5*time.Second))
 	for _, g := range c.Grants {
 		if !slices.Contains(r.Grants, g) {
 			r.Grants = append(r.Grants, g)
 		}
 	}
 	left -= c.Spent
+	if err == nil && c.Improves && c.Taf == r.Taf {
+		var n int
+		if n, err = madeVersion(ctx, in, c.Session, startWait, pollWait(5*time.Second)); err == nil {
+			err = switchTo(ctx, tafs, phone, id, n)
+		}
+		if err == nil {
+			fmt.Fprintf(stdout, "  switched to version %d\n", n)
+		}
+	}
 	fmt.Fprintf(stdout, "  the change: %d turns, US$%.2f, %d approval(s), %d draft(s) signed, %d card(s) failed at the tap\n",
 		c.Turns, float64(c.Spent)/1e6, len(c.Approvals), len(phone.signed)-signed, len(c.TurnedDown))
 	fmt.Fprintf(private, "then, a change: %s\n", plan.Change)
