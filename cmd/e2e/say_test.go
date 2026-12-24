@@ -858,6 +858,29 @@ func TestAConnectedAppsCardComesNext(t *testing.T) {
 	}
 }
 
+// An app signed in to from its approval card has its tools chosen next: the run goes on, and that step alone is no
+// approval, so a taf handed over after it still fails.
+func TestASignedInAppsToolsComeNext(t *testing.T) {
+	first, second := card("approval", "a1"), card("approval", "a2")
+	first.Card.Draft, second.Card.Draft = "dr1", "dr2"
+	step := weeklyDecision{Outcome: "answered", Answer: "failed: Shop is signed in; nothing was approved and nothing failed: it was given no tools yet. Pick the job's tools from its catalog and show their approval."}
+	result := weeklyThread{Cards: []weeklyThreadCard{card("result", "r1")}}
+	for name, c := range map[string]struct {
+		threads   []weeklyThread
+		approvals int
+	}{
+		"its tools are approved after": {[]weeklyThread{{Said: coachAsks.Said, Cards: []weeklyThreadCard{first}}, {Said: coachAsks.Said, Cards: []weeklyThreadCard{second}}, result}, 1},
+		"nothing is approved after":    {[]weeklyThread{{Said: coachAsks.Said, Cards: []weeklyThreadCard{first}}, result}, 0},
+	} {
+		cloud := &firstHears{fakeTafsCloud: fakeTafsCloud{approval: weeklyDecision{Outcome: "answered", Answer: "already approved"}}, first: step}
+		f := sayPlan{Say: "List my shop's charges.", Fact: "It's mine."}.chat(func([]weeklyTool) bool { return true }, 6)
+		r, err := driveCoach(context.Background(), &fakeChat{threads: c.threads}, cloud, &fakeWeeklyPhone{version: "v1"}, f, "t1", noWait)
+		if (err == nil) != (c.approvals > 0) || len(r.Approvals) != c.approvals || len(r.TurnedDown) != 0 {
+			t.Errorf("%s: approved %v, turned down %v, %v", name, r.Approvals, r.TurnedDown, err)
+		}
+	}
+}
+
 // What was said is half of what a person got: KIFF's outcomes alone don't show
 // a taf that refused in its own words, or one that said it did what it didn't.
 func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {

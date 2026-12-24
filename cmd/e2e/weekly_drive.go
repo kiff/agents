@@ -38,6 +38,8 @@ type weeklyThread struct {
 	Refused int
 	// Said are the chat's messages in order, as the app shows them.
 	Said []weeklyLine
+	// Behind says the person's last message isn't in this read yet (keptChat).
+	Behind bool
 }
 
 // weeklyLine is one message of a chat: whose it is, and its words.
@@ -134,6 +136,7 @@ var (
 // it has passed the cap (so one turn can take it past).
 func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone weeklyPhone, f weeklyFamily, tenant string, wait func(context.Context) error) (weeklyResult, error) {
 	var r weeklyResult
+	chat = &keptChat{weeklyChat: chat}
 	session, err := chat.Start(ctx, f.Ask)
 	if err != nil {
 		return r, fmt.Errorf("starting Coach's chat: %w", err)
@@ -239,7 +242,9 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				if err != nil {
 					return r, err
 				}
-				r.Approvals = append(r.Approvals, answer)
+				if !strings.HasSuffix(answer, toolsNext) { // signed in alone: nothing was approved yet
+					r.Approvals = append(r.Approvals, answer)
+				}
 			case "questions":
 				raw := strings.TrimPrefix(answerQuestions(c.Card, f.Fact), "[questions "+c.Card.ID+"] ")
 				if f.Answer != "" {
@@ -338,8 +343,36 @@ func (c weeklyThreadCard) showing() string { return fmt.Sprintf("%s %s %d", c.Ca
 // and Coach hasn't begun on that one either: a second message sent then starts
 // a turn of its own, which can't see the first (run 51159903422).
 func (th weeklyThread) unheard() bool {
-	return (len(th.Said) == 0 || th.Said[len(th.Said)-1].From == "owner") &&
+	return th.Behind || (len(th.Said) == 0 || th.Said[len(th.Said)-1].From == "owner") &&
 		!slices.ContainsFunc(th.Cards, func(c weeklyThreadCard) bool { return !c.Answered })
+}
+
+// keptChat is Coach's chat with what the person sent kept in mind. A read made right after a message can come from before
+// it: Coach then looks idle, with its own words last, and a second message would start a run beside the first, which can't
+// see it (run 51502741111). Such a read is marked Behind, and waited out.
+type keptChat struct {
+	weeklyChat
+	seen, sent int // the person's messages as last read, and with those sent since
+}
+
+func (c *keptChat) Send(ctx context.Context, session, text string) error {
+	if err := c.weeklyChat.Send(ctx, session, text); err != nil {
+		return err
+	}
+	c.sent = max(c.seen, c.sent) + 1
+	return nil
+}
+
+func (c *keptChat) Thread(ctx context.Context, session string) (weeklyThread, error) {
+	th, err := c.weeklyChat.Thread(ctx, session)
+	n := 0
+	for _, l := range th.Said {
+		if l.From == "owner" {
+			n++
+		}
+	}
+	c.seen, th.Behind = n, n < c.sent
+	return th, err
 }
 
 // buttonReads is how many times in a row a card with nothing to sign is read
