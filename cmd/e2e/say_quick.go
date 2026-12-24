@@ -74,7 +74,7 @@ func (q *quickLine) write(ctx context.Context, c *liveWeeklyChat, session, run s
 	case <-time.After(q.after - time.Since(began)):
 	}
 	gap := time.Since(began).Round(100 * time.Millisecond)
-	a, err := c.cloud().Do(ctx, http.MethodPost, c.messages(), body)
+	a, err := c.say(ctx, body)
 	if err != nil {
 		return err
 	}
