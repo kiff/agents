@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiff/agents/run"
+	"github.com/kiff/agents/server"
 )
 
 // member is what a person's message carries besides its words.
@@ -362,5 +363,81 @@ func TestAYesTypedUnderACardIsWords(t *testing.T) {
 		if err := json.Unmarshal(got.Requirements[0].Result, &res); err != nil || body["id"] != r.ID || res.Wrote != "yes" || string(res.Answer) != "null" {
 			t.Errorf("under %s: into %v, recorded %s", typ, body["id"], got.Requirements[0].Result)
 		}
+	}
+}
+
+// between is runs where something happens between two looks: once, as the run of id is asked for and isn't there yet.
+type between struct {
+	run.Runs
+	id    string
+	asked func()
+}
+
+func (b *between) Get(ctx context.Context, tenant, id string) (run.Run, error) {
+	r, err := b.Runs.Get(ctx, tenant, id)
+	if f := b.asked; f != nil && id == b.id && err != nil {
+		b.asked = nil
+		f()
+	}
+	return r, err
+}
+
+// One message that arrives twice at once is one run and no line: the second send looks for its run before the first has
+// stored it, and finds it as the chat's.
+func TestOneMessageTwiceAtOnceIsReadOnce(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	const path = "/agents/payouts/runs"
+	_, before := f.do("t1", "POST", path, member("ana", "hello", "", nil))
+	chat := before["session"].(string)
+	f.ends(before["id"].(string))
+	send := func() (int, map[string]any) {
+		return f.do("t1", "POST", path, member("ana", "make it 100", chat, map[string]any{"dedup_key": "m1"}))
+	}
+	var first map[string]any
+	b := &between{Runs: f.runs, id: server.RequestRunID("t1", "payouts", "m1")}
+	b.asked = func() { _, first = send() }
+	f.server.Runs = b
+	f.restart()
+	code, second := send()
+	f.want(200, code, second, "the second send")
+	got, err := f.runs.Get(ctx, "t1", b.id)
+	if err != nil || first["id"] != b.id || second["id"] != b.id || second["joined"] != nil || len(got.Steering) != 0 {
+		t.Fatalf("the message is run %v and %v (joined %v), whose input is %q and lines %+v; %v", first["id"], second["id"], second["joined"], got.Input, got.Steering, err)
+	}
+	if active, _ := f.runs.CountActive(ctx, "t1"); active != 1 {
+		t.Fatalf("%d runs at work", active)
+	}
+}
+
+// firstToChat has another of ana's messages become the chat's run as one is about to.
+type firstToChat struct {
+	run.Runs
+	once sync.Once
+}
+
+func (b *firstToChat) CreateInChat(ctx context.Context, r run.Run, was string) error {
+	b.once.Do(func() {
+		other := run.New(r.Tenant, r.Agent, r.Session, run.ByOwner, "another", now)
+		other.Requester = r.Requester
+		_ = b.Runs.CreateInChat(ctx, other, was)
+	})
+	return b.Runs.CreateInChat(ctx, r, was)
+}
+
+// What KIFF holds under a message's name is let go when it will have no run: refused the line for good, as well as taken.
+func TestMoneyHeldForAMessageRefusedIsLetGo(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	const path = "/agents/payouts/runs"
+	_, before := f.do("t1", "POST", path, member("ana", "hello", "", nil))
+	f.ends(before["id"].(string))
+	f.runner.inChat = &firstToChat{Runs: f.runs}
+	f.server.Access = func(context.Context, string, string, string) (run.Access, error) { return run.Access{}, nil }
+	f.restart()
+	code, body := f.do("t1", "POST", path, member("ana", "two", before["session"].(string), map[string]any{"dedup_key": "m2"}))
+	f.want(403, code, body, "somebody who lost the agent as another message came")
+	if want := []string{server.RequestRunID("t1", "payouts", "m2")}; !slices.Equal(f.runner.letGo, want) {
+		t.Fatalf("let go %v, want %v", f.runner.letGo, want)
 	}
 }

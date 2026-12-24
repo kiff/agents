@@ -12,6 +12,9 @@ import (
 // between its look and its write.
 const chatTries = 8
 
+// chatBusy is the code of a message none of those looks could place: sent again, it may start its run.
+const chatBusy = "chat_busy"
+
 // inChat starts st, a person's own message, so that their chat has one run of theirs at work. With one there, the message
 // goes into it (joined), as one written to a run at work does (steerRun). What a run at work can't take, files, what they
 // had open, or more words than it holds, waits for it and starts after it, as a door's does. key is the message's own.
@@ -19,9 +22,18 @@ const chatTries = 8
 // Which run that is, is written with the run itself (run.Runs' CreateInChat): of two messages at once, one starts it and
 // the other finds it here. A run its claimant left dead isn't at work by its own record, and holds nobody. A chat with no
 // session yet has none, so its first message starts one.
-func (s *Server) inChat(ctx context.Context, st Start, key string) (run.Run, bool, error) {
+func (s *Server) inChat(ctx context.Context, st Start, key string) (rn run.Run, joined bool, err error) {
 	st.InChat = true
+	// What KIFF holds under this message's name, once a start of it was refused for another's (ChatTaken), is let go when it
+	// will have no run: it joined, or it's refused in a way that sending it again doesn't change. After a failure it stays,
+	// for the same message sent again.
 	letGo := func() {}
+	defer func() {
+		var refused conflictError
+		if joined || errors.As(err, &refused) && refused.code != chatBusy || errors.Is(err, run.ErrNoAccess) {
+			letGo()
+		}
+	}()
 	for range chatTries {
 		var at run.Run // the run their last message started, or none, or one whose record is gone
 		var err error
@@ -33,6 +45,15 @@ func (s *Server) inChat(ctx context.Context, st Start, key string) (run.Run, boo
 				return run.Run{}, false, err
 			}
 		}
+		// Its own run, stored since the caller looked: a run and its place in the chat are one write, so after the read above
+		// this says for certain. It's a message sent twice, never a line in the run it started.
+		if st.ID != "" {
+			if own, err := s.Runs.Get(ctx, st.Tenant, st.ID); err == nil {
+				return own, false, run.ErrExists
+			} else if !errors.Is(err, run.ErrNotFound) {
+				return run.Run{}, false, err
+			}
+		}
 		if has, err := holds(at, key, st.Input, st.Requester); has || err != nil {
 			return at, has, err // sent twice at once
 		}
@@ -41,7 +62,6 @@ func (s *Server) inChat(ctx context.Context, st Start, key string) (run.Run, boo
 			if len(st.Attachments) == 0 && st.Aside == "" {
 				next, err := s.joins(ctx, st, at, key)
 				if err == nil {
-					letGo()
 					return next, true, nil
 				}
 				if errors.Is(err, run.ErrTransition) {
@@ -62,8 +82,7 @@ func (s *Server) inChat(ctx context.Context, st Start, key string) (run.Run, boo
 			letGo = taken.LetGo
 		}
 	}
-	letGo()
-	return run.Run{}, false, conflict("chat_busy", "the chat's runs kept changing: send the message again")
+	return run.Run{}, false, conflict(chatBusy, "the chat's runs kept changing: send the message again")
 }
 
 // joins gives at, the chat's run at work, the message st, with the skills it would have loaded.
