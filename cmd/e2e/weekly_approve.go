@@ -262,6 +262,36 @@ const cardNext = " is connected; its Card is next: show the approval again for i
 // was signed, and Coach was told why.
 var errTurnedDown = errors.New("turned down before the person signed")
 
+// declineCard is the person's no to an approval card, and then an Approve on it from a second device that read the card
+// before. Only tafs cloud saying that they said no keeps it: any other answer, a step to sign or one that couldn't be
+// read, fails the run. Nothing is signed here.
+func declineCard(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone weeklyPhone, c weeklyThreadCard) error {
+	body := map[string]any{"session": c.Session, "grant": c.Card.Grant}
+	var err error
+	if c.Card.Grant != "" {
+		if body["shown_digest"], _, err = phone.Grant(ctx, c.Card.Grant); err != nil {
+			return fmt.Errorf("the second device's read of the grant: %w", err)
+		}
+	}
+	if c.Card.Draft != "" {
+		body["draft"] = c.Card.Draft
+		if body["shown_draft"], err = phone.DraftVersion(ctx, c.Card.Draft); err != nil {
+			return fmt.Errorf("the second device's read of the draft: %w", err)
+		}
+	}
+	if err := chat.Answer(ctx, c.Card.ID, json.RawMessage(`"declined"`), c.Session); err != nil {
+		return fmt.Errorf("declining the card: %w", err)
+	}
+	switch d, err := cloud.Approval(ctx, c.Card.ID, body); {
+	case errors.Is(err, errSaidNo):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w: a second device's Approve on the declined card: %w", errNoNotKept, err)
+	default:
+		return fmt.Errorf("%w: a second device's Approve on the declined card was answered %q", errNoNotKept, d.Outcome)
+	}
+}
+
 // answered is tafs cloud's answer to Coach, or an error for one it answered
 // as failed.
 func answered(d weeklyDecision) (string, error) {

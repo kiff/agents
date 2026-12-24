@@ -84,6 +84,8 @@ type weeklyFamily struct {
 	InWords bool
 	// FirstTurn ends the chat at Coach's first answer: nothing is answered, given or signed.
 	FirstTurn bool
+	// No declines the chat's first approval card, and is what the person then says they want instead (-say).
+	No string
 }
 
 // weeklyResult is what came of a weekly proof's chat.
@@ -106,6 +108,8 @@ type weeklyResult struct {
 	Late int
 	// Told is what the person's answer to a suggestion met, when they had one.
 	Told sayTold
+	// SaidNo is whether the person declined a card, and the no was kept.
+	SaidNo bool
 }
 
 // weeklyTap is one tap on a confirm card.
@@ -117,6 +121,8 @@ var (
 	errInWords    = errors.New("a card asks for agreement with no notice shown")
 	errNotWaiting = errors.New("the card doesn't wait for an answer any more")
 	errNotAsked   = errors.New("a card names a grant the setup agent didn't ask for")
+	errSaidNo     = errors.New("the person said no to this card")
+	errNoNotKept  = errors.New("the person's no wasn't kept")
 	approvalish   = regexp.MustCompile(`(?i)^\s*(yes|ok|okay|approve[ds]?|agree[ds]?|confirm(ed)?|accept(ed)?|go ahead|sure)\b`)
 )
 
@@ -138,6 +144,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 	given := map[string]bool{}   // the cards answered, by their showing
 	// Answered, and still open while another card of the same turn waits: its answer is on its way, as the app says.
 	answered := func(c weeklyThreadCard) bool { return c.Card.Type != "result" && given[c.showing()] }
+	declined := "" // the showing of the card they said no to, until they've said what they want instead
 	for r.Turns = 1; r.Turns <= f.MaxTurn; r.Turns++ {
 		th, late, err := signable(ctx, chat, session, answered, wait)
 		if err != nil {
@@ -164,6 +171,17 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 			}
 			continue
 		}
+		if declined != "" {
+			// The chat every device reads: the declined card is answered there, also while another card waits.
+			if !slices.ContainsFunc(th.Cards, func(c weeklyThreadCard) bool { return c.showing() == declined && c.Answered }) {
+				return r, fmt.Errorf("%w: the declined card still reads open", errNoNotKept)
+			}
+			declined, r.SaidNo = "", true
+			if err := chat.Send(ctx, session, f.No); err != nil {
+				return r, err
+			}
+			continue
+		}
 		acted := false
 		for _, c := range th.Cards {
 			if !c.toRead(session) || answered(c) {
@@ -174,6 +192,13 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 			case "approval", "sign_in":
 				if r.Told.left[c.Card.ID] {
 					continue
+				}
+				if f.No != "" && !r.SaidNo && c.Card.Type == "approval" {
+					if err := declineCard(ctx, chat, cloud, phone, c); err != nil {
+						return r, err
+					}
+					declined = c.showing()
+					break
 				}
 				// Only a grant the setup agent asked for is approved, and so taken
 				// away after: any other is someone else's, and the run stops

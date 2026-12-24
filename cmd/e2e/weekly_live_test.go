@@ -77,3 +77,25 @@ func TestACardThatStoppedWaitingIsReadAgainOnlyBeforeItsSigned(t *testing.T) {
 		t.Fatalf("a report of what was signed: %v, want an error that ends the run", err)
 	}
 }
+
+// A declined card's Approve is answered with a code of its own, which alone says that the no was kept.
+func TestADeclinedCardsApproveSaysThatTheySaidNo(t *testing.T) {
+	for code, want := range map[string]bool{"said_no": true, "already_approved": false, "": false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"it can't be approved","code":"`+code+`"}`)
+		}))
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tt := &test{tenant: "t1", pk: k, hc: srv.Client(), cfg: config{cloud: srv.URL, session: "session"},
+			out: &redacting{w: io.Discard, ci: true}, phone: testaccount.NewPhone(k, srv.URL, "t1", srv.Client())}
+		_, err = (&liveWeeklyCloud{t: tt, coach: "coach"}).Approval(context.Background(), "c1", map[string]any{})
+		if err == nil || errors.Is(err, errSaidNo) != want {
+			t.Errorf("code %q: %v", code, err)
+		}
+		srv.Close()
+	}
+}
