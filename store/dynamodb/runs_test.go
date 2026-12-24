@@ -434,7 +434,7 @@ func TestPausedListItems(t *testing.T) {
 	if paused, err := rs.ListPaused(ctx, 0); err != nil || len(paused) != 0 {
 		t.Fatalf("listed %d paused runs from an entry left behind, err = %v", len(paused), err)
 	}
-	if paused, err := rs.ListTenantPaused(ctx, "t1", 0); err != nil || len(paused) != 0 {
+	if paused, err := rs.ListTenantPaused(ctx, "t1", run.Mark{}, 0); err != nil || len(paused) != 0 {
 		t.Fatalf("t1 listed %d paused runs from an entry left behind, err = %v", len(paused), err)
 	}
 }
