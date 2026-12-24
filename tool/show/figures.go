@@ -6,23 +6,15 @@ import (
 	"unicode"
 )
 
-// ownFigures says whose idea each limit's figure was, from what the owner typed: it's theirs where the agent quotes the words
-// they gave it in and they did type them ("three times a day", in any language), or where the figure itself stands there, in
-// its currency's units. Any other is marked as the agent's suggestion, whatever the agent says of it, and so is one they
-// picked from its options. No word of theirs is read for its meaning. Where nobody says what they typed, the mark stays as the
-// agent sent it. The quote goes no further than here.
+// ownFigures takes the agent's mark off each limit whose figure the owner typed themselves: read back as the agent's
+// suggestion, a figure of theirs would be a line that isn't true. Only the figure is compared, in its currency's units;
+// no word of theirs is read. A figure they picked from the agent's options stays marked.
 func ownFigures(rules []Rule, typed string) {
-	words := folded(typed)
 	said := map[bool]map[int64]bool{} // by whether a figure may have three places
 	for _, r := range rules {
 		for j := range r.Limits {
 			l := &r.Limits[j]
-			quote := folded(l.Asked)
-			l.Asked = ""
-			if l.Most == nil || words == "" {
-				continue
-			}
-			if l.Suggested = quote == "" || !strings.Contains(words, quote); !l.Suggested {
+			if !l.Suggested || l.Most == nil {
 				continue
 			}
 			// Said in thousandths, each in its own units: a count is whole, and so is yen; a Kuwaiti dinar has thousandths; most
@@ -45,9 +37,6 @@ func ownFigures(rules []Rule, typed string) {
 		}
 	}
 }
-
-// folded is s in lower case with each run of spaces and lines as one space, so a quote holds however it was broken.
-func folded(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
 
 // noHundredths are ISO 4217's currencies with no minor unit: their amounts are whole.
 var noHundredths = map[string]bool{"BIF": true, "CLP": true, "DJF": true, "GNF": true, "ISK": true, "JPY": true, "KMF": true, "KRW": true, "PYG": true,

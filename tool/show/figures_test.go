@@ -39,37 +39,6 @@ func TestAFigureItsOwnerTypedIsntTheAgentsSuggestion(t *testing.T) {
 	}
 }
 
-// A figure said in words is its owner's where the agent quotes the words they typed, in any language; a quote they never wrote,
-// or none, leaves it the agent's idea, whatever the agent says of it. The quote is shown to nobody.
-func TestAFigureSaidInWordsIsItsOwners(t *testing.T) {
-	for _, c := range []struct {
-		typed, limit string
-		theirs       bool
-	}{
-		{"Every evening, tell me which emails I need to answer. Never look into my mailbox more than three times a day in all.", `"asked":"more than three times a day in all"`, true},
-		{"Schau höchstens  dreimal\nam Tag nach.", `"asked":"höchstens dreimal am Tag"`, true},
-		{"一日三回まで見てください", `"asked":"一日三回まで"`, true},
-		{"tell me which emails I need to answer", `"asked":"three times a day"`, false},
-		{"tell me which emails I need to answer", `"asked":" "`, false},
-		{"tell me which emails I need to answer", `"suggested":false`, false},
-		{"three times a day", `"suggested":true`, false},
-		{"3 times a day", `"suggested":true`, true},
-	} {
-		typed := c.typed
-		ctx := tool.WithTyped(context.Background(), func() string { return typed })
-		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Reads mails","rules":[{"tool":"list_mails","each_call":"runs","limits":[`+
-			`{"of":"count","most":3,"window":"calendar_day","past":"refused",`+c.limit+`}]}]}`))
-		if err != nil || r.IsError {
-			t.Fatalf("%q: %v %s", typed, err, r.Text)
-		}
-		var got Component
-		_ = json.Unmarshal(r.Component, &got)
-		if l := got.Rules[0].Limits[0]; l.Suggested == c.theirs || l.Asked != "" || strings.Contains(string(r.Component), `"asked"`) {
-			t.Errorf("%q with %s: %s", typed, c.limit, r.Component)
-		}
-	}
-}
-
 // A figure is read in its currency's units: 5,000 typed is a yen limit of 5000, and 1000 is no limit of 100 dinars.
 func TestAFigureIsReadInItsCurrencysUnits(t *testing.T) {
 	for _, c := range []struct {
