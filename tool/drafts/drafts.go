@@ -358,10 +358,9 @@ func (t *Tool) Spec() model.ToolSpec {
 			`one with on_exceed \"owner\" and the figures that ask, one with on_exceed \"refuse\" and the figures that refuse. ` +
 			`max and limit are in the argument's own units, as the call sends it: with the tool's amount_scale 2, 50.00 is 5000; with scale 0, 50. ` +
 			`A grant on a tool that pays a checkout (a browser's browse_pay) is a purchase grant: it opens money (opens [{class: \"money\"}]) and carries ` +
-			`purchase {mode: \"ask_each_time\" (each purchase waits for the owner; the default) or \"within_limits\" (KIFF buys inside every limit without asking; ` +
-			`it needs per_purchase, per_day at least per_purchase, and purchases_per_day or purchases_per_hour), currency (\"EUR\"), per_purchase?, per_day? ` +
-			`(in the currency's minor units: 5.00 EUR is 500), purchases_per_hour?, purchases_per_day? (in either mode KIFF refuses a purchase over one of these figures and never asks, ` +
-			`so a Card can't yet let purchases run by themselves up to a figure and ask above it, and the owner chooses between asked each time and never above it), categories: 1 to 20 merchant categories, as the card issuer names them ` +
+			`purchase {mode: \"ask_each_time\" (each purchase waits for the owner, and KIFF takes no other mode: it pays none they didn't approve), currency (\"EUR\"), per_purchase?, per_day? ` +
+			`(in the currency's minor units: 5.00 EUR is 500), purchases_per_hour?, purchases_per_day? (KIFF refuses a purchase over one of these figures and never asks, ` +
+			`so a figure the owner wants to be asked above isn't one of them: every purchase asks already), categories: 1 to 20 merchant categories, as the card issuer names them ` +
 			`(\"stationery_stores_office_and_school_supply_stores\", \"book_stores\"), ` +
 			`deliver_to: only an address the owner gave for this taf {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}. ` +
 			`With none given, leave it out. The one address the owner saved goes on the Card by itself, and the answer says whether it did; ` +
