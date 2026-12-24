@@ -170,7 +170,9 @@ type Limit struct {
 	Over     string `json:"over,omitempty"`
 	Per      string `json:"per,omitempty"`
 	PerLabel string `json:"per_label,omitempty"`
-	// Suggested marks a figure the agent proposed (Rule.Suggested marks the tool).
+	// Asked is the owner's own words this figure is from, as the agent quotes them; it's checked and dropped (ownFigures).
+	Asked string `json:"asked,omitempty"`
+	// Suggested marks a figure the agent proposed (Rule.Suggested marks the tool), said by what they typed (ownFigures).
 	Suggested bool `json:"suggested,omitempty"`
 }
 
