@@ -38,7 +38,10 @@ type weeklyThread struct {
 	Refused int
 	// Said are the chat's messages in order, as the app shows them.
 	Said []weeklyLine
-	// Behind says the person's last message isn't in this read yet (keptChat).
+	// IDs are those messages' ids, in the same order.
+	IDs []string
+	// Behind says that this read comes before something the run waits for (keptChat): the person's last message, or, in a
+	// change's chat, a word of Coach's said after the last yes.
 	Behind bool
 }
 
@@ -128,7 +131,9 @@ var (
 	errNotAsked   = errors.New("a card names a grant the setup agent didn't ask for")
 	errSaidNo     = errors.New("the person said no to this card")
 	errNoNotKept  = errors.New("the person's no wasn't kept")
-	approvalish   = regexp.MustCompile(`(?i)^\s*(yes|ok|okay|approve[ds]?|agree[ds]?|confirm(ed)?|accept(ed)?|go ahead|sure)\b`)
+	// errNothingAfter says that Coach never spoke again after the last yes, so nobody can say that the change was made.
+	errNothingAfter = errors.New("the setup agent said nothing after the last approval")
+	approvalish     = regexp.MustCompile(`(?i)^\s*(yes|ok|okay|approve[ds]?|agree[ds]?|confirm(ed)?|accept(ed)?|go ahead|sure)\b`)
 )
 
 // driveCoach is the weekly proof's chat: the owner's request, then each of
@@ -139,7 +144,8 @@ var (
 // it has passed the cap (so one turn can take it past).
 func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone weeklyPhone, f weeklyFamily, tenant string, wait func(context.Context) error) (weeklyResult, error) {
 	var r weeklyResult
-	chat = &keptChat{weeklyChat: chat}
+	kept := &keptChat{weeklyChat: chat}
+	chat = kept
 	session, err := chat.Start(ctx, f.Ask)
 	if err != nil {
 		return r, fmt.Errorf("starting Coach's chat: %w", err)
@@ -247,6 +253,9 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				}
 				if !strings.HasSuffix(answer, toolsNext) { // signed in alone: nothing was approved yet
 					r.Approvals = append(r.Approvals, answer)
+					if f.Changes {
+						kept.approvedAt(th)
+					}
 				}
 			case "questions":
 				raw := strings.TrimPrefix(answerQuestions(c.Card, f.Fact), "[questions "+c.Card.ID+"] ")
@@ -317,6 +326,9 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 			continue
 		}
 		if !acted && f.Changes && len(r.Approvals) > 0 && len(th.Said) > 0 && th.Said[len(th.Said)-1].From != "owner" {
+			if th.Behind {
+				return r, errNothingAfter
+			}
 			return r, nil
 		}
 		if !acted {
@@ -358,7 +370,18 @@ func (th weeklyThread) unheard() bool {
 // see it (run 51502741111). Such a read is marked Behind, and waited out.
 type keptChat struct {
 	weeklyChat
-	seen, sent int // the person's messages as last read, and with those sent since
+	seen, sent int             // the person's messages as last read, and with those sent since
+	before     map[string]bool // the messages that stood there at the last yes of a change; nil when there was none
+}
+
+// approvedAt keeps what was already said when a card was approved. Until something else is said last, with no card open, a
+// read may come from between the tap and Coach's going on: Coach looks idle there, and its last words are from before the
+// yes. They're told by their ids, since the server takes some messages away once a card is answered.
+func (c *keptChat) approvedAt(th weeklyThread) {
+	c.before = map[string]bool{}
+	for _, id := range th.IDs {
+		c.before[id] = true
+	}
 }
 
 func (c *keptChat) Send(ctx context.Context, session, text string) error {
@@ -378,6 +401,10 @@ func (c *keptChat) Thread(ctx context.Context, session string) (weeklyThread, er
 		}
 	}
 	c.seen, th.Behind = n, n < c.sent
+	if c.before != nil && !slices.ContainsFunc(th.Cards, func(k weeklyThreadCard) bool { return !k.Answered }) &&
+		(len(th.IDs) == 0 || c.before[th.IDs[len(th.IDs)-1]]) {
+		th.Behind = true
+	}
 	return th, err
 }
 

@@ -723,18 +723,23 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	left := int64(maxCost*1e6) - r.Spent
 	if len(plan.Then) > 0 {
-		if left, err = sayThen(ctx, t, plan, r, talk, left, stdout, private); err != nil {
+		// A request with no call fails the run at its end: what follows is said all the same, and is worth seeing.
+		if left, err = sayThen(ctx, t, plan, r, talk, left, stdout, private); errors.Is(err, errNoCall) {
+			kept = errors.Join(kept, err)
+		} else if err != nil {
 			return errors.Join(kept, err)
 		}
 	}
 	if plan.Change != "" {
 		cloud := &liveWeeklyCloud{t: t, coach: chat.coach}
-		if left, err = sayChange(ctx, t, plan, &r, chat, cloud, phone, left, stdout, private); err != nil {
+		if left, err = sayChange(ctx, t, plan, &r, chat, cloud, phone, left, stdout, private); errors.Is(err, errNoCall) {
+			kept = errors.Join(kept, err)
+		} else if err != nil {
 			return errors.Join(kept, err)
 		}
 	}
 	if err := sayToCoach(ctx, chat, plan.Coach, left, pollWait(5*time.Second), stdout, private); err != nil {
-		return err
+		return errors.Join(kept, err)
 	}
 	return kept
 }
