@@ -88,6 +88,9 @@ type weeklyFamily struct {
 	FirstTurn bool
 	// No declines the chat's first approval card, and is what the person then says they want instead (-say).
 	No string
+	// Changes says that Ask changes a taf at work. Coach hands nothing over then: the chat has done its part once a card is
+	// approved in it, nothing waits, and Coach has had the last word.
+	Changes bool
 }
 
 // weeklyResult is what came of a weekly proof's chat.
@@ -312,6 +315,9 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				return r, err
 			}
 			continue
+		}
+		if !acted && f.Changes && len(r.Approvals) > 0 && len(th.Said) > 0 && th.Said[len(th.Said)-1].From != "owner" {
+			return r, nil
 		}
 		if !acted {
 			// Coach asked in words: the owner gives the one fact, never a yes.

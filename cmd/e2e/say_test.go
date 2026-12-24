@@ -113,6 +113,55 @@ func TestARequestWithNoCallFailsTheRun(t *testing.T) {
 	}
 }
 
+// A change to a taf at work hands nothing over: the chat ends once its card is approved and Coach has had the last word, and
+// a chat where nothing was approved is no change.
+func TestAChangeEndsOnceItsCardIsApproved(t *testing.T) {
+	approval := card("approval", "a1")
+	approval.Card.Draft = "dr1"
+	done := weeklyThread{Said: []weeklyLine{{"taf", "Your deposits taf asks you past €100 a day now."}}}
+	plan := sayPlan{Say: "Take my deposits.", Fact: "It's mine.", No: "Make it €90.", Change: "Ask me past €100 a day, not €135."}
+	f := plan.changing(func([]weeklyTool) bool { return true }, 6)
+	if f.Ask != plan.Change || f.No != "" || !f.Changes {
+		t.Fatalf("the change is said as %q, with the no %q", f.Ask, f.No)
+	}
+	for name, c := range map[string]struct {
+		threads []weeklyThread
+		fails   bool
+	}{
+		"approved, and said": {[]weeklyThread{{Said: coachAsks.Said, Cards: []weeklyThreadCard{approval}}, done}, false},
+		"nothing to approve": {[]weeklyThread{done}, true},
+	} {
+		cloud := &fakeTafsCloud{approval: weeklyDecision{Outcome: "answered", Answer: "already approved"}}
+		chat := &fakeChat{threads: c.threads}
+		r, err := driveCoach(context.Background(), chat, cloud, &fakeWeeklyPhone{version: "v1"}, f, "t1", noWait)
+		if (err != nil) != c.fails {
+			t.Errorf("%s: approved %v, %v", name, r.Approvals, err)
+		}
+		if !c.fails && (len(r.Approvals) != 1 || len(chat.sent) != 0) {
+			t.Errorf("%s: approved %v, and said %q after it", name, r.Approvals, chat.sent)
+		}
+	}
+}
+
+func TestAPlanWithAChangeHoldsTogether(t *testing.T) {
+	const start = `{"say":"I'm a plumber.","fact":"Mine."`
+	for plan, ok := range map[string]bool{
+		`,"change":"Ask me each time.","after":["Take €60."]}`: true,
+		`,"change":"Ask me each time."}`:                       true,
+		`,"after":["Take €60."]}`:                              false,
+		`,"change":"Ask me each time.","first_turn":true}`:     false,
+		`,"change":"Ask me each time.","go_on":true}`:          false,
+	} {
+		if _, err := readSayPlan([]byte(start + plan)); (err == nil) != ok {
+			t.Errorf("%s: %v", plan, err)
+		}
+	}
+	at := sayPlan{Change: "Look at {shop-one}.", After: []string{"And {shop-one}?"}}.at([]string{"https://one.example"})
+	if at.Change != "Look at https://one.example." || at.After[0] != "And https://one.example?" {
+		t.Errorf("the shops' addresses don't stand in the change: %+v", at)
+	}
+}
+
 func TestASignedDraftWithNoCardIsAnError(t *testing.T) {
 	if err := writeSigned(&bytes.Buffer{}, map[string]any{}); err == nil {
 		t.Fatal("a draft with no Card was printed as signed")
@@ -924,7 +973,7 @@ func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The log is public in CI: a chat is written to the private transcript alone.
-	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 3 {
+	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 4 {
 		t.Fatalf("%d uses of writeChat, %d to the private transcript", n-1, p)
 	}
 }
