@@ -39,13 +39,19 @@ func TestAFigureItsOwnerTypedIsntTheAgentsSuggestion(t *testing.T) {
 	}
 }
 
-// Yen has no hundredths: 5000 typed is the 5000 of the limit, and 50 isn't.
+// A figure is read in its currency's units: 5,000 typed is a yen limit of 5000, and 1000 is no limit of 100 dinars.
 func TestAFigureIsReadInItsCurrencysUnits(t *testing.T) {
-	for typed, own := range map[string]bool{"5,000円まで": true, "50 a day": false, "500000": false} {
-		most := int64(5000)
-		rules := []Rule{{Limits: []Limit{{Of: "sum(amount)", Most: &most, Currency: "JPY", Suggested: true}}}}
-		if ownFigures(rules, typed); rules[0].Limits[0].Suggested == own {
-			t.Errorf("%q: theirs %v", typed, !own)
+	for _, c := range []struct {
+		typed, currency string
+		most            int64
+		own             bool
+	}{
+		{"5,000円まで", "JPY", 5000, true}, {"50 a day", "JPY", 5000, false}, {"500000", "JPY", 5000, false},
+		{"100 a day", "KWD", 100000, true}, {"we have 1000 customers", "KWD", 100000, false}, {"99.50", "KWD", 99500, true}, {"99.50", "KWD", 99505, false},
+	} {
+		rules := []Rule{{Limits: []Limit{{Of: "sum(amount)", Most: &c.most, Currency: c.currency, Suggested: true}}}}
+		if ownFigures(rules, c.typed); rules[0].Limits[0].Suggested == c.own {
+			t.Errorf("%q for %d %s: theirs %v", c.typed, c.most, c.currency, !c.own)
 		}
 	}
 }

@@ -7,7 +7,8 @@ import (
 )
 
 // ownFigures takes the agent's mark off each limit whose figure the owner typed themselves: read back as the agent's
-// suggestion, a figure of theirs would be a line that isn't true. Only the figure is compared, in its currency's units; no word of theirs is read. A figure they picked from the agent's options stays marked.
+// suggestion, a figure of theirs would be a line that isn't true. Only the figure is compared, in its currency's units;
+// no word of theirs is read. A figure they picked from the agent's options stays marked.
 func ownFigures(rules []Rule, typed string) {
 	var said map[int64]bool
 	for _, r := range rules {
@@ -19,11 +20,16 @@ func ownFigures(rules []Rule, typed string) {
 			if said == nil {
 				said = figuresIn(typed)
 			}
-			// said is in hundredths. Money's most is too, but for a currency that has none (yen); a count's is whole. Never both:
-			// "10000 customers" is no 100 euros.
-			figure := *l.Most
-			if l.Currency == "" || noHundredths[strings.ToUpper(l.Currency)] {
-				figure *= 100
+			// said is in hundredths, as most money is. A count is whole, and so is yen; a Kuwaiti dinar has thousandths. Each is
+			// read one way: "10000 customers" is no 100 euros, and no 100 dinars.
+			figure, most := *l.Most, *l.Most
+			switch {
+			case l.Currency == "" || noHundredths[strings.ToUpper(l.Currency)]:
+				figure = most * 100
+			case thousandths[strings.ToUpper(l.Currency)]:
+				if figure = most / 10; most%10 != 0 {
+					continue // finer than what's read of their words
+				}
 			}
 			if said[figure] {
 				l.Suggested = false
@@ -35,6 +41,9 @@ func ownFigures(rules []Rule, typed string) {
 // noHundredths are ISO 4217's currencies with no minor unit: their amounts are whole.
 var noHundredths = map[string]bool{"BIF": true, "CLP": true, "DJF": true, "GNF": true, "ISK": true, "JPY": true, "KMF": true, "KRW": true, "PYG": true,
 	"RWF": true, "UGX": true, "UYI": true, "VND": true, "VUV": true, "XAF": true, "XOF": true, "XPF": true}
+
+// thousandths are its currencies with three places.
+var thousandths = map[string]bool{"BHD": true, "IQD": true, "JOD": true, "KWD": true, "LYD": true, "OMR": true, "TND": true}
 
 // figuresIn are the numbers written in text, in hundredths, in any script's digits. A mark before one or two last digits is a
 // decimal one (99.50, 99,5); any other parts thousands (1,000, 1.000, 1 000).
