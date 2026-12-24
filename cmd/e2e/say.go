@@ -80,6 +80,14 @@ type sayPlan struct {
 	Change   string   `json:"change"`
 	ChangeIn string   `json:"change_in"`
 	After    []string `json:"after"`
+	// Quick is what the person writes right after Say, QuickAfter seconds later (two without it), with a photo when
+	// QuickPhoto: Coach is still at work on the first, and one Coach has to read both (say_quick.go).
+	Quick      string `json:"quick"`
+	QuickAfter int    `json:"quick_after"`
+	QuickPhoto bool   `json:"quick_photo"`
+	// CoachTools gives Coach its own tools once the taf is ready, when the apps offer it (say_tools.go). Without it, Coach has
+	// none, as for a person who hasn't given them.
+	CoachTools bool `json:"coach_tools"`
 }
 
 // chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
@@ -120,6 +128,12 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if p.FirstTurn && (len(p.Then) > 0 || len(p.Coach) > 0 || p.Start || p.Yes || p.GoOn || p.Answer != "" || p.No != "") {
 		return p, errors.New("-say: a run that ends at Coach's first answer has nothing after it")
+	}
+	if p.CoachTools && p.Change == "" && len(p.Coach) == 0 {
+		return p, errors.New("-say: coach_tools are for what Coach is told or asked after the set-up, and nothing is")
+	}
+	if err := p.quickOK(); err != nil {
+		return p, err
 	}
 	if p.MayDecline && len(p.Then)+len(p.After) == 0 {
 		return p, errors.New("-say: may_decline is about the requests in then and after, and there are none")
@@ -640,6 +654,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		return err
 	}
 	t.cfg.zone, t.cfg.lang = plan.Zone, plan.Lang
+	chat.quick = plan.quickLine(stdout)
 	// The test stack's phone approves with its second key, as the app does.
 	owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
 	if err != nil {
@@ -666,6 +681,10 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	if started {
 		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
+	}
+	// A run that was cut off may have left them.
+	if err := takeCoachTools(ctx, t.kiff, stdout); err != nil {
+		return err
 	}
 	if !plan.GoOn {
 		n, err := forgetAsks(ctx, t.phone, t.phone.Disconnect)
@@ -710,6 +729,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 				return err
 			})
 		fmt.Fprintf(stdout, "  cleanup: %d taken away\n", n)
+		if plan.CoachTools {
+			retErr = errors.Join(retErr, takeCoachTools(clean, t.kiff, stdout))
+		}
 		after, _, aerr := testaccount.PhoneAccess(clean, t.kiff)
 		left, gerr := t.phone.Grants(clean)
 		if err := errors.Join(aerr, gerr); err != nil {
@@ -767,6 +789,14 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		if left, err = sayThen(ctx, t, plan, r, talk, left, stdout, private); errors.Is(err, errNoCall) {
 			kept = errors.Join(kept, err)
 		} else if err != nil {
+			return errors.Join(kept, err)
+		}
+	}
+	if plan.CoachTools {
+		if _, err := finishedTaf(ctx, talk, r.Session, r.Taf, startWait, pollWait(5*time.Second)); err != nil {
+			return errors.Join(kept, err)
+		}
+		if err := giveCoachTools(ctx, chat.cloud(), owner.Gateway, t.kiff, t.cfg.cloud, pollWait(5*time.Second), stdout); err != nil {
 			return errors.Join(kept, err)
 		}
 	}

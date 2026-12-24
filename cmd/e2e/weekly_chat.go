@@ -18,6 +18,8 @@ type liveWeeklyChat struct {
 	coach string // Coach's taf id on tafs cloud (GET /v1/setup)
 	// can is what the phone says it can sign as it reads the chat.
 	can []string
+	// quick is a line the person writes right after their request, while Coach is at work on it.
+	quick *quickLine
 }
 
 func (c *liveWeeklyChat) cloud() *client {
@@ -61,6 +63,10 @@ func (c *liveWeeklyChat) Start(ctx context.Context, text string) (string, error)
 		return "", errors.New("tafs cloud started no chat")
 	}
 	c.t.out.hide(s, "<the chat>")
+	if c.quick != nil {
+		run, _ := a.Body["run"].(string)
+		return s, c.quick.write(ctx, c, s, run)
+	}
 	return s, nil
 }
 
