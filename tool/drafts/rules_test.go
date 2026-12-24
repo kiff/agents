@@ -112,7 +112,7 @@ func TestAToolThatWillAskIsSaidBeforeAnyApproval(t *testing.T) {
 	two := lists{all: []tool.GrantTools{
 		{ID: "grt_aaaa1", Vendor: "Gmail", Title: "Gmail · Support", Status: "connected", Names: []string{"send_email_aaaa"}, Tools: []tool.GrantTool{{Name: "send_email_aaaa"}}},
 		{ID: "grt_bbbb1", Vendor: "Gmail", Title: "Gmail · Sales", Status: "connected", Names: []string{"send_email_bbbb"}, Tools: []tool.GrantTool{{Name: "send_email_bbbb"}}}}}
-	mail, _ := kiffSays(t, two, 201, `{"id":"drf_1","agent_id":"mail","status":"draft","holds":[{"action":"send_email_aaaa","each_call":"runs"},{"action":"send_email_bbbb","each_call":"asks"}]}`)
+	mail, _ := kiffSays(t, two, 201, `{"id":"drf_1","agent_id":"refunds","status":"draft","claim_secret":"kiff_claim_x","holds":[{"action":"send_email_aaaa","each_call":"runs"},{"action":"send_email_bbbb","each_call":"asks"}]}`)
 	if r, err := mail.Call(chat("rules-1", `[{"tool":"send_email","each_call":"runs"}]`), json.RawMessage(submitNotice)); err != nil || !strings.Contains(r.Text, "ask before every call of send_email") {
 		t.Errorf("%+v %v", r, err)
 	}
