@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kiff/agents/logsafe"
@@ -202,6 +204,39 @@ func retryWait(n int) time.Duration {
 	return min(ResolvedGrace<<n, MaxRetryWait)
 }
 
+// Mark is a place in a list of runs, newest first: just past the run made at
+// Created with this ID. It's the place and not the run, so a list goes on from
+// it when that run has since gone on, or was deleted. The zero Mark is the
+// list's beginning.
+type Mark struct {
+	Created time.Time
+	ID      string
+}
+
+// MarkOf is the place just past r.
+func MarkOf(r Run) Mark { return Mark{Created: r.Created, ID: r.ID} }
+
+// String is m as a list's reader hands it back (ParseMark), "" for the zero Mark.
+func (m Mark) String() string {
+	if m.ID == "" {
+		return ""
+	}
+	return strconv.FormatInt(m.Created.UnixNano(), 10) + "." + m.ID
+}
+
+// ParseMark reads a Mark as String wrote it, and says whether it is one.
+func ParseMark(s string) (Mark, bool) {
+	if s == "" {
+		return Mark{}, true
+	}
+	at, id, _ := strings.Cut(s, ".")
+	n, err := strconv.ParseInt(at, 10, 64)
+	if err != nil || n < 0 || id == "" {
+		return Mark{}, false
+	}
+	return Mark{Created: time.Unix(0, n).UTC(), ID: id}, true
+}
+
 // Runs keeps runs. Every call names the tenant, so one tenant never reaches
 // another's runs, except Due, which the sweep uses across tenants.
 //
@@ -238,10 +273,11 @@ type Runs interface {
 	ListAll(ctx context.Context, limit int) ([]Run, error)
 	// ListPaused is ListAll for PAUSED runs only.
 	ListPaused(ctx context.Context, limit int) ([]Run, error)
-	// ListTenantPaused returns the tenant's PAUSED runs, newest first, at
-	// most limit, without their paused turn: one read for a whole account,
-	// whatever its agents' histories.
-	ListTenantPaused(ctx context.Context, tenant string, limit int) ([]Run, error)
+	// ListTenantPaused returns the tenant's PAUSED runs past after (the zero
+	// Mark: from the newest), newest first, at most limit, without their
+	// paused turn: a whole account's in one list, whatever its agents'
+	// histories. Fewer than limit come back only at the list's end.
+	ListTenantPaused(ctx context.Context, tenant string, after Mark, limit int) ([]Run, error)
 	// Due returns RUNNING and PENDING runs whose Due is before now, across
 	// tenants, the oldest due first, at most limit, without their paused turn.
 	Due(ctx context.Context, now time.Time, limit int) ([]Run, error)

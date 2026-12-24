@@ -1167,12 +1167,15 @@ ERROR.
 ```go
 runs.List(ctx, "t1", "rae", 20)                              // an agent's, newest first
 runs.ListSource(ctx, "t1", run.BySchedule, scheduleID, 20)   // one schedule's
-runs.ListTenantPaused(ctx, "t1", 100)                        // a tenant's PAUSED runs, across its agents
+runs.ListTenantPaused(ctx, "t1", run.Mark{}, 100)            // a tenant's PAUSED runs, across its agents
 ```
 
 `GET /runs/paused?tool=your_step&as=service` serves the last: the caller
-tenant's paused runs, newest first, from its own paused list, so a sweep of a
-whole account's waiting steps is one read, whatever its agents' histories.
+tenant's paused runs, newest first, from its own paused list, whatever its
+agents' histories, a page at a time. An answer with `next` isn't all of them:
+ask again with `after=<next>` until none comes back, since a page can hold few
+runs, or none, and still have more behind it (`tool` and `requester` are looked
+for in the page's 200 newest). An account with no more than that is one read.
 `tool` keeps the runs waiting on a call of that tool; `limit` is 1 to 100
 (100 by default); read as the service or as one `requester`, as an agent's
 runs are. Another tenant's runs are never in it. A run paused before this list
