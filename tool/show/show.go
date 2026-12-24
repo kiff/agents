@@ -723,6 +723,7 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 		return tool.Result{Text: agreesNoMore, IsError: true}, nil
 	}
 	c.Waits = waitsOn(c.Type)
+	ownFigures(c.Rules, tool.TypedFrom(ctx))
 	b, _ := json.Marshal(c)
 	if slices.Contains(Answerable, c.Type) {
 		// The run waits here: the owner's answer is this call's result.

@@ -108,6 +108,22 @@ func NoticeFrom(ctx context.Context) (n Notice, ok bool, err error) {
 	return n, true, err
 }
 
+type typedKey struct{}
+
+// WithTyped marks ctx with what the person typed in this chat: their messages, and their own words on a card. What they
+// picked from the agent's options isn't there (Wrote has it too). Set by the agent's loop, never by the model.
+func WithTyped(ctx context.Context, w Wrote) context.Context {
+	return context.WithValue(ctx, typedKey{}, w)
+}
+
+// TypedFrom is what the person typed, or "" where nobody says.
+func TypedFrom(ctx context.Context) string {
+	if w, ok := ctx.Value(typedKey{}).(Wrote); ok && w != nil {
+		return w()
+	}
+	return ""
+}
+
 type wroteKey struct{}
 
 // Wrote is what the person wrote in this chat, as one text: their messages, and their answers to the cards they were
