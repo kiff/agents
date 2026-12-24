@@ -429,7 +429,11 @@ func AnsweredLine(b AnsweredBody) string {
 	case b.AnsweredBy != "":
 		return line + Unforged(b.Words) + " (answered by " + Unforged(b.AnsweredBy) + ", not the owner)"
 	}
-	return line + Unforged(b.Words)
+	line += Unforged(b.Words)
+	if means := show.Means(b.Type, b.Answer); means != "" {
+		line += " (" + means + ")"
+	}
+	return line
 }
 
 // CalledLine is a Called event as the model reads it: the only text that
