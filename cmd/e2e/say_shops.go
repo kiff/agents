@@ -31,7 +31,7 @@ var shopWords = []string{"{shop-one}", "{shop-two}", "{shop-three}"}
 
 // named is how many shops the plan's words name, which must be the first ones.
 func (p sayPlan) named() (int, error) {
-	all := strings.Join(append(append([]string{p.Say, p.Fact}, p.Then...), p.Coach...), "\n")
+	all := strings.Join(append(append([]string{p.Say, p.Fact}, p.Then...), append(append([]string{p.Change}, p.After...), p.Coach...)...), "\n")
 	n := 0
 	for i, w := range shopWords {
 		if !strings.Contains(all, w) {
@@ -75,6 +75,7 @@ func (p sayPlan) at(shops []string) sayPlan {
 		return out
 	}
 	p.Say, p.Fact, p.Then, p.Coach = r.Replace(p.Say), r.Replace(p.Fact), each(p.Then), each(p.Coach)
+	p.Change, p.After = r.Replace(p.Change), each(p.After)
 	return p
 }
 

@@ -175,7 +175,6 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"},"unscheduled":true},"text":"done"}`:                                                             "an unscheduled one",
 		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"` + strings.Repeat("k", show.MaxJob+1) + `","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}},"text":"done"}`:                                       "taf.kickoff",
 		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}},"text":"done"}`:                                                                "for a new taf",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","improves":"taf-1","note":"n"},"text":"done"}`:                                                                                                                                                                                           "taf.job",
 		`{"type":"result","id":"a","taf":{"agent":"r","name":"R"},"text":"done"}`:                                                                                                                                                                                                                         "taf.draft",
 		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","note":"x"},"text":"done"}`:                                                                                                                                                                                              "for an improvement",
 		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1"},"text":"done"}`:                                                                                                                                                                                      "taf.note",
@@ -340,13 +339,11 @@ func TestAResultCarriesTheFormItsJobNamesByItsID(t *testing.T) {
 		}
 	}
 	// An improvement of a taf with its own job names its sources again, in
-	// full, for the version; a starter job's are tafs's.
+	// full, for the version. Whether the taf has one is tafs cloud's to say.
 	if r := call(t, `{"type":"result","id":"b","taf":{"agent":"leads","name":"Leads","improves":"taf-1","job":"custom","note":"n","sources":[{"kind":"form","name":"Leads","id":"Lx9fQ2"}]},"text":"t"}`); r.IsError {
 		t.Errorf("an improvement's sources, a taf with its own job: %+v", r)
 	}
-	if r := call(t, `{"type":"result","id":"b","taf":{"agent":"leads","name":"Leads","improves":"taf-1","job":"refunds","note":"n","sources":[{"kind":"form","name":"Leads","id":"Lx9fQ2"}]},"text":"t"}`); !r.IsError || !strings.Contains(r.Text, "a taf with its own job") {
-		t.Errorf("an improvement's sources, a starter job: %+v", r)
-	}
+
 	if r := call(t, `{"type":"result","id":"b","taf":{"agent":"leads","name":"Leads","improves":"taf-1","job":"custom","note":"n","sources":[{"kind":"form","name":"Leads","id":"Lx 9"}]},"text":"t"}`); !r.IsError || !strings.Contains(r.Text, "an id that isn't one") {
 		t.Errorf("an improvement's sources are checked as a new taf's: %+v", r)
 	}
@@ -589,8 +586,8 @@ func TestARuleNamesItsToolAndCurrency(t *testing.T) {
 
 // An improvement of a taf with its own job may rewrite that job's own
 // instructions in full (taf.how), which tafs keeps for the version: the card
-// carries them as sent. A new taf's are taf.instructions, and a starter
-// job's are tafs's, so neither takes how.
+// carries them as sent. A new taf's are taf.instructions. A starter job's are
+// tafs's, and tafs cloud refuses how for one, by its own record.
 func TestAnImprovementRewritesItsJobsOwnInstructionsAsHow(t *testing.T) {
 	how := "You find things for the owner on public pages of these six sites only: amazon.fr, sncf-connect.com, thetrainline.com, ouigo.com, mediamarkt.de and otto.de. You may open a site's own search address."
 	raw := `{"type":"result","id":"v4","taf":{"agent":"scout-k3f9","name":"Shopping scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"Six sites, and search.","how":` + strconv.Quote(how) + `},"text":"Version 4 is ready to try."}`
@@ -608,8 +605,6 @@ func TestAnImprovementRewritesItsJobsOwnInstructionsAsHow(t *testing.T) {
 	for in, want := range map[string]string{
 		// A new taf: its own instructions are taf.instructions.
 		`{"type":"result","id":"n","taf":{"agent":"scout","name":"Scout","draft":"drf_01","unscheduled":true,"kickoff":"Find things.","how":"x"},"text":"Ready."}`: "taf.how are for an improvement",
-		// A starter job's instructions are tafs's own.
-		`{"type":"result","id":"s","taf":{"agent":"refunds-k3f9","name":"Refunds","job":"refunds","improves":"taf-0123456789abcdef0123","note":"x","how":"x"},"text":"Ready."}`: "a taf with its own job",
 		// An improvement still never sends taf.instructions; the words point to how.
 		`{"type":"result","id":"i","taf":{"agent":"scout-k3f9","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"x","instructions":"x"},"text":"Ready."}`:                                   "as taf.how",
 		`{"type":"result","id":"l","taf":{"agent":"scout-k3f9","name":"Scout","job":"custom","improves":"taf-0123456789abcdef0123","note":"x","how":"` + strings.Repeat("x", show.MaxNotes+1) + `"},"text":"Ready."}`: "at most",
@@ -916,5 +911,23 @@ func TestATafsQuestionWaitsAndIsShownOnlyWhereNamed(t *testing.T) {
 	}
 	if r, _ := show.New().Call(context.Background(), json.RawMessage(`{"type":"ask_owner","id":"q","text":"Which?"}`)); !r.IsError {
 		t.Error("Coach showed ask_owner")
+	}
+}
+
+// Invariant: a change is handed over in whatever chat it was said in
+// Category: correctness
+// Attack: somebody asks for another figure in a new chat, or in the one that made their taf; nothing there told the agent tafs's
+// word for its job, nor its tafs id, and it has the name KIFF gave it
+// Refused: the word isn't asked for, on the tool or by a refusal, whatever stands in its place, and either name of the taf goes
+func TestAChangeIsHandedOverInAnyChat(t *testing.T) {
+	for name, said := range map[string]string{"no job, KIFF's name": `"improves":"job-deposits-k3f9"`, "its name for its job": `"job":"Job deposits","improves":"job-deposits-k3f9"`,
+		"from Improve": `"job":"custom","improves":"taf-0123456789abcdef0123"`} {
+		r := call(t, `{"type":"result","id":"deposits-v2","taf":{"agent":"job-deposits-k3f9","name":"Job deposits",`+said+`,"draft":"drf_02","note":"Asks past 100 in a day."},"text":"Ready to switch to."}`)
+		if r.IsError {
+			t.Errorf("%s: %s", name, r.Text)
+		}
+	}
+	if spec := string(show.Tool{}.Spec().InputSchema); strings.Contains(spec, "as tafs has it") || strings.Contains(spec, `"job":{`) {
+		t.Error("the tool still asks for the taf's job")
 	}
 }

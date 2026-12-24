@@ -60,6 +60,13 @@ type sayPlan struct {
 	// Zone is where the person's device is, such as Europe/Paris. Without it
 	// the device names none, and tafs cloud takes the account's.
 	Zone string `json:"zone"`
+	// MayDecline says that a request in Then may rightly end with no call, such as one that isn't the taf's job. Without it,
+	// a request KIFF recorded no call for fails the run.
+	MayDecline bool `json:"may_decline"`
+	// Change is what the person then tells Coach to change about the taf at work, in a chat of its own, where they approve
+	// what comes of it. After are the requests made to the taf once it's changed, each in its own chat.
+	Change string   `json:"change"`
+	After  []string `json:"after"`
 }
 
 // chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
@@ -92,6 +99,15 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if p.FirstTurn && (len(p.Then) > 0 || len(p.Coach) > 0 || p.Start || p.Yes || p.GoOn || p.Answer != "" || p.No != "") {
 		return p, errors.New("-say: a run that ends at Coach's first answer has nothing after it")
+	}
+	if p.MayDecline && len(p.Then)+len(p.After) == 0 {
+		return p, errors.New("-say: may_decline is about the requests in then and after, and there are none")
+	}
+	if p.Change != "" && (p.FirstTurn || p.GoOn) {
+		return p, errors.New("-say: a change is made to a taf that this run set up")
+	}
+	if len(p.After) > 0 && p.Change == "" {
+		return p, errors.New("-say: after is what's asked once the taf has changed, and nothing changes it")
 	}
 	if p.Answer != "" && p.Answer != sayNo && p.Answer != sayYes {
 		return p, fmt.Errorf("-say: the answer is %q or %q", sayNo, sayYes)
@@ -686,21 +702,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	fmt.Fprintf(stdout, "  signed: %d draft(s)\n", len(phone.signed))
 	// What was signed is printed even when the chat failed after it.
-	var cards [][]map[string]any
-	var onCard []string
-	for _, d := range phone.signed {
-		a, rerr := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(d), nil)
-		if rerr == nil {
-			rerr = a.Err()
-		}
-		if rerr != nil {
-			return errors.Join(err, fmt.Errorf("reading the signed Card: %w", rerr))
-		}
-		if werr := writeSigned(private, a.Body); werr != nil {
-			return errors.Join(err, werr)
-		}
-		cards = append(cards, jsonList(a.Body["cards"]))
-		onCard = append(onCard, draftGrants(a.Body)...)
+	cards, onCard, serr := signedCards(ctx, t, phone.signed, private)
+	if serr != nil {
+		return errors.Join(err, serr)
 	}
 	if now, gerr := t.phone.Grants(ctx); gerr != nil {
 		fmt.Fprintln(stdout, "  what's connected couldn't be read")
@@ -719,14 +723,86 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	left := int64(maxCost*1e6) - r.Spent
 	if len(plan.Then) > 0 {
-		if left, err = sayThen(ctx, t, plan, r, talk, left, stdout, private); err != nil {
-			return err
+		// A request with no call fails the run at its end: what follows is said all the same, and is worth seeing.
+		if left, err = sayThen(ctx, t, plan, r, talk, left, stdout, private); errors.Is(err, errNoCall) {
+			kept = errors.Join(kept, err)
+		} else if err != nil {
+			return errors.Join(kept, err)
+		}
+	}
+	if plan.Change != "" {
+		cloud := &liveWeeklyCloud{t: t, coach: chat.coach}
+		if left, err = sayChange(ctx, t, plan, &r, chat, cloud, phone, left, stdout, private); errors.Is(err, errNoCall) {
+			kept = errors.Join(kept, err)
+		} else if err != nil {
+			return errors.Join(kept, err)
 		}
 	}
 	if err := sayToCoach(ctx, chat, plan.Coach, left, pollWait(5*time.Second), stdout, private); err != nil {
-		return err
+		return errors.Join(kept, err)
 	}
 	return kept
+}
+
+// signedCards writes down the Cards of the signed drafts, and gives them back with the connections they name.
+func signedCards(ctx context.Context, t *test, drafts []string, private io.Writer) (cards [][]map[string]any, onCard []string, err error) {
+	for _, d := range drafts {
+		a, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(d), nil)
+		if err == nil {
+			err = a.Err()
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading the signed Card: %w", err)
+		}
+		if err := writeSigned(private, a.Body); err != nil {
+			return nil, nil, err
+		}
+		cards = append(cards, jsonList(a.Body["cards"]))
+		onCard = append(onCard, draftGrants(a.Body)...)
+	}
+	return cards, onCard, nil
+}
+
+// changing is the plan's change as a chat with Coach: the person says it, and approves what comes of it.
+func (p sayPlan) changing(job weeklyJob, maxCost float64) weeklyFamily {
+	f := p.chat(job, maxCost)
+	f.Ask, f.No, f.Answer, f.Changes = p.Change, "", "", true
+	return f
+}
+
+// sayChange tells Coach the plan's change, and then makes the plan's requests to the changed taf. What the chat asked for is
+// r's to take away with the rest, whether the change went through or not.
+func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat weeklyChat, cloud weeklyCloud, phone *sayPhone, left int64, stdout *redacting, private io.Writer) (int64, error) {
+	fmt.Fprintf(stdout, "== then, a change: %s\n", plan.Change)
+	signed := len(phone.signed)
+	c, err := driveCoach(ctx, chat, cloud, phone, plan.changing(phone.shown, float64(left)/1e6), t.tenant, pollWait(5*time.Second))
+	for _, g := range c.Grants {
+		if !slices.Contains(r.Grants, g) {
+			r.Grants = append(r.Grants, g)
+		}
+	}
+	left -= c.Spent
+	fmt.Fprintf(stdout, "  the change: %d turns, US$%.2f, %d approval(s), %d draft(s) signed, %d card(s) failed at the tap\n",
+		c.Turns, float64(c.Spent)/1e6, len(c.Approvals), len(phone.signed)-signed, len(c.TurnedDown))
+	fmt.Fprintf(private, "then, a change: %s\n", plan.Change)
+	writeChat(private, c.Chat)
+	for _, why := range c.TurnedDown {
+		fmt.Fprintf(private, "a card failed at the tap: %s\n", why)
+	}
+	if _, _, serr := signedCards(ctx, t, phone.signed[signed:], private); serr != nil {
+		return left, errors.Join(err, serr)
+	}
+	if err != nil {
+		return left, fmt.Errorf("the change: %w", err)
+	}
+	if c.Taf != "" && c.Taf != r.Taf {
+		return left, errors.New("the change: Coach handed over another taf, and the one at work is as it was")
+	}
+	if len(plan.After) == 0 {
+		return left, nil
+	}
+	plan.Then = plan.After
+	return sayThen(ctx, t, plan, *r, chat, left, stdout, private)
 }
 
 // sayToCoach puts the plan's questions to Coach, each in a chat of its own.
@@ -763,6 +839,7 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		return left, err
 	}
 	taf := &liveWeeklyChat{t: t, coach: id}
+	var uncalled []string
 	for _, ask := range plan.Then {
 		if left <= 0 {
 			return left, fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
@@ -796,10 +873,24 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		if err := json.Unmarshal([]byte(a.Raw), &act); err != nil {
 			return left, fmt.Errorf("KIFF's activity: %w", err)
 		}
-		writeAsked(stdout, private, ask, sayCalls(act, r.Taf, from), waiting)
+		calls := sayCalls(act, r.Taf, from)
+		if writeAsked(stdout, private, ask, calls, waiting); len(calls) == 0 {
+			uncalled = append(uncalled, ask)
+		}
 		writeChat(private, th)
 	}
-	return left, nil
+	return left, plan.called(uncalled)
+}
+
+// errNoCall says that the taf was asked for something and called nothing: whatever it answered, the job wasn't done.
+var errNoCall = errors.New("the taf made no call")
+
+// called is whether the requests that ended with no call may have: each was made and written down first.
+func (p sayPlan) called(uncalled []string) error {
+	if len(uncalled) == 0 || p.MayDecline {
+		return nil
+	}
+	return fmt.Errorf("%w for %d of %d requests: %q", errNoCall, len(uncalled), len(p.Then), uncalled)
 }
 
 // begunChat is a chat that's already there: starting it says nothing again.
