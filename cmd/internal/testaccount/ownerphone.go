@@ -18,6 +18,8 @@ type OwnerPhone struct {
 	// the device key on every other signed route.
 	KIFF  *Client
 	Phone *Phone
+	// Gateway is KIFF's gateway as the phone calls it (GatewayPhone).
+	Gateway *Client
 	// Said is what to log of the approval key: registered now, or already.
 	Said string
 }
@@ -48,7 +50,7 @@ func SetUpOwnerPhone(ctx context.Context, kiffAPI, planqueURL, session, phoneB64
 		return nil, err
 	}
 	o.Phone = NewPhone(key, planqueURL, o.Tenant, hc)
-	o.Phone.ApprovalKey = approval
+	o.Phone.ApprovalKey, o.Phone.Session = approval, session
 	// planque asks KIFF whether this device signed (d=), as for the app.
 	if o.Phone.Device, err = ThisDevice(ctx, o.KIFF); err != nil {
 		return nil, fmt.Errorf("the phone's device in KIFF: %w", err)
@@ -59,5 +61,6 @@ func SetUpOwnerPhone(ctx context.Context, kiffAPI, planqueURL, session, phoneB64
 	// window_required once planque requires the window (PLANQUE_WINDOW_REQUIRED),
 	// and is logged as one until then (b-qk-window-required).
 	o.Phone.SignPlanqueWith(approval)
+	o.Gateway = GatewayPhone(session, o.Tenant, approval, hc)
 	return o, nil
 }

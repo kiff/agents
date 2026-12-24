@@ -98,6 +98,12 @@ func WithNotice(ctx context.Context, n NoticeShown) context.Context {
 	return context.WithValue(ctx, noticeKey{}, n)
 }
 
+// NoticeReader is a tool that a call may have read the chat's rules notice. Such a call waits for the cards shown in its own
+// turn: a turn's calls go side by side, and the notice it names is often one of them.
+type NoticeReader interface {
+	ReadsNotice(input json.RawMessage) bool
+}
+
 // NoticeFrom is the rules notice ctx is marked with; ok is false where nobody reads one.
 func NoticeFrom(ctx context.Context) (n Notice, ok bool, err error) {
 	read, ok := ctx.Value(noticeKey{}).(NoticeShown)

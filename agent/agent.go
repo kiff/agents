@@ -2051,7 +2051,7 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			reads = true
 		}
 	}
-	runOne := func(i int, c model.Block) {
+	runOne := func(ctx context.Context, i int, c model.Block) {
 		began := time.Now()
 		if reads && acts(byName[c.Tool], c.Input) {
 			results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: OneAtATime, IsError: true}, NotMade: true}
@@ -2097,11 +2097,17 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 	// call goes side by side, as before.
 	var wg sync.WaitGroup
 	lanes := map[string][]int{}
+	// A draft from the chat's rules notice reads it once the turn's cards are there.
+	var after []int
 	// In a run nobody watches, a call that takes something out goes after the
 	// others of its turn, so it's kept when one of them misses (keeps).
 	var last []int
 	alone := stops != nil && a.KeepSends && !attended(ctx)
 	for i, c := range calls {
+		if readsNotice(byName[c.Tool], c.Input) {
+			after = append(after, i)
+			continue
+		}
 		if alone && len(calls) > 1 && takesOut(byName[c.Tool], c.Input) {
 			last = append(last, i)
 			continue
@@ -2113,7 +2119,7 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runOne(i, c)
+			runOne(ctx, i, c)
 		}()
 	}
 	for _, idx := range lanes {
@@ -2121,11 +2127,24 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 		go func() {
 			defer wg.Done()
 			for _, i := range idx {
-				runOne(i, calls[i])
+				runOne(ctx, i, calls[i])
 			}
 		}()
 	}
 	wg.Wait()
+	if len(after) > 0 {
+		now := cardsOf(byName, calls, results)
+		seen := tool.WithNotice(ctx, func(ctx context.Context) (tool.Notice, error) {
+			events, err := rec.Events(ctx)
+			if err != nil {
+				return tool.Notice{}, err
+			}
+			return noticeStanding(append(events, now...)), nil
+		})
+		for _, i := range after {
+			runOne(seen, i, calls[i])
+		}
+	}
 	if len(last) > 0 {
 		for i, c := range calls {
 			if !slices.Contains(last, i) && a.missedOne(byName[c.Tool], c, results[i]) {
@@ -2133,7 +2152,7 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			}
 		}
 		for _, i := range last {
-			runOne(i, calls[i])
+			runOne(ctx, i, calls[i])
 			if a.missedOne(byName[calls[i].Tool], calls[i], results[i]) {
 				stops.missed = true
 			}
@@ -2484,6 +2503,39 @@ func newestRules(events []session.Event, approval string) (id string, stale bool
 		}
 	}
 	return id, stale
+}
+
+// readsNotice is whether a call reads the chat's rules notice, through whatever wraps its tool.
+func readsNotice(t tool.Tool, input json.RawMessage) bool {
+	for t != nil {
+		if r, ok := t.(tool.NoticeReader); ok {
+			return r.ReadsNotice(input)
+		}
+		w, ok := t.(tool.Unwrapper)
+		if !ok {
+			return false
+		}
+		t = w.Unwrap()
+	}
+	return false
+}
+
+// cardsOf is what a turn's calls showed the owner, and which of its cards were refused, as the record will have them once the
+// whole turn has ended (callTools).
+func cardsOf(byName map[string]tool.Tool, calls []model.Block, results []ToolResultBody) (out []session.Event) {
+	for i, r := range results {
+		t := byName[calls[i].Tool]
+		switch {
+		case !shows(t):
+		case r.IsError:
+			if b, err := json.Marshal(ownRefused(t, calls[i].Tool, calls[i].Input, r.Result)); err == nil {
+				out = append(out, session.Event{Kind: session.OwnRefused, Body: b})
+			}
+		case len(r.Component) > 0:
+			out = append(out, session.Event{Kind: session.Component, Body: r.Component})
+		}
+	}
+	return out
 }
 
 // noticeStanding is the newest rules notice the owner sees, or none: one whose last show was refused isn't the one the agent

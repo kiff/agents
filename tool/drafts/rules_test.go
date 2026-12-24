@@ -208,3 +208,12 @@ func TestARuleForTwoConnectionsIsSaidToCoach(t *testing.T) {
 		}
 	}
 }
+
+// Only a draft made from a notice waits for one: Cards are drafted beside the turn's other calls, as before.
+func TestADraftFromANoticeSaysItReadsOne(t *testing.T) {
+	for input, reads := range map[string]bool{`{"action":"submit","notice":"rules"}`: true, `{"action":"submit","cards":[]}`: false, `{"notice":""}`: false, `[`: false} {
+		if got := (&tooldrafts.Tool{}).ReadsNotice(json.RawMessage(input)); got != reads {
+			t.Errorf("%s: %v", input, got)
+		}
+	}
+}
