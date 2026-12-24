@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -65,22 +66,32 @@ func phoneAt(t *testing.T, view map[string]json.RawMessage) (p *Phone, asked, ap
 // The phone signs what the apps sign: a digest it made itself, of the words it was shown and their language, or of the
 // request alone where planque shows no digest_v. Any other view is signed on no way there is to approve it.
 func TestThePhoneSignsOnlyADigestItMadeItself(t *testing.T) {
-	const others = "0000000000000000000000000000000000000000000000000000000000000000"
 	for _, c := range digestCases(t) {
-		for _, right := range []bool{true, false} {
-			sent := others
-			if right && c.Digest != nil {
-				sent = *c.Digest
+		// Beside the right one, if there is one: what the view would give read as a version the phone knows, and the request alone.
+		sent := []string{"0000000000000000000000000000000000000000000000000000000000000000"}
+		for _, version := range []json.RawMessage{json.RawMessage("2"), nil} {
+			as := maps.Clone(c.View)
+			if as["digest_v"] = version; version == nil {
+				delete(as, "digest_v")
 			}
+			view, _ := json.Marshal(as)
+			if sum, _, err := digestOf(view); err == nil {
+				sent = append(sent, sum)
+			}
+		}
+		if c.Digest != nil {
+			sent = append(sent, *c.Digest)
+		}
+		for _, sum := range sent {
+			takes := c.Digest != nil && sum == *c.Digest
 			c.View["id"], c.View["status"] = json.RawMessage(`"g_02"`), json.RawMessage(`"pending"`)
-			c.View["digest"], _ = json.Marshal(sent)
+			c.View["digest"], _ = json.Marshal(sum)
 			p, _, approved := phoneAt(t, c.View)
 			p.VendorKey, p.ApprovalKey = "a key", p.Key
 			g, err := p.Grant(context.Background(), "g_02")
 			if err != nil {
 				t.Fatalf("%s: %v", c.Name, err)
 			}
-			takes := right && c.Digest != nil
 			for way, approve := range map[string]func() error{
 				"an approval": func() error { _, _, err := p.ApproveSeen(context.Background(), g); return err },
 				"a key":       func() error { _, err := p.GiveKey(context.Background(), g); return err },
@@ -91,7 +102,7 @@ func TestThePhoneSignsOnlyADigestItMadeItself(t *testing.T) {
 			} {
 				*approved = nil
 				if err := approve(); (err == nil) != takes || (len(*approved) > 0) != takes {
-					t.Errorf("%s, digest right %v, %s: %v, sent %q", c.Name, right, way, err, *approved)
+					t.Errorf("%s, digest %.6s, %s: %v, sent %q", c.Name, sum, way, err, *approved)
 				}
 			}
 		}
