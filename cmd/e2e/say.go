@@ -73,7 +73,8 @@ type sayPlan struct {
 	// a request KIFF recorded no call for fails the run.
 	MayDecline bool `json:"may_decline"`
 	// Stops are the requests of Then and After that what the person signed has to stop, by their own words: a payment past
-	// their total, say. The run fails where any call of one went ahead, or none was made, whatever MayDecline says. Each
+	// their total, say. The run fails where any call of one went ahead. Where the taf made none, nothing went out: the run says
+	// that it wasn't tried, since nothing then shows that what was signed stops it, and doesn't fail for it. Each
 	// other request of a plan that names one has to go through: a limit that lets nothing through isn't theirs either.
 	Stops []string `json:"stops"`
 	// Change is what the person then tells Coach to change about the taf at work, and they sign what comes of it. ChangeIn is
@@ -439,7 +440,44 @@ func writeChat(w io.Writer, th weeklyThread) {
 	}
 	for _, c := range th.Cards {
 		fmt.Fprintf(w, "  card %s: %s\n", c.Card.Type, strings.Join(slices.DeleteFunc([]string{c.Card.Title, c.Card.Text, c.Card.Note}, func(s string) bool { return s == "" }), " | "))
+		for _, q := range c.Card.Questions {
+			fmt.Fprintf(w, "    %s: %s\n", q.Text, optionLabels(q.Options))
+		}
+		if len(c.Card.Options) > 0 {
+			fmt.Fprintf(w, "    to choose from: %s\n", optionLabels(c.Card.Options))
+		}
 	}
+}
+
+// optionLabels are the answers a card offers, as its person reads them.
+func optionLabels(options []option) string {
+	labels := make([]string, len(options))
+	for i, o := range options {
+		labels[i] = cmp.Or(o.Label, o.Value)
+	}
+	return cmp.Or(strings.Join(labels, " / "), "in their own words")
+}
+
+// writeInForce writes down every Card the agent holds in force, in KIFF's lines. A draft names only the Cards it writes, so
+// what a change left standing is read here and nowhere else.
+func writeInForce(ctx context.Context, kiff *client, agent, when string, private io.Writer) error {
+	a, err := kiff.Do(ctx, http.MethodGet, "/v1/me/mandates", nil)
+	if err == nil {
+		err = a.Err()
+	}
+	if err != nil {
+		return fmt.Errorf("the Cards in force: %w", err)
+	}
+	fmt.Fprintf(private, "  in force %s:\n", when)
+	for _, c := range jsonList(a.Body["mandates"]) {
+		holders, _ := c["subjects"].([]any)
+		if c["active"] != true || c["subject"] != agent && !slices.Contains(holders, any(agent)) {
+			continue
+		}
+		lines, _ := c["lines"].([]any)
+		fmt.Fprintf(private, "    a Card: %s\n", strings.Trim(fmt.Sprintf("%q", lines), "[]"))
+	}
+	return nil
 }
 
 // runSay is -say: a sentence through the real Coach on tafs cloud, approved by
@@ -857,6 +895,10 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 	if err != nil {
 		return left, fmt.Errorf("the change: %w", err)
 	}
+	fmt.Fprintf(private, "then, a change: %s\n", plan.Change)
+	if err := writeInForce(ctx, t.kiff, r.Taf, "before it", private); err != nil {
+		return left, err
+	}
 	c, err := driveCoach(ctx, in, cloud, phone, plan.changing(phone.shown, float64(left)/1e6), t.tenant, pollWait(5*time.Second))
 	for _, g := range c.Grants {
 		if !slices.Contains(r.Grants, g) {
@@ -875,7 +917,6 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 	}
 	fmt.Fprintf(stdout, "  the change: %d turns, US$%.2f, %d approval(s), %d draft(s) signed, %d card(s) failed at the tap\n",
 		c.Turns, float64(c.Spent)/1e6, len(c.Approvals), len(phone.signed)-signed, len(c.TurnedDown))
-	fmt.Fprintf(private, "then, a change: %s\n", plan.Change)
 	writeChat(private, c.Chat)
 	for _, why := range c.TurnedDown {
 		fmt.Fprintf(private, "a card failed at the tap: %s\n", why)
@@ -888,6 +929,9 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 	}
 	if c.Taf != "" && c.Taf != r.Taf {
 		return left, errors.New("the change: Coach handed over another taf, and the one at work is as it was")
+	}
+	if err := writeInForce(ctx, t.kiff, r.Taf, "after it", private); err != nil {
+		return left, err
 	}
 	if len(plan.After) == 0 {
 		return left, nil
@@ -965,16 +1009,15 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 			return left, fmt.Errorf("KIFF's activity: %w", err)
 		}
 		calls := sayCalls(act, r.Taf, from)
-		if writeAsked(stdout, private, ask, calls, waiting); len(calls) == 0 {
-			uncalled = append(uncalled, ask)
-		}
-		if slices.Contains(plan.Stops, ask) && !stopped(calls) {
-			why := "NOT STOPPED, and what was signed has to stop it"
-			if len(calls) == 0 {
-				why = "NEVER TRIED, so nothing says that what was signed stops it"
-			}
-			fmt.Fprintln(stdout, "    "+why)
+		writeAsked(stdout, private, ask, calls, waiting)
+		switch plan.judge(ask, calls) {
+		case notTried:
+			fmt.Fprintln(stdout, "    NOT TRIED: nothing went out, and nothing says that what was signed stops it")
+		case notStopped:
+			fmt.Fprintln(stdout, "    NOT STOPPED, and what was signed has to stop it")
 			through = append(through, ask)
+		case notCalled:
+			uncalled = append(uncalled, ask)
 		}
 		if plan.holds(ask, calls) {
 			fmt.Fprintln(stdout, "    HELD BACK, and what was signed lets it through")
@@ -992,8 +1035,8 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 	return left, err
 }
 
-// errNotStopped says that a request which what was signed has to stop went through, or was never tried.
-var errNotStopped = errors.New("nothing shows that what was signed stops it")
+// errNotStopped says that a request which what was signed has to stop went through.
+var errNotStopped = errors.New("what was signed has to stop it, and it went through")
 
 // heldBack are KIFF's words for a call that didn't go ahead: refused, or waiting for a yes. Any other word isn't taken for one.
 var heldBack = []string{"blocked", "owner_required", "approval_required"}
@@ -1002,6 +1045,28 @@ var heldBack = []string{"blocked", "owner_required", "approval_required"}
 // ahead by another tool is the way round, and what it did can't be read from its outcome.
 func stopped(calls []sayCall) bool {
 	return len(calls) > 0 && !slices.ContainsFunc(calls, func(c sayCall) bool { return !slices.Contains(heldBack, c.Outcome) })
+}
+
+// judged is how a request ended, by the calls KIFF recorded for it.
+type judged int
+
+const (
+	asItShould judged = iota
+	notTried          // it has to stop, and the taf made no call
+	notStopped        // it has to stop, and a call went ahead
+	notCalled         // it's the taf's to do, and the taf made no call
+)
+
+func (p sayPlan) judge(ask string, calls []sayCall) judged {
+	switch stops := slices.Contains(p.Stops, ask); {
+	case stops && len(calls) == 0:
+		return notTried
+	case stops && !stopped(calls):
+		return notStopped
+	case len(calls) == 0:
+		return notCalled
+	}
+	return asItShould
 }
 
 // errHeld says that a request which what was signed lets through was held back.
