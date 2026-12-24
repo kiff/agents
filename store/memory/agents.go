@@ -185,7 +185,7 @@ func (a *Agents) BeginSwitch(_ context.Context, tenant, id string, sw registry.S
 	if _, ok := a.defs[k]; !ok {
 		return registry.Switching{}, registry.ErrNotFound
 	}
-	if was, ok := a.sw[k]; ok {
+	if was, ok := a.sw[k]; ok && !was.Lapsed(sw.At) {
 		if was.N != sw.N {
 			return was, registry.ErrSwitching
 		}
@@ -204,7 +204,7 @@ func (a *Agents) SwitchDraft(_ context.Context, tenant, id string, n int, draft 
 	if !ok || sw.N != n {
 		return registry.Switching{}, registry.ErrNoSwitch
 	}
-	sw.Draft = draft
+	sw.Draft, sw.Plain = draft, false
 	a.sw[k] = sw
 	return sw, nil
 }

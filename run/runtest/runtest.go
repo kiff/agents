@@ -1077,6 +1077,20 @@ func tenantsListTheirPaused(t *testing.T, s run.Runs, c *clock) {
 	if rest, _ := s.ListTenantPaused(ctx, "t1", run.MarkOf(other), 0); !slices.Equal(ids(rest), []string{first.ID}) {
 		t.Fatalf("past a place where t1 has no run: %v, want %s", ids(rest), first.ID)
 	}
+	// Two runs of one moment, on each side of a page's end: neither is lost, nor given twice.
+	pause(created(t, s, c, "t3", "refunds"), "your_step")
+	pause(created(t, s, c, "t3", "refunds"), "your_step")
+	pair, err := s.ListTenantPaused(ctx, "t3", run.Mark{}, 0)
+	check(t, err)
+	if len(pair) != 2 || !pair[0].Created.Equal(pair[1].Created) {
+		t.Fatalf("t3's paused: %v, want two of one moment", ids(pair))
+	}
+	if rest, _ := s.ListTenantPaused(ctx, "t3", run.MarkOf(pair[0]), 1); !slices.Equal(ids(rest), []string{pair[1].ID}) {
+		t.Fatalf("past one of two of one moment: %v, want %s", ids(rest), pair[1].ID)
+	}
+	if rest, _ := s.ListTenantPaused(ctx, "t3", run.MarkOf(pair[1]), 1); len(rest) != 0 {
+		t.Fatalf("past the second of one moment: %v", ids(rest))
+	}
 	// Continued (its requirement past its expiry): no longer listed. Deleted
 	// while paused: gone too.
 	c.add(2 * time.Hour)

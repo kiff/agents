@@ -453,7 +453,7 @@ func (rn *Runner) Startable(ctx context.Context, tenant, agent string) error {
 // notSwitching is registry.ErrSwitching while the agent is switching
 // versions (kiff/tafs#107), and nil otherwise.
 func (rn *Runner) notSwitching(ctx context.Context, tenant, agent string) error {
-	sw, on, err := rn.Builder.Agents.Switching(ctx, tenant, agent)
+	sw, on, err := registry.SwitchUnderWay(ctx, rn.Builder.Agents, tenant, agent, rn.now())
 	if err != nil {
 		return fmt.Errorf("runner: reading whether the agent is switching versions: %w", err)
 	}
