@@ -909,10 +909,10 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 	if err == nil && c.Improves && c.Taf == r.Taf {
 		var n int
 		if n, err = madeVersion(ctx, in, c.Session, startWait, pollWait(5*time.Second)); err == nil {
-			err = switchTo(ctx, tafs, phone, id, n)
-		}
-		if err == nil {
-			fmt.Fprintf(stdout, "  switched to version %d\n", n)
+			var signed bool
+			if signed, err = switchTo(ctx, tafs, phone, id, n); err == nil {
+				fmt.Fprintf(stdout, "  switched to version %d, %s\n", n, map[bool]string{true: "its Card signed", false: "with no Card to sign"}[signed])
+			}
 		}
 	}
 	fmt.Fprintf(stdout, "  the change: %d turns, US$%.2f, %d approval(s), %d draft(s) signed, %d card(s) failed at the tap\n",
