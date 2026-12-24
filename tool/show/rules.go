@@ -163,6 +163,7 @@ type Limit struct {
 	Most     *int64 `json:"most,omitempty"`
 	Currency string `json:"currency,omitempty"`
 	Past     string `json:"past,omitempty"`
+	With     []Also `json:"with,omitempty"`
 	Quantity string `json:"quantity,omitempty"`
 	Window   string `json:"window"`
 	Limit    *int64 `json:"limit,omitempty"`

@@ -1227,7 +1227,7 @@ func TestAgentHoldsAnyGrant(t *testing.T) {
 // its state, and its tools, with the setup agent's own reads left out.
 func TestAgentGrantToolsReadsEachConnection(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"grants":[{"id":"g1","vendor":"Google Drive","account":"Demo Shop","status":"connected","tools":[{"name":"find_file_k3f9","tool":"find_file"},{"name":"about","setup_reads":true}]},` +
+		w.Write([]byte(`{"grants":[{"id":"g1","vendor":"Google Drive","title":"Google Drive · Demo Shop","account":"","status":"connected","tools":[{"name":"find_file_k3f9","tool":"find_file"},{"name":"about","setup_reads":true}]},` +
 			`{"id":"g2","vendor":"Google Sheets","status":"pending","tools":[{"name":"add_row"}],"job_connection":{"grant":"g2","tools":["add_row"]}}]}`))
 	}))
 	defer srv.Close()

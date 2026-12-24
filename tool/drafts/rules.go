@@ -139,21 +139,25 @@ type action struct {
 }
 
 // actionsFor pairs each rule with the taf's own tools, by planque's list of its connections, and names the rules that are for
-// none. A connection that's over gives no tool. One rule for the same tool of two connections is for both, unless it says on.
+// none. A connection that's over gives no tool. Each goes by its connection's name, planque's own, so KIFF can say which one to
+// choose; one rule for the same tool of two connections is for both, unless it says on.
 func actionsFor(rules []rule, grants []tool.GrantTools) (out []action, bare []string) {
 	for _, r := range rules {
-		n := len(out)
+		found := false
 		for _, g := range grants {
 			if !knownStatus[g.Status] && !comingStatus[g.Status] || r.On != "" && r.On != g.Title {
 				continue
 			}
 			for _, tl := range g.Tools {
 				if named(r.Tool, tl, g.ID) {
-					out = append(out, action{Tool: r.Tool, On: r.On, Action: tl.Name})
+					if a := (action{Tool: r.Tool, On: g.Title, Action: tl.Name}); !slices.Contains(out, a) {
+						out = append(out, a)
+					}
+					found = true
 				}
 			}
 		}
-		if len(out) == n {
+		if !found {
 			name := strconv.Quote(r.Tool)
 			if r.On != "" {
 				name += " on " + strconv.Quote(r.On)
@@ -215,7 +219,7 @@ func asksInstead(rules []rule, actions []action, holds []drafts.Held) (out []str
 			continue
 		}
 		if slices.ContainsFunc(actions, func(a action) bool {
-			return a.Tool == r.Tool && a.On == r.On && slices.ContainsFunc(holds, func(h drafts.Held) bool { return strings.EqualFold(h.Action, a.Action) && h.EachCall == "asks" })
+			return a.Tool == r.Tool && (r.On == "" || a.On == r.On) && slices.ContainsFunc(holds, func(h drafts.Held) bool { return strings.EqualFold(h.Action, a.Action) && h.EachCall == "asks" })
 		}) {
 			out = append(out, r.Tool)
 		}

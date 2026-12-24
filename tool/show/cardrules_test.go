@@ -11,7 +11,7 @@ import (
 // field: the draft is made from that record, and tafs cloud makes their digest from it.
 func TestANoticesRulesAreKIFFsAndAreKeptAsGiven(t *testing.T) {
 	rules := `[{"tool":"refund_charge","on":"Stripe · Demo Shop","each_call":"runs","wait":"2h","asked":"Refund customers when they ask",` +
-		`"limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"refused","per":"customer"}]},` +
+		`"limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"refused","per":"customer"},{"of":"sum(amount)","most":41000,"currency":"EUR","window":"calendar_day","past":"refused","with":[{"tool":"read_charge"}]}]},` +
 		`{"tool":"read_charge","each_call":"asks","suggested":true},` +
 		`{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["card_on_page","shop_system"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"refused"}]}]`
 	said, ok := shownRules(t, rules)
@@ -41,13 +41,16 @@ func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 		`[{"tool":"a","each_call":"runs"},{"tool":"b","over":"ask"}]`:                                  "each_call is runs, or asks",
 		`[{"tool":"a","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]}}]`: "on no other",
 		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"window":"each","past":"asks"}]}]`: "every purchase asks the owner",
-		`[{"tool":"browse_pay","each_call":"runs"}]`:                                                                  "checkout pay's rule",
-		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["cash"],"categories":["x"]}}]`: "ways are the ones",
-		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                               "a limit is {of, most",
-		limit(`{"of":"amount","most":3,"window":"each","past":"asks"}`):                                               "of is count, or sum",
-		limit(`{"of":"count","most":0,"window":"calendar_day","past":"asks"}`):                                        "each_call is asks, with no limit",
-		limit(`{"of":"count","most":3,"window":"call","past":"asks"}`):                                                "window is each",
-		limit(`{"of":"count","most":3,"window":"calendar_day","past":"ask"}`):                                         "past is asks or refused",
+		`[{"tool":"browse_pay","each_call":"runs"}]`:                                                                   "checkout pay's rule",
+		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["cash"],"categories":["x"]}}]`:  "ways are the ones",
+		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                "a limit is {of, most",
+		limit(`{"of":"amount","most":3,"window":"each","past":"asks"}`):                                                "of is count, or sum",
+		limit(`{"of":"count","most":0,"window":"calendar_day","past":"asks"}`):                                         "each_call is asks, with no limit",
+		limit(`{"of":"count","most":3,"window":"call","past":"asks"}`):                                                 "window is each",
+		limit(`{"of":"count","most":3,"window":"calendar_day","past":"ask"}`):                                          "past is asks or refused",
+		limit(`{"of":"sum(amount)","most":3,"window":"each","past":"asks","with":[{"tool":"invoice"}]}`):               "a total over a time that several tools share",
+		limit(`{"of":"sum(amount)","most":3,"window":"calendar_day","past":"asks","with":[{"tool":"invoice"}]}`):       "names other rules of this notice",
+		limit(`{"of":"sum(amount)","most":3,"window":"calendar_day","past":"asks","with":[{"tool":"refund_charge"}]}`): "names other rules of this notice",
 	} {
 		if said, ok := shownRules(t, rules); ok || !strings.Contains(said, says) {
 			t.Errorf("%s\n shown %v: %s\n want %q", rules, ok, said, says)
@@ -59,7 +62,7 @@ func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 // that money with no total asks, that a purchase always does, and that the words a tool is for are theirs.
 func TestTheNoticeSaysHowARuleIsWritten(t *testing.T) {
 	spec := string(New().Spec().InputSchema)
-	for _, says := range []string{"a job is never held up for a number", "above that ask me, never more than 200 a day is two limits", "only inside a total over a time that the owner gave", "KIFF pays no purchase the owner didn't approve", "copied exactly as they typed them"} {
+	for _, says := range []string{"a job is never held up for a number", "above that ask me, never more than 200 a day is two limits", "only inside a total over a time that the owner gave", "KIFF pays no purchase the owner didn't approve", "copied exactly as they typed them", "a figure for one tool stays that tool's"} {
 		if !strings.Contains(spec, says) {
 			t.Errorf("a rule doesn't say: %s", says)
 		}

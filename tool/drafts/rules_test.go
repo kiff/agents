@@ -16,7 +16,7 @@ import (
 	tooldrafts "github.com/kiff/agents/tool/drafts"
 )
 
-const agreed = `[{"tool":"refund_charge","each_call":"runs","asked":"Refund customers","limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"sum(amount)","most":20000,"currency":"EUR","window":"calendar_day","past":"refused"}]},{"tool":"read_charge","each_call":"runs","suggested":true}]`
+const agreed = `[{"tool":"refund_charge","each_call":"runs","asked":"Refund customers","limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"sum(amount)","most":20000,"currency":"EUR","window":"calendar_day","past":"refused","with":[{"tool":"read_charge"}]}]},{"tool":"read_charge","each_call":"runs","suggested":true}]`
 
 // chat is a run whose chat shows one rules notice.
 func chat(id, rules string) context.Context {
@@ -61,11 +61,11 @@ func TestADraftIsMadeFromTheNoticeTheOwnerWasShown(t *testing.T) {
 		t.Fatalf("%+v %v", r, err)
 	}
 	got := (*sent)[0]
-	want := `[{"each_call":"runs","limits":[{"currency":"EUR","most":5000,"of":"sum(amount)","past":"asks","window":"each"},{"currency":"EUR","most":20000,"of":"sum(amount)","past":"refused","window":"calendar_day"}],"tool":"refund_charge"},{"each_call":"runs","tool":"read_charge"}]`
+	want := `[{"each_call":"runs","limits":[{"currency":"EUR","most":5000,"of":"sum(amount)","past":"asks","window":"each"},{"currency":"EUR","most":20000,"of":"sum(amount)","past":"refused","window":"calendar_day","with":[{"tool":"read_charge"}]}],"tool":"refund_charge"},{"each_call":"runs","tool":"read_charge"}]`
 	if string(got["rules"]) != want {
 		t.Errorf("KIFF got the rules\n%s\nwant\n%s", got["rules"], want)
 	}
-	if string(got["actions"]) != `[{"tool":"refund_charge","action":"refund_charge_k3f9"},{"tool":"read_charge","action":"read_charge_k3f9"}]` {
+	if string(got["actions"]) != `[{"tool":"refund_charge","on":"Stripe · Demo Shop","action":"refund_charge_k3f9"},{"tool":"read_charge","on":"Stripe · Demo Shop","action":"read_charge_k3f9"}]` {
 		t.Errorf("for the tools %s", got["actions"])
 	}
 	if got["cards"] != nil || got["suggested"] != nil {
@@ -108,6 +108,14 @@ func TestAToolThatWillAskIsSaidBeforeAnyApproval(t *testing.T) {
 	if err != nil || r.IsError || !strings.Contains(r.Text, "ask before every call of refund_charge") || !strings.Contains(r.Text, `Show notice "rules-1" again`) || strings.Contains(r.Text, "approval {") {
 		t.Fatalf("%+v %v", r, err)
 	}
+	// A rule for both of two connections is told of the one that asks.
+	two := lists{all: []tool.GrantTools{
+		{ID: "grt_aaaa1", Vendor: "Gmail", Title: "Gmail · Support", Status: "connected", Names: []string{"send_email_aaaa"}, Tools: []tool.GrantTool{{Name: "send_email_aaaa"}}},
+		{ID: "grt_bbbb1", Vendor: "Gmail", Title: "Gmail · Sales", Status: "connected", Names: []string{"send_email_bbbb"}, Tools: []tool.GrantTool{{Name: "send_email_bbbb"}}}}}
+	mail, _ := kiffSays(t, two, 201, `{"id":"drf_1","agent_id":"mail","status":"draft","holds":[{"action":"send_email_aaaa","each_call":"runs"},{"action":"send_email_bbbb","each_call":"asks"}]}`)
+	if r, err := mail.Call(chat("rules-1", `[{"tool":"send_email","each_call":"runs"}]`), json.RawMessage(submitNotice)); err != nil || !strings.Contains(r.Text, "ask before every call of send_email") {
+		t.Errorf("%+v %v", r, err)
+	}
 	// Agreed to ask, it's what they said.
 	r, _ = tl.Call(chat("rules-1", strings.Replace(agreed, `"refund_charge","each_call":"runs"`, `"refund_charge","each_call":"asks"`, 1)), json.RawMessage(submitNotice))
 	if !strings.Contains(r.Text, "approval {") {
@@ -132,9 +140,9 @@ func TestARuleIsForTheTafsOwnTool(t *testing.T) {
 		{ID: "grt_bbbb1", Vendor: "Gmail", Title: "Gmail · Sales", Status: "listed", Names: []string{"send_email_bbbb"}, Tools: []tool.GrantTool{{Tool: "GMAIL_SEND_EMAIL", Name: "send_email_bbbb"}}},
 		{ID: "grt_cccc1", Vendor: "Gmail", Title: "Gmail · Old", Status: "failed", Names: []string{"send_email_cccc"}, Tools: []tool.GrantTool{{Tool: "GMAIL_SEND_EMAIL", Name: "send_email_cccc"}}}}}
 	for rules, want := range map[string]string{
-		`[{"tool":"send_email","each_call":"asks"}]`:                                              `[{"tool":"send_email","action":"send_email_aaaa"},{"tool":"send_email","action":"send_email_bbbb"}]`,
+		`[{"tool":"send_email","each_call":"asks"}]`:                                              `[{"tool":"send_email","on":"Gmail · Support","action":"send_email_aaaa"},{"tool":"send_email","on":"Gmail · Sales","action":"send_email_bbbb"}]`,
 		`[{"tool":"GMAIL_SEND_EMAIL","on":"Gmail · Sales","each_call":"asks"}]`:                   `[{"tool":"GMAIL_SEND_EMAIL","on":"Gmail · Sales","action":"send_email_bbbb"}]`,
-		`[{"tool":"send_email_aaaa","each_call":"asks"}]`:                                         `[{"tool":"send_email_aaaa","action":"send_email_aaaa"}]`,
+		`[{"tool":"send_email_aaaa","each_call":"asks"}]`:                                         `[{"tool":"send_email_aaaa","on":"Gmail · Support","action":"send_email_aaaa"}]`,
 		`[{"tool":"send_mail","each_call":"asks"},{"tool":"send_email_cccc","each_call":"asks"}]`: "",
 	} {
 		tl, sent := kiffSays(t, two, 201, taken)

@@ -19,6 +19,12 @@ type Purchase struct {
 	Categories []string `json:"categories"`
 }
 
+// Also is another of the taf's rules whose calls a limit counts too: one total in all, on one rule, that names the others.
+type Also struct {
+	Tool string `json:"tool"`
+	On   string `json:"on,omitempty"`
+}
+
 // What each call of a tool does, and what happens past a limit, as KIFF spells them.
 const (
 	CallRuns    = "runs"
@@ -68,7 +74,7 @@ func checkCardRules(rules []Rule) error {
 			at := fmt.Sprintf("%s, limit %d", at, j+1)
 			switch {
 			case l.Quantity != "" || l.Limit != nil || l.Over != "" || l.PerLabel != "":
-				return fmt.Errorf("%s: a limit is {of, most, currency?, window, past, per?}", at)
+				return fmt.Errorf("%s: a limit is {of, most, currency?, window, past, per?, with?}", at)
 			case l.Of != "count" && !sumPattern.MatchString(l.Of):
 				return fmt.Errorf("%s: of is count, or sum(<the tool's argument>)", at)
 			case l.Most == nil || *l.Most <= 0 || *l.Most > MaxRuleLimit:
@@ -81,6 +87,12 @@ func checkCardRules(rules []Rule) error {
 				return fmt.Errorf("%s: per is the argument each item is counted by", at)
 			case l.Currency != "" && !currencyCode.MatchString(l.Currency):
 				return fmt.Errorf("%s: currency is the ISO 4217 code of the amount (EUR)", at)
+			case len(l.With) > 0 && l.Window == eachCall:
+				return fmt.Errorf("%s: with is for a total over a time that several tools share; each is one call of one tool", at)
+			case slices.ContainsFunc(l.With, func(a Also) bool {
+				return a == Also{r.Tool, r.On} || !slices.ContainsFunc(rules, func(o Rule) bool { return o.Tool == a.Tool && o.On == a.On })
+			}):
+				return fmt.Errorf("%s: with names other rules of this notice, by their tool, and on where the rule has it", at)
 			}
 		}
 	}
