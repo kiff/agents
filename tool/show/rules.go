@@ -275,6 +275,10 @@ func checkRules(rules []Rule, lang string) error {
 				return err
 			}
 		}
+		if checkoutPay.MatchString(name) && !asks(r) {
+			return fmt.Errorf("rule %d (%s): every purchase asks the owner, since KIFF pays none they didn't approve: over is ask on the rule, "+
+				"with over refuse on a figure they never want passed. Say in text that it asks before each purchase, and that buying by itself up to a figure isn't there yet", i+1, r.Tool)
+		}
 		if r.Ways != nil {
 			if err := checkWays(i, r, name); err != nil {
 				return err
@@ -319,6 +323,12 @@ func checkRules(rules []Rule, lang string) error {
 		}
 	}
 	return nil
+}
+
+// asks says whether every call under r waits for its owner, as tafs cloud reads a checkout pay's rule: the rule asks, or one
+// of its figures does.
+func asks(r Rule) bool {
+	return r.Over == "ask" || slices.ContainsFunc(r.Limits, func(l Limit) bool { return l.Over == "ask" })
 }
 
 // checkWays: a checkout pay's ways, at least one, each a way KIFF knows, each once.

@@ -64,7 +64,7 @@ func TestTheNoticeSaysHowARuleIsWritten(t *testing.T) {
 			t.Errorf("a rule doesn't say: %s", says)
 		}
 	}
-	for _, old := range []string{`"over"`, `"quantity"`, "per_label", "deliver_to"} {
+	for _, old := range []string{`"over"`, `"quantity"`, "per_label", "deliver_to", "within_limits"} {
 		if strings.Contains(spec, old) {
 			t.Errorf("the schema still offers %s", old)
 		}
