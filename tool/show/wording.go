@@ -3,36 +3,34 @@ package show
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
 )
 
-// Wording is a rule a definition sets on what its cards may say, as data: a
-// card whose own words match one of Patterns is refused with Fix, so the agent
-// redraws it before anyone sees it, and it's never recorded. Each pattern is
-// RE2, matched without case on whole words (an edge is anything but a letter
-// or a digit, in any script, so "só lê" has edges as "read-only" does). A
-// pattern's first group, when it has one, is the word after the phrase: when
-// it's one of UnlessNext, that match names what the agent's job does ("it
-// reads only the new rows"), not what a sign-in allows, and is let through.
+// Wording is a claim an agent may make only once the run did it, as a definition gives it: a message whose words match one
+// of Patterns is held unless the same run made one of the calls UnlessDone names, a tool ("memory") or a tool and the action
+// its input names ("memory:write"), and it went through. Fix is what the agent is told. Each pattern is RE2, matched without
+// case on whole words (an edge is anything but a letter or a digit, in any script).
 //
-// UnlessDone names the calls that back what a rule's patterns claim: a tool
-// ("memory") or a tool and the action its input names ("memory:write"). A
-// message is let through the rule when its run made one of them and it went
-// through ("I've noted it" after a note was written); a card, or a message
-// before any such call, is held to it. Empty: the rule always applies.
+// Instead is what a message says in place of each sentence that makes the claim unbacked once the agent can't be asked to
+// word it again (Unbacked): the claim is never said as written ("I didn't save that.").
 //
-// Instead, with UnlessDone, is what a message says in place of each sentence
-// that makes the claim unbacked once the agent can't be asked to word it
-// again (Unbacked): the claim is never said as written ("I didn't save that.").
+// A rule with no UnlessDone is a list of phrases and nothing else. No such list decides what is shown or said: definitions
+// that still send one are read, and it's left aside (Claims).
 type Wording struct {
 	Patterns   []string `json:"patterns"`
-	UnlessNext []string `json:"unless_next,omitempty"`
+	UnlessNext []string `json:"unless_next,omitempty"` // read with the lists, and left aside with them
 	UnlessDone []string `json:"unless_done,omitempty"`
 	Instead    string   `json:"instead,omitempty"`
 	Fix        string   `json:"fix"`
+}
+
+// Claims are the rules a run's own record can answer.
+func Claims(rules []Wording) []Wording {
+	return slices.DeleteFunc(slices.Clone(rules), func(w Wording) bool { return len(w.UnlessDone) == 0 })
 }
 
 // Limits on a definition's wording rules.
@@ -50,6 +48,9 @@ func CheckWording(rules []Wording) error {
 		return fmt.Errorf("wording: at most %d rules", MaxWordingRules)
 	}
 	for i, w := range rules {
+		if len(w.UnlessDone) == 0 && w.Instead == "" {
+			continue // left aside (Claims)
+		}
 		if len(w.Patterns) == 0 || len(w.Patterns) > MaxWordingPatterns {
 			return fmt.Errorf("wording %d: 1 to %d patterns", i, MaxWordingPatterns)
 		}
@@ -79,14 +80,6 @@ func CheckWording(rules []Wording) error {
 	return nil
 }
 
-// WithWording returns t refusing cards that break rules. Rules are checked
-// when the definition is (CheckWording); a pattern that won't compile here
-// matches nothing.
-func (t Tool) WithWording(rules []Wording) Tool {
-	t.wording = rules
-	return t
-}
-
 var patterns sync.Map // pattern → *regexp.Regexp
 
 // compiled is p on whole words, without case, compiled once.
@@ -102,42 +95,14 @@ func compiled(p string) (*regexp.Regexp, error) {
 	return re, nil
 }
 
-// Claim is the first match in text of one of w's patterns that isn't let
-// through by UnlessNext, lower-cased and trimmed to the phrase itself (never
-// the words around it, so it's safe in a public log); "" when there's none.
-// The Eval's gate reads the same rules through it.
+// Claim is the first match in text of one of w's patterns, lower-cased and trimmed to the phrase itself (never the words
+// around it, so it's safe in a public log); "" when there's none.
 func Claim(text string, w Wording) string {
 	for _, p := range w.Patterns {
-		re, err := compiled(p)
-		if err != nil {
-			continue
-		}
-		// One match at a time: a match takes its edges with it, so after one that's let through, the
-		// scan goes on from where its next word starts, or "read only the read-only tab" would hide
-		// "read-only" behind the space "read only the" used up (agents#551).
-		for at := 0; at <= len(text); {
-			loc := re.FindStringSubmatchIndex(text[at:])
-			if loc == nil {
-				break
+		if re, err := compiled(p); err == nil {
+			if phrase := strings.TrimFunc(re.FindString(text), edge); phrase != "" {
+				return strings.ToLower(phrase)
 			}
-			group := ""
-			if len(loc) > 3 && loc[2] >= 0 {
-				group = text[at+loc[2] : at+loc[3]]
-			}
-			if next := strings.TrimSpace(group); next != "" && unless(next, w.UnlessNext) {
-				// From the next word's edge on, never inside a word (^ would make a start there).
-				step := loc[1]
-				if r, _ := utf8.DecodeRuneInString(group); edge(r) && loc[2] > 0 {
-					step = loc[2]
-				}
-				at += max(step, 1)
-				continue
-			}
-			phrase := text[at+loc[0] : at+loc[1]]
-			if group != "" {
-				phrase = strings.TrimSuffix(strings.TrimRightFunc(phrase, edge), group)
-			}
-			return strings.ToLower(strings.TrimFunc(phrase, edge))
 		}
 	}
 	return ""
@@ -146,17 +111,8 @@ func Claim(text string, w Wording) string {
 // edge is a character that isn't part of a word: what bounds a match.
 func edge(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }
 
-func unless(next string, words []string) bool {
-	for _, u := range words {
-		if strings.EqualFold(next, strings.TrimSpace(u)) {
-			return true
-		}
-	}
-	return false
-}
-
 // SaidAfter is why text, a message the agent is about to say, breaks one of
-// rules: the phrase and the rule's fix, as a refused card's answer has them.
+// rules: the phrase and the rule's fix.
 // "" when it breaks none. done names the calls the message's run made ("tool"
 // and "tool:action", for each that went through): a rule one of whose
 // UnlessDone is among them doesn't hold it.
@@ -229,55 +185,4 @@ func backed(w Wording, done map[string]bool) bool {
 		}
 	}
 	return false
-}
-
-// worded is the first rule c's own words break, as an error naming where, the
-// rule's phrase and its fix; "" when none.
-func worded(c Component, rules []Wording) string {
-	if len(rules) == 0 {
-		return ""
-	}
-	for _, f := range cardTexts(c) {
-		for _, w := range rules {
-			if p := Claim(f.text, w); p != "" {
-				return fmt.Sprintf("the card's %s says %q: %s", f.where, p, w.Fix)
-			}
-		}
-	}
-	return ""
-}
-
-type cardText struct{ where, text string }
-
-// cardTexts are what a card says in its own words: its title, text, buttons
-// and note, its steps, its options and its questions with theirs. A card's
-// other fields (the taf it sets up, a tool's name, a grant's id) aren't checked.
-func cardTexts(c Component) []cardText {
-	var out []cardText
-	add := func(where, s string) {
-		if strings.TrimSpace(s) != "" {
-			out = append(out, cardText{where, s})
-		}
-	}
-	add("title", c.Title)
-	add("text", c.Text)
-	add("yes", c.Yes)
-	add("no", c.No)
-	add("note", c.Note)
-	for _, s := range c.Steps {
-		add("step", s.Label)
-	}
-	for _, o := range c.Options {
-		add("option", o.Label)
-		add("option", o.Description)
-	}
-	for _, q := range c.Questions {
-		add("question", q.Text)
-		add("question", q.Note)
-		for _, o := range q.Options {
-			add("option", o.Label)
-			add("option", o.Description)
-		}
-	}
-	return out
 }
