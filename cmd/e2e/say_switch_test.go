@@ -91,6 +91,7 @@ func TestTheVersionIsReadFromTheHandOversAnswer(t *testing.T) {
 	}{
 		"made, a read later": {[]weeklyThread{{Cards: []weeklyThreadCard{unanswered}}, {Cards: th.Cards[:1]}}, 2, ""},
 		"not made":           {[]weeklyThread{{Cards: th.Cards}}, 0, "no such taf"},
+		"sent back":          {[]weeklyThread{{Cards: []weeklyThreadCard{unanswered}}, {Working: true}, {}}, 0, "sent back"},
 	} {
 		n, err := madeVersion(context.Background(), &fakeChat{threads: c.threads}, "s1", time.Second, func(ctx context.Context) error { return ctx.Err() })
 		if n != c.n || (err != nil) != (c.why != "") || err != nil && !strings.Contains(err.Error(), c.why) {

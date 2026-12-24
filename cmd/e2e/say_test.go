@@ -263,7 +263,10 @@ func TestAPlanWithAChangeHoldsTogether(t *testing.T) {
 			t.Errorf("%s: %v", plan, err)
 		}
 	}
-	at := sayPlan{Change: "Look at {shop-one}.", After: []string{"And {shop-one}?"}}.at([]string{"https://one.example"})
+	at := sayPlan{Quick: "Not {shop-one}.", Change: "Look at {shop-one}.", After: []string{"And {shop-one}?"}}.at([]string{"https://one.example"})
+	if at.Quick != "Not https://one.example." {
+		t.Errorf("the second line is %q", at.Quick)
+	}
 	if at.Change != "Look at https://one.example." || at.After[0] != "And https://one.example?" {
 		t.Errorf("the shops' addresses don't stand in the change: %+v", at)
 	}

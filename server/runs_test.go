@@ -1885,6 +1885,86 @@ func TestPausedRunsOfTheCallersTenantOnly(t *testing.T) {
 	f.want(400, code, body, "a bad limit")
 }
 
+// An account with more paused runs than a page holds is read to its end, page
+// by page, each run once: a step older than the 200 newest is found too, and a
+// run that goes on or is deleted between two pages moves none of the others.
+func TestPausedRunsAreReadToTheirEnd(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	f.putAgent("t1", "gone")
+	var made []run.Run // oldest first
+	for i := range 2*server.ActiveScanned + 3 {
+		tool, agent := "show", "payouts"
+		if i == 0 || i == server.ActiveScanned+7 {
+			tool = "your_step"
+		}
+		if i == 2*server.ActiveScanned+3-100 {
+			agent = "gone" // the last run of the first page of 100
+		}
+		r := run.New("t1", agent, "s1", run.ByOwner, "x", now.Add(time.Duration(i)*time.Second))
+		r.Status = run.Paused
+		r.Requirements = []run.Requirement{{CallID: "c1", Tool: tool, Operation: "op_" + r.ID, Exception: "ex_" + r.ID, Expires: now.Add(time.Hour)}}
+		if err := f.runs.Create(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, r)
+	}
+	// read is every page of the list, and how many there were.
+	read := func(query string, between func()) (ids []string, pages int) {
+		t.Helper()
+		for after := ""; ; {
+			code, body := f.do("t1", "GET", "/runs/paused?as=service"+query+"&after="+after, nil)
+			f.want(200, code, body, query)
+			for _, r := range body["runs"].([]any) {
+				ids = append(ids, r.(map[string]any)["id"].(string))
+			}
+			pages++
+			next, more := body["next"].(string)
+			if !more {
+				return ids, pages
+			}
+			if next == after || pages > len(made) {
+				t.Fatalf("page %d goes on from %q again", pages, next)
+			}
+			if after = next; between != nil {
+				between()
+				between = nil
+			}
+		}
+	}
+	want := func(keep func(i int) bool) (ids []string) {
+		for i, r := range slices.Backward(made) {
+			if keep(i) {
+				ids = append(ids, r.ID)
+			}
+		}
+		return ids
+	}
+	all := want(func(int) bool { return true })
+	if got, _ := read("", nil); !slices.Equal(got, all) {
+		t.Fatalf("%d runs in pages of 100, want all %d, each once, newest first", len(got), len(all))
+	}
+	if got, _ := read("&limit=7", nil); !slices.Equal(got, all) {
+		t.Fatalf("%d runs in pages of 7, want all %d", len(got), len(all))
+	}
+	steps := want(func(i int) bool { return i == 0 || i == server.ActiveScanned+7 })
+	if got, pages := read("&tool=your_step", nil); !slices.Equal(got, steps) || pages != 3 {
+		t.Fatalf("the steps: %v in %d pages, want %v in 3: one is the account's oldest", got, pages, steps)
+	}
+	// The run the first page ended at is deleted before the second is read.
+	if got, _ := read("", func() {
+		if err := f.runs.DeleteAgent(ctx, "t1", "gone"); err != nil {
+			t.Fatal(err)
+		}
+	}); !slices.Equal(got, all) {
+		t.Fatalf("%d runs with one deleted between two pages, want all %d", len(got), len(all))
+	}
+	for _, bad := range []string{"fil_nope", "12.", "-1.abc"} {
+		code, body := f.do("t1", "GET", "/runs/paused?as=service&after="+bad, nil)
+		f.want(400, code, body, "after="+bad)
+	}
+}
+
 // One run at a time per door thread: a door message to a session whose door
 // run is still at work waits for it (after), isn't handed on, and the next
 // waits for the newest; the sweep lets each go once the one before is done.

@@ -413,10 +413,14 @@ func (s *Server) runByKey(ctx context.Context, c Caller, r *http.Request) (int, 
 }
 
 // pausedRuns lists the caller tenant's PAUSED runs across its agents, newest
-// first, from the tenant's own paused list: one read for a whole account,
-// whatever its agents' histories (tafs cloud's sweep of the steps handed to
-// owners). ?tool= keeps the runs waiting on a call of that tool. Read as the
-// service or as one requester, as an agent's runs are.
+// first, from the tenant's own paused list, whatever its agents' histories
+// (tafs cloud's sweep of the steps handed to owners). ?tool= keeps the runs
+// waiting on a call of that tool. Read as the service or as one requester, as
+// an agent's runs are.
+//
+// A page is what one read of the list holds (ActiveScanned) and at most limit.
+// "next" says the list goes on, with a page that has few runs or none too: the
+// caller asks again with after=<next> until none comes back.
 func (s *Server) pausedRuns(ctx context.Context, c Caller, r *http.Request) (int, any, error) {
 	limit := 100
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -430,21 +434,34 @@ func (s *Server) pausedRuns(ctx context.Context, c Caller, r *http.Request) (int
 	if err != nil {
 		return 0, nil, err
 	}
+	after, ok := run.ParseMark(r.URL.Query().Get("after"))
+	if !ok {
+		return 0, nil, bad("after is the next a page of this list ended with")
+	}
 	tool := r.URL.Query().Get("tool")
-	runs, err := s.Runs.ListTenantPaused(ctx, c.Tenant, ActiveScanned)
+	runs, err := s.Runs.ListTenantPaused(ctx, c.Tenant, after, ActiveScanned)
 	if err != nil {
 		return 0, nil, err
 	}
-	out := []runView{}
-	for _, rn := range runs {
+	out := struct {
+		Runs []runView `json:"runs"`
+		Next string    `json:"next,omitempty"`
+	}{Runs: []runView{}}
+	if len(runs) == ActiveScanned {
+		out.Next = run.MarkOf(runs[len(runs)-1]).String()
+	}
+	for i, rn := range runs {
 		if rn.Tenant != c.Tenant || !readBy(rn, q) || tool != "" && !waitsOn(rn, tool) {
 			continue
 		}
-		if out = append(out, s.viewRun(rn)); len(out) == limit {
+		if out.Runs = append(out.Runs, s.viewRun(rn)); len(out.Runs) == limit {
+			if i < len(runs)-1 {
+				out.Next = run.MarkOf(rn).String()
+			}
 			break
 		}
 	}
-	return http.StatusOK, map[string]any{"runs": out}, nil
+	return http.StatusOK, out, nil
 }
 
 // waitsOn is whether a paused run waits on a call of tool.

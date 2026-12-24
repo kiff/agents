@@ -59,7 +59,8 @@ func (p sayPlan) quickLine(out io.Writer) *quickLine {
 // write sends the line in the chat that began with run, and says whether it went to the same Coach.
 func (q *quickLine) write(ctx context.Context, c *liveWeeklyChat, session, run string) error {
 	body := map[string]any{"text": q.text, "session": session}
-	with := ""
+	// The seconds are counted from the first line, so a photo that takes a while to go up is in them.
+	began, with := time.Now(), ""
 	if q.photo {
 		id, err := c.attach(ctx, "image/jpeg", "job-sheet.jpg", jobSheet)
 		if err != nil {
@@ -70,9 +71,10 @@ func (q *quickLine) write(ctx context.Context, c *liveWeeklyChat, session, run s
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(q.after):
+	case <-time.After(q.after - time.Since(began)):
 	}
-	a, err := c.cloud().Do(ctx, http.MethodPost, c.messages(), body)
+	gap := time.Since(began).Round(100 * time.Millisecond)
+	a, err := c.say(ctx, body)
 	if err != nil {
 		return err
 	}
@@ -82,8 +84,11 @@ func (q *quickLine) write(ctx context.Context, c *liveWeeklyChat, session, run s
 	into, _ := a.Body["run"].(string)
 	in, _ := a.Body["session"].(string)
 	joined, _ := a.Body["joined"].(bool)
-	fmt.Fprintf(q.out, "  a second line%s, %s after the first: the same chat %t, the same Coach %t, joined %t\n", with, q.after, in == session, into != "" && into == run, joined)
+	fmt.Fprintf(q.out, "  a second line%s, %s after the first: the same chat %t, the same Coach %t, joined %t\n", with, gap, in == session, into != "" && into == run, joined)
 	if in != session || into == "" || into != run {
+		if in == session && !joined {
+			return errors.New("the second line began another run of Coach: the first was over, or two are at work in one chat")
+		}
 		return errors.New("the second line went to another Coach than the first")
 	}
 	return nil
