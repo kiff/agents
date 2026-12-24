@@ -41,7 +41,12 @@ func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 		`[{"tool":"a","each_call":"runs","over":"ask"}]`:                                               "over, title, currency",
 		`[{"tool":"a","each_call":"runs"},{"tool":"b","over":"ask"}]`:                                  "each_call is runs, or asks",
 		`[{"tool":"a","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]}}]`: "on no other",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"window":"each","past":"asks"}]}]`: "every purchase asks the owner",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"window":"each","past":"asks"}]}]`:                                                                          "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":20000,"window":"rolling_30d","past":"asks"}]}]`:                                                                  "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"window":"each","past":"asks"},{"of":"sum(total)","most":20000,"window":"rolling_30d","past":"refused"}]}]`: "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"window":"each","past":"refused"},{"of":"sum(total)","most":20000,"window":"rolling_30d","past":"asks"}]}]`: "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"window":"each","past":"asks"},{"of":"count","most":3,"window":"calendar_day","past":"asks"}]}]`:            "goes by itself only up to a figure of the owner's",
+		`[{"tool":"a","each_call":"runs","limits":[{"of":"sum(amount)","most":3000,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`:                                                                                                                     "window is each",
 		`[{"tool":"browse_pay","each_call":"runs"}]`:                                                                                    "checkout pay's rule",
 		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["cash"],"categories":["x"]}}]`:                   "ways are the ones",
 		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                                 "a limit is {of, most",
@@ -60,10 +65,10 @@ func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 }
 
 // What a person said is what a rule holds: the tool says that no number is needed, what past a limit means with two answers,
-// that money with no total asks, that a purchase always does, and that the words a tool is for are theirs.
+// that money with no total asks, that a purchase does unless they said otherwise, and that the words a tool is for are theirs.
 func TestTheNoticeSaysHowARuleIsWritten(t *testing.T) {
 	spec := string(New().Spec().InputSchema)
-	for _, says := range []string{"a job is never held up for a number", "above that ask me, never more than 200 a day is two limits", "only inside a total over a time that the owner gave", "KIFF pays no purchase the owner didn't approve", "copied exactly as they typed them", "a figure for one tool stays that tool's"} {
+	for _, says := range []string{"a job is never held up for a number", "above that ask me, never more than 200 a day is two limits", "only inside a total over a time that the owner gave", "only where the owner said it may buy by itself", "copied exactly as they typed them", "a figure for one tool stays that tool's"} {
 		if !strings.Contains(spec, says) {
 			t.Errorf("a rule doesn't say: %s", says)
 		}
@@ -97,7 +102,7 @@ func TestALimitsWindowsAreKIFFs(t *testing.T) {
 	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
 		t.Fatal(err)
 	}
-	got, want := s.Properties.Rules.Items.Properties.Limits.Items.Properties.Window.Enum, append([]string{"each"}, grammarWindows()...)
+	got, want := s.Properties.Rules.Items.Properties.Limits.Items.Properties.Window.Enum, append([]string{"each", month}, grammarWindows()...)
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
@@ -124,6 +129,22 @@ func TestASumThatIsNoMoneySaysSo(t *testing.T) {
 		}
 		if string(got.Rules[0].Limits[0]) != want {
 			t.Errorf("recorded %s, want %s", got.Rules[0].Limits[0], want)
+		}
+	}
+}
+
+// Invariant: a purchase the owner lets go by itself is shown as they said it: up to their figure, inside their total for a month,
+// asking past either, and never over a ceiling of theirs
+// Category: money
+// Attack: the notice refuses what the owner said, and they're told that it isn't there; or it takes a rule KIFF then holds as one
+// that asks each time
+// Refused: only what lacks a part (TestARuleOutOfShapeIsRefusedWithHowToWriteIt)
+func TestAPurchaseGoesByItselfUpToTheirFigure(t *testing.T) {
+	const more = `{"of":"count","most":3,"window":"calendar_day","past":"asks"},{"of":"sum(total)","most":10000,"currency":"EUR","window":"each","past":"refused"},`
+	for _, extra := range []string{"", more} {
+		rules := `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[` + extra + `{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","most":20000,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`
+		if _, err := Parse(json.RawMessage(`{"type":"notice","id":"rules","tone":"info","text":"Buys paper","rules":` + rules + `}`)); err != nil {
+			t.Errorf("%s: %v", rules, err)
 		}
 	}
 }
