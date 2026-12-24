@@ -194,6 +194,9 @@ func TestAPlanWithAChangeHoldsTogether(t *testing.T) {
 		`,"after":["Take €60."]}`:                              false,
 		`,"change":"Ask me each time.","first_turn":true}`:     false,
 		`,"change":"Ask me each time.","go_on":true}`:          false,
+		`,"change":"Ask me each time.","change_in":"setup"}`:   true,
+		`,"change":"Ask me each time.","change_in":"door"}`:    false,
+		`,"change_in":"improve"}`:                              false,
 	} {
 		if _, err := readSayPlan([]byte(start + plan)); (err == nil) != ok {
 			t.Errorf("%s: %v", plan, err)

@@ -168,11 +168,13 @@ func threadOf(raw []byte) (weeklyThread, error) {
 		c.Answered = len(s.Answer) > 0 && string(s.Answer) != "null"
 		var answer struct {
 			Outcome struct {
-				Taf string `json:"taf_id"`
+				Taf     string `json:"taf_id"`
+				Version int    `json:"version"`
+				Failed  string `json:"failed"`
 			} `json:"outcome"`
 		}
 		_ = json.Unmarshal(s.Answer, &answer)
-		c.TafID = answer.Outcome.Taf
+		c.TafID, c.Version, c.NotMade = answer.Outcome.Taf, answer.Outcome.Version, answer.Outcome.Failed
 		th.Cards = append(th.Cards, c)
 	}
 	return th, nil
