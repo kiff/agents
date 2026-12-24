@@ -75,7 +75,7 @@ func (p sayPlan) at(shops []string) sayPlan {
 		return out
 	}
 	p.Say, p.Fact, p.Then, p.Coach = r.Replace(p.Say), r.Replace(p.Fact), each(p.Then), each(p.Coach)
-	p.Change, p.After = r.Replace(p.Change), each(p.After)
+	p.Change, p.After, p.Stops = r.Replace(p.Change), each(p.After), each(p.Stops)
 	return p
 }
 
@@ -114,6 +114,10 @@ func (p *sayPhone) SignInTo(ctx context.Context, grant string) (ours bool, err e
 	if g.SignedIn {
 		return true, errors.New("a sign-in card for a shop already signed in to: answering it would approve its tools, and count as a sign-in")
 	}
+	if p.tap {
+		_, err := p.tapped(ctx, g)
+		return true, err
+	}
 	if _, err := p.keys.ApproveAndSignIn(ctx, g); err != nil {
 		return true, err
 	}
@@ -125,6 +129,15 @@ func (p *sayPhone) approved(what string) { p.yeses++; p.did = append(p.did, "app
 func (p *sayPhone) signedInto(where string) {
 	p.signIns++
 	p.did = append(p.did, "signed in to an app, "+where)
+}
+
+// tapped signs the person in by their tap, which is no approval of theirs.
+func (p *sayPhone) tapped(ctx context.Context, g testaccount.Grant) (string, error) {
+	if _, err := p.keys.TapSignIn(ctx, g); err != nil {
+		return "", err
+	}
+	p.signedInto("by a tap, with nothing signed: pending while its page was open")
+	return "listed", nil
 }
 
 // signsInFirst is whether g is one of this run's shops that nobody signed in to
@@ -148,6 +161,9 @@ func (p *sayPhone) OpensSignIn(ctx context.Context, grant string) (bool, error) 
 func (p *sayPhone) approveThenSignIn(ctx context.Context, g testaccount.Grant, body json.RawMessage) (string, error) {
 	if !shownDigest(body, g) {
 		return "", errors.New("the connection isn't the one the card showed: nothing was approved")
+	}
+	if p.tap {
+		return p.tapped(ctx, g)
 	}
 	said, err := p.keys.ApproveAndSignIn(ctx, g)
 	if err != nil {

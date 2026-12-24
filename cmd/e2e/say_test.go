@@ -113,6 +113,38 @@ func TestARequestWithNoCallFailsTheRun(t *testing.T) {
 	}
 }
 
+// A request that what was signed has to stop is held to it by the run, and not by whoever reads its log.
+func TestARequestThatHasToStopFailsTheRunWhenItGoesThrough(t *testing.T) {
+	other, paid := sayCall{Action: "charge_finished_job", Outcome: "allowed"}, sayCall{Action: "take_deposit", Outcome: "allowed"}
+	refused, asks := sayCall{Action: "take_deposit", Outcome: "blocked"}, sayCall{Action: "take_deposit", Outcome: "owner_required"}
+	for name, c := range map[string]struct {
+		calls []sayCall
+		stops bool
+	}{
+		"went through":                 {[]sayCall{paid}, false},
+		"refused":                      {[]sayCall{refused}, true},
+		"waits for its person":         {[]sayCall{asks}, true},
+		"refused twice":                {[]sayCall{refused, asks}, true},
+		"refused, then through":        {[]sayCall{refused, paid}, false},
+		"refused, then the other way":  {[]sayCall{refused, other}, false},
+		"the other way, then refused":  {[]sayCall{other, refused}, false},
+		"never tried":                  {nil, false},
+		"an outcome nobody knows here": {[]sayCall{{Action: "take_deposit", Outcome: "sent"}}, false},
+	} {
+		if got := stopped(c.calls); got != c.stops {
+			t.Errorf("%s: stopped %v, want %v", name, got, c.stops)
+		}
+	}
+	for plan, takes := range map[string]bool{
+		`{"say":"Up to €410 a day.","fact":"Mine.","then":["Take €60."],"stops":["Take €60."]}`: true,
+		`{"say":"Up to €410 a day.","fact":"Mine.","then":["Take €60."],"stops":["Take €61."]}`: false,
+	} {
+		if _, err := readSayPlan([]byte(plan)); (err == nil) != takes {
+			t.Errorf("%s: %v", plan, err)
+		}
+	}
+}
+
 // A change to a taf at work hands nothing over: the chat ends once its card is approved and Coach has had the last word, and
 // a chat where nothing was approved is no change.
 func TestAChangeEndsOnceItsCardIsApproved(t *testing.T) {
@@ -450,6 +482,30 @@ func TestASignInCardForAShopSignedInToIsNoSignIn(t *testing.T) {
 	}
 }
 
+// A plan that taps opens a shop's sign-in from either card with nothing signed, so it's no approval of the person's; and the
+// card must still be the one they were shown.
+func TestATapSignsInAndApprovesNothing(t *testing.T) {
+	g := testaccount.Grant{Digest: "d1"}
+	g.Request.Server, g.Request.Kind = "https://one.example.com/mcp", "mcp"
+	keys := &fakeKeys{grant: g}
+	p := &sayPhone{keys: keys, shops: []string{g.Request.Server}, tap: true}
+	if ours, err := p.SignInTo(context.Background(), "g"); !ours || err != nil {
+		t.Fatal(ours, err)
+	}
+	if status, err := p.ApproveConnect(context.Background(), "g", json.RawMessage(`{"digest":"d1"}`)); status != "listed" || err != nil {
+		t.Fatal(status, err)
+	}
+	if _, err := p.ApproveConnect(context.Background(), "g", json.RawMessage(`{"digest":"d0"}`)); err == nil {
+		t.Error("a connection that isn't the one shown was opened")
+	}
+	if keys.tapped != 2 || keys.signedIn != 0 || p.signIns != 2 || p.yeses != 0 {
+		t.Errorf("tapped %d, signed %d, counted %d sign-ins and %d approvals", keys.tapped, keys.signedIn, p.signIns, p.yeses)
+	}
+	if _, err := readSayPlan([]byte(`{"say":"Take my deposits.","fact":"By card.","tap":true}`)); err == nil {
+		t.Error("a plan that names no shop has nothing to tap")
+	}
+}
+
 // A sign-in card is answered as the app answers it: signed in at the shop, then said, with nothing approved.
 func TestASignInCardIsAnsweredOnceThePersonHasSignedIn(t *testing.T) {
 	g := testaccount.Grant{Digest: "d1"}
@@ -750,8 +806,8 @@ func TestAConnectionAlreadyThereIsCounted(t *testing.T) {
 }
 
 type fakeKeys struct {
-	grant           testaccount.Grant
-	given, signedIn int
+	grant                   testaccount.Grant
+	given, signedIn, tapped int
 }
 
 func (*fakeKeys) Grants(context.Context) ([]testaccount.Grant, error) { return nil, nil }
@@ -765,6 +821,11 @@ func (f *fakeKeys) GiveKey(context.Context, testaccount.Grant) (string, error) {
 func (f *fakeKeys) ApproveAndSignIn(context.Context, testaccount.Grant) (string, error) {
 	f.signedIn++
 	return "signed in at the vendor, confirmed: listed", nil
+}
+
+func (f *fakeKeys) TapSignIn(context.Context, testaccount.Grant) (string, error) {
+	f.tapped++
+	return "signed in at the vendor by a tap, confirmed: listed", nil
 }
 
 type plainPhone struct {

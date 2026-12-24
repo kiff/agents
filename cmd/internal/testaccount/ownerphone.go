@@ -48,7 +48,7 @@ func SetUpOwnerPhone(ctx context.Context, kiffAPI, planqueURL, session, phoneB64
 		return nil, err
 	}
 	o.Phone = NewPhone(key, planqueURL, o.Tenant, hc)
-	o.Phone.ApprovalKey = approval
+	o.Phone.ApprovalKey, o.Phone.Session = approval, session
 	// planque asks KIFF whether this device signed (d=), as for the app.
 	if o.Phone.Device, err = ThisDevice(ctx, o.KIFF); err != nil {
 		return nil, fmt.Errorf("the phone's device in KIFF: %w", err)
