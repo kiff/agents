@@ -94,10 +94,12 @@ func madeVersion(ctx context.Context, chat weeklyChat, session string, within ti
 	for {
 		th, err := chat.Thread(ctx, session)
 		if err == nil {
+			handed := false
 			for _, c := range slices.Backward(th.Cards) {
 				if c.Session != session || c.Card.Type != "result" || c.Card.Taf == nil || c.Card.Taf.Improves == "" {
 					continue
 				}
+				handed = true
 				if c.Version > 0 {
 					return c.Version, nil
 				}
@@ -105,6 +107,10 @@ func madeVersion(ctx context.Context, chat weeklyChat, session string, within ti
 					return 0, fmt.Errorf("tafs cloud made no version of it: %s", c.NotMade)
 				}
 				break
+			}
+			// A change that tafs cloud sent back leaves no card once Coach has written after it.
+			if !handed && !th.Working {
+				return 0, errors.New("the change was sent back and nothing was made: Coach's words say what now")
 			}
 			err = wait(ctx)
 		}

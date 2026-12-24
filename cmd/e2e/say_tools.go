@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
@@ -23,6 +24,14 @@ type coachToolsAt struct {
 	Card *struct {
 		Body json.RawMessage `json:"body"`
 	} `json:"card"`
+}
+
+// coachToolNames are Coach's own tools, as tafs cloud's contract has them (testdata/setup-coach.json). A list or a Card with
+// another is signed by nobody: a person reads what's new before a program gives it.
+var coachToolNames = []string{
+	"tafs_state", "taf_run", "taf_check", "taf_task", "run_stop", "taf_pause", "taf_resume", "taf_phone_line", "taf_door_api",
+	"taf_results", "taf_dial", "taf_estimate", "taf_offering", "web_read", "taf_labels", "mission_create", "mission",
+	"business_context", "version_try", "version_install", "app_look", "app_act",
 }
 
 // coachToolsReads is how many times the tools are read before a run gives up: two to sign for, and the rest for tafs cloud to
@@ -107,6 +116,9 @@ func coachBatch(body json.RawMessage, server string) (int, error) {
 		if c.URL != server || c.Audience != server || c.Mode != "verify" || !c.Control {
 			return 0, fmt.Errorf("Coach's list has %q, which isn't tafs cloud's own here: nothing was signed", c.Name)
 		}
+		if !slices.Contains(coachToolNames, c.Name) {
+			return 0, fmt.Errorf("Coach's list has %q, which isn't a tool of Coach's that this run knows: nothing was signed", c.Name)
+		}
 	}
 	return len(b.Connections), nil
 }
@@ -116,7 +128,9 @@ func coachCardsIn(body json.RawMessage) (int, error) {
 	var d struct {
 		Agent string `json:"agent_id"`
 		Cards []struct {
-			Subject string `json:"subject"`
+			ID      string           `json:"id"`
+			Subject string           `json:"subject"`
+			Grants  []map[string]any `json:"grants"`
 		} `json:"cards"`
 	}
 	if err := json.Unmarshal(body, &d); err != nil || len(d.Cards) == 0 {
@@ -128,6 +142,15 @@ func coachCardsIn(body json.RawMessage) (int, error) {
 	for _, c := range d.Cards {
 		if c.Subject != d.Agent {
 			return 0, errors.New("one of the Cards isn't Coach's: nothing was signed")
+		}
+		if len(c.Grants) == 0 {
+			return 0, fmt.Errorf("Coach's Card %q names no tool: nothing was signed", c.ID)
+		}
+		for _, g := range c.Grants {
+			// An action alone: Coach's Cards open no money, no send and no place, which are said beside it.
+			if action, _ := g["action"].(string); len(g) != 1 || !slices.Contains(coachToolNames, action) {
+				return 0, fmt.Errorf("Coach's Card %q gives more than a tool of Coach's that this run knows: nothing was signed", c.ID)
+			}
 		}
 	}
 	return len(d.Cards), nil
@@ -177,6 +200,28 @@ func takeCoachTools(ctx context.Context, kiff kiffDoer, out io.Writer) error {
 	}
 	if n > 0 {
 		fmt.Fprintf(out, "  Coach's own tools: %d Cards taken back\n", n)
+	}
+	return nil
+}
+
+// setCoachAside ends the chats with Coach that earlier runs left waiting for an answer, as "Set all aside" does in the apps: a
+// new person has none, and while one waits tafs cloud doesn't offer Coach's tools.
+func setCoachAside(ctx context.Context, cloud *client, out io.Writer) error {
+	var l struct {
+		Aside []string `json:"set_aside"`
+	}
+	a, err := cloud.Do(ctx, http.MethodPost, "/v1/home/coach-waiting/set-aside", map[string]any{})
+	if err == nil {
+		err = a.Err()
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(a.Raw), &l)
+	}
+	if err != nil {
+		return fmt.Errorf("the chats that earlier runs left waiting couldn't be set aside: %w", err)
+	}
+	if n := len(l.Aside); n > 0 {
+		fmt.Fprintf(out, "  %d chat(s) with Coach that earlier runs left waiting: set aside\n", n)
 	}
 	return nil
 }

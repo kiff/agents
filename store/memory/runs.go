@@ -178,9 +178,10 @@ func (m *Runs) List(_ context.Context, tenant, agent string, limit int) ([]run.R
 	return limitTo(out, limit), nil
 }
 
-func newestFirst(runs []run.Run) {
-	slices.SortFunc(runs, func(a, b run.Run) int { return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(b.ID, a.ID)) })
-}
+func newestFirst(runs []run.Run) { slices.SortFunc(runs, byNewest) }
+
+// byNewest is below 0 when a comes before b in a list, newest first.
+func byNewest(a, b run.Run) int { return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(b.ID, a.ID)) }
 
 func limitTo(runs []run.Run, limit int) []run.Run {
 	if limit > 0 && len(runs) > limit {
@@ -205,10 +206,13 @@ func (m *Runs) ListPaused(_ context.Context, limit int) ([]run.Run, error) {
 	return limitTo(out, limit), nil
 }
 
-func (m *Runs) ListTenantPaused(_ context.Context, tenant string, limit int) ([]run.Run, error) {
+func (m *Runs) ListTenantPaused(_ context.Context, tenant string, after run.Mark, limit int) ([]run.Run, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := m.all(func(r run.Run) bool { return r.Tenant == tenant && r.Status == run.Paused })
+	out := m.all(func(r run.Run) bool {
+		return r.Tenant == tenant && r.Status == run.Paused &&
+			(after == run.Mark{} || byNewest(run.Run{Created: after.Created, ID: after.ID}, r) < 0)
+	})
 	newestFirst(out)
 	return limitTo(out, limit), nil
 }

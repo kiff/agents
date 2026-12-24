@@ -85,6 +85,9 @@ func TestASecondLineGoesToTheSameCoach(t *testing.T) {
 	if d := q.at[1].Sub(q.at[0]); d < 30*time.Millisecond {
 		t.Errorf("the second line came %s after the first", d)
 	}
+	if strings.Contains(said, "30ms after") {
+		t.Errorf("the seconds are the plan's and not the ones that passed: %q", said)
+	}
 	if _, has := q.lines[1]["attachments"]; has {
 		t.Error("a line without a photo carried one")
 	}

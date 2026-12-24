@@ -1053,7 +1053,7 @@ func tenantsListTheirPaused(t *testing.T, s run.Runs, c *clock) {
 	other := pause(created(t, s, c, "t2", "refunds"), "your_step")
 	c.add(time.Second)
 	second := pause(created(t, s, c, "t1", "chargebacks"), "stripe_refund")
-	mine, err := s.ListTenantPaused(ctx, "t1", 0)
+	mine, err := s.ListTenantPaused(ctx, "t1", run.Mark{}, 0)
 	check(t, err)
 	if want := []string{second.ID, first.ID}; !slices.Equal(ids(mine), want) {
 		t.Fatalf("t1's paused = %v, want %v (not %s, running, nor t2's %s)", ids(mine), want, running.ID, other.ID)
@@ -1061,11 +1061,21 @@ func tenantsListTheirPaused(t *testing.T, s run.Runs, c *clock) {
 	if mine[1].Requirements[0].Tool != "your_step" || mine[0].Paused != nil {
 		t.Fatalf("listed %+v: want each with its requirements, without its paused turn", mine)
 	}
-	if one, _ := s.ListTenantPaused(ctx, "t1", 1); !slices.Equal(ids(one), []string{second.ID}) {
+	if one, _ := s.ListTenantPaused(ctx, "t1", run.Mark{}, 1); !slices.Equal(ids(one), []string{second.ID}) {
 		t.Fatalf("limit 1: %v", ids(one))
 	}
-	if theirs, _ := s.ListTenantPaused(ctx, "t2", 0); !slices.Equal(ids(theirs), []string{other.ID}) {
+	if theirs, _ := s.ListTenantPaused(ctx, "t2", run.Mark{}, 0); !slices.Equal(ids(theirs), []string{other.ID}) {
 		t.Fatalf("t2's paused = %v", ids(theirs))
+	}
+	// Read on from a place: what's older than it, and its own run no more. The place stays when its run has gone on.
+	if rest, _ := s.ListTenantPaused(ctx, "t1", run.MarkOf(mine[0]), 1); !slices.Equal(ids(rest), []string{first.ID}) {
+		t.Fatalf("past %s: %v, want %s", second.ID, ids(rest), first.ID)
+	}
+	if rest, _ := s.ListTenantPaused(ctx, "t1", run.MarkOf(mine[1]), 0); len(rest) != 0 {
+		t.Fatalf("past the oldest: %v", ids(rest))
+	}
+	if rest, _ := s.ListTenantPaused(ctx, "t1", run.MarkOf(other), 0); !slices.Equal(ids(rest), []string{first.ID}) {
+		t.Fatalf("past a place where t1 has no run: %v, want %s", ids(rest), first.ID)
 	}
 	// Continued (its requirement past its expiry): no longer listed. Deleted
 	// while paused: gone too.
@@ -1073,10 +1083,10 @@ func tenantsListTheirPaused(t *testing.T, s run.Runs, c *clock) {
 	_, err = run.Claim(ctx, s, "t1", first.ID, "i2", c.now().Add(15*time.Minute), c.now())
 	check(t, err)
 	check(t, s.DeleteAgent(ctx, "t1", "chargebacks"))
-	if mine, _ := s.ListTenantPaused(ctx, "t1", 0); len(mine) != 0 {
+	if mine, _ := s.ListTenantPaused(ctx, "t1", run.Mark{}, 0); len(mine) != 0 {
 		t.Fatalf("t1 still lists %v: a continued run and a deleted one", ids(mine))
 	}
-	if theirs, _ := s.ListTenantPaused(ctx, "t2", 0); len(theirs) != 1 {
+	if theirs, _ := s.ListTenantPaused(ctx, "t2", run.Mark{}, 0); len(theirs) != 1 {
 		t.Fatalf("t2's paused run went with t1's: %v", ids(theirs))
 	}
 }

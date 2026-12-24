@@ -616,18 +616,31 @@ func (rs *Runs) ListPaused(ctx context.Context, limit int) ([]run.Run, error) {
 }
 
 // ListTenantPaused leaves out the runs' paused turns: Get has them.
-func (rs *Runs) ListTenantPaused(ctx context.Context, tenant string, limit int) ([]run.Run, error) {
-	return rs.list(ctx, tenant, tenantPausedPK(tenant), limit)
+func (rs *Runs) ListTenantPaused(ctx context.Context, tenant string, after run.Mark, limit int) ([]run.Run, error) {
+	below := ""
+	if after != (run.Mark{}) {
+		below = allSK(run.Run{Tenant: tenant, ID: after.ID, Created: after.Created})
+	}
+	return rs.listBelow(ctx, tenant, tenantPausedPK(tenant), below, limit)
 }
 
 // list reads runs in a list partition, newest first: the tenant's, or with
 // no tenant, an operators' list across tenants.
 func (rs *Runs) list(ctx context.Context, tenant, pk string, limit int) ([]run.Run, error) {
+	return rs.listBelow(ctx, tenant, pk, "", limit)
+}
+
+// listBelow is list for the runs under the sort key below, or all of them with none.
+func (rs *Runs) listBelow(ctx context.Context, tenant, pk, below string, limit int) ([]run.Run, error) {
 	var out []run.Run
 	in := &ddb.QueryInput{
 		KeyConditionExpression:    aws.String("pk = :pk"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{":pk": s(pk)},
 		ScanIndexForward:          aws.Bool(false),
+	}
+	if below != "" {
+		in.KeyConditionExpression = aws.String("pk = :pk AND sk < :below")
+		in.ExpressionAttributeValues[":below"] = s(below)
 	}
 	if limit > 0 {
 		in.Limit = aws.Int32(int32(min(limit, 100)))
