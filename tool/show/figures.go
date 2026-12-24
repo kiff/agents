@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/kiff/agents/currency"
 )
 
 // ownFigures takes the agent's mark off each limit whose figure the owner typed themselves: read back as the agent's
@@ -20,10 +22,10 @@ func ownFigures(rules []Rule, typed string) {
 			// Said in thousandths, each in its own units: a count is whole, and so is yen; a Kuwaiti dinar has thousandths; most
 			// money has hundredths. Each is read one way: "10000 customers" is no 100 euros, and no 100 dinars.
 			most, three := *l.Most, false
-			switch c := strings.ToUpper(l.Currency); {
-			case c == "" || noHundredths[c]:
+			switch places := currency.Places(l.Currency); {
+			case l.Currency == "" || places == 0:
 				most *= 1000
-			case thousandths[c]:
+			case places == 3:
 				three = true
 			default:
 				most *= 10
@@ -37,13 +39,6 @@ func ownFigures(rules []Rule, typed string) {
 		}
 	}
 }
-
-// noHundredths are ISO 4217's currencies with no minor unit: their amounts are whole.
-var noHundredths = map[string]bool{"BIF": true, "CLP": true, "DJF": true, "GNF": true, "ISK": true, "JPY": true, "KMF": true, "KRW": true, "PYG": true,
-	"RWF": true, "UGX": true, "UYI": true, "VND": true, "VUV": true, "XAF": true, "XOF": true, "XPF": true}
-
-// thousandths are its currencies with three places.
-var thousandths = map[string]bool{"BHD": true, "IQD": true, "JOD": true, "KWD": true, "LYD": true, "OMR": true, "TND": true}
 
 // figuresIn are the numbers written in text, in thousandths, in any script's digits. A mark before one or two last digits is a
 // decimal one (99.50, 99,5); any other parts thousands (1,000, 1.000, 1 000). In a currency with three places, a mark before

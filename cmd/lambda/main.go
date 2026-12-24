@@ -121,6 +121,7 @@ import (
 	"github.com/kiff/agents/tool/outcome"
 	"github.com/kiff/agents/tool/planque"
 	"github.com/kiff/agents/tool/result"
+	"github.com/kiff/agents/tool/workout"
 )
 
 func main() {
@@ -326,7 +327,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 			return warm.Tools(ctx, gateway, tenant, agent, key)
 		},
 		Own: func(tenant, agent string, version int) []tool.Tool {
-			return []tool.Tool{toolmemory.New(store, tenant, agent, version)}
+			return []tool.Tool{toolmemory.New(store, tenant, agent, version), workout.New()}
 		},
 		Drafts: draftTool(claims),
 		// A taf hands its owner a step it may never take, with its own key.

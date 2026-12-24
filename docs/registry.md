@@ -61,8 +61,10 @@ of its eight kinds):
   its hold, then again with its result when its run goes on, and a replay reads
   that result in its place; a card's answer is the person's own and isn't traced.
 - Kinds a `keep` leaves out take another kind's rule (`session.Defaulted`):
-  `component`, `trial_write`, `call_ref`, `summary`, `called`, `answered` and
-  `own_refused` are kept like `agent_message`. `own_refused` is a call to the
+  `component`, `trial_write`, `call_ref`, `summary`, `called`, `answered`,
+  `own_refused` and `worked_out` are kept like `agent_message`. `worked_out` is
+  what `work_out` added up: each amount and currency as the agent gave it, and
+  the answer, without what each figure is of. `own_refused` is a call to the
   agent's own tool (a card, a note) that the tool refused, with the start of
   its input (512 bytes, which can hold the owner's words, as a card does) and
   the tool's reason.
