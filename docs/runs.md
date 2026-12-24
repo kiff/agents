@@ -1106,6 +1106,18 @@ with the run in the background, or the run's stream from event 0), never a
 second message or run, and another text is 409. It's looked for among the
 agent's latest runs, as the flood guard reads them.
 
+**One run of its person at work in a chat.** With `joins: true`, a member's own
+message to a chat where their run is at work goes into that run, as a steer
+does, and the answer is that run with `joined: true` (streamed: `run`, then
+what it does from there). What a run at work can't take (files, `aside`, words
+past what it holds) is a run that waits for it (`after`), as a door's is. The
+caller says `joins` because a message a run ends without reading is its to send
+again. Which run is the chat's is written with the run, in one write
+(`run.Runs.CreateInChat`), so of two messages at once one starts it; whether it
+is at work is its own record's to say (`run.Run.AtWork`), so one that died
+holds nobody. A door's, a schedule's or the service's run is never joined, and
+a run that waits on its person is answered as it always was.
+
 `GET /agents/{id}/runs/by-key?dedup_key=<key>` tells a caller whether a key
 was already used, before it spends anything on the message (a Coach line, a
 flood slot). It reads as the other run reads do (`requester=member:<id>` or

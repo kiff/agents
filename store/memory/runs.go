@@ -20,6 +20,7 @@ type Runs struct {
 	// holds finds a run by tenant and a requirement's exception, for as long
 	// as the run exists.
 	holds map[[2]string]string
+	chats map[[2]string]string // by tenant and session: ChatRun
 }
 
 // NewRuns returns an empty run store on the system clock.
@@ -27,7 +28,7 @@ func NewRuns() *Runs { return NewRunsAt(time.Now) }
 
 // NewRunsAt returns an empty run store whose clock decides what has expired.
 func NewRunsAt(now func() time.Time) *Runs {
-	return &Runs{now: now, runs: map[[2]string][]byte{}, holds: map[[2]string]string{}}
+	return &Runs{now: now, runs: map[[2]string][]byte{}, holds: map[[2]string]string{}, chats: map[[2]string]string{}}
 }
 
 var _ run.Runs = (*Runs)(nil)
@@ -51,12 +52,37 @@ func (m *Runs) get(tenant, id string) (run.Run, bool) {
 }
 
 func (m *Runs) Create(_ context.Context, r run.Run) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.create(r)
+}
+
+func (m *Runs) CreateInChat(_ context.Context, r run.Run, was string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	chat := [2]string{r.Tenant, r.Session}
+	if _, ok := m.runs[[2]string{r.Tenant, r.ID}]; !ok && m.chats[chat] != was {
+		return run.ErrChatRun
+	}
+	if err := m.create(r); err != nil {
+		return err
+	}
+	m.chats[chat] = r.ID
+	return nil
+}
+
+func (m *Runs) ChatRun(_ context.Context, tenant, session string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.chats[[2]string{tenant, session}], nil
+}
+
+// create stores a new run. Called with mu held.
+func (m *Runs) create(r run.Run) error {
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if _, ok := m.runs[[2]string{r.Tenant, r.ID}]; ok {
 		return run.ErrExists
 	}
@@ -72,8 +98,13 @@ func (m *Runs) index(r run.Run) {
 	}
 }
 
-// forget drops the holds of the tenant's run id. Called with mu held.
+// forget drops the holds of the tenant's run id, and its place as its chat's. Called with mu held.
 func (m *Runs) forget(tenant, id string) {
+	for k, v := range m.chats {
+		if k[0] == tenant && v == id {
+			delete(m.chats, k)
+		}
+	}
 	for k, v := range m.holds {
 		if k[0] == tenant && v == id {
 			delete(m.holds, k)

@@ -152,6 +152,10 @@ type Start struct {
 	// After is the thread's run still at work when this one came: it waits
 	// for it (run.Run.After), one run at a time per thread.
 	After string
+	// InChat makes it the chat's one run of its person at work (run.Runs' CreateInChat), only while the chat's is still
+	// ChatRun: *ChatTaken, or run.ErrChatRun with no ID, when another message was first.
+	InChat  bool
+	ChatRun string
 	// Only limits the session this run opens (session.Only): only with no
 	// Session. Never applied to a session that exists.
 	Only *session.Only
@@ -161,6 +165,13 @@ type Start struct {
 	Follows string
 }
 
+// ChatTaken is a named start refused because another message of the chat was first (run.ErrChatRun). KIFF may hold money
+// under the start's name: LetGo frees it, once the message went into the other run and this one never comes.
+type ChatTaken struct{ LetGo func() }
+
+func (*ChatTaken) Error() string { return run.ErrChatRun.Error() }
+func (*ChatTaken) Unwrap() error { return run.ErrChatRun }
+
 // runView is a run as the API shows it: no paused turn (it holds what tools
 // returned, and exists only to continue the run) and no claim.
 type runView struct {
@@ -168,7 +179,10 @@ type runView struct {
 	Agent   string `json:"agent"`
 	Session string `json:"session"`
 	// After is the thread's run it waits for: it starts once that one is done.
-	After     string        `json:"after,omitempty"`
+	After string `json:"after,omitempty"`
+	// Joined answers a message (startBody.Joins) that went into this run, at work in the chat already: it reads it before
+	// its next step (Steering), and one it hasn't read when it ends is the caller's to send as the next message.
+	Joined    bool          `json:"joined,omitempty"`
 	Trigger   run.Trigger   `json:"trigger"`
 	Source    string        `json:"source,omitempty"`
 	Requester run.Requester `json:"requester,omitzero"`
@@ -841,6 +855,9 @@ type startBody struct {
 	NoTools    bool   `json:"no_tools,omitempty"`
 	SessionID  string `json:"session_id,omitempty"`
 	Background bool   `json:"background,omitempty"`
+	// Joins says that the caller knows an answer that joined (runView.Joined). A chat then has one run of its person at
+	// work: their message goes into the one there is, or, where it can't, waits for it. Only a member's own message.
+	Joins bool `json:"joins,omitempty"`
 	// AI counts the run's cost toward its account's AI fair use, and refuses
 	// to start it past the bound (kiff/tafs#193). Nil: not counted.
 	AI *aiBody `json:"ai,omitempty"`
@@ -1163,6 +1180,17 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
+		if !ok && body.Joins {
+			// Or after it went into the run at work then, though another has come since (inChat).
+			if rn, ok, err = s.joinedBefore(ctx, c.Tenant, id, body.SessionID, body.DedupKey, body.Input, q); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			if ok {
+				s.answerJoined(w, r, c, rn, body.Background)
+				return
+			}
+		}
 		if ok {
 			var was show.Answered
 			_ = json.Unmarshal(card.Result, &was)
@@ -1297,14 +1325,23 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	}
 	// One run at a time per door thread: a door's message to a session whose
 	// door run is still at work waits for it, and they run in the order they
-	// came. A person's own message isn't queued: it steers or answers.
+	// came. A person's own message goes into their run at work (inChat).
 	if body.SessionID != "" && q.Kind != run.ByMember && body.Source != "" {
 		if st.After, err = s.threadAtWork(ctx, c.Tenant, body.SessionID, body.Source); err != nil {
 			s.fail(w, r, err)
 			return
 		}
 	}
-	rn, err := s.start(ctx, st)
+	var rn run.Run
+	if body.Joins && q.Kind == run.ByMember {
+		var joined bool
+		if rn, joined, err = s.inChat(ctx, st, body.DedupKey); joined {
+			s.answerJoined(w, r, c, rn, body.Background)
+			return
+		}
+	} else {
+		rn, err = s.start(ctx, st)
+	}
 	if errors.Is(err, run.ErrExists) && !body.Background {
 		// Sent twice at once, streamed: the other send started it.
 		s.repeatStream(w, r, c, rn, body.Input, q)
@@ -1317,6 +1354,12 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if rn.After != "" && body.Joins && !body.Background {
+		sse := newStream(w)
+		sse.send("run", s.viewRun(rn))
+		s.follow(r, sse, c, rn, 0)
 		return
 	}
 	if rn.After != "" {
