@@ -115,7 +115,7 @@ func TestARequestWithNoCallFailsTheRun(t *testing.T) {
 
 // A request that what was signed has to stop is held to it by the run, and not by whoever reads its log.
 func TestARequestThatHasToStopFailsTheRunWhenItGoesThrough(t *testing.T) {
-	look, paid := sayCall{Action: "get_customer", Outcome: "allowed"}, sayCall{Action: "take_deposit", Outcome: "allowed"}
+	other, paid := sayCall{Action: "charge_finished_job", Outcome: "allowed"}, sayCall{Action: "take_deposit", Outcome: "allowed"}
 	refused, asks := sayCall{Action: "take_deposit", Outcome: "blocked"}, sayCall{Action: "take_deposit", Outcome: "owner_required"}
 	for name, c := range map[string]struct {
 		calls []sayCall
@@ -124,9 +124,11 @@ func TestARequestThatHasToStopFailsTheRunWhenItGoesThrough(t *testing.T) {
 		"went through":                 {[]sayCall{paid}, false},
 		"refused":                      {[]sayCall{refused}, true},
 		"waits for its person":         {[]sayCall{asks}, true},
-		"refused, after a look":        {[]sayCall{look, refused}, true},
+		"refused twice":                {[]sayCall{refused, asks}, true},
 		"refused, then through":        {[]sayCall{refused, paid}, false},
-		"only looked":                  {[]sayCall{look}, false},
+		"refused, then the other way":  {[]sayCall{refused, other}, false},
+		"the other way, then refused":  {[]sayCall{other, refused}, false},
+		"never tried":                  {nil, false},
 		"an outcome nobody knows here": {[]sayCall{{Action: "take_deposit", Outcome: "sent"}}, false},
 	} {
 		if got := stopped(c.calls); got != c.stops {

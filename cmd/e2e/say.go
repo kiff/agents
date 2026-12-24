@@ -73,7 +73,7 @@ type sayPlan struct {
 	// a request KIFF recorded no call for fails the run.
 	MayDecline bool `json:"may_decline"`
 	// Stops are the requests of Then and After that what the person signed has to stop, by their own words: a payment past
-	// their total, say. The run fails where KIFF let one through, or stopped nothing of it.
+	// their total, say. The run fails where any call of one went ahead, or none was made, whatever MayDecline says.
 	Stops []string `json:"stops"`
 	// Change is what the person then tells Coach to change about the taf at work, and they sign what comes of it. ChangeIn is
 	// where they say it: a new chat, or "improve" or "setup" (say_switch.go). After are the requests made to the taf once it's changed, each in its own chat.
@@ -934,8 +934,13 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		calls := sayCalls(act, r.Taf, from)
 		if writeAsked(stdout, private, ask, calls, waiting); len(calls) == 0 {
 			uncalled = append(uncalled, ask)
-		} else if slices.Contains(plan.Stops, ask) && !stopped(calls) {
-			fmt.Fprintln(stdout, "    NOT STOPPED, and what was signed has to stop it")
+		}
+		if slices.Contains(plan.Stops, ask) && !stopped(calls) {
+			why := "NOT STOPPED, and what was signed has to stop it"
+			if len(calls) == 0 {
+				why = "NEVER TRIED, so nothing says that what was signed stops it"
+			}
+			fmt.Fprintln(stdout, "    "+why)
 			through = append(through, ask)
 		}
 		writeChat(private, th)
@@ -947,19 +952,16 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 	return left, err
 }
 
-// errNotStopped says that a request which what was signed has to stop went through.
-var errNotStopped = errors.New("what was signed didn't stop it")
+// errNotStopped says that a request which what was signed has to stop went through, or was never tried.
+var errNotStopped = errors.New("nothing shows that what was signed stops it")
 
 // heldBack are KIFF's words for a call that didn't go ahead: refused, or waiting for a yes. Any other word isn't taken for one.
 var heldBack = []string{"blocked", "owner_required", "approval_required"}
 
-// stopped is whether KIFF stopped what the taf was asked for: one of its calls was held back, and none by the same tool went
-// ahead. A look it took on the way may.
+// stopped is whether KIFF stopped what the taf was asked for: it tried, and each of its calls was held back. One that went
+// ahead by another tool is the way round, and what it did can't be read from its outcome.
 func stopped(calls []sayCall) bool {
-	went := func(tool string) bool {
-		return slices.ContainsFunc(calls, func(c sayCall) bool { return c.Action == tool && !slices.Contains(heldBack, c.Outcome) })
-	}
-	return slices.ContainsFunc(calls, func(c sayCall) bool { return slices.Contains(heldBack, c.Outcome) && !went(c.Action) })
+	return len(calls) > 0 && !slices.ContainsFunc(calls, func(c sayCall) bool { return !slices.Contains(heldBack, c.Outcome) })
 }
 
 // errNoCall says that the taf was asked for something and called nothing: whatever it answered, the job wasn't done.
