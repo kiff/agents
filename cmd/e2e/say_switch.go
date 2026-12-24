@@ -120,13 +120,13 @@ func madeVersion(ctx context.Context, chat weeklyChat, session string, within ti
 	}
 }
 
-// switchTo makes a version live as the person's phone does, and says whether they signed for it: where the switch names a
-// Card, the phone signs it at KIFF first. Where it names none, installing it is one tap, and tafs cloud refuses that tap if
-// the version may do more than the one at work.
-func switchTo(ctx context.Context, cloud *client, phone weeklyPhone, taf string, n int) (signed bool, err error) {
+// switchTo makes a version live as the person's phone does, and says what they signed for it. Where the switch names a
+// Card, the phone signs that at KIFF, and installing it is one tap. Where it names none, tafs cloud says whether a tap is
+// enough or the install itself takes their fingerprint: sealed is their phone's calls signed with its approval key.
+func switchTo(ctx context.Context, cloud, sealed *client, phone weeklyPhone, taf string, n int) (signed string, err error) {
 	path := "/v1/tafs/" + url.PathEscape(taf) + "/versions/" + strconv.Itoa(n)
-	post := func(step string, out any) error {
-		a, err := cloud.Do(ctx, http.MethodPost, path+step, map[string]any{})
+	post := func(by *client, step string, out any) error {
+		a, err := by.Do(ctx, http.MethodPost, path+step, map[string]any{})
 		if err == nil {
 			err = a.Err()
 		}
@@ -142,28 +142,34 @@ func switchTo(ctx context.Context, cloud *client, phone weeklyPhone, taf string,
 		Switching struct {
 			Draft string `json:"draft"`
 		} `json:"switching"`
+		Change struct {
+			Confirm string `json:"confirm"`
+		} `json:"change"`
 	}
-	if err := post("/switch", &began); err != nil {
-		return false, err
+	if err := post(cloud, "/switch", &began); err != nil {
+		return "", err
 	}
+	by, signed := cloud, "nothing"
 	if draft := began.Switching.Draft; draft != "" {
 		v, err := phone.DraftVersion(ctx, draft)
 		if err != nil {
-			return false, fmt.Errorf("the phone's read of the changed Card: %w", err)
+			return "", fmt.Errorf("the phone's read of the changed Card: %w", err)
 		}
 		if err := phone.ConfirmDraft(ctx, draft, v); err != nil {
-			return false, fmt.Errorf("the changed Card: %w", err)
+			return "", fmt.Errorf("the changed Card: %w", err)
 		}
-		signed = true
+		signed = "its Card"
+	} else if began.Change.Confirm != "tap" {
+		by, signed = sealed, "the install"
 	}
 	var live struct {
 		Live int `json:"live"`
 	}
-	if err := post("/live", &live); err != nil {
-		return signed, err
+	if err := post(by, "/live", &live); err != nil {
+		return "", err
 	}
 	if live.Live != n {
-		return signed, fmt.Errorf("version %d was asked for, and %d is live", n, live.Live)
+		return "", fmt.Errorf("version %d was asked for, and %d is live", n, live.Live)
 	}
 	return signed, nil
 }
