@@ -1,0 +1,228 @@
+package drafts
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/kiff/agents/drafts"
+	"github.com/kiff/agents/drafts/kiffapi"
+	"github.com/kiff/agents/tool"
+)
+
+// A draft made from the rules notice the owner was shown (kiff/cloud, "From rules, in place of Cards"). The model names the
+// notice and nothing else: the rules are read from the chat's own record, KIFF writes the Cards from them, and answers what
+// they hold. tafs cloud then holds that to the same notice, so nobody writes a rule a second time.
+
+// rule is a rule as the notice shows it, as far as this tool reads one.
+type rule struct {
+	Tool     string `json:"tool"`
+	On       string `json:"on"`
+	EachCall string `json:"each_call"`
+}
+
+// notAgreed are what stands beside a rule on a notice and is no part of what was agreed: whose idea it was is said to KIFF on
+// the owner's own session, and never by the agent (tafs cloud, from what they typed).
+var notAgreed = []string{"asked", "suggested"}
+
+// fromNotice makes the draft from the notice's rules, over the tools planque gives the taf.
+func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Result, error) {
+	refuse := func(format string, a ...any) (tool.Result, error) {
+		return tool.Result{Text: "Not submitted: " + fmt.Sprintf(format, a...), IsError: true}, nil
+	}
+	n, ok, err := tool.NoticeFrom(ctx)
+	switch {
+	case err != nil:
+		return tool.Result{}, err
+	case !ok || n.ID == "":
+		return refuse("this chat shows no rules notice. Show it first (notice, with rules), then submit it by its id.")
+	case n.ID != id:
+		return refuse("the newest rules notice in this chat is %q, and the owner's yes is for that one. Submit it, or show %q again first.", n.ID, id)
+	}
+	if len(n.Rules) == 0 {
+		return t.submitNoTools(ctx, agent, label, nil) // a taf with no app: an agent with no Card
+	}
+	rules, sent := make([]rule, len(n.Rules)), make([]json.RawMessage, len(n.Rules))
+	for i, raw := range n.Rules {
+		if err := json.Unmarshal(raw, &rules[i]); err != nil || rules[i].EachCall == "" {
+			return refuse("rule %d of notice %q isn't in the shape KIFF writes Cards from. Show the notice again with each rule as {tool, each_call, limits?}, then submit it.", i+1, id)
+		}
+		sent[i] = agreedPart(raw)
+	}
+	l, ok := t.granted.(grantLister)
+	if !ok {
+		return refuse("planque can't say which tools this taf has.")
+	}
+	grants, err := l.AgentGrantTools(ctx, agent)
+	if err != nil {
+		return refuse("the taf's connections couldn't be read from planque. Submit it again in a moment.")
+	}
+	actions, bare := actionsFor(rules, grants)
+	if len(bare) > 0 {
+		return refuse("no connection of this taf gives it %s. Its tools are %s. Show the notice again with a rule for each tool it has, by planque's name for it, then submit it.", strings.Join(bare, ", "), strings.Join(toolNames(grants), ", "))
+	}
+	covered := map[string]bool{}
+	for _, a := range actions {
+		covered[a.Action] = true
+	}
+	conns := t.connections(ctx, agent, covered)
+	connects := conns.named
+	for {
+		ask := map[string]any{"agent_id": agent, "label": label, "rules": sent, "actions": actions}
+		if len(connects) > 0 {
+			ask["connections"] = connects
+		}
+		body, _ := json.Marshal(ask)
+		d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
+		var ke *kiffapi.Error
+		switch {
+		case errors.As(err, &ke) && ke.Code == connectsNewTaf && len(connects) > 0:
+			connects = nil // a change to a taf at work: its new app has an approval of its own
+			continue
+		case errors.As(err, &ke):
+			return tool.Result{Text: refusedRules(ke, id) + map[bool]string{true: conns.bare}[ke.Status == http.StatusBadRequest && len(connects) > 0], IsError: true}, nil
+		case err != nil:
+			return tool.Result{}, err
+		}
+		b, _ := json.Marshal(d)
+		if asks := asksInstead(rules, actions, d.Holds); len(asks) > 0 {
+			// Known here, before any approval is drawn: the owner reads it on the notice, and never on a card that comes back.
+			return tool.Result{Text: string(b) + fmt.Sprintf("\nKIFF will ask before every call of %s, though the notice says it runs: money runs by itself only inside a total over a time that the owner gave, and what KIFF doesn't know, or can't be undone, only inside a count. "+
+				"Show no approval yet. Show notice %q again under the same id, with each_call asks there and saying so, or with a total the owner gives you, then submit it again.", strings.Join(asks, ", "), id)}, nil
+		}
+		text := string(b) + t.next(ctx, d, nil, len(connects) > 0)
+		if !d.Revision {
+			text += conns.left
+		}
+		return tool.Result{Text: text}, nil
+	}
+}
+
+// agreedPart is a notice's rule without what stands beside it, every other field as it was shown.
+func agreedPart(raw json.RawMessage) json.RawMessage {
+	var r map[string]json.RawMessage
+	if json.Unmarshal(raw, &r) != nil {
+		return raw
+	}
+	for _, k := range notAgreed {
+		delete(r, k)
+	}
+	var limits []map[string]json.RawMessage
+	if json.Unmarshal(r["limits"], &limits) == nil && limits != nil {
+		for _, l := range limits {
+			for _, k := range notAgreed {
+				delete(l, k)
+			}
+		}
+		r["limits"], _ = json.Marshal(limits)
+	}
+	out, _ := json.Marshal(r)
+	return out
+}
+
+// action is which of the account's tools a rule is for, beside the rules, as KIFF takes it: nobody agreed to that name.
+type action struct {
+	Tool   string `json:"tool"`
+	On     string `json:"on,omitempty"`
+	Action string `json:"action"`
+}
+
+// actionsFor pairs each rule with the taf's own tools, by planque's list of its connections, and names the rules that are for
+// none. A connection that's over gives no tool. One rule for the same tool of two connections is for both, unless it says on.
+func actionsFor(rules []rule, grants []tool.GrantTools) (out []action, bare []string) {
+	for _, r := range rules {
+		n := len(out)
+		for _, g := range grants {
+			if !knownStatus[g.Status] && !comingStatus[g.Status] || r.On != "" && r.On != g.Title {
+				continue
+			}
+			for _, tl := range g.Tools {
+				if named(r.Tool, tl, g.ID) {
+					out = append(out, action{Tool: r.Tool, On: r.On, Action: tl.Name})
+				}
+			}
+		}
+		if len(out) == n {
+			name := strconv.Quote(r.Tool)
+			if r.On != "" {
+				name += " on " + strconv.Quote(r.On)
+			}
+			bare = append(bare, name)
+		}
+	}
+	return out, bare
+}
+
+var numbered = regexp.MustCompile(`^\d{0,2}$`)
+
+// named says whether a rule's tool is tl: by planque's own name, by KIFF's, or by KIFF's without the suffix planque gives a
+// connection's tools ("send_reminder" for "send_reminder_3qa1"), as tafs cloud pairs them (kiff/tafs rules.ts, ruleOf).
+func named(ruled string, tl tool.GrantTool, grant string) bool {
+	want, name := strings.ToLower(ruled), strings.ToLower(tl.Name)
+	if want == name || want == strings.ToLower(tl.Tool) {
+		return true
+	}
+	at := strings.LastIndex(name, grantSuffix(grant))
+	if grantSuffix(grant) == "" || at <= 0 || !numbered.MatchString(name[at+5:]) {
+		return false
+	}
+	job := name[:at]
+	// planque cuts a long name so that it fits with its suffix.
+	return want == job || at == 59-len(name[at+5:]) && strings.HasPrefix(want, job)
+}
+
+// grantSuffix is the suffix planque gives a grant's tools in KIFF: _ and the first four letters or digits of its id.
+func grantSuffix(id string) string {
+	four := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, strings.ToLower(strings.TrimPrefix(id, "grt_")))
+	if len(four) < 4 {
+		return ""
+	}
+	return "_" + four[:4]
+}
+
+func toolNames(grants []tool.GrantTools) (out []string) {
+	for _, g := range grants {
+		for _, n := range g.Names {
+			if !slices.Contains(out, n) {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+// asksInstead names the rules that say their tool runs where KIFF asks before every call of it. A purchase always asks, and
+// its line says so.
+func asksInstead(rules []rule, actions []action, holds []drafts.Held) (out []string) {
+	for _, r := range rules {
+		if r.EachCall != "runs" || strings.HasPrefix(strings.ToLower(r.Tool), "browse_pay") {
+			continue
+		}
+		if slices.ContainsFunc(actions, func(a action) bool {
+			return a.Tool == r.Tool && a.On == r.On && slices.ContainsFunc(holds, func(h drafts.Held) bool { return strings.EqualFold(h.Action, a.Action) && h.EachCall == "asks" })
+		}) {
+			out = append(out, r.Tool)
+		}
+	}
+	return out
+}
+
+// refusedRules is KIFF's refusal of a draft of rules, whole: every rule it can't hold, with what it can.
+func refusedRules(e *kiffapi.Error, notice string) string {
+	if len(e.Problems) == 0 || bytes.Equal(e.Problems, []byte("null")) {
+		return e.Error()
+	}
+	return fmt.Sprintf("%s: %s. Nothing was drafted. Agree each with the owner as KIFF can hold it, show notice %q again under the same id, then submit it.", e.Error(), e.Problems, notice)
+}

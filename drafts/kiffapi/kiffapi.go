@@ -40,6 +40,8 @@ type Error struct {
 	Message string
 	// Code is KIFF's code for the refusal, where it gives one beside its words; "" where its words are all there is.
 	Code string
+	// Problems is every rule KIFF can't hold as it was agreed, with what it can (code rules_not_held); nil for another refusal.
+	Problems json.RawMessage
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("KIFF answered %d: %s", e.Status, e.Message) }
@@ -66,8 +68,9 @@ func (c *Client) do(ctx context.Context, method, path, bearer string, body []byt
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 	if resp.StatusCode >= 300 {
 		var e struct {
-			Error   string `json:"error"`
-			Message string `json:"message"`
+			Error    string          `json:"error"`
+			Message  string          `json:"message"`
+			Problems json.RawMessage `json:"problems"`
 		}
 		_ = json.Unmarshal(raw, &e)
 		msg, code := e.Error, ""
@@ -77,7 +80,7 @@ func (c *Client) do(ctx context.Context, method, path, bearer string, body []byt
 		if msg == "" {
 			msg = http.StatusText(resp.StatusCode)
 		}
-		return &Error{Status: resp.StatusCode, Message: msg, Code: code}
+		return &Error{Status: resp.StatusCode, Message: msg, Code: code, Problems: e.Problems}
 	}
 	return json.Unmarshal(raw, out)
 }

@@ -68,7 +68,10 @@ Turning off each guard fails its test: the allowlist, the URL check, the agent's
 
 **The draft tool and its claim (agreed on kiff/tafs#50, option b).** The setup agent submits a taf's KIFF draft (its agent and Cards). KIFF answers with the draft's claim secret, shown once, which mints the taf's key. The key never passes through the model, the phone or tafs cloud.
 
-1. **Submit (`kiff_draft`, `submit {agent_id, label, cards}`):**
+1. **Submit (`kiff_draft`, `submit {agent_id, label, notice}`):**
+   - `notice` is the id of the newest rules notice in the chat. Its rules are read from the chat's own record and go to KIFF as they were shown, with the account's tool each is for beside them, from planque's list. KIFF writes the taf's Cards. Whose idea a rule or a figure was stays out: only the owner's own session says it, in tafs cloud;
+   - the model hears every rule KIFF can't hold at once. Where KIFF will ask before every call of a tool the notice says runs, it hears that before it shows any approval, so the owner reads it on the notice;
+   - Cards sent by a conversation that began before this are still taken;
    - the tool posts `POST /v1/me/agent-drafts` with the setup agent's own key;
    - it keeps the claim secret sealed under the tenant (`drafts.Store`): in the table, sealed with one KMS key under the encryption context `{purpose, tenant, draft}` taken from the call, when `AGENTS_DRAFTS_KMS_KEY` is set (`store/dynamodb` `Drafts`). A record is kept 48 hours unclaimed (past KIFF's one-day claim window) and 14 days once claimed, and with no end while it holds a live key (a claim halfway, or a mismatch, until the owner revokes it). One past its time reads as gone before DynamoDB removes it. Records written earlier as secrets under `AGENTS_DRAFTS_PREFIX` are only read (`drafts.Moving`), never written, until they've outlived their use. Without the key, records stay secrets, as before;
    - the model reads only the draft's `id`, `agent_id`, `status` and `card_ids`, and KIFF's refusals.
@@ -102,7 +105,7 @@ Turning off each guard fails its test.
 **The setup agent itself (kiff/tafs#53).**
 - **Its definition:** `setupdef.ts` in kiff/tafs: `show`, `planque` and `drafts` on, KIFF's gateway, and a cost cap per run.
 - **Its key:** it holds no tools. Its key comes from a no-tools draft and carries no role, so it can call none of the account's tools. KIFF's gateway lists it only KIFF's own (`kiff_card`, `kiff_pending`). That replaces "its own Card allows setup only": no Card is needed for an agent that can call nothing.
-- **What `kiff_draft` tells the model:** a Card as KIFF issues it (`count` or `sum(<argument>)`, the windows `calendar_day`, `rolling_1h`, `rolling_24h` and `lifetime`, at least one aggregate, `on_exceed`). Without it, the model guessed formats KIFF refuses.
+- **What the model is told of a rule:** `show` says it, on a rules notice: what each call does, each limit with what happens past it, and the owner's own words the tool is for. It writes no Card.
 
 **The simulated-owner end-to-end test (`cmd/e2e`, #96).** A scripted owner talks to the setup agent and ends with a Refunds taf. The runtime runs in the test's process, at the commit tested. The model, KIFF (a test account), planque and the vendor are the real services.
 - **The flow:**

@@ -1,0 +1,86 @@
+package show
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// The shape KIFF writes a taf's Cards from (kiff/cloud, "From rules, in place of Cards"), on a rules notice: what each call
+// does (EachCall), and each limit with what happens past it. The draft tool hands it to KIFF as it is, so what the owner
+// agreed is what KIFF is given, and nobody writes it a second time. KIFF says which rule it can't hold, and why; only the
+// shape is checked here.
+
+// Purchase is what a checkout pay's rule says may be bought: the currency, how it's paid, in the owner's order, and the
+// kinds of shop. Where it's delivered is never here: the owner's one saved address goes to KIFF from their own session.
+type Purchase struct {
+	Currency   string   `json:"currency"`
+	Ways       []string `json:"ways,omitempty"`
+	Categories []string `json:"categories"`
+}
+
+// What each call of a tool does, and what happens past a limit, as KIFF spells them.
+const (
+	CallRuns    = "runs"
+	CallAsks    = "asks"
+	pastAsks    = "asks"
+	pastRefused = "refused"
+	eachCall    = "each"
+)
+
+// CardShape says whether rules are in the shape KIFF writes Cards from. The one before it (over, and limits by quantity) is
+// read for the conversations that showed one.
+func CardShape(rules []Rule) bool {
+	return slices.ContainsFunc(rules, func(r Rule) bool { return r.EachCall != "" })
+}
+
+// checkCardRules is the first thing wrong with the shape of a notice's rules, and how to write it.
+func checkCardRules(rules []Rule) error {
+	seen := map[string]bool{}
+	for i, r := range rules {
+		at := fmt.Sprintf("rule %d (%s)", i+1, r.Tool)
+		switch {
+		case r.Tool == "" || strings.TrimSpace(r.Tool) != r.Tool || len(r.Tool) > MaxRuleTool:
+			return fmt.Errorf("rule %d: tool is planque's name for the tool, at most %d characters", i+1, MaxRuleTool)
+		case seen[r.Tool+"\n"+r.On]:
+			return fmt.Errorf("%s: another rule is for it; one rule for each tool, or one for each connection with on", at)
+		case r.EachCall != CallRuns && r.EachCall != CallAsks:
+			return fmt.Errorf("%s: each_call is runs, or asks for a call that asks the owner every time", at)
+		case r.Over != "" || r.Title != "" || r.Currency != "" || r.Ways != nil || r.DeliverTo != nil:
+			return fmt.Errorf("%s: a rule has tool, each_call and limits, and for a checkout pay purchase; over, title, currency, ways and deliver_to are no part of it. A limit has its own past and currency", at)
+		case checkoutPay.MatchString(foldRuleTool(r.Tool)) != (r.Purchase != nil):
+			return fmt.Errorf("%s: purchase {currency, ways, categories} goes on a checkout pay's rule (browse_pay), and on no other", at)
+		case len([]rune(r.Asked)) > MaxText:
+			return fmt.Errorf("%s: asked is the few words of the owner's this tool is for", at)
+		}
+		seen[r.Tool+"\n"+r.On] = true
+		if p := r.Purchase; p != nil {
+			switch {
+			case !currencyCode.MatchString(p.Currency) || len(p.Categories) == 0:
+				return fmt.Errorf("%s: purchase has the currency (EUR) and 1 or more categories, as the card issuer names them", at)
+			case slices.ContainsFunc(p.Ways, func(w string) bool { return !slices.Contains(PayWays, w) }):
+				return fmt.Errorf("%s: ways are the ones the owner agreed to, in their order, of %s", at, strings.Join(PayWays, ", "))
+			}
+		}
+		for j, l := range r.Limits {
+			at := fmt.Sprintf("%s, limit %d", at, j+1)
+			switch {
+			case l.Quantity != "" || l.Limit != nil || l.Over != "" || l.PerLabel != "":
+				return fmt.Errorf("%s: a limit is {of, most, currency?, window, past, per?}", at)
+			case l.Of != "count" && !sumPattern.MatchString(l.Of):
+				return fmt.Errorf("%s: of is count, or sum(<the tool's argument>)", at)
+			case l.Most == nil || *l.Most <= 0 || *l.Most > MaxRuleLimit:
+				return fmt.Errorf("%s: most is above 0, in the Card's units (minor units for an amount). For a tool that asks every time, each_call is asks, with no limit", at)
+			case l.Window != eachCall && !slices.Contains(grammarWindows(), l.Window):
+				return fmt.Errorf("%s: window is each, for one call, or %s", at, strings.Join(grammarWindows(), ", "))
+			case l.Past != pastAsks && l.Past != pastRefused:
+				return fmt.Errorf("%s: past is asks or refused, what happens to a call past it", at)
+			case l.Per != "" && !perPattern.MatchString(l.Per):
+				return fmt.Errorf("%s: per is the argument each item is counted by", at)
+			case l.Currency != "" && !currencyCode.MatchString(l.Currency):
+				return fmt.Errorf("%s: currency is the ISO 4217 code of the amount (EUR)", at)
+			}
+		}
+	}
+	return nil
+}

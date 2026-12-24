@@ -64,14 +64,22 @@ const (
 // the owner sees whose it was before they agree. It's a label only: nothing
 // is refused for it.
 type Rule struct {
-	Tool      string   `json:"tool"`
-	Over      string   `json:"over"`
-	Limits    []Limit  `json:"limits,omitempty"`
-	Title     string   `json:"title,omitempty"`
-	Currency  string   `json:"currency,omitempty"`
-	DeliverTo *Address `json:"deliver_to,omitempty"`
-	Ways      []string `json:"ways,omitempty"`
-	Suggested bool     `json:"suggested,omitempty"`
+	Tool string `json:"tool"`
+	// On, EachCall, Wait and Purchase are a rule's in the shape KIFF writes Cards from (cardrules.go); Over, Title, Currency,
+	// DeliverTo and Ways the one before it. Asked is beside either: the owner's own words the tool is for, as they wrote them,
+	// which tafs cloud looks for in what they typed, and marks a tool whose words aren't there as the agent's idea.
+	On        string    `json:"on,omitempty"`
+	EachCall  string    `json:"each_call,omitempty"`
+	Wait      string    `json:"wait,omitempty"`
+	Purchase  *Purchase `json:"purchase,omitempty"`
+	Asked     string    `json:"asked,omitempty"`
+	Over      string    `json:"over,omitempty"`
+	Limits    []Limit   `json:"limits,omitempty"`
+	Title     string    `json:"title,omitempty"`
+	Currency  string    `json:"currency,omitempty"`
+	DeliverTo *Address  `json:"deliver_to,omitempty"`
+	Ways      []string  `json:"ways,omitempty"`
+	Suggested bool      `json:"suggested,omitempty"`
 }
 
 // PayWays are the ways a purchase may be paid, as KIFF's Card names them
@@ -149,9 +157,15 @@ func checkAddress(at string, a *Address) error {
 // the noun alone, singular ("customer", not "each customer"), since tafs
 // cloud's line says "for each" in the owner's language; never a figure.
 type Limit struct {
-	Quantity string `json:"quantity"`
+	// Of, Most, Currency and Past are a limit's in the shape KIFF writes Cards from (cardrules.go), with Window and Per;
+	// Quantity, Limit, Over and PerLabel the one before it.
+	Of       string `json:"of,omitempty"`
+	Most     *int64 `json:"most,omitempty"`
+	Currency string `json:"currency,omitempty"`
+	Past     string `json:"past,omitempty"`
+	Quantity string `json:"quantity,omitempty"`
 	Window   string `json:"window"`
-	Limit    *int64 `json:"limit"`
+	Limit    *int64 `json:"limit,omitempty"`
 	Over     string `json:"over,omitempty"`
 	Per      string `json:"per,omitempty"`
 	PerLabel string `json:"per_label,omitempty"`
@@ -216,9 +230,16 @@ func checkRules(rules []Rule, lang string) error {
 	if len(rules) > MaxRules {
 		return fmt.Errorf("rules has at most %d rules, one per tool", MaxRules)
 	}
+	if CardShape(rules) {
+		return checkCardRules(rules)
+	}
 	tools := map[string]bool{}
 	for i, r := range rules {
 		name := foldRuleTool(r.Tool)
+		// A limit's own currency is the other shape's: here a rule's amounts are all in the rule's.
+		if slices.ContainsFunc(r.Limits, func(l Limit) bool { return l.Currency != "" }) {
+			return fmt.Errorf("a limit takes no currency: put \"currency\" on its rule, beside \"tool\"")
+		}
 		switch {
 		case name == "":
 			return fmt.Errorf("rule %d: tool is required, planque's name before KIFF's suffix", i+1)

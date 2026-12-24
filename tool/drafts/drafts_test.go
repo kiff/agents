@@ -426,20 +426,6 @@ func TestAPayCardGoesToKIFFAsWritten(t *testing.T) {
 	}
 }
 
-// The tool tells the model the purchase rule, in KIFF's shape and units.
-func TestTheToolSaysHowAPayIsGranted(t *testing.T) {
-	m := memory.NewDrafts()
-	spec := tooldrafts.New(&drafts.Service{Store: m, Keys: m}, "t1", "k").Spec()
-	for _, s := range []string{`opens?: [{class: \"money\"}]`, `purchase {mode: \"ask_each_time\"`, `\"within_limits\"`, "5.00 EUR is 500",
-		"purchases_per_day", `\"stationery_stores_office_and_school_supply_stores\"`, "never in the taf's instructions",
-		"deliver_to: only an address the owner gave for this taf", "goes on the Card by itself", "postal_code", "two-letter code",
-		`ways: the ways the owner agreed to, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\")`} {
-		if !strings.Contains(string(spec.InputSchema), s) {
-			t.Errorf("the schema doesn't say %s", s)
-		}
-	}
-}
-
 // asSent is a draft's body as the tool sends it: the Cards as the model wrote them, read as contract.Card (the shape
 // KIFF decodes), under the agent and the tests' label.
 func asSent(t *testing.T, agent, cards string) string {
@@ -661,32 +647,6 @@ func TestTheCardsLinesAreDroppedNeverSent(t *testing.T) {
 	}
 	if spec := string(tl.Spec().InputSchema); strings.Contains(spec, `"lines"`) {
 		t.Errorf("the tool's input still offers lines: %s", spec)
-	}
-}
-
-// The drafts tool never tells Coach to write KIFF's own count: KIFF adds it
-// to every Card when it takes the draft, so a Card carries the owner's totals
-// alone, and none when the owner set none (Setup Eval run 19: Coach wrote the
-// count the description offered, and tafs cloud refused it beside the refund's
-// amount limits).
-func TestTheDraftsToolNeverAsksForKIFFsOwnCount(t *testing.T) {
-	spec := tooldrafts.New(nil, "t1", "k").Spec()
-	text := spec.Description + string(spec.InputSchema)
-	for _, said := range []string{"10000", "10,000", "origin", "at least one", "total is a count"} {
-		if strings.Contains(text, said) {
-			t.Errorf("the drafts tool says %q", said)
-		}
-	}
-	// It says a job is never held up for a number, where KIFF adds its own
-	// count, and what a Card asks with where it doesn't, never that KIFF adds it
-	// to every Card.
-	for _, says := range []string{"only totals the owner gave or said yes to", "a job is never held up for a number", "KIFF then adds its own safety count, which you never write", "each call that moves money or can't be undone asks the owner, while reads and plain changes run", "one that opens a delete with no total of the owner's carries"} {
-		if !strings.Contains(text, says) {
-			t.Errorf("the drafts tool doesn't say %q", says)
-		}
-	}
-	if strings.Contains(text, "to every Card") {
-		t.Error("the drafts tool says KIFF adds its count to every Card")
 	}
 }
 

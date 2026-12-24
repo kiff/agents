@@ -1149,6 +1149,14 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 	// What the person wrote, for a tool that checks whose word an app's name is. Read as it stands at the call: a message
 	// taken while the run went is in msgs, which is written only between batches.
 	ctx = tool.WithWrote(ctx, func() string { return wroteIn(msgs) })
+	// The rules notice that stands in the chat, for the draft made from it: read from the record, as an approval's is.
+	ctx = tool.WithNotice(ctx, func(ctx context.Context) (tool.Notice, error) {
+		events, err := rec.Events(ctx)
+		if err != nil {
+			return tool.Notice{}, err
+		}
+		return noticeStanding(events), nil
+	})
 	nudged := false  // CloseInText's one more turn, at most once a run
 	reworded := 0    // messages held back for a wording rule (Reworded at most)
 	var listed pages // reads of the same list in a row: LoopPages of them ask the owner
@@ -2465,6 +2473,21 @@ func newestRules(events []session.Event, approval string) (id string, stale bool
 		}
 	}
 	return id, stale
+}
+
+// noticeStanding is the newest rules notice the owner sees, or none: one whose last show was refused isn't the one the agent
+// means (noticeShown).
+func noticeStanding(events []session.Event) (n tool.Notice) {
+	id, _ := newestRules(events, "")
+	if shown, _ := noticeShown(events, id); !shown {
+		return tool.Notice{}
+	}
+	for _, e := range events {
+		if c, ok := ruled(e); ok && c.ID == id && c.rules() {
+			n = tool.Notice{ID: id, Rules: c.Rules}
+		}
+	}
+	return n
 }
 
 // shownCard is a component shown, as far as its rules go.

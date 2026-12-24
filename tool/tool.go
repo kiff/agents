@@ -34,10 +34,17 @@ type GrantTools struct {
 	Vendor string
 	Status string
 	Names  []string
+	// Title is the connection by the name its owner knows it by ("Gmail · Demo Shop"), and Tools each of its tools by both of
+	// its names: planque's own, which a rule may say, and KIFF's (Names).
+	Title string
+	Tools []GrantTool
 	// Connection is the connection as a new taf's draft names it, in planque's own bytes, for the draft's one approval to
 	// connect it: one that's signed in, its tools set, waiting only for that. Nil for any other.
 	Connection json.RawMessage
 }
+
+// GrantTool is one tool of a grant: planque's name for it, and KIFF's.
+type GrantTool struct{ Tool, Name string }
 
 // Access is what a tool can change.
 type Access int

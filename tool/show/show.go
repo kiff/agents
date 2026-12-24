@@ -622,22 +622,24 @@ func (t Tool) Spec() model.ToolSpec {
 			`"id":{"type":"string","description":"1 to 64 of a-z 0-9 - _; the same id replaces the component. An approval shown after a new rules notice takes a new id: the owner never signs one drawn before the rules it is for"},` +
 			`"title":{"type":"string"},"text":{"type":"string"},` +
 			`"tone":{"type":"string","enum":["info","success","warning","error"]},` +
-			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, one per tool the draft will cover, as data beside its text: what happens past its limit and the limit's figures",` +
-			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"planque's name for the tool, before KIFF's suffix"},"over":{"type":"string","enum":["ask","refuse"],"description":"what happens past the rule's limits. A rule with no limits says with it what each call does instead, ask for a call that asks the owner every time, refuse for one that goes ahead without asking, with nothing to refuse past. So a plain change they gave no number for is refuse, never ask"},` +
-			`"limits":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"quantity":{"type":"string","description":"count, or sum(<arg>) such as sum(amount)"},` +
-			`"window":{"type":"string","enum":["call","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"call, or the window of the Card's aggregate: rolling_7d for a week (any 7 days), lifetime for in all"},` +
-			`"per":{"type":"string","description":"a total for each item: the argument the Card's aggregate counts it by (its per)"},"limit":{"type":"integer","minimum":0,"description":"in the Card's own units: minor units of the connection's currency for an amount"},` +
-			`"over":{"type":"string","enum":["ask","refuse"],"description":"what happens past this figure, when it isn't the rule's over"},` +
-			`"per_label":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"with per only: what per counts, the noun alone and singular (customer, not each customer), no figure"},` +
-			`"suggested":{"type":"boolean","description":"true for a figure you proposed: the owner sees it named as your suggestion. Leave it out for one they gave, or gave in place of yours"}},"required":["quantity","window","limit"]}},` +
-			`"title":{"type":"string","maxLength":` + strconv.Itoa(MaxRuleTitle) + `,"description":"a short name, at most ` + strconv.Itoa(MaxRuleTitle) + ` characters: the tool in the owner's words (replies to customers), no figure"},` +
-			`"currency":{"type":"string","description":"a rule with a sum(<arg>) limit: the ISO 4217 code of its amounts (EUR)"},` +
-			`"deliver_to":{"type":"object","description":"a checkout pay's rule only (browse_pay): the one address its purchases are delivered to, as the owner gave it, which its Card's purchase rule carries",` +
-			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
-			`"country":{"type":"string","description":"the country's two-letter code (FR)"}},"required":["line1","postal_code","city","country"]},` +
-			`"ways":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string","enum":["shop_system","card_on_page","chrome_ready","shop_page"]},` +
-			`"description":"a checkout pay's rule only (browse_pay): how the owner pays, the ways they agreed to, each once, in their order, which its Card's purchase rule carries"},` +
-			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed: they see it named as your suggestion"}},"required":["tool","over"]}},` +
+			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, a rule for each tool the taf has, as KIFF takes it: the draft is made from it as it stands, so write only what the owner said or agreed to, and leave out what they gave no answer for",` +
+			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"planque's name for the tool, before KIFF's suffix"},` +
+			`"each_call":{"type":"string","enum":["runs","asks"],"description":"runs: it goes ahead by itself, inside its limits if it has any. asks: every call waits for the owner. A tool that moves money runs by itself only inside a total over a time that the owner gave (a day, a week); with none, asks. So does a tool that deletes, or can't be undone, with no count of theirs"},` +
+			`"limits":{"type":"array","minItems":1,"maxItems":` + strconv.Itoa(MaxRuleLimits) + `,"description":"only figures the owner gave or said yes to: none is needed, and a job is never held up for a number","items":{"type":"object","properties":{` +
+			`"of":{"type":"string","description":"count, or sum(<the tool's own argument>) such as sum(amount); sum(total) for a checkout pay"},` +
+			`"most":{"type":"integer","minimum":1,"description":"in the argument's own units, as the call sends it: with amount_scale 2, 50.00 is 5000; with scale 0, 50"},` +
+			`"currency":{"type":"string","description":"of an amount: its ISO 4217 code (EUR)"},` +
+			`"window":{"type":"string","enum":["each","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"each: one call. Else a total: rolling_7d is a week (any 7 days), lifetime is in all"},` +
+			`"past":{"type":"string","enum":["asks","refused"],"description":"what happens to a call past it: up to 50 alone, above that ask me, never more than 200 a day is two limits, one asks and one refused"},` +
+			`"per":{"type":"string","description":"counted apart for each value of this argument (one reminder a week for each invoice: per invoice_id)"},` +
+			`"suggested":{"type":"boolean","description":"true for a figure you proposed: the owner sees it named as your suggestion. Leave it out for one they gave, or gave in place of yours"}},"required":["of","most","window","past"]}},` +
+			`"wait":{"type":"string","description":"how long a question about it waits for the owner before it's refused (2h, 72h), only where this job needs another wait than KIFF's own"},` +
+			`"on":{"type":"string","description":"only where the taf has this tool on two connections and the owner said which: the connection's name, its app and account (Gmail · Demo Shop)"},` +
+			`"purchase":{"type":"object","description":"a checkout pay's rule only (browse_pay), and always there: every purchase asks the owner, and one past a refused limit is refused","properties":{"currency":{"type":"string"},` +
+			`"ways":{"type":"array","items":{"type":"string","enum":["shop_system","card_on_page","chrome_ready","shop_page"]},"description":"how the owner pays: the ways they picked, in their order"},` +
+			`"categories":{"type":"array","minItems":1,"items":{"type":"string"},"description":"the kinds of shop, as the card issuer names them (stationery_stores_office_and_school_supply_stores, book_stores)"}},"required":["currency","ways","categories"]},` +
+			`"asked":{"type":"string","description":"the owner's own words in this chat that this tool is for, copied exactly as they typed them. Leave it out when they asked for no such thing: they see the tool named as your suggestion"},` +
+			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed"}},"required":["tool","each_call"]}},` +
 			`"lang":{"type":"string","description":"a rules notice: the language its text is written in, as a tafs language code (such as de or pt-BR)"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
 			`"call":{"type":"string","description":"the tool the step waits on, by name: done only once that call went through"}},"required":["label","status"]}},` +
@@ -1299,7 +1301,7 @@ func stepsDone(c Component, outcomes tool.Outcomes) error {
 // rulesNoticeSpec is the rules notice in show's description: the job in the agent's words, and the rules as data. What the
 // owner agrees to is said once, by KIFF, on the approval.
 const rulesNoticeSpec = "and a rules notice {tone, title?, text, rules, lang?}: text says in a sentence or two what the taf will do, the job as the owner would tell it, " +
-	"and rules carry each tool and its limits as data. What runs, what asks and each limit are KIFF's lines, which the owner reads on the approval after it, so the text gives none of them; " +
+	"and rules carry each tool and its limits as data, which KIFF writes the taf's Cards from (kiff_draft takes this notice by its id). What runs, what asks and each limit are KIFF's lines, which the owner reads on the approval after it, so the text gives none of them; " +
 	"that approval agrees to both in one tap, so no confirm asks for the rules; "
 
 // agreesNoMore is what a confirm that agrees to rules gets back, unshown: their words are KIFF's lines, and stand on the
