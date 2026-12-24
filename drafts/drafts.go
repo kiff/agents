@@ -33,6 +33,17 @@ type Draft struct {
 	Revision bool `json:"revision,omitempty"`
 	// Holds is what KIFF says the draft's Cards hold, tool by tool, on one made from rules: the model reads it.
 	Holds []Held `json:"holds,omitempty"`
+	// LeftOut is what the taf has today and a change's rules leave out. The model reads it, and nothing is refused by it.
+	LeftOut []LeftOut `json:"left_out,omitempty"`
+}
+
+// LeftOut is one of them, by KIFF's name for the tool: a figure, as a rule says one; with EachCall, that it goes ahead by itself
+// and would ask about every call; with neither, the whole tool.
+type LeftOut struct {
+	Action   string          `json:"action"`
+	EachCall string          `json:"each_call,omitempty"`
+	Limit    json.RawMessage `json:"limit,omitempty"`
+	Beside   []string        `json:"beside,omitempty"`
 }
 
 // Held is what a draft's Cards do with one tool, by KIFF's name for it: runs, asks, some (KIFF asks about some of its calls)

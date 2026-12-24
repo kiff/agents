@@ -133,6 +133,27 @@ func TestAToolThatWillAskIsSaidBeforeAnyApproval(t *testing.T) {
 	}
 }
 
+// What a change leaves out of a taf's rules reaches the model, by tool and figure, whatever else KIFF says of the draft; and
+// nothing is said where it leaves nothing out.
+func TestWhatAChangeLeavesOutIsSaidBeforeAnyApproval(t *testing.T) {
+	const left = `"left_out":[{"action":"refund_charge_k3f9","limit":{"of":"sum(amount)","most":10000,"currency":"EUR","window":"each","past":"asks"},"beside":["deposit_k3f9"]},{"action":"read_charge_k3f9","each_call":"runs"},{"action":"list_mails_a1b2"}]`
+	for name, kiff := range map[string]string{
+		"as agreed":              strings.Replace(taken, `"holds"`, left+`,"holds"`, 1),
+		"with one that will ask": strings.Replace(strings.Replace(taken, `"holds"`, left+`,"holds"`, 1), `"refund_charge_k3f9","each_call":"runs"`, `"refund_charge_k3f9","each_call":"asks"`, 1),
+	} {
+		tl, _ := kiffSays(t, stripe, 201, kiff)
+		r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
+		said, next := strings.Index(r.Text, "left_out is what this taf has today"), max(strings.Index(r.Text, "approval {"), strings.Index(r.Text, "KIFF will ask before"))
+		if err != nil || r.IsError || !strings.Contains(r.Text, left) || said < 0 || next < said {
+			t.Errorf("%s: %+v %v", name, r, err)
+		}
+	}
+	tl, _ := kiffSays(t, stripe, 201, taken)
+	if r, _ := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice)); strings.Contains(r.Text, "left_out") {
+		t.Errorf("nothing left out: %s", r.Text)
+	}
+}
+
 // Every rule KIFF can't hold reaches the model at once, with what it can hold.
 func TestEveryRuleKIFFCantHoldIsSaidAtOnce(t *testing.T) {
 	tl, _ := kiffSays(t, stripe, 422, `{"error":"rules_not_held","message":"KIFF can't hold every rule as it was agreed","problems":[{"tool":"refund_charge","field":"limits[0].window","why":"KIFF has no such window","can":["each"]},{"tool":"read_charge","field":"wait","why":"nothing waits"}]}`)

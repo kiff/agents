@@ -106,10 +106,10 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		b, _ := json.Marshal(d)
 		if asks := asksInstead(rules, actions, d.Holds); len(asks) > 0 {
 			// Known here, before any approval is drawn: the owner reads it on the notice, and never on a card that comes back.
-			return tool.Result{Text: string(b) + fmt.Sprintf("\nKIFF will ask before every call of %s, though the notice says it runs: money runs by itself only inside a total over a time that the owner gave, and what KIFF doesn't know, or can't be undone, only inside a count. A purchase goes by itself only on an account where KIFF pays it so: for one named here, no figure changes that, and each purchase asks. "+
+			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + fmt.Sprintf("\nKIFF will ask before every call of %s, though the notice says it runs: money runs by itself only inside a total over a time that the owner gave, and what KIFF doesn't know, or can't be undone, only inside a count. A purchase goes by itself only on an account where KIFF pays it so: for one named here, no figure changes that, and each purchase asks. "+
 				"Show no approval yet. Show notice %q again under the same id, with each_call asks there and saying so, or with a total the owner gives you, then submit it again.", strings.Join(asks, ", "), id)}, nil
 		}
-		text := string(b) + onEach(rules, actions) + t.next(ctx, d, nil, len(connects) > 0)
+		text := string(b) + onEach(rules, actions) + goesWithIt(d.LeftOut) + t.next(ctx, d, nil, len(connects) > 0)
 		if !d.Revision {
 			text += conns.left
 		}
@@ -238,6 +238,17 @@ func toolNames(grants []tool.GrantTools) (out []string) {
 		}
 	}
 	return out
+}
+
+// goesWithIt tells the model what a change takes with it that its rules don't mention: a figure, a tool, or that one goes ahead
+// by itself. Whether the owner meant that is for the model to know from what they said, and theirs to read before they sign.
+func goesWithIt(left []drafts.LeftOut) string {
+	if len(left) == 0 {
+		return ""
+	}
+	return "\nleft_out is what this taf has today and these rules leave out: on the owner's yes it ends. An action with a limit is a figure, one with each_call goes ahead by itself today " +
+		"and would ask about every call, and one alone is a tool. Before any approval: what they didn't ask to end goes back into the notice, shown again under the same id, and is submitted again; " +
+		"what they did ask to end is said in the notice's text."
 }
 
 // asksInstead names the rules that say their tool runs where KIFF asks before every call of it, a purchase's too: whether one
