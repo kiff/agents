@@ -1,0 +1,127 @@
+{
+  "about": "What a planque grant's digest covers, recomputed from its view as planque sends it (GET /v1/accounts/{tenant}/grants), never taken from it. With no digest_v, the SHA-256 of the request's canonical JSON (RFC 8785). With digest_v 2 (the number), of {lang, request, text}: lang a non-empty string, text a string. Any other digest_v, or a v2 view without its words or language, covers nothing: digest is null, and no app signs it or falls back to v1. The v2 case is planque's TestTheSharedDigestV2Vector, byte for byte.",
+  "request": {
+    "agent": "books",
+    "asked_by": "setup-agent",
+    "created_at": "2026-11-11T16:00:00Z",
+    "grant": "g_02",
+    "server": "https://mcp.qonto.com/mcp",
+    "tenant": "t_01",
+    "tools": [
+      {
+        "read_only": true,
+        "tool": "list_invoices"
+      }
+    ],
+    "v": "planque.grant.v1"
+  },
+  "cases": [
+    {
+      "name": "v1: the request alone",
+      "view": {},
+      "digest": "adcf390e1971e767d02d3ca528a4156047bf6de4648b720f91b75b07bd6050b6"
+    },
+    {
+      "name": "v2: the French words with the request",
+      "view": {
+        "digest_v": 2,
+        "lang": "fr",
+        "text": "books pourra lire vos factures sur mcp.qonto.com"
+      },
+      "digest": "f1ca3ab371ecf97a82d134204e4931ef39ea474b7cd6a3e233b36f97499fbb32"
+    },
+    {
+      "name": "v2: the same words under another language",
+      "view": {
+        "digest_v": 2,
+        "lang": "en",
+        "text": "books pourra lire vos factures sur mcp.qonto.com"
+      },
+      "digest": "2da866b1cd20a07f153907c4bb16ff0a0301fa0eaa2d4b059e6ca6769ea0be1b"
+    },
+    {
+      "name": "v2: one word changed",
+      "view": {
+        "digest_v": 2,
+        "lang": "fr",
+        "text": "books pourra modifier vos factures sur mcp.qonto.com"
+      },
+      "digest": "bdcef556959d5aa52b191ee5729be263ff7f1e5aa78ab0b6d1f75b3fa94a9e83"
+    },
+    {
+      "name": "v2 without its language",
+      "view": {
+        "digest_v": 2,
+        "text": "books pourra lire vos factures sur mcp.qonto.com"
+      },
+      "digest": null
+    },
+    {
+      "name": "v2 with an empty language",
+      "view": {
+        "digest_v": 2,
+        "lang": "",
+        "text": "books pourra lire vos factures sur mcp.qonto.com"
+      },
+      "digest": null
+    },
+    {
+      "name": "v2 with a language that isn't a string",
+      "view": {
+        "digest_v": 2,
+        "lang": 7,
+        "text": "books pourra lire vos factures sur mcp.qonto.com"
+      },
+      "digest": null
+    },
+    {
+      "name": "v2 without its words",
+      "view": {
+        "digest_v": 2,
+        "lang": "fr"
+      },
+      "digest": null
+    },
+    {
+      "name": "v2 with words that aren't a string",
+      "view": {
+        "digest_v": 2,
+        "lang": "fr",
+        "text": null
+      },
+      "digest": null
+    },
+    {
+      "name": "digest_v 1, which planque never sends",
+      "view": {
+        "digest_v": 1
+      },
+      "digest": null
+    },
+    {
+      "name": "digest_v 3",
+      "view": {
+        "digest_v": 3,
+        "lang": "fr",
+        "text": "books pourra lire vos factures sur mcp.qonto.com"
+      },
+      "digest": null
+    },
+    {
+      "name": "digest_v null",
+      "view": {
+        "digest_v": null
+      },
+      "digest": null
+    },
+    {
+      "name": "digest_v as a string",
+      "view": {
+        "digest_v": "2",
+        "lang": "fr",
+        "text": "books pourra lire vos factures sur mcp.qonto.com"
+      },
+      "digest": null
+    }
+  ]
+}

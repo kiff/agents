@@ -228,6 +228,45 @@ func TestSayTakesARestrictedTestKeyAlone(t *testing.T) {
 	}
 }
 
+// The device somebody writes on has its language and the phone they approve on has its own, as with a computer in English and
+// a phone in German; a plan that names none sends none.
+func TestEachDevicesLanguageGoesWithItsCalls(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, strings.Join(r.Header.Values("Accept-Language"), "|"))
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer srv.Close()
+	for _, c := range []struct {
+		plan string
+		want []string
+	}{
+		{`"lang":"en","phone_lang":"de"`, []string{"en", "de"}},
+		{`"lang":"pt-BR"`, []string{"pt-BR", "pt-BR"}},
+		{`"zone":""`, []string{"", ""}},
+	} {
+		got = nil
+		p, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.",` + c.plan + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tt := &test{hc: srv.Client(), cfg: config{cloud: srv.URL, session: "s", lang: p.Lang}, phone: &testaccount.Phone{Lang: p.phoneLang()}}
+		for _, cl := range []*client{(&liveWeeklyChat{t: tt}).cloud(), (&liveWeeklyCloud{t: tt}).client(false)} {
+			if _, err := cl.Do(context.Background(), http.MethodPost, "/v1/x", map[string]any{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: sent %q, want %q", c.plan, got, c.want)
+		}
+	}
+	for _, bad := range []string{`"lang":"German"`, `"phone_lang":"de, en"`} {
+		if _, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.",` + bad + `}`)); err == nil {
+			t.Errorf("%s was taken", bad)
+		}
+	}
+}
+
 // An hour somebody says is an hour where they are: their device's zone goes with the message and with each card's
 // answer, and a plan that names none sends none.
 func TestThePersonsZoneGoesWithEachCall(t *testing.T) {

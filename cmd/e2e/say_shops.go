@@ -153,7 +153,7 @@ func (p *sayPhone) approveThenSignIn(ctx context.Context, g testaccount.Grant, b
 	if err != nil {
 		return "", err
 	}
-	p.approved("an app, on its approval card")
+	p.approved("an app, on its approval card (" + g.Signs() + ")")
 	p.signedInto("after that approval")
 	if strings.Contains(said, "confirmed: listed") {
 		return "listed", nil

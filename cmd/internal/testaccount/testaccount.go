@@ -114,6 +114,9 @@ type Phone struct {
 	Key     *ecdsa.PrivateKey
 	Planque *Client
 	Tenant  string
+	// Lang is the phone's language, sent to planque with each call as the app sends it: planque's words come in it, and those
+	// are what the phone signs. "" sends none, and they come in English.
+	Lang string
 	// ApprovalKey is the phone's approval key (E2E_APPROVAL_KEY), registered
 	// on its KIFF session: it signs the owner's picks ("it only reads"), which
 	// KIFF takes only from the approval key. Nil: the phone has none.
@@ -167,6 +170,9 @@ func (p *Phone) planqueSignedBy(key *ecdsa.PrivateKey, base string, hc *http.Cli
 		digest := sha256.Sum256([]byte(msg))
 		sig, _ := ecdsa.SignASN1(rand.Reader, key, digest[:])
 		req.Header.Set("Planque-Device-Signature", SignatureHeader(at, sig, p.Device))
+		if p.Lang != "" {
+			req.Header.Set("Accept-Language", p.Lang)
+		}
 	}}
 }
 
@@ -298,6 +304,8 @@ type Grant struct {
 		What string `json:"what"`
 	} `json:"events"`
 	Raw json.RawMessage `json:"-"`
+	// unsignable is why the phone won't sign its digest, and words the language of the words that digest covers (checked).
+	unsignable, words string
 }
 
 // MaxAnswer bounds an answer the e2e reads.
@@ -312,12 +320,19 @@ func (p *Phone) Grants(ctx context.Context) ([]Grant, error) {
 		return nil, fmt.Errorf("planque grants: %w", err)
 	}
 	var out struct {
-		Grants []Grant `json:"grants"`
+		Grants []json.RawMessage `json:"grants"`
 	}
 	if err := json.Unmarshal([]byte(a.Raw), &out); err != nil {
 		return nil, fmt.Errorf("planque grants: %w", err)
 	}
-	return out.Grants, nil
+	gs := make([]Grant, len(out.Grants))
+	for i, view := range out.Grants {
+		if err := json.Unmarshal(view, &gs[i]); err != nil {
+			return nil, fmt.Errorf("planque grants: %w", err)
+		}
+		gs[i] = gs[i].checked(view)
+	}
+	return gs, nil
 }
 
 func (p *Phone) Grant(ctx context.Context, id string) (Grant, error) {
@@ -364,6 +379,9 @@ func (p *Phone) ApproveSeen(ctx context.Context, g Grant) (status string, askedS
 	if g.Request.Kind == "api_key" && !g.SignedIn {
 		status, err := p.GiveKey(ctx, g)
 		return status, false, err
+	}
+	if err := g.Signable(); err != nil {
+		return "", false, err
 	}
 	body := map[string]any{"digest": g.Digest}
 	// A grant with a profile is approved with KIFF's words for it, which this
@@ -502,6 +520,9 @@ func (p *Phone) Disconnect(ctx context.Context, id string) error {
 func (p *Phone) GiveKey(ctx context.Context, g Grant) (string, error) {
 	if p.VendorKey == "" {
 		return "", errors.New("an API-key grant needs E2E_DESK_KEY, the test vendor's key")
+	}
+	if err := g.Signable(); err != nil {
+		return "", err
 	}
 	sum := sha256.Sum256([]byte(p.VendorKey))
 	a, err := p.Planque.DoWith(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/key",
