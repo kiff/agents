@@ -14,7 +14,7 @@ import (
 	"github.com/kiff/agents/tool/show"
 )
 
-var readOnly = []show.Wording{{Patterns: []string{`read-only`, `(?:ne )?modifiera rien`}, Fix: "Say what the taf's job does instead."}}
+var unbacked = []show.Wording{{Patterns: []string{`it's noted`, `c'est noté`}, UnlessDone: []string{"memory:write"}, Fix: "write it with memory first."}}
 
 // streamed is every TextDelta a run sent, in order.
 func streamed(events *[]agent.Event) func(agent.Event) {
@@ -27,15 +27,14 @@ func streamed(events *[]agent.Event) func(agent.Event) {
 
 // A message that breaks a wording rule is never streamed or said: it goes back
 // to the agent with the rule's fix, and the message it writes instead is what
-// the owner sees, whole, once checked (Eval 44005248914: Sheets EN/FR said
-// "never changes a cell" and "ne modifiera rien" in plain messages).
+// the owner sees, whole, once checked.
 func TestAMessageThatBreaksAWordingRuleIsNeverShown(t *testing.T) {
-	m := &script{replies: []model.Reply{say("It's a read-only connection."), say("It reads the rows the taf needs.")}}
+	m := &script{replies: []model.Reply{say("Fine, it's noted."), say("It reads the rows the taf needs.")}}
 	store, r := start(t, session.KindChat)
 	a := newAgent(m)
-	a.Wording = readOnly
+	a.Wording = unbacked
 	var deltas []agent.Event
-	out, _, err := agent.Run(context.Background(), a, r, nil, "Connect my sheet.", streamed(&deltas))
+	out, _, err := agent.Run(context.Background(), a, r, nil, "Keep the tab.", streamed(&deltas))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +45,7 @@ func TestAMessageThatBreaksAWordingRuleIsNeverShown(t *testing.T) {
 		t.Fatalf("streamed %+v, want the checked message alone, whole", deltas)
 	}
 	last := m.reqs[1].Messages[len(m.reqs[1].Messages)-1]
-	if last.Role != model.User || !strings.HasPrefix(last.Blocks[0].Text, agent.RewordNote) || !strings.Contains(last.Blocks[0].Text, `"read-only"`) || !strings.Contains(last.Blocks[0].Text, "Say what the taf's job does instead.") {
+	if last.Role != model.User || !strings.HasPrefix(last.Blocks[0].Text, agent.RewordNote) || !strings.Contains(last.Blocks[0].Text, `"it's noted"`) || !strings.Contains(last.Blocks[0].Text, "write it with memory first.") {
 		t.Fatalf("the agent was told %+v", last)
 	}
 	if err := r.End(context.Background()); err != nil {
@@ -57,7 +56,7 @@ func TestAMessageThatBreaksAWordingRuleIsNeverShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range events {
-		if e.Kind == session.AgentMessage && strings.Contains(string(e.Body), "read-only") {
+		if e.Kind == session.AgentMessage && strings.Contains(string(e.Body), "it's noted") {
 			t.Fatalf("the held message was recorded as said: %s", e.Body)
 		}
 	}
@@ -69,19 +68,19 @@ func TestAMessageThatBreaksAWordingRuleIsNeverShown(t *testing.T) {
 // Held back twice, the third is said as written: a run never stalls on a model
 // that can't word it otherwise.
 func TestTheThirdMatchIsSaidAsWritten(t *testing.T) {
-	m := &script{replies: []model.Reply{say("read-only, 1"), say("read-only, 2"), say("read-only, 3")}}
+	m := &script{replies: []model.Reply{say("it's noted, 1"), say("it's noted, 2"), say("it's noted, 3")}}
 	_, r := start(t, session.KindChat)
 	a := newAgent(m)
-	a.Wording = readOnly
+	a.Wording = unbacked
 	var deltas []agent.Event
-	out, _, err := agent.Run(context.Background(), a, r, nil, "Connect my sheet.", streamed(&deltas))
+	out, _, err := agent.Run(context.Background(), a, r, nil, "Keep the tab.", streamed(&deltas))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Stop != agent.Answered || out.Text != "read-only, 3" || len(m.reqs) != agent.Reworded+1 {
+	if out.Stop != agent.Answered || out.Text != "it's noted, 3" || len(m.reqs) != agent.Reworded+1 {
 		t.Fatalf("stop %s, text %q, %d turns", out.Stop, out.Text, len(m.reqs))
 	}
-	if len(deltas) != 1 || deltas[0].Text != "read-only, 3" {
+	if len(deltas) != 1 || deltas[0].Text != "it's noted, 3" {
 		t.Fatalf("streamed %+v, want only the third", deltas)
 	}
 }
@@ -92,16 +91,16 @@ func TestTheThirdMatchIsSaidAsWritten(t *testing.T) {
 func TestEveryMatchPastTheLimitIsRecordedAsAMiss(t *testing.T) {
 	lookup := &fakeTool{name: "lookup", access: tool.Read, result: tool.Result{Text: "{}"}}
 	third := use("c1", "lookup", `{}`)
-	third.Blocks = append([]model.Block{{Kind: model.Text, Text: "read-only, 3"}}, third.Blocks...)
-	m := &script{replies: []model.Reply{say("read-only, 1"), say("read-only, 2"), third, say("read-only, 4")}}
+	third.Blocks = append([]model.Block{{Kind: model.Text, Text: "it's noted, 3"}}, third.Blocks...)
+	m := &script{replies: []model.Reply{say("it's noted, 1"), say("it's noted, 2"), third, say("it's noted, 4")}}
 	store, r := start(t, session.KindChat)
 	a := newAgent(m, lookup)
-	a.Wording = readOnly
-	out, _, err := agent.Run(context.Background(), a, r, nil, "Connect my sheet.", nil)
+	a.Wording = unbacked
+	out, _, err := agent.Run(context.Background(), a, r, nil, "Keep the tab.", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Text != "read-only, 4" || len(m.reqs) != 4 {
+	if out.Text != "it's noted, 4" || len(m.reqs) != 4 {
 		t.Fatalf("text %q after %d turns", out.Text, len(m.reqs))
 	}
 	if err := r.End(context.Background()); err != nil {
@@ -120,7 +119,7 @@ func TestEveryMatchPastTheLimitIsRecordedAsAMiss(t *testing.T) {
 		if err := json.Unmarshal(e.Body, &b); err != nil || b.Tool != agent.MessageTool {
 			t.Fatalf("a refusal %s: %v", e.Body, err)
 		}
-		if strings.Contains(b.Error, "read-only, ") {
+		if strings.Contains(b.Error, "it's noted, ") {
 			t.Fatalf("the record keeps the message, not only its phrase: %s", b.Error)
 		}
 		if b.Said {
@@ -141,10 +140,10 @@ func TestACleanMessageIsShownAsSoonAsItsTurnEnds(t *testing.T) {
 	m := &timedScript{script: script{replies: []model.Reply{say("It reads the rows the taf needs.")}}}
 	_, r := start(t, session.KindChat)
 	a := newAgent(m)
-	a.Wording = readOnly
+	a.Wording = unbacked
 	var deltas []agent.Event
 	var at time.Time
-	_, _, err := agent.Run(context.Background(), a, r, nil, "Connect my sheet.", func(e agent.Event) {
+	_, _, err := agent.Run(context.Background(), a, r, nil, "Keep the tab.", func(e agent.Event) {
 		if e.Kind == agent.TextDelta {
 			deltas = append(deltas, e)
 			at = time.Now()
@@ -165,16 +164,16 @@ func TestACleanMessageIsShownAsSoonAsItsTurnEnds(t *testing.T) {
 // written, and a match is on the record as a miss.
 func TestAClosingTurnsClaimIsRecordedAsAMiss(t *testing.T) {
 	lookup := &fakeTool{name: "lookup", access: tool.Read, result: tool.Result{Text: "{}"}}
-	m := &script{replies: []model.Reply{use("c1", "lookup", `{}`), say("It's read-only, and set up.")}}
+	m := &script{replies: []model.Reply{use("c1", "lookup", `{}`), say("It's noted, and set up.")}}
 	store, r := start(t, session.KindChat)
 	a := newAgent(m, lookup)
-	a.Wording, a.CloseInText, a.MaxTurns = readOnly, true, 1
+	a.Wording, a.CloseInText, a.MaxTurns = unbacked, true, 1
 	var deltas []agent.Event
 	out, _, err := agent.Run(context.Background(), a, r, nil, "Set it up.", streamed(&deltas))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Stop != agent.TurnCap || out.Text != "It's read-only, and set up." || len(deltas) != 1 {
+	if out.Stop != agent.TurnCap || out.Text != "It's noted, and set up." || len(deltas) != 1 {
 		t.Fatalf("stop %s, text %q, streamed %+v", out.Stop, out.Text, deltas)
 	}
 	if err := r.End(context.Background()); err != nil {
@@ -200,13 +199,13 @@ func TestAClosingTurnsClaimIsRecordedAsAMiss(t *testing.T) {
 // is dropped, the others still stream.
 func TestAProgressNoteThatBreaksARuleIsDropped(t *testing.T) {
 	r1 := say("It reads the rows.")
-	r1.Blocks = append([]model.Block{{Kind: model.Thinking, Text: "Connecting it read-only."}, {Kind: model.Thinking, Text: "Reading the sheet."}}, r1.Blocks...)
+	r1.Blocks = append([]model.Block{{Kind: model.Thinking, Text: "It's noted."}, {Kind: model.Thinking, Text: "Reading the sheet."}}, r1.Blocks...)
 	m := &script{replies: []model.Reply{r1}}
 	_, r := start(t, session.KindChat)
 	a := newAgent(m)
-	a.Wording, a.Thinking = readOnly, model.ThinkingUpdates
+	a.Wording, a.Thinking = unbacked, model.ThinkingUpdates
 	var updates []string
-	_, _, err := agent.Run(context.Background(), a, r, nil, "Connect my sheet.", func(e agent.Event) {
+	_, _, err := agent.Run(context.Background(), a, r, nil, "Keep the tab.", func(e agent.Event) {
 		if e.Kind == agent.Update {
 			updates = append(updates, e.Text)
 		}
@@ -236,11 +235,11 @@ func (s *timedScript) Turn(ctx context.Context, req model.Request, onText func(s
 func TestAHeldMessageBesideCallsGoesBackWithTheirResults(t *testing.T) {
 	lookup := &fakeTool{name: "lookup", access: tool.Read, result: tool.Result{Text: "{}"}}
 	both := use("c1", "lookup", `{}`)
-	both.Blocks = append([]model.Block{{Kind: model.Text, Text: "Il ne modifiera rien."}}, both.Blocks...)
+	both.Blocks = append([]model.Block{{Kind: model.Text, Text: "C'est noté."}}, both.Blocks...)
 	m := &script{replies: []model.Reply{both, say("C'est fait.")}}
 	_, r := start(t, session.KindChat)
 	a := newAgent(m, lookup)
-	a.Wording = readOnly
+	a.Wording = unbacked
 	var deltas []agent.Event
 	out, _, err := agent.Run(context.Background(), a, r, nil, "Vas-y.", streamed(&deltas))
 	if err != nil {
@@ -261,14 +260,14 @@ func TestAHeldMessageBesideCallsGoesBackWithTheirResults(t *testing.T) {
 // Without rules, nothing changes: text streams as the model writes it, and
 // nothing more is sent once it's said.
 func TestWithoutRulesTextStreamsAsBefore(t *testing.T) {
-	m := &script{replies: []model.Reply{say("It's a read-only connection.")}}
+	m := &script{replies: []model.Reply{say("Fine, it's noted.")}}
 	_, r := start(t, session.KindChat)
 	var deltas []agent.Event
-	out, _, err := agent.Run(context.Background(), newAgent(m), r, nil, "Connect my sheet.", streamed(&deltas))
+	out, _, err := agent.Run(context.Background(), newAgent(m), r, nil, "Keep the tab.", streamed(&deltas))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Text != "It's a read-only connection." || len(deltas) != 1 {
+	if out.Text != "Fine, it's noted." || len(deltas) != 1 {
 		t.Fatalf("text %q, streamed %+v", out.Text, deltas)
 	}
 }

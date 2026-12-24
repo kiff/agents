@@ -163,17 +163,12 @@ of its eight kinds):
   over is, and the chat's history records it answered (`agent.RepliedLine`).
   Unanswered by then, the run stops, CANCELLED, saying it stopped waiting,
   and collects nothing it waited on beside it. It's never an approval.
-- `wording` (optional, with `show`): rules on what the agent's cards may say,
-  as data: `[{patterns, unless_next?, fix}]`. Each pattern is RE2, matched
-  without case on whole words, an edge being anything but a letter or a digit
-  in any script (`show.Claim`). A pattern's first group, when it has one, is the
-  word after the phrase: one of `unless_next` lets that match through, as
-  "read only the new rows" names the job, not a sign-in's access. `show` refuses
-  a card whose own words match (title, text, yes, no, note, steps, options,
-  questions and theirs) with the rule's `fix`, so the agent redraws it, and it's
-  never recorded or drawn. At most 32 rules of 32 patterns. Coach's come from
-  kiff/tafs (`contracts/coach-wording.json`), and the Eval's plan gate reads the
-  same rules from the setup definition.
+- `wording` (optional): claims the agent may make only once its run did them, as data:
+  `[{patterns, unless_done, instead?, fix}]`. A message that says one ("I've noted it") with none of the calls
+  `unless_done` names (`memory:write`) gone through in the same run goes back to the agent with `fix`, twice at most;
+  then its sentence is said as `instead`. Each pattern is RE2, matched without case on whole words (`show.Claim`). At
+  most 32 rules of 32 patterns. A rule with no `unless_done` is a list of phrases and no more: it's read and left
+  aside, since no list of words decides what a person is shown.
 - `credit` (optional): `{line, after, in: [{tool, fields}]}`, checked as
   `disclose` is and kept, and **never put in a call**. Since 7 Nov no message
   carries a credit line ("Built with tafs."), on WhatsApp, SMS or email: the

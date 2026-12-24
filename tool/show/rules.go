@@ -206,17 +206,13 @@ func linesOfRules(input json.RawMessage) error {
 	return fmt.Errorf("a rules notice carries no lines: leave out line and lines, and say in text what the taf will do. What runs, what asks and each limit are KIFF's lines, on the approval after it")
 }
 
-// ruleWords checks a rule's title or a limit's per_label: short, one line,
-// and no digit, so it can never carry a figure of its own beside the agreed
-// ones.
+// ruleWords checks a rule's title or a limit's per_label: short, and one line.
 func ruleWords(name, s string) error {
 	switch {
 	case utf8.RuneCountInString(s) > MaxRuleTitle:
 		return fmt.Errorf("%s is at most %d characters: a short name", name, MaxRuleTitle)
 	case strings.TrimSpace(s) != s || strings.ContainsAny(s, "\n\r\t"):
 		return fmt.Errorf("%s is one line, with no spaces around it", name)
-	case strings.IndexFunc(s, unicode.IsDigit) >= 0:
-		return fmt.Errorf("%s names the tool or what is counted, with no figure: the figures are the limits'", name)
 	}
 	return nil
 }
@@ -318,6 +314,9 @@ func checkRules(rules []Rule, lang string) error {
 			if l.PerLabel != "" {
 				if err := ruleWords(at+": per_label", l.PerLabel); err != nil {
 					return err
+				}
+				if strings.IndexFunc(l.PerLabel, unicode.IsDigit) >= 0 {
+					return fmt.Errorf("%s: per_label names what is counted, with no figure: the figures are the limits'", at)
 				}
 			}
 			pairs[pair] = true

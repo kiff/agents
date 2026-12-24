@@ -77,6 +77,8 @@ func (c *liveWeeklyCloud) decide(ctx context.Context, cl *client, path string, b
 	}
 	if code, _ := a.Body["code"].(string); a.Status == http.StatusConflict && code == "card_not_waiting" {
 		return weeklyDecision{}, errNotWaiting
+	} else if a.Status == http.StatusConflict && code == "said_no" {
+		return weeklyDecision{}, errSaidNo
 	} else if a.Status == http.StatusConflict && code == "sign_in_not_confirmed" {
 		return weeklyDecision{}, errConnecting
 	}

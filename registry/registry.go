@@ -119,8 +119,7 @@ type Definition struct {
 	// own (show.TafTypes: ask_coach, to send a setting to Coach;
 	// kiff/tafs#476, gap 15). It needs Show.
 	ShowTypes []string `json:"show_types,omitempty"`
-	// Wording are rules on what the agent's cards may say, as data (show.Wording): a card that
-	// breaks one is refused with the rule's fix, so the agent redraws it, and it's never recorded.
+	// Wording are the claims the agent may make only once its run did them (show.Wording).
 	Wording []show.Wording `json:"wording,omitempty"`
 	// Drafts gives the agent the kiff_draft tool: submit a taf's KIFF draft,
 	// whose claim secret the model never sees (kiff/agents#91). Off unless
@@ -463,9 +462,6 @@ func (d Definition) Check() error {
 		if !slices.Contains(show.TafTypes, t) || slices.Contains(d.ShowTypes[:i], t) {
 			return fmt.Errorf("registry: show_types names each of %s at most once, not %q", strings.Join(show.TafTypes, ", "), t)
 		}
-	}
-	if len(d.Wording) > 0 && !d.Show {
-		return errors.New("registry: wording needs show")
 	}
 	if err := show.CheckWording(d.Wording); err != nil {
 		return fmt.Errorf("registry: %w", err)
@@ -868,7 +864,7 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 		tools = append(tools, b.Own(tenant, id, d.Version)...)
 	}
 	if d.Show {
-		tools = append(tools, show.New(d.ShowTypes...).WithWording(d.Wording))
+		tools = append(tools, show.New(d.ShowTypes...))
 	}
 	if d.FollowUps {
 		if b.FollowUp == nil {
@@ -953,7 +949,7 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 	mark("tools and skills")
 	a := agent.Agent{Tenant: tenant, ID: id, Model: b.Model, ModelID: d.Model, Price: d.Price, PriceFast: d.PriceFast, StartSpans: spans,
 		MaxTokens: d.MaxTokens, Effort: d.Effort, Thinking: d.Thinking, System: system, Tools: tools, Deferred: d.DeferredTools, DeferVendor: d.DeferVendorTools,
-		MaxCost: d.MaxCost, MaxTurns: d.MaxTurns, MaxToolResult: d.MaxToolResult, Trace: d.Trace, CloseInText: d.CloseInText, Disclose: d.Disclose, Wording: d.Wording}
+		MaxCost: d.MaxCost, MaxTurns: d.MaxTurns, MaxToolResult: d.MaxToolResult, Trace: d.Trace, CloseInText: d.CloseInText, Disclose: d.Disclose, Wording: show.Claims(d.Wording)}
 	if err := a.Check(); err != nil {
 		return agent.Agent{}, d, err
 	}
