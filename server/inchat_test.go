@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,6 +78,22 @@ func (f *runFixture) ends(id string) run.Run {
 	return r
 }
 
+// together is runs whose chat is read by n messages before any of them goes on: at once, and not by luck.
+type together struct {
+	run.Runs
+	first sync.WaitGroup
+	left  atomic.Int32
+}
+
+func (r *together) ChatRun(ctx context.Context, tenant, session string) (string, error) {
+	id, err := r.Runs.ChatRun(ctx, tenant, session)
+	if r.left.Add(-1) >= 0 {
+		r.first.Done()
+		r.first.Wait()
+	}
+	return id, err
+}
+
 // Lines sent at once: one starts the run, whoever wins, and the others are in it. What KIFF held for the runs that never
 // came is let go.
 func TestLinesSentAtOnceHaveOneRun(t *testing.T) {
@@ -88,6 +105,11 @@ func TestLinesSentAtOnceHaveOneRun(t *testing.T) {
 	f.ends(before["id"].(string))
 	lines := []string{"one", "two", "three", "four"}
 	ids := make([]any, len(lines))
+	atOnce := &together{Runs: f.runs}
+	atOnce.first.Add(len(lines))
+	atOnce.left.Store(int32(len(lines)))
+	f.server.Runs = atOnce
+	f.restart()
 	var all sync.WaitGroup
 	for i, line := range lines {
 		all.Go(func() {
@@ -113,6 +135,9 @@ func TestLinesSentAtOnceHaveOneRun(t *testing.T) {
 	}
 	if active, _ := f.runs.CountActive(ctx, "t1"); active != 1 {
 		t.Fatalf("%d runs at work in one chat", active)
+	}
+	if len(f.runner.letGo) != len(lines)-1 || slices.Contains(f.runner.letGo, got.ID) {
+		t.Fatalf("let go %v; want the three that never came", f.runner.letGo)
 	}
 }
 

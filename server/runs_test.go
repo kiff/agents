@@ -92,7 +92,7 @@ func (rr *runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	}
 	if s.InChat { // the contract: stored only while the chat's run is the one the caller read
 		if err := rr.runs.CreateInChat(ctx, r, s.ChatRun); errors.Is(err, run.ErrChatRun) && s.ID != "" {
-			return run.Run{}, &server.ChatTaken{LetGo: func() { rr.letGo = append(rr.letGo, s.ID) }}
+			return run.Run{}, &server.ChatTaken{LetGo: func() { rr.mu.Lock(); defer rr.mu.Unlock(); rr.letGo = append(rr.letGo, s.ID) }}
 		} else if err != nil {
 			return run.Run{}, err
 		}
