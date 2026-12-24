@@ -63,6 +63,7 @@ const PausedGiveUp = 24 * time.Hour
 var (
 	ErrNotFound   = logsafe.Register(errors.New("run: not found"), "run.not_found")
 	ErrExists     = errors.New("run: already exists")
+	ErrChatRun    = errors.New("run: another message of the chat started its run")
 	ErrConflict   = logsafe.Register(errors.New("run: changed meanwhile"), "run.conflict")
 	ErrTransition = logsafe.Register(errors.New("run: status can't move so"), "run.transition")
 	ErrLeaseLost  = errors.New("run: lease ran out")
@@ -120,6 +121,12 @@ func CanMove(from, to Status) bool {
 // Active reports whether the run holds one of its tenant's places: PENDING
 // or RUNNING. A PAUSED run waits on KIFF and holds none.
 func (r Run) Active() bool { return r.Status == Pending || r.Status == Running }
+
+// AtWork is whether the run is active and somebody is still on it as of now: queued, waiting for a claim in its time, or
+// claimed with its lease standing. One whose claimant died isn't, from the moment its lease ran out.
+func (r Run) AtWork(now time.Time) bool {
+	return r.Active() && (r.After != "" || now.Before(r.statusDue()))
+}
 
 // Due is when the sweep must look at the run, or zero: a RUNNING run when its
 // lease runs out, a PENDING one when its wait for a claim does, and a PAUSED
@@ -204,6 +211,13 @@ func retryWait(n int) time.Duration {
 type Runs interface {
 	// Create stores a new run (ErrExists if its ID is taken).
 	Create(ctx context.Context, r Run) error
+	// CreateInChat is Create for a person's own message, in one write with their chat's run: r becomes it only while it is
+	// still was ("" for none), as ChatRun answered, and nothing is stored otherwise (ErrChatRun). So of two messages at
+	// once, one starts a run and the other is told.
+	CreateInChat(ctx context.Context, r Run, was string) error
+	// ChatRun is the run CreateInChat last stored in the session, "" when none is known. It says nothing of whether that
+	// run is at work: its own record does (AtWork), so one that died holds nobody, and there is no lock to free.
+	ChatRun(ctx context.Context, tenant, session string) (string, error)
 	// Get returns a run.
 	Get(ctx context.Context, tenant, id string) (Run, error)
 	// Put replaces prev, as read, with next, if the stored run is still at
