@@ -62,6 +62,7 @@ type config struct {
 	session, setupKey, planque string
 	cloud                      string // tafs cloud
 	zone                       string // the zone of the person's device, sent with each call to tafs cloud; "" sends none
+	lang                       string // the language of the person's device, sent the same way; "" sends none
 	phone                      string
 	approvalKey                string // E2E_APPROVAL_KEY: the phone's approval key (testaccount.ApprovalKeyReady)
 	log                        io.Writer
