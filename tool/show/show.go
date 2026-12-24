@@ -128,16 +128,15 @@ type Question struct {
 type Taf struct {
 	Agent string `json:"agent"`
 	Name  string `json:"name"`
-	// Job is the taf's job: for a new taf, empty or "custom" (its own job,
-	// drafted with the owner: Kickoff, Instructions, Cron or Unscheduled;
-	// kiff/tafs#476); for an improvement, the taf's job as tafs has it.
+	// Job is empty, or "custom" for a new taf (its own job, drafted with the owner: Kickoff, Instructions, Cron or
+	// Unscheduled). Nobody is asked for it, and on an improvement nothing reads it: tafs cloud has the taf's.
 	Job string `json:"job,omitempty"`
 	// Draft is the taf's KIFF draft: for a new taf, the one the owner
 	// confirmed in the second approval; for an improvement, the revision of
 	// its Cards, which the owner confirms only when they switch to the
 	// version. An improvement that changes no Card has none.
 	Draft string `json:"draft,omitempty"`
-	// Improves is the tafs id of the taf this is the next version of.
+	// Improves is the taf this is the next version of, by its tafs id or its agent: tafs cloud finds it by either.
 	Improves string `json:"improves,omitempty"`
 	// Note says what changed, in the owner's language (an improvement).
 	Note string `json:"note,omitempty"`
@@ -647,8 +646,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"hands_off":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"an approval's hand-off: the tafs its new taf hands its results to, each as the person names it (or its tafs id), read by the owner on this one approval"},` +
 			`"service":{"type":"string","description":"the vendor's host: its MCP server's, or its API's base"},` +
 			`"taf":{"type":"object","properties":{"agent":{"type":"string"},"name":{"type":"string"},` +
-			`"job":{"type":"string","description":"an improvement only: the taf's job as tafs has it; a new taf leaves it out, its job is its own (kickoff, instructions, cron)"},"draft":{"type":"string","description":"the taf's KIFF draft id: confirmed by the owner for a new taf; an improvement's Card revision, confirmed at the switch"},` +
-			`"improves":{"type":"string","description":"the tafs id of the taf this is the next version of"},` +
+			`"draft":{"type":"string","description":"the taf's KIFF draft id: confirmed by the owner for a new taf; an improvement's Card revision, confirmed at the switch"},` +
+			`"improves":{"type":"string","description":"the taf this is the next version of: its tafs id, or its agent in KIFF"},` +
 			`"note":{"type":"string","description":"what changed, in the owner's language (an improvement)"},` +
 			`"notes":{"type":"string","description":"the taf's full new instructions from the owner (an improvement); omit to keep them"},` +
 			`"how":{"type":"string","description":"an improvement of a taf with its own job: its job's own instructions (the paragraph every run reads before the owner's, its sites included), rewritten in full when the change touches what they say; omit to keep them"},` +
@@ -1133,17 +1132,11 @@ func (c Component) check() error {
 				return err
 			}
 		} else {
-			if !idPattern.MatchString(c.Taf.Job) {
-				return fmt.Errorf("taf.job is the taf's job, as tafs has it")
-			}
+			// Whose job the taf has is tafs cloud's to know, by the taf: a chat not opened from Improve was never told the word for it.
 			if c.Taf.Kickoff != "" || c.Taf.Instructions != "" || c.Taf.Cron != "" {
 				return fmt.Errorf("taf.kickoff, taf.instructions and taf.cron are for a new taf; an improvement changes its notes, and its job's own instructions as taf.how")
 			}
 			if c.Taf.How != "" {
-				// A starter job's instructions are tafs's, never rewritten.
-				if c.Taf.Job != "custom" {
-					return fmt.Errorf("taf.how is for a taf with its own job (taf.job custom): a starter job's instructions stay as tafs has them")
-				}
 				if err := text("taf.how", c.Taf.How, false, MaxNotes); err != nil {
 					return err
 				}
@@ -1160,15 +1153,8 @@ func (c Component) check() error {
 			if c.Taf.Check != nil {
 				return fmt.Errorf("taf.check is for a new taf: an improvement keeps its schedule, and the dial changes its check")
 			}
-			// A taf with its own job may name its sources again, in full, for the
-			// version; a starter job's are tafs's.
-			if len(c.Taf.Sources) > 0 {
-				if c.Taf.Job != "custom" {
-					return fmt.Errorf("taf.sources on an improvement is for a taf with its own job (taf.job custom), the full list for the version")
-				}
-				if err := checkSources(c.Taf.Sources); err != nil {
-					return err
-				}
+			if err := checkSources(c.Taf.Sources); err != nil {
+				return err
 			}
 			if c.Taf.Recipe != "" {
 				return fmt.Errorf("taf.recipe is for a new taf: an improvement keeps the recipe it was built from")
@@ -1214,7 +1200,7 @@ func (c Component) check() error {
 				return err
 			}
 			if !refPattern.MatchString(c.Taf.Improves) {
-				return fmt.Errorf("taf.improves is the tafs id of the taf it improves")
+				return fmt.Errorf("taf.improves is the taf it improves: its tafs id, or its agent in KIFF")
 			}
 			if c.Taf.Draft != "" && !refPattern.MatchString(c.Taf.Draft) {
 				return fmt.Errorf("taf.draft is the KIFF draft id revising the taf's Cards")
