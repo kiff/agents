@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/kiff/agents/cmd/internal/testaccount"
 )
 
 // liveWeeklyChat is Coach's chat on tafs cloud, as the owner's phone uses it
@@ -50,8 +53,23 @@ func (c *liveWeeklyChat) messages() string {
 	return "/v1/tafs/" + url.PathEscape(c.coach) + "/messages"
 }
 
+// say writes a line as an app does, under an id of its own (client_message_id). tafs cloud lets a line join the run at work
+// only when it has one: without it, each begins a run by itself.
+func (c *liveWeeklyChat) say(ctx context.Context, line map[string]any) (testaccount.Answer, error) {
+	line["client_message_id"] = lineID()
+	return c.cloud().Do(ctx, http.MethodPost, c.messages(), line)
+}
+
+// lineID is a random UUID.
+func lineID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // never fails (crypto/rand)
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
 func (c *liveWeeklyChat) Start(ctx context.Context, text string) (string, error) {
-	a, err := c.cloud().Do(ctx, http.MethodPost, c.messages(), map[string]any{"text": text, "new_chat": true})
+	a, err := c.say(ctx, map[string]any{"text": text, "new_chat": true})
 	if err != nil {
 		return "", err
 	}
@@ -71,7 +89,7 @@ func (c *liveWeeklyChat) Start(ctx context.Context, text string) (string, error)
 }
 
 func (c *liveWeeklyChat) Send(ctx context.Context, session, text string) error {
-	a, err := c.cloud().Do(ctx, http.MethodPost, c.messages(), map[string]any{"text": text, "session": session})
+	a, err := c.say(ctx, map[string]any{"text": text, "session": session})
 	if err != nil {
 		return err
 	}
