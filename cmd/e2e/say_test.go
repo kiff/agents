@@ -446,6 +446,66 @@ func TestACardThatFailsAtTheTapIsCountedAndTheRunGoesOn(t *testing.T) {
 	}
 }
 
+// A person says no to the first card and then what they want instead. The no is kept: a second device can't approve the
+// card any more, and every device reads it answered, also while another card of the same turn waits.
+func TestANoIsKeptAndThenTheySayWhatTheyWant(t *testing.T) {
+	first, other, second := card("approval", "a1"), card("approval", "b1"), card("approval", "a2")
+	first.Card.Draft, other.Card.Draft, second.Card.Draft = "dr1", "dr0", "dr2"
+	no := first
+	no.Answered = true
+	kept := []weeklyThread{
+		{Said: coachAsks.Said, Cards: []weeklyThreadCard{first}},
+		{Said: coachAsks.Said, Cards: []weeklyThreadCard{no}},
+		{Said: append(slices.Clone(coachAsks.Said), weeklyLine{"agent", "With €100."}), Cards: []weeklyThreadCard{no, second}},
+		{Cards: []weeklyThreadCard{card("result", "r1")}},
+	}
+	forgotten := []weeklyThread{{Said: coachAsks.Said, Cards: []weeklyThreadCard{first, other}}}
+	for name, c := range map[string]struct {
+		threads []weeklyThread
+		second  weeklyDecision // what the second device hears, and as an error
+		hears   error
+		err     error
+	}{
+		"kept":                               {kept, weeklyDecision{}, errSaidNo, nil},
+		"the card still reads open":          {forgotten, weeklyDecision{}, errSaidNo, errNoNotKept},
+		"a second device may sign it":        {kept, weeklyDecision{Outcome: "sign"}, nil, errNoNotKept},
+		"a second device approves it anyway": {kept, weeklyDecision{Outcome: "answered", Answer: "approved"}, nil, errNoNotKept},
+		"what it hears couldn't be read":     {kept, weeklyDecision{}, io.ErrUnexpectedEOF, errNoNotKept},
+	} {
+		chat := &fakeChat{threads: c.threads}
+		cloud := &firstHears{fakeTafsCloud: fakeTafsCloud{approval: weeklyDecision{Outcome: "answered", Answer: "already approved"}}, first: c.second, hears: c.hears}
+		f := sayPlan{Say: "Take my deposits, up to €135.", Fact: "By card.", No: "Make it €100."}.chat(func([]weeklyTool) bool { return true }, 6)
+		r, err := driveCoach(context.Background(), chat, cloud, &fakeWeeklyPhone{version: "v1"}, f, "t1", noWait)
+		if !errors.Is(err, c.err) || chat.answers["a1"] != `"declined"` {
+			t.Errorf("%s: answered %v, %v", name, chat.answers, err)
+		}
+		if c.err == nil && (!slices.Equal(chat.sent, []string{"Make it €100."}) || len(r.Approvals) != 1 || !r.SaidNo) {
+			t.Errorf("%s: said %q, approved %v, kept %t", name, chat.sent, r.Approvals, r.SaidNo)
+		}
+		if c.err != nil && (len(chat.sent)+len(r.Approvals) != 0 || r.SaidNo) {
+			t.Errorf("%s: went on: said %q, approved %v", name, chat.sent, r.Approvals)
+		}
+	}
+	if _, err := readSayPlan([]byte(`{"say":"Take my deposits.","fact":"By card.","first_turn":true,"no":"Make it €100."}`)); err == nil {
+		t.Error("a run that ends at Coach's first answer took a no")
+	}
+}
+
+// firstHears is tafs cloud giving the first tap an answer of its own.
+type firstHears struct {
+	fakeTafsCloud
+	first weeklyDecision
+	hears error
+	taps  int
+}
+
+func (c *firstHears) Approval(ctx context.Context, id string, body map[string]any) (weeklyDecision, error) {
+	if c.taps++; c.taps == 1 {
+		return c.first, c.hears
+	}
+	return c.fakeTafsCloud.Approval(ctx, id, body)
+}
+
 // askedPhone is a phone whose connections were all asked for by this run's Coach.
 type askedPhone struct{ sayPhone }
 
