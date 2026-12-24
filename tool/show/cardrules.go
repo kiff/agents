@@ -36,6 +36,8 @@ const (
 	// noCurrency is the currency of a sum that's no money (hours, pieces): said once, so that a sum whose currency was
 	// forgotten is asked for here, before the owner reads the rules, and not by KIFF after they did.
 	noCurrency = "none"
+	// maxQuote is the most KIFF shows of what somebody typed beside a limit.
+	maxQuote = 120
 )
 
 // CardShape says whether rules are in the shape KIFF writes Cards from. The one before it (over, and limits by quantity) is
@@ -108,6 +110,8 @@ func checkCardRules(rules []Rule) error {
 			switch {
 			case l.Quantity != "" || l.Limit != nil || l.Over != "" || l.PerLabel != "":
 				return fmt.Errorf("%s: a limit is {of, most, currency?, window, past, per?, with?}", at)
+			case len([]rune(l.Asked)) > maxQuote:
+				return fmt.Errorf("%s: asked is the few words of the owner's this limit is from, at most %d characters", at, maxQuote)
 			case l.Of != "count" && !sumPattern.MatchString(l.Of):
 				return fmt.Errorf("%s: of is count, or sum(<the tool's argument>)", at)
 			case l.Most == nil || *l.Most <= 0 || *l.Most > MaxRuleLimit:

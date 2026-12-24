@@ -170,6 +170,9 @@ type Limit struct {
 	Over     string `json:"over,omitempty"`
 	Per      string `json:"per,omitempty"`
 	PerLabel string `json:"per_label,omitempty"`
+	// Asked is the owner's own words this limit is from, as they wrote them, no part of the rule: tafs cloud holds them to
+	// what they typed, and the owner reads them beside the limit before they sign.
+	Asked string `json:"asked,omitempty"`
 	// Suggested marks a figure the agent proposed (Rule.Suggested marks the tool).
 	Suggested bool `json:"suggested,omitempty"`
 }

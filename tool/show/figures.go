@@ -16,6 +16,11 @@ func ownFigures(rules []Rule, typed string) {
 	for _, r := range rules {
 		for j := range r.Limits {
 			l := &r.Limits[j]
+			if l.Suggested {
+				// The agent's own idea is from no words of theirs. Left on, they'd stand beside its figure wherever the same number
+				// happens to be in what they typed, once the mark is taken off below.
+				l.Asked = ""
+			}
 			if !l.Suggested || l.Most == nil {
 				continue
 			}
