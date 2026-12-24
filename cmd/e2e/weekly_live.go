@@ -32,18 +32,25 @@ func (c *liveWeeklyCloud) client(sign bool) *client {
 	t := c.t
 	return &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: func(req *http.Request, body []byte) {
 		t.cfg.asPerson(req, body)
+		// The device that signs has its own language: tafs cloud reads planque's words in it, as that device did.
+		if t.phone != nil && t.phone.Lang != "" {
+			req.Header.Set("Accept-Language", t.phone.Lang)
+		}
 		if sign {
 			req.Header.Set("KIFF-Device-Signature", deviceSignature(t.pk, t.tenant, req, body, time.Now()))
 		}
 	}}
 }
 
-// asPerson is a call to tafs cloud by the person's own device: their session, and the zone the device is in, as the
-// apps send it (X-Time-Zone), so an hour they say is an hour where they are.
+// asPerson is a call to tafs cloud by the person's own device: their session, the zone the device is in, as the
+// apps send it (X-Time-Zone), so an hour they say is an hour where they are, and the device's language.
 func (c config) asPerson(req *http.Request, _ []byte) {
 	req.Header.Set("Authorization", "Bearer "+c.session)
 	if c.zone != "" {
 		req.Header.Set("X-Time-Zone", c.zone)
+	}
+	if c.lang != "" {
+		req.Header.Set("Accept-Language", c.lang)
 	}
 }
 
@@ -157,6 +164,9 @@ func (p liveWeeklyPhone) Grant(ctx context.Context, id string) (string, []weekly
 		return "", nil, err
 	}
 	p.t.out.hide(g.ID, "<a grant>")
+	if err := g.Signable(); err != nil {
+		return "", nil, err
+	}
 	var tools []weeklyTool
 	for _, tl := range g.Request.Tools {
 		tools = append(tools, weeklyTool{Name: catalogName(tl), Op: tl.Tool})

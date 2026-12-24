@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/text/language"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
 	"github.com/kiff/agents/tool/kiff"
@@ -60,6 +63,10 @@ type sayPlan struct {
 	// Zone is where the person's device is, such as Europe/Paris. Without it
 	// the device names none, and tafs cloud takes the account's.
 	Zone string `json:"zone"`
+	// Lang is the language of the device the person writes on, such as de or pt-BR, and PhoneLang that of the phone they
+	// approve on, the same without it. Without either, neither device names one.
+	Lang      string `json:"lang"`
+	PhoneLang string `json:"phone_lang"`
 	// MayDecline says that a request in Then may rightly end with no call, such as one that isn't the taf's job. Without it,
 	// a request KIFF recorded no call for fails the run.
 	MayDecline bool `json:"may_decline"`
@@ -74,6 +81,9 @@ type sayPlan struct {
 func (p sayPlan) chat(job weeklyJob, maxCost float64) weeklyFamily {
 	return weeklyFamily{Name: "say", Ask: p.Say, Fact: p.Fact, Job: job, CapUSD: maxCost, MaxTurn: 8, Answer: p.Answer, GoesOn: p.GoOn, InWords: true, FirstTurn: p.FirstTurn, No: p.No}
 }
+
+// phoneLang is the language of the phone the person approves on.
+func (p sayPlan) phoneLang() string { return cmp.Or(p.PhoneLang, p.Lang) }
 
 // startWait is how long a refused Start is tried again for.
 const startWait = 10 * time.Minute
@@ -97,6 +107,11 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if _, err := time.LoadLocation(p.Zone); err != nil || p.Zone == "Local" {
 		return p, fmt.Errorf("-say: the zone %q isn't an IANA name, such as Europe/Paris", p.Zone)
+	}
+	for _, l := range []string{p.Lang, p.PhoneLang} {
+		if _, err := language.Parse(l); l != "" && err != nil {
+			return p, fmt.Errorf("-say: %q isn't a language's tag, such as de or pt-BR", l)
+		}
 	}
 	if p.FirstTurn && (len(p.Then) > 0 || len(p.Coach) > 0 || p.Start || p.Yes || p.GoOn || p.Answer != "" || p.No != "") {
 		return p, errors.New("-say: a run that ends at Coach's first answer has nothing after it")
@@ -270,13 +285,16 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if err := p.takes(g); err != nil {
 		return "", err
 	}
+	if err := g.Signable(); err != nil {
+		return "", err
+	}
 	if p.signsInFirst(g) {
 		return p.approveThenSignIn(ctx, g, body)
 	}
 	if g.SignedIn || g.Request.Kind != "api_key" {
 		status, err := p.weeklyPhone.ApproveConnect(ctx, grant, body)
 		if err == nil {
-			p.approved("an app, on its approval card")
+			p.approved("an app, on its approval card (" + g.Signs() + ")")
 		}
 		return status, err
 	}
@@ -287,7 +305,7 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if err != nil {
 		return "", err
 	}
-	p.approved("an app, with its key")
+	p.approved("an app, with its key (" + g.Signs() + ")")
 	if strings.HasPrefix(said, "the key given on the phone: listed") {
 		return "listed", nil
 	}
@@ -328,7 +346,7 @@ func (p *sayPhone) GiveKeyAndCard(ctx context.Context, grant, digest, draft, ver
 	status, err := signer.KeyWithCard(ctx, g, draft, version)
 	if err == nil && status == "connected" {
 		p.signed = append(p.signed, draft)
-		p.approved("an app's key and the job's Card, in one")
+		p.approved("an app's key and the job's Card, in one (" + g.Signs() + ")")
 	}
 	return status, err
 }
@@ -603,13 +621,13 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil {
 		return err
 	}
-	t.cfg.zone = plan.Zone
+	t.cfg.zone, t.cfg.lang = plan.Zone, plan.Lang
 	// The test stack's phone approves with its second key, as the app does.
 	owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
 	if err != nil {
 		return err
 	}
-	owner.Phone.VendorKey = t.phone.VendorKey
+	owner.Phone.VendorKey, owner.Phone.Lang = t.phone.VendorKey, plan.phoneLang()
 	t.kiff, t.phone = owner.KIFF, owner.Phone
 	// With nothing connected before it, the taf can call only what this run connects.
 	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t}, plan.GoOn)
