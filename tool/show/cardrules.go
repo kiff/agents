@@ -56,6 +56,8 @@ func checkCardRules(rules []Rule) error {
 		seen[r.Tool+"\n"+r.On] = true
 		if p := r.Purchase; p != nil {
 			switch {
+			case r.EachCall != CallAsks:
+				return fmt.Errorf("%s: every purchase asks the owner, since KIFF pays none they didn't approve: each_call is asks, with a refused limit for a figure they never want passed. Say in text that it asks before each purchase, and that buying by itself up to a figure isn't there yet", at)
 			case !currencyCode.MatchString(p.Currency) || len(p.Categories) == 0:
 				return fmt.Errorf("%s: purchase has the currency (EUR) and 1 or more categories, as the card issuer names them", at)
 			case slices.ContainsFunc(p.Ways, func(w string) bool { return !slices.Contains(PayWays, w) }):
