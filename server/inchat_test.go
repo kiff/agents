@@ -309,6 +309,21 @@ func TestJoiningGivesALineAndNothingMore(t *testing.T) {
 		t.Errorf("a yes typed while a call is held: into %v, and it stands %+v", body["id"], got)
 	}
 
+	// Another member's run as the chat's: no route puts one there, since a chat is its owner's alone, and her line still
+	// goes into no run but her own.
+	f, r = begun(t)
+	f.ends(r.ID)
+	bos := run.New("t1", "payouts", r.Session, run.ByOwner, "bo's", now)
+	bos.Requester = run.Requester{Kind: run.ByMember, ID: "bo"}
+	if err := f.runs.CreateInChat(ctx, bos, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	code, body = f.do("t1", "POST", path, member("ana", "two", r.Session, nil))
+	f.want(202, code, body, "beside another member's")
+	if got, _ = f.runs.Get(ctx, "t1", bos.ID); body["id"] == bos.ID || body["joined"] != nil || !got.AtWork(now) || len(got.Steering) != 0 {
+		t.Errorf("her line went into another member's run: %v, joined %v, holds %+v", body["id"], body["joined"], got.Steering)
+	}
+
 	// A door's run at work in her chat isn't hers.
 	f, r = begun(t)
 	f.ends(r.ID)
