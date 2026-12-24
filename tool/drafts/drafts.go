@@ -328,48 +328,18 @@ func (t *Tool) Gateway() bool       { return false }
 func (t *Tool) Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
-		Description: "Submit a taf's KIFF draft: its agent and its Cards, as KIFF takes them. It grants nothing until the owner confirms it on their phone: " +
-			"its answer says what to show next: for a new taf, the rules notice of its Cards and the approval it names, where one tap agrees to both; for a change to a taf at work, its result. submit {agent_id, label, cards}: returns the draft's id, agent and status. " +
-			"A taf with no app (it works only from its door) is submit {agent_id, label, no_tools: true, cards: []}: an agent with no Card, for an agent planque holds no grant for; its approval names the draft alone. " +
-			"A Card named by an id the agent holds alone revises that Card. An id KIFF refuses as a Card the agent doesn't hold alone and in force goes again under the agent's name (\"reads\" as \"<agent_id>-reads\"), a new Card, and the result says so. " +
+		Description: "Submit a taf's KIFF draft, made from the rules notice the owner was shown: submit {agent_id, label, notice}, with the notice's id. KIFF writes the taf's Cards from those rules, and you write none. " +
+			"The rules are the whole of what the taf may do: for a change to a taf at work, the notice has all of its rules, and KIFF writes again only what changed. " +
+			"The draft grants nothing until the owner confirms it on their phone. Its answer says what KIFF will do with each tool and what to show next: for a new taf, the approval it names, where one tap agrees to the rules and connects its apps; for a change to a taf at work, its result. " +
+			"A rule KIFF can't hold is refused with every one named and what KIFF can hold: agree that with the owner, show the notice again, and submit it again. " +
+			"A taf with no app (it works only from its door, or only keeps its own items) has rules [] on its notice, and is submitted the same way. " +
 			"You never get the taf's key; tafs cloud has it claimed once the owner has confirmed.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"action":{"type":"string","enum":["submit"]},` +
 			`"agent_id":{"type":"string","description":"the taf's KIFF agent id"},` +
 			`"label":{"type":"string","description":"the taf's name, at most 100 characters"},` +
-			`"no_tools":{"type":"boolean","description":"true for a taf with no app, which works only from its door: cards is [] and planque holds no grant for the agent"},` +
-			`"cards":{"type":"array","items":{"type":"object"},"description":"the taf's Cards, on the gateway domain, each as KIFF issues it: ` +
-			`{id, subject (the agent id), domain: \"gateway\", grants: [{action (a connected tool's name), per_action_max?: [{quantity: \"sum(<numeric argument>)\", max}], ` +
-			`opens?: [{class: \"money\"}], purchase?: {...}}], ` +
-			`opens is what the owner's job needs opened, since without it KIFF refuses every call of that class. KIFF adds the ones it can itself, so write only those for money, a delete or a tool KIFF doesn't know. ` +
-			`On a tool that moves money, [{class: \"money\", within: true}] where its agreed rule has figures, so a call inside them runs by itself, and [{class: \"money\"}] where each call asks, because the owner chose that or because no figure opens it; ` +
-			`on a tool that deletes, [{class: \"delete\"}]; on a tool whose class KIFF doesn't know, [{class: \"irreversible\"}], and each of its calls asks the owner. ` +
-			`Without within, each call that moves money or can't be undone asks the owner, while reads and plain changes run. ` +
-			`aggregates?: only totals the owner gave or said yes to. With none, leave it out, since a job is never held up for a number. With on_exceed \"owner\", KIFF then adds its own safety count, which you never write. ` +
-			`Two Cards aren't like that. A stop on money (on_exceed \"refuse\", a per_action_max on each grant) takes no count and lets nothing run by itself, ` +
-			`and one that opens a delete with no total of the owner's carries {quantity: \"count\", limit: 0, window: \"calendar_day\"} and on_exceed \"owner\", so each delete asks. Totals are [{quantity: \"count\" or \"sum(<numeric argument>)\", limit, window: \"calendar_day\", \"rolling_1h\", \"rolling_24h\", \"rolling_7d\" (any 7 days) or \"lifetime\", ` +
-			`per?: a string argument the tools declare, to count each of its values apart (\"1 reminder a week for each invoice\": quantity \"count\", limit 1, window \"rolling_7d\", per \"invoice_id\"; ` +
-			`it counts only the tools that declare that argument, holds such a call that names none, and is beside the Card's other totals, never instead of one)}], ` +
-			`on_exceed?: \"owner\" (held for the owner, the default) or \"refuse\", ` +
-			`hold_expiry?: how long a call held for the owner waits for their answer before it's refused, such as \"8h\", where this job needs another wait than KIFF's own, longer when they may be away ` +
-			`or shorter when a late yes would do harm. Left out, KIFF writes its own on a new Card, and a changed Card keeps the one it has; the Card's lines say which}. ` +
-			`on_exceed is the Card's one answer past any of its limits: it goes on the Card, never in a grant, a per_action_max or a total. ` +
-			`Where the agreed rules ask past one figure and refuse past another, those are two Cards on the same action: ` +
-			`one with on_exceed \"owner\" and the figures that ask, one with on_exceed \"refuse\" and the figures that refuse. ` +
-			`max and limit are in the argument's own units, as the call sends it: with the tool's amount_scale 2, 50.00 is 5000; with scale 0, 50. ` +
-			`A grant on a tool that pays a checkout (a browser's browse_pay) is a purchase grant: it opens money (opens [{class: \"money\"}]) and carries ` +
-			`purchase {mode: \"ask_each_time\" (each purchase waits for the owner, and KIFF takes no other mode: it pays none they didn't approve), currency (\"EUR\"), per_purchase?, per_day? ` +
-			`(in the currency's minor units: 5.00 EUR is 500), purchases_per_hour?, purchases_per_day? (KIFF refuses a purchase over one of these figures and never asks, ` +
-			`so a figure the owner wants to be asked above isn't one of them: every purchase asks already), categories: 1 to 20 merchant categories, as the card issuer names them ` +
-			`(\"stationery_stores_office_and_school_supply_stores\", \"book_stores\"), ` +
-			`deliver_to: only an address the owner gave for this taf {line1, postal_code, city, country (its two-letter code, FR), and name, line2, region only when given}. ` +
-			`With none given, leave it out. The one address the owner saved goes on the Card by itself, and the answer says whether it did; ` +
-			`KIFF refuses a checkout whose delivery address isn't the Card's, so a Card that buys carries one, never the taf's instructions; ` +
-			`ways: the ways the owner agreed to, in their order (\"shop_system\", \"card_on_page\", \"chrome_ready\", \"shop_page\"), as their agreed rule has them: KIFF refuses a purchase in any other way}. ` +
-			`A pay declares no amount argument (KIFF counts its checkout's signed total), so its grant has no per_action_max and no total sums one. ` +
-			`A limit goes on the Card, never in the taf's instructions. ` +
-			`Convert what the owner said into those units, and say it back in theirs."}},` +
-			`"required":["action","agent_id","cards"]}`),
+			`"notice":{"type":"string","description":"the id of the newest rules notice in this chat"}},` +
+			`"required":["action","agent_id","notice"]}`),
 	}
 }
 
@@ -509,7 +479,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		AgentID string          `json:"agent_id"`
 		Label   string          `json:"label"`
 		Cards   json.RawMessage `json:"cards"`
-		NoTools bool            `json:"no_tools"`
+		// Notice is the rules notice the draft is made from (rules.go), in place of Cards.
+		Notice  string `json:"notice"`
+		NoTools bool   `json:"no_tools"`
 		// Lines were the Card's lines Coach wrote. KIFF draws them from the Cards now (kiff/cloud#802) and reads none
 		// sent, so they're taken and dropped: a conversation still on an older skill may send them, and the decoder
 		// refuses an unknown field.
@@ -518,10 +490,16 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil || in.Action != "submit" {
-		return tool.Result{Text: "the input must be {action: submit, agent_id, label, cards}", IsError: true}, nil
+		return tool.Result{Text: "the input must be {action: submit, agent_id, label, notice}", IsError: true}, nil
+	}
+	if in.Notice != "" {
+		if in.AgentID == "" || in.NoTools || len(in.Cards) > 0 && string(in.Cards) != "[]" && string(in.Cards) != "null" {
+			return tool.Result{Text: "submit {agent_id, label, notice} makes the draft from the notice's rules: no cards and no no_tools with it", IsError: true}, nil
+		}
+		return t.fromNotice(ctx, in.AgentID, in.Label, in.Notice)
 	}
 	if in.AgentID == "" || len(in.Cards) == 0 || in.Cards[0] != '[' {
-		return tool.Result{Text: "submit needs agent_id and cards (an array)", IsError: true}, nil
+		return tool.Result{Text: "submit needs agent_id and notice, the id of the rules notice the owner was shown", IsError: true}, nil
 	}
 	cards, why := cardsOf(in.Cards)
 	if why != "" {
@@ -558,7 +536,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	// setup a turn each time (Eval 42206117004): the Card KIFF names goes
 	// again under the agent's own name, once each, never a Card it accepted.
 	var renamed []string
-	conns := t.connections(ctx, in.AgentID, cards)
+	conns := t.connections(ctx, in.AgentID, actionsOn(cards))
 	connects := conns.named
 	for {
 		ask := map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards}
@@ -651,7 +629,7 @@ type waiting struct {
 // connections are the taf's connections its draft's one approval connects too: each that waits only for that, as planque
 // names it. Coach writes none of it. KIFF says first whether the draft is a new taf's (connectsNewTaf), and only then
 // refuses one that holds a tool no Card names, so nothing is refused here: a change to a taf at work connects nothing.
-func (t *Tool) connections(ctx context.Context, agent string, cards []contract.Card) (w waiting) {
+func (t *Tool) connections(ctx context.Context, agent string, covered map[string]bool) (w waiting) {
 	l, ok := t.granted.(grantLister)
 	if !ok {
 		return w
@@ -660,12 +638,6 @@ func (t *Tool) connections(ctx context.Context, agent string, cards []contract.C
 	if err != nil {
 		w.left = "\nThe taf's connections couldn't be read from planque, so this draft connects none of them. Submit it again in a moment."
 		return w
-	}
-	covered := map[string]bool{}
-	for _, c := range cards {
-		for _, g := range c.Grants {
-			covered[g.Action] = true
-		}
 	}
 	var unread []string
 	for _, g := range grants {
@@ -697,6 +669,17 @@ func (t *Tool) connections(ctx context.Context, agent string, cards []contract.C
 	return w
 }
 
+// actionsOn is every tool a draft's Cards grant.
+func actionsOn(cards []contract.Card) map[string]bool {
+	on := map[string]bool{}
+	for _, c := range cards {
+		for _, g := range c.Grants {
+			on[g.Action] = true
+		}
+	}
+	return on
+}
+
 func itThem(n int) string {
 	if n == 1 {
 		return "it"
@@ -717,7 +700,7 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 			return tool.Result{Text: "Not submitted: planque didn't answer whether it holds a grant for this agent; try again.", IsError: true}, nil
 		}
 		if held {
-			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: draft its Cards over that app's tools, without no_tools.", agentID), IsError: true}, nil
+			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: show the rules notice with a rule for each of that app's tools the job uses, then submit that notice.", agentID), IsError: true}, nil
 		}
 	}
 	body, _ := json.Marshal(map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true})

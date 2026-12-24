@@ -179,3 +179,18 @@ func TestAnAnswerNeedsASentenceWithNoFigure(t *testing.T) {
 		}
 	}
 }
+
+// A figure on a notice is compared with the signed Card's in one form, whichever way the notice gives it: unread, a yes to it
+// would be held to nothing.
+func TestAShownFigureIsReadInEitherShape(t *testing.T) {
+	th, err := threadOf([]byte(`{"components":[{"session":"s1","component":{"type":"notice","id":"n1","rules":[{"tool":"pay","each_call":"runs","limits":[{"of":"sum(amount)","most":5000,"window":"each","past":"asks","suggested":true},{"of":"sum(amount)","most":20000,"window":"calendar_day","past":"refused"}]}]}},{"session":"s1","component":{"type":"notice","id":"n2","rules":[{"tool":"pay","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":5000,"suggested":true},{"quantity":"sum(amount)","window":"calendar_day","limit":20000}]}]}}]}`))
+	if err != nil || len(th.Cards) != 2 {
+		t.Fatalf("%v, %+v", err, th.Cards)
+	}
+	want := []string{"sum(amount) calendar_day  20000", "sum(amount) call  5000"}
+	for _, c := range th.Cards {
+		if got := shownFigures(c.Card); !slices.Equal(got, want) || !hasSuggestion(c.Card) {
+			t.Errorf("%s: read as %q, want %q", c.Card.ID, got, want)
+		}
+	}
+}

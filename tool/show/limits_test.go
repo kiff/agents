@@ -55,14 +55,3 @@ func TestWhatTheAgentProposedIsMarked(t *testing.T) {
 		t.Errorf("%d marks reach tafs cloud, want the tool's and the figure's: %s", n, said)
 	}
 }
-
-// With no limit there's nothing to be past, and tafs cloud reads "ask" as every call asks and "refuse" as it goes ahead: the
-// words alone say neither, so the field does.
-func TestARuleWithNoLimitsSaysWhatEachCallDoes(t *testing.T) {
-	spec := string(New().Spec().InputSchema)
-	for _, says := range []string{"A rule with no limits says with it what each call does instead", "ask for a call that asks the owner every time", "refuse for one that goes ahead without asking"} {
-		if !strings.Contains(spec, says) {
-			t.Errorf("a rule's over doesn't say: %s", says)
-		}
-	}
-}

@@ -1057,8 +1057,10 @@ func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantT
 			ID     string `json:"id"`
 			Vendor string `json:"vendor"`
 			Status string `json:"status"`
+			Title  string `json:"title"`
 			Tools  []struct {
 				Name       string `json:"name"`
+				Tool       string `json:"tool"`
 				SetupReads *bool  `json:"setup_reads"`
 			} `json:"tools"`
 			JobConnection json.RawMessage `json:"job_connection"`
@@ -1069,12 +1071,13 @@ func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantT
 	}
 	out := make([]tool.GrantTools, 0, len(list.Grants))
 	for _, g := range list.Grants {
-		gt := tool.GrantTools{ID: g.ID, Vendor: g.Vendor, Status: g.Status, Connection: g.JobConnection}
+		gt := tool.GrantTools{ID: g.ID, Vendor: g.Vendor, Status: g.Status, Connection: g.JobConnection, Title: cmp.Or(g.Title, g.Vendor)}
 		for _, tl := range g.Tools {
 			if (tl.SetupReads != nil && *tl.SetupReads) || tl.Name == "" || slices.Contains(gt.Names, tl.Name) {
 				continue
 			}
 			gt.Names = append(gt.Names, tl.Name)
+			gt.Tools = append(gt.Tools, tool.GrantTool{Tool: tl.Tool, Name: tl.Name})
 		}
 		out = append(out, gt)
 	}

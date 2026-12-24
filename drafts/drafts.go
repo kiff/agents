@@ -31,6 +31,15 @@ type Draft struct {
 	// already (kiff/tafs#107): no key comes out of it, so it has no claim
 	// secret.
 	Revision bool `json:"revision,omitempty"`
+	// Holds is what KIFF says the draft's Cards hold, tool by tool, on one made from rules: the model reads it.
+	Holds []Held `json:"holds,omitempty"`
+}
+
+// Held is what a draft's Cards do with one tool, by KIFF's name for it: runs, asks, some (KIFF asks about some of its calls)
+// or refused.
+type Held struct {
+	Action   string `json:"action"`
+	EachCall string `json:"each_call"`
 }
 
 // Record is what is kept of one submitted draft: its claim secret until the

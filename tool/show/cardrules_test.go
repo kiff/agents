@@ -1,0 +1,129 @@
+package show
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A notice carries its rules in the shape KIFF writes Cards from, and they reach the record as they were given, field for
+// field: the draft is made from that record, and tafs cloud makes their digest from it.
+func TestANoticesRulesAreKIFFsAndAreKeptAsGiven(t *testing.T) {
+	rules := `[{"tool":"refund_charge","on":"Stripe · Demo Shop","each_call":"runs","wait":"2h","asked":"Refund customers when they ask",` +
+		`"limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"refused","per":"customer"},{"of":"sum(amount)","most":41000,"currency":"EUR","window":"calendar_day","past":"refused","with":[{"tool":"read_charge"}]}]},` +
+		`{"tool":"read_charge","each_call":"asks","suggested":true},` +
+		`{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["card_on_page","shop_system"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"refused"}]}]`
+	said, ok := shownRules(t, rules)
+	if !ok {
+		t.Fatal(said)
+	}
+	var got struct{ Rules any }
+	var want any
+	if json.Unmarshal([]byte(said), &got) != nil || json.Unmarshal([]byte(rules), &want) != nil {
+		t.Fatalf("unread: %s", said)
+	}
+	a, _ := json.Marshal(got.Rules)
+	b, _ := json.Marshal(want)
+	if string(a) != string(b) {
+		t.Errorf("recorded %s\nwant     %s", a, b)
+	}
+}
+
+// What isn't in that shape is refused with how to write it, a field of the shape before it included: half of each would be
+// rules nobody could read whole.
+func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
+	limit := func(l string) string { return `[{"tool":"refund_charge","each_call":"runs","limits":[` + l + `]}]` }
+	for rules, says := range map[string]string{
+		limit(`{"of":"sum(amount)","most":5000,"window":"calendar_day","past":"asks"}`):                "a sum of money has its currency",
+		`[{"tool":"a","each_call":"sometimes"}]`:                                                       "each_call is runs, or asks",
+		`[{"tool":"a","each_call":"runs"},{"tool":"a","each_call":"asks"}]`:                            "another rule is for it",
+		`[{"tool":"a","each_call":"runs","over":"ask"}]`:                                               "over, title, currency",
+		`[{"tool":"a","each_call":"runs"},{"tool":"b","over":"ask"}]`:                                  "each_call is runs, or asks",
+		`[{"tool":"a","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]}}]`: "on no other",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"window":"each","past":"asks"}]}]`: "every purchase asks the owner",
+		`[{"tool":"browse_pay","each_call":"runs"}]`:                                                                                    "checkout pay's rule",
+		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["cash"],"categories":["x"]}}]`:                   "ways are the ones",
+		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                                 "a limit is {of, most",
+		limit(`{"of":"amount","most":3,"window":"each","past":"asks"}`):                                                                 "of is count, or sum",
+		limit(`{"of":"count","most":0,"window":"calendar_day","past":"asks"}`):                                                          "each_call is asks, with no limit",
+		limit(`{"of":"count","most":3,"window":"call","past":"asks"}`):                                                                  "window is each",
+		limit(`{"of":"count","most":3,"window":"calendar_day","past":"ask"}`):                                                           "past is asks or refused",
+		limit(`{"of":"sum(amount)","most":3,"currency":"EUR","window":"each","past":"asks","with":[{"tool":"invoice"}]}`):               "a total over a time that several tools share",
+		limit(`{"of":"sum(amount)","most":3,"currency":"EUR","window":"calendar_day","past":"asks","with":[{"tool":"invoice"}]}`):       "names other rules of this notice",
+		limit(`{"of":"sum(amount)","most":3,"currency":"EUR","window":"calendar_day","past":"asks","with":[{"tool":"refund_charge"}]}`): "names other rules of this notice",
+	} {
+		if said, ok := shownRules(t, rules); ok || !strings.Contains(said, says) {
+			t.Errorf("%s\n shown %v: %s\n want %q", rules, ok, said, says)
+		}
+	}
+}
+
+// What a person said is what a rule holds: the tool says that no number is needed, what past a limit means with two answers,
+// that money with no total asks, that a purchase always does, and that the words a tool is for are theirs.
+func TestTheNoticeSaysHowARuleIsWritten(t *testing.T) {
+	spec := string(New().Spec().InputSchema)
+	for _, says := range []string{"a job is never held up for a number", "above that ask me, never more than 200 a day is two limits", "only inside a total over a time that the owner gave", "KIFF pays no purchase the owner didn't approve", "copied exactly as they typed them", "a figure for one tool stays that tool's"} {
+		if !strings.Contains(spec, says) {
+			t.Errorf("a rule doesn't say: %s", says)
+		}
+	}
+	for _, old := range []string{`"over"`, `"quantity"`, "per_label", "deliver_to", "within_limits"} {
+		if strings.Contains(spec, old) {
+			t.Errorf("the schema still offers %s", old)
+		}
+	}
+}
+
+// The windows a limit may have are the ones KIFF's grammar has, read from KIFF: one it adds or drops turns this red.
+func TestALimitsWindowsAreKIFFs(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Rules struct {
+				Items struct {
+					Properties struct {
+						Limits struct {
+							Items struct {
+								Properties struct {
+									Window struct{ Enum []string }
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
+		t.Fatal(err)
+	}
+	got, want := s.Properties.Rules.Items.Properties.Limits.Items.Properties.Window.Enum, append([]string{"each"}, grammarWindows()...)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the schema offers %v, KIFF has %v", got, want)
+	}
+}
+
+// A sum that's no money says so once, and is recorded with no currency, as KIFF and tafs cloud read it; a checkout pay's figure
+// is in its purchase's currency, and isn't asked for one of its own.
+func TestASumThatIsNoMoneySaysSo(t *testing.T) {
+	for rules, want := range map[string]string{
+		`[{"tool":"log_time","each_call":"runs","limits":[{"of":"sum(hours)","most":8,"currency":"none","window":"calendar_day","past":"asks"}]}]`:                                                               `{"of":"sum(hours)","most":8,"past":"asks","window":"calendar_day"}`,
+		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["shop_page"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"window":"each","past":"refused"}]}]`: `{"of":"sum(total)","most":3000,"past":"refused","window":"each"}`,
+	} {
+		said, ok := shownRules(t, rules)
+		if !ok {
+			t.Fatal(said)
+		}
+		var got struct {
+			Rules []struct{ Limits []json.RawMessage }
+		}
+		if err := json.Unmarshal([]byte(said), &got); err != nil {
+			t.Fatal(err)
+		}
+		if string(got.Rules[0].Limits[0]) != want {
+			t.Errorf("recorded %s, want %s", got.Rules[0].Limits[0], want)
+		}
+	}
+}

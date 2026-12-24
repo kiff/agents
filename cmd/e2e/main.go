@@ -454,6 +454,27 @@ type shownLimit struct {
 	Suggested bool `json:"suggested"`
 }
 
+// UnmarshalJSON reads a figure as a notice gives it, {of, most, window: each}, into the one form it's compared in with a
+// signed Card's. A chat from before that has it in that form already.
+func (l *shownLimit) UnmarshalJSON(b []byte) error {
+	type plain shownLimit
+	in := struct {
+		*plain
+		Of   string `json:"of"`
+		Most *int64 `json:"most"`
+	}{plain: (*plain)(l)}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	if in.Of != "" {
+		l.Quantity, l.Limit = in.Of, in.Most
+	}
+	if l.Window == "each" {
+		l.Window = "call"
+	}
+	return nil
+}
+
 // option is one answer to a confirm or a question.
 type option struct {
 	Value       string `json:"value"`

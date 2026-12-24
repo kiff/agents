@@ -34,3 +34,17 @@ func TestWhatThePersonWroteIsTheirsAlone(t *testing.T) {
 		}
 	}
 }
+
+// What they typed leaves out what they picked: an option's words are the agent's. Their own words on a question are theirs.
+func TestWhatThePersonTypedLeavesOutWhatTheyPicked(t *testing.T) {
+	msgs := []model.Message{
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Take deposits"}}},
+		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, Tool: show.Name, CallID: "q"}, {Kind: model.ToolUse, Tool: show.Name, CallID: "c"}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "q", Result: `{"answer":{"day":{"value":"a"},"all":{"own":"410 in all"}},"words":"100 a day · 410 in all"}`},
+			{Kind: model.ToolResult, CallID: "c", Result: `{"answer":null,"words":"","wrote":"make it 90"}`}}},
+	}
+	got := typedIn(msgs)
+	if strings.Contains(got, "100") || !strings.Contains(got, "410 in all") || !strings.Contains(got, "make it 90") || !strings.Contains(got, "Take deposits") {
+		t.Errorf("typed %q", got)
+	}
+}

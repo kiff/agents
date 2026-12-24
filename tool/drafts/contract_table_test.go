@@ -3,8 +3,6 @@ package drafts
 import (
 	"encoding/json"
 	"reflect"
-	"regexp"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -12,10 +10,8 @@ import (
 	"github.com/kiff/cloud/contract"
 )
 
-// Table A: Coach's drafts tool says, and takes, only what KIFF's Card has.
-// Each case reads KIFF's own types (contract.Card, by reflection) or its grammar
-// (contract.CardGrammar), never a list copied here, so a field or value KIFF
-// adds or drops turns these red until the tool follows. A4 (on_exceed's place)
+// Table A: Cards that a conversation from before the notice still sends are taken only with what KIFF's Card has. It reads
+// KIFF's own types (contract.Card, by reflection), never a list copied here. A4 (on_exceed's place)
 // is TestOnExceedGoesOnTheCardNeverInALimit; the regression rows are at the end.
 
 // cardLevels walks contract.Card and every struct it holds, by the JSON name of
@@ -126,80 +122,6 @@ func TestA3TheDraftsToolTakesEveryKIFFFieldAndNoOther(t *testing.T) {
 // prose, not fields (", them," and the like). A new one is added here only after
 // reading where it stands; a field KIFF doesn't have never goes here.
 var proseWords = map[string]bool{"bounds": true, "count": true, "grant": true, "it": true, "limits": true, "them": true, "units": true, "ways": true}
-
-// A1: every field the drafts tool's Card description names is a field of KIFF's
-// Card at some level (run 21: a field taught where KIFF has no place for it).
-func TestA1TheDraftsToolNamesOnlyKIFFsFields(t *testing.T) {
-	known := map[string]bool{}
-	for _, fields := range cardLevels() {
-		for _, f := range fields {
-			known[jsonName(f)] = true
-		}
-	}
-	var unknown []string
-	for _, key := range describedKeys(t) {
-		if !known[key] && !proseWords[key] {
-			unknown = append(unknown, key)
-		}
-	}
-	if len(unknown) > 0 {
-		t.Errorf("the cards description names fields KIFF's Card doesn't have: %v", unknown)
-	}
-}
-
-func cardsDescription(t *testing.T) string {
-	t.Helper()
-	var s struct {
-		Properties map[string]struct {
-			Description string `json:"description"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal((&Tool{}).Spec().InputSchema, &s); err != nil {
-		t.Fatal(err)
-	}
-	d := s.Properties["cards"].Description
-	if d == "" {
-		t.Fatal("the drafts tool has no cards description")
-	}
-	return d
-}
-
-func describedKeys(t *testing.T) []string {
-	d := cardsDescription(t)
-	seen := map[string]bool{}
-	for _, re := range []*regexp.Regexp{regexp.MustCompile(`([a-z][a-z_]+)\??:`), regexp.MustCompile(`[{,]\s*([a-z][a-z_]+)\??\s*[,}]`)} {
-		for _, m := range re.FindAllStringSubmatch(d, -1) {
-			seen[m[1]] = true
-		}
-	}
-	var keys []string
-	for k := range seen {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-// A2: every window and every on_exceed the description names is one of KIFF's
-// grammar, and each on_exceed of the grammar is named.
-func TestA2TheDraftsToolNamesOnlyKIFFsValues(t *testing.T) {
-	g := contract.CardGrammar()
-	windows := map[string]bool{}
-	for _, w := range g.Windows {
-		windows[w.ID] = true
-	}
-	d := cardsDescription(t)
-	for _, m := range regexp.MustCompile(`\\?"((?:calendar|rolling)_[a-z0-9]+|lifetime)\\?"`).FindAllStringSubmatch(d, -1) {
-		if !windows[m[1]] {
-			t.Errorf("the description names window %q, which KIFF's grammar doesn't have", m[1])
-		}
-	}
-	for _, o := range g.OnExceed {
-		if !strings.Contains(d, `on_exceed "`+o.ID+`"`) && !strings.Contains(d, `or "`+o.ID+`"`) && !strings.Contains(d, `on_exceed?: "`+o.ID+`"`) {
-			t.Errorf("KIFF's on_exceed %q isn't named in the description", o.ID)
-		}
-	}
-}
 
 // Regression rows (E2, runs 1–21, the drafts and show tools' own):
 //   - run 21, on_exceed put in a limit: TestOnExceedGoesOnTheCardNeverInALimit (A4);

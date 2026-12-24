@@ -1,6 +1,9 @@
 package tool
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 type callKey struct{}
 
@@ -76,6 +79,55 @@ func SteeringWaitsFrom(ctx context.Context) SteeringWaits {
 		return f
 	}
 	return func(context.Context) bool { return false }
+}
+
+type noticeKey struct{}
+
+// Notice is the rules notice that stands in this chat: its id, and each of its rules as it was shown.
+type Notice struct {
+	ID    string
+	Rules []json.RawMessage
+}
+
+// NoticeShown reads the newest rules notice of the chat, as its record has it at the call; none is an empty id. Set by the
+// agent's loop, never by the model: a draft is made from the rules the owner was shown, and not from what a call says they are.
+type NoticeShown func(ctx context.Context) (Notice, error)
+
+// WithNotice marks ctx with the chat's rules notice.
+func WithNotice(ctx context.Context, n NoticeShown) context.Context {
+	return context.WithValue(ctx, noticeKey{}, n)
+}
+
+// NoticeReader is a tool that a call may have read the chat's rules notice. Such a call waits for the cards shown in its own
+// turn: a turn's calls go side by side, and the notice it names is often one of them.
+type NoticeReader interface {
+	ReadsNotice(input json.RawMessage) bool
+}
+
+// NoticeFrom is the rules notice ctx is marked with; ok is false where nobody reads one.
+func NoticeFrom(ctx context.Context) (n Notice, ok bool, err error) {
+	read, ok := ctx.Value(noticeKey{}).(NoticeShown)
+	if !ok || read == nil {
+		return Notice{}, false, nil
+	}
+	n, err = read(ctx)
+	return n, true, err
+}
+
+type typedKey struct{}
+
+// WithTyped marks ctx with what the person typed in this chat: their messages, and their own words on a card. What they
+// picked from the agent's options isn't there (Wrote has it too). Set by the agent's loop, never by the model.
+func WithTyped(ctx context.Context, w Wrote) context.Context {
+	return context.WithValue(ctx, typedKey{}, w)
+}
+
+// TypedFrom is what the person typed, or "" where nobody says.
+func TypedFrom(ctx context.Context) string {
+	if w, ok := ctx.Value(typedKey{}).(Wrote); ok && w != nil {
+		return w()
+	}
+	return ""
 }
 
 type wroteKey struct{}
