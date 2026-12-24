@@ -104,15 +104,13 @@ type Agent struct {
 	// message no longer depends on the model remembering to. Off for an
 	// agent whose quiet runs end silently.
 	CloseInText bool
-	// Wording are rules on what the agent says (show.Wording, the
-	// definition's): with any, a turn's text isn't streamed, only shown once
-	// checked, and a message that breaks one is held back, never said, and
+	// Wording are claims the agent makes only once its run did them (show.Wording, the
+	// definition's show.Claims): with any, a turn's text isn't streamed, only shown once
+	// checked, and a message that makes one unbacked is held back, never said, and
 	// turned back to the agent with the rule's fix, at most Reworded times a
-	// run; then it's said as written, so a run never stalls on it, and
-	// recorded as a miss. Progress notes (Thinking "updates") are checked as
-	// they come and dropped when they break one. A summarized thinking stream
-	// (Thought) isn't checked: Setup, the one definition with rules, thinks in
-	// updates.
+	// run; then its sentence is said in the rule's words, so a run never stalls on it.
+	// Progress notes (Thinking "updates") are checked as they come and dropped when
+	// they make one. A summarized thinking stream (Thought) isn't checked.
 	Wording []show.Wording
 
 	// Cancel, when set, says whether the run was asked to stop. The loop asks

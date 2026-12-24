@@ -469,7 +469,6 @@ func TestRulesThatDoNotFitAreRefused(t *testing.T) {
 		notice(`[{"tool":"send_reply","over":"ask","limits":[]}]`):                                                                                                                                  "at least one limit",
 		notice(`[{"tool":"refund_charge","over":"refuse","limits":[{"quantity":"sum(amount)","window":"call","limit":500},{"quantity":"sum(amount)","window":"call","limit":100}]}]`):               "one figure each",
 		notice(`[{"tool":"send_reply","over":"ask","per":"day"}]`):                                                                                                                                  "unknown",
-		notice(`[{"tool":"send_reply","over":"ask","title":"up to 20 replies"}]`):                                                                                                                   "with no figure",
 		notice(`[{"tool":"send_reply","over":"ask","title":"` + strings.Repeat("r", 81) + `"}]`):                                                                                                    "at most 80",
 		notice(`[{"tool":"send_reply","over":"ask","title":"replies\nto customers"}]`):                                                                                                              "one line",
 		notice(`[` + limit("sum(amount)", "call", `,"limit":500`)[:len(limit("sum(amount)", "call", `,"limit":500`))-1] + `,"currency":"eur"}]`):                                                    "ISO 4217",

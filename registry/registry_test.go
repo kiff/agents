@@ -181,6 +181,26 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// A definition made before still carries a list of phrases: its agent is built with the claims a run can back, and with no
+// list, so what every agent people have says and shows is well at once.
+func TestAnAgentIsHeldToNoListOfPhrases(t *testing.T) {
+	f := newFixture(t)
+	d := registrytest.Definition("t1", "payouts")
+	d.Show = true
+	d.Wording = []show.Wording{{Patterns: []string{"read-only", "(?:changes?) nothing"}, UnlessNext: []string{"the"}, Fix: "say the job"},
+		{Patterns: []string{"noted"}, UnlessDone: []string{"memory:write"}, Fix: "write it first"}}
+	if err := d.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.agents.Put(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := f.b.Build(ctx, "t1", "payouts")
+	if err != nil || len(a.Wording) != 1 || a.Wording[0].Patterns[0] != "noted" {
+		t.Fatalf("held to %+v, %v", a.Wording, err)
+	}
+}
+
 func TestBuildMakesTheAgentFromItsDefinition(t *testing.T) {
 	f := newFixture(t)
 	a, d, err := f.b.Build(ctx, "t1", "payouts")
