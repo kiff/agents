@@ -88,6 +88,31 @@ func TestATafThatWaitsForAPersonEndsTheWaitAndIsSaid(t *testing.T) {
 	}
 }
 
+// A taf that asks something back, and calls nothing, did no job: its run is no pass, unless the plan says it may decline.
+func TestARequestWithNoCallFailsTheRun(t *testing.T) {
+	then := []string{"Take a €120 deposit for a job.", "Take a €305 deposit for a job."}
+	for name, c := range map[string]struct {
+		plan     sayPlan
+		uncalled []string
+		fails    bool
+	}{
+		"every request called": {sayPlan{Then: then}, nil, false},
+		"one made no call":     {sayPlan{Then: then}, then[:1], true},
+		"it may decline":       {sayPlan{Then: then, MayDecline: true}, then[:1], false},
+	} {
+		err := c.plan.called(c.uncalled)
+		if errors.Is(err, errNoCall) != c.fails || (err != nil) != c.fails {
+			t.Errorf("%s: %v", name, err)
+		}
+		if c.fails && (!strings.Contains(err.Error(), "1 of 2") || !strings.Contains(err.Error(), then[0])) {
+			t.Errorf("%s: %v doesn't say which", name, err)
+		}
+	}
+	if _, err := readSayPlan([]byte(`{"say":"I'm a plumber.","fact":"Mine.","may_decline":true}`)); err == nil {
+		t.Error("a plan with no requests said that they may be declined")
+	}
+}
+
 func TestASignedDraftWithNoCardIsAnError(t *testing.T) {
 	if err := writeSigned(&bytes.Buffer{}, map[string]any{}); err == nil {
 		t.Fatal("a draft with no Card was printed as signed")

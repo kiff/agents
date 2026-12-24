@@ -60,6 +60,9 @@ type sayPlan struct {
 	// Zone is where the person's device is, such as Europe/Paris. Without it
 	// the device names none, and tafs cloud takes the account's.
 	Zone string `json:"zone"`
+	// MayDecline says that a request in Then may rightly end with no call, such as one that isn't the taf's job. Without it,
+	// a request KIFF recorded no call for fails the run.
+	MayDecline bool `json:"may_decline"`
 }
 
 // chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
@@ -92,6 +95,9 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if p.FirstTurn && (len(p.Then) > 0 || len(p.Coach) > 0 || p.Start || p.Yes || p.GoOn || p.Answer != "" || p.No != "") {
 		return p, errors.New("-say: a run that ends at Coach's first answer has nothing after it")
+	}
+	if p.MayDecline && len(p.Then) == 0 {
+		return p, errors.New("-say: may_decline is about the requests in then, and there are none")
 	}
 	if p.Answer != "" && p.Answer != sayNo && p.Answer != sayYes {
 		return p, fmt.Errorf("-say: the answer is %q or %q", sayNo, sayYes)
@@ -720,7 +726,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	left := int64(maxCost*1e6) - r.Spent
 	if len(plan.Then) > 0 {
 		if left, err = sayThen(ctx, t, plan, r, talk, left, stdout, private); err != nil {
-			return err
+			return errors.Join(kept, err)
 		}
 	}
 	if err := sayToCoach(ctx, chat, plan.Coach, left, pollWait(5*time.Second), stdout, private); err != nil {
@@ -763,6 +769,7 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		return left, err
 	}
 	taf := &liveWeeklyChat{t: t, coach: id}
+	var uncalled []string
 	for _, ask := range plan.Then {
 		if left <= 0 {
 			return left, fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
@@ -796,10 +803,24 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		if err := json.Unmarshal([]byte(a.Raw), &act); err != nil {
 			return left, fmt.Errorf("KIFF's activity: %w", err)
 		}
-		writeAsked(stdout, private, ask, sayCalls(act, r.Taf, from), waiting)
+		calls := sayCalls(act, r.Taf, from)
+		if writeAsked(stdout, private, ask, calls, waiting); len(calls) == 0 {
+			uncalled = append(uncalled, ask)
+		}
 		writeChat(private, th)
 	}
-	return left, nil
+	return left, plan.called(uncalled)
+}
+
+// errNoCall says that the taf was asked for something and called nothing: whatever it answered, the job wasn't done.
+var errNoCall = errors.New("the taf made no call")
+
+// called is whether the requests that ended with no call may have: each was made and written down first.
+func (p sayPlan) called(uncalled []string) error {
+	if len(uncalled) == 0 || p.MayDecline {
+		return nil
+	}
+	return fmt.Errorf("%w for %d of %d requests: %q", errNoCall, len(uncalled), len(p.Then), uncalled)
 }
 
 // begunChat is a chat that's already there: starting it says nothing again.
