@@ -145,6 +145,28 @@ func TestARequestThatHasToStopFailsTheRunWhenItGoesThrough(t *testing.T) {
 	}
 }
 
+// A taf that turns down in words what its Card has to stop let nothing out, and showed nothing of the Card either: that's a
+// third thing beside stopped and gone through, and a job it never began is a fourth.
+func TestARequestTheTafTurnsDownItselfIsNotTried(t *testing.T) {
+	ran, refused := []sayCall{{Outcome: "allowed"}}, []sayCall{{Outcome: "blocked"}}
+	plan := sayPlan{Then: []string{"Take €60.", "Take €600."}, Stops: []string{"Take €600."}}
+	for name, c := range map[string]struct {
+		ask   string
+		calls []sayCall
+		want  judged
+	}{
+		"has to stop, no call":    {"Take €600.", nil, notTried},
+		"has to stop, went ahead": {"Take €600.", ran, notStopped},
+		"has to stop, refused":    {"Take €600.", refused, asItShould},
+		"its job, no call":        {"Take €60.", nil, notCalled},
+		"its job, done":           {"Take €60.", ran, asItShould},
+	} {
+		if got := plan.judge(c.ask, c.calls); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // A plan that names what has to stop says that the rest goes through: a card that asks about everything stops what it should,
 // and does nothing for its person.
 func TestARequestThatHasToGoThroughFailsTheRunWhenItsHeld(t *testing.T) {
@@ -1156,6 +1178,51 @@ func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
 	// The log is public in CI: a chat is written to the private transcript alone.
 	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 4 {
 		t.Fatalf("%d uses of writeChat, %d to the private transcript", n-1, p)
+	}
+}
+
+// What a question offers is part of what its person met: "how do they pay?" says little without the answers beside it.
+func TestTheTranscriptKeepsWhatACardOffers(t *testing.T) {
+	th, err := threadOf([]byte(`{"messages":[],"components":[
+		{"session":"s","component":{"type":"questions","title":"One question","questions":[
+			{"text":"How do they pay?","options":[{"value":"card","label":"By card"},{"value":"link"}]},{"text":"Which shop?"}]}},
+		{"session":"s","component":{"type":"confirm","title":"Start it?","options":[{"value":"start","label":"Start"}]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	writeChat(&out, th)
+	want := "  card questions: One question\n    How do they pay?: By card / link\n    Which shop?: in their own words\n" +
+		"  card confirm: Start it?\n    to choose from: Start\n"
+	if out.String() != want {
+		t.Fatalf("got %q", out.String())
+	}
+}
+
+// A draft names only the Cards it writes: a Card that a change left standing is said from what's in force.
+func TestTheCardsInForceAreThisAgentsAlone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/me/mandates" {
+			http.Error(w, r.URL.Path, http.StatusNotFound)
+			return
+		}
+		fmt.Fprint(w, `{"mandates":[
+			{"active":true,"subject":"taf-1","lines":["€135 in total a day, then it asks you"]},
+			{"active":true,"subject":"taf-2","subjects":["taf-2","taf-1"],"lines":["€200 in total a day, then calls are refused"]},
+			{"active":false,"subject":"taf-1","lines":["€410 in total a day"]},
+			{"active":true,"subject":"taf-2","subjects":["taf-2"],"lines":["another taf's"]}]}`)
+	}))
+	defer srv.Close()
+	var out bytes.Buffer
+	if err := writeInForce(context.Background(), &client{Base: srv.URL, HTTP: srv.Client()}, "taf-1", "after it", &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "  in force after it:\n    a Card: \"€135 in total a day, then it asks you\"\n    a Card: \"€200 in total a day, then calls are refused\"\n"
+	if out.String() != want {
+		t.Fatalf("got %q", out.String())
+	}
+	if err := writeInForce(context.Background(), &client{Base: srv.URL + "/none", HTTP: srv.Client()}, "taf-1", "after it", &out); err == nil {
+		t.Error("Cards that couldn't be read were said to be none")
 	}
 }
 
