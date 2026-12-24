@@ -147,3 +147,12 @@ func TestAPhonesCanonicalJSON(t *testing.T) {
 		}
 	}
 }
+
+// A connection made any other way than by reading planque's list, or changed since, is none the phone has checked.
+func TestAConnectionThePhoneDidntReadIsntSigned(t *testing.T) {
+	for _, g := range []Grant{{ID: "g_02"}, {ID: "g_02", Digest: "d1"}, {ID: "g_02", Digest: "d1", signs: "d2"}} {
+		if g.Signable() == nil {
+			t.Errorf("%+v may be signed", g)
+		}
+	}
+}

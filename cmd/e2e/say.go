@@ -285,9 +285,6 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if err := p.takes(g); err != nil {
 		return "", err
 	}
-	if err := g.Signable(); err != nil {
-		return "", err
-	}
 	if p.signsInFirst(g) {
 		return p.approveThenSignIn(ctx, g, body)
 	}
