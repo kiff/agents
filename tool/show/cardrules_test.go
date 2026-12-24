@@ -35,22 +35,23 @@ func TestANoticesRulesAreKIFFsAndAreKeptAsGiven(t *testing.T) {
 func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 	limit := func(l string) string { return `[{"tool":"refund_charge","each_call":"runs","limits":[` + l + `]}]` }
 	for rules, says := range map[string]string{
+		limit(`{"of":"sum(amount)","most":5000,"window":"calendar_day","past":"asks"}`):                "a sum of money has its currency",
 		`[{"tool":"a","each_call":"sometimes"}]`:                                                       "each_call is runs, or asks",
 		`[{"tool":"a","each_call":"runs"},{"tool":"a","each_call":"asks"}]`:                            "another rule is for it",
 		`[{"tool":"a","each_call":"runs","over":"ask"}]`:                                               "over, title, currency",
 		`[{"tool":"a","each_call":"runs"},{"tool":"b","over":"ask"}]`:                                  "each_call is runs, or asks",
 		`[{"tool":"a","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]}}]`: "on no other",
 		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"window":"each","past":"asks"}]}]`: "every purchase asks the owner",
-		`[{"tool":"browse_pay","each_call":"runs"}]`:                                                                   "checkout pay's rule",
-		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["cash"],"categories":["x"]}}]`:  "ways are the ones",
-		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                "a limit is {of, most",
-		limit(`{"of":"amount","most":3,"window":"each","past":"asks"}`):                                                "of is count, or sum",
-		limit(`{"of":"count","most":0,"window":"calendar_day","past":"asks"}`):                                         "each_call is asks, with no limit",
-		limit(`{"of":"count","most":3,"window":"call","past":"asks"}`):                                                 "window is each",
-		limit(`{"of":"count","most":3,"window":"calendar_day","past":"ask"}`):                                          "past is asks or refused",
-		limit(`{"of":"sum(amount)","most":3,"window":"each","past":"asks","with":[{"tool":"invoice"}]}`):               "a total over a time that several tools share",
-		limit(`{"of":"sum(amount)","most":3,"window":"calendar_day","past":"asks","with":[{"tool":"invoice"}]}`):       "names other rules of this notice",
-		limit(`{"of":"sum(amount)","most":3,"window":"calendar_day","past":"asks","with":[{"tool":"refund_charge"}]}`): "names other rules of this notice",
+		`[{"tool":"browse_pay","each_call":"runs"}]`:                                                                                    "checkout pay's rule",
+		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["cash"],"categories":["x"]}}]`:                   "ways are the ones",
+		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                                 "a limit is {of, most",
+		limit(`{"of":"amount","most":3,"window":"each","past":"asks"}`):                                                                 "of is count, or sum",
+		limit(`{"of":"count","most":0,"window":"calendar_day","past":"asks"}`):                                                          "each_call is asks, with no limit",
+		limit(`{"of":"count","most":3,"window":"call","past":"asks"}`):                                                                  "window is each",
+		limit(`{"of":"count","most":3,"window":"calendar_day","past":"ask"}`):                                                           "past is asks or refused",
+		limit(`{"of":"sum(amount)","most":3,"currency":"EUR","window":"each","past":"asks","with":[{"tool":"invoice"}]}`):               "a total over a time that several tools share",
+		limit(`{"of":"sum(amount)","most":3,"currency":"EUR","window":"calendar_day","past":"asks","with":[{"tool":"invoice"}]}`):       "names other rules of this notice",
+		limit(`{"of":"sum(amount)","most":3,"currency":"EUR","window":"calendar_day","past":"asks","with":[{"tool":"refund_charge"}]}`): "names other rules of this notice",
 	} {
 		if said, ok := shownRules(t, rules); ok || !strings.Contains(said, says) {
 			t.Errorf("%s\n shown %v: %s\n want %q", rules, ok, said, says)
@@ -101,5 +102,28 @@ func TestALimitsWindowsAreKIFFs(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("the schema offers %v, KIFF has %v", got, want)
+	}
+}
+
+// A sum that's no money says so once, and is recorded with no currency, as KIFF and tafs cloud read it; a checkout pay's figure
+// is in its purchase's currency, and isn't asked for one of its own.
+func TestASumThatIsNoMoneySaysSo(t *testing.T) {
+	for rules, want := range map[string]string{
+		`[{"tool":"log_time","each_call":"runs","limits":[{"of":"sum(hours)","most":8,"currency":"none","window":"calendar_day","past":"asks"}]}]`:                                                               `{"of":"sum(hours)","most":8,"past":"asks","window":"calendar_day"}`,
+		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["shop_page"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"window":"each","past":"refused"}]}]`: `{"of":"sum(total)","most":3000,"past":"refused","window":"each"}`,
+	} {
+		said, ok := shownRules(t, rules)
+		if !ok {
+			t.Fatal(said)
+		}
+		var got struct {
+			Rules []struct{ Limits []json.RawMessage }
+		}
+		if err := json.Unmarshal([]byte(said), &got); err != nil {
+			t.Fatal(err)
+		}
+		if string(got.Rules[0].Limits[0]) != want {
+			t.Errorf("recorded %s, want %s", got.Rules[0].Limits[0], want)
+		}
 	}
 }

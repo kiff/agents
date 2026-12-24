@@ -626,7 +626,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"limits":{"type":"array","minItems":1,"maxItems":` + strconv.Itoa(MaxRuleLimits) + `,"description":"only figures the owner gave or said yes to: none is needed, and a job is never held up for a number","items":{"type":"object","properties":{` +
 			`"of":{"type":"string","description":"count, or sum(<the tool's own argument>) such as sum(amount); sum(total) for a checkout pay"},` +
 			`"most":{"type":"integer","minimum":1,"description":"in the argument's own units, as the call sends it: with amount_scale 2, 50.00 is 5000; with scale 0, 50"},` +
-			`"currency":{"type":"string","description":"of an amount: its ISO 4217 code (EUR)"},` +
+			`"currency":{"type":"string","description":"of a sum, always: the ISO 4217 code of the tool's amount (EUR), or none for a sum that isn't money"},` +
 			`"window":{"type":"string","enum":["each","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime"],"description":"each: one call. Else a total: rolling_7d is a week (any 7 days), lifetime is in all"},` +
 			`"past":{"type":"string","enum":["asks","refused"],"description":"what happens to a call past it: up to 50 alone, above that ask me, never more than 200 a day is two limits, one asks and one refused"},` +
 			`"per":{"type":"string","description":"counted apart for each value of this argument (one reminder a week for each invoice: per invoice_id)"},` +
@@ -850,6 +850,7 @@ func Parse(input json.RawMessage) (Component, error) {
 	if err := c.check(); err != nil {
 		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
 	}
+	noMoney(c.Rules)
 	return c, nil
 }
 

@@ -32,12 +32,26 @@ const (
 	pastAsks    = "asks"
 	pastRefused = "refused"
 	eachCall    = "each"
+	// noCurrency is the currency of a sum that's no money (hours, pieces): said once, so that a sum whose currency was
+	// forgotten is asked for here, before the owner reads the rules, and not by KIFF after they did.
+	noCurrency = "none"
 )
 
 // CardShape says whether rules are in the shape KIFF writes Cards from. The one before it (over, and limits by quantity) is
 // read for the conversations that showed one.
 func CardShape(rules []Rule) bool {
 	return slices.ContainsFunc(rules, func(r Rule) bool { return r.EachCall != "" })
+}
+
+// noMoney leaves out of rules the currency of a sum that has none: KIFF and tafs cloud read a limit with no currency.
+func noMoney(rules []Rule) {
+	for _, r := range rules {
+		for j := range r.Limits {
+			if r.Limits[j].Currency == noCurrency {
+				r.Limits[j].Currency = ""
+			}
+		}
+	}
 }
 
 // checkCardRules is the first thing wrong with the shape of a notice's rules, and how to write it.
@@ -85,7 +99,9 @@ func checkCardRules(rules []Rule) error {
 				return fmt.Errorf("%s: past is asks or refused, what happens to a call past it", at)
 			case l.Per != "" && !perPattern.MatchString(l.Per):
 				return fmt.Errorf("%s: per is the argument each item is counted by", at)
-			case l.Currency != "" && !currencyCode.MatchString(l.Currency):
+			case l.Of != "count" && l.Currency == "" && r.Purchase == nil:
+				return fmt.Errorf("%s: a sum of money has its currency, the one the tool's amount is in (EUR); a sum of anything else, currency none. The owner hasn't seen this notice: show it again with it", at)
+			case l.Currency != "" && l.Currency != noCurrency && !currencyCode.MatchString(l.Currency):
 				return fmt.Errorf("%s: currency is the ISO 4217 code of the amount (EUR)", at)
 			case len(l.With) > 0 && l.Window == eachCall:
 				return fmt.Errorf("%s: with is for a total over a time that several tools share; each is one call of one tool", at)
