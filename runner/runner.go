@@ -30,6 +30,7 @@ import (
 	"github.com/kiff/agents/server"
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/show"
 	"github.com/kiff/agents/usage"
 )
 
@@ -956,12 +957,13 @@ func ResumedOutcome(res tool.Result) tool.Result {
 
 // NoAnswer is a card's result when it stopped waiting (run.CardWait) with
 // no answer.
-const NoAnswer = "The owner didn't answer this card. Don't assume an answer: ask again only if it's still needed."
+const NoAnswer = "The owner didn't answer this card: that's neither a yes nor a no, and nothing was approved by it. Don't assume an answer: ask again only if it's still needed."
 
 // CardResult is a card's answer as the show call's result: what the owner
-// chose, as recorded on the run (run.AnswerCard), or NoAnswer. For an
-// event's requirement, it is the event's payload as the call's result, or
-// TimedOut when the wait ran out with no event.
+// chose, as recorded on the run (run.AnswerCard), with what it means
+// (show.WithMeans), or NoAnswer. For an event's requirement, it is the
+// event's payload as the call's result, or TimedOut when the wait ran out
+// with no event.
 func CardResult(q run.Requirement) agent.ToolResultBody {
 	if q.Event() {
 		return waitResult(q)
@@ -979,7 +981,7 @@ func CardResult(q run.Requirement) agent.ToolResultBody {
 		}
 		return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: agent.SetAside}}
 	}
-	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: string(q.Result)}}
+	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: show.WithMeans(q.Input, q.Result)}}
 }
 
 // waitResult is an event's requirement as the call's result: the event's

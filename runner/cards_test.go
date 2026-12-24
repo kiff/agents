@@ -77,6 +77,56 @@ func TestACardWaitsForItsAnswerAsData(t *testing.T) {
 	}
 }
 
+// The owner's no to an approval goes back to the model with what it means, and
+// is kept as they gave it; a later run in the chat reads what it means too:
+// given the bare word, the model showed the same approval again at once.
+func TestANoToAnApprovalSaysWhatItMeans(t *testing.T) {
+	card := `{"type":"approval","id":"connect-mail","grant":"grt_1"}`
+	f := newFixture(t, use("s1", "show", card), say("It's on the card."), say("What would you change?"), say("Hello."))
+	f.extra = append(f.extra, show.New())
+	r := f.start(server.Start{Input: "Read my mail."})
+	got, err := f.r.Execute(ctx, "t1", r.ID, nil)
+	if err != nil || got.Status != run.Paused || len(got.Requirements) != 1 {
+		t.Fatalf("ran to %s with %+v, %v; want paused on the card", got.Status, got.Requirements, err)
+	}
+	answered, err := show.Answer(show.Component{Type: "approval", ID: "connect-mail", Grant: "grt_1"}, json.RawMessage(`"declined"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := json.Marshal(answered)
+	if string(kept) != `{"answer":"declined","words":"Declined"}` {
+		t.Fatalf("the run keeps %s", kept)
+	}
+	if _, err := run.AnswerCard(ctx, f.runs, "t1", r.ID, got.Requirements[0].CallID, kept, f.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed {
+		t.Fatalf("went on to %s, %v", got.Status, err)
+	}
+	means := show.Means("approval", json.RawMessage(`"declined"`))
+	if means == "" {
+		t.Fatal("a no means nothing")
+	}
+	reqs := f.model.requests()
+	last := reqs[len(reqs)-1].Messages
+	var read struct {
+		show.Answered
+		Means string `json:"means"`
+	}
+	if res := last[len(last)-1].Blocks[0]; json.Unmarshal([]byte(res.Result), &read) != nil || string(read.Answer) != `"declined"` || read.Means != means {
+		t.Fatalf("the model read %s", res.Result)
+	}
+
+	next := f.start(server.Start{Session: r.Session, Input: "hi"})
+	if _, err := f.r.Execute(ctx, "t1", next.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs = f.model.requests()
+	if h := texts(reqs[len(reqs)-1].Messages); !slices.Contains(h, "assistant: "+agent.AnsweredMark+" approval connect-mail: Declined ("+means+")") {
+		t.Fatalf("the next run read %q", h)
+	}
+}
+
 // A card nobody answers stops waiting after run.CardWait: the run goes on
 // with no answer, and never assumes one.
 func TestAnUnansweredCardStopsWaiting(t *testing.T) {

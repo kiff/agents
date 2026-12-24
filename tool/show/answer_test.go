@@ -231,30 +231,10 @@ func TestAQuestionsAnswerIsThePersonsOwnWords(t *testing.T) {
 // it is taken, and nothing else is. 23 Dec: tafs cloud put a sentence after "approved", its own test's stand-in took it, and
 // here it was refused, so the person's yes was lost.
 func TestTheAnswersTakenAreTheListTafsCloudSends(t *testing.T) {
-	b, err := os.ReadFile("testdata/card-answers.json")
-	if err != nil {
-		t.Fatal(err)
+	types, whyMax := cardAnswers(t)
+	if whyMax != show.MaxOwn {
+		t.Fatalf("the list's room for a reason is %d, and here it's %d", whyMax, show.MaxOwn)
 	}
-	type answers struct {
-		Alone   []string `json:"alone"`
-		WithWhy []string `json:"with_why"`
-	}
-	var list struct {
-		About    string  `json:"about"`
-		WhyMax   int     `json:"why_max"`
-		Approval answers `json:"approval"`
-		SignIn   answers `json:"sign_in"`
-		Drive    answers `json:"drive"`
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&list); err != nil {
-		t.Fatal(err)
-	}
-	if list.WhyMax != show.MaxOwn {
-		t.Fatalf("the list's room for a reason is %d, and here it's %d", list.WhyMax, show.MaxOwn)
-	}
-	types := map[string]answers{"approval": list.Approval, "sign_in": list.SignIn, "drive": list.Drive}
 	takes := func(card, answer string) bool {
 		raw, _ := json.Marshal(answer)
 		_, err := show.Answer(show.Component{Type: card}, raw)
@@ -275,9 +255,37 @@ func TestTheAnswersTakenAreTheListTafsCloudSends(t *testing.T) {
 		}
 		for _, w := range everyWhy {
 			on := slices.Contains(a.WithWhy, w)
-			if takes(card, w+" "+strings.Repeat("é", list.WhyMax)) != on || takes(card, w+" "+strings.Repeat("é", list.WhyMax+1)) || takes(card, w) {
+			if takes(card, w+" "+strings.Repeat("é", whyMax)) != on || takes(card, w+" "+strings.Repeat("é", whyMax+1)) || takes(card, w) {
 				t.Errorf("%s: %q isn't taken as the list says", card, w)
 			}
 		}
 	}
+}
+
+// answers are a card type's in testdata/card-answers.json.
+type answers struct {
+	Alone   []string `json:"alone"`
+	WithWhy []string `json:"with_why"`
+}
+
+// cardAnswers is testdata/card-answers.json: each type's answers, and the most characters a reason takes.
+func cardAnswers(t *testing.T) (map[string]answers, int) {
+	t.Helper()
+	b, err := os.ReadFile("testdata/card-answers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		About    string  `json:"about"`
+		WhyMax   int     `json:"why_max"`
+		Approval answers `json:"approval"`
+		SignIn   answers `json:"sign_in"`
+		Drive    answers `json:"drive"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]answers{"approval": list.Approval, "sign_in": list.SignIn, "drive": list.Drive}, list.WhyMax
 }
