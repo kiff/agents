@@ -101,7 +101,7 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 			return tool.Result{Text: string(b) + fmt.Sprintf("\nKIFF will ask before every call of %s, though the notice says it runs: money runs by itself only inside a total over a time that the owner gave, and what KIFF doesn't know, or can't be undone, only inside a count. "+
 				"Show no approval yet. Show notice %q again under the same id, with each_call asks there and saying so, or with a total the owner gives you, then submit it again.", strings.Join(asks, ", "), id)}, nil
 		}
-		text := string(b) + t.next(ctx, d, nil, len(connects) > 0)
+		text := string(b) + onEach(rules, actions) + t.next(ctx, d, nil, len(connects) > 0)
 		if !d.Revision {
 			text += conns.left
 		}
@@ -166,6 +166,27 @@ func actionsFor(rules []rule, grants []tool.GrantTools) (out []action, bare []st
 		}
 	}
 	return out, bare
+}
+
+// onEach names, for Coach, each rule that says no connection and covers its tool on more than one. KIFF's lines name every one,
+// so the owner signs what they read. This is for the owner who said one, and whose notice didn't.
+func onEach(rules []rule, actions []action) string {
+	var said []string
+	for _, r := range rules {
+		var on []string
+		for _, a := range actions {
+			if r.On == "" && a.Tool == r.Tool && !slices.Contains(on, strconv.Quote(a.On)) {
+				on = append(on, strconv.Quote(a.On))
+			}
+		}
+		if len(on) > 1 {
+			said = append(said, r.Tool+" on "+strings.Join(on, " and "))
+		}
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	return "\nOne rule covers " + strings.Join(said, "; ") + ". That's right where the owner meant each of them. Where they said one, show the notice again with on, that connection's title, before any approval."
 }
 
 var numbered = regexp.MustCompile(`^\d{0,2}$`)

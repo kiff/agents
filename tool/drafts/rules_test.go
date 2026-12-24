@@ -183,3 +183,28 @@ func TestATafWithNoAppIsDraftedFromItsNotice(t *testing.T) {
 		t.Errorf("a rule for its own list: %+v %v", r, sent)
 	}
 }
+
+// Where a taf has a tool on two connections, a rule that says none covers both, and Coach is told so: an owner who said one
+// shop would else read two on their approval. A rule that says which, and a tool on one connection, are said nothing of.
+func TestARuleForTwoConnectionsIsSaidToCoach(t *testing.T) {
+	two := lists{all: append([]tool.GrantTools{{ID: "grt_Z9a8b", Vendor: "Stripe", Title: "Stripe · Second Shop", Status: "connected", Names: []string{"read_charge_z9a8"},
+		Tools: []tool.GrantTool{{Tool: "read_charge", Name: "read_charge_z9a8"}}}}, stripe.all...)}
+	for _, tc := range []struct {
+		name, rules string
+		grants      lists
+		said        bool
+	}{
+		{"none said, on two", agreed, two, true},
+		{"none said, on one", agreed, stripe, false},
+		{"which is said", `[{"tool":"refund_charge","each_call":"runs"},{"tool":"read_charge","on":"Stripe · Demo Shop","each_call":"runs"}]`, two, false},
+	} {
+		tl, _ := kiffSays(t, tc.grants, 201, taken)
+		r, err := tl.Call(chat("rules-1", tc.rules), json.RawMessage(submitNotice))
+		if err != nil || r.IsError {
+			t.Fatalf("%s: %+v %v", tc.name, r, err)
+		}
+		if got := strings.Contains(r.Text, `One rule covers read_charge on "Stripe · Second Shop" and "Stripe · Demo Shop".`); got != tc.said || !tc.said && strings.Contains(r.Text, "One rule covers") {
+			t.Errorf("%s: the model read %s", tc.name, r.Text)
+		}
+	}
+}
