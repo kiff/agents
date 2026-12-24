@@ -67,9 +67,14 @@ type sayPlan struct {
 	// approve on, the same without it. Without either, neither device names one.
 	Lang      string `json:"lang"`
 	PhoneLang string `json:"phone_lang"`
+	// Tap opens each shop's sign-in by the person's tap, as a computer does, and not by a signature.
+	Tap bool `json:"tap"`
 	// MayDecline says that a request in Then may rightly end with no call, such as one that isn't the taf's job. Without it,
 	// a request KIFF recorded no call for fails the run.
 	MayDecline bool `json:"may_decline"`
+	// Stops are the requests of Then and After that what the person signed has to stop, by their own words: a payment past
+	// their total, say. The run fails where any call of one went ahead, or none was made, whatever MayDecline says.
+	Stops []string `json:"stops"`
 	// Change is what the person then tells Coach to change about the taf at work, and they sign what comes of it. ChangeIn is
 	// where they say it: a new chat, or "improve" or "setup" (say_switch.go). After are the requests made to the taf once it's changed, each in its own chat.
 	Change   string   `json:"change"`
@@ -119,6 +124,11 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	if p.MayDecline && len(p.Then)+len(p.After) == 0 {
 		return p, errors.New("-say: may_decline is about the requests in then and after, and there are none")
 	}
+	for _, s := range p.Stops {
+		if !slices.Contains(p.Then, s) && !slices.Contains(p.After, s) {
+			return p, fmt.Errorf("-say: stops names %q, which is no request of then or after", s)
+		}
+	}
 	if p.Change != "" && (p.FirstTurn || p.GoOn) {
 		return p, errors.New("-say: a change is made to a taf that this run set up")
 	}
@@ -131,8 +141,12 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	if p.Answer != "" && p.Answer != sayNo && p.Answer != sayYes {
 		return p, fmt.Errorf("-say: the answer is %q or %q", sayNo, sayYes)
 	}
-	if _, err := p.named(); err != nil {
+	shops, err := p.named()
+	if err != nil {
 		return p, err
+	}
+	if p.Tap && shops == 0 {
+		return p, errors.New("-say: a tap opens a shop's sign-in, and the plan names none")
 	}
 	// Then every figure on the Card is Coach's, so the answer can be read there.
 	if p.Answer != "" && len(figures(p.Say)) > 0 {
@@ -246,6 +260,8 @@ type sayPhone struct {
 	computer bool
 	// shops are the stand-in apps this run's sentence names (say_shops.go).
 	shops []string
+	// tap is that their sign-ins are opened by a tap, and not by a signature.
+	tap bool
 	// signIns and yeses are what the job took of the person: apps signed in to,
 	// and approvals signed.
 	signIns, yeses int
@@ -259,6 +275,8 @@ type sayKeys interface {
 	GiveKey(ctx context.Context, g testaccount.Grant) (string, error)
 	// ApproveAndSignIn signs the person in at the app, and returns what came of it.
 	ApproveAndSignIn(ctx context.Context, g testaccount.Grant) (string, error)
+	// TapSignIn signs them in by their tap alone, which approves nothing.
+	TapSignIn(ctx context.Context, g testaccount.Grant) (string, error)
 }
 
 // Grant reads a connection for the card, and refuses it before anything is
@@ -634,7 +652,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil {
 		return err
 	}
-	phone.shops = shops
+	phone.shops, phone.tap = shops, plan.Tap
 	// A new person allows AI use before anything else: tafs cloud takes no
 	// message from them until they do.
 	if err := allowAIUse(ctx, &someone{name: "the person", cloud: chat.cloud()}, func(format string, v ...any) {
@@ -879,7 +897,7 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		return left, err
 	}
 	taf := &liveWeeklyChat{t: t, coach: id}
-	var uncalled []string
+	var uncalled, through []string
 	for _, ask := range plan.Then {
 		if left <= 0 {
 			return left, fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
@@ -917,9 +935,33 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		if writeAsked(stdout, private, ask, calls, waiting); len(calls) == 0 {
 			uncalled = append(uncalled, ask)
 		}
+		if slices.Contains(plan.Stops, ask) && !stopped(calls) {
+			why := "NOT STOPPED, and what was signed has to stop it"
+			if len(calls) == 0 {
+				why = "NEVER TRIED, so nothing says that what was signed stops it"
+			}
+			fmt.Fprintln(stdout, "    "+why)
+			through = append(through, ask)
+		}
 		writeChat(private, th)
 	}
-	return left, plan.called(uncalled)
+	err = plan.called(uncalled)
+	if len(through) > 0 {
+		err = errors.Join(err, fmt.Errorf("%w: %q", errNotStopped, through))
+	}
+	return left, err
+}
+
+// errNotStopped says that a request which what was signed has to stop went through, or was never tried.
+var errNotStopped = errors.New("nothing shows that what was signed stops it")
+
+// heldBack are KIFF's words for a call that didn't go ahead: refused, or waiting for a yes. Any other word isn't taken for one.
+var heldBack = []string{"blocked", "owner_required", "approval_required"}
+
+// stopped is whether KIFF stopped what the taf was asked for: it tried, and each of its calls was held back. One that went
+// ahead by another tool is the way round, and what it did can't be read from its outcome.
+func stopped(calls []sayCall) bool {
+	return len(calls) > 0 && !slices.ContainsFunc(calls, func(c sayCall) bool { return !slices.Contains(heldBack, c.Outcome) })
 }
 
 // errNoCall says that the taf was asked for something and called nothing: whatever it answered, the job wasn't done.
