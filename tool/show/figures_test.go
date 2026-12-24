@@ -84,3 +84,21 @@ func TestALimitGivenInWordsKeepsThem(t *testing.T) {
 		t.Errorf("too many words of theirs: %v %s", r.IsError, r.Text)
 	}
 }
+
+// A limit the agent proposed is from no words of the owner's: sent with a quote of theirs, it keeps none, also where the
+// same number happens to stand in what they typed and the mark comes off.
+func TestAProposedLimitKeepsNoWordsOfTheOwners(t *testing.T) {
+	for typed, marked := range map[string]bool{"Never look more than three times a day": true, "I send 5 invoices. Never look more than three times a day": false} {
+		ctx := tool.WithTyped(context.Background(), func() string { return typed })
+		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Reads mails","rules":[{"tool":"list_mails","each_call":"runs","limits":[`+
+			`{"of":"count","most":5,"window":"calendar_day","past":"refused","suggested":true,"asked":"never look more than three times a day"}]}]}`))
+		if err != nil || r.IsError {
+			t.Fatalf("%q: %v %s", typed, err, r.Text)
+		}
+		var c Component
+		_ = json.Unmarshal(r.Component, &c)
+		if l := c.Rules[0].Limits[0]; l.Asked != "" || l.Suggested != marked {
+			t.Errorf("%q: %+v", typed, l)
+		}
+	}
+}
