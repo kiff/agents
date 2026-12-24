@@ -75,7 +75,7 @@ func (p sayPlan) at(shops []string) sayPlan {
 		return out
 	}
 	p.Say, p.Fact, p.Then, p.Coach = r.Replace(p.Say), r.Replace(p.Fact), each(p.Then), each(p.Coach)
-	p.Change, p.After, p.Stops = r.Replace(p.Change), each(p.After), each(p.Stops)
+	p.Change, p.After, p.Stops, p.Quick = r.Replace(p.Change), each(p.After), each(p.Stops), r.Replace(p.Quick)
 	return p
 }
 

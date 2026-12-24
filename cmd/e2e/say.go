@@ -682,6 +682,11 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if started {
 		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
 	}
+	if !plan.GoOn {
+		if err := setCoachAside(ctx, chat.cloud(), stdout); err != nil {
+			return err
+		}
+	}
 	// A run that was cut off may have left them.
 	if err := takeCoachTools(ctx, t.kiff, stdout); err != nil {
 		return err
