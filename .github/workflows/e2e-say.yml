@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       plan:
-        description: 'JSON: {"say": "the sentence", "fact": "what Coach may be told, with no figure the sentence lacks", "then": ["a request to the taf"], "coach": ["a question to Coach after it"], "no": "what they want instead, said once they have declined the first approval card", "may_decline": true if a request may rightly end with no call, "change": "what they then have Coach change about the taf", "after": ["a request to the changed taf"]}'
+        description: 'JSON: {"say": "the sentence", "fact": "what Coach may be told, with no figure the sentence lacks", "then": ["a request to the taf"], "coach": ["a question to Coach after it"], "no": "what they want instead, said once they have declined the first approval card", "may_decline": true if a request may rightly end with no call, "change": "what they then have Coach change about the taf", "after": ["a request to the changed taf"], "quick": "a second line, written while Coach is at work on the first", "quick_after": the seconds between the two, 2 without it, "quick_photo": true to send a photo with it}'
         type: string
         required: true
 permissions:

@@ -75,6 +75,11 @@ type sayPlan struct {
 	Change   string   `json:"change"`
 	ChangeIn string   `json:"change_in"`
 	After    []string `json:"after"`
+	// Quick is what the person writes right after Say, QuickAfter seconds later (two without it), with a photo when
+	// QuickPhoto: Coach is still at work on the first, and one Coach has to read both (say_quick.go).
+	Quick      string `json:"quick"`
+	QuickAfter int    `json:"quick_after"`
+	QuickPhoto bool   `json:"quick_photo"`
 }
 
 // chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
@@ -115,6 +120,9 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if p.FirstTurn && (len(p.Then) > 0 || len(p.Coach) > 0 || p.Start || p.Yes || p.GoOn || p.Answer != "" || p.No != "") {
 		return p, errors.New("-say: a run that ends at Coach's first answer has nothing after it")
+	}
+	if err := p.quickOK(); err != nil {
+		return p, err
 	}
 	if p.MayDecline && len(p.Then)+len(p.After) == 0 {
 		return p, errors.New("-say: may_decline is about the requests in then and after, and there are none")
@@ -622,6 +630,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		return err
 	}
 	t.cfg.zone, t.cfg.lang = plan.Zone, plan.Lang
+	chat.quick = plan.quickLine(stdout)
 	// The test stack's phone approves with its second key, as the app does.
 	owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
 	if err != nil {
