@@ -244,6 +244,19 @@ func TestAStartThatFailsLetsItsMoneyGo(t *testing.T) {
 	if err := start(server.Start{}); err != nil || len(gone) != 1 {
 		t.Fatalf("a run that starts: %v, let go %v", err, gone)
 	}
+	// Another message of the chat was first: its caller lets it go, once this one went into that run.
+	r := f.start(server.Start{Input: "one", InChat: true})
+	var taken *server.ChatTaken
+	if err := start(server.Start{ID: "message-2", Session: r.Session, InChat: true}); !errors.As(err, &taken) || !errors.Is(err, run.ErrChatRun) || len(gone) != 1 {
+		t.Fatalf("a chat with a run it didn't read: %v, let go %v", err, gone)
+	}
+	taken.LetGo()
+	if len(gone) != 2 || gone[1] != "message-2" {
+		t.Fatalf("let go %v", gone)
+	}
+	if err := start(server.Start{ID: "message-3", Session: r.Session, InChat: true, ChatRun: r.ID}); err != nil {
+		t.Fatalf("over the run it read: %v", err)
+	}
 }
 
 // noCreate is runs that can't be stored.

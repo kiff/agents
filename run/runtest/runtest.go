@@ -67,6 +67,7 @@ func Run(t *testing.T, newRuns func(t *testing.T, now func() time.Time) run.Runs
 		{"TenantsAreApart", tenantsAreApart},
 		{"DeleteAgentLeavesNothing", deleteAgentLeavesNothing},
 		{"ActiveRunsAreCounted", activeRunsAreCounted},
+		{"AChatHasOneRunOfItsPersonsMessages", aChatHasOneRun},
 	}
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) {
@@ -109,6 +110,57 @@ func get(t *testing.T, s run.Runs, r run.Run) run.Run {
 	got, err := s.Get(ctx, r.Tenant, r.ID)
 	check(t, err)
 	return got
+}
+
+// Of messages at once in a chat, one is stored and the others are told; the next is stored over the run it read, and never
+// over one it didn't. A chat is one tenant's, a run's plain Create leaves it alone, and a deleted run leaves no trace of it.
+func aChatHasOneRun(t *testing.T, s run.Runs, c *clock) {
+	chatRun := func(tenant, session, want string) {
+		t.Helper()
+		if got, err := s.ChatRun(ctx, tenant, session); err != nil || got != want {
+			t.Fatalf("%s's %s has run %q, %v; want %q", tenant, session, got, err, want)
+		}
+	}
+	message := func() run.Run { return run.New("t1", "refunds", "s1", run.ByOwner, "go", c.now()) }
+	created(t, s, c, "t1", "refunds")
+	chatRun("t1", "s1", "")
+	runs := make([]run.Run, 5)
+	errs := make([]error, len(runs))
+	var all sync.WaitGroup
+	for i := range runs {
+		runs[i] = message()
+		all.Go(func() { errs[i] = s.CreateInChat(ctx, runs[i], "") })
+	}
+	all.Wait()
+	first := -1
+	for i, err := range errs {
+		_, gerr := s.Get(ctx, "t1", runs[i].ID)
+		switch {
+		case err == nil && first < 0 && gerr == nil:
+			first = i
+		case !errors.Is(err, run.ErrChatRun) || !errors.Is(gerr, run.ErrNotFound):
+			t.Fatalf("message %d: %v, and its run read: %v; one is stored, the others told and not stored", i, err, gerr)
+		}
+	}
+	if first < 0 {
+		t.Fatal("none was stored")
+	}
+	chatRun("t1", "s1", runs[first].ID)
+	chatRun("t2", "s1", "")
+	chatRun("t1", "s2", "")
+	next := message()
+	if err := s.CreateInChat(ctx, next, "another"); !errors.Is(err, run.ErrChatRun) {
+		t.Fatalf("over a run it didn't read: %v", err)
+	}
+	check(t, s.CreateInChat(ctx, next, runs[first].ID))
+	chatRun("t1", "s1", next.ID)
+	if err := s.CreateInChat(ctx, next, next.ID); !errors.Is(err, run.ErrExists) {
+		t.Fatalf("the same run again: %v", err)
+	}
+	check(t, s.Delete(ctx, "t1", runs[first].ID))
+	chatRun("t1", "s1", next.ID) // a later message's stays
+	check(t, s.Delete(ctx, "t1", next.ID))
+	chatRun("t1", "s1", "")
 }
 
 // claimed is a run claimed by invocation "i1", whose deadline is 15 minutes on.

@@ -37,8 +37,10 @@ import (
 // stores the run and its session, and an Execute that records what it does
 // and answers "done".
 type runner struct {
-	runs  *memory.Runs
-	store *memory.Store
+	inChat run.Runs // where a chat's run is stored, when a test has something come between
+	letGo  []string // named starts whose place another message took (server.ChatTaken)
+	runs   *memory.Runs
+	store  *memory.Store
 
 	mu        sync.Mutex
 	starts    []server.Start
@@ -88,6 +90,18 @@ func (rr *runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		if got, err := rr.runs.Get(ctx, s.Tenant, s.ID); err == nil {
 			return got, run.ErrExists
 		}
+	}
+	if s.InChat { // the contract: stored only while the chat's run is the one the caller read
+		var runs run.Runs = rr.runs
+		if rr.inChat != nil {
+			runs = rr.inChat
+		}
+		if err := runs.CreateInChat(ctx, r, s.ChatRun); errors.Is(err, run.ErrChatRun) && s.ID != "" {
+			return run.Run{}, &server.ChatTaken{LetGo: func() { rr.mu.Lock(); defer rr.mu.Unlock(); rr.letGo = append(rr.letGo, s.ID) }}
+		} else if err != nil {
+			return run.Run{}, err
+		}
+		return r, nil
 	}
 	return r, rr.runs.Create(ctx, r)
 }

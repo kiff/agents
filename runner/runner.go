@@ -322,16 +322,22 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		}
 	}
 	stored := false
+	letGo := func() {
+		if plan.RunMicroUSD <= 0 || rn.Unstarted == nil {
+			return
+		}
+		now := rn.now().UTC()
+		r := run.Run{ID: id, Tenant: s.Tenant, Agent: s.Agent, Trigger: s.Trigger, Requester: s.Requester, Status: run.Cancelled, Created: now, Updated: now, Plan: plan}
+		if err := rn.Unstarted(context.WithoutCancel(ctx), r); err != nil && rn.Log != nil {
+			rn.Log.Warn("what KIFF holds for a run that didn't start wasn't let go", logsafe.Attr(err))
+		}
+	}
 	defer func() {
 		// Never stored, so it reports nothing: what KIFF holds for it is let go here.
 		// A named start isn't: its next delivery asks under the same name, and keeps
 		// the one hold.
-		if !stored && plan.RunMicroUSD > 0 && s.ID == "" && rn.Unstarted != nil {
-			now := rn.now().UTC()
-			r := run.Run{ID: id, Tenant: s.Tenant, Agent: s.Agent, Trigger: s.Trigger, Requester: s.Requester, Status: run.Cancelled, Created: now, Updated: now, Plan: plan}
-			if err := rn.Unstarted(context.WithoutCancel(ctx), r); err != nil && rn.Log != nil {
-				rn.Log.Warn("what KIFF holds for a run that didn't start wasn't let go", logsafe.Attr(err))
-			}
+		if !stored && s.ID == "" {
+			letGo()
 		}
 	}()
 	opened := false // a session Start opens is removed again if the run can't be stored
@@ -393,7 +399,11 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		r.Draft = s.Draft
 	}
 	r.ID = id
-	if err := rn.Runs.Create(ctx, r); err != nil {
+	create := rn.Runs.Create
+	if s.InChat {
+		create = func(ctx context.Context, r run.Run) error { return rn.Runs.CreateInChat(ctx, r, s.ChatRun) }
+	}
+	if err := create(ctx, r); err != nil {
 		if opened {
 			if derr := rn.Sessions.Delete(context.WithoutCancel(ctx), s.Tenant, s.Session); derr != nil {
 				err = errors.Join(err, fmt.Errorf("runner: removing the session it opened: %w", derr))
@@ -403,6 +413,10 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			if stored, gerr := rn.Runs.Get(ctx, s.Tenant, s.ID); gerr == nil {
 				return stored, err
 			}
+		}
+		if errors.Is(err, run.ErrChatRun) && s.ID != "" {
+			// The message may join the run that was first, and then this one never comes: its caller says so.
+			err = &server.ChatTaken{LetGo: letGo}
 		}
 		return run.Run{}, err
 	}
