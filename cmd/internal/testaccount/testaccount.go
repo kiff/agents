@@ -310,8 +310,8 @@ type Grant struct {
 		What string `json:"what"`
 	} `json:"events"`
 	Raw json.RawMessage `json:"-"`
-	// unsignable is why the phone won't sign its digest, and words the language of the words that digest covers (checked).
-	unsignable, words string
+	// signs is the digest the phone made itself, words the language of the words it covers, and unsignable why there's none (checked).
+	signs, words, unsignable string
 }
 
 // MaxAnswer bounds an answer the e2e reads.

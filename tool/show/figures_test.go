@@ -34,7 +34,7 @@ func TestAFigureItsOwnerTypedIsntTheAgentsSuggestion(t *testing.T) {
 			t.Errorf("%q: suggested %v, want %v", typed, got, stays)
 		}
 	}
-	if f := figuresIn("1,000 and 99.50, 7. 1 000, 12'500 v2.1.3 " + strings.Repeat("9", 40)); !f[100000] || !f[9950] || !f[700] || !f[1250000] || len(f) > 8 {
+	if f := figuresIn("1,000 and 99.50, 7. 1 000, 12'500 v2.1.3 "+strings.Repeat("9", 40), false); !f[1000000] || !f[99500] || !f[7000] || !f[12500000] || len(f) > 8 {
 		t.Errorf("read %v", f)
 	}
 }
@@ -48,6 +48,7 @@ func TestAFigureIsReadInItsCurrencysUnits(t *testing.T) {
 	}{
 		{"5,000円まで", "JPY", 5000, true}, {"50 a day", "JPY", 5000, false}, {"500000", "JPY", 5000, false},
 		{"100 a day", "KWD", 100000, true}, {"we have 1000 customers", "KWD", 100000, false}, {"99.50", "KWD", 99500, true}, {"99.50", "KWD", 99505, false},
+		{"99.500 a day", "KWD", 99500, true}, {"1,000 a day", "KWD", 1000000, true}, {"99.500", "EUR", 9950, false}, {"99.500", "EUR", 9950000, true},
 	} {
 		rules := []Rule{{Limits: []Limit{{Of: "sum(amount)", Most: &c.most, Currency: c.currency, Suggested: true}}}}
 		if ownFigures(rules, c.typed); rules[0].Limits[0].Suggested == c.own {

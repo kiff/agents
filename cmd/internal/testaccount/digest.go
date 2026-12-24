@@ -25,15 +25,18 @@ func (g Grant) checked(view json.RawMessage) Grant {
 	case made != g.Digest:
 		g.unsignable = "its digest isn't of what planque showed"
 	default:
-		g.words = words
+		g.signs, g.words = g.Digest, words
 	}
 	return g
 }
 
 // Signable is nil when the phone may sign g's digest: it made the same one itself.
 func (g Grant) Signable() error {
-	if g.unsignable != "" {
+	switch {
+	case g.unsignable != "":
 		return errors.New("the phone signs nothing for this connection: " + g.unsignable)
+	case g.signs == "" || g.signs != g.Digest:
+		return errors.New("the phone signs nothing for this connection: it wasn't read from planque's list")
 	}
 	return nil
 }

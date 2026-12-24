@@ -22,7 +22,7 @@ import (
 var jobSheet []byte
 
 // quickLine is a second line, written while Coach is at work on the first. One Coach reads both: tafs cloud says which run
-// the line went into, and any run but the first's is a second Coach in one chat.
+// the line went into, and any run but the first's is a second Coach in one chat. A line with a photo is the exception (write).
 type quickLine struct {
 	text  string
 	after time.Duration
@@ -85,6 +85,14 @@ func (q *quickLine) write(ctx context.Context, c *liveWeeklyChat, session, run s
 	in, _ := a.Body["session"].(string)
 	joined, _ := a.Body["joined"].(bool)
 	fmt.Fprintf(q.out, "  a second line%s, %s after the first: the same chat %t, the same Coach %t, joined %t\n", with, gap, in == session, into != "" && into == run, joined)
+	if q.photo {
+		// A run at work can't take a file: such a line begins a run of its own, which waits for the first to end.
+		if in != session || into == "" || into == run || joined {
+			return errors.New("the line with a photo didn't get a run of its own in the same chat")
+		}
+		fmt.Fprintln(q.out, "  it has a run of its own, as a line with a file does; that it waited for the first isn't read here")
+		return nil
+	}
 	if in != session || into == "" || into != run {
 		if in == session && !joined {
 			return errors.New("the second line began another run of Coach: the first was over, or two are at work in one chat")

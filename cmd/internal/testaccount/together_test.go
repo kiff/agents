@@ -63,7 +63,7 @@ func TestAKeyAndItsCardGoUnderOneSignature(t *testing.T) {
 		}))
 		p := NewPhone(device, planque.URL, "acct", planque.Client())
 		p.ApprovalKey, p.VendorKey, p.Device = approval, "rk_1", "dev_1"
-		got, err := p.GiveKeyWithCard(context.Background(), KIFFPhone(kiff.URL, "s", "acct", device, approval, kiff.Client()), Grant{ID: "g1", Digest: "d1"}, "drf_1", map[string]any{"version": "v1"})
+		got, err := p.GiveKeyWithCard(context.Background(), KIFFPhone(kiff.URL, "s", "acct", device, approval, kiff.Client()), Grant{ID: "g1", Digest: "d1", signs: "d1"}, "drf_1", map[string]any{"version": "v1"})
 		planque.Close()
 		kiff.Close()
 		if err != nil || got != status {

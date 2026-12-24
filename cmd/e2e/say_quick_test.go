@@ -29,6 +29,8 @@ type quickCloud struct {
 	declared map[string]any
 	stored   []byte
 	auth     string // what storage was sent as a sign-in
+	// takesFiles puts a line with a file into the run at work, which can't read it.
+	takesFiles bool
 }
 
 func (q *quickCloud) serve(t *testing.T) *httptest.Server {
@@ -49,6 +51,10 @@ func (q *quickCloud) serve(t *testing.T) *httptest.Server {
 			// A line with no id of its own never joins: tafs cloud begins another run for it.
 			if id, _ := m["client_message_id"].(string); !lineIDShape.MatchString(id) || id == q.lines[0]["client_message_id"] {
 				fmt.Fprintf(w, `{"session":%q,"new_session":false,"run":"run-of-its-own"}`, q.session)
+				return
+			}
+			if m["attachments"] != nil && !q.takesFiles { // a run at work can't take a file
+				fmt.Fprintf(w, `{"session":%q,"new_session":false,"run":"run-after"}`, q.session)
 				return
 			}
 			fmt.Fprintf(w, `{"session":%q,"new_session":false,"run":%q,"joined":true}`, q.session, q.run)
@@ -135,6 +141,18 @@ func TestAPhotoGoesUpBeforeItsLine(t *testing.T) {
 	}
 	if q.auth != "" {
 		t.Error("storage was sent the person's sign-in")
+	}
+}
+
+// A photo said to have joined the run at work was lost there, and one in another chat is out of its person's sight.
+func TestAPhotoWithNoRunOfItsOwnFails(t *testing.T) {
+	for name, q := range map[string]*quickCloud{
+		"it joined":    {run: "run-1", session: "chat-1", put: http.StatusOK, takesFiles: true},
+		"another chat": {run: "run-1", session: "chat-2", put: http.StatusOK},
+	} {
+		if _, _, err := q.start(t, quickLine{text: "It looks like this.", photo: true}); err == nil {
+			t.Errorf("%s: the run went on", name)
+		}
 	}
 }
 

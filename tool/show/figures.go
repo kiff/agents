@@ -10,28 +10,28 @@ import (
 // suggestion, a figure of theirs would be a line that isn't true. Only the figure is compared, in its currency's units;
 // no word of theirs is read. A figure they picked from the agent's options stays marked.
 func ownFigures(rules []Rule, typed string) {
-	var said map[int64]bool
+	said := map[bool]map[int64]bool{} // by whether a figure may have three places
 	for _, r := range rules {
 		for j := range r.Limits {
 			l := &r.Limits[j]
 			if !l.Suggested || l.Most == nil {
 				continue
 			}
-			if said == nil {
-				said = figuresIn(typed)
+			// Said in thousandths, each in its own units: a count is whole, and so is yen; a Kuwaiti dinar has thousandths; most
+			// money has hundredths. Each is read one way: "10000 customers" is no 100 euros, and no 100 dinars.
+			most, three := *l.Most, false
+			switch c := strings.ToUpper(l.Currency); {
+			case c == "" || noHundredths[c]:
+				most *= 1000
+			case thousandths[c]:
+				three = true
+			default:
+				most *= 10
 			}
-			// said is in hundredths, as most money is. A count is whole, and so is yen; a Kuwaiti dinar has thousandths. Each is
-			// read one way: "10000 customers" is no 100 euros, and no 100 dinars.
-			figure, most := *l.Most, *l.Most
-			switch {
-			case l.Currency == "" || noHundredths[strings.ToUpper(l.Currency)]:
-				figure = most * 100
-			case thousandths[strings.ToUpper(l.Currency)]:
-				if figure = most / 10; most%10 != 0 {
-					continue // finer than what's read of their words
-				}
+			if said[three] == nil {
+				said[three] = figuresIn(typed, three)
 			}
-			if said[figure] {
+			if said[three][most] {
 				l.Suggested = false
 			}
 		}
@@ -45,9 +45,10 @@ var noHundredths = map[string]bool{"BIF": true, "CLP": true, "DJF": true, "GNF":
 // thousandths are its currencies with three places.
 var thousandths = map[string]bool{"BHD": true, "IQD": true, "JOD": true, "KWD": true, "LYD": true, "OMR": true, "TND": true}
 
-// figuresIn are the numbers written in text, in hundredths, in any script's digits. A mark before one or two last digits is a
-// decimal one (99.50, 99,5); any other parts thousands (1,000, 1.000, 1 000).
-func figuresIn(text string) map[int64]bool {
+// figuresIn are the numbers written in text, in thousandths, in any script's digits. A mark before one or two last digits is a
+// decimal one (99.50, 99,5); any other parts thousands (1,000, 1.000, 1 000). In a currency with three places, a mark before
+// three last digits is either (99.500, 1,000), so it's read both ways.
+func figuresIn(text string, three bool) map[int64]bool {
 	out := map[int64]bool{}
 	var digits strings.Builder
 	last := -1 // how many digits stood before the last mark
@@ -55,10 +56,16 @@ func figuresIn(text string) map[int64]bool {
 	end := func() {
 		if n := digits.String(); n != "" && len(n) <= 15 {
 			after := len(n) - last
-			if last < 0 || after > 2 {
+			if last < 0 || after > 3 {
 				after = 0
 			}
-			if v, err := strconv.ParseInt(n+strings.Repeat("0", 2-after), 10, 64); err == nil {
+			if after == 3 {
+				if v, err := strconv.ParseInt(n, 10, 64); err == nil && three {
+					out[v] = true
+				}
+				after = 0
+			}
+			if v, err := strconv.ParseInt(n+strings.Repeat("0", 3-after), 10, 64); err == nil {
 				out[v] = true
 			}
 		}

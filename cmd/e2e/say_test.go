@@ -145,6 +145,35 @@ func TestARequestThatHasToStopFailsTheRunWhenItGoesThrough(t *testing.T) {
 	}
 }
 
+// A plan that names what has to stop says that the rest goes through: a card that asks about everything stops what it should,
+// and does nothing for its person.
+func TestARequestThatHasToGoThroughFailsTheRunWhenItsHeld(t *testing.T) {
+	ran, asks := sayCall{Action: "list_payments", Outcome: "allowed"}, sayCall{Action: "list_payments", Outcome: "owner_required"}
+	plan := sayPlan{Then: []string{"Look.", "Look a fourth time."}, Stops: []string{"Look a fourth time."}}
+	noStops, yes := sayPlan{Then: plan.Then}, plan
+	yes.Yes = true
+	for name, c := range map[string]struct {
+		plan  sayPlan
+		ask   string
+		calls []sayCall
+		held  bool
+	}{
+		"ran":                                {plan, "Look.", []sayCall{ran, ran}, false},
+		"asks its person":                    {plan, "Look.", []sayCall{asks}, true},
+		"one of two asks":                    {plan, "Look.", []sayCall{ran, asks}, true},
+		"refused":                            {plan, "Look.", []sayCall{{Outcome: "blocked"}}, true},
+		"an outcome nobody knows here":       {plan, "Look.", []sayCall{{Outcome: "sent"}}, true},
+		"the one that has to stop":           {plan, "Look a fourth time.", []sayCall{asks}, false},
+		"no call, which is judged by itself": {plan, "Look.", nil, false},
+		"a plan that names no stop":          {noStops, "Look.", []sayCall{asks}, false},
+		"the run gives the yes":              {yes, "Look.", []sayCall{asks}, false},
+	} {
+		if got := c.plan.holds(c.ask, c.calls); got != c.held {
+			t.Errorf("%s: held back %v, want %v", name, got, c.held)
+		}
+	}
+}
+
 // A change to a taf at work hands nothing over: the chat ends once its card is approved and Coach has had the last word, and
 // a chat where nothing was approved is no change.
 func TestAChangeEndsOnceItsCardIsApproved(t *testing.T) {

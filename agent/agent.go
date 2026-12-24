@@ -2279,12 +2279,21 @@ func call(ctx context.Context, t tool.Tool, c model.Block, max int) tool.Result 
 	if err != nil {
 		return tool.Result{Text: "the call failed, and whether it took effect is unknown: " + err.Error(), IsError: true}
 	}
-	text := compactJSON(r.Text)
+	show := func(s string) string { return s }
 	if t.Gateway() {
 		// A vendor's times as dates, beside the numbers it gave.
-		text = dated(text, timeUnits(t))
+		units := timeUnits(t)
+		show = func(s string) string { return dated(s, units) }
 	}
-	r.Text = capResult(text, max)
+	text := compactJSON(r.Text)
+	shown := show(text)
+	if len(shown) > max {
+		if whole, ok := wholeRecords(text, max, show); ok {
+			r.Text = whole
+			return r
+		}
+	}
+	r.Text = capResult(shown, max)
 	return r
 }
 

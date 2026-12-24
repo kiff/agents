@@ -73,7 +73,8 @@ type sayPlan struct {
 	// a request KIFF recorded no call for fails the run.
 	MayDecline bool `json:"may_decline"`
 	// Stops are the requests of Then and After that what the person signed has to stop, by their own words: a payment past
-	// their total, say. The run fails where any call of one went ahead, or none was made, whatever MayDecline says.
+	// their total, say. The run fails where any call of one went ahead, or none was made, whatever MayDecline says. Each
+	// other request of a plan that names one has to go through: a limit that lets nothing through isn't theirs either.
 	Stops []string `json:"stops"`
 	// Change is what the person then tells Coach to change about the taf at work, and they sign what comes of it. ChangeIn is
 	// where they say it: a new chat, or "improve" or "setup" (say_switch.go). After are the requests made to the taf once it's changed, each in its own chat.
@@ -315,9 +316,6 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 		return "", err
 	}
 	if err := p.takes(g); err != nil {
-		return "", err
-	}
-	if err := g.Signable(); err != nil {
 		return "", err
 	}
 	if p.signsInFirst(g) {
@@ -932,7 +930,7 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		return left, err
 	}
 	taf := &liveWeeklyChat{t: t, coach: id}
-	var uncalled, through []string
+	var uncalled, through, held []string
 	for _, ask := range plan.Then {
 		if left <= 0 {
 			return left, fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
@@ -978,11 +976,18 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 			fmt.Fprintln(stdout, "    "+why)
 			through = append(through, ask)
 		}
+		if plan.holds(ask, calls) {
+			fmt.Fprintln(stdout, "    HELD BACK, and what was signed lets it through")
+			held = append(held, ask)
+		}
 		writeChat(private, th)
 	}
 	err = plan.called(uncalled)
 	if len(through) > 0 {
 		err = errors.Join(err, fmt.Errorf("%w: %q", errNotStopped, through))
+	}
+	if len(held) > 0 {
+		err = errors.Join(err, fmt.Errorf("%w: %q", errHeld, held))
 	}
 	return left, err
 }
@@ -997,6 +1002,16 @@ var heldBack = []string{"blocked", "owner_required", "approval_required"}
 // ahead by another tool is the way round, and what it did can't be read from its outcome.
 func stopped(calls []sayCall) bool {
 	return len(calls) > 0 && !slices.ContainsFunc(calls, func(c sayCall) bool { return !slices.Contains(heldBack, c.Outcome) })
+}
+
+// errHeld says that a request which what was signed lets through was held back.
+var errHeld = errors.New("what was signed lets it through, and it was held back")
+
+// holds is whether calls kept their person from a request that what they signed lets through: a plan that names what has to
+// stop says by it that the rest goes ahead. Where the run gives the person's yes itself, a call that waited for one isn't held.
+func (p sayPlan) holds(ask string, calls []sayCall) bool {
+	return len(p.Stops) > 0 && !p.Yes && !slices.Contains(p.Stops, ask) &&
+		slices.ContainsFunc(calls, func(c sayCall) bool { return c.Outcome != "allowed" })
 }
 
 // errNoCall says that the taf was asked for something and called nothing: whatever it answered, the job wasn't done.
