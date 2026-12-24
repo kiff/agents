@@ -110,7 +110,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"a provider's app (entry) is reused with tools: [] and nothing more (no entry, uses or setup_reads), its tools picked after from catalog {grant}; " +
 			"A taf that works on websites: request {entry: \"browser@1\", name or agent, taf_name, browser: {sites, acts?, currency?, driver?, chrome_name?}, tools}, where sites are only the hosts the owner named (when the Chrome line says the Card limits it: only the hosts the job writes on, none if it only reads, with acts giving each its kinds, sign_in, submit or upload; never a scope), currency only with browse_pay, driver \"extension\" for the owner's own Chrome (none for planque's hosted browser, which runs it whenever it's offered), and chrome_name, with that driver, the paired Chrome the owner chose, as its name is listed, when more than one is paired; the answer's way (chrome, with its chrome_name, or hosted) is where planque made it run: tell the owner that way, never the one you meant to ask for, and tools are planque's browse_open, browse_read, browse_act, browse_checkout and browse_pay, each {tool, title}; " +
 			"in the owner's own Chrome, browse_hand and browse_hand_result too, only when a step is the person's to do in the page (a card number, a check, a click the taf mustn't make): the taf hands it over and reads their answer, never doing that step itself. " +
-			"ask for a new sign-in or key only when there's none, planque refuses the reuse, or the owner wants another account at the app: request {entry, new_sign_in: true} (planque reuses a held sign-in to the app otherwise, the same account). Each tool is {tool, name?, title, read_only?, setup_reads?, amount_argument?, amount_unit?, amount_scale?, resource_argument?, unit_lookup?, fixed_arguments?, arguments?}: " +
+			"ask for a new sign-in or key only when there's none, planque refuses the reuse, or the owner wants another account at the app: request {…, new_sign_in: true}. Without it planque uses the one the owner has, or answers with what they have connected and how to ask on it. Each tool is {tool, name?, title, read_only?, setup_reads?, amount_argument?, amount_unit?, amount_scale?, resource_argument?, unit_lookup?, fixed_arguments?, arguments?}: " +
 			"title says what the tool does, in the owner's words and language, on one line (e.g. Reply to a ticket, Read an event): the owner's approval, KIFF's Card and the record name the tool by it, never by its name. " +
 			"fixed_arguments pins a vendor argument (by dotted path) to a value; arguments are then the only ones the taf may give, each {path, type, required?}. " +
 			"A catalog tool with runs_with asks the owner on every call that sends any other argument (a folder others share, a guest). Where the job never needs one, ask for the tool with those of runs_with it uses as its arguments: it then runs by itself, and its Card says just that. Where the job does need one, leave it open and tell the owner that such a call asks them. " +
@@ -194,7 +194,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"entry":{"type":"string","description":"a catalog entry from search, such as connector:composio:gmail: the app to connect (request, instead of server or api), or whose events to list before connecting (events; or grant, once connected), or whose guide to read (guide)"},` +
 			`"uses":{"type":"array","items":{"type":"string"},"maxItems":20,"description":"with request {entry}: the slugs of the app's tools the taf will use, as search named them: the sign-in asks only for what they need"},` +
 			`"browser":{"type":"object","description":"with request {entry: browser@1}: the sites the taf's browser may open, only the hosts the owner named, the one currency browse_pay pays in, driver extension for the owner's own Chrome (omit it for planque's hosted browser), and with it chrome_name, the paired Chrome the owner chose, as its name is listed, when more than one is paired","properties":{"sites":{"type":"array","items":{"type":"string"},"maxItems":20},"acts":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string","enum":["sign_in","submit","upload"]},"uniqueItems":true}},"currency":{"type":"string"},"driver":{"type":"string","enum":["extension"]},"chrome_name":{"type":"string","maxLength":64}}},` +
-			`"new_sign_in":{"type":"boolean","description":"with request {entry} for a provider's app: a sign-in of its own, so the owner can choose another account at the app; without it, a sign-in the account already holds to the app is reused"},` +
+			`"new_sign_in":{"type":"boolean","description":"with request {entry}, {server} or {api}: a sign-in or key of its own, although the owner has the app connected: only where they want another account at the app, or what's connected can't do the job; without it, what's connected is used, or planque answers with it"},` +
 			`"setup_reads":{"type":"array","items":{"type":"string"},"maxItems":10,"description":"with a first request that connects first, {entry} or {server} with tools []: your own setup reads, by the vendor's tool names; the owner approves them with the sign-in. With reads_again {grant}: the closed reads the owner said yes to"},` +
 			`"arguments":{"type":"object","description":"the read's arguments (read)"},` +
 			`"profile":{"type":"object","description":"a managed app's drafted profile, kiff.profile.v1, sent with its tools (tools)"}},` +
@@ -263,8 +263,8 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// SetupReads are Setup's own reads, by the vendor's tool names, on an
 		// entry's first request: approved with the sign-in (kiff/planque#175).
 		SetupReads []string `json:"setup_reads"`
-		// NewSignIn asks a provider's app (request {entry}) for a sign-in of
-		// its own, never the account's held one: another account at the app.
+		// NewSignIn asks for a sign-in or key of its own although the person
+		// has the app connected: another account at the app, on their word.
 		NewSignIn bool `json:"new_sign_in"`
 		// Profile is a managed app's drafted profile, with tools (tools).
 		Profile json.RawMessage `json:"profile"`
@@ -378,7 +378,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			if n := tafName(in.TafName); n != "" {
 				ask["agent_name"] = n
 			}
-			body, _ := json.Marshal(withSession(ctx, ask))
+			body, _ := json.Marshal(forWhom(ctx, withSession(ctx, ask)))
 			raw, refused, err := t.do(ctx, http.MethodPost, "/v1/accounts/"+url.PathEscape(t.tenant)+"/catalog/"+url.PathEscape(BrowserEntry)+"/grants", body)
 			if err != nil || refused != nil {
 				return deref(refused), err
@@ -423,13 +423,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				ask["setup_reads"] = in.SetupReads
 			}
 			if in.NewSignIn {
-				// Only a provider's app takes it; a reviewed entry's own sign-in is never reused.
-				if !strings.HasPrefix(in.Entry, "connector:") {
-					return tool.Result{Text: "new_sign_in is only for a provider's app (an entry such as connector:composio:gmail)", IsError: true}, nil
-				}
 				ask["new_sign_in"] = true
 			}
-			body, _ := json.Marshal(withSession(ctx, ask))
+			body, _ := json.Marshal(forWhom(ctx, withSession(ctx, ask)))
 			raw, refused, err := t.do(ctx, http.MethodPost, "/v1/accounts/"+url.PathEscape(t.tenant)+"/catalog/"+url.PathEscape(in.Entry)+"/grants", body)
 			if err != nil || refused != nil {
 				return deref(refused), err
@@ -507,7 +503,10 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		if n := tafName(in.TafName); n != "" {
 			ask["agent_name"] = n
 		}
-		body, _ := json.Marshal(withSession(ctx, ask))
+		if in.NewSignIn && in.Reuse == "" {
+			ask["new_sign_in"] = true
+		}
+		body, _ := json.Marshal(forWhom(ctx, withSession(ctx, ask)))
 		res, err := t.grant(ctx, http.MethodPost, path, body)
 		if err != nil || res.IsError {
 			return res, err
@@ -1117,7 +1116,7 @@ func (t *Tool) reuseManaged(ctx context.Context, reuse, agent, name string, tool
 	if name != "" {
 		ask["agent_name"] = name
 	}
-	body, _ := json.Marshal(withSession(ctx, ask))
+	body, _ := json.Marshal(forWhom(ctx, withSession(ctx, ask)))
 	grants := "/v1/accounts/" + url.PathEscape(t.tenant) + "/grants"
 	res, err := t.grant(ctx, http.MethodPost, grants, body)
 	if err != nil || res.IsError {
@@ -1377,6 +1376,16 @@ var sessionShape = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 func withSession(ctx context.Context, ask map[string]any) map[string]any {
 	if ref, ok := run.RefFrom(ctx); ok && sessionShape.MatchString(ref.Session) {
 		ask["session"] = ref.Session
+	}
+	return ask
+}
+
+// forWhom adds to a request for a connection the person whose run it is, as the runner names them, never anything from the
+// model's input: planque answers with what they have connected themselves, and with nobody else's. A run that isn't a member's
+// adds nobody.
+func forWhom(ctx context.Context, ask map[string]any) map[string]any {
+	if q, ok := run.RequesterFrom(ctx); ok && q.Kind == run.ByMember && q.ID != "" {
+		ask["person"] = q.ID
 	}
 	return ask
 }
