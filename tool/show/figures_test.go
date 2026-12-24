@@ -3,6 +3,7 @@ package show
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -54,5 +55,32 @@ func TestAFigureIsReadInItsCurrencysUnits(t *testing.T) {
 		if ownFigures(rules, c.typed); rules[0].Limits[0].Suggested == c.own {
 			t.Errorf("%q for %d %s: theirs %v", c.typed, c.most, c.currency, !c.own)
 		}
+	}
+}
+
+// A limit given in words goes on with those words, as the agent quotes them: whether the owner typed them is tafs cloud's to
+// find, and nothing here says that they did. More of them than are shown beside a limit is refused, with how much is.
+func TestALimitGivenInWordsKeepsThem(t *testing.T) {
+	shown := func(asked string) (tool.Result, Limit) {
+		ctx := tool.WithTyped(context.Background(), func() string { return "Never more than three times a day" })
+		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Reads mails","rules":[{"tool":"list_mails","each_call":"runs","limits":[`+
+			`{"of":"count","most":3,"window":"calendar_day","past":"refused","asked":`+strconv.Quote(asked)+`}]}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c Component
+		if !r.IsError {
+			_ = json.Unmarshal(r.Component, &c)
+			return r, c.Rules[0].Limits[0]
+		}
+		return r, Limit{}
+	}
+	for _, said := range []string{"Never more than three times a day", "一日三回まで", strings.Repeat("é", 120)} {
+		if r, l := shown(said); r.IsError || l.Asked != said || l.Suggested {
+			t.Errorf("%q: %s, kept %+v", said, r.Text, l)
+		}
+	}
+	if r, _ := shown(strings.Repeat("a", 121)); !r.IsError || !strings.Contains(r.Text, "at most 120 characters") {
+		t.Errorf("too many words of theirs: %v %s", r.IsError, r.Text)
 	}
 }
