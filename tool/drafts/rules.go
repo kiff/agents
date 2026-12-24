@@ -33,6 +33,14 @@ type rule struct {
 // the owner's own session, and never by the agent (tafs cloud, from what they typed).
 var notAgreed = []string{"asked", "suggested"}
 
+// ReadsNotice is whether this call drafts from the chat's rules notice (tool.NoticeReader).
+func (t *Tool) ReadsNotice(input json.RawMessage) bool {
+	var in struct {
+		Notice string `json:"notice"`
+	}
+	return json.Unmarshal(input, &in) == nil && in.Notice != ""
+}
+
 // fromNotice makes the draft from the notice's rules, over the tools planque gives the taf.
 func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Result, error) {
 	refuse := func(format string, a ...any) (tool.Result, error) {

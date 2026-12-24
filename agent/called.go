@@ -285,11 +285,15 @@ func recordOwnRefused(rec *session.Recording, t tool.Tool, name string, input js
 	if t == nil || t.Access() != tool.Own || !r.IsError {
 		return nil
 	}
+	return rec.Record(session.OwnRefused, ownRefused(t, name, input, r))
+}
+
+func ownRefused(t tool.Tool, name string, input json.RawMessage, r tool.Result) OwnRefusedBody {
 	b := OwnRefusedBody{Tool: name, Input: cutInput(input), Error: r.Text}
 	if shows(t) {
 		b.ID, b.IDUnread = cardID(input)
 	}
-	return rec.Record(session.OwnRefused, b)
+	return b
 }
 
 // cardID is the id a card's input names, or unread when it names none it
