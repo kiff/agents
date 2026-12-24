@@ -30,6 +30,9 @@ func (p *Phone) GiveKeyWithCard(ctx context.Context, kiff *Client, g Grant, draf
 	if p.VendorKey == "" {
 		return "", errors.New("an API-key grant needs the test vendor's key")
 	}
+	if err := g.Signable(); err != nil {
+		return "", err
+	}
 	sum := sha256.Sum256([]byte(p.VendorKey))
 	key := map[string]string{"digest": g.Digest, "key_sha256": hex.EncodeToString(sum[:])}
 	keyPath := p.AccountPath() + "/grants/" + url.PathEscape(g.ID) + "/key"

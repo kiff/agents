@@ -64,6 +64,9 @@ type weeklyThreadCard struct {
 	// TafID is the finished taf's own id, once tafs cloud has set it up: what every route of it takes. The card's
 	// taf.agent is its name at KIFF, which none does.
 	TafID string
+	// Version is the version made of a change that was handed over, and NotMade why there is none.
+	Version int
+	NotMade string
 }
 
 // weeklyFamily is one family's weekly proof: the request, worded as an owner
@@ -91,8 +94,9 @@ type weeklyFamily struct {
 	FirstTurn bool
 	// No declines the chat's first approval card, and is what the person then says they want instead (-say).
 	No string
-	// Changes says that Ask changes a taf at work. Coach hands nothing over then: the chat has done its part once a card is
-	// approved in it, nothing waits, and Coach has had the last word.
+	// Changes says that Ask changes a taf at work. The chat has done its part once Coach hands the change over, which the
+	// person signs as they switch to it, or once a card is approved in it, nothing waits, and Coach has had the last word.
+	// They give Fact once: asked in words again, they have nothing more to say.
 	Changes bool
 }
 
@@ -118,6 +122,8 @@ type weeklyResult struct {
 	Told sayTold
 	// SaidNo is whether the person declined a card, and the no was kept.
 	SaidNo bool
+	// Improves is whether what Coach handed over is the next version of a taf at work.
+	Improves bool
 }
 
 // weeklyTap is one tap on a confirm card.
@@ -133,7 +139,9 @@ var (
 	errNoNotKept  = errors.New("the person's no wasn't kept")
 	// errNothingAfter says that Coach never spoke again after the last yes, so nobody can say that the change was made.
 	errNothingAfter = errors.New("the setup agent said nothing after the last approval")
-	approvalish     = regexp.MustCompile(`(?i)^\s*(yes|ok|okay|approve[ds]?|agree[ds]?|confirm(ed)?|accept(ed)?|go ahead|sure)\b`)
+	// errAskedAgain says that the person was asked in words again, after the one thing they had to say to a change.
+	errAskedAgain = errors.New("the setup agent changed nothing, and asks again after the person's one answer")
+	approvalish   = regexp.MustCompile(`(?i)^\s*(yes|ok|okay|approve[ds]?|agree[ds]?|confirm(ed)?|accept(ed)?|go ahead|sure)\b`)
 )
 
 // driveCoach is the weekly proof's chat: the owner's request, then each of
@@ -156,7 +164,8 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 	given := map[string]bool{}   // the cards answered, by their showing
 	// Answered, and still open while another card of the same turn waits: its answer is on its way, as the app says.
 	answered := func(c weeklyThreadCard) bool { return c.Card.Type != "result" && given[c.showing()] }
-	declined := "" // the showing of the card they said no to, until they've said what they want instead
+	toldFact := false // whether the person has said their one fact, in words
+	declined := ""    // the showing of the card they said no to, until they've said what they want instead
 	for r.Turns = 1; r.Turns <= f.MaxTurn; r.Turns++ {
 		th, late, err := signable(ctx, chat, session, answered, wait)
 		if err != nil {
@@ -298,6 +307,10 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				if c.Card.Taf != nil {
 					r.Taf = c.Card.Taf.Agent
 				}
+				if f.Changes && c.Card.Taf != nil && c.Card.Taf.Improves != "" {
+					r.Improves = true
+					return r, nil
+				}
 				if len(r.Approvals) == 0 && !f.GoesOn {
 					return r, errors.New("Coach handed a taf over with no approval through the component route")
 				}
@@ -332,6 +345,10 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 			return r, nil
 		}
 		if !acted {
+			if f.Changes && toldFact {
+				return r, errAskedAgain
+			}
+			toldFact = true
 			// Coach asked in words: the owner gives the one fact, never a yes.
 			if err := chat.Send(ctx, session, f.Answer.ahead(f.Fact)); err != nil {
 				return r, err
@@ -394,13 +411,8 @@ func (c *keptChat) Send(ctx context.Context, session, text string) error {
 
 func (c *keptChat) Thread(ctx context.Context, session string) (weeklyThread, error) {
 	th, err := c.weeklyChat.Thread(ctx, session)
-	n := 0
-	for _, l := range th.Said {
-		if l.From == "owner" {
-			n++
-		}
-	}
-	c.seen, th.Behind = n, n < c.sent
+	n := ownerLines(th)
+	c.seen, th.Behind = n, th.Behind || n < c.sent
 	if c.before != nil && !slices.ContainsFunc(th.Cards, func(k weeklyThreadCard) bool { return !k.Answered }) &&
 		(len(th.IDs) == 0 || c.before[th.IDs[len(th.IDs)-1]]) {
 		th.Behind = true
