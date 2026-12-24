@@ -34,7 +34,7 @@ func TestAFigureItsOwnerTypedIsntTheAgentsSuggestion(t *testing.T) {
 			t.Errorf("%q: suggested %v, want %v", typed, got, stays)
 		}
 	}
-	if f := figuresIn("1,000 and 99.50, 7. 1 000, 12'500 v2.1.3 " + strings.Repeat("9", 40), false); !f[1000000] || !f[99500] || !f[7000] || !f[12500000] || len(f) > 8 {
+	if f := figuresIn("1,000 and 99.50, 7. 1 000, 12'500 v2.1.3 "+strings.Repeat("9", 40), false); !f[1000000] || !f[99500] || !f[7000] || !f[12500000] || len(f) > 8 {
 		t.Errorf("read %v", f)
 	}
 }
