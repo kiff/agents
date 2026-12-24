@@ -24,6 +24,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kiff/agents/tool/kiff"
 )
 
 // client is a JSON client for one service, with a way to authenticate each
@@ -640,20 +642,37 @@ func KIFFSession(base, token, tenant string, key *ecdsa.PrivateKey, hc *http.Cli
 func KIFFPhone(base, token, tenant string, key, approval *ecdsa.PrivateKey, hc *http.Client) *Client {
 	return &Client{Base: strings.TrimRight(base, "/"), HTTP: hc, Refuse: keyRefusal, Auth: func(req *http.Request, body []byte) {
 		req.Header.Set("Authorization", "Bearer "+token)
-		key := key
 		switch {
 		case approval != nil && ApprovalRoute(req.Method, req.URL.Path):
-			key = approval
-		case !SignedPath(req.Method, req.URL.Path):
-			return
+			signRequest(req, body, tenant, approval)
+		case SignedPath(req.Method, req.URL.Path):
+			signRequest(req, body, tenant, key)
 		}
-		at := time.Now().UTC().Format(time.RFC3339)
-		sum := sha256.Sum256(body)
-		msg := strings.Join([]string{"kiff.request.v1", tenant, req.Method, req.URL.Path + query(req), hex.EncodeToString(sum[:]), at}, "\n")
-		digest := sha256.Sum256([]byte(msg))
-		sig, _ := ecdsa.SignASN1(rand.Reader, key, digest[:])
-		req.Header.Set("KIFF-Device-Signature", "t="+at+",v1="+base64.StdEncoding.EncodeToString(sig))
 	}}
+}
+
+// GatewayBatchPath connects the tools a person gives at once, at KIFF's gateway: the one call the phone makes there.
+const GatewayBatchPath = "/v1/connections/batch"
+
+// GatewayPhone is KIFF's gateway as a phone that holds an approval key calls it. Only the batch is signed, by that key:
+// it lets an agent reach the tools in it.
+func GatewayPhone(token, tenant string, approval *ecdsa.PrivateKey, hc *http.Client) *Client {
+	return &Client{Base: strings.TrimSuffix(kiff.URL, "/mcp"), HTTP: hc, Refuse: keyRefusal, Auth: func(req *http.Request, body []byte) {
+		req.Header.Set("Authorization", "Bearer "+token)
+		if req.Method == http.MethodPost && req.URL.Path == GatewayBatchPath {
+			signRequest(req, body, tenant, approval)
+		}
+	}}
+}
+
+// signRequest signs a request as the phone does for KIFF: kiff.request.v1 over the account, the call and its body.
+func signRequest(req *http.Request, body []byte, tenant string, key *ecdsa.PrivateKey) {
+	at := time.Now().UTC().Format(time.RFC3339)
+	sum := sha256.Sum256(body)
+	msg := strings.Join([]string{"kiff.request.v1", tenant, req.Method, req.URL.Path + query(req), hex.EncodeToString(sum[:]), at}, "\n")
+	digest := sha256.Sum256([]byte(msg))
+	sig, _ := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	req.Header.Set("KIFF-Device-Signature", "t="+at+",v1="+base64.StdEncoding.EncodeToString(sig))
 }
 
 func query(req *http.Request) string {
