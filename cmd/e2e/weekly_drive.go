@@ -239,7 +239,9 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				if err != nil {
 					return r, err
 				}
-				r.Approvals = append(r.Approvals, answer)
+				if !strings.HasSuffix(answer, toolsNext) { // signed in alone: nothing was approved yet
+					r.Approvals = append(r.Approvals, answer)
+				}
 			case "questions":
 				raw := strings.TrimPrefix(answerQuestions(c.Card, f.Fact), "[questions "+c.Card.ID+"] ")
 				if f.Answer != "" {
