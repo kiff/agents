@@ -66,6 +66,9 @@ of its eight kinds):
   agent's own tool (a card, a note) that the tool refused, with the start of
   its input (512 bytes, which can hold the owner's words, as a card does) and
   the tool's reason.
+- An `agent_message` written in a turn that also called tools says so,
+  `before_calls: true`: a note of the agent's as it works, not a message to
+  its person. The calls themselves are gone once the run ends.
 
 - `price` is per million tokens, in millionths of a dollar. With both cache
   prices set, every turn uses the prompt cache; without them it doesn't, so

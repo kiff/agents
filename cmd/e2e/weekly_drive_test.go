@@ -29,6 +29,10 @@ func (f *fakeChat) Start(_ context.Context, text string) (string, error) {
 }
 func (f *fakeChat) Send(_ context.Context, _, text string) error {
 	f.sent = append(f.sent, text)
+	// Every read from here has the message, before what Coach says in it.
+	for i := min(f.reads, len(f.threads)-1); i < len(f.threads); i++ {
+		f.threads[i].Said = append([]weeklyLine{{"owner", text}}, f.threads[i].Said...)
+	}
 	return nil
 }
 func (f *fakeChat) Thread(context.Context, string) (weeklyThread, error) {
@@ -49,6 +53,40 @@ func (f *fakeChat) Answer(_ context.Context, c string, a json.RawMessage, _ stri
 }
 
 func noWait(context.Context) error { return nil }
+
+// lateChat serves one read from before the person's message, after each one.
+type lateChat struct {
+	*fakeChat
+	old  weeklyThread
+	late bool
+}
+
+func (c *lateChat) Send(ctx context.Context, session, text string) error {
+	c.old, c.late = c.threads[min(c.reads, len(c.threads))-1], true
+	return c.fakeChat.Send(ctx, session, text)
+}
+
+func (c *lateChat) Thread(ctx context.Context, session string) (weeklyThread, error) {
+	if c.late {
+		c.late = false
+		return c.old, nil
+	}
+	return c.fakeChat.Thread(ctx, session)
+}
+
+// A read from before the person's last message isn't Coach waiting for another: they say it once.
+func TestAReadFromBeforeAMessageIsWaitedOut(t *testing.T) {
+	approval := card("approval", "a1")
+	approval.Card.Draft = "dr1"
+	chat := &lateChat{fakeChat: &fakeChat{threads: []weeklyThread{coachAsks, {Said: coachAsks.Said, Cards: []weeklyThreadCard{approval}}, {Cards: []weeklyThreadCard{card("result", "r1")}}}}}
+	cloud := &fakeTafsCloud{approval: weeklyDecision{Outcome: "answered", Answer: "already approved"}}
+	f := pipedriveFamily
+	f.Job = func([]weeklyTool) bool { return true }
+	r, err := driveCoach(context.Background(), chat, cloud, &fakeWeeklyPhone{version: "v1"}, f, "t1", noWait)
+	if err != nil || len(chat.sent) != 1 || len(r.Approvals) != 1 {
+		t.Errorf("said %q, approved %v, %v", chat.sent, r.Approvals, err)
+	}
+}
 
 // coachAsks is a chat whose last word is Coach's question, in words.
 var coachAsks = weeklyThread{Said: []weeklyLine{{"owner", "Connect Pipedrive"}, {"agent", "Which account?"}}}

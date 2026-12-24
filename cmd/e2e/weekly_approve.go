@@ -258,6 +258,10 @@ func asksKeyAndCard(ask weeklyAsk, c weeklyCard) bool {
 // alone, and the person reads "Gmail is connected. Next, its Card."
 const cardNext = " is connected; its Card is next: show the approval again for its Card alone"
 
+// toolsNext ends the answer of an app that's signed in to with no tools chosen yet (kiff/tafs' TOOLS_NEXT, the same
+// file): a step that worked too. Coach picks the job's tools and shows their approval.
+const toolsNext = " is signed in; nothing was approved and nothing failed: it was given no tools yet. Pick the job's tools from its catalog and show their approval."
+
 // errTurnedDown is a card tafs cloud turned down at the person's tap: nothing
 // was signed, and Coach was told why.
 var errTurnedDown = errors.New("turned down before the person signed")
@@ -298,7 +302,7 @@ func answered(d weeklyDecision) (string, error) {
 	if d.Outcome != "answered" {
 		return "", fmt.Errorf("tafs cloud answered the report %q", d.Outcome)
 	}
-	if strings.HasPrefix(d.Answer, "failed") && !strings.HasSuffix(d.Answer, cardNext) {
+	if strings.HasPrefix(d.Answer, "failed") && !strings.HasSuffix(d.Answer, cardNext) && !strings.HasSuffix(d.Answer, toolsNext) {
 		return d.Answer, fmt.Errorf("tafs cloud answered Coach %q", d.Answer)
 	}
 	return d.Answer, nil

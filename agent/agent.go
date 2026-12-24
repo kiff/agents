@@ -277,6 +277,9 @@ type TextBody struct {
 	Text        string       `json:"text"`
 	Attachments []attach.Ref `json:"attachments,omitempty"`
 	Aside       bool         `json:"aside,omitempty"`
+	// BeforeCalls marks an AgentMessage written in a turn that also called tools: a note of the agent's as it works, not
+	// what it has to say. A run drops its ToolCall events as it ends, so nothing else says so afterwards.
+	BeforeCalls bool `json:"before_calls,omitempty"`
 }
 
 // ToolCallBody is the body of a ToolCall event. The input is recorded as the
@@ -1927,7 +1930,7 @@ func (a Agent) context(ctx context.Context, req model.Request) *session.ContextB
 	return c
 }
 
-// say records the turn's text: a run's last answer is its Report.
+// say records the turn's text: a run's last answer is its Report, and text that isn't last came with calls (BeforeCalls).
 func (a Agent) say(rec *session.Recording, text string, last bool) error {
 	if text == "" {
 		return nil
@@ -1936,7 +1939,7 @@ func (a Agent) say(rec *session.Recording, text string, last bool) error {
 	if last && rec.Session().Kind == session.KindRun {
 		kind = session.Report
 	}
-	return rec.Record(kind, TextBody{Text: text})
+	return rec.Record(kind, TextBody{Text: text, BeforeCalls: !last})
 }
 
 // worded checks text against the agent's wording rules. When it breaks one
