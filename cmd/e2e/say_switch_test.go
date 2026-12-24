@@ -100,30 +100,39 @@ func TestTheVersionIsReadFromTheHandOversAnswer(t *testing.T) {
 	}
 }
 
-// The phone signs the Card the switch names, between the switch and going live. With no Card to sign, nothing goes live.
+// The phone signs the Card the switch names, between the switch and going live. With no Card to sign it signs nothing, and
+// what tafs cloud answers that tap is what the run says: a version that may do more is refused there.
 func TestTheSwitchSignsItsCardBeforeItGoesLive(t *testing.T) {
-	for draft, fails := range map[string]bool{"dr2": false, "": true} {
+	for name, c := range map[string]struct {
+		draft                 string
+		refused, signs, fails bool
+	}{
+		"a changed Card":               {draft: "dr2", signs: true},
+		"its words alone":              {},
+		"more than before, not signed": {refused: true, fails: true},
+	} {
 		var did []string
 		phone := &fakeWeeklyPhone{version: "v7"}
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			did = append(did, r.Method+" "+r.URL.Path)
 			if strings.HasSuffix(r.URL.Path, "/live") {
-				if !strings.Contains(phone.confirmed, "dr2") {
-					t.Error("it went live before its Card was signed")
+				if strings.Contains(phone.confirmed, "dr2") != c.signs {
+					t.Errorf("%s: signed %q when it went live", name, phone.confirmed)
+				}
+				if c.refused {
+					http.Error(w, `{"error":"this version may do more: sign for it"}`, http.StatusForbidden)
+					return
 				}
 				_, _ = io.WriteString(w, `{"live":2}`)
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"switching":{"n":2,"draft":%q}}`, draft)
+			_, _ = fmt.Fprintf(w, `{"switching":{"n":2,"draft":%q}}`, c.draft)
 		}))
-		err := switchTo(context.Background(), &client{Base: srv.URL, HTTP: srv.Client()}, phone, "taf-1", 2)
+		signed, err := switchTo(context.Background(), &client{Base: srv.URL, HTTP: srv.Client()}, phone, "taf-1", 2)
 		srv.Close()
 		want := []string{"POST /v1/tafs/taf-1/versions/2/switch", "POST /v1/tafs/taf-1/versions/2/live"}
-		if fails {
-			want = want[:1]
-		}
-		if (err != nil) != fails || !slices.Equal(did, want) {
-			t.Errorf("draft %q: %q, %v", draft, did, err)
+		if (err != nil) != c.fails || signed != c.signs || !slices.Equal(did, want) {
+			t.Errorf("%s: %q, signed %v, %v", name, did, signed, err)
 		}
 	}
 }

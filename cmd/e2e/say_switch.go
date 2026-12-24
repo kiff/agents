@@ -120,9 +120,10 @@ func madeVersion(ctx context.Context, chat weeklyChat, session string, within ti
 	}
 }
 
-// switchTo makes a version live as the person's phone does: the switch names the Card to sign, the phone signs it at KIFF,
-// and the version goes live under it. A version with no Card to sign is refused: that install is another signature's.
-func switchTo(ctx context.Context, cloud *client, phone weeklyPhone, taf string, n int) error {
+// switchTo makes a version live as the person's phone does, and says whether they signed for it: where the switch names a
+// Card, the phone signs it at KIFF first. Where it names none, installing it is one tap, and tafs cloud refuses that tap if
+// the version may do more than the one at work.
+func switchTo(ctx context.Context, cloud *client, phone weeklyPhone, taf string, n int) (signed bool, err error) {
 	path := "/v1/tafs/" + url.PathEscape(taf) + "/versions/" + strconv.Itoa(n)
 	post := func(step string, out any) error {
 		a, err := cloud.Do(ctx, http.MethodPost, path+step, map[string]any{})
@@ -143,27 +144,26 @@ func switchTo(ctx context.Context, cloud *client, phone weeklyPhone, taf string,
 		} `json:"switching"`
 	}
 	if err := post("/switch", &began); err != nil {
-		return err
+		return false, err
 	}
-	draft := began.Switching.Draft
-	if draft == "" {
-		return fmt.Errorf("version %d changes no Card: this run signs a changed Card and nothing else", n)
-	}
-	v, err := phone.DraftVersion(ctx, draft)
-	if err != nil {
-		return fmt.Errorf("the phone's read of the changed Card: %w", err)
-	}
-	if err := phone.ConfirmDraft(ctx, draft, v); err != nil {
-		return fmt.Errorf("the changed Card: %w", err)
+	if draft := began.Switching.Draft; draft != "" {
+		v, err := phone.DraftVersion(ctx, draft)
+		if err != nil {
+			return false, fmt.Errorf("the phone's read of the changed Card: %w", err)
+		}
+		if err := phone.ConfirmDraft(ctx, draft, v); err != nil {
+			return false, fmt.Errorf("the changed Card: %w", err)
+		}
+		signed = true
 	}
 	var live struct {
 		Live int `json:"live"`
 	}
 	if err := post("/live", &live); err != nil {
-		return err
+		return signed, err
 	}
 	if live.Live != n {
-		return fmt.Errorf("version %d was asked for, and %d is live", n, live.Live)
+		return signed, fmt.Errorf("version %d was asked for, and %d is live", n, live.Live)
 	}
-	return nil
+	return signed, nil
 }
