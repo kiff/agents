@@ -332,7 +332,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"The rules are the whole of what the taf may do: for a change to a taf at work, the notice has all of its rules, and KIFF writes again only what changed. " +
 			"The draft grants nothing until the owner confirms it on their phone. Its answer says what KIFF will do with each tool and what to show next: for a new taf, the approval it names, where one tap agrees to the rules and connects its apps; for a change to a taf at work, its result. " +
 			"A rule KIFF can't hold is refused with every one named and what KIFF can hold: agree that with the owner, show the notice again, and submit it again. " +
-			"A taf with no app (it works only from its door) has rules [] on its notice, and is submitted the same way. " +
+			"A taf with no app (it works only from its door, or only keeps its own items) has rules [] on its notice, and is submitted the same way. " +
 			"You never get the taf's key; tafs cloud has it claimed once the owner has confirmed.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"action":{"type":"string","enum":["submit"]},` +
@@ -700,7 +700,7 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 			return tool.Result{Text: "Not submitted: planque didn't answer whether it holds a grant for this agent; try again.", IsError: true}, nil
 		}
 		if held {
-			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: draft its Cards over that app's tools, without no_tools.", agentID), IsError: true}, nil
+			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: show the rules notice with a rule for each of that app's tools the job uses, then submit that notice.", agentID), IsError: true}, nil
 		}
 	}
 	body, _ := json.Marshal(map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true})

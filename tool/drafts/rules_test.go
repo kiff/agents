@@ -150,3 +150,28 @@ func TestARuleIsForTheTafsOwnTool(t *testing.T) {
 		}
 	}
 }
+
+// A taf with no app has a notice with no rules: it's drafted as an agent with no Card, from that notice, and only where planque
+// holds no grant for it. A rule for its own list is told apart from a tool nobody gave it.
+func TestATafWithNoAppIsDraftedFromItsNotice(t *testing.T) {
+	none := holds{agents: map[string]bool{"refunds": true}}
+	draft := func(agent, rules string) (tool.Result, []map[string]json.RawMessage) {
+		tl, sent := kiffSays(t, lists{}, 201, strings.Replace(taken, `"refunds"`, `"mail-echo"`, 1))
+		tl.CheckGrants(none)
+		r, err := tl.Call(chat("rules-1", rules), json.RawMessage(strings.Replace(submitNotice, `"agent_id":"refunds"`, `"agent_id":"`+agent+`"`, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, *sent
+	}
+	r, sent := draft("mail-echo", `[]`)
+	if r.IsError || len(sent) != 1 || string(sent[0]["no_tools"]) != "true" || string(sent[0]["cards"]) != "[]" || sent[0]["rules"] != nil {
+		t.Errorf("a taf with no app: %+v, KIFF got %s", r, sent)
+	}
+	if r, sent := draft("refunds", `[]`); !r.IsError || len(sent) != 0 || !strings.Contains(r.Text, "a rule for each of that app's tools") {
+		t.Errorf("a taf with an app, and no rule for it: %+v %v", r, sent)
+	}
+	if r, sent := draft("mail-echo", `[{"tool":"tafs_create_item","each_call":"runs"}]`); !r.IsError || len(sent) != 0 || !strings.Contains(r.Text, "needs no Card and so no rule") {
+		t.Errorf("a rule for its own list: %+v %v", r, sent)
+	}
+}

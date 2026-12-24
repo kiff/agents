@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -53,6 +54,9 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	for i, raw := range n.Rules {
 		if err := json.Unmarshal(raw, &rules[i]); err != nil || rules[i].EachCall == "" {
 			return refuse("rule %d of notice %q isn't in the shape KIFF writes Cards from. Show the notice again with each rule as {tool, each_call, limits?}, then submit it.", i+1, id)
+		}
+		if slices.ContainsFunc(slices.Collect(maps.Values(itemCardActions)), func(own []string) bool { return slices.Contains(own, rules[i].Tool) }) {
+			return refuse("%s is the taf's own list, which needs no Card and so no rule. Show the notice again without it (rules [] when nothing else is left), then submit it.", rules[i].Tool)
 		}
 		sent[i] = agreedPart(raw)
 	}
