@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -37,7 +39,7 @@ type toolsWorld struct {
 
 const aBatch = `{"connections":[{"name":"taf_check","url":"https://cloud.test/v1/mcp","audience":"https://cloud.test/v1/mcp","mode":"verify","control":true},{"name":"tafs_state","url":"https://cloud.test/v1/mcp","audience":"https://cloud.test/v1/mcp","mode":"verify","control":true}]}`
 
-const aCoachDraft = `{"agent_id":"setup","label":"Coach","cards":[{"id":"coach-checks","subject":"setup"}]}`
+const aCoachDraft = `{"agent_id":"setup","label":"Coach","cards":[{"id":"coach-checks","subject":"setup","grants":[{"action":"taf_check"}]}]}`
 
 func (w *toolsWorld) client(service string) *client {
 	return &client{Base: "https://" + service + ".test", HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (int, string) {
@@ -114,6 +116,9 @@ func TestCoachToolsThatArentItsOwnAreNotSigned(t *testing.T) {
 		"a tool at another address": {batch: strings.Replace(aBatch, "https://cloud.test/v1/mcp", "https://other.test/mcp", 1), draft: aCoachDraft},
 		"a tool for another reader": {batch: strings.Replace(aBatch, `"audience":"https://cloud.test/v1/mcp"`, `"audience":"https://other.test"`, 1), draft: aCoachDraft},
 		"an empty list":             {batch: `{"connections":[]}`, draft: aCoachDraft},
+		"a tool nobody knows":       {batch: strings.Replace(aBatch, `"tafs_state"`, `"send_mail"`, 1), draft: aCoachDraft},
+		"a tool taken on trust":     {batch: strings.Replace(aBatch, `"mode":"verify"`, `"mode":"trust"`, 1), draft: aCoachDraft},
+		"a tool that controls none": {batch: strings.Replace(aBatch, `"control":true`, `"control":false`, 1), draft: aCoachDraft},
 	} {
 		if err := w.give(&bytes.Buffer{}); err == nil || len(w.sent) != 0 {
 			t.Errorf("%s: %v, sent %v", name, err, w.sent)
@@ -122,6 +127,9 @@ func TestCoachToolsThatArentItsOwnAreNotSigned(t *testing.T) {
 	for name, draft := range map[string]string{
 		"another agent's draft": strings.ReplaceAll(aCoachDraft, `"setup"`, `"job-1"`),
 		"another agent's Card":  strings.Replace(aCoachDraft, `"subject":"setup"`, `"subject":"job-1"`, 1),
+		"a tool nobody knows":   strings.Replace(aCoachDraft, `"taf_check"`, `"create_refund"`, 1),
+		"a Card that opens":     strings.Replace(aCoachDraft, `{"action":"taf_check"}`, `{"action":"taf_check","opens":[{"class":"money"}]}`, 1),
+		"a Card with no tool":   strings.Replace(aCoachDraft, `[{"action":"taf_check"}]`, `[]`, 1),
 	} {
 		w := &toolsWorld{connected: true, batch: aBatch, draft: draft}
 		if err := w.give(&bytes.Buffer{}); err == nil || len(w.sent) != 0 {
@@ -170,5 +178,64 @@ func TestAPlanGivesCoachItsToolsForSomething(t *testing.T) {
 	p, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.","change":"At 9.","coach_tools":true}`))
 	if err != nil || !p.CoachTools {
 		t.Errorf("%v, %v", p.CoachTools, err)
+	}
+}
+
+// The tools the run may give are the ones tafs cloud's contract has, each way: a new one there fails here first.
+func TestCoachToolsAreTheContracts(t *testing.T) {
+	b, err := os.ReadFile("testdata/setup-coach.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Answer struct {
+			Tools struct {
+				Requests []struct {
+					Body struct {
+						Connections []struct {
+							Name string `json:"name"`
+						} `json:"connections"`
+						Cards []struct {
+							Grants []struct {
+								Action string `json:"action"`
+							} `json:"grants"`
+						} `json:"cards"`
+					} `json:"body"`
+				} `json:"requests"`
+			} `json:"tools"`
+		} `json:"answer"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		t.Fatal(err)
+	}
+	listed, granted := map[string]bool{}, map[string]bool{}
+	for _, r := range c.Answer.Tools.Requests {
+		for _, k := range r.Body.Connections {
+			listed[k.Name] = true
+		}
+		for _, k := range r.Body.Cards {
+			for _, g := range k.Grants {
+				granted[g.Action] = true
+			}
+		}
+	}
+	known := map[string]bool{}
+	for _, n := range coachToolNames {
+		known[n] = true
+	}
+	if len(known) == 0 || !maps.Equal(known, listed) || !maps.Equal(known, granted) {
+		t.Errorf("known %v, listed %v, on a Card %v", known, listed, granted)
+	}
+}
+
+func TestChatsLeftWaitingAreSetAside(t *testing.T) {
+	var got string
+	c := &client{Base: "https://cloud.test", HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (int, string) {
+		got = r.Method + " " + r.URL.Path
+		return 200, `{"set_aside":["s1","s2"],"withdrawn":0}`
+	})}}
+	var out bytes.Buffer
+	if err := setCoachAside(context.Background(), c, &out); err != nil || got != "POST /v1/home/coach-waiting/set-aside" || !strings.Contains(out.String(), "2 chat(s)") {
+		t.Errorf("%v, %s, said %q", err, got, out.String())
 	}
 }
