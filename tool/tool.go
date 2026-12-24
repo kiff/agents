@@ -169,6 +169,10 @@ type Result struct {
 	// draws as a card in the taf's chat. It is not part of the tool's
 	// recorded result.
 	TafResult json.RawMessage `json:"-"`
+	// Worked is what a tool of the agent's own worked out, and from which
+	// figures (package workout): the run records it as its own worked_out
+	// event. It is not part of the tool's recorded result.
+	Worked json.RawMessage `json:"-"`
 	// Images are what the tool showed besides its text (a screenshot of the
 	// app Coach drives, kiff/tafs#544): the model reads them with the text
 	// while the run lives; the record keeps the text alone.
@@ -243,6 +247,12 @@ type Shower interface {
 // size.
 type Resulter interface {
 	Results() bool
+}
+
+// WorksOut is a tool whose results may carry what it worked out (Worked).
+// Only such a tool's is recorded.
+type WorksOut interface {
+	WorksOut() bool
 }
 
 // Reader is a tool some of whose calls only read, and others don't (planque's

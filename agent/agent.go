@@ -2212,6 +2212,11 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			}
 			emit(Event{Kind: Resulted, CallID: r.CallID, TafResult: r.TafResult})
 		}
+		if len(r.Worked) > 0 && !r.IsError && worksOut(byName[r.Tool]) {
+			if err := rec.Record(session.WorkedOut, r.Worked); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return results, nil
 }
@@ -2264,6 +2269,12 @@ func shows(t tool.Tool) bool {
 func keepsResult(t tool.Tool) bool {
 	s, ok := t.(tool.Resulter)
 	return ok && s.Results()
+}
+
+// worksOut is whether t's results say what it worked out (tool.WorksOut).
+func worksOut(t tool.Tool) bool {
+	s, ok := t.(tool.WorksOut)
+	return ok && s.WorksOut()
 }
 
 // call runs one tool. A missing tool or a failed call is an error result the
