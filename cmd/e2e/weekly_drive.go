@@ -268,12 +268,11 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 					}
 				}
 			case "questions":
-				raw := strings.TrimPrefix(answerQuestions(c.Card, f.Fact), "[questions "+c.Card.ID+"] ")
-				if f.Answer != "" {
-					b, _ := json.Marshal(f.Answer.typed(c.Card, f.Answer.ahead(f.Fact)))
-					raw = string(b)
+				raw, err := json.Marshal(f.Answer.typed(c.Card, f.Answer.ahead(f.Fact)))
+				if err != nil {
+					return r, err
 				}
-				if err := chat.Answer(ctx, c.Card.ID, json.RawMessage(raw), session); err != nil {
+				if err := chat.Answer(ctx, c.Card.ID, raw, session); err != nil {
 					return r, err
 				}
 			case "confirm":

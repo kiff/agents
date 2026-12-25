@@ -116,8 +116,11 @@ func driveToCard(ctx context.Context, chat weeklyChat, phone weeklyPhone, f week
 				return r, nil
 			case "questions":
 				r.Questions += len(c.Card.Questions)
-				raw := strings.TrimPrefix(answerQuestions(c.Card, f.Fact), "[questions "+c.Card.ID+"] ")
-				if err := chat.Answer(ctx, c.Card.ID, json.RawMessage(raw), session); err != nil {
+				raw, err := json.Marshal(f.Answer.typed(c.Card, f.Fact))
+				if err != nil {
+					return r, err
+				}
+				if err := chat.Answer(ctx, c.Card.ID, raw, session); err != nil {
 					return r, err
 				}
 			case "confirm":

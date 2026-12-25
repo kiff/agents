@@ -1678,6 +1678,27 @@ func TestAKeyGivenWithItsCardIsCounted(t *testing.T) {
 	}
 }
 
+// A job on an app that's joined takes one yes, and what it said of the app is kept once that yes went through.
+func TestAYesOnAJoinedAppKeepsItsWords(t *testing.T) {
+	g := sandbox(payment("amount"))
+	g.Text = "Refunds may: refund a payment. This is test money."
+	p := &sayPhone{weeklyPhone: &fakeWeeklyPhone{}, keys: &fakeKeys{grant: g}}
+	if _, _, err := p.Grant(context.Background(), "g"); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.onApps) != 0 {
+		t.Fatalf("kept before any yes: %q", p.onApps)
+	}
+	for range 2 { // the second Card has no connection of its own
+		if err := p.ConfirmDraft(context.Background(), "dr1", "v1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(p.onApps, []string{g.Text}) {
+		t.Errorf("the words of the yes: %q", p.onApps)
+	}
+}
+
 // What a part of the run took leaves out what came before it.
 func TestWhatAChangeTookIsItsOwn(t *testing.T) {
 	p := &sayPhone{signIns: 1, gaveKeys: 1, yeses: 2, did: []string{"a", "b"}}

@@ -289,6 +289,8 @@ type sayPhone struct {
 	tools  []weeklyTool
 	// onApps is what each connection said to its person as they gave it their yes, in order.
 	onApps []string
+	// onCard is the connection of the card in hand, where it has one.
+	onCard testaccount.Grant
 	// there are the connections the account had when the run started, ended ones included.
 	there map[string]bool
 	// computer signs a key and its Card one after the other.
@@ -324,6 +326,7 @@ func (p *sayPhone) Grant(ctx context.Context, id string) (string, []weeklyTool, 
 	if err := p.takes(g); err != nil {
 		return "", nil, err
 	}
+	p.onCard = g
 	return p.weeklyPhone.Grant(ctx, id)
 }
 
@@ -426,6 +429,9 @@ func (p *sayPhone) ConfirmDraft(ctx context.Context, draft, version string) erro
 	}
 	p.signed = append(p.signed, draft)
 	p.approved("the job's Card")
+	// The same yes can be for a connection too: a job on an app that's joined already.
+	p.gave(p.onCard)
+	p.onCard = testaccount.Grant{}
 	return nil
 }
 
@@ -960,7 +966,7 @@ func (p sayPlan) changing(job weeklyJob, maxCost float64) weeklyFamily {
 // r's to take away with the rest, whether the change went through or not.
 func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat weeklyChat, cloud weeklyCloud, phone *sayPhone, left int64, stdout *redacting, private io.Writer) (int64, error) {
 	fmt.Fprintf(stdout, "== then, a change: %s\n", plan.Change)
-	signed, took := len(phone.signed), phone.took()
+	signed, onApps, took := len(phone.signed), len(phone.onApps), phone.took()
 	id, err := finishedTaf(ctx, chat, r.Session, r.Taf, startWait, pollWait(5*time.Second))
 	if err != nil {
 		return left, err
@@ -1000,6 +1006,7 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 		c.Turns, float64(c.Spent)/1e6, len(c.Approvals), len(phone.signed)-signed, len(c.TurnedDown))
 	writeTook(stdout, "the person, for the change", phone.took().since(took))
 	writeChat(private, c.Chat)
+	writeOnApps(private, phone.onApps[onApps:])
 	for _, why := range c.TurnedDown {
 		fmt.Fprintf(private, "a card failed at the tap: %s\n", why)
 	}
