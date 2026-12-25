@@ -125,12 +125,12 @@ func signedFigures(cards []map[string]any, offered []string) []string {
 		out = append(out, figureWords(q, w, p, n))
 	}
 	for _, c := range cards {
-		for _, g := range asList(c["grants"]) {
-			for _, m := range asList(g["per_action_max"]) {
+		for _, g := range jsonList(c["grants"]) {
+			for _, m := range jsonList(g["per_action_max"]) {
 				add(m["quantity"], "call", "", m["max"], nil)
 			}
 		}
-		for _, a := range asList(c["aggregates"]) {
+		for _, a := range jsonList(c["aggregates"]) {
 			add(a["quantity"], a["window"], a["per"], a["limit"], a["origin"])
 		}
 	}

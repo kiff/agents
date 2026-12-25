@@ -243,17 +243,11 @@ type GrantTool struct {
 	Fixed map[string]any `json:"fixed_arguments"`
 	// Arguments are what the taf sets on a narrowed tool, each at the
 	// vendor's path. planque passes on nothing else.
-	Arguments  map[string]GrantArgument `json:"arguments"`
-	ReadOnly   bool                     `json:"read_only"`
-	SetupReads bool                     `json:"setup_reads"`
-	AmountArg  string                   `json:"amount_argument"`
-	// AmountUnit is the unit KIFF counts the amount in ("EUR"): a Card's
-	// money limits on the tool are in it.
-	AmountUnit string `json:"amount_unit"`
-	// AmountScale is the amount's scale as the call sends it (2: 5.00 is
-	// 500); nil when the tool has none, and then no figure is read in it.
-	AmountScale *int   `json:"amount_scale,omitempty"`
-	ResourceArg string `json:"resource_argument"`
+	Arguments   map[string]GrantArgument `json:"arguments"`
+	ReadOnly    bool                     `json:"read_only"`
+	SetupReads  bool                     `json:"setup_reads"`
+	AmountArg   string                   `json:"amount_argument"`
+	ResourceArg string                   `json:"resource_argument"`
 	UnitLookup  *struct {
 		Tool string `json:"tool"`
 	} `json:"unit_lookup"`
