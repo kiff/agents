@@ -593,6 +593,20 @@ func TestARuleNamesItsToolAndCurrency(t *testing.T) {
 
 }
 
+// A change that names an hour hands it over as a value: said in its note alone,
+// the taf went on at its old one (25 December).
+func TestAnImprovementCarriesItsNewHour(t *testing.T) {
+	for _, hour := range []string{`"cron":"0 18 * * 5"`, `"once":"2026-12-26T09:00"`} {
+		c, err := show.Parse(json.RawMessage(`{"type":"result","id":"v4","taf":{"agent":"scout-k3f9","name":"Scout","improves":"taf-0123456789abcdef0123","note":"Every Friday at six.",` + hour + `},"text":"Version 4 is ready to try."}`))
+		if err != nil {
+			t.Fatalf("an improvement with %s: %v", hour, err)
+		}
+		if out, err := json.Marshal(c); err != nil || !strings.Contains(string(out), hour) {
+			t.Errorf("the hour isn't passed on with the card: %s %v", out, err)
+		}
+	}
+}
+
 // An improvement of a taf with its own job may rewrite that job's own
 // instructions in full (taf.how), which tafs keeps for the version: the card
 // carries them as sent. A new taf's are taf.instructions. A starter job's are
@@ -722,8 +736,11 @@ func TestATafForOneDateIsOnceAndByItself(t *testing.T) {
 		once(`"once":"2027-02-30T09:00"`):                                         "the day and hour of a job for one date",
 		once(`"once":"tomorrow at 9"`):                                            "the day and hour of a job for one date",
 		once(`"summary":"s"`):                                                     "taf.once for a job on one date",
-		`{"type":"result","id":"n","text":"t","tools":["c__list"],"taf":{"agent":"a","name":"A","draft":"drf_01","kickoff":"k","once":"2026-12-26T09:00"}}`: "add taf.look",
-		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","once":"2026-12-26T09:00"}}`:      "taf.once is for a new taf",
+		`{"type":"result","id":"n","text":"t","tools":["c__list"],"taf":{"agent":"a","name":"A","draft":"drf_01","kickoff":"k","once":"2026-12-26T09:00"}}`:   "add taf.look",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","once":"26 December"}}`:             "taf.once is the day and hour",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","improves":"taf-1","note":"n","cron":"Fridays at six"}}`:                          "taf.cron is when it runs",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","improves":"taf-1","note":"n","cron":"0 18 * * 5","once":"2026-12-26T09:00"}}`:    "send one of them",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","improves":"taf-1","note":"n","draft":"drf_1","repoints":2,"cron":"0 18 * * 5"}}`: "taf.repoints changes that version's connections alone",
 	} {
 		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in, err, want)

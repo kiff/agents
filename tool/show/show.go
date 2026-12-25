@@ -185,10 +185,11 @@ type Taf struct {
 	// sentences; Instructions how it works, as agreed with the owner; Cron
 	// when it runs (five POSIX fields, in the person's own time), unless
 	// it is Unscheduled or for Once. A new taf's job of its own (kiff/tafs#476).
+	// On an improvement, Cron or Once is its new hour; with neither, its hours stay.
 	Kickoff      string `json:"kickoff,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
 	Cron         string `json:"cron,omitempty"`
-	// Once is the day and hour of a new taf's job for one date, as its
+	// Once is the day and hour of a job for one date, as its
 	// person's own clock says it (2026-12-26T09:00): it works then and never
 	// again, and nothing runs before. In place of Cron, with no Check. tafs
 	// cloud, which knows their place and the hour there, refuses one that has
@@ -698,8 +699,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner"},` +
 			`"instructions":{"type":"string","description":"a new taf: how it works, from what was agreed with the owner, and its never rules"},` +
-			`"cron":{"type":"string","description":"a new taf with a schedule: when it runs, five POSIX cron fields in the person's own time, as they say it, such as 0 9 * * 1-5"},` +
-			`"once":{"type":"string","description":"a new taf whose job is for one date only: that day and hour in the person's own time, as they say it, such as 2026-12-26T09:00, in place of cron. It works then and never again, and nothing runs before; no check, and no timed. A cron comes back"},` +
+			`"cron":{"type":"string","description":"a new taf with a schedule, or an improvement that changes when it works: when it runs, five POSIX cron fields in the person's own time, as they say it, such as 0 9 * * 1-5. An improvement that leaves it out keeps its hours, whatever its note says"},` +
+			`"once":{"type":"string","description":"a new taf, or an improvement, whose job is for one date only: that day and hour in the person's own time, as they say it, such as 2026-12-26T09:00, in place of cron. It works then and never again, and nothing runs before; no check, and no timed. A cron comes back"},` +
 			`"check":{"type":"object","description":"a new taf with a schedule (required with cron, unless timed): the read that lists its open work, checked at each firing without the AI, which runs only when there's something new",` +
 			`"properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input, e.g. only open requests"},` +
 			`"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},` +
@@ -1204,8 +1205,8 @@ func (c Component) check() error {
 			}
 		} else {
 			// Whose job the taf has is tafs cloud's to know, by the taf: a chat not opened from Improve was never told the word for it.
-			if c.Taf.Kickoff != "" || c.Taf.Instructions != "" || c.Taf.Cron != "" {
-				return fmt.Errorf("taf.kickoff, taf.instructions and taf.cron are for a new taf; an improvement changes its notes, and its job's own instructions as taf.how")
+			if c.Taf.Kickoff != "" || c.Taf.Instructions != "" {
+				return fmt.Errorf("taf.kickoff and taf.instructions are for a new taf; an improvement changes its notes, and its job's own instructions as taf.how")
 			}
 			if c.Taf.How != "" {
 				if err := text("taf.how", c.Taf.How, false, MaxNotes); err != nil {
@@ -1213,10 +1214,20 @@ func (c Component) check() error {
 				}
 			}
 			if c.Taf.Unscheduled {
-				return fmt.Errorf("taf.unscheduled is for a new taf: an improvement keeps its schedule")
+				return fmt.Errorf("taf.unscheduled is for a new taf: an improvement keeps its schedule, or changes it with taf.cron or taf.once")
 			}
-			if c.Taf.Once != "" {
-				return fmt.Errorf("taf.once is for a new taf: an improvement keeps its schedule, and the dial changes when it works")
+			// Its new hour, as a value: said in its note alone, the taf went on at its old one (25 December).
+			if c.Taf.Once != "" && c.Taf.Cron != "" {
+				return fmt.Errorf("a taf works once (taf.once) or comes back (taf.cron): send one of them")
+			}
+			if c.Taf.Once != "" && !onceAt(c.Taf.Once) {
+				return fmt.Errorf("taf.once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the person's own time")
+			}
+			if c.Taf.Cron != "" && !cronPattern.MatchString(c.Taf.Cron) {
+				return fmt.Errorf("taf.cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\", in the person's own time")
+			}
+			if c.Taf.Repoints != 0 && (c.Taf.Once != "" || c.Taf.Cron != "") {
+				return fmt.Errorf("taf.repoints changes that version's connections alone: a new hour is an improvement of its own")
 			}
 			if c.Taf.timed() {
 				return fmt.Errorf("taf.timed is for a new taf: an improvement keeps its schedule")

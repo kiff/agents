@@ -35,6 +35,9 @@ type Outcome struct {
 	// Look, beside TafID, is what the app's answer to the new taf's first look holds, by its fields' names, for the run to
 	// hold against the job before it calls the taf ready. The run reads it in the answer; the owner's words don't have it.
 	Look string `json:"look,omitempty"`
+	// Hours, beside Version, is the line the version's card says of when the taf works once it's installed: its new hours, or
+	// that they stay. The run reads it before it writes to the person.
+	Hours string `json:"hours,omitempty"`
 }
 
 // MaxOwn bounds the owner's own words in an answer.
@@ -173,7 +176,7 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 	dec := json.NewDecoder(bytes.NewReader(answer))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&o); err != nil {
-		return Answered{}, errors.New(`a result's answer is {"taf_id": "…"} (with "check": "<why>" when its first check couldn't read, and "look": "<what its first look's answer holds>"), {"version": n} or {"failed": "<why>"}`)
+		return Answered{}, errors.New(`a result's answer is {"taf_id": "…"} (with "check": "<why>" when its first check couldn't read, and "look": "<what its first look's answer holds>"), {"version": n} (with "hours": "<when it works once installed>") or {"failed": "<why>"}`)
 	}
 	set := 0
 	for _, b := range []bool{o.TafID != "", o.Version != 0, o.Failed != ""} {
@@ -181,7 +184,7 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 			set++
 		}
 	}
-	check, look := strings.TrimSpace(o.Check), strings.TrimSpace(o.Look)
+	check, look, hours := strings.TrimSpace(o.Check), strings.TrimSpace(o.Look), strings.TrimSpace(o.Hours)
 	switch {
 	case set != 1:
 		return Answered{}, errors.New(`a result's answer sets exactly one of taf_id, version and failed`)
@@ -193,6 +196,10 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 		return Answered{}, errors.New("look goes only with taf_id: what the answer to a new taf's first look holds")
 	case o.Look != "" && (look == "" || utf8.RuneCountInString(look) > MaxOwn):
 		return Answered{}, errors.New("look says what the answer holds, at most 2000 characters")
+	case o.Hours != "" && o.Version == 0:
+		return Answered{}, errors.New("hours goes only with version: when the taf works once that version is installed")
+	case o.Hours != "" && (hours == "" || utf8.RuneCountInString(hours) > MaxOwn):
+		return Answered{}, errors.New("hours says when it works, at most 2000 characters")
 	case o.TafID != "":
 		if c.Taf.Improves != "" {
 			return Answered{}, errors.New("this result improves a taf: its answer is {version} or {failed}")
