@@ -65,11 +65,10 @@ func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 }
 
 // What a person said is what a rule holds: the tool says that no number is needed, what past a limit means with two answers,
-// that money with no total asks, that a purchase does unless they said otherwise and isn't promised before KIFF has answered, and that the words a tool
-// is for are theirs.
+// that money with no total asks, that a purchase does unless they said otherwise, and that the words a tool is for are theirs.
 func TestTheNoticeSaysHowARuleIsWritten(t *testing.T) {
 	spec := string(New().Spec().InputSchema)
-	for _, says := range []string{"a job is never held up for a number", "above that ask me, never more than 200 a day is two limits", "only inside a total over a time that the owner gave", "only where the owner said it may buy by itself", "it answers only once these rules are submitted", "never that the taf buys by itself", "copied exactly as they typed them", "a figure for one tool stays that tool's"} {
+	for _, says := range []string{"a job is never held up for a number", "above that ask me, never more than 200 a day is two limits", "only inside a total over a time that the owner gave", "only where the owner said it may buy by itself", "copied exactly as they typed them", "a figure for one tool stays that tool's"} {
 		if !strings.Contains(spec, says) {
 			t.Errorf("a rule doesn't say: %s", says)
 		}

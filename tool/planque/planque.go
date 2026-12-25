@@ -1383,7 +1383,7 @@ func (t *Tool) doBounded(ctx context.Context, method, path string, body []byte, 
 		if e.Error == "" {
 			e.Error = http.StatusText(resp.StatusCode)
 		}
-		r := &tool.Result{Text: fmt.Sprintf("planque answered %d: %s", resp.StatusCode, e.Error), IsError: true}
+		r := &tool.Result{Text: fmt.Sprintf("planque answered %d: %s", resp.StatusCode, e.Error), IsError: true, Asked: true}
 		// planque's own code for the refusal, which it sets only itself:
 		// passed on in a code's shape, or not at all.
 		if tool.IsCode(e.Code) {

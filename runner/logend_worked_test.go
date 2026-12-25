@@ -37,7 +37,8 @@ func TestARunsEndSaysThatFiguresWereWorkedOut(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &end); err != nil || end.Msg != "run ended" || end.Worked != 1 || heard != 3 {
 		t.Errorf("%+v, %v, %d results heard: want 1 worked out, and 3 heard", end, err, heard)
 	}
-	for _, private := range []string{"436", "564", "EUR", "Sample"} {
+	// The amounts whole: three digits alone also turn up in the time of a line.
+	for _, private := range []string{"436.80", "564.15", "EUR", "Sample"} {
 		if strings.Contains(logged.String(), private) {
 			t.Errorf("the log says %q: %s", private, logged.String())
 		}

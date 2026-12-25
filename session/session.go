@@ -211,8 +211,8 @@ const (
 	// OwnRefused is a call to one of the agent's own tools (a card it tried
 	// to show, a note) that the tool refused, and why (agent.OwnRefusedBody):
 	// the call's own result is dropped when its run ends, and without this a
-	// transcript only says a card failed. Kept like the agent's messages; no
-	// chat history reads it.
+	// transcript only says a card failed. Kept like the agent's messages; a
+	// chat's history reads only what a service outside refused (its reason).
 	OwnRefused EventKind = "own_refused"
 	// WorkedOut is a sum, a difference or a share that the agent's own tool
 	// worked out: the figures as the agent gave them, and the answer (package
