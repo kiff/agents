@@ -105,6 +105,7 @@ type weeklyResult struct {
 	Approvals []string // tafs cloud's answers to Coach, one per tap
 	Grants    []string // the grants the taps approved
 	Taf       string   // the taf Coach handed over
+	Another   string   // one more that it made later in the run, beside that one
 	Session   string   // Coach's chat
 	Turns     int
 	Spent     int64
