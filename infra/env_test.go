@@ -94,7 +94,7 @@ func TestARerunKeepsEverySettingTheFunctionsRead(t *testing.T) {
 	}
 }
 
-// The settings a function's own code names: each "AGENTS_…", "KIFF_…" or
+// The settings a function's own code names: each "AGENTS_…", "KIFF_…", "SCHEDULE_…" or
 // "PLANQUE_…" in its non-test Go files.
 func read(t *testing.T, dir string) []string {
 	t.Helper()
@@ -111,7 +111,7 @@ func read(t *testing.T, dir string) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range regexp.MustCompile(`"((?:AGENTS|KIFF|PLANQUE)_[A-Z0-9_]+)"`).FindAllStringSubmatch(string(src), -1) {
+		for _, m := range regexp.MustCompile(`"((?:AGENTS|KIFF|PLANQUE|SCHEDULE)_[A-Z0-9_]+)"`).FindAllStringSubmatch(string(src), -1) {
 			if !slices.Contains(out, m[1]) {
 				out = append(out, m[1])
 			}

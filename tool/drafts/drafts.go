@@ -50,7 +50,7 @@ type grantLister interface {
 // undeclaredHint is what follows KIFF's refusal of a draft whose Cards name
 // an action that is none of the taf's connected tools, as planque lists them:
 // the tools' real names, and which connection still waits for the owner. KIFF
-// declares a connection's tools only once it's connected, so a Card drafted
+// knows a connection's tools only once they're set, so a Card drafted
 // before then, or naming a tool by its vendor's name (browse_act for
 // browse_act_4vxj), is refused as an action not declared, and the model
 // retried with guessed names (12 Dec: three drafts before the owner's Chrome
@@ -122,7 +122,7 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 	var b strings.Builder
 	if len(early) > 0 {
 		fmt.Fprintf(&b, " %s %s on a connection that isn't connected yet: KIFF knows a connection's tools once the owner has signed in and you've set them. "+
-			"So its sign-in comes first, then its tools, and then the Cards (a browser's, once it's connected). Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.", strings.Join(early, ", "), isAre(len(early)))
+			"So its sign-in comes first, then its tools, and then the Cards. Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.", strings.Join(early, ", "), isAre(len(early)))
 	}
 	if len(ended) > 0 {
 		fmt.Fprintf(&b, " %s %s on a connection that won't connect as it is (%s): KIFF won't know its tools. "+

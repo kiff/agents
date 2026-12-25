@@ -538,7 +538,7 @@ func (l lists) AgentHolds(context.Context, string) (bool, error) { return true, 
 // 12 Dec, the owner's live Chrome session: the setup agent drafted three times
 // before the Chrome connection was approved, once naming the vendor's bare
 // browse_act, and KIFF refused each as an action not declared, with nothing to
-// say why. KIFF declares a connection's tools only once it's connected. Its
+// say why. KIFF knows a connection's tools only once they're set. Its
 // refusal now says which actions are on a connection still waiting for the
 // owner, and the taf's tools by their real names, from planque's grant states,
 // never KIFF's words. A refusal whose Cards name only connected tools, a
@@ -570,7 +570,7 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 	// And it says the model makes up no total: KIFF counts a Card that only reads, and a total KIFF still finds
 	// missing is the owner's, to propose for them to change or to ask for (21 Dec, bench 01: Coach read "a mandate with no aggregate bounds nothing" as a
 	// figure to ask the person for, on a reads Card).
-	if !strings.Contains(r.Text, "then the Cards (a browser's, once it's connected). Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. "+
+	if !strings.Contains(r.Text, "then the Cards. Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. "+
 		"If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.") {
 		t.Errorf("waiting, no total: %q", r.Text)
 	}

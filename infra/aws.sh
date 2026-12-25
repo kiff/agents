@@ -508,6 +508,9 @@ function_up() { # name, role, zip, timeout, memory, environment
 function_up "$FN" "$ROLE" "$BUILD/lambda.zip" 900 512 "$ENV_FN"
 function_up "$ALERTS_FN" "$ALERTS_ROLE" "$BUILD/kiffalerts.zip" 15 128 "$ENV_ALERTS"
 
+# Which settings aren't as infra/settings.tsv has them. It changes nothing, and the run goes on whatever it says.
+bash "$(dirname "$0")/settings.sh"
+
 # The runner claims each run once, and the sweep ends what a crash leaves.
 aws lambda put-function-event-invoke-config --function-name "$FN" --maximum-retry-attempts 0 >/dev/null
 # Anyone can post to the alerts URL: each post costs an invocation and a secret read.
