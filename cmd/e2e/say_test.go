@@ -272,14 +272,17 @@ func TestAChangeEndsOnWordsSaidAfterTheLastYes(t *testing.T) {
 func TestAPlanWithAChangeHoldsTogether(t *testing.T) {
 	const start = `{"say":"I'm a plumber.","fact":"Mine."`
 	for plan, ok := range map[string]bool{
-		`,"change":"Ask me each time.","after":["Take €60."]}`: true,
-		`,"change":"Ask me each time."}`:                       true,
-		`,"after":["Take €60."]}`:                              false,
-		`,"change":"Ask me each time.","first_turn":true}`:     false,
-		`,"change":"Ask me each time.","go_on":true}`:          false,
-		`,"change":"Ask me each time.","change_in":"setup"}`:   true,
-		`,"change":"Ask me each time.","change_in":"door"}`:    false,
-		`,"change_in":"improve"}`:                              false,
+		`,"change":"Ask me each time.","after":["Take €60."]}`:           true,
+		`,"change":"Ask me each time."}`:                                 true,
+		`,"after":["Take €60."]}`:                                        false,
+		`,"change":"Ask me each time.","first_turn":true}`:               false,
+		`,"change":"Ask me each time.","go_on":true}`:                    false,
+		`,"change":"Ask me each time.","change_in":"setup"}`:             true,
+		`,"change":"Ask me each time.","change_in":"door"}`:              false,
+		`,"change_in":"improve"}`:                                        false,
+		`,"change":"Now another.","another":true}`:                       true,
+		`,"another":true}`:                                               false,
+		`,"change":"Now another.","another":true,"change_in":"improve"}`: false,
 	} {
 		if _, err := readSayPlan([]byte(start + plan)); (err == nil) != ok {
 			t.Errorf("%s: %v", plan, err)
@@ -835,8 +838,8 @@ func TestAPlansShopsAreTheFirstOnesItWasGiven(t *testing.T) {
 func TestTheLogCountsTheApprovalsAndTheAppsTheyConnected(t *testing.T) {
 	var log strings.Builder
 	onCard := draftGrants(map[string]any{"connections": []any{map[string]any{"grant": "g1"}, map[string]any{"grant": "g2"}}})
-	writeYeses(&log, &sayPhone{signIns: 2, yeses: 1}, onCard, []testaccount.Grant{{ID: "g1", Status: "connected"}, {ID: "g2", Status: "pending"}, {ID: "g3", Status: "connected"}})
-	for _, want := range []string{"2 sign-in(s), 1 approval(s)", "connected: 2 app(s); the signed draft names 2; connected and not named there: 1"} {
+	writeYeses(&log, &sayPhone{signIns: 2, gaveKeys: 3, yeses: 1}, onCard, []testaccount.Grant{{ID: "g1", Status: "connected"}, {ID: "g2", Status: "pending"}, {ID: "g3", Status: "connected"}})
+	for _, want := range []string{"2 sign-in(s), 3 key(s), 1 approval(s)", "connected: 2 app(s); the signed draft names 2; connected and not named there: 1"} {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("missing %q in %s", want, log.String())
 		}
@@ -1594,5 +1597,74 @@ func TestWhatEarlierRunsAskedForIsTakenAway(t *testing.T) {
 	n, err := forgetAsks(context.Background(), account, func(_ context.Context, id string) error { gone = append(gone, id); return nil })
 	if err != nil || n != 1 || !slices.Equal(gone, []string{"asked"}) {
 		t.Fatalf("took away %v, %d, %v", gone, n, err)
+	}
+}
+
+// A change ends in what the plan says: another taf beside the one at work, or none.
+func TestAChangeMakesAnotherTafOnlyWhereThePlanSaysSo(t *testing.T) {
+	for _, c := range []struct {
+		another bool
+		made    string
+		right   bool
+	}{{true, "agt_2", true}, {true, "", false}, {false, "agt_2", false}, {false, "", true}} {
+		if err := (sayPlan{Another: c.another}).madeRight(weeklyResult{Taf: "agt_1", Another: c.made}); (err == nil) != c.right {
+			t.Errorf("another %v, made %q: %v", c.another, c.made, err)
+		}
+	}
+}
+
+// Each key a person types is counted beside their yes, on its own or with the Card, and one that's refused isn't.
+func TestEachKeyGivenIsCounted(t *testing.T) {
+	g := sandbox(payment("amount"))
+	for _, fails := range []error{nil, errors.New("409")} {
+		p := &sayPhone{weeklyPhone: &plainPhone{fails: fails}, keys: &fakeKeys{grant: g, fails: fails}}
+		before := p.took()
+		_, _ = p.ApproveConnect(context.Background(), "g", json.RawMessage(`{"digest":"`+g.Digest+`"}`))
+		want := 1
+		if fails != nil {
+			want = 0
+		}
+		if got := p.took().since(before); got.keys != want || got.yeses != want || len(got.did) != want {
+			t.Errorf("failing with %v: %+v", fails, got)
+		}
+	}
+}
+
+// A phone gives the key and signs the Card at once: one key, one yes.
+func TestAKeyGivenWithItsCardIsCounted(t *testing.T) {
+	g := sandbox(payment("amount"))
+	g.Digest = "d1"
+	p := &sayPhone{weeklyPhone: &bothPhone{status: "connected"}, keys: &fakeKeys{grant: g}}
+	if _, err := p.GiveKeyAndCard(context.Background(), "g", "d1", "dr1", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.took(); got.keys != 1 || got.yeses != 1 {
+		t.Errorf("one key with its Card is %+v", got)
+	}
+}
+
+// What a part of the run took leaves out what came before it.
+func TestWhatAChangeTookIsItsOwn(t *testing.T) {
+	p := &sayPhone{signIns: 1, gaveKeys: 1, yeses: 2, did: []string{"a", "b"}}
+	before := p.took()
+	p.gaveKeys++
+	p.approved("the job's Card")
+	var log strings.Builder
+	writeTook(&log, "the person, for the change", p.took().since(before))
+	if want := "  the person, for the change: 0 sign-in(s), 1 key(s), 1 approval(s)\n    approved the job's Card\n"; log.String() != want {
+		t.Errorf("said %q", log.String())
+	}
+}
+
+// The transcript names the fields that are to say an AI wrote it.
+func TestTheTranscriptNamesTheDisclosuresFields(t *testing.T) {
+	var c component
+	if err := json.Unmarshal([]byte(`{"type":"result","taf":{"agent":"agt_1","disclose":[{"tool":"refund","fields":["charge"]}]}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	var w strings.Builder
+	writeChat(&w, weeklyThread{Cards: []weeklyThreadCard{{Card: c}}})
+	if !strings.Contains(w.String(), "says an AI wrote it: refund, in charge") {
+		t.Errorf("printed %q", w.String())
 	}
 }

@@ -83,6 +83,8 @@ type sayPlan struct {
 	Change   string   `json:"change"`
 	ChangeIn string   `json:"change_in"`
 	After    []string `json:"after"`
+	// Another says that the change makes another taf beside the one at work, which stays as it is. After then goes to that one.
+	Another bool `json:"another"`
 	// Quick is what the person writes right after Say, QuickAfter seconds later (two without it), with a photo when
 	// QuickPhoto: Coach is still at work on the first, and one Coach has to read both (say_quick.go).
 	Quick      string `json:"quick"`
@@ -151,6 +153,9 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if len(p.After) > 0 && p.Change == "" {
 		return p, errors.New("-say: after is what's asked once the taf has changed, and nothing changes it")
+	}
+	if p.Another && (p.Change == "" || p.ChangeIn != inNewChat) {
+		return p, errors.New("-say: another taf is asked for by a change, in a new chat")
 	}
 	if p.ChangeIn != inNewChat && (p.Change == "" || p.ChangeIn != inImprove && p.ChangeIn != inSetup) {
 		return p, fmt.Errorf("-say: change_in is %q or %q, and goes with a change", inImprove, inSetup)
@@ -292,9 +297,9 @@ type sayPhone struct {
 	shops []string
 	// tap is that their sign-ins are opened by a tap, and not by a signature.
 	tap bool
-	// signIns and yeses are what the job took of the person: apps signed in to,
-	// and approvals signed.
-	signIns, yeses int
+	// signIns, gaveKeys and yeses are what the job took of the person: apps signed in to,
+	// keys typed, and approvals signed.
+	signIns, gaveKeys, yeses int
 	// did is each of them, in order, by the card it was on.
 	did []string
 }
@@ -351,6 +356,7 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if err != nil {
 		return "", err
 	}
+	p.gaveKeys++
 	p.approved("an app, with its key (" + g.Signs() + ")")
 	p.gave(g)
 	if strings.HasPrefix(said, "the key given on the phone: listed") {
@@ -407,6 +413,7 @@ func (p *sayPhone) GiveKeyAndCard(ctx context.Context, grant, digest, draft, ver
 	status, err := signer.KeyWithCard(ctx, g, draft, version)
 	if err == nil && status == "connected" {
 		p.signed = append(p.signed, draft)
+		p.gaveKeys++
 		p.approved("an app's key and the job's Card, in one (" + g.Signs() + ")")
 		p.gave(g)
 	}
@@ -495,6 +502,11 @@ func writeChat(w io.Writer, th weeklyThread) {
 			fmt.Fprintf(w, "    %s: %s\n", q.Text, optionLabels(q.Options))
 		}
 		writeRules(w, c.Card.Rules)
+		if c.Card.Taf != nil {
+			for _, d := range c.Card.Taf.Disclose {
+				fmt.Fprintf(w, "    says an AI wrote it: %s, in %s\n", d.Tool, strings.Join(d.Fields, ", "))
+			}
+		}
 		if len(c.Card.Options) > 0 {
 			fmt.Fprintf(w, "    to choose from: %s\n", optionLabels(c.Card.Options))
 		}
@@ -938,7 +950,7 @@ func (p sayPlan) changing(job weeklyJob, maxCost float64) weeklyFamily {
 // r's to take away with the rest, whether the change went through or not.
 func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat weeklyChat, cloud weeklyCloud, phone *sayPhone, left int64, stdout *redacting, private io.Writer) (int64, error) {
 	fmt.Fprintf(stdout, "== then, a change: %s\n", plan.Change)
-	signed := len(phone.signed)
+	signed, took := len(phone.signed), phone.took()
 	id, err := finishedTaf(ctx, chat, r.Session, r.Taf, startWait, pollWait(5*time.Second))
 	if err != nil {
 		return left, err
@@ -958,6 +970,9 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 			r.Grants = append(r.Grants, g)
 		}
 	}
+	if c.Taf != r.Taf {
+		r.Another = c.Taf
+	}
 	left -= c.Spent
 	if err == nil && c.Improves && c.Taf == r.Taf {
 		var n int
@@ -973,6 +988,7 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 	}
 	fmt.Fprintf(stdout, "  the change: %d turns, US$%.2f, %d approval(s), %d draft(s) signed, %d card(s) failed at the tap\n",
 		c.Turns, float64(c.Spent)/1e6, len(c.Approvals), len(phone.signed)-signed, len(c.TurnedDown))
+	writeTook(stdout, "the person, for the change", phone.took().since(took))
 	writeChat(private, c.Chat)
 	for _, why := range c.TurnedDown {
 		fmt.Fprintf(private, "a card failed at the tap: %s\n", why)
@@ -983,17 +999,35 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 	if err != nil {
 		return left, fmt.Errorf("the change: %w", err)
 	}
-	if c.Taf != "" && c.Taf != r.Taf {
-		return left, errors.New("the change: Coach handed over another taf, and the one at work is as it was")
+	if err := plan.madeRight(*r); err != nil {
+		return left, err
 	}
 	if err := writeInForce(ctx, t.kiff, r.Taf, "after it", private); err != nil {
 		return left, err
+	}
+	asked := *r
+	if plan.Another {
+		asked.Taf, asked.Session = r.Another, c.Session
+		if err := writeInForce(ctx, t.kiff, r.Another, "on the other taf", private); err != nil {
+			return left, err
+		}
 	}
 	if len(plan.After) == 0 {
 		return left, nil
 	}
 	plan.Then = plan.After
-	return sayThen(ctx, t, plan, *r, chat, left, stdout, private)
+	return sayThen(ctx, t, plan, asked, chat, left, stdout, private)
+}
+
+// madeRight is whether the change made what the plan says: another taf, or none beside the one at work.
+func (p sayPlan) madeRight(r weeklyResult) error {
+	switch {
+	case p.Another && r.Another == "":
+		return errors.New("the change: Coach handed over no other taf")
+	case !p.Another && r.Another != "":
+		return errors.New("the change: Coach handed over another taf, and the one at work is as it was")
+	}
+	return nil
 }
 
 // sayToCoach puts the plan's questions to Coach, each in a chat of its own.
