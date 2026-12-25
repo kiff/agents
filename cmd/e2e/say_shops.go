@@ -85,7 +85,8 @@ func (p sayPlan) at(shops []string, payShop string) sayPlan {
 }
 
 // A plan may name one shop to buy from too: planque's stand-in shop on the test stack, a site its browser opens. A run
-// connects it, and nothing more: it never says yes to a purchase.
+// connects it and signs the job's Card, and never says yes to a purchase. A Card that lets a taf buy by itself, up to a figure,
+// would buy there without asking, on test money.
 const (
 	sayPayShopEnv = "E2E_SAY_PAY_SHOP"
 	payShopWord   = "{pay-shop}"
@@ -103,7 +104,7 @@ func sayPayShop(given string) (address, host string, err error) {
 	return given, u.Hostname(), nil
 }
 
-// browserTools are the tools of the browser planque runs. A yes to its connection buys nothing: KIFF asks at each purchase.
+// browserTools are the tools of the browser planque runs. A yes to its connection buys nothing: the Card says when a purchase asks.
 var browserTools = []string{"browse_open", "browse_read", "browse_look", "browse_find", "browse_view", "browse_act", "browse_product",
 	"browse_product_data", "browse_checkout", "browse_pay", "browse_hand", "browse_hand_result"}
 
