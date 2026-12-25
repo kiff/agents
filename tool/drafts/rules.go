@@ -107,15 +107,14 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		where, first := deliveredOn(ctx, d.Missing, n)
 		d.Missing = nil // tafs cloud's to give: the model hears of the address alone, in words
 		b, _ := json.Marshal(d)
-		if asks := asksInstead(rules, actions, d.Holds); len(asks) > 0 {
+		if len(d.AsksAnyway) > 0 {
 			// Known here, before any approval is drawn: the owner reads it on the notice, and never on a card that comes back.
-			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + fmt.Sprintf("\nKIFF will ask before every call of %s, though the notice says it runs. Ask the owner for no figure to change that, but for one: where it moves money and you haven't proposed a total yet, propose one once, theirs to change or refuse. Any other figure is theirs to bring. A purchase goes by itself only on an account where KIFF pays it so: for one named here, no figure changes that, and each purchase asks. "+
-				"Show no approval yet. Show notice %q again under the same id, with that total, or else with each_call asks there and saying that KIFF asks them first each time, and every figure they gave as it is, then submit it again.", strings.Join(asks, ", "), id) + where}, nil
+			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + offCard(d.OnNoCard) + fmt.Sprintf(asksAnyway, id) + where}, nil
 		}
 		if first {
-			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + where}, nil
+			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + offCard(d.OnNoCard) + where}, nil
 		}
-		text := string(b) + onEach(rules, actions) + goesWithIt(d.LeftOut) + where + t.next(ctx, d, nil, len(connects) > 0)
+		text := string(b) + onEach(rules, actions) + goesWithIt(d.LeftOut) + offCard(d.OnNoCard) + where + t.next(ctx, d, nil, len(connects) > 0)
 		if !d.Revision {
 			text += conns.left
 		}
@@ -271,21 +270,22 @@ func goesWithIt(left []drafts.LeftOut) string {
 		"what they did ask to end is said in the notice's text."
 }
 
-// asksInstead names the rules that say their tool runs where KIFF asks before every call of it, a purchase's too: whether one
-// goes by itself on this account is KIFF's to say.
-func asksInstead(rules []rule, actions []action, holds []drafts.Held) (out []string) {
-	for _, r := range rules {
-		if r.EachCall != "runs" {
-			continue
-		}
-		if slices.ContainsFunc(actions, func(a action) bool {
-			return a.Tool == r.Tool && (r.On == "" || a.On == r.On) && slices.ContainsFunc(holds, func(h drafts.Held) bool { return strings.EqualFold(h.Action, a.Action) && h.EachCall == "asks" })
-		}) {
-			out = append(out, r.Tool)
-		}
+// offCard tells the model that figures of the owner's are on no Card: told that they are, somebody signs a Card that doesn't say
+// what they were just told.
+func offCard(off []drafts.OnNoCard) string {
+	if len(off) == 0 {
+		return ""
 	}
-	return out
+	return "\non_no_card are figures of these rules that no Card holds: KIFF asks before every call of that tool, so there's nothing for them to stop. " +
+		"Tell the owner so, by the figure, before they sign; never say that one of them is on the Card or holds."
 }
+
+// asksAnyway tells the model what to do with KIFF's own list of what asks. What each reason means is said once, here.
+const asksAnyway = "\nasks_anyway: KIFF will ask before every call of these, though the notice says they run. Show no approval yet. why: buys, a purchase goes by itself only up to a figure for each " +
+	"and inside a total over a time, past both of which it asks; not_paid_alone, on this account each purchase waits for its owner, and no figure changes that; refused_past, one of its totals or counts refuses, and " +
+	"with one each purchase asks; moves_money and cant_be_undone, it needs a figure; no_currency, not_known and lets_somebody_in, no figure lets it. needs is all that would let it run: propose a figure it names once, " +
+	"theirs to change or refuse, and with needs empty ask for none. " +
+	"Show notice %q again under the same id, with what they agreed to, or else with each_call asks there, saying that KIFF asks them first each time, then submit it again."
 
 // refusedRules is KIFF's refusal of a draft of rules, whole: every rule it can't hold, with what it can.
 func refusedRules(e *kiffapi.Error, notice string) string {

@@ -108,7 +108,7 @@ func TestANoticesPurchaseIsAskedWhereItGoes(t *testing.T) {
 		says, not      []string
 	}{
 		"nobody said":                      {`["suggested","deliver_to"]`, "runs", false, false, []string{nobody, asks, "needn't save it"}, []string{next, kept}},
-		"nobody said, and KIFF asks":       {`["suggested","deliver_to"]`, "asks", false, false, []string{nobody, asks, "ask before every call of browse_pay"}, []string{next, kept}},
+		"nobody said, and KIFF asks":       {`["suggested","deliver_to"]`, "asks", false, false, []string{nobody, asks, "KIFF will ask before every call of these"}, []string{next, kept}},
 		"said on the notice":               {`["suggested","deliver_to"]`, "runs", true, false, []string{next}, []string{nobody, kept}},
 		"said, with another kept":          {`["suggested","deliver_to"]`, "runs", true, true, []string{next}, []string{nobody, kept}},
 		"the one they keep":                {`["suggested","deliver_to"]`, "runs", false, true, []string{next, kept}, []string{nobody}},
@@ -116,7 +116,7 @@ func TestANoticesPurchaseIsAskedWhereItGoes(t *testing.T) {
 		"a taf at work, with another kept": {`["suggested"]`, "runs", false, true, []string{next}, []string{nobody, kept}},
 		"a KIFF that says nothing":         {`null`, "runs", false, false, []string{next}, []string{nobody, kept}},
 	} {
-		tl, sent := kiffSays(t, shop, 201, `{"id":"drf_1","agent_id":"refunds","status":"draft","claim_secret":"kiff_claim_x","missing":`+c.missing+`,"holds":[{"action":"browse_pay_cccc","each_call":"`+c.holds+`"}]}`)
+		tl, sent := kiffSays(t, shop, 201, `{"id":"drf_1","agent_id":"refunds","status":"draft","claim_secret":"kiff_claim_x","missing":`+c.missing+`,"holds":[{"action":"browse_pay_cccc","each_call":"`+c.holds+`"}]`+map[string]string{"asks": `,"asks_anyway":[{"tool":"browse_pay","action":"browse_pay_cccc","why":"not_paid_alone","needs":[]}]`}[c.holds]+`}`)
 		ctx := tool.WithNotice(context.Background(), func(context.Context) (tool.Notice, error) {
 			n := tool.Notice{ID: "rules-1", Delivers: c.named}
 			return n, json.Unmarshal([]byte(buys), &n.Rules)

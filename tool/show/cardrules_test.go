@@ -223,11 +223,11 @@ func TestALimitsWindowsAreKIFFs(t *testing.T) {
 }
 
 // A sum that's no money says so once, and is recorded with no currency, as KIFF and tafs cloud read it; a checkout pay's figure
-// is in its purchase's currency, and isn't asked for one of its own.
+// is in its purchase's currency, is recorded with it, as KIFF wants it on each, and isn't asked for one of its own.
 func TestASumThatIsNoMoneySaysSo(t *testing.T) {
 	for rules, want := range map[string]string{
 		`[{"tool":"log_time","each_call":"runs","limits":[{"of":"sum(hours)","most":8,"currency":"none","window":"calendar_day","past":"asks"}]}]`:                                                                 `{"of":"sum(hours)","most":8,"past":"asks","window":"calendar_day"}`,
-		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["shop_page"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"}]}]`: `{"of":"sum(total)","most":3000,"past":"refused","window":"each"}`,
+		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["shop_page"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"}]}]`: `{"of":"sum(total)","most":3000,"currency":"EUR","past":"refused","window":"each"}`,
 	} {
 		said, ok := shownRules(t, rules)
 		if !ok {

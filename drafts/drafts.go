@@ -35,6 +35,11 @@ type Draft struct {
 	Holds []Held `json:"holds,omitempty"`
 	// LeftOut is what the taf has today and a change's rules leave out. The model reads it, and nothing is refused by it.
 	LeftOut []LeftOut `json:"left_out,omitempty"`
+	// AsksAnyway is what KIFF asks before every call of, though its rule says it runs. The model reads it.
+	AsksAnyway []AsksAnyway `json:"asks_anyway,omitempty"`
+	// OnNoCard are figures of the rules that are on no Card, whatever their rule says of each call. The model reads it, and
+	// nothing is refused by it.
+	OnNoCard []OnNoCard `json:"on_no_card,omitempty"`
 	// Missing is what KIFF still waits for on one made from rules, from its owner's own session: deliver_to among it where the
 	// taf buys and no Card of it says yet where that goes.
 	Missing []string `json:"missing,omitempty"`
@@ -47,6 +52,22 @@ type LeftOut struct {
 	EachCall string          `json:"each_call,omitempty"`
 	Limit    json.RawMessage `json:"limit,omitempty"`
 	Beside   []string        `json:"beside,omitempty"`
+}
+
+// AsksAnyway is one of them, by the rule's own name for the tool: why, and what would let it run by itself, in KIFF's own
+// codes. A reason KIFF adds later reaches the model as it is.
+type AsksAnyway struct {
+	Tool  string   `json:"tool"`
+	On    string   `json:"on,omitempty"`
+	Why   string   `json:"why"`
+	Needs []string `json:"needs"`
+}
+
+// OnNoCard is a tool's figures that KIFF's Cards don't hold, each as its rule said it.
+type OnNoCard struct {
+	Tool   string            `json:"tool"`
+	On     string            `json:"on,omitempty"`
+	Limits []json.RawMessage `json:"limits"`
 }
 
 // Held is what a draft's Cards do with one tool, by KIFF's name for it: runs, asks, some (KIFF asks about some of its calls)

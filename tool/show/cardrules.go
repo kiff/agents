@@ -78,13 +78,17 @@ func buysUpTo(limits []Limit) bool {
 	return each && total
 }
 
-// inUnits turns each amount of what a checkout pay may cost into the Card's units, exactly, in the rule's currency. That tool
+// inUnits turns each amount of what a checkout pay may cost into the Card's units, exactly, in the rule's currency, which its
+// limits then carry too: the purchase names it once, and KIFF wants it on each. That tool
 // sends no amount, so nothing would tell the agent what a bare number is in: "up to 30 euros" was once written as 30, and
 // drawn as €0.30. From here on a rule holds units alone, as KIFF takes it.
 func inUnits(rules []Rule) error {
 	for i, r := range rules {
 		for j := range r.Limits {
 			l := &r.Limits[j]
+			if r.Purchase != nil && l.Of != "count" && l.Currency == "" {
+				l.Currency = r.Purchase.Currency
+			}
 			if l.Amount == "" {
 				continue
 			}
@@ -175,7 +179,7 @@ func checkCardRules(rules []Rule) error {
 				return fmt.Errorf("%s: past is asks or refused, what happens to a call past it", at)
 			case l.Per != "" && !perPattern.MatchString(l.Per):
 				return fmt.Errorf("%s: per is the argument each item is counted by", at)
-			case l.Of != "count" && l.Currency == "" && r.Purchase == nil:
+			case l.Of != "count" && l.Currency == "":
 				return fmt.Errorf("%s: a sum of money has its currency, the one the tool's amount is in (EUR); a sum of anything else, currency none. The owner hasn't seen this notice: show it again with it", at)
 			case l.Currency != "" && l.Currency != noCurrency && !currencyCode.MatchString(l.Currency):
 				return fmt.Errorf("%s: currency is the ISO 4217 code of the amount (EUR)", at)
