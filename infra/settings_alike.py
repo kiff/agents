@@ -2,9 +2,9 @@
 
 settings_alike.py <settings.tsv> <a directory of this computer's> <this server's name> < its settings, as JSON
 
-What this server has is kept in the directory for the other's next deploy: the start of its value's hash for a setting both
+What this server has is kept in the directory for the other's next reading: the start of its value's hash for a setting both
 have the same, that it's set for one each has its own, and nothing of a server's own, its keys among them. Only names are
-written out, and nothing here stops a deploy.
+written out.
 """
 import hashlib
 import json
@@ -42,7 +42,7 @@ def main(tsv, kept, server):
         if not unlike:
             print(f"settings: alike beside {other}")
     if not others:
-        print("settings: kept, to be compared at the other server's next deploy from this computer")
+        print("settings: kept, to be compared when the other server is read from this computer")
     path = os.path.join(kept, server + ".json")
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
         json.dump(here, f)

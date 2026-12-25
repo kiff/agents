@@ -40,31 +40,27 @@ func TestEverySettingSaysWhetherBothServersHaveIt(t *testing.T) {
 	}
 }
 
-// Each stack's run says what isn't alike beside the other's last one, each function beside its own, by name, and shows
-// and keeps no value. aws.sh's own part is run, with a stub aws.
-func TestARunSaysWhichSettingsArentAlike(t *testing.T) {
+// Each stack's reading says what isn't alike beside the other's last one, each function beside its own, by name, and
+// shows and keeps no value. The script itself is run, with a stub aws.
+func TestAReadingSaysWhichSettingsArentAlike(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is unavailable")
 	}
-	script, err := os.ReadFile("aws.sh")
-	if err != nil {
+	bin, kept := t.TempDir(), filepath.Join(t.TempDir(), "kept")
+	if err := os.WriteFile(filepath.Join(bin, "aws"), []byte(`#!/usr/bin/env bash
+case "$*" in
+  "--region eu-west-1 lambda get-function-configuration --function-name $FN "*) printf '%s' "$RUNS" ;;
+  "--region eu-west-1 lambda get-function-configuration --function-name $FN-kiffalerts "*) printf '%s' "$ALERTS" ;;
+  *) echo "not a reading of this stack: $*" >&2; exit 1 ;;
+esac
+`), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	part := regexp.MustCompile(`(?s)\nsettings_alike\(\) \{.*?\n\}\nsettings_alike [^\n]*\nsettings_alike [^\n]*\n`).FindString(string(script))
-	if part == "" {
-		t.Fatal("aws.sh doesn't compare its two functions' settings")
-	}
-	here, err := filepath.Abs(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	kept := filepath.Join(t.TempDir(), "kept")
 	run := func(stack, fn, runs, alerts string) string {
 		t.Helper()
-		cmd := exec.Command("bash", "-c", `set -euo pipefail
-aws() { case "$*" in *"--function-name $FN "*) printf '%s' "$RUNS" ;; *"--function-name $ALERTS_FN "*) printf '%s' "$ALERTS" ;; *) return 1 ;; esac; }
-`+part, filepath.Join(here, "aws.sh"))
-		cmd.Env = append(os.Environ(), "AGENTS_SETTINGS_DIR="+kept, "STACK="+stack, "FN="+fn, "ALERTS_FN="+fn+"-kiffalerts", "RUNS="+runs, "ALERTS="+alerts)
+		cmd := exec.Command("bash", "settings.sh")
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "AGENTS_REGION=", "AGENTS_SETTINGS_DIR="+kept,
+			"AGENTS_STACK="+stack, "FN="+fn, "RUNS="+runs, "ALERTS="+alerts)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
@@ -72,10 +68,10 @@ aws() { case "$*" in *"--function-name $FN "*) printf '%s' "$RUNS" ;; *"--functi
 		return string(out)
 	}
 	const runs, alerts = `{"AGENTS_TOTALS":"record","AGENTS_RESULTS":"on","AGENTS_TABLE":"one-table","AGENTS_BEDROCK_DAILY_USD":"77"}`, `{"AGENTS_KIFF_HOLD":"on","AGENTS_TABLE":"one-table"}`
-	if out := run("production", "one", runs, alerts); strings.Count(out, "other server's next deploy") != 2 {
+	if out := run("production", "agents", runs, alerts); strings.Count(out, "when the other server is read") != 2 {
 		t.Errorf("the first: %s", out)
 	}
-	out := run("test", "two", `{"AGENTS_RESULTS":"off","AGENTS_TABLE":"two-table","AGENTS_NEW":"x"}`, `{"AGENTS_TABLE":"two-table"}`)
+	out := run("test", "agents-test", `{"AGENTS_RESULTS":"off","AGENTS_TABLE":"two-table","AGENTS_NEW":"x"}`, `{"AGENTS_TABLE":"two-table"}`)
 	for _, want := range []string{"AGENTS_TOTALS: missing here, beside production", "AGENTS_RESULTS: another value, beside production",
 		"AGENTS_NEW is set here", "AGENTS_KIFF_HOLD: missing here, beside production"} {
 		if !strings.Contains(out, want) {
@@ -85,10 +81,10 @@ aws() { case "$*" in *"--function-name $FN "*) printf '%s' "$RUNS" ;; *"--functi
 	if strings.Contains(out, "AGENTS_TABLE") || strings.Contains(out, "AGENTS_BEDROCK_DAILY_USD") || strings.Contains(out, "two-table") {
 		t.Errorf("what each has of its own is said: %s", out)
 	}
-	if out = run("test", "two", runs, alerts); strings.Count(out, "alike beside production") != 2 {
+	if out = run("test", "agents-test", runs, alerts); strings.Count(out, "alike beside production") != 2 {
 		t.Errorf("alike: %s", out)
 	}
-	if out = run("production", "one", "", alerts); !strings.Contains(out, "one's couldn't be compared") || !strings.Contains(out, "alike beside test") {
+	if out = run("production", "agents", "", alerts); !strings.Contains(out, "they couldn't be compared") || !strings.Contains(out, "alike beside test") {
 		t.Errorf("settings that couldn't be read stopped the run, or went unsaid: %s", out)
 	}
 	files, err := filepath.Glob(filepath.Join(kept, "*", "*"))
@@ -100,5 +96,17 @@ aws() { case "$*" in *"--function-name $FN "*) printf '%s' "$RUNS" ;; *"--functi
 		if i, err := os.Stat(f); err != nil || i.Mode().Perm() != 0o600 || strings.Contains(string(b), "-table") || strings.Contains(string(b), "77") {
 			t.Errorf("%s: %v %s", f, i.Mode(), b)
 		}
+	}
+}
+
+// A run of aws.sh reads them once both functions have what it wrote.
+func TestTheRunReadsTheSettingsItWrote(t *testing.T) {
+	b, err := os.ReadFile("aws.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := strings.Index(string(b), "\nbash \"$(dirname \"$0\")/settings.sh\"\n")
+	if wrote := strings.LastIndex(string(b), "\nfunction_up \""); wrote < 0 || reads < wrote {
+		t.Fatal("aws.sh doesn't read the settings after both functions are written")
 	}
 }
