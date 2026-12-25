@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -69,7 +70,7 @@ type weeklyThreadCard struct {
 	NotMade string
 }
 
-// weeklyFamily is one family's weekly proof: the request, worded as an owner
+// weeklyFamily is what a run asks of Coach: the request, worded as an owner
 // would, the owner's one fact when Coach asks in words, and the tools the job
 // needs.
 type weeklyFamily struct {
@@ -81,7 +82,7 @@ type weeklyFamily struct {
 	CapUSD  float64
 	MaxTurn int
 	// Answer is what the person says to a limit Coach suggests (say_answer.go).
-	// Empty for every proof but -say with an answer in its plan.
+	// Empty when the plan has none.
 	Answer sayAnswer
 	// GoesOn says the chat began in an earlier run, which may have signed the
 	// Card already: a taf handed over in it needs no approval of this one.
@@ -100,7 +101,7 @@ type weeklyFamily struct {
 	Changes bool
 }
 
-// weeklyResult is what came of a weekly proof's chat.
+// weeklyResult is what came of the chat.
 type weeklyResult struct {
 	Approvals []string // tafs cloud's answers to Coach, one per tap
 	Grants    []string // the grants the taps approved
@@ -145,7 +146,7 @@ var (
 	approvalish   = regexp.MustCompile(`(?i)^\s*(yes|ok|okay|approve[ds]?|agree[ds]?|confirm(ed)?|accept(ed)?|go ahead|sure)\b`)
 )
 
-// driveCoach is the weekly proof's chat: the owner's request, then each of
+// driveCoach is the person's side of the chat: the owner's request, then each of
 // Coach's cards answered as the owner's phone does, until Coach hands a taf
 // over. The scripted turns answer questions and choices only, never with an
 // approval in words: the only approval is the component route
@@ -500,4 +501,34 @@ func pollWait(d time.Duration) func(context.Context) error {
 			return nil
 		}
 	}
+}
+
+// weeklyCleanup takes away what the run recorded: each grant it approved
+// (only grants the setup agent asked for are recorded) is disconnected, and
+// each taf Coach handed over is archived only if the run made it, that is it
+// wasn't on the account (before) when the run began. It returns how many it
+// took away.
+func weeklyCleanup(r weeklyResult, before map[string]bool, log io.Writer, disconnect, archive func(string) error) int {
+	mine := 0
+	for _, g := range r.Grants {
+		if err := disconnect(g); err != nil {
+			fmt.Fprintf(log, "  cleanup: a grant this run asked for wasn't disconnected (%v)\n", err)
+			continue
+		}
+		mine++
+	}
+	for _, taf := range []string{r.Taf, r.Another} {
+		switch {
+		case taf == "":
+		case before[taf]:
+			fmt.Fprintln(log, "  cleanup: the taf Coach handed over was on the account before this run, so it's left as it is")
+		default:
+			if err := archive(taf); err != nil {
+				fmt.Fprintf(log, "  cleanup: a taf this run made wasn't archived (%v)\n", err)
+			} else {
+				mine++
+			}
+		}
+	}
+	return mine
 }

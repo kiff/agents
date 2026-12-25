@@ -25,7 +25,7 @@
 #    b. only then take the old key's fingerprint off KIFF_PROOF_TEST_KEYS, at
 #       a later KIFF change. Taken off while the old device is still on the
 #       account, it turns KIFF's use check against every test key there (this
-#       phone's, the people's, the proofs') at once.
+#       phone's, the people's) at once.
 #
 # A new phone key isn't enrolled with planque: the test's first run would
 # mint planque's connector key (POST /v1/keys) from the phone's session, which

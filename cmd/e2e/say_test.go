@@ -406,27 +406,12 @@ func TestSayStopsOnAnotherKeyBeforeAnyCall(t *testing.T) {
 // account is held in the code, so the workflow names none.
 func TestSayRunsOnTheTestStacksAccountAlone(t *testing.T) {
 	for _, tenant := range []string{"", "ten_a", "01m4ep113jy4j8vy8713qrvgf0", sayTenantSHA256} {
-		if sayPin(tenant, "") == nil {
+		if sayPin(tenant) == nil {
 			t.Errorf("tenant %q taken", tenant)
 		}
 	}
 	if len(sayTenantSHA256) != 64 {
 		t.Error("no account is held in the code")
-	}
-}
-
-// A proof still runs only on the account its environment names.
-func TestAProofsAccountComesFromItsEnvironment(t *testing.T) {
-	named := func(v string) func(string) string {
-		return func(k string) string { return map[string]string{"PROOF_TENANT": v}[k] }
-	}
-	if err := proofAccount(named("t1"))("t1", proofKeys[0]); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"", "t2"} {
-		if proofAccount(named(want))("t1", proofKeys[0]) == nil {
-			t.Errorf("t1 taken with PROOF_TENANT %q", want)
-		}
 	}
 }
 

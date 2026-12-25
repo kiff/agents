@@ -1,53 +1,18 @@
 package main
 
-// What the weekly proof and the sentences share: the one test account they may run on, whose refusal an error is, and
-// what an error may say on a public log.
+// The one test account a sentence may run on, whose refusal an error is, and what an error may say on a public log.
 
 import (
-	"crypto/ecdsa"
-	"crypto/sha256"
-	"crypto/x509"
-	"encoding/hex"
-	"errors"
+	"context"
+	"fmt"
+	"net/http"
 	"regexp"
-	"slices"
 	"strings"
+	"time"
+
+	"github.com/kiff/agents/cmd/internal/testaccount"
+	"github.com/kiff/agents/tool/kiff"
 )
-
-// proofKeys are the phone keys a proof may run as, by fingerprint (the
-// first 16 hex characters of the SHA-256 of the DER public key, as KIFF
-// shows it): the weekly proof's key, and the test phone the sentences run as.
-var proofKeys = []string{"68dccba567dafea9", "a98af0aa046b0fdb"}
-
-// keyFingerprint is a public key's fingerprint, as KIFF shows it.
-func keyFingerprint(pub *ecdsa.PublicKey) (string, error) {
-	der, err := x509.MarshalPKIXPublicKey(pub)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(der)
-	return hex.EncodeToString(sum[:])[:16], nil
-}
-
-// proofPin refuses a proof that isn't on the test account (want, from the
-// kiff-test environment) as one of proofKeys. Neither is said in full: the
-// log is public.
-func proofPin(tenant, want, fingerprint string) error {
-	switch {
-	case want == "":
-		return errors.New("PROOF_TENANT isn't set: a proof runs only on the test account")
-	case tenant != want:
-		return errors.New("the session isn't the test account's")
-	case !slices.Contains(proofKeys, fingerprint):
-		return errors.New("the phone key isn't the proof key")
-	}
-	return nil
-}
-
-// proofAccount is proofPin for the account PROOF_TENANT names.
-func proofAccount(env func(string) string) func(tenant, fingerprint string) error {
-	return func(tenant, fingerprint string) error { return proofPin(tenant, env("PROOF_TENANT"), fingerprint) }
-}
 
 // oursRefused is how KIFF, planque and tafs cloud refuse the runner's own
 // identity: a 401 or a 403, or a code that names the caller's session, key,
@@ -89,4 +54,49 @@ func firstOf(s ...string) string {
 		}
 	}
 	return ""
+}
+
+// weeklyAccount is the test account as a run reaches it: the owner's phone and session from the run's environment, and
+// Coach's chat on tafs cloud. keyEnv is the sandbox key the run's app takes, or "" for an app connected by a sign-in. pin
+// refuses any other account, before anything is changed.
+func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) string, keyEnv string, pin func(tenant string) error) (*test, *liveWeeklyChat, error) {
+	cfg := config{log: stdout, phone: env("PROOF_PHONE_KEY"), session: env("PROOF_KIFF_SESSION"), setupKey: env("E2E_SETUP_KEY")}
+	cfg.planque = firstOf(env("E2E_PLANQUE"), "https://planque.kiff.dev")
+	cfg.cloud = firstOf(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev")
+	need := map[string]string{"PROOF_PHONE_KEY": cfg.phone, "PROOF_KIFF_SESSION": cfg.session}
+	vendorKey := ""
+	if keyEnv != "" {
+		vendorKey = env(keyEnv)
+		need[keyEnv] = vendorKey
+	}
+	for k, v := range need {
+		if v == "" {
+			return nil, nil, fmt.Errorf("%s is required", k)
+		}
+	}
+	stdout.hide(vendorKey, "<the sandbox's key>")
+	stdout.hide(cfg.session, "<the session>")
+	hc := &http.Client{Timeout: 60 * time.Second}
+	t := &test{cfg: cfg, out: stdout, hc: hc, run: time.Now().UTC().Format("0102-150405") + "-" + firstOf(env("GITHUB_RUN_ATTEMPT"), "1")}
+	pk, err := testaccount.ParsePhone(cfg.phone)
+	if err != nil {
+		return nil, nil, err
+	}
+	t.pk = pk
+	me, err := testaccount.KIFFSession(kiff.APIURL, cfg.session, "", pk, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
+	if err != nil || me.Err() != nil {
+		return nil, nil, fmt.Errorf("KIFF didn't take the proof phone's session: %v %v", err, me.Err())
+	}
+	t.tenant, _ = me.Body["tenant_id"].(string)
+	stdout.hide(t.tenant, "<the account>")
+	if err := pin(t.tenant); err != nil {
+		return nil, nil, fmt.Errorf("nothing was done: %w", err)
+	}
+	t.kiff = testaccount.KIFFSession(kiff.APIURL, cfg.session, t.tenant, pk, hc)
+	t.phone = testaccount.NewPhone(pk, cfg.planque, t.tenant, hc)
+	t.phone.VendorKey = vendorKey
+	if t.phone.Device, err = testaccount.ThisDevice(ctx, t.kiff); err != nil {
+		return nil, nil, err
+	}
+	return t, &liveWeeklyChat{t: t}, nil
 }

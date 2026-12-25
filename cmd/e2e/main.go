@@ -2,7 +2,6 @@
 //
 //	-say           one sentence typed to Coach on tafs cloud, answered, connected and signed as a phone does, and what the
 //	               taf then does with it (say.go)
-//	-weekly        the weekly proof of one family of apps: a real Coach chat, approved through its component alone
 //	-signin, -enrol and the other single steps set a test account's phone up, read what its services hold, or tidy it
 //
 // Coach and the tafs run where a person's do: in tafs cloud and kiff/agents as deployed. Nothing here calls a model, plays
@@ -113,12 +112,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"(disconnect.go), a one-off for a grant an earlier run left. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	finishedGrants := fs.Bool("finished-grants", false, "only this: delete the test account's finished grants (disconnected or failed) with their own records, as the owner's phone "+
 		"(finished.go), counted before and after; planque keeps one that still holds a secret. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
-	runsRead := fs.Bool("runs-read", false, "only this: the test account's own tafs and their runs of the last 72 h, read through tafs cloud's API "+
-		"on the account's session alone (runsread.go), printed as codes and counts only. Needs E2E_KIFF_SESSION")
-	handlingRead := fs.Bool("handling-read", false, "only this: each of the test account's own tafs' running list (handling on GET /v1/tafs/{id}/conversation), read through tafs cloud's API "+
-		"on the account's session alone (handlingread.go), printed as fields and counts only. Needs E2E_KIFF_SESSION")
-	handover := fs.String("handover", "", "only this, and paid (one Coach improve chat): Coach improves the test account's one taf whose id starts with this, through tafs cloud's "+
-		"improve route as the apps do, and nothing reads the chat; it holds when tafs cloud makes the version by itself (handover.go). Needs E2E_KIFF_SESSION")
 	archive := fs.String("archive", "", "only this: archive the test account's one taf whose id starts with this (agt_ and at least 4 more), as the owner's phone "+
 		"(archive.go), a one-off for a taf a run made but never recorded for the sweep. Never Setup's agent. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	exportMineRead := fs.Bool("export-mine", false, "only this, and free: read what Download my data gives the test account's owner at KIFF "+
@@ -143,21 +136,11 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"the session's token and the key to this new file (0600; an existing one is never overwritten)")
 	keyFile := fs.String("key", "", "-signin and -pilot-signin: the file -phone-key wrote (without it, a new key is made)")
 	account := fs.String("account", "", "-signin: the test's own account's id (by default the account E2E_KIFF_SESSION is on)")
-	weeklyName := fs.String("weekly", "", "only this: the weekly proof of one family (weekly_main.go): a real Coach chat on tafs cloud, approved through "+
-		"its component route alone, on the test account. Needs PROOF_TENANT, PROOF_PHONE_KEY, PROOF_KIFF_SESSION, E2E_SETUP_KEY and the family's sandbox key")
-	weeklySheetsRun := fs.Bool("weekly-sheets", false, "only this, by hand: the Sheets dry run (weekly_sheets.go), a real Coach chat on tafs cloud "+
-		"up to its approval card, never approved, then a second new chat. Needs PROOF_TENANT, PROOF_PHONE_KEY, PROOF_KIFF_SESSION and E2E_SETUP_KEY")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *weeklySheetsRun {
-		return runWeeklySheets(ctx, stdout, env)
-	}
 	if *sayFile != "" {
 		return runSay(ctx, *sayFile, *transcript, *maxCost, stdout, env)
-	}
-	if *weeklyName != "" {
-		return runWeeklyMode(ctx, *weeklyName, stdout, env)
 	}
 	var cancel context.CancelFunc
 	ctx, cancel = context.WithTimeout(ctx, 20*time.Minute)
@@ -271,15 +254,6 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	cfg.session, cfg.setupKey = env("E2E_KIFF_SESSION"), env("E2E_SETUP_KEY")
 	if *exportMineRead {
 		return runExportMine(ctx, kiff.APIURL, cfg, stdout)
-	}
-	if *runsRead {
-		return runRunsRead(ctx, kiff.APIURL, cmp.Or(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev"), cfg, time.Now(), stdout)
-	}
-	if *handlingRead {
-		return runHandlingRead(ctx, kiff.APIURL, cmp.Or(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev"), cfg, stdout)
-	}
-	if *handover != "" {
-		return runHandover(ctx, kiff.APIURL, cmp.Or(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev"), cfg, *handover, stdout)
 	}
 	if *archive != "" {
 		return runArchive(ctx, kiff.APIURL, cfg, *archive, stdout)
@@ -508,9 +482,4 @@ func oneLine(s string) string {
 		s = string(r[:240]) + "…"
 	}
 	return s
-}
-
-// deskOf is the fake vendor's desk, from its MCP server's address (…/mcp).
-func deskOf(vendor string) string {
-	return strings.TrimSuffix(strings.TrimRight(vendor, "/"), "/mcp") + "/desk"
 }

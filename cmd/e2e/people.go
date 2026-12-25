@@ -46,7 +46,3 @@ func allowAIUse(ctx context.Context, p *someone, logf func(string, ...any)) erro
 	logf("%s allowed AI use, as themselves, for the consent's words %s", p.name, version)
 	return nil
 }
-
-func bearerAuth(token string) func(*http.Request, []byte) {
-	return func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer "+token) }
-}
