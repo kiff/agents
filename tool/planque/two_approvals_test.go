@@ -66,4 +66,7 @@ func TestSetupReadsWithTheSignInAndAWithdrawal(t *testing.T) {
 	if _, isErr := call(t, tl, `{"action":"withdraw"}`); !isErr {
 		t.Fatal("a withdrawal with no grant wasn't refused")
 	}
+	if d := tl.Spec().Description; !strings.Contains(d, "Their no on that card ends what it asked for as well: status says what's left.") || strings.Contains(d, "Declined, withdraw") {
+		t.Errorf("the description leaves a declined request for Coach to end: %s", d)
+	}
 }
