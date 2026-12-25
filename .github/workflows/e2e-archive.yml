@@ -30,6 +30,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   archive:
+    if: inputs.account == 'production'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -41,12 +42,26 @@ jobs:
         env:
           E2E_KIFF_SESSION: ${{ secrets.E2E_KIFF_SESSION }}
           E2E_PHONE_KEY: ${{ secrets.E2E_PHONE_KEY }}
-          TEST_E2E_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
-          TEST_E2E_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
-          ACCOUNT: ${{ inputs.account }}
           TAF: ${{ inputs.taf }}
         run: |
           case "$TAF" in *[!A-Za-z0-9_-]*) echo "not a taf id"; exit 1 ;; esac
-          # An account whose secrets aren't there stops the run: it never falls back on the other.
-          if [ "$ACCOUNT" = test ]; then E2E_KIFF_SESSION=$TEST_E2E_KIFF_SESSION E2E_PHONE_KEY=$TEST_E2E_PHONE_KEY; fi
+          go run ./cmd/e2e -archive "$TAF"
+  # The test stack's account: its secrets are the test environment's, so only a job that names it, on main, has them.
+  archive-test:
+    if: inputs.account == 'test' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Archive the taf, as the owner's phone
+        env:
+          E2E_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
+          E2E_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
+          TAF: ${{ inputs.taf }}
+        run: |
+          case "$TAF" in *[!A-Za-z0-9_-]*) echo "not a taf id"; exit 1 ;; esac
           go run ./cmd/e2e -archive "$TAF"
