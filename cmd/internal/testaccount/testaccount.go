@@ -276,6 +276,8 @@ type Grant struct {
 	Digest    string   `json:"digest"`
 	Tools     []string `json:"tools"`
 	Reason    string   `json:"reason"`
+	// Approval is who approved it and when; none while nobody has.
+	Approval json.RawMessage `json:"approval"`
 	// Account is a connected app's account, as the provider names it: the
 	// one its events are subscribed on.
 	Account string `json:"account"`
