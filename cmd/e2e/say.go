@@ -662,16 +662,20 @@ func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone, goOn b
 	return &sayPhone{weeklyPhone: calls, keys: account, there: there}, nil
 }
 
-// forgetAsks takes away what Coach asked for in earlier runs and nobody gave: Coach offers to go on with it, and a new
-// person has none. Only on the test stack's own account (sayPin), and never a connection somebody gave.
-func forgetAsks(ctx context.Context, account sayAccount, disconnect func(ctx context.Context, grant string) error) (int, error) {
+// forgetAsks takes away what Coach asked for and nobody gave, in the states named: "pending", and "listed" for one that
+// uses a kept key and whose tools were taken back. Coach offers to go on with it, and a new person has none. Only on the
+// test stack's own account (sayPin), and never a connection somebody approved.
+func forgetAsks(ctx context.Context, account sayAccount, disconnect func(ctx context.Context, grant string) error, states ...string) (int, error) {
 	gs, err := account.Grants(ctx)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, g := range gs {
-		if g.Status != "pending" || g.Request.AskedBy != testaccount.SetupAgentID {
+		if !slices.Contains(states, g.Status) || g.Request.AskedBy != testaccount.SetupAgentID {
+			continue
+		}
+		if g.Status == "listed" && len(g.Approval) > 0 {
 			continue
 		}
 		if err := disconnect(ctx, g.ID); err != nil {
@@ -792,7 +796,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		return err
 	}
 	if !plan.GoOn {
-		n, err := forgetAsks(ctx, t.phone, t.phone.Disconnect)
+		n, err := forgetAsks(ctx, t.phone, t.phone.Disconnect, "pending", "listed")
 		if err != nil {
 			return fmt.Errorf("-say: what earlier runs asked for couldn't be taken away: %w", err)
 		}
@@ -833,7 +837,12 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 				}
 				return err
 			})
-		fmt.Fprintf(stdout, "  cleanup: %d taken away\n", n)
+		// What still waits stays: a later run may go on with this chat. One whose tools were taken back can't be gone on with.
+		asked, ferr := forgetAsks(clean, t.phone, t.phone.Disconnect, "listed")
+		if ferr != nil {
+			fmt.Fprintf(stdout, "  cleanup: what Coach asked for and nobody gave wasn't taken away (%v)\n", ferr)
+		}
+		fmt.Fprintf(stdout, "  cleanup: %d taken away\n", n+asked)
 		if plan.CoachTools {
 			retErr = errors.Join(retErr, takeCoachTools(clean, t.kiff, stdout))
 		}

@@ -1591,12 +1591,17 @@ func TestWhatEarlierRunsAskedForIsTakenAway(t *testing.T) {
 		g.Request.AskedBy = by
 		return g
 	}
-	account := &leftAsks{grants: []testaccount.Grant{grant("asked", "pending", testaccount.SetupAgentID),
-		grant("given", "connected", testaccount.SetupAgentID), grant("another's", "pending", "somebody"), grant("ended", "disconnected", testaccount.SetupAgentID)}}
-	var gone []string
-	n, err := forgetAsks(context.Background(), account, func(_ context.Context, id string) error { gone = append(gone, id); return nil })
-	if err != nil || n != 1 || !slices.Equal(gone, []string{"asked"}) {
-		t.Fatalf("took away %v, %d, %v", gone, n, err)
+	signedIn := grant("its sign-in given", "listed", testaccount.SetupAgentID)
+	signedIn.Approval = json.RawMessage(`{"approved_at":"2026-12-25T06:00:00Z"}`)
+	account := &leftAsks{grants: []testaccount.Grant{grant("asked", "pending", testaccount.SetupAgentID), grant("on a kept key", "listed", testaccount.SetupAgentID),
+		signedIn, grant("given", "connected", testaccount.SetupAgentID), grant("another's", "pending", "somebody"), grant("another's, listed", "listed", "somebody"),
+		grant("ended", "disconnected", testaccount.SetupAgentID)}}
+	for _, c := range []struct{ states, want []string }{{[]string{"pending", "listed"}, []string{"asked", "on a kept key"}}, {[]string{"listed"}, []string{"on a kept key"}}} {
+		var gone []string
+		n, err := forgetAsks(context.Background(), account, func(_ context.Context, id string) error { gone = append(gone, id); return nil }, c.states...)
+		if err != nil || n != len(c.want) || !slices.Equal(gone, c.want) {
+			t.Fatalf("%v: took away %v, %d, %v", c.states, gone, n, err)
+		}
 	}
 }
 
