@@ -547,7 +547,7 @@ func state(ctx context.Context, tools []tool.Tool, shown []json.RawMessage) stri
 // reads, and today's date, which a run otherwise never has (kiff/tafs#476:
 // "I couldn't read today's date"). It is never recorded: each run makes its
 // own.
-func (p past) preface(ctx context.Context, tools []tool.Tool, now time.Time) []model.Block {
+func (p past) preface(ctx context.Context, tools []tool.Tool, now time.Time, zone string) []model.Block {
 	_, out := p.history()
 	if p.did != "" {
 		out = append(out, model.Block{Kind: model.Text, Text: p.did})
@@ -555,7 +555,7 @@ func (p past) preface(ctx context.Context, tools []tool.Tool, now time.Time) []m
 	if s := state(ctx, tools, p.shown); s != "" {
 		out = append(out, model.Block{Kind: model.Text, Text: s})
 	}
-	return append(out, model.Block{Kind: model.Text, Text: Today(now)})
+	return append(out, model.Block{Kind: model.Text, Text: Today(now, zone)})
 }
 
 // SinceNote opens what changed after a continued run's preface was first
@@ -604,10 +604,18 @@ func since(first, now []model.Block) []model.Block {
 }
 
 // Today is a run's date line, in UTC, as the dates beside a vendor's times
-// are: "Today is Friday 6 November 2026 (2026-11-06), 10:15 UTC."
-func Today(now time.Time) string {
+// are: "Today is Friday 6 November 2026 (2026-11-06), 10:15 UTC." With the
+// zone of its person (run.Run.Zone), it says their own date and time too, and
+// that what's said to them goes by it: a person's message carries that line,
+// and a schedule's run has no message.
+func Today(now time.Time, zone string) string {
 	u := now.UTC()
-	return "Today is " + u.Format("Monday 2 January 2006") + " (" + u.Format("2006-01-02") + "), " + u.Format("15:04") + " UTC."
+	line := "Today is " + u.Format("Monday 2 January 2006") + " (" + u.Format("2006-01-02") + "), " + u.Format("15:04") + " UTC."
+	loc, err := time.LoadLocation(zone)
+	if err != nil || zone == "" || zone == "UTC" || zone == "Local" {
+		return line
+	}
+	return line + " The person's time zone is " + zone + ": it's " + now.In(loc).Format("Monday 2 January 2006, 15:04") + " there now. Say every date and time to them in it, never in UTC."
 }
 
 // saidIn is what was said in a run still waiting: the owner's messages and

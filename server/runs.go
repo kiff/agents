@@ -103,6 +103,8 @@ type Start struct {
 	// Requester is who asked (run.Run.Requester): a new session is theirs,
 	// and an existing one must be theirs, or have no owner.
 	Requester run.Requester
+	// Zone is the time zone of the schedule that fired (run.Run.Zone).
+	Zone string
 	// OnePerson is whether the account is one person's own (run.Run.OnePerson).
 	OnePerson bool
 	// Grant is the account's run grant the requester came from (run.Run.Grant).
@@ -2012,7 +2014,7 @@ func (s *Server) triggerSchedule(ctx context.Context, c Caller, r *http.Request)
 		// check that couldn't read says why, for whoever drafted it to fix.
 		var rn run.Run
 		outcome, err := s.Schedules.TriggerNow(ctx, c.Tenant, id, func(ctx context.Context, f schedule.Firing) error {
-			r, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: f.Input, ID: f.Key()})
+			r, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: f.Input, Zone: f.Zone, ID: f.Key()})
 			if err != nil {
 				return err
 			}
@@ -2029,7 +2031,7 @@ func (s *Server) triggerSchedule(ctx context.Context, c Caller, r *http.Request)
 		}
 		return http.StatusOK, map[string]any{"outcome": outcome}, nil
 	}
-	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: sc.Input})
+	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: sc.Input, Zone: sc.TimeZone})
 	if err != nil {
 		return 0, nil, err
 	}
