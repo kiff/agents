@@ -107,7 +107,7 @@ func TestEveryQuestionIsAnsweredInThePersonsWords(t *testing.T) {
 	}
 }
 
-// The drive is the weekly proofs' too: with no answer in the plan, a suggestion changes nothing.
+// With no answer in the plan, a suggestion changes nothing.
 func TestAPlanWithNoAnswerDrivesAsBefore(t *testing.T) {
 	chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{suggestedNotice("n1", 20000), confirmCard("n1", agreeOpt, changeOpt)}}, {}}}
 	r, _ := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, sayFamily(""), "t1", noWait)

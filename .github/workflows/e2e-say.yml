@@ -16,7 +16,7 @@ on:
 permissions:
   contents: read
   id-token: write
-# The same group as the proofs: they share the setup agent and its grants.
+# One run at a time: they share the setup agent and its grants.
 # e2e-enrol uses the same session in a group of its own; it neither starts Coach
 # nor asks for a connection, so it can't put an ask before this run's phone.
 concurrency:

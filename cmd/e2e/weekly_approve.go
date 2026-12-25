@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -82,33 +81,6 @@ type weeklyTool struct{ Name, Op string }
 
 // weeklyJob says whether a grant's tools are the job's.
 type weeklyJob func(tools []weeklyTool) bool
-
-// exactly is a catalog entry's job: its tools are exactly these, by the
-// catalog's names (the key family).
-func exactly(names ...string) weeklyJob {
-	return func(tools []weeklyTool) bool { return sameTools(toolNames(tools), names, names) }
-}
-
-// operations is a raw request's job (the own-key family): its
-// tools call exactly the job's operations, and each of them is
-// one the vendor's own description has. A grant asking for more than the job,
-// a write for a reading job included, is refused.
-func operations(described []string, job ...string) weeklyJob {
-	return func(tools []weeklyTool) bool {
-		ops := make([]string, len(tools))
-		for i, t := range tools {
-			if !slices.Contains(described, t.Op) {
-				return false
-			}
-			ops[i] = t.Op
-		}
-		return sameTools(ops, job, job)
-	}
-}
-
-// deskOperations are the operations the fake vendor's desk describes
-// (planque internal/fakes/desk.go).
-var deskOperations = []string{"searchTickets", "fetchTicket", "postReply", "applyLabel"}
 
 func toolNames(tools []weeklyTool) []string {
 	out := make([]string, len(tools))

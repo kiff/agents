@@ -99,3 +99,30 @@ func TestADeclinedCardsApproveSaysThatTheySaidNo(t *testing.T) {
 		srv.Close()
 	}
 }
+
+func TestTheAskedGrantsAreReadWithTheSetupKey(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	status := 200
+	planque := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer setup-key" || !strings.HasSuffix(r.URL.Path, "/asked-grants") {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"grants":[{"id":"grt_1","status":"pending"}]}`))
+	}))
+	defer planque.Close()
+	out := &redacting{w: &strings.Builder{}}
+	tt := &test{out: out, cfg: config{planque: planque.URL, setupKey: "setup-key"}, hc: planque.Client(),
+		phone: testaccount.NewPhone(key, planque.URL, "tnt", planque.Client())}
+	phone := liveWeeklyPhone{t: tt}
+	for grant, want := range map[string]bool{"grt_1": true, "grt_2": false} {
+		if got, err := phone.Asked(context.Background(), grant); err != nil || got != want {
+			t.Errorf("%s: asked %v %v, want %v", grant, got, err, want)
+		}
+	}
+	status = http.StatusInternalServerError
+	if _, err := phone.Asked(context.Background(), "grt_1"); err == nil {
+		t.Error("a refused read said nothing was asked")
+	}
+}
