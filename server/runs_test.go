@@ -77,6 +77,7 @@ func (rr *runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		}
 	}
 	r := run.New(s.Tenant, s.Agent, s.Session, s.Trigger, s.Input, now)
+	r.Zone = s.Zone
 	r.Source, r.AgentVersion, r.Draft, r.Requester, r.NewSession, r.Grant = s.Source, s.Version, s.Draft, s.Requester, opened, s.Grant
 	r.Outcomes = s.Outcomes
 	if opened { // the contract: the run that opens its session keeps the chat it follows on from
@@ -1277,6 +1278,7 @@ func TestTriggerASchedule(t *testing.T) {
 	f := newRunFixture(t)
 	f.putAgent("t1", "payouts")
 	sc := scheduleBody("morning")
+	sc.TimeZone = "Europe/Paris"
 	code, body := f.do("t1", "POST", "/schedules", sc)
 	f.want(201, code, body, "create schedule")
 
@@ -1290,8 +1292,8 @@ func TestTriggerASchedule(t *testing.T) {
 		t.Fatalf("background %v, executed in the request %d", f.background, len(f.runner.execs))
 	}
 	stored, err := f.runs.Get(ctx, "t1", body["id"].(string))
-	if err != nil || stored.Input != sc.Input {
-		t.Fatalf("stored %+v (%v), want the schedule's input", stored, err)
+	if err != nil || stored.Input != sc.Input || stored.Zone != "Europe/Paris" {
+		t.Fatalf("stored %+v (%v), want the schedule's input and zone", stored, err)
 	}
 	code, body = f.do("t1", "GET", "/schedules/morning/runs", nil)
 	f.want(200, code, body, "its runs")
@@ -2612,6 +2614,7 @@ func TestTriggerAScheduleThatChecksFirst(t *testing.T) {
 	f := newRunFixture(t)
 	f.putAgent("t1", "payouts")
 	sc := scheduleBody("inbox")
+	sc.TimeZone = "Europe/Paris"
 	sc.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}
 	code, body := f.do("t1", "POST", "/schedules", sc)
 	f.want(201, code, body, "create schedule")
@@ -2631,8 +2634,8 @@ func TestTriggerAScheduleThatChecksFirst(t *testing.T) {
 		t.Fatalf("got %v, background %v", body, f.background)
 	}
 	stored, err := f.runs.Get(ctx, "t1", body["id"].(string))
-	if err != nil || !strings.HasPrefix(stored.Input, sc.Input) || !strings.Contains(stored.Input, `"id":"r1"`) {
-		t.Fatalf("stored %+v (%v), want the schedule's input with the item", stored, err)
+	if err != nil || !strings.HasPrefix(stored.Input, sc.Input) || !strings.Contains(stored.Input, `"id":"r1"`) || stored.Zone != "Europe/Paris" {
+		t.Fatalf("stored %+v (%v), want the schedule's input with the item, and its zone", stored, err)
 	}
 	if got, _ := f.server.Schedules.Store.Get(ctx, "t1", "inbox"); got.AppCheck == nil || got.AppCheck.Last != "100" {
 		t.Fatalf("cursor %+v", got.AppCheck)
