@@ -17,7 +17,6 @@
   "browser.currency",
   "browser.driver",
   "browser.sites",
-  "person",
   "session",
   "tools",
   "tools[].title",
@@ -34,8 +33,6 @@
  "POST /v1/accounts/{tenant}/catalog/{entry}/grants": [
   "agent",
   "agent_name",
-  "new_sign_in",
-  "person",
   "session",
   "setup_reads",
   "tools"
@@ -50,8 +47,6 @@
   "api.base",
   "api.url",
   "kind",
-  "new_sign_in",
-  "person",
   "reuse",
   "server",
   "session",
