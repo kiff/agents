@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -128,7 +129,7 @@ type Question struct {
 type Taf struct {
 	Agent string `json:"agent"`
 	Name  string `json:"name"`
-	// Job is empty, or "custom" for a new taf (its own job, drafted with the owner: Kickoff, Instructions, Cron or
+	// Job is empty, or "custom" for a new taf (its own job, drafted with the owner: Kickoff, Instructions, Cron, Once or
 	// Unscheduled). Nobody is asked for it, and on an improvement nothing reads it: tafs cloud has the taf's.
 	Job string `json:"job,omitempty"`
 	// Draft is the taf's KIFF draft: for a new taf, the one the owner
@@ -183,10 +184,16 @@ type Taf struct {
 	// Kickoff is what each run of a new taf is asked to do, in one or two
 	// sentences; Instructions how it works, as agreed with the owner; Cron
 	// when it runs (five POSIX fields, in the account's time zone), unless
-	// it is Unscheduled. A new taf's job of its own (kiff/tafs#476).
+	// it is Unscheduled or for Once. A new taf's job of its own (kiff/tafs#476).
 	Kickoff      string `json:"kickoff,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
 	Cron         string `json:"cron,omitempty"`
+	// Once is the day and hour of a new taf's job for one date, as its
+	// person's own clock says it (2026-12-26T09:00): it works then and never
+	// again, and nothing runs before. In place of Cron, with no Check. tafs
+	// cloud, which knows their place and the hour there, refuses one that has
+	// passed.
+	Once string `json:"once,omitempty"`
 	// Check is how a new taf on a schedule finds its work before the AI
 	// wakes: each firing reads the list of open work through one of its
 	// tools, without the model, and runs the taf only when the read finds
@@ -462,6 +469,9 @@ const MaxJob = 2000
 // cronPattern is five POSIX cron fields; tafs checks how often it runs.
 var cronPattern = regexp.MustCompile(`^[0-9*/,-]+( [0-9*/,-]+){4}$`)
 
+// onceForm is a day and an hour with no place: the person's own clock.
+const onceForm = "2006-01-02T15:04"
+
 // hourlyCron is a timed taf's cron: its minute one number, 0 to 59, so it
 // fires at most once an hour.
 var hourlyCron = regexp.MustCompile(`^([0-9]|[1-5][0-9])( [0-9*/,-]+){4}$`)
@@ -611,7 +621,7 @@ func (t Tool) Spec() model.ToolSpec {
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: the dial version you drafted for a taf (taf_dial's answer), which the app draws from tafs cloud's words, with the switch to it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
-			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times that reads no work list, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
+			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, once, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times that reads no work list, once for a job on one date, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
 			"to improve a taf instead, result {taf:{agent, name, job, improves, note, notes?, draft?, summary?}, text, tools}: improves is the taf's tafs id, note what changed, notes its full new instructions from the owner (omit to keep them), " +
 			"and draft the KIFF draft revising its Cards, which the owner confirms only when they switch to the new version, never in this chat. " +
 			"A result waits while the taf or its version is made for the owner; what came of it is the call's result: {taf_id} (set up; with check, set up but its first check couldn't read its work: say so and what to fix, never that it's working), {version} (the new version) or {failed} (why not): then say why, and hand over again once it's fixed. " +
@@ -676,6 +686,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner"},` +
 			`"instructions":{"type":"string","description":"a new taf: how it works, from what was agreed with the owner, and its never rules"},` +
 			`"cron":{"type":"string","description":"a new taf with a schedule: when it runs, five POSIX cron fields in the account's time zone, such as 0 9 * * 1-5"},` +
+			`"once":{"type":"string","description":"a new taf whose job is for one date only: that day and hour in the account's time zone, such as 2026-12-26T09:00, in place of cron. It works then and never again, and nothing runs before; no check, and no timed. A cron comes back"},` +
 			`"check":{"type":"object","description":"a new taf with a schedule (required with cron, unless timed): the read that lists its open work, checked at each firing without the AI, which runs only when there's something new",` +
 			`"properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input, e.g. only open requests"},` +
 			`"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},` +
@@ -1118,7 +1129,7 @@ func (c Component) check() error {
 			// A new taf carries the job drafted with the owner, never one
 			// of a fixed list (kiff/tafs#476).
 			if c.Taf.Job != "" && c.Taf.Job != "custom" {
-				return fmt.Errorf("a new taf carries the job you drafted with the owner (taf.kickoff, taf.instructions, taf.cron or taf.unscheduled); leave taf.job out")
+				return fmt.Errorf("a new taf carries the job you drafted with the owner (taf.kickoff, taf.instructions, taf.cron, taf.once or taf.unscheduled); leave taf.job out")
 			}
 			if err := text("taf.kickoff", c.Taf.Kickoff, true, MaxJob); err != nil {
 				return err
@@ -1136,6 +1147,12 @@ func (c Component) check() error {
 				return err
 			}
 			switch {
+			case c.Taf.Once != "" && (c.Taf.Cron != "" || c.Taf.Unscheduled || c.Taf.timed() || c.Taf.Check != nil):
+				return fmt.Errorf("taf.once is a job for one date by itself: leave taf.cron, taf.timed, taf.check and taf.unscheduled out, or leave taf.once out for a job that comes back")
+			case c.Taf.Once != "":
+				if at, err := time.Parse(onceForm, c.Taf.Once); err != nil || at.Format(onceForm) != c.Taf.Once {
+					return fmt.Errorf("taf.once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the account's time zone")
+				}
 			case c.Taf.timed() && c.Taf.Unscheduled:
 				return fmt.Errorf("taf.timed is for a taf on a schedule; an unscheduled one works from its chat")
 			case c.Taf.timed() && c.Taf.Check != nil:
@@ -1146,7 +1163,7 @@ func (c Component) check() error {
 			case c.Taf.Unscheduled && c.Taf.Cron != "":
 				return fmt.Errorf("taf.cron is for a taf with a schedule; an unscheduled one has none")
 			case !c.Taf.Unscheduled && !cronPattern.MatchString(c.Taf.Cron):
-				return fmt.Errorf("taf.cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\", or set taf.unscheduled")
+				return fmt.Errorf("taf.cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\", taf.once for a job on one date, or set taf.unscheduled")
 			case c.Taf.Unscheduled && c.Taf.Check != nil:
 				return fmt.Errorf("taf.check is for a taf on a schedule; an unscheduled one works from its chat")
 			case !c.Taf.Unscheduled && !c.Taf.timed() && c.Taf.Check == nil:
@@ -1174,6 +1191,9 @@ func (c Component) check() error {
 			}
 			if c.Taf.Unscheduled {
 				return fmt.Errorf("taf.unscheduled is for a new taf: an improvement keeps its schedule")
+			}
+			if c.Taf.Once != "" {
+				return fmt.Errorf("taf.once is for a new taf: an improvement keeps its schedule, and the dial changes when it works")
 			}
 			if c.Taf.timed() {
 				return fmt.Errorf("taf.timed is for a new taf: an improvement keeps its schedule")
