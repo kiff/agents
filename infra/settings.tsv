@@ -1,0 +1,40 @@
+# Every setting the two functions read, and whether the two servers, the one people use and the one tries are made on, have it
+# alike: a try is worth what the two have in common. infra/aws.sh says which ones aren't as this file has them, by name.
+#   same  set to the same value on both, or set on neither
+#   each  set on both, each to its own
+#   own   one may have it without the other, and the third column says why
+AGENTS_ALERTS_KMS_KEY	each	its own key
+AGENTS_ATTACHMENTS_BUCKET	each	its own files
+AGENTS_BEDROCK_ACCOUNT_DAILY_USD	own	what a day may cost it
+AGENTS_BEDROCK_DAILY_USD	own	what a day may cost it
+AGENTS_BEDROCK_FALLBACK	same
+AGENTS_BEDROCK_RESERVED_TENANTS	own	accounts, by name
+AGENTS_BEDROCK_RESERVED_USD	own	what a day may cost it
+AGENTS_BEDROCK_TENANT_CAPS	own	accounts, by name
+AGENTS_BEDROCK_UNBOUNDED_DAILY_USD	own	what a day may cost it
+AGENTS_CALLERS	each	only its own tafs cloud calls it
+AGENTS_DRAFTS_KMS_KEY	each	its own key
+AGENTS_DRAFTS_PREFIX	each	its own secrets, by where they're kept
+AGENTS_FILES_SHOWN	same
+AGENTS_GATEWAYS	same
+AGENTS_KEYS_KMS_KEY	each	its own key
+AGENTS_KEY_WRITERS	each	only its own tafs cloud writes a taf's key
+AGENTS_KIFF_API	same
+AGENTS_KIFF_HOLD	same
+AGENTS_MODEL_KEY_SECRET	each	its own secrets, by where they're kept
+AGENTS_MODEL_SOURCE	same
+AGENTS_NOTIFY_URLS	each	a run that ends is told to its own tafs cloud
+AGENTS_PLANQUES	each	its own planque
+AGENTS_RESULTS	same
+AGENTS_RUN_GRANTS	same
+AGENTS_SEALING_KMS_KEY	each	its own key
+AGENTS_SEALING_PREFIX	each	its own secrets, by where they're kept
+AGENTS_SECRETS_PREFIX	each	its own secrets, by where they're kept
+AGENTS_TABLE	each	its own table
+AGENTS_TENANT_RUNS	same
+AGENTS_TOTALS	same
+KIFF_ACCOUNTS_PREFIX	each	its own secrets, by where they're kept
+PLANQUE_HAND_KEYS	own	its own planque's, where that one signs its notes of a hand-over
+SCHEDULE_GROUP	each	its own timetables
+SCHEDULE_ROLE	each	its own timetables
+SCHEDULE_TARGET	each	its own timetables
