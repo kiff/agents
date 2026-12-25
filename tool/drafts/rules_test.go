@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +18,9 @@ import (
 )
 
 const agreed = `[{"tool":"refund_charge","each_call":"runs","asked":"Refund customers","limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"sum(amount)","most":20000,"currency":"EUR","window":"calendar_day","past":"refused","asked":"never over two hundred a day","with":[{"tool":"read_charge"}]}]},{"tool":"read_charge","each_call":"runs","suggested":true}]`
+
+// waits is KIFF's mark on a new taf's draft.
+const waits = "waits_for_start"
 
 // chat is a run whose chat shows one rules notice.
 func chat(id, rules string) context.Context {
@@ -73,6 +77,82 @@ func TestADraftIsMadeFromTheNoticeTheOwnerWasShown(t *testing.T) {
 	}
 	if !strings.Contains(r.Text, `"each_call":"some"`) || !strings.Contains(r.Text, "approval {") || strings.Contains(r.Text, "kiff_claim") {
 		t.Errorf("the model read %s", r.Text)
+	}
+}
+
+// A new taf's draft waits for its person's Start, from a notice too, with the connections its one approval makes. Of a taf at
+// work KIFF refuses both, each by its own reason and in either order: the draft goes again without what was refused and the
+// same in all else. Any other refusal is the model's to read, once.
+func TestANoticesDraftWaitsForItsStart(t *testing.T) {
+	const working, connected = "waits_for_start is for a new taf: this one is at work already, and a draft never stops it", "connections are for a new taf"
+	apps := lists{all: []tool.GrantTools{stripe.all[0]}}
+	apps.all[0].Connection = json.RawMessage(`{"id":"grt_K3f9x","tools":["refund_charge_k3f9","read_charge_k3f9"]}`)
+	for _, tc := range []struct {
+		name    string
+		grants  lists
+		refuses []string // what KIFF refuses while the draft carries it, first to last
+		status  int
+		sent    []string // what each draft sent carried
+		isError bool
+	}{
+		{"a new taf", stripe, nil, 0, []string{waits}, false},
+		{"a new taf with its app", apps, nil, 0, []string{waits + " connections"}, false},
+		{"a taf at work", stripe, []string{waits}, 409, []string{waits, ""}, false},
+		{"at work, its app refused first", apps, []string{"connections", waits}, 409, []string{waits + " connections", waits, ""}, false},
+		{"at work, its Start refused first", apps, []string{waits, "connections"}, 409, []string{waits + " connections", "connections", ""}, false},
+		{"another conflict", stripe, []string{"rules"}, 409, []string{waits}, true},
+		{"the same words, no conflict", stripe, []string{waits}, 400, []string{waits}, true},
+	} {
+		var sent, rest []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			in := map[string]json.RawMessage{}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			var carries []string
+			for _, k := range []string{waits, "connections"} {
+				if in[k] != nil {
+					carries = append(carries, k)
+				}
+			}
+			if in[waits] != nil && string(in[waits]) != "true" {
+				t.Errorf("%s: the mark is %s", tc.name, in[waits])
+			}
+			sent = append(sent, strings.Join(carries, " "))
+			refused := ""
+			for _, k := range tc.refuses {
+				if in[k] != nil && refused == "" {
+					refused = k
+				}
+			}
+			delete(in, waits)
+			delete(in, "connections")
+			left, _ := json.Marshal(in)
+			rest = append(rest, string(left))
+			switch refused {
+			case "":
+				w.WriteHeader(201)
+				w.Write([]byte(taken))
+			case waits:
+				w.WriteHeader(tc.status)
+				w.Write([]byte(`{"error":"` + working + `"}`))
+			case "connections":
+				w.WriteHeader(tc.status)
+				w.Write([]byte(`{"error":"connections_new_taf_only","message":"` + connected + `"}`))
+			default:
+				w.WriteHeader(tc.status)
+				w.Write([]byte(`{"error":"another draft of this taf waits"}`))
+			}
+		}))
+		m := memory.NewDrafts()
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "k")
+		tl.CheckGrants(tc.grants)
+		r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
+		srv.Close()
+		if err != nil || r.IsError != tc.isError || !slices.Equal(sent, tc.sent) {
+			t.Errorf("%s: %+v %v, KIFF got %q", tc.name, r, err, sent)
+		}
+		if len(slices.Compact(rest)) != 1 {
+			t.Errorf("%s: the draft changed on its way: %q", tc.name, rest)
+		}
 	}
 }
 

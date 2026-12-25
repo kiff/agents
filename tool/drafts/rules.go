@@ -87,17 +87,17 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	}
 	conns := t.connections(ctx, agent, covered)
 	connects := conns.named
+	draft := map[string]any{"agent_id": agent, "label": label, "rules": sent, "actions": actions, waitsForStart: true}
+	if len(connects) > 0 {
+		draft["connections"] = connects
+	}
 	for {
-		ask := map[string]any{"agent_id": agent, "label": label, "rules": sent, "actions": actions}
-		if len(connects) > 0 {
-			ask["connections"] = connects
-		}
-		body, _ := json.Marshal(ask)
-		d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
+		d, err := t.submit(ctx, draft, label)
 		var ke *kiffapi.Error
 		switch {
 		case errors.As(err, &ke) && ke.Code == connectsNewTaf && len(connects) > 0:
 			connects = nil // a change to a taf at work: its new app has an approval of its own
+			delete(draft, "connections")
 			continue
 		case errors.As(err, &ke):
 			return tool.Result{Text: refusedRules(ke, id) + map[bool]string{true: conns.bare}[ke.Status == http.StatusBadRequest && len(connects) > 0], IsError: true}, nil
