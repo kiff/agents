@@ -3,6 +3,7 @@ package show
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -114,6 +115,23 @@ func TestWhereItDeliversStandsBesideTheRules(t *testing.T) {
 	} {
 		if shown, why := notice(c.rules, c.to); shown != nil || !strings.Contains(why, c.says) {
 			t.Errorf("%s: shown %s, said %q", name, shown, why)
+		}
+	}
+	// A character that draws nothing is refused by its field and its number, at each end of what KIFF refuses; one that a name is
+	// written with is taken.
+	for _, u := range undrawn {
+		for _, r := range u {
+			if r < 0x20 {
+				continue // JSON takes them only escaped: the line break and the tab have words of their own.
+			}
+			if shown, why := notice(paper, strings.Replace(home, "Paris", "Par"+string(r)+"is", 1)); shown != nil || !strings.Contains(why, "deliver_to.city") || !strings.Contains(why, fmt.Sprintf("%U", r)) || !strings.Contains(why, "again without it") {
+				t.Errorf("%U: shown %s, said %q", r, shown, why)
+			}
+		}
+	}
+	for _, r := range "\u200c\u200d\u00a0é\u0301" {
+		if shown, why := notice(paper, strings.Replace(home, "A. Martin", "A. Mar"+string(r)+"tin", 1)); shown == nil {
+			t.Errorf("%U: said %q", r, why)
 		}
 	}
 	if _, err := Parse(json.RawMessage(`{"type":"confirm","id":"c","text":"Agree?","deliver_to":` + home + `}`)); err == nil {

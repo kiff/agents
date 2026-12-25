@@ -91,7 +91,7 @@ func TestA5WhatTheConnectToolSendsPlanqueIsPinned(t *testing.T) {
 		if _, err := tl.Call(run.WithRequester(inChat, q), json.RawMessage(`{"action":"request","server":"https://mcp.example","name":"Refunds","taf_name":"Refunds","person":"ana"}`)); err != nil {
 			t.Fatal(err)
 		}
-		if last := (*seen)[len(*seen)-1]; strings.Contains(last, "ana") {
+		if last := (*seen)[len(*seen)-1]; strings.Contains(last, `"person":`) || strings.Contains(last, `"ana"`) {
 			t.Errorf("a run by a %s names a person: %s", q.Kind, last)
 		}
 	}
