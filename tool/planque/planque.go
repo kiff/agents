@@ -134,7 +134,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"setup_reads: true, on a read-only tool, lets you read it yourself once the owner approved it: read {grant, tool, arguments}, with the name the grant lists. " +
 			"A setup read KIFF refuses as closed on your reader Card opens only on the owner's approval, here: tell them what you couldn't look at, and only if they say yes, reads_again {grant, setup_reads} asks for it on the connected grant (nothing else changes), then show {type: \"approval\", grant}. " +
 			"A first request that connects first takes your setup reads: request {entry, setup_reads} or {server, tools: [], setup_reads}, by the vendor's tool names, approved with the sign-in and connected once signed in (checked against what it lists), so no second approval; with tools at once, a key or reuse, they go on the tools. " +
-			"Tools set while they wait for the owner come back declared: true, in KIFF but unusable until approved: draft the taf's Card over them then, and one approval signs both. Declined, withdraw {grant} takes them back out of KIFF. " +
+			"Tools set while they wait for the owner come back declared: true, in KIFF but unusable until approved: draft the taf's Card over them then, and one approval signs both. Their no on that card ends what it asked for as well: status says what's left. withdraw {grant} ends a request they turned down in words, with no card answered. " +
 			"Use it for a vendor's tool that lists an operation's fields, so you name each argument's path from the vendor, never by guess. " +
 			// A person knows a name and the app wants an id: an event that takes one exact address ended a set-up at "I need
 			// their address", which was only in the mail Coach could have asked to look at.
@@ -601,8 +601,8 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		case "catalog":
 			return t.catalog(ctx, at+"/catalog", in.Tool, in.Q, in.Cursor)
 		case "withdraw":
-			// Tools the owner declined, declared while they waited: out of
-			// KIFF now, not after their day (kiff/planque#175).
+			// What the owner turned down ends now, not after its days, and
+			// tools declared for it leave KIFF (kiff/planque#175).
 			return t.grant(ctx, http.MethodDelete, at+"/tools", nil)
 		case "reads_again":
 			// Setup's reads asked again on a connected grant, and nothing
