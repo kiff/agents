@@ -139,6 +139,10 @@ type Result struct {
 	// CodeCoachRequest.
 	Code  string `json:"code,omitempty"`
 	State string `json:"state,omitempty"`
+	// Asked marks an own tool's refusal as the answer of a service outside the agent (planque's no to a connection): it was
+	// asked, and it said no. A chat's later messages read it (agent.RefusedLine). Never set on a tool's own refusal of how
+	// the agent asked, which nothing outside heard.
+	Asked bool `json:"-"`
 	// Hold names a held call in KIFF: how to collect its outcome, how its
 	// answer is announced and withdrawn, and when it stops waiting. Set only
 	// when State is StateHeld.
