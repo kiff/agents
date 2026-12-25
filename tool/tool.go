@@ -75,8 +75,9 @@ const (
 	StateWaiting = "waiting"
 	// StateBusy is a call the connection didn't take because it was busy
 	// with another of the same connection's calls (planque's browser_busy,
-	// sent: false): nothing was sent, so it never counts as a failure, and
-	// the gateway tool has already waited and called once more.
+	// sent: false, and KIFF names that refusal): nothing was sent, so it
+	// never makes a run fail, and the gateway tool has already waited and
+	// called once more.
 	StateBusy = "busy"
 	// StateFailed is a call KIFF couldn't decide or send: like a held or a
 	// refused one, it never reached the vendor. Every other state
@@ -92,11 +93,12 @@ const (
 // MaySend reports whether a call with this result may have reached the
 // vendor, by the gateway's word on the call and never by its error mark:
 // KIFF marks its own answers as errors, among them a call it sent whose
-// answer was lost. Only a held, refused or failed call, and a trial's, is
-// known not sent. Anything else counts as sent, a result with no state
-// included (a call that went through, or a tool outside KIFF).
+// answer was lost. Only a held, refused or failed call, one its connection
+// refused, and a trial's, is known not sent. Anything else counts as sent, a
+// result with no state included (a call that went through, or a tool outside
+// KIFF).
 func (r Result) MaySend() bool {
-	if r.Trial != nil {
+	if r.Trial != nil || r.ConnectionRefused() {
 		return false
 	}
 	switch r.State {
@@ -104,6 +106,14 @@ func (r Result) MaySend() bool {
 		return false
 	}
 	return true
+}
+
+// ConnectionRefused reports whether the call's connection refused it before
+// sending anything (its browser was busy, a sign-in it still needs): KIFF
+// forwarded the call and names the connection's refusal (Code), which it does
+// for no answer of a vendor's.
+func (r Result) ConnectionRefused() bool {
+	return r.State == StateBusy || r.State == StateForwarded && r.Code != ""
 }
 
 // CodeCoachRequest is the code of a refusal of how the agent asked, the

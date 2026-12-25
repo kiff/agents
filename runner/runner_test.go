@@ -1976,6 +1976,7 @@ func TestALastingFailureStoringTheStopIsNotRetried(t *testing.T) {
 func TestHeldOutcome(t *testing.T) {
 	sent := tool.Result{Text: "refunded re_1"}
 	refused := tool.Result{Text: "Refused by KIFF.", IsError: true, State: tool.StateRefused}
+	busy := tool.Result{Text: "This account's browser is busy. Nothing was sent.", IsError: true, State: tool.StateBusy, Code: "browser_busy"}
 	for name, c := range map[string]struct {
 		answer string
 		res    tool.Result
@@ -1989,12 +1990,15 @@ func TestHeldOutcome(t *testing.T) {
 		"expired":                          {"expired", refused, "KIFF held this call for the owner, and the hold expired without an answer. It was not sent. Don't make this call again on your own. Tell the owner it wasn't sent and why, and wait: they can ask again if they still want it.\n\nKIFF said: Refused by KIFF.", true},
 		"refused, the result unmarked":     {"refused", tool.Result{Text: "Not sent."}, "KIFF held this call for the owner, who refused it. It was not sent. Don't make this call again on your own. Tell the owner it wasn't sent and why, and wait: they can ask again if they still want it.\n\nKIFF said: Not sent.", true},
 		"withdrawn":                        {"invalidated", refused, "KIFF held this call for the owner, and it was withdrawn because the run was asked to stop. It was not sent.\n\nKIFF said: Refused by KIFF.", true},
-		"approved, refused when sent":      {"approved", refused, "KIFF held this call for the owner, who approved it, but KIFF refused it when it came to send it (its Card may have changed). It was not sent.\n\nKIFF said: Refused by KIFF.", true},
-		"approved, KIFF could not send it": {"approved", tool.Result{Text: "The tool could not be reached.", IsError: true, State: "failed"}, "KIFF held this call for the owner, who approved it. KIFF could not send it, so it was not sent.\n\nKIFF said: The tool could not be reached.", true},
+		"approved, refused when sent":      {"approved", refused, "KIFF held this call for the owner, who approved it, but KIFF refused it when it came to send it (its Card may have changed). It was not sent. " + runner.SayWhyFirst + "\n\nKIFF said: Refused by KIFF.", true},
+		"approved, KIFF could not send it": {"approved", tool.Result{Text: "The tool could not be reached.", IsError: true, State: "failed"}, "KIFF held this call for the owner, who approved it. KIFF could not send it, so it was not sent. " + runner.SayWhyFirst + "\n\nKIFF said: The tool could not be reached.", true},
 		"no alert, KIFF could not send it": {"", tool.Result{Text: "The tool could not be reached.", IsError: true, State: "failed"}, "KIFF held this call for the owner. KIFF could not send it, so it was not sent.\n\nKIFF said: The tool could not be reached.", true},
 		"approved, the response was lost":  {"approved", tool.Result{Text: "Sent, response lost.", IsError: true, State: "unknown"}, "KIFF held this call for the owner, who approved it. KIFF sent it, but the tool's response was lost: whether it took effect is unknown. Don't repeat it; check first.\n\nKIFF said: Sent, response lost.", true},
 		"the response was lost, unmarked":  {"approved", tool.Result{Text: "Sent.", State: "unknown"}, "KIFF held this call for the owner, who approved it. KIFF sent it, but the tool's response was lost: whether it took effect is unknown. Don't repeat it; check first.\n\nKIFF said: Sent.", true},
 		"no alert, the response was lost":  {"", tool.Result{Text: "Sent, response lost.", IsError: true, State: "unknown"}, "KIFF held this call for the owner. KIFF sent it, but the tool's response was lost: whether it took effect is unknown. Don't repeat it; check first.\n\nKIFF said: Sent, response lost.", true},
+		"approved, its connection busy":    {"approved", busy, "KIFF held this call for the owner, who approved it, but its connection refused it before sending anything. It was not sent. " + runner.SayWhyFirst + "\n\nThe connection said: This account's browser is busy. Nothing was sent.", true},
+		"no alert, its connection busy":    {"", busy, "KIFF held this call for the owner, who approved it, but its connection refused it before sending anything. It was not sent. " + runner.SayWhyFirst + "\n\nThe connection said: This account's browser is busy. Nothing was sent.", true},
+		"approved, its connection refused": {"approved", tool.Result{Text: "A fresh one is getting ready.", IsError: true, State: "forwarded", Code: "browser_error"}, "KIFF held this call for the owner, who approved it, but its connection refused it before sending anything. It was not sent. " + runner.SayWhyFirst + "\n\nThe connection said: A fresh one is getting ready.", true},
 		"approved, forwarded":              {"approved", tool.Result{Text: "refunded re_1", State: "forwarded"}, "KIFF held this call for the owner, who approved it. KIFF then sent it, once. The tool answered:\n\nrefunded re_1", false},
 		"not approved, no alert came":      {"", refused, "KIFF held this call for the owner, and it was not approved (refused, or the hold expired). It was not sent. Don't make this call again on your own. Tell the owner it wasn't sent and why, and wait: they can ask again if they still want it.\n\nKIFF said: Refused by KIFF.", true},
 	} {
@@ -2002,6 +2006,55 @@ func TestHeldOutcome(t *testing.T) {
 		if got.Text != c.want || got.IsError != c.isErr {
 			t.Errorf("%s: %q (error %v)\nwant %q (error %v)", name, got.Text, got.IsError, c.want, c.isErr)
 		}
+	}
+}
+
+// A crashed turn's call says what became of it: made once, or never sent, and by whom it was refused.
+func TestResumedOutcome(t *testing.T) {
+	const restarted = "The run stopped while this call was out, and was restarted. KIFF answered the call again by its operation ID"
+	for name, c := range map[string]struct {
+		res   tool.Result
+		want  string
+		isErr bool
+	}{
+		"made":                   {tool.Result{Text: "refunded re_1", State: "forwarded"}, restarted + ", so it was made once, not twice. The tool answered:\n\nrefunded re_1", false},
+		"made, the tool failed":  {tool.Result{Text: "card declined", IsError: true, State: "forwarded"}, restarted + ", so it was made once, not twice. The tool answered:\n\ncard declined", true},
+		"refused by KIFF":        {tool.Result{Text: "Refused.", IsError: true, State: tool.StateRefused}, restarted + ": it refused it, so it was not sent.\n\nKIFF said: Refused.", true},
+		"its connection busy":    {tool.Result{Text: "Busy.", IsError: true, State: tool.StateBusy, Code: "browser_busy"}, restarted + ": its connection refused it before sending anything, so it was not sent.\n\nThe connection said: Busy.", true},
+		"its connection refused": {tool.Result{Text: "Not signed in.", IsError: true, State: "forwarded", Code: "waits_for_approval"}, restarted + ": its connection refused it before sending anything, so it was not sent.\n\nThe connection said: Not signed in.", true},
+		"the response was lost":  {tool.Result{Text: "Lost.", IsError: true, State: "unknown"}, restarted + ": it sent it, but the tool's response was lost, so whether it took effect is unknown. Don't repeat it; check first.\n\nKIFF said: Lost.", true},
+	} {
+		got := runner.ResumedOutcome(c.res)
+		if got.Text != c.want || got.IsError != c.isErr {
+			t.Errorf("%s: %q (error %v)\nwant %q (error %v)", name, got.Text, got.IsError, c.want, c.isErr)
+		}
+	}
+}
+
+// An approved step whose connection was busy when KIFF came to send it: the run is told that nothing was sent, whose
+// yes went to that try and to say why before it asks again, and its record counts one call that failed, none sent and
+// none unknown, so whoever shows the run never says that nobody knows.
+func TestAnApprovedCallItsConnectionWasTooBusyForIsSaidAsNotSent(t *testing.T) {
+	f := newFixture(t, use("c1", "stripe_refund", `{"order":42}`), say("Waiting for your yes."), say("It wasn't done: the browser was busy."))
+	r := f.start(server.Start{Input: "refund order 42"})
+	f.pause(r)
+	f.answer(r)
+	f.r.Collect = func(context.Context, agent.Agent, []run.Requirement) ([]agent.ToolResultBody, error) {
+		return []agent.ToolResultBody{{CallID: "c1", Tool: "stripe_refund", Result: tool.Result{
+			Text: "This account's browser is busy. Nothing was sent.", IsError: true, State: tool.StateBusy, Code: "browser_busy"}}}, nil
+	}
+	got, err := f.r.Execute(ctx, "t1", r.ID, nil)
+	if err != nil || got.Status != run.Completed {
+		t.Fatalf("ended %s, %v", got.Status, err)
+	}
+	if want := map[string]run.Tally{"stripe_refund": {Failed: 1}}; !reflect.DeepEqual(got.Tally, want) || got.Sent != 0 || len(got.Done) != 0 {
+		t.Fatalf("counted %+v, sent %d, done %+v; want %+v and nothing sent", got.Tally, got.Sent, got.Done, want)
+	}
+	reqs := f.model.requests()
+	last := reqs[len(reqs)-1].Messages
+	told := last[len(last)-1].Blocks[0]
+	if !told.IsError || !strings.Contains(told.Result, "It was not sent. "+runner.SayWhyFirst) || strings.Contains(told.Result, "KIFF then sent it") {
+		t.Fatalf("the model read %q", told.Result)
 	}
 }
 

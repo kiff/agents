@@ -3,6 +3,9 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -67,10 +70,13 @@ var (
 		Hold: &tool.Hold{Operation: "op-1", Exception: "exc_1", Expires: holdExpires}}
 )
 
+// outcomeConst is a named outcome in the package's source: its name and its words.
+var outcomeConst = regexp.MustCompile(`(?m)^(?:const |\t)(Outcome[A-Z]\w*) *= "([^"]*)"$`)
+
 // Every outcome a Called event names goes to one count, and a call that was
 // never made to none: the count is the record's, outcome by outcome.
 func TestTallyOf(t *testing.T) {
-	for outcome, want := range map[string]string{
+	counted := map[string]string{
 		agent.OutcomeDone:                             "sent",
 		agent.OutcomeApproved:                         "sent",
 		agent.OutcomeChanged:                          "sent",
@@ -80,13 +86,44 @@ func TestTallyOf(t *testing.T) {
 		agent.OutcomeDeclined:                         "refused",
 		"held by KIFF, expired, not sent":             "refused",
 		agent.OutcomeFailed:                           "failed",
+		agent.OutcomeBusy:                             "failed",
+		agent.OutcomeWaiting:                          "unknown",
 		agent.OutcomeNotCame:                          "unknown",
 		"sent, but whether it took effect is unknown": "unknown",
 		agent.OutcomeNotMade:                          "",
-	} {
+		agent.OutcomeStopped:                          "",
+		agent.OutcomeKept:                             "",
+		agent.OutcomeUnsent:                           "",
+	}
+	for outcome, want := range counted {
 		if got := agent.TallyOf(outcome); got != want {
 			t.Errorf("TallyOf(%q) = %q, want %q", outcome, got, want)
 		}
+	}
+	// Every outcome the package names stands above, read from its source: one named later and counted
+	// nowhere falls to "unknown", which tells a person that a call which was never sent may have been.
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range outcomeConst.FindAllStringSubmatch(string(src), -1) {
+			named++
+			if _, ok := counted[m[2]]; !ok {
+				t.Errorf("%s (%s) isn't in this table: say which count it goes to", m[1], f)
+			}
+		}
+	}
+	if named < 15 {
+		t.Fatalf("read %d named outcomes: the source isn't read any more", named)
 	}
 	n := run.Tally{}
 	for _, oc := range []string{agent.OutcomeDone, agent.OutcomeApproved, agent.OutcomeHeld, agent.OutcomeRefused, agent.OutcomeFailed, agent.OutcomeNotCame, agent.OutcomeNotMade} {
