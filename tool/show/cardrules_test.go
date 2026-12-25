@@ -192,6 +192,25 @@ func TestWhereItDeliversStandsBesideTheRules(t *testing.T) {
 	}
 }
 
+// A purchase that runs asks at every click before it unless the page tool runs beside it, and the agent hears that nowhere else:
+// its general rule is that what can't be undone asks.
+func TestAPurchaseSaysItsPageToolRunsBesideIt(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Rules struct {
+				Items struct {
+					Properties struct {
+						Purchase struct{ Description string }
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil || !strings.Contains(s.Properties.Rules.Items.Properties.Purchase.Description, "page tool (browse_act) runs too, with no limit and no kind") {
+		t.Errorf("%v %q", err, s.Properties.Rules.Items.Properties.Purchase.Description)
+	}
+}
+
 // The windows a limit may have are the ones KIFF's grammar has, read from KIFF: one it adds or drops turns this red.
 func TestALimitsWindowsAreKIFFs(t *testing.T) {
 	var s struct {
