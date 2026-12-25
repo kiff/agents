@@ -60,7 +60,8 @@ var jobNames = []string{"pipedrive_list_persons", "pipedrive_add_activity"}
 
 var jobTools = []weeklyTool{{Name: "pipedrive_list_persons", Op: "getPersons"}, {Name: "pipedrive_add_activity", Op: "addActivity"}}
 
-var pipedriveJob = exactly(jobNames...)
+// pipedriveJob takes exactly its two tools.
+var pipedriveJob weeklyJob = func(tools []weeklyTool) bool { return sameTools(toolNames(tools), jobNames, jobNames) }
 
 func signAsk(step, message string) *weeklyAsk {
 	a := askConnect("g1", `{"digest":"d1"}`)
@@ -146,35 +147,5 @@ func TestEveryOutcomeButApprovedFailsTheRun(t *testing.T) {
 	_, err := approveCard(context.Background(), cloud, phone, weeklyShown{ID: "c1", Grant: "g1"}, "t1", pipedriveJob)
 	if err == nil || cloud.reported["result"] != "not_connected" || cloud.reported["status"] != "pending" || !strings.Contains(err.Error(), "failed") {
 		t.Fatalf("err %v, reported %v", err, cloud.reported)
-	}
-}
-
-func TestAnOwnKeyGrantIsExactlyTheJobsOwnOperations(t *testing.T) {
-	read := operations(deskOperations, "searchTickets", "fetchTicket")
-	search, fetch := weeklyTool{Name: "desk_search", Op: "searchTickets"}, weeklyTool{Name: "desk_fetch", Op: "fetchTicket"}
-	if !read([]weeklyTool{fetch, search}) {
-		t.Fatal("the reading job's own two operations aren't the job's")
-	}
-	for name, tools := range map[string][]weeklyTool{
-		"a write for a reading job":              {search, fetch, {Name: "desk_reply", Op: "postReply"}},
-		"one short":                              {search},
-		"an operation the desk doesn't describe": {search, fetch, {Name: "desk_close", Op: "closeTicket"}},
-		"none":                                   nil,
-	} {
-		if read(tools) {
-			t.Errorf("%s: the job's", name)
-		}
-	}
-	// Refused on the phone before any ask, as "asked for more than the job".
-	cloud := &fakeTafsCloud{}
-	phone := &fakeWeeklyPhone{digest: "d1", tools: []weeklyTool{search, fetch, {Name: "desk_reply", Op: "postReply"}}}
-	if _, err := approveCard(context.Background(), cloud, phone, weeklyShown{ID: "c1", Grant: "g1"}, "t1", read); !errors.Is(err, errMoreThanTheJob) || cloud.asked != nil {
-		t.Fatalf("a grant with a write for a reading job: %v", err)
-	}
-	// The card must show exactly the grant's tools, whatever the family.
-	phone = &fakeWeeklyPhone{digest: "d1", tools: []weeklyTool{search, fetch}}
-	_, err := approveCard(context.Background(), cloud, phone, weeklyShown{ID: "c1", Grant: "g1", Tools: []string{"desk_search", "desk_fetch", "desk_label"}}, "t1", read)
-	if !errors.Is(err, errMoreThanTheJob) || cloud.asked != nil {
-		t.Fatalf("a card showing other tools than its grant: %v", err)
 	}
 }

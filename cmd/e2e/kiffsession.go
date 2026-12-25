@@ -377,3 +377,8 @@ func setupKeyAgain(ctx context.Context, apiBase, session, phone, setupAgent stri
 	_, err = fmt.Fprintf(out, "%s\n%s\n%s\n", session, setupKey, strings.TrimSpace(phone))
 	return err
 }
+
+// kiffDoer is the part of KIFF's session a sentence's requests use.
+type kiffDoer interface {
+	Do(ctx context.Context, method, path string, body any) (testaccount.Answer, error)
+}

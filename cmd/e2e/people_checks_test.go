@@ -38,3 +38,7 @@ func TestEachPersonAllowsAIUseOnceAsThemselves(t *testing.T) {
 		t.Fatalf("the yeses: %q", posts)
 	}
 }
+
+func bearerAuth(token string) func(*http.Request, []byte) {
+	return func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer "+token) }
+}

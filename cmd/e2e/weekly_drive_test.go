@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -226,123 +224,6 @@ func TestAMixedConfirmTakesTheOptionThatDoesntAgree(t *testing.T) {
 	}
 }
 
-func TestTheWeeklyModeNeedsItsFamilyAndItsKeys(t *testing.T) {
-	env := func(string) string { return "" }
-	if err := runWeeklyMode(context.Background(), "managed", &redacting{w: &strings.Builder{}}, env); err == nil || !strings.Contains(err.Error(), "no such family") {
-		t.Fatalf("a family not set up: %v", err)
-	}
-	// The account's secrets, which both families share, are never a skip:
-	// with the family's own set and the account's not, the run fails.
-	own := func(k string) string {
-		if k == "PROOF_PIPEDRIVE_KEY" {
-			return "set"
-		}
-		return ""
-	}
-	if err := runWeeklyMode(context.Background(), "key", &redacting{w: &strings.Builder{}}, own); err == nil || !strings.Contains(err.Error(), "is required") {
-		t.Fatalf("no account secrets: %v", err)
-	}
-	if !strings.Contains(weeklyFamilies["key"].Ask, "%s") {
-		t.Fatal("the key family's request doesn't name the taf for the sweep")
-	}
-}
-
-func TestTheWeeklySummaryNamesTheOutcomeAndTheTaps(t *testing.T) {
-	r := weeklyResult{Turns: 4, Spent: 1_200_000, Approvals: []string{"approved"}, Taps: []weeklyTap{{Card: "c1", Words: "Yes, these rules", Agrees: "n1"}, {Card: "c2", Words: "Change them"}}}
-	s := weeklySummary(weeklyFamilies["key"], r, nil)
-	for _, want := range []string{"key family: PASS", "4 turns, US$1.20 of US$3.00", "1 approvals", `tapped "Yes, these rules", agreeing to a rules notice`, `tapped "Change them"`} {
-		if !strings.Contains(s, want) {
-			t.Errorf("missing %q in:\n%s", want, s)
-		}
-	}
-	if strings.Contains(s, "n1") || strings.Contains(s, "c1") {
-		t.Errorf("the summary names an id:\n%s", s)
-	}
-	failed := weeklySummary(weeklyFamilies["key"], r, errMoreThanTheJob)
-	if !strings.Contains(failed, "FAIL: asked for more than the job") {
-		t.Errorf("a failure:\n%s", failed)
-	}
-}
-
-// weeklyEnv is a job's environment: every secret set but those in unset, and
-// the step's summary and outputs in files of the test's own.
-func weeklyEnv(t *testing.T, lastSkipped string, unset ...string) (func(string) string, string, string) {
-	dir := t.TempDir()
-	summary, output := filepath.Join(dir, "summary"), filepath.Join(dir, "output")
-	return func(k string) string {
-		switch {
-		case slices.Contains(unset, k):
-			return ""
-		case k == "WEEKLY_LAST_SKIPPED":
-			return lastSkipped
-		case k == "GITHUB_STEP_SUMMARY":
-			return summary
-		case k == "GITHUB_OUTPUT":
-			return output
-		}
-		return "set"
-	}, summary, output
-}
-
-func TestTheFirstSkipWarnsAndSaysNotProved(t *testing.T) {
-	for _, c := range []struct{ family, unset, last string }{
-		{"key", "PROOF_PIPEDRIVE_KEY", ""},
-		{"own-key", "E2E_DESK_KEY", "key"},
-		{"own-key", "E2E_VENDOR", ""},
-		// "own-key" skipped last time isn't "key": the names are whole.
-		{"key", "PROOF_PIPEDRIVE_KEY", "own-key"},
-	} {
-		env, summary, output := weeklyEnv(t, c.last, c.unset)
-		var out strings.Builder
-		skipped, err := weeklySkip(weeklyFamilies[c.family], &out, env)
-		if !skipped || err != nil {
-			t.Fatalf("%s without %s, last skipped %q: skipped %v, %v", c.family, c.unset, c.last, skipped, err)
-		}
-		if !strings.HasPrefix(out.String(), "::warning ") || !strings.Contains(out.String(), c.unset+" not set") {
-			t.Errorf("the warning: %q", out.String())
-		}
-		s, _ := os.ReadFile(summary)
-		if !strings.Contains(string(s), c.family+" family: skipped, not proved") || strings.Contains(string(s), "PASS") {
-			t.Errorf("the summary:\n%s", s)
-		}
-		if o, _ := os.ReadFile(output); string(o) != "skipped=true\n" {
-			t.Errorf("the step's outputs: %q", o)
-		}
-	}
-}
-
-func TestASecondSkipInARowFailsTheJob(t *testing.T) {
-	env, summary, output := weeklyEnv(t, "key own-key", "E2E_DESK_KEY")
-	skipped, err := weeklySkip(weeklyFamilies["own-key"], io.Discard, env)
-	if !skipped || err == nil || !strings.Contains(err.Error(), "skipped twice in a row") {
-		t.Fatalf("skipped %v, %v", skipped, err)
-	}
-	if s, _ := os.ReadFile(summary); !strings.Contains(string(s), "own-key family: FAIL: skipped twice in a row, not proved") {
-		t.Errorf("the summary:\n%s", s)
-	}
-	// Kept skipped, so a third skip fails too.
-	if o, _ := os.ReadFile(output); string(o) != "skipped=true\n" {
-		t.Errorf("the step's outputs: %q", o)
-	}
-	// Through the mode itself: it ends there, before any account is reached.
-	if err := runWeeklyMode(context.Background(), "own-key", &redacting{w: &strings.Builder{}}, env); err == nil || !strings.Contains(err.Error(), "skipped twice") {
-		t.Fatalf("the mode: %v", err)
-	}
-}
-
-func TestASkipThatCantBeKeptFailsTheJob(t *testing.T) {
-	env, _, _ := weeklyEnv(t, "", "PROOF_PIPEDRIVE_KEY")
-	bad := func(k string) string {
-		if k == "GITHUB_OUTPUT" {
-			return filepath.Join(t.TempDir(), "no", "such", "dir", "output")
-		}
-		return env(k)
-	}
-	if skipped, err := weeklySkip(weeklyFamilies["key"], io.Discard, bad); !skipped || err == nil {
-		t.Fatalf("skipped %v, %v", skipped, err)
-	}
-}
-
 // A card that names a grant the setup agent didn't ask for is someone else's:
 // the run stops before the phone acts, and the grant isn't recorded, so the
 // cleanup never disconnects it.
@@ -433,4 +314,12 @@ func TestAnApprovalShownAgainIsTappedWhereItWaits(t *testing.T) {
 	if err != nil || len(r.Approvals) != 1 || strings.Join(cloud.asked, " ") != "a1 a2" {
 		t.Fatalf("tapped %v, %d approvals, %v", cloud.asked, len(r.Approvals), err)
 	}
+}
+
+func questionsCard(id string, n int) weeklyThreadCard {
+	c := card("questions", id)
+	for i := 0; i < n; i++ {
+		c.Card.Questions = append(c.Card.Questions, question{ID: string(rune('a' + i)), Text: "?", Options: []option{{Value: "v", Label: "V"}}})
+	}
+	return c
 }

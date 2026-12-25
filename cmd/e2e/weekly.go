@@ -1,6 +1,6 @@
 package main
 
-// The weekly proof's approval: a real Coach chat
+// How a run approves: a real Coach chat
 // on tafs cloud, its approval card answered only through tafs cloud's
 // component route, as the owner's phone answers it. This file is the phone's
 // side of that route: what it checks before it signs, ported from the
@@ -9,7 +9,7 @@ package main
 // The phone is the last check, not a signing service: it signs only the
 // message the card it showed implies, rebuilt from what it holds (its account,
 // the card's grant at the digest shown, the card's draft at the version
-// shown), and refuses any other. The weekly proof asks only for the two-step
+// shown), and refuses any other. A run asks only for the two-step
 // flow (no `can`), so the steps it signs are connect and cards.
 
 import (
@@ -53,7 +53,7 @@ type weeklyAsk struct {
 // expectedApprovalMessage is the message this card's approval may sign, or ""
 // for an ask the phone can't rebuild from what the card showed: another
 // grant, draft, digest or version, another approve body, or a step the
-// weekly proof never asks for.
+// run never asks for.
 func expectedApprovalMessage(ask weeklyAsk, c weeklyCard, tenant string) string {
 	switch ask.Step {
 	case "connect":
