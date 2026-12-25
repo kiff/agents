@@ -284,6 +284,12 @@ type Grant struct {
 		AskedBy string      `json:"asked_by"`
 		Kind    string      `json:"kind"`
 		Tools   []GrantTool `json:"tools"`
+		// Browser is what a browser's connection is limited to: the sites it opens, and its driver, empty for the browser
+		// planque runs.
+		Browser struct {
+			Sites  []string `json:"sites"`
+			Driver string   `json:"driver"`
+		} `json:"browser"`
 		// Profile is the exact profile the owner approved with the grant
 		// (planque keeps it as sent): its operations, each with its effect
 		// and resource, such as a draft's outside.
