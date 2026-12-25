@@ -51,6 +51,29 @@ type Answered struct {
 	// AnsweredBy names the service that answered in the owner's place (a
 	// result, ByService); empty when the owner answered.
 	AnsweredBy string `json:"answered_by,omitempty"`
+	// Plan, on a result, is which steps of the plan the owner still sees aren't finished (Unfinished), so the run's closing
+	// message doesn't stand beside a plan that says otherwise.
+	Plan string `json:"plan,omitempty"`
+}
+
+// Unfinished says which steps of the plan in component, a steps card as it was shown, are pending or active still, with
+// what to do about it; "" when none is, or when component is no plan.
+func Unfinished(component json.RawMessage) string {
+	var c Component
+	if json.Unmarshal(component, &c) != nil || c.Type != "steps" {
+		return ""
+	}
+	var open []string
+	for _, s := range c.Steps {
+		if s.Status == "pending" || s.Status == "active" {
+			open = append(open, fmt.Sprintf("%q is %s", s.Label, s.Status))
+		}
+	}
+	if len(open) == 0 {
+		return ""
+	}
+	return "the owner still sees your plan (steps " + c.ID + ") with steps that aren't finished: " + strings.Join(open, ", ") +
+		". Show it again, under the same id, with each step as it stands now, before your closing message."
 }
 
 // QuestionAnswer is one question's answer on a questions card: one of its
