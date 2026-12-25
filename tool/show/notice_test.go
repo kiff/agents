@@ -80,3 +80,16 @@ func TestAnAgreeAlreadyShownIsStillRead(t *testing.T) {
 		t.Errorf("a new one: %q", why)
 	}
 }
+
+// A rules notice says what its taf is for, and it's kept as it was said; any other card, and a notice with no rules, says none.
+func TestARulesNoticeSaysTheJob(t *testing.T) {
+	c, err := Parse(json.RawMessage(`{"type":"notice","id":"n","tone":"info","text":"It follows up","rules":[],"job":"follow up on a customer's late deliveries"}`))
+	if err != nil || c.Job != "follow up on a customer's late deliveries" {
+		t.Errorf("%q %v", c.Job, err)
+	}
+	for _, bad := range []string{`{"type":"notice","id":"n","tone":"info","text":"Hello","job":"late deliveries"}`, `{"type":"confirm","id":"c","text":"Go?","options":[{"value":"y","label":"Yes"},{"value":"n","label":"No"}],"job":"late deliveries"}`} {
+		if _, err := Parse(json.RawMessage(bad)); err == nil || !strings.Contains(err.Error(), "job") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

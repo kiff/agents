@@ -89,6 +89,8 @@ type Notice struct {
 	ID       string
 	Rules    []json.RawMessage
 	Delivers bool
+	// Job is what the taf is for, as the notice says it: KIFF quotes it on what the owner signs.
+	Job string
 }
 
 // NoticeShown reads the newest rules notice of the chat, as its record has it at the call; none is an empty id. Set by the

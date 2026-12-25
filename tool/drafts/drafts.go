@@ -511,7 +511,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	// kiff/tafs#3057): drafted as Cards, never as no_tools, which is a draft with no Card at all.
 	items := onlyItemCards(cards)
 	if in.NoTools && !items {
-		return t.submitNoTools(ctx, in.AgentID, in.Label, cards)
+		return t.submitNoTools(ctx, in.AgentID, in.Label, "", cards)
 	}
 	// Every tool the taf was given goes on a Card: tafs cloud checks that at
 	// Approve (uncoveredTool, with the Cards in force and the taf's other
@@ -693,7 +693,7 @@ func itThem(n int) string {
 // submitNoTools submits a draft for an agent with no Card (KIFF's no_tools): a taf with no app, which works only
 // from its door. Its Cards are none, and planque must hold no grant for the agent, so nothing it could call goes
 // uncovered; when planque can't say, it isn't submitted.
-func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards []contract.Card) (tool.Result, error) {
+func (t *Tool) submitNoTools(ctx context.Context, agentID, label, job string, cards []contract.Card) (tool.Result, error) {
 	if len(cards) > 0 {
 		return tool.Result{Text: "Not submitted: no_tools is a draft with no Card, for a taf with no app. Send cards as [], or leave no_tools out to draft Cards.", IsError: true}, nil
 	}
@@ -706,7 +706,11 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: show the rules notice with a rule for each of that app's tools the job uses, then submit that notice.", agentID), IsError: true}, nil
 		}
 	}
-	body, _ := json.Marshal(map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true})
+	ask := map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true}
+	if job != "" {
+		ask["job"] = job
+	}
+	body, _ := json.Marshal(ask)
 	d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
 	var ke *kiffapi.Error
 	if errors.As(err, &ke) {

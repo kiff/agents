@@ -538,6 +538,9 @@ type Component struct {
 	// alone. It's beside the rules and in none of them. tafs cloud hands it to KIFF on the owner's own session, and they read
 	// it whole on the approval; with none here, the one address they keep is it.
 	DeliverTo *Address `json:"deliver_to,omitempty"`
+	// Job is a rules notice's: what the taf is for, in one line. The draft made from the notice carries it, KIFF quotes it on
+	// what the owner signs, and KIFF alone says what it may hold.
+	Job string `json:"job,omitempty"`
 	// Waits says the run pauses on this card until it's answered, and who
 	// answers it: WaitsOwner (Answerable: the person) or WaitsService
 	// (ByService: the service that hands the owner over). The show tool sets
@@ -568,7 +571,7 @@ func waitsOn(t string) string {
 // fields lists the fields each type may carry, besides type and id.
 var fields = map[string][]string{
 	"steps":     {"title", "steps"},
-	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to"},
+	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to", "job"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
 	"approval":  {"grant", "draft", "hands_off"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
@@ -657,6 +660,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"deliver_to":{"type":"object","description":"a rules notice, for a taf that buys: where that's delivered, each field as the owner said it in this chat, never a guess. It's for this taf alone and stands over an address they keep. Leave it out where they said none: the one they keep is then used, and kiff_draft says when there's none to use",` +
 			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
 			`"country":{"type":"string","description":"its two-letter code, in capitals (FR)"}},"required":["line1","postal_code","city","country"]},` +
+			`"job":{"type":"string","description":"a rules notice: what the taf is for, in one plain line of at most 140 characters, in the owner's language and as they'd say it (follow up on late deliveries). KIFF quotes it on what they sign and on each call of the taf's that waits for them, so they know which job asks. What it may do is the rules', never said here. No quotation mark, link, address or phone number. On a change, leave it out where the job is the same: the one they signed stands"},` +
 			`"lang":{"type":"string","description":"a rules notice: the language its text is written in, as a tafs language code (such as de or pt-BR)"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
 			`"call":{"type":"string","description":"the tool the step waits on, by name: done only once that call went through"}},"required":["label","status"]}},` +
@@ -771,7 +775,7 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 // server takes from the card it parses again, are the ones the owner saw.
 func (c *Component) clean() {
 	s := model.StripLeakedTags
-	c.Title, c.Text, c.Note, c.Yes, c.No = s(c.Title), s(c.Text), s(c.Note), s(c.Yes), s(c.No)
+	c.Title, c.Text, c.Note, c.Yes, c.No, c.Job = s(c.Title), s(c.Text), s(c.Note), s(c.Yes), s(c.No), s(c.Job)
 	for i := range c.Steps {
 		c.Steps[i].Label = s(c.Steps[i].Label)
 	}
@@ -1005,6 +1009,9 @@ func (c Component) check() error {
 		}
 		if err := checkDelivery(c.DeliverTo, c.Rules); err != nil {
 			return err
+		}
+		if c.Job != "" && c.Rules == nil {
+			return fmt.Errorf("job is what a taf is for, on the notice that shows its rules, and this one has none. Leave it out")
 		}
 		return text("text", c.Text, true, MaxText)
 	case "confirm":
@@ -1329,7 +1336,7 @@ func stepsDone(c Component, outcomes tool.Outcomes) error {
 
 // rulesNoticeSpec is the rules notice in show's description: the job in the agent's words, and the rules as data. What the
 // owner agrees to is said once, by KIFF, on the approval.
-const rulesNoticeSpec = "and a rules notice {tone, title?, text, rules, deliver_to?, lang?}: text says in a sentence or two what the taf will do, the job as the owner would tell it, " +
+const rulesNoticeSpec = "and a rules notice {tone, title?, text, rules, job?, deliver_to?, lang?}: text says in a sentence or two what the taf will do, the job as the owner would tell it, " +
 	"and rules carry each tool and its limits as data, which KIFF writes the taf's Cards from (kiff_draft takes this notice by its id). What runs, what asks and each limit are KIFF's lines, which the owner reads on the approval after it, so the text gives none of them; " +
 	"that approval agrees to both in one tap, so no confirm asks for the rules; "
 

@@ -2558,7 +2558,7 @@ func noticeStanding(events []session.Event) (n tool.Notice) {
 	}
 	for _, e := range events {
 		if c, ok := ruled(e); ok && c.ID == id && c.rules() {
-			n = tool.Notice{ID: id, Rules: c.Rules, Delivers: len(c.DeliverTo) > 0 && string(c.DeliverTo) != "null"}
+			n = tool.Notice{ID: id, Rules: c.Rules, Delivers: len(c.DeliverTo) > 0 && string(c.DeliverTo) != "null", Job: c.Job}
 		}
 	}
 	return n
@@ -2570,6 +2570,7 @@ type shownCard struct {
 	ID        string            `json:"id"`
 	Rules     []json.RawMessage `json:"rules"`
 	DeliverTo json.RawMessage   `json:"deliver_to"`
+	Job       string            `json:"job"`
 }
 
 // rules says whether it's a rules notice. An empty list is one too: a taf with

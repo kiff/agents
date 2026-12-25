@@ -965,7 +965,18 @@ func TestAChangeIsHandedOverInAnyChat(t *testing.T) {
 			t.Errorf("%s: %s", name, r.Text)
 		}
 	}
-	if spec := string(show.Tool{}.Spec().InputSchema); strings.Contains(spec, "as tafs has it") || strings.Contains(spec, `"job":{`) {
+	var spec struct {
+		Properties struct {
+			Taf struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"taf"`
+		} `json:"properties"`
+	}
+	raw := show.Tool{}.Spec().InputSchema
+	if err := json.Unmarshal(raw, &spec); err != nil || spec.Properties.Taf.Properties["agent"] == nil {
+		t.Fatalf("the taf's own fields can't be read: %v", err)
+	}
+	if strings.Contains(string(raw), "as tafs has it") || spec.Properties.Taf.Properties["job"] != nil {
 		t.Error("the tool still asks for the taf's job")
 	}
 }

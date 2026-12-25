@@ -57,7 +57,7 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		return refuse("the newest rules notice in this chat is %q, and the owner's yes is for that one. Submit it, or show %q again first.", n.ID, id)
 	}
 	if len(n.Rules) == 0 {
-		return t.submitNoTools(ctx, agent, label, nil) // a taf with no app: an agent with no Card
+		return t.submitNoTools(ctx, agent, label, n.Job, nil) // a taf with no app: an agent with no Card
 	}
 	rules, sent := make([]rule, len(n.Rules)), make([]json.RawMessage, len(n.Rules))
 	for i, raw := range n.Rules {
@@ -89,6 +89,9 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	connects := conns.named
 	for {
 		ask := map[string]any{"agent_id": agent, "label": label, "rules": sent, "actions": actions}
+		if n.Job != "" {
+			ask["job"] = n.Job
+		}
 		if len(connects) > 0 {
 			ask["connections"] = connects
 		}

@@ -39,6 +39,26 @@ func TestTheNoticeThatStandsIsTheNewestTheOwnerSees(t *testing.T) {
 	}
 }
 
+// It hears what the taf is for too, as the notice was last shown.
+func TestTheNoticeThatStandsSaysTheJob(t *testing.T) {
+	shown := func(job string) session.Event {
+		return session.Event{Kind: session.Component, Body: json.RawMessage(`{"type":"notice","id":"a","rules":[{"tool":"x"}]` + job + `}`)}
+	}
+	with := shown(`,"job":"late deliveries"`)
+	for name, c := range map[string]struct {
+		events []session.Event
+		want   string
+	}{
+		"said":            {[]session.Event{shown(""), with}, "late deliveries"},
+		"said otherwise":  {[]session.Event{with, shown(`,"job":"refunds"`)}, "refunds"},
+		"taken out again": {[]session.Event{with, shown("")}, ""},
+	} {
+		if n := noticeStanding(c.events); n.Job != c.want {
+			t.Errorf("%s: %+v", name, n)
+		}
+	}
+}
+
 // A tool that drafts from the notice hears whether it says where the taf's purchases go, as it was last shown.
 func TestTheNoticeThatStandsSaysWhetherItDelivers(t *testing.T) {
 	shown := func(to string) session.Event {
