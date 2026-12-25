@@ -878,17 +878,24 @@ func TestAConnectionAlreadyThereIsCounted(t *testing.T) {
 type fakeKeys struct {
 	grant                   testaccount.Grant
 	given, signedIn, tapped int
+	fails                   error
 }
 
 func (*fakeKeys) Grants(context.Context) ([]testaccount.Grant, error) { return nil, nil }
 
 func (f *fakeKeys) Grant(context.Context, string) (testaccount.Grant, error) { return f.grant, nil }
 func (f *fakeKeys) GiveKey(context.Context, testaccount.Grant) (string, error) {
+	if f.fails != nil {
+		return "", f.fails
+	}
 	f.given++
 	return "the key given on the phone: connected", nil
 }
 
 func (f *fakeKeys) ApproveAndSignIn(context.Context, testaccount.Grant) (string, error) {
+	if f.fails != nil {
+		return "", f.fails
+	}
 	f.signedIn++
 	return "signed in at the vendor, confirmed: listed", nil
 }
@@ -901,9 +908,13 @@ func (f *fakeKeys) TapSignIn(context.Context, testaccount.Grant) (string, error)
 type plainPhone struct {
 	weeklyPhone
 	approved int
+	fails    error
 }
 
 func (p *plainPhone) ApproveConnect(context.Context, string, json.RawMessage) (string, error) {
+	if p.fails != nil {
+		return "", p.fails
+	}
 	p.approved++
 	return "connected", nil
 }
@@ -931,6 +942,25 @@ func TestAKeyIsGivenOnlyToTheConnectionTheCardShowed(t *testing.T) {
 		}
 		if (err != nil) != c.fails || keys.given != c.given || plain.approved != c.approved {
 			t.Errorf("%s: given %d, approved %d, %v", c.name, keys.given, plain.approved, err)
+		}
+	}
+}
+
+// A yes that didn't go through isn't printed as one, whichever way it's given.
+func TestAYesThatFailedIsNotPrintedAsGiven(t *testing.T) {
+	refused := errors.New("409")
+	const one = "https://one.example.com/mcp"
+	key, held, shop := sandbox(payment("amount")), sandbox(payment("amount")), testaccount.Grant{Digest: "d1"}
+	held.SignedIn = true
+	shop.Request.Server, shop.Request.Kind = one, "mcp"
+	for name, g := range map[string]testaccount.Grant{"a key": key, "one planque holds": held, "a sign-in": shop} {
+		g.Text = "This is test money."
+		for _, fails := range []error{nil, refused} {
+			p := &sayPhone{weeklyPhone: &plainPhone{fails: fails}, keys: &fakeKeys{grant: g, fails: fails}, shops: []string{one}}
+			_, err := p.ApproveConnect(context.Background(), "g", json.RawMessage(`{"digest":"d1"}`))
+			if (err != nil) != (fails != nil) || (len(p.onApps) == 1) != (fails == nil) {
+				t.Errorf("%s, failing with %v: %v, printed %q", name, fails, err, p.onApps)
+			}
 		}
 	}
 }
@@ -1334,7 +1364,7 @@ func TestAPhoneSignsAKeyAndItsCardAtOnce(t *testing.T) {
 			t.Errorf("%s: signed %v, %v", name, inner.both, err)
 			continue
 		}
-		if len(phone.onApps) != c.signed {
+		if (len(phone.onApps) == 1) != (c.result == "connected") {
 			t.Errorf("%s: the words of the app they said yes to: %q", name, phone.onApps)
 		}
 		if said := cloud.asked["can"] != nil; said == c.computer {
