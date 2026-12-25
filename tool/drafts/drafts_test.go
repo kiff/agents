@@ -689,8 +689,8 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 			t.Fatalf("%s: %+v %v", name, r, err)
 		}
 		text := r.Text
-		// The yes alone makes no taf: Coach hears what does.
-		if c.want != "" && !strings.HasSuffix(text, "Once it's approved, show the result with this draft: the taf isn't made before.") {
+		// The yes alone makes no taf: Coach hears what does, and that the person reads the job's time before it.
+		if c.want != "" && !strings.HasSuffix(text, "A job with a time has it on that approval, once or cron, as its result will: the owner reads it before they sign. Once it's approved, show the result with this draft: the taf isn't made before.") {
 			t.Errorf("%s: what comes after the yes: %s", name, text)
 		}
 		if c.want == "" && strings.Contains(text, "approval") || !strings.Contains(text, c.want) || !strings.Contains(text, `"id":"drf_1"`) {
@@ -777,7 +777,7 @@ func TestADoorOnlyTafsAnswerNamesItsDraftAlone(t *testing.T) {
 	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	tl.CheckGrants(noApp{})
 	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[]}`))
-	if err != nil || r.IsError || !strings.Contains(r.Text, `approval {draft: "drf_3"}, with no grant: this taf has no app. Once it's approved, show the result with this draft`) {
+	if err != nil || r.IsError || !strings.Contains(r.Text, `approval {draft: "drf_3"}, with no grant: this taf has no app. A job with a time has it on that approval`) {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
@@ -832,6 +832,10 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 	}{
 		"two apps signed in": {all: both, cards: cards, sent: []string{"[" + mail + "," + sheet + "]"},
 			want: `approval {draft: "drf_1"}, once, with no grant. It agrees to every Card and connects the taf's apps`, never: "each once"},
+		"a job with a time says it before the yes": {all: both, cards: cards, sent: []string{"[" + mail + "," + sheet + "]"},
+			want: "none of them has an approval of its own. A job with a time has it on that approval, once or cron, as its result will"},
+		"a change to a taf at work says no time": {all: both, cards: cards, atWork: true, sent: []string{"[" + mail + "," + sheet + "]", ""}, revision: true,
+			want: "This draft revises Cards the taf works under now", never: "A job with a time"},
 		"two apps signed in, the rules' tools named": {all: both, cards: cards, sent: []string{"[" + mail + "," + sheet + "]"},
 			want: "Its Cards cover add_rows, read_mail. The rules notice has a rule for each of these that does more than read, or the owner's yes is refused.\nNext, below the rules notice"},
 		"one connected already, one waits": {all: []tool.GrantTools{{ID: "g1", Vendor: "Outlook", Status: "connected", Names: []string{"read_mail"}}, both[1]}, cards: cards,
