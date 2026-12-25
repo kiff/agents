@@ -205,33 +205,43 @@ func sayPin(tenant, _ string) error {
 }
 
 // sayTakes says whether a run may connect a Stripe operation: any read, by the
-// GET its name in Stripe's description begins with, and one write, a payment in
-// test mode. Every other write is refused before it's signed, so a plan can
-// neither write to a person nor delete a record.
+// GET its name in Stripe's description begins with, and two writes, a payment
+// and a refund in test mode. Every other write is refused before it's signed,
+// so a plan can neither write to a person nor delete a record.
 func sayTakes(op string) bool {
-	return op == sayPayment || len(op) > 3 && strings.HasPrefix(op, "Get") && op[3] >= 'A' && op[3] <= 'Z'
+	_, write := sayWrites[op]
+	return write || len(op) > 3 && strings.HasPrefix(op, "Get") && op[3] >= 'A' && op[3] <= 'Z'
 }
 
 const sayPayment = "PostPaymentIntents"
 
-// sayLeft is what a payment may leave to the taf, as planque serves one. With
-// a restricted key in test mode (sayKey) no card is a real one, and none of
-// these sends a person anything: a receipt's address and a shipping address do.
-var sayLeft = []string{"amount", "customer", "description", "metadata", "payment_method", "statement_descriptor_suffix"}
+// sayWrite is a write a run may connect. With a restricted key in test mode
+// (sayKey) no money in it is real, and none of its fields sends a person
+// anything: left is what it may leave to the taf, its amount always, and fixed
+// what it may fix besides those.
+type sayWrite struct {
+	name        string
+	left, fixed []string
+}
 
-// sayFixed is what a payment may fix besides those (sayFixes): what planque's
-// own row lets a connection fix, but the receipt's address.
-var sayFixed = []string{"currency", "automatic_payment_methods", "capture_method", "confirm", "error_on_requires_action", "off_session"}
+var sayWrites = map[string]sayWrite{
+	// Not a receipt's address, nor a shipping address.
+	sayPayment: {"payment",
+		[]string{"amount", "customer", "description", "metadata", "payment_method", "statement_descriptor_suffix"},
+		[]string{"currency", "automatic_payment_methods", "capture_method", "confirm", "error_on_requires_action", "off_session"}},
+	// Not the address its instructions go to (instructions_email).
+	"PostRefunds": {"refund", []string{"amount", "charge", "metadata", "payment_intent", "reason"}, nil},
+}
 
-// sayFixes says whether a payment may fix a field, or a part of one ("automatic_payment_methods.enabled").
-func sayFixes(field string) bool {
+// fixes says whether w may fix a field, or a part of one ("automatic_payment_methods.enabled").
+func (w sayWrite) fixes(field string) bool {
 	whole, _, _ := strings.Cut(field, ".")
-	return slices.Contains(sayFixed, whole) || slices.Contains(sayLeft, whole)
+	return slices.Contains(w.fixed, whole) || slices.Contains(w.left, whole)
 }
 
 // sayConnection refuses any connection but the Stripe sandbox's, by key, with
-// what sayTakes alone. The payment leaves the taf its amount, and besides it
-// only what reaches nobody (sayLeft): receipt_email or shipping would.
+// what sayTakes alone. A write leaves the taf its amount, and besides it only
+// what reaches nobody (sayWrites).
 func sayConnection(g testaccount.Grant) error {
 	u, err := url.Parse(g.Request.Server)
 	if err != nil || u.Scheme != "https" || u.Host != "api.stripe.com" || g.Request.Kind != "api_key" {
@@ -244,20 +254,21 @@ func sayConnection(g testaccount.Grant) error {
 		if !sayTakes(t.Tool) {
 			return fmt.Errorf("-say doesn't connect %s: nothing was approved", t.Tool)
 		}
-		if t.Tool != sayPayment {
+		w, write := sayWrites[t.Tool]
+		if !write {
 			continue
 		}
 		if _, amount := t.Arguments["amount"]; !amount {
-			return errors.New("-say takes a payment only with its amount left to the taf: nothing was approved")
+			return fmt.Errorf("-say takes a %s only with its amount left to the taf: nothing was approved", w.name)
 		}
 		for a := range t.Arguments {
-			if !slices.Contains(sayLeft, a) {
-				return fmt.Errorf("-say doesn't take a payment that leaves %s to the taf: nothing was approved", a)
+			if !slices.Contains(w.left, a) {
+				return fmt.Errorf("-say doesn't take a %s that leaves %s to the taf: nothing was approved", w.name, a)
 			}
 		}
 		for k := range t.Fixed {
-			if !sayFixes(k) {
-				return fmt.Errorf("-say doesn't take a payment that fixes %s: nothing was approved", k)
+			if !w.fixes(k) {
+				return fmt.Errorf("-say doesn't take a %s that fixes %s: nothing was approved", w.name, k)
 			}
 		}
 	}
