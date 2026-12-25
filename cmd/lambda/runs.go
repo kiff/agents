@@ -227,7 +227,7 @@ func handedEnded(ctx context.Context, runs interface {
 // which is for the answer to continue, not a repeated firing.
 func (f *function) fire(ctx context.Context, fi schedule.Firing) error {
 	r, err := f.runner.Start(ctx, server.Start{Tenant: fi.Tenant, Agent: fi.Agent, Trigger: run.BySchedule,
-		Source: fi.Schedule, Input: fi.Input + f.lastWorked(ctx, fi), ID: fi.Key()})
+		Source: fi.Schedule, Input: fi.Input + f.lastWorked(ctx, fi), Zone: fi.Zone, ID: fi.Key()})
 	var credits *server.CreditsRefusal
 	switch {
 	case errors.Is(err, run.ErrExists):
