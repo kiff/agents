@@ -184,14 +184,8 @@ func kindOf(v any, name string) string {
 // pageOfNodes says whether m is a page of a list as GraphQL writes one: its items under nodes or edges, beside a pageInfo
 // that says whether there's more. Its names are the form's own, never somebody's data.
 func pageOfNodes(m map[string]any) bool {
-	info, _ := m["pageInfo"].(map[string]any)
-	if len(info) == 0 {
+	if info, _ := m["pageInfo"].(map[string]any); len(info) == 0 {
 		return false
-	}
-	for k := range info {
-		if !slices.Contains([]string{"hasNextPage", "hasPreviousPage", "startCursor", "endCursor", "__typename"}, k) {
-			return false
-		}
 	}
 	for k := range m {
 		if !slices.Contains([]string{"nodes", "edges", "pageInfo", "totalCount", "__typename"}, k) {
@@ -203,7 +197,7 @@ func pageOfNodes(m map[string]any) bool {
 
 // keysMayBeData is keyedByData for an object that is described whole: its keys may be values, such as a price by customer.
 // A field's name may have a digit or two here (line1), and a dot after an @ (@odata.etag). root is the answer itself, whose
-// lists are named by listsAt too.
+// lists are named by listsAt too: its own names are said, since most answers are objects inside one ({"user": {}, "plan": {}}).
 func keysMayBeData(m map[string]any, root bool) bool {
 	if pageOfNodes(m) {
 		return false
