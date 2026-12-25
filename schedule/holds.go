@@ -3,8 +3,11 @@ package schedule
 import (
 	"encoding/json"
 	"maps"
+	"net/mail"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
@@ -107,8 +110,12 @@ func holds(result string) string {
 			}
 			fields = append(fields, k+" ("+kind+")")
 			if of["object"] || of["list"] {
-				if at.depth+1 < holdsDepth {
-					next = append(next, place{in(k), slices.DeleteFunc(values[k], func(v any) bool { return v == nil }), at.depth + 1})
+				depth := at.depth + 1
+				if (k == "nodes" || k == "edges") && !slices.ContainsFunc(objects, func(o map[string]any) bool { return !pageOfNodes(o) }) {
+					depth = at.depth // the page around the items is no level of the app's own
+				}
+				if depth < holdsDepth {
+					next = append(next, place{in(k), slices.DeleteFunc(values[k], func(v any) bool { return v == nil }), depth})
 				} else {
 					deeper = true
 				}
@@ -123,6 +130,27 @@ func holds(result string) string {
 		said = append(said, "and more that isn't named here")
 	}
 	return strings.Join(said, "; ")
+}
+
+// dateForms are a day, and a moment with no zone, as apps write them beside RFC 3339.
+var dateForms = []string{time.DateOnly, time.DateTime, "2006-01-02T15:04:05", "2006-01-02 15:04", "2006-01-02T15:04", "2006-01-02T15:04:05Z0700", "2006-01-02 15:04:05Z07:00", "2006-01-02 15:04:05 -0700"}
+
+// dateWord finds date or time as a word of a field's name: date_created, paymentDate, but no update_id.
+var dateWord = regexp.MustCompile(`(^|_)([dD]ate|[tT]ime)(stamp)?($|_|[A-Z])|[a-z](Date|Time)(stamp)?($|_|[A-Z])`)
+
+// dated says whether a value is a date or a time that a cursor can't be (cursorTime is strict, since a check goes by it): a
+// day, a moment with no zone, a mail's Date, or a Unix number under a name with date or time in it.
+func dated(v, name string) bool {
+	for _, f := range dateForms {
+		if _, err := time.Parse(f, v); err == nil {
+			return true
+		}
+	}
+	if _, err := mail.ParseDate(v); err == nil {
+		return true
+	}
+	_, ok := cursorTime(v, "time")
+	return ok && dateWord.MatchString(name)
 }
 
 // kindOf is what a value is, for a field named name: a time is one by its form, or, a number, by its field's name too.
@@ -144,16 +172,42 @@ func kindOf(v any, name string) string {
 	if _, ok := cursorTime(cursorText(v), name); ok {
 		return "time"
 	}
+	if dated(cursorText(v), name) {
+		return "date"
+	}
 	if _, ok := v.(float64); ok {
 		return "number"
 	}
 	return "text"
 }
 
+// pageOfNodes says whether m is a page of a list as GraphQL writes one: its items under nodes or edges, beside a pageInfo
+// that says whether there's more. Its names are the form's own, never somebody's data.
+func pageOfNodes(m map[string]any) bool {
+	info, _ := m["pageInfo"].(map[string]any)
+	if len(info) == 0 {
+		return false
+	}
+	for k := range info {
+		if !slices.Contains([]string{"hasNextPage", "hasPreviousPage", "startCursor", "endCursor", "__typename"}, k) {
+			return false
+		}
+	}
+	for k := range m {
+		if !slices.Contains([]string{"nodes", "edges", "pageInfo", "totalCount", "__typename"}, k) {
+			return false
+		}
+	}
+	return true
+}
+
 // keysMayBeData is keyedByData for an object that is described whole: its keys may be values, such as a price by customer.
 // A field's name may have a digit or two here (line1), and a dot after an @ (@odata.etag). root is the answer itself, whose
 // lists are named by listsAt too.
 func keysMayBeData(m map[string]any, root bool) bool {
+	if pageOfNodes(m) {
+		return false
+	}
 	inner := 0
 	for k, v := range m {
 		name, digits := []byte{}, 0

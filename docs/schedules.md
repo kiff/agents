@@ -200,9 +200,12 @@ A check's read is asked before it's set, from the same list a firing reads with
   `vendor` which, when it gave one, such as `400 FAILED_PRECONDITION`.
   `holds` says what the answer holds, for whoever set the taf up to hold against its job
   before calling it ready: the names of its fields and each one's kind, such as
-  `data[]: amount (number), id (text)`, where a job by date needs a time. No value comes
-  back. It names the outer fields first, in at most 1500 bytes and four objects deep, and
+  `data[]: amount (number), id (text)`, where a job by date needs a time or a date (`date`
+  is one that a check's cursor can't go by: a day alone, or a moment with no zone). No value
+  comes back. It names the outer fields first, in at most 1500 bytes and four objects deep, and
   says when there's more; under an object whose keys may be somebody's data it names none.
+  A page of a list as GraphQL writes one (`nodes` or `edges` beside `pageInfo`) is named,
+  and costs no depth.
   With a check's `items` and `cursor`, its answer
   has to hold the check's list too: one that doesn't is `looked: false` with the reasons
   above (`no_items_path`, `not_a_list`, `no_cursor_field`), and `check` says in our own
