@@ -381,6 +381,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	}
 	r.AsideTools = slices.Clone(s.AsideTools)
 	r.OnePerson = s.OnePerson
+	r.Zone = s.Zone
 	r.NoTools = s.NoTools
 	r.Outcomes = s.Outcomes
 	r.Requester = s.Requester
@@ -776,7 +777,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		}
 		history, _ := p.history()
 		a.HistoryPrev = p.prevEnd(history)
-		a.Preface = p.preface(loop, a.Tools, rn.now())
+		a.Preface = p.preface(loop, a.Tools, rn.now(), r.Zone)
 		// From the run's creation to its first model turn: the claim, the
 		// build, the session's read and any cold start, on that turn's Usage,
 		// with where it went step by step (its spans), logged too.
@@ -851,7 +852,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	history, _ := p.history()
 	a.HistoryPrev = p.prevEnd(history)
 	a.Source = sourceOf(r)
-	a.Preface = p.preface(loop, a.Tools, rn.now())
+	a.Preface = p.preface(loop, a.Tools, rn.now(), r.Zone)
 	if r.Paused != nil && len(r.Paused.Preface) > 0 {
 		// The preface the run first sent, as it was: a state note that
 		// appeared since, or a new minute in the date, would otherwise change

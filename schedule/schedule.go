@@ -614,6 +614,8 @@ type Firing struct {
 	Schedule string
 	Agent    string
 	Input    string
+	// Zone is the schedule's TimeZone: where its person's hours are.
+	Zone string
 	// Due is when the firing was due.
 	Due time.Time
 }
@@ -707,18 +709,22 @@ func (sv *Service) ToolChecked(ctx context.Context, tenant, agent, tool string) 
 	return err == nil, nil
 }
 
-// Look makes one read of the agent's, as a check does, and answers nil when the app answered it: never what it answered. With
-// c's Cursor, it's a check's own read, so it has to hold the check's list too, or the error says what its answer lacks.
-// ErrNoLook when this service makes none; otherwise the read's own error (a *CheckError with why, ErrHalted, ErrSwitching).
-func (sv *Service) Look(ctx context.Context, tenant, agent string, c Check) error {
+// Look makes one read of the agent's, as a check does, and says what its answer holds: its fields' names and kinds, never a
+// value (holds). With c's Cursor, it's a check's own read, so it has to hold the check's list too, or the error says what its
+// answer lacks. ErrNoLook when this service makes none; otherwise the read's own error (a *CheckError with why, ErrHalted,
+// ErrSwitching).
+func (sv *Service) Look(ctx context.Context, tenant, agent string, c Check) (string, error) {
 	if sv.Probe == nil {
-		return ErrNoLook
+		return "", ErrNoLook
 	}
 	result, err := sv.Probe(ctx, tenant, agent, c)
 	if err == nil && c.Cursor != "" {
 		_, _, _, _, err = c.batch("", result)
 	}
-	return err
+	if err != nil {
+		return "", err
+	}
+	return holds(result), nil
 }
 
 // ErrNoLook is Look's answer from a service that makes no read.
@@ -881,7 +887,7 @@ func (sv *Service) Fire(ctx context.Context, tenant, id string, due time.Time) e
 	if !s.names(due) {
 		return sv.Scheduler.Set(ctx, s)
 	}
-	f := Firing{Tenant: tenant, Schedule: id, Agent: s.Agent, Input: s.Input, Due: due}
+	f := Firing{Tenant: tenant, Schedule: id, Agent: s.Agent, Input: s.Input, Zone: s.TimeZone, Due: due}
 	now := sv.now()
 	if slices.ContainsFunc(s.Skip, due.Equal) {
 		// Kept until it is past any late or repeated delivery, then pruned:
@@ -1074,7 +1080,7 @@ func (sv *Service) TriggerNow(ctx context.Context, tenant, id string, start func
 		return "", err
 	}
 	now := sv.now()
-	f := Firing{Tenant: tenant, Schedule: id, Agent: s.Agent, Input: s.Input, Due: now.Truncate(time.Second)}
+	f := Firing{Tenant: tenant, Schedule: id, Agent: s.Agent, Input: s.Input, Zone: s.TimeZone, Due: now.Truncate(time.Second)}
 	if s.AppCheck == nil || sv.Probe == nil {
 		if err := start(ctx, f); err != nil {
 			return "", err
@@ -1463,7 +1469,7 @@ func (sv *Service) Free(ctx context.Context, tenant, agent string) error {
 	if !live {
 		return sv.Delete(ctx, tenant, w.Schedule)
 	}
-	f := Firing{Tenant: tenant, Schedule: w.Schedule, Agent: agent, Input: s.Input, Due: w.Due}
+	f := Firing{Tenant: tenant, Schedule: w.Schedule, Agent: agent, Input: s.Input, Zone: s.TimeZone, Due: w.Due}
 	if sv.Busy != nil {
 		busy, err := sv.Busy(ctx, f)
 		if err != nil {

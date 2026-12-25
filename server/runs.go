@@ -103,6 +103,8 @@ type Start struct {
 	// Requester is who asked (run.Run.Requester): a new session is theirs,
 	// and an existing one must be theirs, or have no owner.
 	Requester run.Requester
+	// Zone is the time zone of the schedule that fired (run.Run.Zone).
+	Zone string
 	// OnePerson is whether the account is one person's own (run.Run.OnePerson).
 	OnePerson bool
 	// Grant is the account's run grant the requester came from (run.Run.Grant).
@@ -1586,6 +1588,9 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answered.AnsweredBy = body.AnsweredBy
+	if shown.Type == "result" {
+		answered.Plan = s.planLeft(ctx, c.Tenant, rn)
+	}
 	result, _ := json.Marshal(answered)
 	next, err := run.AnswerCard(ctx, s.Runs, c.Tenant, rn.ID, card.CallID, result, s.now())
 	switch {
@@ -1601,6 +1606,27 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.goOn(w, r, c, next, body.Background)
+}
+
+// planLeft says which steps of the plan shown last in rn's chat aren't finished (show.Unfinished). A chat that can't be read
+// says nothing: the result is answered all the same.
+func (s *Server) planLeft(ctx context.Context, tenant string, rn run.Run) string {
+	_, events, err := s.Sessions.Read(ctx, tenant, rn.Session)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.WarnContext(ctx, "plan not read for a result", "run", rn.ID, logsafe.Attr(err))
+		}
+		return ""
+	}
+	for _, e := range slices.Backward(events) {
+		var c struct {
+			Type string `json:"type"`
+		}
+		if e.Kind == session.Component && json.Unmarshal(e.Body, &c) == nil && c.Type == "steps" {
+			return show.Unfinished(e.Body)
+		}
+	}
+	return ""
 }
 
 // requesterAccess answers what the person who asked for the run may do now,
@@ -1988,7 +2014,7 @@ func (s *Server) triggerSchedule(ctx context.Context, c Caller, r *http.Request)
 		// check that couldn't read says why, for whoever drafted it to fix.
 		var rn run.Run
 		outcome, err := s.Schedules.TriggerNow(ctx, c.Tenant, id, func(ctx context.Context, f schedule.Firing) error {
-			r, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: f.Input, ID: f.Key()})
+			r, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: f.Input, Zone: f.Zone, ID: f.Key()})
 			if err != nil {
 				return err
 			}
@@ -2005,7 +2031,7 @@ func (s *Server) triggerSchedule(ctx context.Context, c Caller, r *http.Request)
 		}
 		return http.StatusOK, map[string]any{"outcome": outcome}, nil
 	}
-	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: sc.Input})
+	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: sc.Input, Zone: sc.TimeZone})
 	if err != nil {
 		return 0, nil, err
 	}

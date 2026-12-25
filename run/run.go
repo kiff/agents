@@ -283,6 +283,9 @@ type Run struct {
 	// the owner's runs and evals'. ListSource lists the runs one source
 	// started.
 	Source string `json:"source,omitempty"`
+	// Zone is the time zone (IANA) of the schedule that started the run: where its person's hours are. A run that
+	// nobody wrote to has no message that says it. Empty for any other run, and for a schedule with none.
+	Zone string `json:"zone,omitempty"`
 	// Outcomes are what the run may answer its request with, named by its
 	// caller at the start (a door from another application's outcomes); with
 	// any, the run holds the tool that answers with one (tool/outcome).
