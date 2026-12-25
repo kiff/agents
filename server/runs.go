@@ -1586,6 +1586,9 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answered.AnsweredBy = body.AnsweredBy
+	if shown.Type == "result" {
+		answered.Plan = s.planLeft(ctx, c.Tenant, rn)
+	}
 	result, _ := json.Marshal(answered)
 	next, err := run.AnswerCard(ctx, s.Runs, c.Tenant, rn.ID, card.CallID, result, s.now())
 	switch {
@@ -1601,6 +1604,27 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.goOn(w, r, c, next, body.Background)
+}
+
+// planLeft says which steps of the plan shown last in rn's chat aren't finished (show.Unfinished). A chat that can't be read
+// says nothing: the result is answered all the same.
+func (s *Server) planLeft(ctx context.Context, tenant string, rn run.Run) string {
+	_, events, err := s.Sessions.Read(ctx, tenant, rn.Session)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.WarnContext(ctx, "plan not read for a result", "run", rn.ID, logsafe.Attr(err))
+		}
+		return ""
+	}
+	for _, e := range slices.Backward(events) {
+		var c struct {
+			Type string `json:"type"`
+		}
+		if e.Kind == session.Component && json.Unmarshal(e.Body, &c) == nil && c.Type == "steps" {
+			return show.Unfinished(e.Body)
+		}
+	}
+	return ""
 }
 
 // requesterAccess answers what the person who asked for the run may do now,

@@ -106,6 +106,7 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 	}{
 		{newTaf, `{"taf_id":"taf_9"}`, "Refunds is set up"},
 		{newTaf, `{"taf_id":"taf_9","check":"the read answered with an error"}`, "Refunds is set up, but its first check couldn't read its work: the read answered with an error"},
+		{newTaf, `{"taf_id":"taf_9","look":"its app answered with data[]: amount (number)"}`, "Refunds is set up"},
 		{improves, `{"version":3}`, "Version 3 of Refunds is ready to try"},
 		{newTaf, `{"failed":"the name is taken"}`, "It didn't go through: the name is taken"},
 	} {
@@ -126,6 +127,10 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 		{newTaf, `{"failed":"taken","check":"x"}`, "check goes only with taf_id"},
 		{newTaf, `{"taf_id":"taf_9","check":"  "}`, "check says why"},
 		{improves, `{"version":3,"check":"x"}`, "check goes only with taf_id"},
+		{newTaf, `{"failed":"taken","look":"x"}`, "look goes only with taf_id"},
+		{improves, `{"version":3,"look":"x"}`, "look goes only with taf_id"},
+		{newTaf, `{"taf_id":"taf_9","look":"  "}`, "look says what"},
+		{newTaf, `{"taf_id":"taf_9","look":"` + strings.Repeat("x", show.MaxOwn+1) + `"}`, "look says what"},
 		{newTaf, `{"version":2}`, "sets up a new taf"},
 		{improves, `{"taf_id":"taf_9"}`, "improves a taf"},
 		{improves, `{"version":-1}`, "from 1"},

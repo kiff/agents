@@ -8,6 +8,7 @@ import (
 
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/session"
+	"github.com/kiff/agents/tool/show"
 )
 
 const confirmCard = `{"type":"confirm","id":"which","text":"Which account?","options":[{"value":"live","label":"Live"},{"value":"test","label":"Test mode"}]}`
@@ -175,6 +176,50 @@ func TestAResultIsAnsweredByTheServiceNeverAsTheOwner(t *testing.T) {
 	}
 	code, body = f.do("t1", "POST", result, map[string]any{"answer": map[string]any{"failed": "x"}, "answered_by": "tafs cloud"})
 	f.want(409, code, body, "a second answer")
+}
+
+// A result's answer says which steps of the plan shown last in its chat aren't finished, so the run doesn't close beside a
+// plan that says otherwise. A plan that's finished, or none, adds nothing.
+func TestAResultsAnswerSaysWhichStepsOfThePlanAreOpen(t *testing.T) {
+	plan := func(steps string) string { return `{"type":"steps","id":"setup","steps":[` + steps + `]}` }
+	const done, pending = `{"label":"Connect Fake Vendor","status":"done"}`, `{"label":"Approve Fake Vendor","status":"pending"}`
+	for _, c := range []struct {
+		name  string
+		shown []string
+		want  string
+	}{
+		{"one step left", []string{plan(pending), plan(done + "," + pending), `{"type":"notice","id":"n","text":"Fine"}`},
+			`the owner still sees your plan (steps setup) with steps that aren't finished: "Approve Fake Vendor" is pending. Show it again, under the same id, with each step as it stands now, before your closing message.`},
+		{"two left", []string{plan(`{"label":"Connect","status":"active"},` + pending)},
+			`the owner still sees your plan (steps setup) with steps that aren't finished: "Connect" is active, "Approve Fake Vendor" is pending. Show it again, under the same id, with each step as it stands now, before your closing message.`},
+		{"finished since", []string{plan(pending), plan(done + `,{"label":"Try it","status":"skipped"},{"label":"Tell Ana","status":"failed"}`)}, ""},
+		{"no plan", nil, ""},
+	} {
+		f := newRunFixture(t)
+		f.putAgent("t1", "payouts")
+		r := f.waitingOnCard()
+		var events []session.Event
+		for i, s := range c.shown {
+			events = append(events, session.Event{Run: r.ID, Seq: int64(i + 1), Kind: session.Component, Body: json.RawMessage(s), Time: now})
+		}
+		if err := f.store.Append(ctx, "t1", "s-card", r.ID, events); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := f.runs.Get(ctx, "t1", r.ID)
+		if _, err := run.Change(ctx, f.runs, got, now, func(n *run.Run) error {
+			n.Requirements = append(n.Requirements, run.Requirement{CallID: "s2", Tool: "show", Input: json.RawMessage(resultCard), Kind: run.KindCard, Expires: now.Add(run.CardWait)})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		code, body := f.do("t1", "POST", "/agents/payouts/runs/"+r.ID+"/cards/done/answer", map[string]any{"answer": map[string]any{"taf_id": "taf_9"}, "answered_by": "tafs cloud", "background": true})
+		f.want(202, code, body, c.name)
+		got, _ = f.runs.Get(ctx, "t1", r.ID)
+		var said show.Answered
+		if err := json.Unmarshal(got.Requirements[1].Result, &said); err != nil || said.Plan != c.want || said.Words != "Refunds is set up" {
+			t.Errorf("%s: %s", c.name, got.Requirements[1].Result)
+		}
+	}
 }
 
 const sizeQuestion = `{"type":"ask_owner","id":"size","text":"Which size did you mean?","options":[{"value":"m","label":"Medium"},{"value":"l","label":"Large"}]}`

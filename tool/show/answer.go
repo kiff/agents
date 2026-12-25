@@ -32,6 +32,9 @@ type Outcome struct {
 	// its work: the taf is set up, but it finds no work until its check is
 	// fixed. Said in the same answer, so the run never calls the taf working.
 	Check string `json:"check,omitempty"`
+	// Look, beside TafID, is what the app's answer to the new taf's first look holds, by its fields' names, for the run to
+	// hold against the job before it calls the taf ready. The run reads it in the answer; the owner's words don't have it.
+	Look string `json:"look,omitempty"`
 }
 
 // MaxOwn bounds the owner's own words in an answer.
@@ -48,6 +51,29 @@ type Answered struct {
 	// AnsweredBy names the service that answered in the owner's place (a
 	// result, ByService); empty when the owner answered.
 	AnsweredBy string `json:"answered_by,omitempty"`
+	// Plan, on a result, is which steps of the plan the owner still sees aren't finished (Unfinished), so the run's closing
+	// message doesn't stand beside a plan that says otherwise.
+	Plan string `json:"plan,omitempty"`
+}
+
+// Unfinished says which steps of the plan in component, a steps card as it was shown, are pending or active still, with
+// what to do about it; "" when none is, or when component is no plan.
+func Unfinished(component json.RawMessage) string {
+	var c Component
+	if json.Unmarshal(component, &c) != nil || c.Type != "steps" {
+		return ""
+	}
+	var open []string
+	for _, s := range c.Steps {
+		if s.Status == "pending" || s.Status == "active" {
+			open = append(open, fmt.Sprintf("%q is %s", s.Label, s.Status))
+		}
+	}
+	if len(open) == 0 {
+		return ""
+	}
+	return "the owner still sees your plan (steps " + c.ID + ") with steps that aren't finished: " + strings.Join(open, ", ") +
+		". Show it again, under the same id, with each step as it stands now, before your closing message."
 }
 
 // QuestionAnswer is one question's answer on a questions card: one of its
@@ -68,7 +94,7 @@ type QuestionAnswer struct {
 //     their own signature), or "failed: <why>" (the phone's approval didn't
 //     go through);
 //   - sign_in: "signed in", "not now", or "failed: <why>";
-//   - result: an Outcome, {"taf_id": …, "check"?: "<why its first check couldn't read>"} | {"version": n} |
+//   - result: an Outcome, {"taf_id": …, "check"?: "<why its first check couldn't read>", "look"?: "<what its first look's answer holds>"} | {"version": n} |
 //     {"failed": "<why>"};
 //   - drive: "approved: the drive is on" (the person approved it with the
 //     approval key, which tafs cloud checked before answering) or "declined".
@@ -147,7 +173,7 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 	dec := json.NewDecoder(bytes.NewReader(answer))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&o); err != nil {
-		return Answered{}, errors.New(`a result's answer is {"taf_id": "…"} (with "check": "<why>" when its first check couldn't read), {"version": n} or {"failed": "<why>"}`)
+		return Answered{}, errors.New(`a result's answer is {"taf_id": "…"} (with "check": "<why>" when its first check couldn't read, and "look": "<what its first look's answer holds>"), {"version": n} or {"failed": "<why>"}`)
 	}
 	set := 0
 	for _, b := range []bool{o.TafID != "", o.Version != 0, o.Failed != ""} {
@@ -155,7 +181,7 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 			set++
 		}
 	}
-	check := strings.TrimSpace(o.Check)
+	check, look := strings.TrimSpace(o.Check), strings.TrimSpace(o.Look)
 	switch {
 	case set != 1:
 		return Answered{}, errors.New(`a result's answer sets exactly one of taf_id, version and failed`)
@@ -163,6 +189,10 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 		return Answered{}, errors.New("check goes only with taf_id: why a new taf's first check couldn't read")
 	case o.Check != "" && (check == "" || utf8.RuneCountInString(check) > MaxOwn):
 		return Answered{}, errors.New("check says why, at most 2000 characters")
+	case o.Look != "" && o.TafID == "":
+		return Answered{}, errors.New("look goes only with taf_id: what the answer to a new taf's first look holds")
+	case o.Look != "" && (look == "" || utf8.RuneCountInString(look) > MaxOwn):
+		return Answered{}, errors.New("look says what the answer holds, at most 2000 characters")
 	case o.TafID != "":
 		if c.Taf.Improves != "" {
 			return Answered{}, errors.New("this result improves a taf: its answer is {version} or {failed}")
