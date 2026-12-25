@@ -281,6 +281,8 @@ type sayPhone struct {
 	keys   sayAccount
 	signed []string
 	tools  []weeklyTool
+	// onApps is what each connection said to its person as they gave it their yes, in order.
+	onApps []string
 	// there are the connections the account had when the run started, ended ones included.
 	there map[string]bool
 	// computer signs a key and its Card one after the other.
@@ -334,6 +336,7 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 		return p.approveThenSignIn(ctx, g, body)
 	}
 	if g.SignedIn || g.Request.Kind != "api_key" {
+		p.gives(g)
 		status, err := p.weeklyPhone.ApproveConnect(ctx, grant, body)
 		if err == nil {
 			p.approved("an app, on its approval card (" + g.Signs() + ")")
@@ -343,6 +346,7 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if !shownDigest(body, g) {
 		return "", errors.New("the connection isn't the one the card showed: no key given")
 	}
+	p.gives(g)
 	said, err := p.keys.GiveKey(ctx, g)
 	if err != nil {
 		return "", err
@@ -352,6 +356,20 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 		return "listed", nil
 	}
 	return "connected", nil
+}
+
+// gives keeps the words of the connection the person is about to say yes to.
+func (p *sayPhone) gives(g testaccount.Grant) {
+	if g.Text != "" && !slices.Contains(p.onApps, g.Text) {
+		p.onApps = append(p.onApps, g.Text)
+	}
+}
+
+// writeOnApps prints them.
+func writeOnApps(w io.Writer, texts []string) {
+	for _, t := range texts {
+		fmt.Fprintf(w, "  their yes to an app was on:\n    %s\n", strings.ReplaceAll(strings.TrimSpace(t), "\n", "\n    "))
+	}
 }
 
 // keyWithCard signs a key and its Card at once (liveWeeklyPhone).
@@ -385,6 +403,7 @@ func (p *sayPhone) GiveKeyAndCard(ctx context.Context, grant, digest, draft, ver
 	if digest == "" || g.Digest != digest {
 		return "", errors.New("the connection isn't the one the card showed: no key given")
 	}
+	p.gives(g)
 	status, err := signer.KeyWithCard(ctx, g, draft, version)
 	if err == nil && status == "connected" {
 		p.signed = append(p.signed, draft)
@@ -802,6 +821,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	fmt.Fprintln(private, "the chat with Coach:")
 	writeChat(private, r.Chat)
 	fmt.Fprintf(private, "tools: %s\n", strings.Join(toolNames(phone.tools), ", "))
+	writeOnApps(private, phone.onApps)
 	if r.Late > 0 {
 		fmt.Fprintf(stdout, "  a card's button came late: the chat was read %d more time(s) for it\n", r.Late)
 	}
