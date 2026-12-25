@@ -52,6 +52,9 @@ func TestEveryComponentIsShown(t *testing.T) {
 		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","hands_off":["taf_billing-1"]}`,
 		// 23 Dec: a taf as the person names it, in their words; tafs cloud finds the one it is.
 		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","hands_off":["Factures du mois","taf_billing-1"]}`,
+		// When the new taf works, as its result will say it: one date, or a time that comes back.
+		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","once":"2027-01-14T09:00"}`,
+		`{"type":"approval","id":"desk-setup","draft":"draft_11","hands_off":["taf_billing-1"],"cron":"0 9 * * 1-5"}`,
 		`{"type":"sign_in","id":"connect-stripe","grant":"grt_AbC-1","service":"mcp.stripe.com"}`,
 		// The card's own words, in the owner's language (kiff/tafs#75).
 		`{"type":"sign_in","id":"entrar","grant":"grt_AbC-1","service":"mcp.stripe.com","title":"Inicia sesión en Stripe","text":"Se abre la página de Stripe.","yes":"Abrir","no":"Ahora no"}`,
@@ -135,6 +138,12 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"approval","id":"a","grant":"g1","hands_off":["   "]}`:                             "as the person names it",
 		`{"type":"approval","id":"a","grant":"g1","hands_off":["` + strings.Repeat("é", 61) + `"]}`: "as the person names it",
 		`{"type":"approval","id":"a","grant":"g1","hands_off":["t1","t1"]}`:                         "each taf once",
+		`{"type":"approval","id":"a","grant":"g1","once":"2027-01-14T09:00"}`:                       "the approval that names its draft",
+		`{"type":"approval","id":"a","grant":"g1","cron":"0 9 * * 1-5"}`:                            "the approval that names its draft",
+		`{"type":"approval","id":"a","draft":"d1","once":"2027-01-14T09:00","cron":"0 9 * * 1-5"}`:  "never both",
+		`{"type":"approval","id":"a","draft":"d1","once":"14 January at 9"}`:                        "the day and hour of a job for one date",
+		`{"type":"approval","id":"a","draft":"d1","cron":"every weekday at 9"}`:                     "five POSIX cron fields",
+		`{"type":"notice","id":"a","tone":"info","text":"x","once":"2027-01-14T09:00"}`:             `has no field "once"`,
 		// The Card's approval alone still names its grant (a setup lost a round leaving it out, 14 Nov): only a taf with no
 		// app names its draft alone, and an approval naming neither is refused.
 		`{"type":"approval","id":"a"}`:                                                                                     "the Card's alone too",

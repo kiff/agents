@@ -472,6 +472,12 @@ var cronPattern = regexp.MustCompile(`^[0-9*/,-]+( [0-9*/,-]+){4}$`)
 // onceForm is a day and an hour with no place: the person's own clock.
 const onceForm = "2006-01-02T15:04"
 
+// onceAt says whether s is a day and an hour, written as onceForm has them.
+func onceAt(s string) bool {
+	at, err := time.Parse(onceForm, s)
+	return err == nil && at.Format(onceForm) == s
+}
+
 // hourlyCron is a timed taf's cron: its minute one number, 0 to 59, so it
 // fires at most once an hour.
 var hourlyCron = regexp.MustCompile(`^([0-9]|[1-5][0-9])( [0-9*/,-]+){4}$`)
@@ -501,9 +507,14 @@ type Component struct {
 	// it (23 Dec: Coach is no longer handed every taf's name). The owner reads it on the one approval, which approves it
 	// with the Cards.
 	HandsOff []string `json:"hands_off,omitempty"`
-	Service  string   `json:"service,omitempty"`
-	Taf      *Taf     `json:"taf,omitempty"`
-	Tools    []string `json:"tools,omitempty"`
+	// Once and Cron are when an approval's new taf works, as its result has them (Taf.Once, Taf.Cron): one or the other, and
+	// neither for a taf with no schedule. The owner reads it on the approval, in tafs cloud's words, and tafs cloud holds
+	// the result to it.
+	Once    string   `json:"once,omitempty"`
+	Cron    string   `json:"cron,omitempty"`
+	Service string   `json:"service,omitempty"`
+	Taf     *Taf     `json:"taf,omitempty"`
+	Tools   []string `json:"tools,omitempty"`
 	// The card's own words for its buttons and the line under them, in the
 	// owner's language (kiff/tafs#75). Yes is the main button, No the other,
 	// Note the line below. A card without them shows the app's words. Never
@@ -571,7 +582,7 @@ var fields = map[string][]string{
 	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
-	"approval":  {"grant", "draft", "hands_off"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
+	"approval":  {"grant", "draft", "hands_off", "once", "cron"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
 	"sign_in":   {"grant", "service", "title", "text", "yes", "no", "note"},
 	"result":    {"taf", "text", "tools", "yes"},
 	"knob":      {"taf_id", "version"},  // no agent words: the app draws the dial's draft as tafs cloud words it
@@ -617,7 +628,7 @@ func (t Tool) Spec() model.ToolSpec {
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 1 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: several questions the owner answers together, when none depends on another's answer; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
 			"[questions <id>] then a JSON object from each question's id to {value}, {values} (multi) or {own} (the owner's own words); " +
-			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; " +
+			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will; " +
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: the dial version you drafted for a taf (taf_dial's answer), which the app draws from tafs cloud's words, with the switch to it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
@@ -666,6 +677,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"note":{"type":"string"}},"required":["id","text","options"]}},` +
 			`"grant":{"type":"string","description":"planque's grant id"},"draft":{"type":"string","description":"KIFF's agent draft id"},` +
 			`"hands_off":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"an approval's hand-off: the tafs its new taf hands its results to, each as the person names it (or its tafs id), read by the owner on this one approval"},` +
+			`"once":{"type":"string","description":"an approval of a new taf whose job is for one date only: its day and hour, the same as taf.once in its result"},` +
+			`"cron":{"type":"string","description":"an approval of a new taf on a schedule: when it runs, the same as taf.cron in its result. The owner reads it before they sign, and a result with another is refused"},` +
 			`"service":{"type":"string","description":"the vendor's host: its MCP server's, or its API's base"},` +
 			`"taf":{"type":"object","properties":{"agent":{"type":"string"},"name":{"type":"string"},` +
 			`"draft":{"type":"string","description":"the taf's KIFF draft id: confirmed by the owner for a new taf; an improvement's Card revision, confirmed at the switch"},` +
@@ -1089,6 +1102,16 @@ func (c Component) check() error {
 				return fmt.Errorf("hands_off names each taf once")
 			}
 		}
+		switch {
+		case (c.Once != "" || c.Cron != "") && c.Draft == "":
+			return fmt.Errorf("once and cron say when a new taf works: they go on the approval that names its draft")
+		case c.Once != "" && c.Cron != "":
+			return fmt.Errorf("an approval has once, for a job on one date, or cron, for one that comes back, never both")
+		case c.Once != "" && !onceAt(c.Once):
+			return fmt.Errorf("once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the account's time zone")
+		case c.Cron != "" && !cronPattern.MatchString(c.Cron):
+			return fmt.Errorf("cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\"")
+		}
 	case "knob":
 		if !refPattern.MatchString(c.TafID) {
 			return fmt.Errorf("taf_id is the taf's tafs id")
@@ -1150,7 +1173,7 @@ func (c Component) check() error {
 			case c.Taf.Once != "" && (c.Taf.Cron != "" || c.Taf.Unscheduled || c.Taf.timed() || c.Taf.Check != nil):
 				return fmt.Errorf("taf.once is a job for one date by itself: leave taf.cron, taf.timed, taf.check and taf.unscheduled out, or leave taf.once out for a job that comes back")
 			case c.Taf.Once != "":
-				if at, err := time.Parse(onceForm, c.Taf.Once); err != nil || at.Format(onceForm) != c.Taf.Once {
+				if !onceAt(c.Taf.Once) {
 					return fmt.Errorf("taf.once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the account's time zone")
 				}
 			case c.Taf.timed() && c.Taf.Unscheduled:

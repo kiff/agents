@@ -932,9 +932,9 @@ type grantView struct {
 	Next string `json:"next,omitempty"`
 }
 
-// ToTheDraft, ToTheSignIn and ToItsTools are what follows a connection that a draft's one approval can carry, one its owner
-// hasn't signed in to, and one they just did. Any other that's pending (a key, a browser) is approved by itself, and its
-// answer says nothing here.
+// ToTheDraft, ToTheSignIn and ToItsTools are what follows a connection that a draft's one approval can carry, which planque
+// says of it (job_connection), a browser's too; one its owner hasn't signed in to; and one they just did. Any other's answer
+// says nothing here.
 const (
 	ToItsTools = "Signed in. Show the owner nothing for it: choose its tools from catalog {grant} and set them with tools {grant, tools}."
 	ToTheDraft = "Show no approval for it. Once every app the job needs is signed in with its tools set, draft the taf's Cards over them (kiff_draft submit): " +
