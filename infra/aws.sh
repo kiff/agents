@@ -508,6 +508,18 @@ function_up() { # name, role, zip, timeout, memory, environment
 function_up "$FN" "$ROLE" "$BUILD/lambda.zip" 900 512 "$ENV_FN"
 function_up "$ALERTS_FN" "$ALERTS_ROLE" "$BUILD/kiffalerts.zip" 15 128 "$ENV_ALERTS"
 
+# Which settings aren't as infra/settings.tsv has them, beside the other stack's as this computer last built it. It writes
+# names and never a value, and the run goes on whatever it says.
+settings_alike() { # function, its part of what's kept
+  local here
+  here=$(dirname "$0")
+  aws lambda get-function-configuration --function-name "$1" --query Environment.Variables --output json |
+    python3 "$here/settings_alike.py" "$here/settings.tsv" "${AGENTS_SETTINGS_DIR:-$HOME/.agents-settings}/$2" "$STACK" >&2 ||
+    echo "settings: $1's couldn't be compared" >&2
+}
+settings_alike "$FN" runs
+settings_alike "$ALERTS_FN" alerts
+
 # The runner claims each run once, and the sweep ends what a crash leaves.
 aws lambda put-function-event-invoke-config --function-name "$FN" --maximum-retry-attempts 0 >/dev/null
 # Anyone can post to the alerts URL: each post costs an invocation and a secret read.
