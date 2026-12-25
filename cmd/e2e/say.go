@@ -644,8 +644,18 @@ type sayAccount interface {
 
 // sayStart gives the phone a run signs with, and it's the only way to one. It
 // refuses an account that has a connection already, or whose connections can't
-// be read: the taf could call with it.
-func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone, goOn bool) (*sayPhone, error) {
+// be read: the taf could call with it. What earlier runs asked for and nobody gave is taken away before it looks, since one
+// that waits with a kept key counts as a connection. A run that goes on with a chat takes nothing away: it may be that chat's.
+func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone, disconnect func(ctx context.Context, grant string) error, goOn bool, stdout io.Writer) (*sayPhone, error) {
+	if !goOn {
+		n, err := forgetAsks(ctx, account, disconnect, "pending", "listed")
+		if err != nil {
+			return nil, fmt.Errorf("-say: what earlier runs asked for couldn't be taken away, so nothing was started: %w", err)
+		}
+		if n > 0 {
+			fmt.Fprintf(stdout, "  %d connection(s) that earlier runs asked for and nobody gave: taken away\n", n)
+		}
+	}
 	gs, err := account.Grants(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("-say: the account's connections couldn't be read, so nothing was started: %w", err)
@@ -767,7 +777,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	owner.Phone.VendorKey, owner.Phone.Lang = t.phone.VendorKey, plan.phoneLang()
 	t.kiff, t.phone = owner.KIFF, owner.Phone
 	// With nothing connected before it, the taf can call only what this run connects.
-	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t}, plan.GoOn)
+	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t}, t.phone.Disconnect, plan.GoOn, stdout)
 	if err != nil {
 		return err
 	}
@@ -794,15 +804,6 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	// A run that was cut off may have left them.
 	if err := takeCoachTools(ctx, t.kiff, stdout); err != nil {
 		return err
-	}
-	if !plan.GoOn {
-		n, err := forgetAsks(ctx, t.phone, t.phone.Disconnect, "pending", "listed")
-		if err != nil {
-			return fmt.Errorf("-say: what earlier runs asked for couldn't be taken away: %w", err)
-		}
-		if n > 0 {
-			fmt.Fprintf(stdout, "  %d connection(s) that earlier runs asked for and nobody gave: taken away\n", n)
-		}
 	}
 	var talk weeklyChat = chat
 	if plan.GoOn {

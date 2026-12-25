@@ -1046,7 +1046,7 @@ func (l listedGrants) Grants(context.Context) ([]testaccount.Grant, error) { ret
 
 func TestARunDoesntStartOnAnAccountWithAConnection(t *testing.T) {
 	ended := testaccount.Grant{Status: "disconnected"}
-	if p, err := sayStart(context.Background(), &listedGrants{grants: []testaccount.Grant{ended}}, &plainPhone{}, false); err != nil || p == nil {
+	if p, err := sayStart(context.Background(), &listedGrants{grants: []testaccount.Grant{ended}}, &plainPhone{}, takesNothing, false, io.Discard); err != nil || p == nil {
 		t.Fatal(err)
 	}
 	for name, l := range map[string]*listedGrants{
@@ -1054,7 +1054,7 @@ func TestARunDoesntStartOnAnAccountWithAConnection(t *testing.T) {
 		"one that lists its tools":        {grants: []testaccount.Grant{{Status: "listed"}}},
 		"connections that can't be read":  {err: errors.New("503")},
 	} {
-		if p, err := sayStart(context.Background(), l, &plainPhone{}, false); p != nil || err == nil || !strings.Contains(err.Error(), "nothing was started") {
+		if p, err := sayStart(context.Background(), l, &plainPhone{}, takesNothing, false, io.Discard); p != nil || err == nil || !strings.Contains(err.Error(), "nothing was started") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -1151,7 +1151,7 @@ func TestSayApprovesOnlyWhatItsCoachAskedFor(t *testing.T) {
 		return g
 	}
 	account := &listedGrants{grants: []testaccount.Grant{grant("old", "disconnected", "setup")}}
-	p, err := sayStart(context.Background(), account, &plainPhone{}, false)
+	p, err := sayStart(context.Background(), account, &plainPhone{}, takesNothing, false, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1181,7 +1181,7 @@ func TestGoingOnAnswersWhatStillWaits(t *testing.T) {
 		true:  {"waits": true, "ended": false, "another's": false},
 		false: {"waits": false, "ended": false, "another's": false},
 	} {
-		p, err := sayStart(context.Background(), account, &plainPhone{}, goOn)
+		p, err := sayStart(context.Background(), account, &plainPhone{}, takesNothing, goOn, io.Discard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1601,6 +1601,36 @@ func TestWhatEarlierRunsAskedForIsTakenAway(t *testing.T) {
 		n, err := forgetAsks(context.Background(), account, func(_ context.Context, id string) error { gone = append(gone, id); return nil }, c.states...)
 		if err != nil || n != len(c.want) || !slices.Equal(gone, c.want) {
 			t.Fatalf("%v: took away %v, %d, %v", c.states, gone, n, err)
+		}
+	}
+}
+
+// takesNothing is a disconnect that a test says nothing about.
+func takesNothing(context.Context, string) error { return nil }
+
+// What an earlier run asked for with a kept key counts as a connection: it goes before the account is looked at, or no run
+// ever starts there again. One that goes on with a chat takes nothing away, and one whose disconnect fails starts nothing.
+func TestARunStartsPastWhatAnEarlierOneAskedFor(t *testing.T) {
+	left := testaccount.Grant{ID: "on a kept key", Status: "listed"}
+	left.Request.AskedBy = testaccount.SetupAgentID
+	for name, c := range map[string]struct {
+		goOn, fails, starts bool
+		gone                int
+	}{"a new run": {starts: true, gone: 1}, "one that goes on": {goOn: true}, "a disconnect refused": {fails: true}} {
+		account := &leftAsks{grants: []testaccount.Grant{left}}
+		gone := 0
+		p, err := sayStart(context.Background(), account, &plainPhone{}, func(context.Context, string) error {
+			if c.fails {
+				return errors.New("503")
+			}
+			account.grants, gone = nil, gone+1
+			return nil
+		}, c.goOn, io.Discard)
+		if (p != nil) != c.starts || (err == nil) != c.starts || gone != c.gone {
+			t.Errorf("%s: started %v, took away %d, %v", name, p != nil, gone, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "nothing was started") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
