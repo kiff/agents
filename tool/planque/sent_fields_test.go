@@ -70,6 +70,31 @@ func TestA5WhatTheConnectToolSendsPlanqueIsPinned(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Whose run it is goes with every request for a connection, and a new sign-in or key is theirs to ask for, whichever way.
+	theirs := run.WithRequester(inChat, run.Requester{Kind: run.ByMember, ID: "ana"})
+	for _, in := range []string{
+		`{"action":"request","server":"https://mcp.example","name":"Refunds","taf_name":"Refunds","new_sign_in":true}`,
+		`{"action":"request","api":{"url":"https://desk.example/openapi.json","base":"https://desk.example/v1","auth":{"in":"header","name":"X-Desk-Key"}},"agent":"support-k7q3x9xz","tools":[{"tool":"searchTickets","title":"Search tickets"}],"new_sign_in":true}`,
+		`{"action":"request","entry":"stripe","name":"Refunds","taf_name":"Refunds","new_sign_in":true}`,
+		`{"action":"request","reuse":"grt_9","agent":"refunds-k7q3x9xz","tools":[` + lookup + `]}`,
+		`{"action":"request","entry":"browser@1","name":"Buyer","taf_name":"Buyer","browser":{"sites":["shop.example"],"currency":"EUR"},"tools":[{"tool":"browse_open","title":"Open a page"}]}`,
+	} {
+		if _, err := tl.Call(theirs, json.RawMessage(in)); err != nil {
+			t.Fatal(err)
+		}
+		if last := (*seen)[len(*seen)-1]; !strings.Contains(last, `"person":"ana"`) {
+			t.Errorf("whose it is isn't said: %s", last)
+		}
+	}
+	// A run that's no member's says nobody, and the model can't name one.
+	for _, q := range []run.Requester{{Kind: run.ByDoor, ID: "ana"}, {Kind: run.ByAgent, ID: "ana"}, {Kind: run.ByManager, ID: "ana"}} {
+		if _, err := tl.Call(run.WithRequester(inChat, q), json.RawMessage(`{"action":"request","server":"https://mcp.example","name":"Refunds","taf_name":"Refunds","person":"ana"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if last := (*seen)[len(*seen)-1]; strings.Contains(last, "ana") {
+			t.Errorf("a run by a %s names a person: %s", q.Kind, last)
+		}
+	}
 	got := sentFields(*seen)
 	b, _ := json.MarshalIndent(got, "", " ")
 	b = append(b, '\n')
