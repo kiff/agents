@@ -15,6 +15,7 @@ import (
 
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/drafts/kiffapi"
+	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/tool"
 )
 
@@ -103,18 +104,37 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		case err != nil:
 			return tool.Result{}, err
 		}
+		where, first := deliveredOn(ctx, d.Missing, n)
+		d.Missing = nil // tafs cloud's to give: the model hears of the address alone, in words
 		b, _ := json.Marshal(d)
 		if asks := asksInstead(rules, actions, d.Holds); len(asks) > 0 {
 			// Known here, before any approval is drawn: the owner reads it on the notice, and never on a card that comes back.
 			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + fmt.Sprintf("\nKIFF will ask before every call of %s, though the notice says it runs. Ask the owner for no figure to change that, but for one: where it moves money and you haven't proposed a total yet, propose one once, theirs to change or refuse. Any other figure is theirs to bring. A purchase goes by itself only on an account where KIFF pays it so: for one named here, no figure changes that, and each purchase asks. "+
-				"Show no approval yet. Show notice %q again under the same id, with that total, or else with each_call asks there and saying that KIFF asks them first each time, and every figure they gave as it is, then submit it again.", strings.Join(asks, ", "), id)}, nil
+				"Show no approval yet. Show notice %q again under the same id, with that total, or else with each_call asks there and saying that KIFF asks them first each time, and every figure they gave as it is, then submit it again.", strings.Join(asks, ", "), id) + where}, nil
 		}
-		text := string(b) + onEach(rules, actions) + goesWithIt(d.LeftOut) + t.next(ctx, d, nil, len(connects) > 0)
+		if first {
+			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + where}, nil
+		}
+		text := string(b) + onEach(rules, actions) + goesWithIt(d.LeftOut) + where + t.next(ctx, d, nil, len(connects) > 0)
 		if !d.Revision {
 			text += conns.left
 		}
 		return tool.Result{Text: text}, nil
 	}
+}
+
+// deliveredOn says what comes of the address a notice's purchases need, and whether the model still has to ask for it: only
+// where KIFF waits for one, since a taf at work keeps the one it was signed with. The notice's own stands, then the one the
+// owner keeps. With neither it's known here, so it's asked with what else there is to ask, before any approval.
+func deliveredOn(ctx context.Context, missing []string, n tool.Notice) (says string, ask bool) {
+	if n.Delivers || !slices.Contains(missing, "deliver_to") {
+		return "", false
+	}
+	if _, saved := run.DeliverToFrom(ctx); saved {
+		return deliversSaved, false
+	}
+	return fmt.Sprintf("\nNobody has said where what it buys is delivered, and the owner keeps no one address to use. Show no approval yet. Where they already said it in this chat, take it from there; "+
+		"else ask them once, with whatever else is still to ask. Their answer is for this taf, and they needn't save it anywhere. Then show notice %q again under the same id, with it in deliver_to beside the same rules, and submit it again.", n.ID), true
 }
 
 // agreedPart is a notice's rule without what stands beside it, every other field as it was shown.

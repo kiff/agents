@@ -33,8 +33,29 @@ func TestTheNoticeThatStandsIsTheNewestTheOwnerSees(t *testing.T) {
 		if len(n.Rules) > 0 {
 			rule = string(n.Rules[0])
 		}
-		if n.ID != c.id || rule != c.rule {
+		if n.ID != c.id || rule != c.rule || n.Delivers {
 			t.Errorf("%s: %q %s, want %q %s", name, n.ID, rule, c.id, c.rule)
+		}
+	}
+}
+
+// A tool that drafts from the notice hears whether it says where the taf's purchases go, as it was last shown.
+func TestTheNoticeThatStandsSaysWhetherItDelivers(t *testing.T) {
+	shown := func(to string) session.Event {
+		return session.Event{Kind: session.Component, Body: json.RawMessage(`{"type":"notice","id":"a","rules":[{"tool":"x"}]` + to + `}`)}
+	}
+	with := shown(`,"deliver_to":{"line1":"1 rue de la Paix"}`)
+	for name, c := range map[string]struct {
+		events []session.Event
+		want   bool
+	}{
+		"with one":          {[]session.Event{shown(""), with}, true},
+		"without":           {[]session.Event{shown("")}, false},
+		"taken out again":   {[]session.Event{with, shown("")}, false},
+		"with an empty one": {[]session.Event{shown(`,"deliver_to":null`)}, false},
+	} {
+		if n := noticeStanding(c.events); n.ID != "a" || n.Delivers != c.want {
+			t.Errorf("%s: %+v", name, n)
 		}
 	}
 }

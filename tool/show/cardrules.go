@@ -12,7 +12,8 @@ import (
 // shape is checked here.
 
 // Purchase is what a checkout pay's rule says may be bought: the currency, how it's paid, in the owner's order, and the
-// kinds of shop. Where it's delivered is never here: the owner's one saved address goes to KIFF from their own session.
+// kinds of shop. Where it's delivered is never here: it's the notice's own (Component.DeliverTo), or the owner's one saved address,
+// and goes to KIFF from their own session either way.
 type Purchase struct {
 	Currency   string   `json:"currency"`
 	Ways       []string `json:"ways,omitempty"`
@@ -87,7 +88,7 @@ func checkCardRules(rules []Rule) error {
 		case r.EachCall != CallRuns && r.EachCall != CallAsks:
 			return fmt.Errorf("%s: each_call is runs, or asks for a call that asks the owner every time", at)
 		case r.Over != "" || r.Title != "" || r.Currency != "" || r.Ways != nil || r.DeliverTo != nil:
-			return fmt.Errorf("%s: a rule has tool, each_call and limits, and for a checkout pay purchase; over, title, currency, ways and deliver_to are no part of it. A limit has its own past and currency", at)
+			return fmt.Errorf("%s: a rule has tool, each_call and limits, and for a checkout pay purchase; over, title, currency, ways and deliver_to are no part of it. A limit has its own past and currency; deliver_to stands beside rules, on the notice itself", at)
 		case checkoutPay.MatchString(foldRuleTool(r.Tool)) != (r.Purchase != nil):
 			return fmt.Errorf("%s: purchase {currency, ways, categories} goes on a checkout pay's rule (browse_pay), and on no other", at)
 		case len([]rune(r.Asked)) > MaxText:

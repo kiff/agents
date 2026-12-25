@@ -586,6 +586,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	}
 }
 
+// deliversSaved is what the model reads where what a taf buys goes to the address its owner keeps.
+const deliversSaved = "\nWhat it buys is delivered to the address the owner saved in Settings, Buying: it's on the Card, and the approval says it. Don't ask for it."
+
 // savedAddress puts the one address the person keeps for what they buy (run.Run.DeliverTo, from tafs cloud) on each
 // purchase the model drafted with none, and says what came of it. An address the person named for this taf stands. The
 // model is told that an address is there, never which: KIFF's line says it to the person, above their yes. KIFF refuses
@@ -608,7 +611,7 @@ func savedAddress(ctx context.Context, cards []contract.Card) string {
 	}
 	switch {
 	case put:
-		return "\nWhat it buys is delivered to the address the owner saved in Settings, Buying: it's on the Card, and the approval says it. Don't ask for it."
+		return deliversSaved
 	case none:
 		return "\nWhat it buys has nowhere to go: no address is on the Card, and KIFF refuses each purchase without one. " +
 			"Before you show the approval, ask the owner where it's delivered, and submit again with that address as the purchase's deliver_to."

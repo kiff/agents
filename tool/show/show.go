@@ -524,6 +524,10 @@ type Component struct {
 	Rules  []Rule `json:"rules,omitempty"`
 	Agrees string `json:"agrees,omitempty"`
 	Lang   string `json:"lang,omitempty"`
+	// DeliverTo is a rules notice's: where what this taf buys is delivered, as its owner said it in this chat, for this taf
+	// alone. It's beside the rules and in none of them. tafs cloud hands it to KIFF on the owner's own session, and they read
+	// it whole on the approval; with none here, the one address they keep is it.
+	DeliverTo *Address `json:"deliver_to,omitempty"`
 	// Waits says the run pauses on this card until it's answered, and who
 	// answers it: WaitsOwner (Answerable: the person) or WaitsService
 	// (ByService: the service that hands the owner over). The show tool sets
@@ -554,7 +558,7 @@ func waitsOn(t string) string {
 // fields lists the fields each type may carry, besides type and id.
 var fields = map[string][]string{
 	"steps":     {"title", "steps"},
-	"notice":    {"tone", "title", "text", "rules", "lang"},
+	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
 	"approval":  {"grant", "draft", "hands_off"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
@@ -639,6 +643,9 @@ func (t Tool) Spec() model.ToolSpec {
 			`"categories":{"type":"array","minItems":1,"items":{"type":"string"},"description":"the kinds of shop, as the card issuer names them (stationery_stores_office_and_school_supply_stores, book_stores)"}},"required":["currency","ways","categories"]},` +
 			`"asked":{"type":"string","description":"the owner's own words in this chat that this tool is for, copied exactly as they typed them. Leave it out when they asked for no such thing: they see the tool named as your suggestion"},` +
 			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed"}},"required":["tool","each_call"]}},` +
+			`"deliver_to":{"type":"object","description":"a rules notice, for a taf that buys: where that's delivered, each field as the owner said it in this chat, never a guess. It's for this taf alone and stands over an address they keep. Leave it out where they said none: the one they keep is then used, and kiff_draft says when there's none to use",` +
+			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
+			`"country":{"type":"string","description":"its two-letter code, in capitals (FR)"}},"required":["line1","postal_code","city","country"]},` +
 			`"lang":{"type":"string","description":"a rules notice: the language its text is written in, as a tafs language code (such as de or pt-BR)"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
 			`"call":{"type":"string","description":"the tool the step waits on, by name: done only once that call went through"}},"required":["label","status"]}},` +
@@ -763,6 +770,9 @@ func (c *Component) clean() {
 		for j := range c.Rules[i].Limits {
 			c.Rules[i].Limits[j].PerLabel = s(c.Rules[i].Limits[j].PerLabel)
 		}
+	}
+	if a := c.DeliverTo; a != nil {
+		a.Name, a.Line1, a.Line2, a.PostalCode, a.City, a.Region = s(a.Name), s(a.Line1), s(a.Line2), s(a.PostalCode), s(a.City), s(a.Region)
 	}
 	if t := c.Taf; t != nil {
 		t.Name, t.Summary, t.Note, t.Notes, t.How, t.Try = s(t.Name), s(t.Summary), s(t.Note), s(t.Notes), s(t.How), s(t.Try)
@@ -968,6 +978,9 @@ func (c Component) check() error {
 			return err
 		}
 		if err := checkRules(c.Rules, c.Lang); err != nil {
+			return err
+		}
+		if err := checkDelivery(c.DeliverTo, c.Rules); err != nil {
 			return err
 		}
 		return text("text", c.Text, true, MaxText)
@@ -1284,7 +1297,7 @@ func stepsDone(c Component, outcomes tool.Outcomes) error {
 
 // rulesNoticeSpec is the rules notice in show's description: the job in the agent's words, and the rules as data. What the
 // owner agrees to is said once, by KIFF, on the approval.
-const rulesNoticeSpec = "and a rules notice {tone, title?, text, rules, lang?}: text says in a sentence or two what the taf will do, the job as the owner would tell it, " +
+const rulesNoticeSpec = "and a rules notice {tone, title?, text, rules, deliver_to?, lang?}: text says in a sentence or two what the taf will do, the job as the owner would tell it, " +
 	"and rules carry each tool and its limits as data, which KIFF writes the taf's Cards from (kiff_draft takes this notice by its id). What runs, what asks and each limit are KIFF's lines, which the owner reads on the approval after it, so the text gives none of them; " +
 	"that approval agrees to both in one tap, so no confirm asks for the rules; "
 

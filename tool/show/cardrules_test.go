@@ -1,6 +1,7 @@
 package show
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -73,10 +74,57 @@ func TestTheNoticeSaysHowARuleIsWritten(t *testing.T) {
 			t.Errorf("a rule doesn't say: %s", says)
 		}
 	}
-	for _, old := range []string{`"over"`, `"quantity"`, "per_label", "deliver_to", "within_limits"} {
+	for _, old := range []string{`"over"`, `"quantity"`, "per_label", "within_limits"} {
 		if strings.Contains(spec, old) {
 			t.Errorf("the schema still offers %s", old)
 		}
+	}
+}
+
+const paper = `[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["card_on_page"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"asks"}]}]`
+
+// Where a taf's purchases go stands on the notice, beside its rules and in none of them, and reaches the record as it was
+// given: tafs cloud hands it to KIFF from there. One that isn't whole, or that nothing is delivered to, is refused with what to do.
+func TestWhereItDeliversStandsBesideTheRules(t *testing.T) {
+	const home = `{"name":"A. Martin","line1":"1 rue de la Paix","postal_code":"75002","city":"Paris","country":"FR"}`
+	notice := func(rules, to string) (json.RawMessage, string) {
+		r, err := New().Call(context.Background(), json.RawMessage(`{"type":"notice","id":"rules","tone":"info","text":"Buys paper","rules":`+rules+`,"deliver_to":`+to+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.IsError {
+			return nil, r.Text
+		}
+		return r.Component, ""
+	}
+	kept, why := notice(paper, strings.Replace(home, "Paris", "antml:final_answer_dialog Paris", 1))
+	var got struct {
+		Rules     []map[string]json.RawMessage
+		DeliverTo json.RawMessage `json:"deliver_to"`
+	}
+	if json.Unmarshal(kept, &got) != nil || string(got.DeliverTo) != home || len(got.Rules) != 1 || got.Rules[0]["deliver_to"] != nil {
+		t.Errorf("recorded %s %s", kept, why)
+	}
+	for name, c := range map[string]struct{ rules, to, says string }{
+		"with no street":             {paper, strings.Replace(home, "1 rue de la Paix", "", 1), "deliver_to.line1"},
+		"with its country's name":    {paper, strings.Replace(home, "FR", "France", 1), "deliver_to.country"},
+		"of a taf that buys nothing": {`[{"tool":"read_mail","each_call":"runs"}]`, home, "no rule here buys"},
+		"of a taf with no app":       {`[]`, home, "Leave it out"},
+		"on a rule":                  {strings.Replace(paper, `"each_call"`, `"deliver_to":`+home+`,"each_call"`, 1), "null", "deliver_to stands beside rules, on the notice itself"},
+	} {
+		if shown, why := notice(c.rules, c.to); shown != nil || !strings.Contains(why, c.says) {
+			t.Errorf("%s: shown %s, said %q", name, shown, why)
+		}
+	}
+	if _, err := Parse(json.RawMessage(`{"type":"confirm","id":"c","text":"Agree?","deliver_to":` + home + `}`)); err == nil {
+		t.Error("another card carries an address")
+	}
+	// The schema offers it on the notice alone.
+	var spec struct {
+		Properties map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(New().Spec().InputSchema, &spec); err != nil || spec.Properties["deliver_to"] == nil || strings.Contains(string(spec.Properties["rules"]), "deliver_to") {
+		t.Errorf("the schema: %v", err)
 	}
 }
 
