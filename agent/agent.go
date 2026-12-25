@@ -2558,7 +2558,7 @@ func noticeStanding(events []session.Event) (n tool.Notice) {
 	}
 	for _, e := range events {
 		if c, ok := ruled(e); ok && c.ID == id && c.rules() {
-			n = tool.Notice{ID: id, Rules: c.Rules}
+			n = tool.Notice{ID: id, Rules: c.Rules, Delivers: len(c.DeliverTo) > 0 && string(c.DeliverTo) != "null"}
 		}
 	}
 	return n
@@ -2566,9 +2566,10 @@ func noticeStanding(events []session.Event) (n tool.Notice) {
 
 // shownCard is a component shown, as far as its rules go.
 type shownCard struct {
-	Type  string            `json:"type"`
-	ID    string            `json:"id"`
-	Rules []json.RawMessage `json:"rules"`
+	Type      string            `json:"type"`
+	ID        string            `json:"id"`
+	Rules     []json.RawMessage `json:"rules"`
+	DeliverTo json.RawMessage   `json:"deliver_to"`
 }
 
 // rules says whether it's a rules notice. An empty list is one too: a taf with

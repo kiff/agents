@@ -561,6 +561,10 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   Card's: `run.Run.DeliverTo`). `kiff_draft` writes it on each purchase drafted with no address; one the person named for this
   taf stands. The model is told that an address is on the Card, never which, and KIFF's line says it to the person above
   their yes. A purchase left with none is said to the model at the draft, since KIFF refuses each purchase on such a Card.
+  A draft made from the rules notice is KIFF's to write, and an agent's key names no address to it: one the person gives in the
+  chat is the notice's `deliver_to`, for that taf alone, beside its rules. tafs cloud hands it to KIFF on their own session, or
+  the one they keep where the notice has none. With neither, and KIFF still waiting for one (`missing`), `kiff_draft` says to
+  ask them before any approval. It learns whether the notice has one, never which.
   Kept only on a member's run, in no event, log or API view, and gone when the run ends, as `said` is.
 - **Where a typed value came from** (`said`, and a browser act's or open's mark). Each value a browser act types
   (planque's `browse_act`, a `fill` step's `value`) goes to KIFF with the runtime's mark of where it came from, by the

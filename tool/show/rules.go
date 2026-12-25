@@ -119,6 +119,18 @@ const MaxAddressField = 200
 
 var countryCode = regexp.MustCompile(`^[A-Z]{2}$`)
 
+// checkDelivery: an address on a notice is for a taf that buys, by a rule in the shape KIFF writes Cards from. KIFF refuses one
+// that nothing buys to, so it's said here, before the owner reads the notice.
+func checkDelivery(to *Address, rules []Rule) error {
+	switch {
+	case to == nil:
+		return nil
+	case !slices.ContainsFunc(rules, func(r Rule) bool { return r.Purchase != nil }):
+		return fmt.Errorf("deliver_to is where what a taf buys is delivered, and no rule here buys (a checkout pay's rule, with purchase). Leave it out")
+	}
+	return checkAddress("the notice", to)
+}
+
 // checkAddress: each field one line and at most MaxAddressField, the four KIFF needs given, the country its code.
 func checkAddress(at string, a *Address) error {
 	fields := []struct {
