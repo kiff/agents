@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -463,6 +464,26 @@ func askTaf(ctx context.Context, chat weeklyChat, ask string, patience time.Dura
 	return th, false, err
 }
 
+// writeRules writes a notice's rules as they came with it: what happens past each figure, and whose idea it was.
+func writeRules(w io.Writer, rules []shownRule) {
+	idea := func(suggested bool) string {
+		if suggested {
+			return ", Coach's idea"
+		}
+		return ""
+	}
+	for _, r := range rules {
+		fmt.Fprintf(w, "    rule %s: over %q%s\n", r.Tool, r.Over, idea(r.Suggested))
+		for _, l := range r.Limits {
+			most := "none"
+			if l.Limit != nil {
+				most = strconv.FormatInt(*l.Limit, 10)
+			}
+			fmt.Fprintf(w, "      %s, %s, most %s, over %q%s\n", l.Quantity, l.Window, most, l.Over, idea(l.Suggested))
+		}
+	}
+}
+
 // writeChat writes a chat as the person saw it: what each said, then the cards.
 func writeChat(w io.Writer, th weeklyThread) {
 	for _, l := range th.Said {
@@ -473,6 +494,7 @@ func writeChat(w io.Writer, th weeklyThread) {
 		for _, q := range c.Card.Questions {
 			fmt.Fprintf(w, "    %s: %s\n", q.Text, optionLabels(q.Options))
 		}
+		writeRules(w, c.Card.Rules)
 		if len(c.Card.Options) > 0 {
 			fmt.Fprintf(w, "    to choose from: %s\n", optionLabels(c.Card.Options))
 		}

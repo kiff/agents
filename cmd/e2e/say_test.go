@@ -965,6 +965,29 @@ func TestAYesThatFailedIsNotPrintedAsGiven(t *testing.T) {
 	}
 }
 
+// Every notice's rules are in the transcript, one that another replaced too: what was asked past a figure can be read from it.
+func TestTheTranscriptHasEachNoticesRules(t *testing.T) {
+	notice := func(over string) weeklyThreadCard {
+		var c weeklyThreadCard
+		if err := json.Unmarshal([]byte(`{"type":"notice","rules":[{"tool":"take_deposit","over":"`+over+`","suggested":true,
+			"limits":[{"of":"sum(amount)","window":"calendar_day","most":41000,"over":"`+over+`"},{"of":"count","window":"calendar_day","suggested":true}]}]}`), &c.Card); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	var private bytes.Buffer
+	writeChat(&private, weeklyThread{Cards: []weeklyThreadCard{notice("refuse"), notice("ask")}})
+	for _, want := range []string{
+		`rule take_deposit: over "refuse", Coach's idea`, `sum(amount), calendar_day, most 41000, over "refuse"` + "\n",
+		`rule take_deposit: over "ask", Coach's idea`, `sum(amount), calendar_day, most 41000, over "ask"` + "\n",
+		`count, calendar_day, most none, over "", Coach's idea`,
+	} {
+		if !strings.Contains(private.String(), want) {
+			t.Errorf("the transcript lacks %q:\n%s", want, private.String())
+		}
+	}
+}
+
 func TestTheLogGetsOutcomesAndTheTranscriptTheCalls(t *testing.T) {
 	var log, private bytes.Buffer
 	writeAsked(&log, &private, "Take €20.", []sayCall{{Action: "take_payment_ab12", Outcome: "allowed"}}, false)
