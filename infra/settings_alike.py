@@ -16,7 +16,7 @@ import sys
 def differences(kinds, here, there):
     for name, kind in sorted(kinds.items()):
         a, b = here.get(name), there.get(name)
-        if kind == "own" or a == b or (kind == "each" and a and b):
+        if a == b or (kind == "each" and a and b):
             continue
         yield name, "another value" if a and b else "missing here" if b else "missing there"
 
