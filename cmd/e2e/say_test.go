@@ -441,6 +441,12 @@ func payment(arguments ...string) testaccount.GrantTool {
 	return p
 }
 
+func refund(arguments ...string) testaccount.GrantTool {
+	r := payment(arguments...)
+	r.Tool, r.Fixed = "PostRefunds", map[string]any{}
+	return r
+}
+
 func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	read := testaccount.GrantTool{Tool: "GetDisputes"}
 	if err := sayConnection(sandbox(read, payment("amount"))); err != nil {
@@ -461,12 +467,19 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	if err := sayConnection(sandbox(read, person)); err != nil {
 		t.Fatalf("the payment Coach asks a person for: %v", err)
 	}
+	if err := sayConnection(sandbox(testaccount.GrantTool{Tool: "GetChargesCharge"}, refund("amount", "charge", "reason"))); err != nil {
+		t.Fatalf("a refund of a charge, with the read of its currency: %v", err)
+	}
+	told := refund("amount", "charge")
+	told.Fixed["instructions_email"] = "someone@example.com"
 	receipt := payment("amount")
 	receipt.Fixed["receipt_email"] = "someone@example.com"
 	for name, g := range map[string]testaccount.Grant{
 		"a mail app": mail, "a host that only starts like Stripe's": near, "a sign-in": signIn, "no tool": sandbox(),
 		"a delete":                          sandbox(read, testaccount.GrantTool{Tool: "DeleteCustomersCustomer"}),
-		"a refund":                          sandbox(read, testaccount.GrantTool{Tool: "PostRefunds"}),
+		"a refund with no amount":           sandbox(read, refund("charge")),
+		"a refund that can reach a person":  sandbox(read, refund("amount", "charge", "instructions_email")),
+		"a refund that fixes who's told":    sandbox(read, told),
 		"a write that only sounds like one": sandbox(testaccount.GrantTool{Tool: "Getaway"}),
 		"a payment that can reach a person": sandbox(payment("amount", "receipt_email")),
 		"a payment with no amount":          sandbox(payment()),
@@ -589,7 +602,7 @@ func TestAnApprovalCardForAShopOpensItsSignIn(t *testing.T) {
 		"a request that changed": {one, "d2", false},
 	} {
 		g := testaccount.Grant{Digest: c.digest}
-		g.Request.Server, g.Request.Kind = c.server, "mcp"
+		g.Request.Server, g.Request.Kind, g.Text = c.server, "mcp", "Look at the shop's payments."
 		keys, inner := &fakeKeys{grant: g}, &fakeWeeklyPhone{digest: "d1"}
 		phone := &sayPhone{weeklyPhone: inner, keys: keys, shops: []string{one}}
 		cloud := &fakeTafsCloud{approval: weeklyDecision{Outcome: "sign", Ask: signAsk("connect", "tafs.connect.v1|t1|g1|d1")},
@@ -597,6 +610,9 @@ func TestAnApprovalCardForAShopOpensItsSignIn(t *testing.T) {
 		_, err := approveCard(context.Background(), cloud, phone, weeklyShown{ID: "c1", Grant: "g1"}, "t1", phone.shown)
 		if err != nil && c.taken {
 			t.Errorf("%s: %v", name, err)
+		}
+		if slices.Equal(phone.onApps, []string{"Look at the shop's payments."}) != c.taken {
+			t.Errorf("%s: the words of the app they said yes to: %q", name, phone.onApps)
 		}
 		if got := keys.signedIn == 1 && phone.signIns == 1 && phone.yeses == 1 && len(phone.did) == 2; got != c.taken {
 			t.Errorf("%s: signed in %d, counted %d and %d, %v, %v", name, keys.signedIn, phone.signIns, phone.yeses, phone.did, err)
@@ -905,8 +921,14 @@ func TestAKeyIsGivenOnlyToTheConnectionTheCardShowed(t *testing.T) {
 		{"a key planque already holds", `{"digest":"d1"}`, true, 0, 1, false},
 	} {
 		keys, plain := &fakeKeys{grant: sandbox(payment("amount"))}, &plainPhone{}
-		keys.grant.SignedIn = c.signedIn
-		_, err := (&sayPhone{weeklyPhone: plain, keys: keys}).ApproveConnect(context.Background(), "g", json.RawMessage(c.body))
+		keys.grant.SignedIn, keys.grant.Text = c.signedIn, "Refund a payment.\nThis is test money."
+		phone := &sayPhone{weeklyPhone: plain, keys: keys}
+		_, err := phone.ApproveConnect(context.Background(), "g", json.RawMessage(c.body))
+		var told bytes.Buffer
+		writeOnApps(&told, phone.onApps)
+		if said := strings.Contains(told.String(), "    This is test money."); said == c.fails {
+			t.Errorf("%s: the transcript of what they said yes to: %q", c.name, told.String())
+		}
 		if (err != nil) != c.fails || keys.given != c.given || plain.approved != c.approved {
 			t.Errorf("%s: given %d, approved %d, %v", c.name, keys.given, plain.approved, err)
 		}
@@ -1304,11 +1326,16 @@ func TestAPhoneSignsAKeyAndItsCardAtOnce(t *testing.T) {
 		}
 		cloud := &fakeTafsCloud{approval: weeklyDecision{Outcome: "sign", Ask: a}, report: weeklyDecision{Outcome: "answered", Answer: "approved"}}
 		inner := &bothPhone{status: c.status, err: c.err}
-		phone := &sayPhone{weeklyPhone: inner, keys: &fakeKeys{grant: keyGrant()}, computer: c.computer}
+		grant := keyGrant()
+		grant.Text = "This is test money."
+		phone := &sayPhone{weeklyPhone: inner, keys: &fakeKeys{grant: grant}, computer: c.computer}
 		_, err := approveCard(context.Background(), cloud, phone, weeklyShown{ID: "c1", Session: "s1", Grant: "g1", Draft: "drf_1"}, "t1", phone.shown)
 		if (err != nil) != c.fails || len(inner.both) != c.signed {
 			t.Errorf("%s: signed %v, %v", name, inner.both, err)
 			continue
+		}
+		if len(phone.onApps) != c.signed {
+			t.Errorf("%s: the words of the app they said yes to: %q", name, phone.onApps)
 		}
 		if said := cloud.asked["can"] != nil; said == c.computer {
 			t.Errorf("%s: said it can sign both: %v", name, said)

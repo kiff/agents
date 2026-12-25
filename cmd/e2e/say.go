@@ -205,33 +205,43 @@ func sayPin(tenant, _ string) error {
 }
 
 // sayTakes says whether a run may connect a Stripe operation: any read, by the
-// GET its name in Stripe's description begins with, and one write, a payment in
-// test mode. Every other write is refused before it's signed, so a plan can
-// neither write to a person nor delete a record.
+// GET its name in Stripe's description begins with, and two writes, a payment
+// and a refund in test mode. Every other write is refused before it's signed,
+// so a plan can neither write to a person nor delete a record.
 func sayTakes(op string) bool {
-	return op == sayPayment || len(op) > 3 && strings.HasPrefix(op, "Get") && op[3] >= 'A' && op[3] <= 'Z'
+	_, write := sayWrites[op]
+	return write || len(op) > 3 && strings.HasPrefix(op, "Get") && op[3] >= 'A' && op[3] <= 'Z'
 }
 
 const sayPayment = "PostPaymentIntents"
 
-// sayLeft is what a payment may leave to the taf, as planque serves one. With
-// a restricted key in test mode (sayKey) no card is a real one, and none of
-// these sends a person anything: a receipt's address and a shipping address do.
-var sayLeft = []string{"amount", "customer", "description", "metadata", "payment_method", "statement_descriptor_suffix"}
+// sayWrite is a write a run may connect. With a restricted key in test mode
+// (sayKey) no money in it is real, and none of its fields sends a person
+// anything: left is what it may leave to the taf, its amount always, and fixed
+// what it may fix besides those.
+type sayWrite struct {
+	name        string
+	left, fixed []string
+}
 
-// sayFixed is what a payment may fix besides those (sayFixes): what planque's
-// own row lets a connection fix, but the receipt's address.
-var sayFixed = []string{"currency", "automatic_payment_methods", "capture_method", "confirm", "error_on_requires_action", "off_session"}
+var sayWrites = map[string]sayWrite{
+	// Not a receipt's address, nor a shipping address.
+	sayPayment: {"payment",
+		[]string{"amount", "customer", "description", "metadata", "payment_method", "statement_descriptor_suffix"},
+		[]string{"currency", "automatic_payment_methods", "capture_method", "confirm", "error_on_requires_action", "off_session"}},
+	// Not the address its instructions go to (instructions_email).
+	"PostRefunds": {"refund", []string{"amount", "charge", "metadata", "payment_intent", "reason"}, nil},
+}
 
-// sayFixes says whether a payment may fix a field, or a part of one ("automatic_payment_methods.enabled").
-func sayFixes(field string) bool {
+// fixes says whether w may fix a field, or a part of one ("automatic_payment_methods.enabled").
+func (w sayWrite) fixes(field string) bool {
 	whole, _, _ := strings.Cut(field, ".")
-	return slices.Contains(sayFixed, whole) || slices.Contains(sayLeft, whole)
+	return slices.Contains(w.fixed, whole) || slices.Contains(w.left, whole)
 }
 
 // sayConnection refuses any connection but the Stripe sandbox's, by key, with
-// what sayTakes alone. The payment leaves the taf its amount, and besides it
-// only what reaches nobody (sayLeft): receipt_email or shipping would.
+// what sayTakes alone. A write leaves the taf its amount, and besides it only
+// what reaches nobody (sayWrites).
 func sayConnection(g testaccount.Grant) error {
 	u, err := url.Parse(g.Request.Server)
 	if err != nil || u.Scheme != "https" || u.Host != "api.stripe.com" || g.Request.Kind != "api_key" {
@@ -244,20 +254,21 @@ func sayConnection(g testaccount.Grant) error {
 		if !sayTakes(t.Tool) {
 			return fmt.Errorf("-say doesn't connect %s: nothing was approved", t.Tool)
 		}
-		if t.Tool != sayPayment {
+		w, write := sayWrites[t.Tool]
+		if !write {
 			continue
 		}
 		if _, amount := t.Arguments["amount"]; !amount {
-			return errors.New("-say takes a payment only with its amount left to the taf: nothing was approved")
+			return fmt.Errorf("-say takes a %s only with its amount left to the taf: nothing was approved", w.name)
 		}
 		for a := range t.Arguments {
-			if !slices.Contains(sayLeft, a) {
-				return fmt.Errorf("-say doesn't take a payment that leaves %s to the taf: nothing was approved", a)
+			if !slices.Contains(w.left, a) {
+				return fmt.Errorf("-say doesn't take a %s that leaves %s to the taf: nothing was approved", w.name, a)
 			}
 		}
 		for k := range t.Fixed {
-			if !sayFixes(k) {
-				return fmt.Errorf("-say doesn't take a payment that fixes %s: nothing was approved", k)
+			if !w.fixes(k) {
+				return fmt.Errorf("-say doesn't take a %s that fixes %s: nothing was approved", w.name, k)
 			}
 		}
 	}
@@ -270,6 +281,8 @@ type sayPhone struct {
 	keys   sayAccount
 	signed []string
 	tools  []weeklyTool
+	// onApps is what each connection said to its person as they gave it their yes, in order.
+	onApps []string
 	// there are the connections the account had when the run started, ended ones included.
 	there map[string]bool
 	// computer signs a key and its Card one after the other.
@@ -323,6 +336,7 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 		return p.approveThenSignIn(ctx, g, body)
 	}
 	if g.SignedIn || g.Request.Kind != "api_key" {
+		p.gives(g)
 		status, err := p.weeklyPhone.ApproveConnect(ctx, grant, body)
 		if err == nil {
 			p.approved("an app, on its approval card (" + g.Signs() + ")")
@@ -332,6 +346,7 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if !shownDigest(body, g) {
 		return "", errors.New("the connection isn't the one the card showed: no key given")
 	}
+	p.gives(g)
 	said, err := p.keys.GiveKey(ctx, g)
 	if err != nil {
 		return "", err
@@ -341,6 +356,20 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 		return "listed", nil
 	}
 	return "connected", nil
+}
+
+// gives keeps the words of the connection the person is about to say yes to.
+func (p *sayPhone) gives(g testaccount.Grant) {
+	if g.Text != "" && !slices.Contains(p.onApps, g.Text) {
+		p.onApps = append(p.onApps, g.Text)
+	}
+}
+
+// writeOnApps prints them.
+func writeOnApps(w io.Writer, texts []string) {
+	for _, t := range texts {
+		fmt.Fprintf(w, "  their yes to an app was on:\n    %s\n", strings.ReplaceAll(strings.TrimSpace(t), "\n", "\n    "))
+	}
 }
 
 // keyWithCard signs a key and its Card at once (liveWeeklyPhone).
@@ -374,6 +403,7 @@ func (p *sayPhone) GiveKeyAndCard(ctx context.Context, grant, digest, draft, ver
 	if digest == "" || g.Digest != digest {
 		return "", errors.New("the connection isn't the one the card showed: no key given")
 	}
+	p.gives(g)
 	status, err := signer.KeyWithCard(ctx, g, draft, version)
 	if err == nil && status == "connected" {
 		p.signed = append(p.signed, draft)
@@ -791,6 +821,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	fmt.Fprintln(private, "the chat with Coach:")
 	writeChat(private, r.Chat)
 	fmt.Fprintf(private, "tools: %s\n", strings.Join(toolNames(phone.tools), ", "))
+	writeOnApps(private, phone.onApps)
 	if r.Late > 0 {
 		fmt.Fprintf(stdout, "  a card's button came late: the chat was read %d more time(s) for it\n", r.Late)
 	}
@@ -909,9 +940,12 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 	if err == nil && c.Improves && c.Taf == r.Taf {
 		var n int
 		if n, err = madeVersion(ctx, in, c.Session, startWait, pollWait(5*time.Second)); err == nil {
-			var signed bool
-			if signed, err = switchTo(ctx, tafs, phone, id, n); err == nil {
-				fmt.Fprintf(stdout, "  switched to version %d, %s\n", n, map[bool]string{true: "its Card signed", false: "with no Card to sign"}[signed])
+			var signed string
+			if signed, err = switchTo(ctx, tafs, t.sealed(), phone, id, n); err == nil {
+				fmt.Fprintf(stdout, "  switched to version %d; signed for it: %s\n", n, signed)
+				if signed == "the install" {
+					phone.approved("the new version's install")
+				}
 			}
 		}
 	}

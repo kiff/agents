@@ -42,6 +42,16 @@ func (c *liveWeeklyCloud) client(sign bool) *client {
 	}}
 }
 
+// sealed is the person's phone calling tafs cloud with each call signed behind its screen lock, by its approval key.
+func (t *test) sealed() *client {
+	return &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: func(req *http.Request, body []byte) {
+		t.cfg.asPerson(req, body)
+		if t.phone != nil && t.phone.ApprovalKey != nil {
+			req.Header.Set("KIFF-Device-Signature", deviceSignature(t.phone.ApprovalKey, t.tenant, req, body, time.Now()))
+		}
+	}}
+}
+
 // asPerson is a call to tafs cloud by the person's own device: their session, the zone the device is in, as the
 // apps send it (X-Time-Zone), so an hour they say is an hour where they are, and the device's language.
 func (c config) asPerson(req *http.Request, _ []byte) {

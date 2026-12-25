@@ -32,9 +32,12 @@ const (
 	pastAsks    = "asks"
 	pastRefused = "refused"
 	eachCall    = "each"
+	month       = "rolling_30d" // a checkout pay's total alone: no other limit of a Card has it
 	// noCurrency is the currency of a sum that's no money (hours, pieces): said once, so that a sum whose currency was
 	// forgotten is asked for here, before the owner reads the rules, and not by KIFF after they did.
 	noCurrency = "none"
+	// maxQuote is the most KIFF shows of what somebody typed beside a limit.
+	maxQuote = 120
 )
 
 // CardShape says whether rules are in the shape KIFF writes Cards from. The one before it (over, and limits by quantity) is
@@ -52,6 +55,23 @@ func noMoney(rules []Rule) {
 			}
 		}
 	}
+}
+
+// buysUpTo says whether limits let a purchase go by itself: up to a figure for one, inside totals over a time, asking past each.
+// Whether KIFF pays such a purchase on this account is KIFF's to say, and it's told on the draft.
+func buysUpTo(limits []Limit) bool {
+	each, total := false, false
+	for _, l := range limits {
+		switch {
+		case l.Window == eachCall:
+			each = each || l.Past == pastAsks && l.Of != "count"
+		case l.Past != pastAsks:
+			return false
+		default:
+			total = total || l.Of != "count"
+		}
+	}
+	return each && total
 }
 
 // checkCardRules is the first thing wrong with the shape of a notice's rules, and how to write it.
@@ -76,8 +96,9 @@ func checkCardRules(rules []Rule) error {
 		seen[r.Tool+"\n"+r.On] = true
 		if p := r.Purchase; p != nil {
 			switch {
-			case r.EachCall != CallAsks:
-				return fmt.Errorf("%s: every purchase asks the owner, since KIFF pays none they didn't approve: each_call is asks, with a refused limit for a figure they never want passed. Say in text that it asks before each purchase, and that buying by itself up to a figure isn't there yet", at)
+			case r.EachCall == CallRuns && !buysUpTo(r.Limits):
+				return fmt.Errorf("%s: a purchase goes by itself only up to a figure of the owner's and inside a total of theirs over a time, and asks past either: "+
+					"window each with past asks, and a total with past asks (rolling_30d is a month). With one of them missing, or a total they never want passed, each_call is asks: say in text that it asks before each purchase", at)
 			case !currencyCode.MatchString(p.Currency) || len(p.Categories) == 0:
 				return fmt.Errorf("%s: purchase has the currency (EUR) and 1 or more categories, as the card issuer names them", at)
 			case slices.ContainsFunc(p.Ways, func(w string) bool { return !slices.Contains(PayWays, w) }):
@@ -89,11 +110,13 @@ func checkCardRules(rules []Rule) error {
 			switch {
 			case l.Quantity != "" || l.Limit != nil || l.Over != "" || l.PerLabel != "":
 				return fmt.Errorf("%s: a limit is {of, most, currency?, window, past, per?, with?}", at)
+			case len([]rune(l.Asked)) > maxQuote:
+				return fmt.Errorf("%s: asked is the few words of the owner's this limit is from, at most %d characters", at, maxQuote)
 			case l.Of != "count" && !sumPattern.MatchString(l.Of):
 				return fmt.Errorf("%s: of is count, or sum(<the tool's argument>)", at)
 			case l.Most == nil || *l.Most <= 0 || *l.Most > MaxRuleLimit:
 				return fmt.Errorf("%s: most is above 0, in the Card's units (minor units for an amount). For a tool that asks every time, each_call is asks, with no limit", at)
-			case l.Window != eachCall && !slices.Contains(grammarWindows(), l.Window):
+			case l.Window != eachCall && !slices.Contains(grammarWindows(), l.Window) && (l.Window != month || r.Purchase == nil):
 				return fmt.Errorf("%s: window is each, for one call, or %s", at, strings.Join(grammarWindows(), ", "))
 			case l.Past != pastAsks && l.Past != pastRefused:
 				return fmt.Errorf("%s: past is asks or refused, what happens to a call past it", at)
