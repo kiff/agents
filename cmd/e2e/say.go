@@ -170,6 +170,9 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	if p.Tap && shops == 0 {
 		return p, errors.New("-say: a tap opens a shop's sign-in, and the plan names none")
 	}
+	if p.buys() && p.Yes {
+		return p, errors.New("-say: a run never says yes to a purchase")
+	}
 	// Then every figure on the Card is Coach's, so the answer can be read there.
 	if p.Answer != "" && len(figures(p.Say)) > 0 {
 		return p, errors.New("-say: an answer to a suggestion goes with a sentence that has no figure")
@@ -297,6 +300,8 @@ type sayPhone struct {
 	computer bool
 	// shops are the stand-in apps this run's sentence names (say_shops.go).
 	shops []string
+	// buysAt is the host of the shop to buy from, where the plan names it.
+	buysAt string
 	// tap is that their sign-ins are opened by a tap, and not by a signature.
 	tap bool
 	// signIns, gaveKeys and yeses are what the job took of the person: apps signed in to,
@@ -763,7 +768,15 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			stdout.hide(u.Host, shopWords[i])
 		}
 	}
-	plan = plan.at(shops)
+	var payShop, buysAt string
+	if plan.buys() {
+		if payShop, buysAt, err = sayPayShop(env(sayPayShopEnv)); err != nil {
+			return err
+		}
+		stdout.hide(payShop, payShopWord)
+		stdout.hide(buysAt, payShopWord)
+	}
+	plan = plan.at(shops, payShop)
 	private, err := os.OpenFile(transcript, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -787,7 +800,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil {
 		return err
 	}
-	phone.shops, phone.tap = shops, plan.Tap
+	phone.shops, phone.buysAt, phone.tap = shops, buysAt, plan.Tap
 	// A new person allows AI use before anything else: tafs cloud takes no
 	// message from them until they do.
 	if err := allowAIUse(ctx, &someone{name: "the person", cloud: chat.cloud()}, func(format string, v ...any) {
