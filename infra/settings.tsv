@@ -22,7 +22,7 @@ AGENTS_KEY_WRITERS	each	only its own tafs cloud writes a taf's key
 AGENTS_KIFF_API	same
 AGENTS_KIFF_HOLD	same
 AGENTS_MODEL_KEY_SECRET	each	its own secrets, by where they're kept
-AGENTS_MODEL_SOURCE	same
+AGENTS_MODEL_SOURCE	each	the same models by two ways: production's runs go through Amazon, the test server's straight to Anthropic
 AGENTS_NOTIFY_URLS	each	a run that ends is told to its own tafs cloud
 AGENTS_PLANQUES	each	its own planque
 AGENTS_RESULTS	same
