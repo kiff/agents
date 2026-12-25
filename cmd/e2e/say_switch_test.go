@@ -2,6 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiff/agents/cmd/internal/testaccount"
 )
 
 // handedBack is a result card for a taf; improves is empty on a new one.
@@ -100,32 +108,62 @@ func TestTheVersionIsReadFromTheHandOversAnswer(t *testing.T) {
 	}
 }
 
-// The phone signs the Card the switch names, between the switch and going live. With no Card to sign, nothing goes live.
-func TestTheSwitchSignsItsCardBeforeItGoesLive(t *testing.T) {
-	for draft, fails := range map[string]bool{"dr2": false, "": true} {
+// One yes for a new version, on what it changes: its Card where the switch names one, the install itself where tafs cloud
+// asks a fingerprint for it, and nothing where a tap is enough. The install's signature is by the approval key alone.
+func TestANewVersionTakesOneYes(t *testing.T) {
+	approval, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ switched, signed string }{
+		"a changed Card":           {`{"switching":{"n":2,"draft":"dr2"},"change":{"confirm":"fingerprint"}}`, "its Card"},
+		"its words alone":          {`{"switching":{"n":2},"change":{"confirm":"fingerprint"}}`, "the install"},
+		"a tap is enough":          {`{"switching":{"n":2},"change":{"confirm":"tap"}}`, "nothing"},
+		"nothing said of the yes":  {`{"switching":{"n":2}}`, "the install"},
+		"refused, whatever signed": {`{"switching":{"n":2},"change":{"confirm":"tap"},"refuse":true}`, ""},
+	} {
 		var did []string
 		phone := &fakeWeeklyPhone{version: "v7"}
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			did = append(did, r.Method+" "+r.URL.Path)
-			if strings.HasSuffix(r.URL.Path, "/live") {
-				if !strings.Contains(phone.confirmed, "dr2") {
-					t.Error("it went live before its Card was signed")
+			sealed := r.Header.Get("KIFF-Device-Signature")
+			if !strings.HasSuffix(r.URL.Path, "/live") {
+				if sealed != "" {
+					t.Errorf("%s: the switch was signed", name)
 				}
-				_, _ = io.WriteString(w, `{"live":2}`)
+				_, _ = io.WriteString(w, c.switched)
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"switching":{"n":2,"draft":%q}}`, draft)
+			if (phone.confirmed != "") != (c.signed == "its Card") {
+				t.Errorf("%s: confirmed %q when it went live", name, phone.confirmed)
+			}
+			if (sealed != "") != (c.signed == "the install") || sealed != "" && !signedBy(&approval.PublicKey, "ten_1", r, sealed) {
+				t.Errorf("%s: the install was signed %q", name, sealed)
+			}
+			if strings.Contains(c.switched, "refuse") {
+				http.Error(w, `{"error":"no"}`, http.StatusForbidden)
+				return
+			}
+			_, _ = io.WriteString(w, `{"live":2}`)
 		}))
-		err := switchTo(context.Background(), &client{Base: srv.URL, HTTP: srv.Client()}, phone, "taf-1", 2)
+		tt := &test{hc: srv.Client(), tenant: "ten_1", cfg: config{cloud: srv.URL, session: "s"}, phone: &testaccount.Phone{ApprovalKey: approval}}
+		signed, err := switchTo(context.Background(), &client{Base: srv.URL, HTTP: srv.Client()}, tt.sealed(), phone, "taf-1", 2)
 		srv.Close()
 		want := []string{"POST /v1/tafs/taf-1/versions/2/switch", "POST /v1/tafs/taf-1/versions/2/live"}
-		if fails {
-			want = want[:1]
-		}
-		if (err != nil) != fails || !slices.Equal(did, want) {
-			t.Errorf("draft %q: %q, %v", draft, did, err)
+		if (err != nil) != (c.signed == "") || signed != c.signed || !slices.Equal(did, want) {
+			t.Errorf("%s: %q, signed %q, %v", name, did, signed, err)
 		}
 	}
+}
+
+// signedBy is whether key made the header's signature over this request, as KIFF reads it (kiff.request.v1).
+func signedBy(key *ecdsa.PublicKey, tenant string, r *http.Request, header string) bool {
+	at, v1, _ := strings.Cut(strings.TrimPrefix(header, "t="), ",v1=")
+	sig, err := base64.StdEncoding.DecodeString(v1)
+	body, _ := io.ReadAll(r.Body)
+	sum := sha256.Sum256(body)
+	digest := sha256.Sum256([]byte(strings.Join([]string{"kiff.request.v1", tenant, r.Method, r.URL.Path, hex.EncodeToString(sum[:]), at}, "\n")))
+	return err == nil && ecdsa.VerifyASN1(key, digest[:], sig)
 }
 
 func TestImproveOpensAChatThatIsReadAsItStands(t *testing.T) {

@@ -56,7 +56,8 @@ func (c *Chat) Send(ctx context.Context, text string, emit func(agent.Event)) (r
 // Conversation turns the owner's and the agent's messages among events into
 // model messages, joining consecutive ones of the same role. Tool calls and
 // their results are left out, so what it returns is always valid to send;
-// each call is there as a line of the agent's (session.Called).
+// each call is there as a line of the agent's (session.Called), and so is what
+// a service refused the agent itself (session.OwnRefused).
 //
 // What a run answered to a message that carried a page the person had open
 // (agent.TextBody.Aside) is read as data, fenced (agent.PageAnswer): it may
@@ -81,6 +82,16 @@ func Conversation(events []session.Event) []model.Message {
 				continue
 			}
 			role, text = model.Assistant, agent.CalledLine(body)
+		case session.OwnRefused:
+			// What a service refused the agent itself (a connection it asked for): without it, a later message said that
+			// nothing had been tried.
+			var body agent.OwnRefusedBody
+			if json.Unmarshal(e.Body, &body) != nil {
+				continue
+			}
+			if role, text = model.Assistant, agent.RefusedLine(body); text == "" {
+				continue
+			}
 		case session.Answered:
 			// The owner's answer to a card, as data the runner recorded:
 			// never their text, which only looks like one.

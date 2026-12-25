@@ -16,7 +16,7 @@ import (
 	tooldrafts "github.com/kiff/agents/tool/drafts"
 )
 
-const agreed = `[{"tool":"refund_charge","each_call":"runs","asked":"Refund customers","limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"sum(amount)","most":20000,"currency":"EUR","window":"calendar_day","past":"refused","with":[{"tool":"read_charge"}]}]},{"tool":"read_charge","each_call":"runs","suggested":true}]`
+const agreed = `[{"tool":"refund_charge","each_call":"runs","asked":"Refund customers","limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"sum(amount)","most":20000,"currency":"EUR","window":"calendar_day","past":"refused","asked":"never over two hundred a day","with":[{"tool":"read_charge"}]}]},{"tool":"read_charge","each_call":"runs","suggested":true}]`
 
 // chat is a run whose chat shows one rules notice.
 func chat(id, rules string) context.Context {
@@ -115,6 +115,16 @@ func TestAToolThatWillAskIsSaidBeforeAnyApproval(t *testing.T) {
 	mail, _ := kiffSays(t, two, 201, `{"id":"drf_1","agent_id":"refunds","status":"draft","claim_secret":"kiff_claim_x","holds":[{"action":"send_email_aaaa","each_call":"runs"},{"action":"send_email_bbbb","each_call":"asks"}]}`)
 	if r, err := mail.Call(chat("rules-1", `[{"tool":"send_email","each_call":"runs"}]`), json.RawMessage(submitNotice)); err != nil || !strings.Contains(r.Text, "ask before every call of send_email") {
 		t.Errorf("%+v %v", r, err)
+	}
+	// A purchase agreed to go by itself up to a figure, where KIFF says that each one asks: no approval, and told that no figure
+	// changes it. Where KIFF has it as agreed, the approval is next.
+	shop := lists{all: []tool.GrantTools{{ID: "grt_cccc1", Vendor: "Browser", Title: "Browser", Status: "connected", Names: []string{"browse_pay_cccc"}, Tools: []tool.GrantTool{{Name: "browse_pay_cccc"}}}}}
+	for held, says := range map[string]string{"asks": "no figure changes that", "runs": "approval {"} {
+		buys, _ := kiffSays(t, shop, 201, `{"id":"drf_1","agent_id":"refunds","status":"draft","claim_secret":"kiff_claim_x","holds":[{"action":"browse_pay_cccc","each_call":"`+held+`"}]}`)
+		r, err := buys.Call(chat("rules-1", `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","ways":["card_on_page"],"categories":["stationery_stores_office_and_school_supply_stores"]},"limits":[{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","most":20000,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`), json.RawMessage(submitNotice))
+		if err != nil || !strings.Contains(r.Text, says) || strings.Contains(r.Text, "approval {") != (held == "runs") || strings.Contains(r.Text, "every call of browse_pay") != (held == "asks") {
+			t.Errorf("KIFF has it as %q: %+v %v", held, r, err)
+		}
 	}
 	// Agreed to ask, it's what they said.
 	r, _ = tl.Call(chat("rules-1", strings.Replace(agreed, `"refund_charge","each_call":"runs"`, `"refund_charge","each_call":"asks"`, 1)), json.RawMessage(submitNotice))

@@ -31,6 +31,7 @@ import (
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/tool/show"
+	"github.com/kiff/agents/tool/workout"
 	"github.com/kiff/agents/usage"
 )
 
@@ -510,11 +511,19 @@ func (rn *Runner) notHalted(ctx context.Context, tenant, agent string, created t
 // another invocation claimed first is left alone: run.ErrConflict, or
 // run.ErrTransition once it has moved on.
 func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agent.Event)) (run.Run, error) {
-	r, err := rn.execute(ctx, tenant, id, emit)
+	var worked atomic.Int64
+	r, err := rn.execute(ctx, tenant, id, func(e agent.Event) {
+		if e.Kind == agent.CallResult && e.Tool == workout.Name && e.Result != nil && !e.Result.IsError {
+			worked.Add(1)
+		}
+		if emit != nil {
+			emit(e)
+		}
+	})
 	// A run another invocation claimed, or one that had already ended, ended there: logged
 	// there, never twice.
 	if !errors.Is(err, run.ErrConflict) && !errors.Is(err, run.ErrTransition) {
-		rn.logEnd(r)
+		rn.logEnd(r, worked.Load())
 	}
 	return r, err
 }
@@ -524,13 +533,15 @@ func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agen
 // with no id and none of the run's input, output or error words. Every run an
 // invocation executes ends here once, a scheduled one included, so how runs end
 // can be counted from the logs. code is run.ErrorCode's: one of the AI's
-// failures (unavailable, a daily limit), empty for any other error.
-func (rn *Runner) logEnd(r run.Run) {
+// failures (unavailable, a daily limit), empty for any other error. worked is
+// how many times the agent worked figures out with its own tool on the way to
+// this end: that it did, and never a figure.
+func (rn *Runner) logEnd(r run.Run, worked int64) {
 	if rn.Log == nil || !r.Status.Final() {
 		return
 	}
 	rn.Log.Info("run ended", "trigger", string(r.Trigger), "status", string(r.Status), "stop", r.Stop,
-		"code", run.ErrorCode(r.Error), "refused", r.Refusal != "")
+		"code", run.ErrorCode(r.Error), "refused", r.Refusal != "", "worked_out", worked)
 }
 
 func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agent.Event)) (run.Run, error) {

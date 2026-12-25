@@ -106,7 +106,7 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		b, _ := json.Marshal(d)
 		if asks := asksInstead(rules, actions, d.Holds); len(asks) > 0 {
 			// Known here, before any approval is drawn: the owner reads it on the notice, and never on a card that comes back.
-			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + fmt.Sprintf("\nKIFF will ask before every call of %s, though the notice says it runs: money runs by itself only inside a total over a time that the owner gave, and what KIFF doesn't know, or can't be undone, only inside a count. "+
+			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + fmt.Sprintf("\nKIFF will ask before every call of %s, though the notice says it runs: money runs by itself only inside a total over a time that the owner gave, and what KIFF doesn't know, or can't be undone, only inside a count. A purchase goes by itself only on an account where KIFF pays it so: for one named here, no figure changes that, and each purchase asks. "+
 				"Show no approval yet. Show notice %q again under the same id, with each_call asks there and saying so, or with a total the owner gives you, then submit it again.", strings.Join(asks, ", "), id)}, nil
 		}
 		text := string(b) + onEach(rules, actions) + goesWithIt(d.LeftOut) + t.next(ctx, d, nil, len(connects) > 0)
@@ -251,11 +251,11 @@ func goesWithIt(left []drafts.LeftOut) string {
 		"what they did ask to end is said in the notice's text."
 }
 
-// asksInstead names the rules that say their tool runs where KIFF asks before every call of it. A purchase always asks, and
-// its line says so.
+// asksInstead names the rules that say their tool runs where KIFF asks before every call of it, a purchase's too: whether one
+// goes by itself on this account is KIFF's to say.
 func asksInstead(rules []rule, actions []action, holds []drafts.Held) (out []string) {
 	for _, r := range rules {
-		if r.EachCall != "runs" || strings.HasPrefix(strings.ToLower(r.Tool), "browse_pay") {
+		if r.EachCall != "runs" {
 			continue
 		}
 		if slices.ContainsFunc(actions, func(a action) bool {

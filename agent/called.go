@@ -242,8 +242,13 @@ func reasonOf(r ToolResultBody) string {
 	if !r.IsError || r.NotMade || r.Held() {
 		return ""
 	}
+	return reasonIn(r.Text)
+}
+
+// reasonIn is a refusal's words as an event keeps them.
+func reasonIn(said string) string {
 	// Hidden before the cut, so a cut never leaves a key's start unmasked.
-	text := strings.Join(strings.Fields(withoutSecrets(r.Text)), " ")
+	text := strings.Join(strings.Fields(withoutSecrets(said)), " ")
 	if c := []rune(text); len(c) > CalledReasonMax {
 		text = strings.TrimSpace(string(c[:CalledReasonMax-1])) + "…"
 	}
@@ -277,6 +282,19 @@ type OwnRefusedBody struct {
 	// never stands on a notice whose latest show was refused (unshownRules).
 	ID       string `json:"id,omitempty"`
 	IDUnread bool   `json:"id_unread,omitempty"`
+	// Reason is why, as a Called event keeps it, when a service outside the agent answered no (tool.Result.Asked): the chat's
+	// later messages read the refusal (RefusedLine). A chat with none of it said "I never tried a connection", twice, with
+	// two of its requests refused. Absent for a card or a message, and for a request that was only written wrong and is
+	// asked again at once (tool.CodeCoachRequest).
+	Reason string `json:"reason,omitempty"`
+}
+
+// RefusedLine is a refused call to an own tool as the chat's later messages read it, "" for one they don't (Reason).
+func RefusedLine(b OwnRefusedBody) string {
+	if b.Reason == "" {
+		return ""
+	}
+	return CalledLine(CalledBody{Tool: b.Tool, Input: b.Input, Outcome: OutcomeFailed, Reason: b.Reason})
 }
 
 // recordOwnRefused records a call to one of the agent's own tools that came
@@ -292,6 +310,9 @@ func ownRefused(t tool.Tool, name string, input json.RawMessage, r tool.Result) 
 	b := OwnRefusedBody{Tool: name, Input: cutInput(input), Error: r.Text}
 	if shows(t) {
 		b.ID, b.IDUnread = cardID(input)
+	}
+	if r.Asked && r.Code != tool.CodeCoachRequest {
+		b.Input, b.Reason = cutInput(withoutWriteOnly(t.Spec().InputSchema, input)), reasonIn(r.Text)
 	}
 	return b
 }

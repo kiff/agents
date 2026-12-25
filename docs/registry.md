@@ -67,7 +67,8 @@ of its eight kinds):
   the answer, without what each figure is of. `own_refused` is a call to the
   agent's own tool (a card, a note) that the tool refused, with the start of
   its input (512 bytes, which can hold the owner's words, as a card does) and
-  the tool's reason.
+  the tool's reason. Where a service outside the agent answered no (planque, to
+  a connection), the chat's later messages read it, as they read a `called`.
 - An `agent_message` written in a turn that also called tools says so,
   `before_calls: true`: a note of the agent's as it works, not a message to
   its person. The calls themselves are gone once the run ends.
