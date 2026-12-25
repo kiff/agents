@@ -1409,9 +1409,10 @@ type checkToolBody struct {
 // code is no_tool or not_a_read when it surely hasn't; 200 {tool, checked: false} when the list
 // couldn't be read now. tafs cloud asks it with a version's check before that version goes live.
 //
-// With look, the read is made: 200 {tool, looked: true} when the app answered, or {tool, looked: false, reason, refused?, vendor?},
+// With look, the read is made: 200 {tool, looked: true, holds} when the app answered, where holds names its answer's fields
+// and their kinds (schedule.Service.Look), or {tool, looked: false, reason, refused?, vendor?},
 // where reason is a CheckReason (not_looked: KIFF doesn't make this one before the taf's Start, so how the app answers
-// isn't known), refused that the app's side answered with an error, and vendor how ("400 FAILED_PRECONDITION"). What it answered never comes back.
+// isn't known), refused that the app's side answered with an error, and vendor how ("400 FAILED_PRECONDITION"). No value of its answer comes back.
 func (s *Server) checkTool(ctx context.Context, c Caller, r *http.Request) (int, any, error) {
 	var body checkToolBody
 	dec := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
@@ -1444,17 +1445,19 @@ func (s *Server) checkTool(ctx context.Context, c Caller, r *http.Request) (int,
 		return http.StatusOK, map[string]any{"tool": t, "checked": false}, nil
 	}
 	if body.Look {
-		return http.StatusOK, looked(t, s.Schedules.Look(ctx, c.Tenant, id, schedule.Check{Tool: t, Arguments: body.Arguments, Items: body.Items, Cursor: body.Cursor})), nil
+		holds, err := s.Schedules.Look(ctx, c.Tenant, id, schedule.Check{Tool: t, Arguments: body.Arguments, Items: body.Items, Cursor: body.Cursor})
+		return http.StatusOK, looked(t, holds, err), nil
 	}
 	return http.StatusOK, map[string]any{"tool": t, "has": true}, nil
 }
 
-// looked is what a look came to (checkTool): that the app answered, or why it isn't known, in fixed words.
-func looked(tool string, err error) map[string]any {
+// looked is what a look came to (checkTool): that the app answered and what its answer holds, or why it isn't known, in fixed words.
+func looked(tool, holds string, err error) map[string]any {
 	out := map[string]any{"tool": tool, "looked": err == nil}
 	var ce *schedule.CheckError
 	switch {
 	case err == nil:
+		out["holds"] = holds
 	case errors.As(err, &ce):
 		out["reason"] = string(ce.Reason)
 		switch ce.Reason {

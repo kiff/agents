@@ -116,7 +116,6 @@ func (t *Tool) Spec() model.ToolSpec {
 			"A catalog tool with runs_with asks the owner on every call that sends any other argument (a folder others share, a guest). Where the job never needs one, ask for the tool with those of runs_with it uses as its arguments: it then runs by itself, and its Card says just that. Where the job does need one, leave it open and tell the owner that such a call asks them. " +
 			"Every argument's path is a field the vendor's operation takes, read from the vendor's own description of it (its OpenAPI description, or the vendor tool that describes an operation's fields), never made up: " +
 			"to narrow a broad tool (one that takes an operation's name and its parameters) to one operation, connect the describing tool first, with setup_reads, and add the write after the owner approved it. " +
-			StripeRefundAsk + " " +
 			"amount_argument names only the argument the operation takes for the money it moves, in its own units; a write that moves no money (posting a reply, moving a meeting, sharing a file) has none, and its Card limits its calls. " +
 			"resource_argument names the string argument the call acts on, one the taf's read of it takes, by its exact name in the tool's own input schema (catalog lists it) or the operation's fields: " +
 			"copy that name, never the thing's (a sheet, a ticket, a payment) when the argument is called otherwise; planque refuses any name the tool doesn't take. " +
@@ -1168,35 +1167,6 @@ func (t *Tool) read(ctx context.Context, name string, args json.RawMessage) (too
 	return tool.Result{Text: text, IsError: res.IsError, Code: res.Code}, nil
 }
 
-// StripeRefundAsk is the one exception to connecting the describing tool
-// first: planque takes a refund on Stripe's own MCP server only as a
-// connection of its own whose first tools are the refund alone, and brings
-// the field read, the case reads and its reviewed profile itself
-// (kiff/planque stripe_refunds.go). A connection that already holds tools is
-// refused with 409.
-const StripeRefundAsk = "Refunds on Stripe's own MCP server (https://mcp.stripe.com) are the one exception: they go on a new connection of their own, " +
-	"request {server: \"https://mcp.stripe.com\", name or agent, taf_name, tools: []} with no setup_reads, and once it's signed in its first and only tools call asks the refund alone, " +
-	`tools: [{"tool":"stripe_api_write","name":"stripe_refund","title":"Stripe refund","fixed_arguments":{"stripe_api_operation_id":"PostRefunds","livemode":false}}], ` +
-	"with no profile and no arguments; planque adds the field read, the case reads and its reviewed profile, and the owner approves all of them at once. " +
-	"Never ask stripe_api_details or any other tool on that connection first; the taf's other Stripe tools (its lookups) go on another connection."
-
-// StripeRefundRedo follows planque's refusal of a refund asked on a Stripe
-// connection that already holds tools: Coach asked in the wrong shape, and
-// asks again on a new connection.
-const StripeRefundRedo = "This connection already holds tools, so planque won't add the refund to it. " + StripeRefundAsk
-
-// stripeRefundCode is planque's code for that refusal. Until planque answers
-// it, the refusal is known by its status and its own words.
-const stripeRefundCode = "stripe_refunds_own_connection"
-
-var stripeRefundSaid = regexp.MustCompile(`^refunds go on a Stripe connection of their own\b`)
-
-// stripeRefundRefused says whether planque refused a refund asked on a
-// Stripe connection that already holds tools.
-func stripeRefundRefused(status int, code, said string) bool {
-	return code == stripeRefundCode || (code == "" && status == http.StatusConflict && stripeRefundSaid.MatchString(said))
-}
-
 // closedSaid is KIFF's code in its refusal's words ("Refused by KIFF
 // (blocked: mandate_category_closed). …"): a code, never words to match.
 var closedSaid = regexp.MustCompile(`\bmandate_category_closed\b`)
@@ -1388,12 +1358,6 @@ func (t *Tool) doBounded(ctx context.Context, method, path string, body []byte, 
 		// passed on in a code's shape, or not at all.
 		if tool.IsCode(e.Code) {
 			r.Code = e.Code
-		}
-		// A refund asked on a Stripe connection that has tools is Coach's
-		// request to make again, in the shape planque takes.
-		if stripeRefundRefused(resp.StatusCode, e.Code, e.Error) {
-			r.Text += "\n" + StripeRefundRedo
-			r.Code = tool.CodeCoachRequest
 		}
 		return nil, r, nil
 	}

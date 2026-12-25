@@ -134,7 +134,7 @@ func TestAScheduleUpdateRefusesACheckOfAReadTheAgentHasnt(t *testing.T) {
 }
 
 // With look the read is made, once and with its arguments, and the answer says how it went in fixed
-// words: never what the app answered. A read that isn't the agent's is refused before anything is made.
+// words and what the answer holds by its fields: never a value of it. A read that isn't the agent's is refused before anything is made.
 func TestALookSaysWhetherTheAppAnswered(t *testing.T) {
 	f := newRunFixture(t)
 	f.putAgent("t1", "inbox")
@@ -158,7 +158,7 @@ func TestALookSaysWhetherTheAppAnswered(t *testing.T) {
 	}
 	code, body = ask(look)
 	f.want(200, code, body, "looked")
-	if body["looked"] != true || body["reason"] != nil || len(made) != 1 || string(made[0].Arguments) != `{"max":1}` {
+	if body["looked"] != true || body["holds"] != "text, whose fields can't be named" || body["reason"] != nil || len(made) != 1 || string(made[0].Arguments) != `{"max":1}` {
 		t.Fatalf("looked: %v, made %v", body, made)
 	}
 	for _, c := range []struct {
@@ -176,7 +176,7 @@ func TestALookSaysWhetherTheAppAnswered(t *testing.T) {
 		fails = c.err
 		code, body = ask(look)
 		f.want(200, code, body, "a look that failed")
-		if body["looked"] != false || body["reason"] != c.reason || body["vendor"] != c.vendor || body["refused"] != c.refused {
+		if body["looked"] != false || body["holds"] != nil || body["reason"] != c.reason || body["vendor"] != c.vendor || body["refused"] != c.refused {
 			t.Fatalf("%v: %v", c.err, body)
 		}
 		if b, _ := json.Marshal(body); strings.Contains(string(b), "own words") {
@@ -211,11 +211,11 @@ func TestALookWithACheckSaysWhatItsAnswerLacks(t *testing.T) {
 		f.want(200, code, body, cursor)
 		return body
 	}
-	if b := ask("receivedDateTime"); b["looked"] != true || b["check"] != nil {
+	if b := ask("receivedDateTime"); b["looked"] != true || b["check"] != nil || b["holds"] != "the answer: value (list); value[]: id (text), receivedDateTime (time), subject (text)" {
 		t.Errorf("a check that reads: %v", b)
 	}
 	b := ask("created")
-	if b["looked"] != false || b["reason"] != "no_cursor_field" || b["refused"] != nil || b["check"] != `the check's items have no "created" field; those that hold a time are "receivedDateTime"` {
+	if b["looked"] != false || b["holds"] != nil || b["reason"] != "no_cursor_field" || b["refused"] != nil || b["check"] != `the check's items have no "created" field; those that hold a time are "receivedDateTime"` {
 		t.Errorf("a check that can't: %v", b)
 	}
 }
