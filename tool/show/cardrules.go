@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kiff/cloud/contract"
+
 	"github.com/kiff/agents/currency"
 )
 
@@ -21,7 +23,18 @@ type Purchase struct {
 	Currency   string   `json:"currency"`
 	Ways       []string `json:"ways,omitempty"`
 	Categories []string `json:"categories"`
+	// Asked and Suggested say whose idea the kinds of shop were, as a figure's do: the owner's own words for them, or the agent's
+	// pick. KIFF wants some named, so an agent whose owner named none has to pick. No part of what's agreed (drafts, agreedPart).
+	Asked     string `json:"asked,omitempty"`
+	Suggested bool   `json:"suggested,omitempty"`
 }
+
+// shopKinds is every kind of shop that a Card may name, as KIFF has them, for the schema: whoever writes a rule that buys picks
+// from KIFF's own list, and KIFF refuses any other.
+var shopKinds = func() string {
+	b, _ := json.Marshal(contract.ShopKindCodes())
+	return string(b)
+}()
 
 // Also is another of the taf's rules whose calls a limit counts too: one total in all, on one rule, that names the others.
 type Also struct {
