@@ -108,6 +108,10 @@ func TestAToolThatWillAskIsSaidBeforeAnyApproval(t *testing.T) {
 	if err != nil || r.IsError || !strings.Contains(r.Text, "ask before every call of refund_charge") || !strings.Contains(r.Text, `Show notice "rules-1" again`) || strings.Contains(r.Text, "approval {") {
 		t.Fatalf("%+v %v", r, err)
 	}
+	// What a call does is said, and no figure is asked for: none opens a tool KIFF doesn't know, and one is the owner's to bring.
+	if !strings.Contains(r.Text, "Ask the owner for no figure") || strings.Contains(r.Text, "inside a total") || strings.Contains(r.Text, "a total the owner gives you") {
+		t.Errorf("a figure is held out for a tool that asks: %s", r.Text)
+	}
 	// A rule for both of two connections is told of the one that asks.
 	two := lists{all: []tool.GrantTools{
 		{ID: "grt_aaaa1", Vendor: "Gmail", Title: "Gmail · Support", Status: "connected", Names: []string{"send_email_aaaa"}, Tools: []tool.GrantTool{{Name: "send_email_aaaa"}}},

@@ -106,8 +106,8 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		b, _ := json.Marshal(d)
 		if asks := asksInstead(rules, actions, d.Holds); len(asks) > 0 {
 			// Known here, before any approval is drawn: the owner reads it on the notice, and never on a card that comes back.
-			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + fmt.Sprintf("\nKIFF will ask before every call of %s, though the notice says it runs: money runs by itself only inside a total over a time that the owner gave, and what KIFF doesn't know, or can't be undone, only inside a count. A purchase goes by itself only on an account where KIFF pays it so: for one named here, no figure changes that, and each purchase asks. "+
-				"Show no approval yet. Show notice %q again under the same id, with each_call asks there and saying so, or with a total the owner gives you, then submit it again.", strings.Join(asks, ", "), id)}, nil
+			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + fmt.Sprintf("\nKIFF will ask before every call of %s, though the notice says it runs. Ask the owner for no figure to change that: a total or a count is theirs to bring. A purchase goes by itself only on an account where KIFF pays it so: for one named here, no figure changes that, and each purchase asks. "+
+				"Show no approval yet. Show notice %q again under the same id, with each_call asks there and saying that KIFF asks them first each time, and every figure they gave as it is, then submit it again.", strings.Join(asks, ", "), id)}, nil
 		}
 		text := string(b) + onEach(rules, actions) + goesWithIt(d.LeftOut) + t.next(ctx, d, nil, len(connects) > 0)
 		if !d.Revision {
