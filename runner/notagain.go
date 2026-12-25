@@ -90,3 +90,8 @@ func sameJSON(a, b json.RawMessage) bool {
 	jb, _ := json.Marshal(y)
 	return bytes.Equal(ja, jb)
 }
+
+// SayWhyFirst is what a held call the owner approved, and that wasn't sent,
+// says the run does next: their yes went to that try, so the same call asks
+// them again, and they hear why first.
+const SayWhyFirst = "Their yes went to this try. Tell the owner that it wasn't done, and why, before you make this call again: it asks them again."

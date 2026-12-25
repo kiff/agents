@@ -75,8 +75,8 @@ A run KIFF holds a call of, as `Runs.Get` returns it (JSON):
   Past that, a call is still listed, without its `input`.
 - `sent`: how many of the run's calls that act may have reached the vendor:
   those in `done`, and those whose outcome isn't known (KIFF sent one and lost
-  the answer, or its result never came back). Counted from KIFF's word on each
-  call. Shown by the API, always, 0 included: 0 means nothing the run did can
+  the answer, or its result never came back), never one KIFF or its
+  connection refused before sending. Counted from KIFF's word on each call. Shown by the API, always, 0 included: 0 means nothing the run did can
   have changed anything; more than `done` lists means something may have,
   though no result said so.
 - `tally`: the run's count of its calls, by tool, from their record: `sent`,
@@ -399,9 +399,10 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
 - **The count of what a run did.** The runner counts a run's calls that act,
   by tool and by what came of each, from the same outcome each call's
   `Called` line has (`agent.TallyOf`): sent, held, refused (by KIFF or the
-  owner, or its hold expired: not sent), failed, and sent with no word on
-  whether it took effect. After the results of every turn that acted, the
-  model reads the count so far (`agent.TallyLine`): "Count so far of this
+  owner, or its hold expired: not sent), failed (a call its connection
+  refused with nothing sent, too busy to take it for one, counts here), and
+  sent with no word on whether it took effect. After the results of every
+  turn that acted, the model reads the count so far (`agent.TallyLine`): "Count so far of this
   run's calls that act, from its record: stripe_refund: 3 sent, 0 held,
   1 refused, 0 failed. Any number you give of calls sent, held, refused or
   failed is one of these, never your own total." Reads aren't counted, nor a
@@ -713,7 +714,9 @@ for _, q := range r.Requirements {
   since the model last saw KIFF hold it outside its Card:
   `KIFF held this call for the owner, who approved it. KIFF then sent it,
   once. The tool answered: …`, or that it was refused, expired or withdrawn
-  and not sent.
+  and not sent. An approved call that wasn't sent after all (its connection
+  was busy, say) used up the owner's yes: the outcome says so, and that the
+  owner hears why before the call is made again (`runner.SayWhyFirst`).
 - In a chat, a message sent while a run waits starts a run of its own. When the
   first one goes on, it reads after its results what was said there since: the
   person's words and answers and the agent's, never a call, the newest within
