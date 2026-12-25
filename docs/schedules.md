@@ -193,12 +193,17 @@ A check's read is asked before it's set, from the same list a firing reads with
   goes live to fail at every firing.
 - **With `look: true` and `arguments?`** it makes that read too, once, through the
   agent's own Card and without the model: a new taf's first look, so whoever set it
-  up hears whether its app answers. `{tool, looked: true}`, or `{tool, looked: false,
-  reason, refused?, vendor?}`: `reason` is one of the reasons above, `halted`, or `not_looked`
+  up hears whether its app answers, and with what. `{tool, looked: true, holds}`, or
+  `{tool, looked: false, reason, refused?, vendor?}`: `reason` is one of the reasons above, `halted`, or `not_looked`
   when KIFF doesn't make this read before the taf's Start, so nobody knows yet how the
   app answers. `refused: true` says the read went out and an error came back, and
   `vendor` which, when it gave one, such as `400 FAILED_PRECONDITION`.
-  What the app answered never comes back. With a check's `items` and `cursor`, its answer
+  `holds` says what the answer holds, for whoever set the taf up to hold against its job
+  before calling it ready: the names of its fields and each one's kind, such as
+  `data[]: amount (number), id (text)`, where a job by date needs a time. No value comes
+  back. It names the outer fields first, in at most 1500 bytes and four objects deep, and
+  says when there's more; under an object whose keys may be somebody's data it names none.
+  With a check's `items` and `cursor`, its answer
   has to hold the check's list too: one that doesn't is `looked: false` with the reasons
   above (`no_items_path`, `not_a_list`, `no_cursor_field`), and `check` says in our own
   words what it lacks, by its fields' names. A new taf's hand-over names the read
