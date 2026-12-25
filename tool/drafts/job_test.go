@@ -23,14 +23,14 @@ func TestTheJobGoesFromTheNoticeToTheDraft(t *testing.T) {
 	shop := lists{all: []tool.GrantTools{{ID: "grt_cccc1", Vendor: "Stripe", Title: "Stripe", Status: "connected", Names: []string{"list_charges_cccc"}, Tools: []tool.GrantTool{{Name: "list_charges_cccc"}}}}}
 	const made = `{"id":"drf_1","agent_id":"refunds","status":"draft","claim_secret":"kiff_claim_x"}`
 	for name, c := range map[string]struct {
-		granted lists
+		granted tool.Granted
 		job     string
 		rules   string
 	}{
 		"with an app":           {shop, job, looks},
 		"with an app, and none": {shop, "", looks},
-		"with no app":           {lists{}, job, `[]`},
-		"with no app, and none": {lists{}, "", `[]`},
+		"with no app":           {noApp{}, job, `[]`},
+		"with no app, and none": {noApp{}, "", `[]`},
 	} {
 		tl, sent := kiffSays(t, c.granted, 201, made)
 		r, err := tl.Call(on(c.job, c.rules), json.RawMessage(submitNotice))

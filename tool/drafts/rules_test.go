@@ -28,7 +28,7 @@ func chat(id, rules string) context.Context {
 }
 
 // kiffSays is a drafts tool whose KIFF answers status and body, over a taf with one app, and what KIFF was sent.
-func kiffSays(t *testing.T, grants lists, status int, body string) (*tooldrafts.Tool, *[]map[string]json.RawMessage) {
+func kiffSays(t *testing.T, grants tool.Granted, status int, body string) (*tooldrafts.Tool, *[]map[string]json.RawMessage) {
 	t.Helper()
 	var sent []map[string]json.RawMessage
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
