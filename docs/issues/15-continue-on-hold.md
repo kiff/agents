@@ -112,10 +112,14 @@ answer recorded on the requirement, the delivery from KIFF's state on the
 collected result. "Sent once" only when KIFF forwarded it:
 
 ```text
-approved, refused when sent  … who approved it, but KIFF refused it when it came to send it (its Card may have changed). It was not sent.
+approved, refused when sent  … who approved it, but KIFF refused it when it came to send it (its Card may have changed). It was not sent. …
+its connection refused it    … who approved it, but its connection refused it before sending anything. It was not sent. …
 failed                       … KIFF could not send it, so it was not sent.
 unknown                      … KIFF sent it, but the tool's response was lost: whether it took effect is unknown. Don't repeat it; check first.
 ```
+
+An approved call that wasn't sent also says that the owner's yes went to that
+try, and to tell them why before making the call again (`runner.SayWhyFirst`).
 
 A call that wasn't sent, or whose outcome is unknown, is always an error
 result.

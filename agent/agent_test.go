@@ -846,6 +846,8 @@ func TestARunCountsTheActsThatMayHaveBeenSent(t *testing.T) {
 		{"a write with a state this runtime doesn't know", tool.Write, tool.Result{Text: "?", IsError: true, State: "queued"}, 1},
 		{"a write KIFF refused", tool.Write, tool.Result{Text: "Outside its Card.", IsError: true, State: tool.StateRefused}, 0},
 		{"a write KIFF failed before sending", tool.Write, tool.Result{Text: "KIFF couldn't send it.", IsError: true, State: tool.StateFailed}, 0},
+		{"a write its connection refused before sending", tool.Write, tool.Result{Text: "Nothing was sent.", IsError: true, State: tool.StateForwarded, Code: "waits_for_approval"}, 0},
+		{"a write its connection was too busy to take", tool.Write, tool.Result{Text: "Nothing was sent.", IsError: true, State: tool.StateBusy, Code: "browser_busy"}, 0},
 		// Not sent yet: another attempt of the same call may still send it.
 		{"a write KIFF is still deciding", tool.Write, tool.Result{Text: "Deciding.", IsError: true, State: "deciding"}, 1},
 		{"a trial's write", tool.Write, tool.Result{Text: "Not sent: a trial.", State: "trial", Trial: &tool.TrialDecision{Decision: "allowed"}}, 0},
@@ -969,6 +971,7 @@ func TestAHeldCallsOutcomeCountsAsSentOnlyWhenItWas(t *testing.T) {
 		{"approved and made", tool.Result{Text: "refunded re_1", State: "allowed"}, 1},
 		{"approved, sent, the answer lost", tool.Result{Text: "Sent to the tool, but its response was lost.", IsError: true, State: "unknown"}, 1},
 		{"refused by the owner", tool.Result{Text: "The owner refused it. Nothing was sent.", IsError: true, State: tool.StateRefused}, 0},
+		{"approved, its connection busy", tool.Result{Text: "Nothing was sent.", IsError: true, State: tool.StateBusy, Code: "browser_busy"}, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			store := memory.New()
