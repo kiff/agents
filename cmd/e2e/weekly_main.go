@@ -239,7 +239,7 @@ func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) stri
 
 // weeklyCleanup takes away what the run recorded: each grant it approved
 // (only grants the setup agent asked for are recorded) is disconnected, and
-// the taf Coach handed over is archived only if the run made it, that is it
+// each taf Coach handed over is archived only if the run made it, that is it
 // wasn't on the account (before) when the run began. It returns how many it
 // took away.
 func weeklyCleanup(r weeklyResult, before map[string]bool, log io.Writer, disconnect, archive func(string) error) int {
@@ -251,15 +251,17 @@ func weeklyCleanup(r weeklyResult, before map[string]bool, log io.Writer, discon
 		}
 		mine++
 	}
-	switch {
-	case r.Taf == "":
-	case before[r.Taf]:
-		fmt.Fprintln(log, "  cleanup: the taf Coach handed over was on the account before this run, so it's left as it is")
-	default:
-		if err := archive(r.Taf); err != nil {
-			fmt.Fprintf(log, "  cleanup: the taf this run made wasn't archived (%v)\n", err)
-		} else {
-			mine++
+	for _, taf := range []string{r.Taf, r.Another} {
+		switch {
+		case taf == "":
+		case before[taf]:
+			fmt.Fprintln(log, "  cleanup: the taf Coach handed over was on the account before this run, so it's left as it is")
+		default:
+			if err := archive(taf); err != nil {
+				fmt.Fprintf(log, "  cleanup: a taf this run made wasn't archived (%v)\n", err)
+			} else {
+				mine++
+			}
 		}
 	}
 	return mine

@@ -198,13 +198,30 @@ func draftGrants(draft map[string]any) []string {
 	return out
 }
 
+// tookOf is what a part of the run took of the person, and each step of it in order.
+type tookOf struct {
+	signIns, keys, yeses int
+	did                  []string
+}
+
+func (p *sayPhone) took() tookOf { return tookOf{p.signIns, p.gaveKeys, p.yeses, p.did} }
+
+// since is what came after before.
+func (t tookOf) since(before tookOf) tookOf {
+	return tookOf{t.signIns - before.signIns, t.keys - before.keys, t.yeses - before.yeses, t.did[len(before.did):]}
+}
+
+func writeTook(w io.Writer, who string, t tookOf) {
+	fmt.Fprintf(w, "  %s: %d sign-in(s), %d key(s), %d approval(s)\n", who, t.signIns, t.keys, t.yeses)
+	for _, d := range t.did {
+		fmt.Fprintf(w, "    %s\n", d)
+	}
+}
+
 // writeYeses says what the job took of the person, and what it connected: each
 // app now connected, held against the ones the signed drafts name.
 func writeYeses(w io.Writer, p *sayPhone, onCard []string, now []testaccount.Grant) {
-	fmt.Fprintf(w, "  the person: %d sign-in(s), %d approval(s)\n", p.signIns, p.yeses)
-	for _, d := range p.did {
-		fmt.Fprintf(w, "    %s\n", d)
-	}
+	writeTook(w, "the person", p.took())
 	in, beside := 0, 0
 	for _, g := range now {
 		if sayConnected([]testaccount.Grant{g}) == 0 {

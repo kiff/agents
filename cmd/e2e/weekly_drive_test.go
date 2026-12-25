@@ -368,15 +368,18 @@ func TestTheCleanupArchivesOnlyATafTheRunMade(t *testing.T) {
 	before := map[string]bool{"agt_old": true}
 	for _, c := range []struct {
 		taf      string
+		another  string
 		archived []string
 		mine     int
 	}{
-		{"agt_new", []string{"agt_new"}, 3},
-		{"agt_old", nil, 2},
-		{"", nil, 2},
+		{"agt_new", "", []string{"agt_new"}, 3},
+		{"agt_new", "agt_2", []string{"agt_new", "agt_2"}, 4},
+		{"agt_new", "agt_old", []string{"agt_new"}, 3},
+		{"agt_old", "", nil, 2},
+		{"", "", nil, 2},
 	} {
 		var gone, archived []string
-		r := weeklyResult{Grants: []string{"g1", "g2"}, Taf: c.taf}
+		r := weeklyResult{Grants: []string{"g1", "g2"}, Taf: c.taf, Another: c.another}
 		mine := weeklyCleanup(r, before, io.Discard,
 			func(g string) error { gone = append(gone, g); return nil },
 			func(taf string) error { archived = append(archived, taf); return nil })
