@@ -441,6 +441,12 @@ func payment(arguments ...string) testaccount.GrantTool {
 	return p
 }
 
+func refund(arguments ...string) testaccount.GrantTool {
+	r := payment(arguments...)
+	r.Tool, r.Fixed = "PostRefunds", map[string]any{}
+	return r
+}
+
 func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	read := testaccount.GrantTool{Tool: "GetDisputes"}
 	if err := sayConnection(sandbox(read, payment("amount"))); err != nil {
@@ -461,12 +467,19 @@ func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	if err := sayConnection(sandbox(read, person)); err != nil {
 		t.Fatalf("the payment Coach asks a person for: %v", err)
 	}
+	if err := sayConnection(sandbox(testaccount.GrantTool{Tool: "GetChargesCharge"}, refund("amount", "charge", "reason"))); err != nil {
+		t.Fatalf("a refund of a charge, with the read of its currency: %v", err)
+	}
+	told := refund("amount", "charge")
+	told.Fixed["instructions_email"] = "someone@example.com"
 	receipt := payment("amount")
 	receipt.Fixed["receipt_email"] = "someone@example.com"
 	for name, g := range map[string]testaccount.Grant{
 		"a mail app": mail, "a host that only starts like Stripe's": near, "a sign-in": signIn, "no tool": sandbox(),
 		"a delete":                          sandbox(read, testaccount.GrantTool{Tool: "DeleteCustomersCustomer"}),
-		"a refund":                          sandbox(read, testaccount.GrantTool{Tool: "PostRefunds"}),
+		"a refund with no amount":           sandbox(read, refund("charge")),
+		"a refund that can reach a person":  sandbox(read, refund("amount", "charge", "instructions_email")),
+		"a refund that fixes who's told":    sandbox(read, told),
 		"a write that only sounds like one": sandbox(testaccount.GrantTool{Tool: "Getaway"}),
 		"a payment that can reach a person": sandbox(payment("amount", "receipt_email")),
 		"a payment with no amount":          sandbox(payment()),
