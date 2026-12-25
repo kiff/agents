@@ -48,6 +48,8 @@ jobs:
           E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}
           # planque's stand-in app on the test stack, two or three copies: a plan names them {shop-one}, {shop-two}, {shop-three}.
           E2E_SAY_SHOPS: ${{ secrets.TEST_E2E_SAY_SHOPS }}
+          # planque's stand-in shop to buy from, on the test stack: a plan names it {pay-shop}. A run never says yes to a purchase there.
+          E2E_SAY_PAY_SHOP: ${{ secrets.TEST_E2E_SHOP }}
           PLAN: ${{ inputs.plan }}
         run: |
           set -euo pipefail
