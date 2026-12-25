@@ -688,6 +688,44 @@ func TestATimedTafKeepsItsCronWithNoCheck(t *testing.T) {
 	}
 }
 
+// A job for one date is once, and no cron: every cron comes back, so "on 26
+// December at 9" worked again each year.
+func TestATafForOneDateIsOnceAndByItself(t *testing.T) {
+	once := func(extra string) string {
+		return `{"type":"result","id":"n","text":"t","taf":{"agent":"greeting","name":"Greeting","draft":"drf_01","kickoff":"Write the greeting.",` + extra + `}}`
+	}
+	c, err := show.Parse(json.RawMessage(once(`"once":"2026-12-26T09:00"`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// tafs cloud reads it off the card as Coach wrote it: no place, and no cron beside it.
+	if got := fieldJSON(t, c.Taf); !strings.Contains(got, `"once":"2026-12-26T09:00"`) || strings.Contains(got, `"cron"`) {
+		t.Errorf("the card carries %s", got)
+	}
+	for in, want := range map[string]string{
+		once(`"once":"2026-12-26T09:00","cron":"0 9 26 12 *"`):                    "one date by itself",
+		once(`"once":"2026-12-26T09:00","unscheduled":true`):                      "one date by itself",
+		once(`"once":"2026-12-26T09:00","timed":true`):                            "one date by itself",
+		once(`"once":"2026-12-26T09:00","check":{"tool":"t","cursor":"created"}`): "one date by itself",
+		once(`"once":"2026-12-26"`):                                               "the day and hour of a job for one date",
+		once(`"once":"2026-12-26T9:00"`):                                          "the day and hour of a job for one date",
+		once(`"once":"2026-12-26T09:00:00Z"`):                                     "the day and hour of a job for one date",
+		once(`"once":"2027-02-30T09:00"`):                                         "the day and hour of a job for one date",
+		once(`"once":"tomorrow at 9"`):                                            "the day and hour of a job for one date",
+		once(`"summary":"s"`):                                                     "taf.once for a job on one date",
+		`{"type":"result","id":"n","text":"t","tools":["c__list"],"taf":{"agent":"a","name":"A","draft":"drf_01","kickoff":"k","once":"2026-12-26T09:00"}}`: "add taf.look",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","once":"2026-12-26T09:00"}}`:      "taf.once is for a new taf",
+	} {
+		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", in, err, want)
+		}
+	}
+	// The tool itself says it, where Coach writes a card.
+	if s := string(show.New().Spec().InputSchema); !strings.Contains(s, `"once":{"type":"string"`) {
+		t.Error("the schema doesn't name once")
+	}
+}
+
 // A new taf looks once when it's set up. What it looks with is said, never guessed from a tool's name.
 func TestANewTafNamesItsFirstLook(t *testing.T) {
 	taf := func(extra, tools string) string {
