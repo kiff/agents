@@ -1,6 +1,7 @@
 package show
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
@@ -24,17 +25,7 @@ func ownFigures(rules []Rule, typed string) {
 			if !l.Suggested || l.Most == nil {
 				continue
 			}
-			// Said in thousandths, each in its own units: a count is whole, and so is yen; a Kuwaiti dinar has thousandths; most
-			// money has hundredths. Each is read one way: "10000 customers" is no 100 euros, and no 100 dinars.
-			most, three := *l.Most, false
-			switch places := currency.Places(l.Currency); {
-			case l.Currency == "" || places == 0:
-				most *= 1000
-			case places == 3:
-				three = true
-			default:
-				most *= 10
-			}
+			most, three := thousandths(*l.Most, l.Currency)
 			if said[three] == nil {
 				said[three] = figuresIn(typed, three)
 			}
@@ -43,6 +34,39 @@ func ownFigures(rules []Rule, typed string) {
 			}
 		}
 	}
+}
+
+// thousandths is most, in code's smallest unit, as figuresIn reads a number, and whether one in code may have three places. Each
+// is in its own units: a count is whole, and so is yen; a Kuwaiti dinar has thousandths; most money has hundredths. Each is
+// read one way: "10000 customers" is no 100 euros, and no 100 dinars.
+func thousandths(most int64, code string) (n int64, three bool) {
+	switch places := currency.Places(code); {
+	case code == "" || places == 0:
+		return most * 1000, false
+	case places == 3:
+		return most, true
+	}
+	return most * 10, false
+}
+
+// theirPurchaseFigures refuses a notice with a figure for what a checkout pay may cost that its person never gave: it stands
+// neither in what they typed nor in a choice they tapped, and the agent doesn't say that it's its own. Only numbers are
+// compared, so one they said in letters has none to hold: the agent quotes it (asked), and they read the amount on the card.
+func theirPurchaseFigures(rules []Rule, wrote string) error {
+	for i, r := range rules {
+		for j, l := range r.Limits {
+			if r.Purchase == nil || l.Of == "count" || l.Most == nil || l.Suggested || l.Asked != "" && len(figuresIn(l.Asked, false)) == 0 {
+				continue
+			}
+			most, three := thousandths(*l.Most, r.Purchase.Currency)
+			if !figuresIn(wrote, three)[most] {
+				return fmt.Errorf("rule %d (%s), limit %d: amount is %s, and that number is neither in what the owner typed here nor in a choice they tapped. "+
+					"Write the figure they gave, as they gave it. If it's yours, say so with suggested; if they said it in letters, copy their words into asked. The owner hasn't seen this notice",
+					i+1, r.Tool, j+1, currency.Amount(*l.Most, r.Purchase.Currency))
+			}
+		}
+	}
+	return nil
 }
 
 // figuresIn are the numbers written in text, in thousandths, in any script's digits. A mark before one or two last digits is a
