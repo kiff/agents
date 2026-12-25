@@ -2,6 +2,8 @@
 package currency
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 
 	iso "golang.org/x/text/currency"
@@ -24,6 +26,30 @@ func Places(code string) int {
 		return 3
 	}
 	return 2
+}
+
+var amountPattern = regexp.MustCompile(`^([0-9]{1,15})(?:\.([0-9]+))?$`)
+
+// Units is an amount as a person writes it in digits (30, 30.50), counted exactly in code's smallest unit: 3000 and 3050 of a
+// euro, 30 of a yen, 30000 of a dinar. ok is false for one that isn't written so, or has more places than the currency.
+func Units(amount, code string) (n int64, ok bool) {
+	m := amountPattern.FindStringSubmatch(amount)
+	places := Places(code)
+	if m == nil || len(m[2]) > places {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(m[1]+m[2]+strings.Repeat("0", places-len(m[2])), 10, 64)
+	return n, err == nil
+}
+
+// Amount is n of code's smallest unit as Units reads it, with its currency: 30.00 EUR, 30 JPY.
+func Amount(n int64, code string) string {
+	s, places := strconv.FormatInt(n, 10), Places(code)
+	if places > 0 {
+		s = strings.Repeat("0", max(0, places+1-len(s))) + s
+		s = s[:len(s)-places] + "." + s[len(s)-places:]
+	}
+	return s + " " + code
 }
 
 // Code is a currency's ISO 4217 code in capitals, and whether there is such a currency.

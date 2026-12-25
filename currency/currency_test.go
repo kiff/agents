@@ -30,3 +30,21 @@ func TestACodeIsACurrencys(t *testing.T) {
 		}
 	}
 }
+
+// An amount as a person writes it, counted in the currency's smallest unit and written back.
+func TestAnAmountIsCountedInItsSmallestUnit(t *testing.T) {
+	for _, c := range []struct {
+		amount, code string
+		units        int64
+		back         string
+	}{{"30", "EUR", 3000, "30.00 EUR"}, {"0.3", "EUR", 30, "0.30 EUR"}, {"3000", "JPY", 3000, "3000 JPY"}, {"30.5", "KWD", 30500, "30.500 KWD"}, {"0.05", "USD", 5, "0.05 USD"}} {
+		if n, ok := Units(c.amount, c.code); !ok || n != c.units || Amount(n, c.code) != c.back {
+			t.Errorf("%s %s: %d %v %s", c.amount, c.code, n, ok, Amount(n, c.code))
+		}
+	}
+	for _, bad := range []string{"", ".5", "5.", "1,5", "1 000", "1e3", "-1", "0.001", "٣٠"} {
+		if n, ok := Units(bad, "EUR"); ok {
+			t.Errorf("%q was read as %d", bad, n)
+		}
+	}
+}

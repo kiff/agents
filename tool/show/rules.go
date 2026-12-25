@@ -191,8 +191,10 @@ func checkAddress(at string, a *Address) error {
 type Limit struct {
 	// Of, Most, Currency and Past are a limit's in the shape KIFF writes Cards from (cardrules.go), with Window and Per;
 	// Quantity, Limit, Over and PerLabel the one before it.
-	Of       string `json:"of,omitempty"`
-	Most     *int64 `json:"most,omitempty"`
+	Of   string `json:"of,omitempty"`
+	Most *int64 `json:"most,omitempty"`
+	// Amount is Most as a person writes it, for what a checkout pay may cost: the agent gives it, and it's never kept (inUnits).
+	Amount   string `json:"amount,omitempty"`
 	Currency string `json:"currency,omitempty"`
 	Past     string `json:"past,omitempty"`
 	With     []Also `json:"with,omitempty"`
