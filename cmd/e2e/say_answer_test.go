@@ -81,20 +81,28 @@ func TestAfterANoTheDraftShownWithTheSuggestionIsNeverSigned(t *testing.T) {
 	}
 }
 
-func TestAQuestionIsAnsweredInWordsWhenThePersonHasAnAnswer(t *testing.T) {
-	q := card("questions", "q1")
-	q.Card.Questions = []question{{ID: "a", Options: []option{{Value: "limit", Label: "Add the limit I suggest"}}}, {ID: "b", Options: []option{{Value: "none", Label: "No limit"}}}}
-	chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{q}}}}
-	f := sayFamily(sayNo)
-	f.MaxTurn = 1
-	_, _ = driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, f, "t1", noWait)
-	var got map[string]map[string]string
-	if err := json.Unmarshal([]byte(chat.answers["q1"]), &got); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"a", "b"} {
-		if got[id]["own"] != sayNo.ahead(sayFact) || got[id]["value"] != "" {
-			t.Errorf("question %s: %v", id, got[id])
+// Every question gets the person's own words, whether or not they've an answer to a suggestion: an option tapped for them is
+// a thing they never said, and the taf is then made to it.
+func TestEveryQuestionIsAnsweredInThePersonsWords(t *testing.T) {
+	for _, a := range []sayAnswer{"", sayNo, sayYes} {
+		q := card("questions", "q1")
+		q.Card.Questions = []question{
+			{ID: "a", Options: []option{{Value: "stripe", Label: "Stripe"}}},
+			{ID: "b", Options: []option{{Value: "percentage", Label: "A percentage of the quote"}, {Value: "stated", Label: "Stated on each job"}}},
+			{ID: "c", Options: []option{{Value: "50", Label: "€50"}}},
+		}
+		chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{q}}}}
+		f := sayFamily(a)
+		f.MaxTurn = 1
+		_, _ = driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, f, "t1", noWait)
+		var got map[string]map[string]string
+		if err := json.Unmarshal([]byte(chat.answers["q1"]), &got); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"a", "b", "c"} {
+			if got[id]["own"] != a.ahead(sayFact) || got[id]["value"] != "" {
+				t.Errorf("%q, question %s: %v", a, id, got[id])
+			}
 		}
 	}
 }
