@@ -1,9 +1,12 @@
 package show
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/kiff/agents/currency"
 )
 
 // The shape KIFF writes a taf's Cards from (kiff/cloud, "From rules, in place of Cards"), on a rules notice: what each call
@@ -75,6 +78,55 @@ func buysUpTo(limits []Limit) bool {
 	return each && total
 }
 
+// inUnits turns each amount of what a checkout pay may cost into the Card's units, exactly, in the rule's currency. That tool
+// sends no amount, so nothing would tell the agent what a bare number is in: "up to 30 euros" was once written as 30, and
+// drawn as €0.30. From here on a rule holds units alone, as KIFF takes it.
+func inUnits(rules []Rule) error {
+	for i, r := range rules {
+		for j := range r.Limits {
+			l := &r.Limits[j]
+			if l.Amount == "" {
+				continue
+			}
+			at := fmt.Sprintf("rule %d (%s), limit %d", i+1, r.Tool, j+1)
+			if r.Purchase == nil || l.Of == "count" || l.Most != nil {
+				return fmt.Errorf("%s: amount is what a checkout pay may cost, of sum(total), and stands alone; every other limit has most", at)
+			}
+			n, ok := currency.Units(l.Amount, r.Purchase.Currency)
+			if !ok {
+				return fmt.Errorf("%s: amount is written in digits, with a point before any decimals and none before thousands, and no more decimals than %s has: 30, or 1200.50 of a currency with cents", at, r.Purchase.Currency)
+			}
+			l.Most, l.Amount = &n, ""
+		}
+	}
+	return nil
+}
+
+// amountsNotUnits refuses a notice whose agent wrote what a checkout pay may cost as most: nothing says which unit it was in.
+func amountsNotUnits(input json.RawMessage) error {
+	var c struct {
+		Rules []struct {
+			Tool     string           `json:"tool"`
+			Purchase *json.RawMessage `json:"purchase"`
+			Limits   []struct {
+				Of   string           `json:"of"`
+				Most *json.RawMessage `json:"most"`
+			} `json:"limits"`
+		} `json:"rules"`
+	}
+	if json.Unmarshal(input, &c) != nil {
+		return nil // said by Parse
+	}
+	for i, r := range c.Rules {
+		for j, l := range r.Limits {
+			if r.Purchase != nil && l.Of != "count" && l.Most != nil {
+				return fmt.Errorf("rule %d (%s), limit %d: what a checkout pay may cost goes in amount, as its person would write it, and never in most: 30 for 30 euros, 30.50 for 30 euros 50. The owner hasn't seen this notice: show it again with it", i+1, r.Tool, j+1)
+			}
+		}
+	}
+	return nil
+}
+
 // checkCardRules is the first thing wrong with the shape of a notice's rules, and how to write it.
 func checkCardRules(rules []Rule) error {
 	seen := map[string]bool{}
@@ -116,7 +168,7 @@ func checkCardRules(rules []Rule) error {
 			case l.Of != "count" && !sumPattern.MatchString(l.Of):
 				return fmt.Errorf("%s: of is count, or sum(<the tool's argument>)", at)
 			case l.Most == nil || *l.Most <= 0 || *l.Most > MaxRuleLimit:
-				return fmt.Errorf("%s: most is above 0, in the Card's units (minor units for an amount). For a tool that asks every time, each_call is asks, with no limit", at)
+				return fmt.Errorf("%s: a limit has its figure: most, above 0, in the tool's own units, or, for what a checkout pay may cost, amount, as a person writes it. For a tool that asks every time, each_call is asks, with no limit", at)
 			case l.Window != eachCall && !slices.Contains(grammarWindows(), l.Window) && (l.Window != month || r.Purchase == nil):
 				return fmt.Errorf("%s: window is each, for one call, or %s", at, strings.Join(grammarWindows(), ", "))
 			case l.Past != pastAsks && l.Past != pastRefused:

@@ -102,3 +102,34 @@ func TestAProposedLimitKeepsNoWordsOfTheOwners(t *testing.T) {
 		}
 	}
 }
+
+// A purchase's figure is the one its person gave, in what they typed or in the choice they tapped, or the agent says that it's
+// its own. A hundredth or a hundredfold of it is shown to nobody.
+func TestAPurchasesFigureIsTheOneItsPersonGave(t *testing.T) {
+	const said, chose = "it buys paper, up to 30 euros by itself, and above that it asks me", "100 EUR a week"
+	for _, c := range []struct {
+		wrote, code, limit string
+		refused            string // the amount it names; "" where it's shown
+	}{
+		{said, "EUR", `"amount":"30"`, ""},
+		{said + "\n" + chose, "EUR", `"amount":"100"`, ""},
+		{said, "EUR", `"amount":"3000"`, "3000.00 EUR"},
+		{said, "EUR", `"amount":"0.30"`, "0.30 EUR"},
+		{said, "EUR", `"amount":"100"`, "100.00 EUR"}, // they never chose it
+		{said, "EUR", `"amount":"100","suggested":true`, ""},
+		{"höchstens 1.200,50 €", "EUR", `"amount":"1200.50"`, ""},
+		{"3,000円まで", "JPY", `"amount":"3000"`, ""},
+		{"3,000円まで", "JPY", `"amount":"30"`, "30 JPY"},
+		{"up to 30 dinars", "KWD", `"amount":"30"`, ""},
+		{"up to 30 dinars", "KWD", `"amount":"0.03"`, "0.030 KWD"},
+		{"up to thirty euros", "EUR", `"amount":"30","asked":"up to thirty euros"`, ""}, // no number to hold; the card says €30
+		{said, "EUR", `"amount":"3000","asked":"up to 30 euros by itself"`, "3000.00 EUR"},
+	} {
+		ctx := tool.WithWrote(context.Background(), func() string { return c.wrote })
+		rules := purchase(c.code, `{"of":"sum(total)",`+c.limit+`,"window":"each","past":"refused"}`)
+		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Buys paper","rules":`+rules+`}`))
+		if err != nil || r.IsError != (c.refused != "") || r.IsError && !strings.Contains(r.Text, "amount is "+c.refused) {
+			t.Errorf("%q, %s %s: %v %v %s", c.wrote, c.code, c.limit, err, r.IsError, r.Text)
+		}
+	}
+}
