@@ -510,6 +510,11 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
 - **Dates.** Each run reads today's date just before its input, in UTC:
   "Today is Friday 6 November 2026 (2026-11-06), 10:15 UTC."
   (`runner.Today`). It's never recorded, so a later run reads only its own.
+  A schedule's run has no message from a person to say where they are, so
+  with the schedule's `time_zone` the line goes on: "The person's time zone
+  is Europe/Paris: it's Friday 6 November 2026, 11:15 there now. Say every
+  date and time to them in it, never in UTC." The run keeps it (`zone`), so
+  it still stands after a wait.
   A vendor's times in a gateway call's result are dated beside their
   numbers, which stay as they came: `"due_date":1793892934 (2026-11-05)`.
   - A number is dated when the tool's `outputSchema` marks its field as a
