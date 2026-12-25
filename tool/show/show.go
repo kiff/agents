@@ -183,7 +183,7 @@ type Taf struct {
 	Timed *bool `json:"timed,omitempty"`
 	// Kickoff is what each run of a new taf is asked to do, in one or two
 	// sentences; Instructions how it works, as agreed with the owner; Cron
-	// when it runs (five POSIX fields, in the account's time zone), unless
+	// when it runs (five POSIX fields, in the person's own time), unless
 	// it is Unscheduled or for Once. A new taf's job of its own (kiff/tafs#476).
 	Kickoff      string `json:"kickoff,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
@@ -277,7 +277,7 @@ func checkBrowse(b *Browse) error {
 		return nil
 	}
 	if !hhmm.MatchString(b.Time) {
-		return fmt.Errorf(`taf.browse.time is the first scheduled run as "HH:MM" in the account's time zone, with reason schedule`)
+		return fmt.Errorf(`taf.browse.time is the first scheduled run as "HH:MM" in the person's own time, with reason schedule`)
 	}
 	return nil
 }
@@ -698,8 +698,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner"},` +
 			`"instructions":{"type":"string","description":"a new taf: how it works, from what was agreed with the owner, and its never rules"},` +
-			`"cron":{"type":"string","description":"a new taf with a schedule: when it runs, five POSIX cron fields in the account's time zone, such as 0 9 * * 1-5"},` +
-			`"once":{"type":"string","description":"a new taf whose job is for one date only: that day and hour in the account's time zone, such as 2026-12-26T09:00, in place of cron. It works then and never again, and nothing runs before; no check, and no timed. A cron comes back"},` +
+			`"cron":{"type":"string","description":"a new taf with a schedule: when it runs, five POSIX cron fields in the person's own time, as they say it, such as 0 9 * * 1-5"},` +
+			`"once":{"type":"string","description":"a new taf whose job is for one date only: that day and hour in the person's own time, as they say it, such as 2026-12-26T09:00, in place of cron. It works then and never again, and nothing runs before; no check, and no timed. A cron comes back"},` +
 			`"check":{"type":"object","description":"a new taf with a schedule (required with cron, unless timed): the read that lists its open work, checked at each firing without the AI, which runs only when there's something new",` +
 			`"properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input, e.g. only open requests"},` +
 			`"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},` +
@@ -1108,7 +1108,7 @@ func (c Component) check() error {
 		case c.Once != "" && c.Cron != "":
 			return fmt.Errorf("an approval has once, for a job on one date, or cron, for one that comes back, never both")
 		case c.Once != "" && !onceAt(c.Once):
-			return fmt.Errorf("once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the account's time zone")
+			return fmt.Errorf("once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the person's own time")
 		case c.Cron != "" && !cronPattern.MatchString(c.Cron):
 			return fmt.Errorf("cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\"")
 		}
@@ -1174,7 +1174,7 @@ func (c Component) check() error {
 				return fmt.Errorf("taf.once is a job for one date by itself: leave taf.cron, taf.timed, taf.check and taf.unscheduled out, or leave taf.once out for a job that comes back")
 			case c.Taf.Once != "":
 				if !onceAt(c.Taf.Once) {
-					return fmt.Errorf("taf.once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the account's time zone")
+					return fmt.Errorf("taf.once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the person's own time")
 				}
 			case c.Taf.timed() && c.Taf.Unscheduled:
 				return fmt.Errorf("taf.timed is for a taf on a schedule; an unscheduled one works from its chat")
