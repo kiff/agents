@@ -672,6 +672,7 @@ func TestSearchAndEventsBeforeConnecting(t *testing.T) {
 		t.Fatalf("request with new_sign_in: %s %v", text, seen)
 	}
 	for _, bad := range []string{
+		`{"action":"request","entry":"stripe","agent":"a","new_sign_in":true}`,
 		`{"action":"request","entry":"connector:composio:quickbooks"}`,
 		`{"action":"request","entry":"connector:composio:quickbooks","server":"https://x.example","agent":"a"}`,
 		`{"action":"request","entry":"../grants","agent":"a"}`,
