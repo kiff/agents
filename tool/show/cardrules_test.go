@@ -211,6 +211,30 @@ func TestAPurchaseSaysItsPageToolRunsBesideIt(t *testing.T) {
 	}
 }
 
+// A purchase names some kinds of shop, so the agent says whose idea they were: an owner's own words, or its pick. It hears that
+// from the field itself.
+func TestAPurchaseSaysWhoseItsKindsOfShopWere(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Rules struct {
+				Items struct {
+					Properties struct {
+						Purchase struct {
+							Properties map[string]struct{ Type string }
+						}
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
+		t.Fatal(err)
+	}
+	if p := s.Properties.Rules.Items.Properties.Purchase.Properties; p["asked"].Type != "string" || p["suggested"].Type != "boolean" {
+		t.Errorf("the purchase's fields: %v", p)
+	}
+}
+
 // The windows a limit may have are the ones KIFF's grammar has, read from KIFF: one it adds or drops turns this red.
 func TestALimitsWindowsAreKIFFs(t *testing.T) {
 	var s struct {

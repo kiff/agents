@@ -148,6 +148,13 @@ func agreedPart(raw json.RawMessage) json.RawMessage {
 	for _, k := range notAgreed {
 		delete(r, k)
 	}
+	var buys map[string]json.RawMessage
+	if json.Unmarshal(r["purchase"], &buys) == nil && buys != nil {
+		for _, k := range notAgreed {
+			delete(buys, k)
+		}
+		r["purchase"], _ = json.Marshal(buys)
+	}
 	var limits []map[string]json.RawMessage
 	if json.Unmarshal(r["limits"], &limits) == nil && limits != nil {
 		for _, l := range limits {

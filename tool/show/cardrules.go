@@ -21,6 +21,10 @@ type Purchase struct {
 	Currency   string   `json:"currency"`
 	Ways       []string `json:"ways,omitempty"`
 	Categories []string `json:"categories"`
+	// Asked and Suggested say whose idea the kinds of shop were, as a figure's do: the owner's own words for them, or the agent's
+	// pick. KIFF wants some named, so an agent whose owner named none has to pick. No part of what's agreed (drafts, agreedPart).
+	Asked     string `json:"asked,omitempty"`
+	Suggested bool   `json:"suggested,omitempty"`
 }
 
 // Also is another of the taf's rules whose calls a limit counts too: one total in all, on one rule, that names the others.
