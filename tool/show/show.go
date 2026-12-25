@@ -629,13 +629,14 @@ func (t Tool) Spec() model.ToolSpec {
 			`"limits":{"type":"array","minItems":1,"maxItems":` + strconv.Itoa(MaxRuleLimits) + `,"description":"only figures the owner gave or said yes to: none is needed, and a job is never held up for a number","items":{"type":"object","properties":{` +
 			`"asked":{"type":"string","maxLength":120,"description":"where the owner gave this limit, in figures or in words (never more than 200 a day; three times a week, then stop): the words they gave it in, copied exactly as they typed them in this chat. Written first, and past goes by them. They read them beside the limit before they sign. Never on a limit you proposed: with suggested it's left out"},` +
 			`"of":{"type":"string","description":"count, or sum(<the tool's own argument>) such as sum(amount); sum(total) for a checkout pay"},` +
-			`"most":{"type":"integer","minimum":1,"description":"in the argument's own units, as the call sends it: with amount_scale 2, 50.00 is 5000; with scale 0, 50"},` +
+			`"most":{"type":"integer","minimum":1,"description":"in the argument's own units, as the call sends it: with amount_scale 2, 50.00 is 5000; with scale 0, 50. Every limit has it but what a checkout pay may cost, which has amount"},` +
+			`"amount":{"type":"string","description":"what a checkout pay may cost (sum(total)), in place of most: the amount as the owner would write it, in digits, 30 for 30 euros and 30.50 for 30 euros 50. KIFF's units are worked out from it"},` +
 			`"currency":{"type":"string","description":"of a sum, always: the ISO 4217 code of the tool's amount (EUR), or none for a sum that isn't money"},` +
 			`"window":{"type":"string","enum":["each","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime","rolling_30d"],"description":"each: one call. Else a total: rolling_7d is a week (any 7 days), lifetime is in all, rolling_30d is a month (any 30 days), for a checkout pay alone"},` +
 			`"past":{"type":"string","enum":["asks","refused"],"description":"what happens to a call past it. asks: it waits for the owner, and goes if they say yes, so the figure can be passed. refused: it never goes, and nobody is asked, so the figure is never passed. Up to 50 alone, above that ask me, never more than 200 a day is two limits, one asks and one refused. A figure they gave with nothing said of what comes past it asks"},` +
 			`"per":{"type":"string","description":"counted apart for each value of this argument (one reminder a week for each invoice: per invoice_id)"},` +
 			`"with":{"type":"array","minItems":1,"description":"one total for several tools, never more than 410 a day in all: it stands on one of their rules, and with names the others it counts, each by its rule here. Only where the owner said in all, or together: a figure for one tool stays that tool's. Where it's refused and can't be mended, tell the owner that one total over them can't be held yet, and that those calls can each ask instead: a total on each lets through more than they said, so never offer that in its place","items":{"type":"object","properties":{"tool":{"type":"string"},"on":{"type":"string"}},"required":["tool"]}},` +
-			`"suggested":{"type":"boolean","description":"true for a figure you proposed: the owner sees it named as your suggestion. Leave it out for one they gave, or gave in place of yours"}},"required":["of","most","window","past"]}},` +
+			`"suggested":{"type":"boolean","description":"true for a figure you proposed: the owner sees it named as your suggestion. Leave it out for one they gave, or gave in place of yours"}},"required":["of","window","past"]}},` +
 			`"wait":{"type":"string","description":"how long a question about it waits for the owner before it's refused (2h, 72h), only where this job needs another wait than KIFF's own"},` +
 			`"on":{"type":"string","description":"only where the taf has this tool on two connections and the owner said which: the connection's title, as planque lists it (Gmail · Demo Shop)"},` +
 			`"purchase":{"type":"object","description":"a checkout pay's rule only (browse_pay), and always there. each_call asks: each purchase asks, and one past a refused limit is refused. runs, only where the owner said it may buy by itself: up to a figure (window each, past asks) and inside a total they gave (past asks). The first at a new shop asks all the same. KIFF says if this account can't yet, and then each asks","properties":{"currency":{"type":"string"},` +
@@ -709,6 +710,9 @@ func (g grantRefused) Error() string { return string(g) }
 // doesn't fit is an error result naming what to fix.
 func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
 	c, err := Parse(input)
+	if err == nil {
+		err = amountsNotUnits(input)
+	}
 	if err != nil {
 		r := tool.Result{Text: err.Error(), IsError: true}
 		if errors.As(err, new(grantRefused)) {
@@ -731,6 +735,11 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	}
 	c.Waits = waitsOn(c.Type)
 	ownFigures(c.Rules, tool.TypedFrom(ctx))
+	if wrote, ok := tool.WroteFrom(ctx); ok {
+		if err := theirPurchaseFigures(c.Rules, wrote); err != nil {
+			return tool.Result{Text: err.Error(), IsError: true}, nil
+		}
+	}
 	b, _ := json.Marshal(c)
 	if slices.Contains(Answerable, c.Type) {
 		// The run waits here: the owner's answer is this call's result.
@@ -858,6 +867,9 @@ func Parse(input json.RawMessage) (Component, error) {
 		}
 	}
 	c.clean()
+	if err := inUnits(c.Rules); err != nil {
+		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
+	}
 	if err := c.check(); err != nil {
 		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
 	}
