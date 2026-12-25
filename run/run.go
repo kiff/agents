@@ -21,6 +21,7 @@ import (
 
 	"github.com/kiff/agents/attach"
 	"github.com/kiff/agents/model"
+	"github.com/kiff/cloud/contract"
 )
 
 // Status is where a run is. COMPLETED, ERROR and CANCELLED are final.
@@ -33,6 +34,14 @@ const (
 	Completed Status = "COMPLETED" // the agent answered, or a cap stopped it; Stop says which
 	Error     Status = "ERROR"     // it failed, its lease ran out, or no invocation claimed it in time
 	Cancelled Status = "CANCELLED" // cancelled; it doesn't undo what a tool already did
+)
+
+// The StopWhy of a run that stopped at what KIFF held for it, one it pays for, not at
+// the agent's own limit: its share of the day's ceiling, with some left for another
+// run, or the last of it. Stop stays cost_cap, the word every client reads.
+const (
+	StopShare     = "allowance_share"
+	StopAllowance = "allowance_used"
 )
 
 // StopContextOverflow is the Stop of an ERROR run that failed because what it
@@ -139,6 +148,22 @@ func RequesterFrom(ctx context.Context) (Requester, bool) {
 	return q, ok
 }
 
+// deliverToKey keys the requester's saved delivery address on a context.
+type deliverToKey struct{}
+
+// WithDeliverTo marks ctx with the run's DeliverTo: set by the runner from
+// the stored run, so the tool that drafts a Card writes it there and the
+// model never sees it.
+func WithDeliverTo(ctx context.Context, a contract.CardAddress) context.Context {
+	return context.WithValue(ctx, deliverToKey{}, a)
+}
+
+// DeliverToFrom is the saved address ctx is marked with, and whether it is.
+func DeliverToFrom(ctx context.Context) (contract.CardAddress, bool) {
+	a, ok := ctx.Value(deliverToKey{}).(contract.CardAddress)
+	return a, ok
+}
+
 // grantKey keys a run's grant on a context.
 type grantKey struct{}
 
@@ -236,6 +261,9 @@ type Run struct {
 	// Requester is who asked for the run (#219); zero for a run no one
 	// asked for (a schedule's, an event's) or from before requesters.
 	Requester Requester `json:"requester,omitzero"`
+	// OnePerson is whether the account is one person's own, as tafs cloud says it from KIFF when it starts a person's chat
+	// turn. False when it isn't said: what a run nobody asked for held is then not told to whoever asks.
+	OnePerson bool `json:"one_person,omitempty"`
 	// Grant is the account's run grant for a member's run: who asked, as
 	// KIFF signed it, sent on each of the run's gateway calls so KIFF
 	// records them as that person's. Kept with the run, never shown.
@@ -255,6 +283,9 @@ type Run struct {
 	// the owner's runs and evals'. ListSource lists the runs one source
 	// started.
 	Source string `json:"source,omitempty"`
+	// Zone is the time zone (IANA) of the schedule that started the run: where its person's hours are. A run that
+	// nobody wrote to has no message that says it. Empty for any other run, and for a schedule with none.
+	Zone string `json:"zone,omitempty"`
 	// Outcomes are what the run may answer its request with, named by its
 	// caller at the start (a door from another application's outcomes); with
 	// any, the run holds the tool that answers with one (tool/outcome).
@@ -282,6 +313,11 @@ type Run struct {
 	// (agent.Agent.Said). Only a member's run keeps it, from tafs cloud's start, never from the app or the
 	// model; empty, nothing the person wrote counts. Kept until the run ends, as Aside is.
 	Said string `json:"said,omitempty"`
+	// DeliverTo is the one address the requester keeps for what they buy, as tafs cloud read it from their settings when
+	// it started the run: what kiff_draft writes on the Card of a tool that pays, unless the person named another. Only
+	// a member's run has one, from tafs cloud's start, never from the app or the model. The model is never given it, and
+	// no event, log or API view holds it. Kept until the run ends, as Said is.
+	DeliverTo *contract.CardAddress `json:"deliver_to,omitempty"`
 	// AsideTools names the only tools the run is offered while it has an Aside (the sender's choice, since
 	// the page can steer a call as any input can). Dropped with Aside when the run ends.
 	AsideTools []string `json:"aside_tools,omitempty"`
@@ -294,6 +330,9 @@ type Run struct {
 	// turns, output length) stopped it, or the model's turn was refused. On
 	// an ERROR run it is empty, or StopContextOverflow.
 	Stop string `json:"stop,omitempty"`
+	// StopWhy is StopShare or StopAllowance on a run whose cost cap was what KIFF held for it
+	// (model.Plan.RunMicroUSD), not its own; else empty.
+	StopWhy string `json:"stop_why,omitempty"`
 	// Refusal is the category a refused run's turn was declined for ("cyber",
 	// "bio", …), when the provider named one.
 	Refusal string `json:"refusal,omitempty"`
@@ -739,11 +778,6 @@ type Turn struct {
 	// the turn, so a run that pauses, or carries on after a crash, still
 	// makes or holds them when it ends. Empty for a run that kept none.
 	Kept []model.Block `json:"kept,omitempty"`
-	// Settling says the run paused at its end, on its kept calls held for
-	// the owner (agent.settle): Reply is its last answer and those calls as
-	// made. A continued run records what came of them and ends, with no
-	// model turn more.
-	Settling bool `json:"settling,omitempty"`
 }
 
 // Tally counts a run's calls of one tool that act, by what came of each:

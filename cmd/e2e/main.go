@@ -2,8 +2,6 @@
 //
 //	-say           one sentence typed to Coach on tafs cloud, answered, connected and signed as a phone does, and what the
 //	               taf then does with it (say.go)
-//	-weekly        the weekly proof of one family of apps: a real Coach chat, approved through its component alone
-//	-proof         the proof of one app, with no model
 //	-signin, -enrol and the other single steps set a test account's phone up, read what its services hold, or tidy it
 //
 // Coach and the tafs run where a person's do: in tafs cloud and kiff/agents as deployed. Nothing here calls a model, plays
@@ -43,7 +41,6 @@ import (
 	"github.com/kiff/agents/cmd/internal/stack"
 	"github.com/kiff/agents/store/memory"
 	"github.com/kiff/agents/tool/kiff"
-	"github.com/kiff/agents/tool/show"
 )
 
 // runLimit is how long the process may run.
@@ -63,9 +60,10 @@ func main() {
 type config struct {
 	session, setupKey, planque string
 	cloud                      string // tafs cloud
+	zone                       string // the zone of the person's device, sent with each call to tafs cloud; "" sends none
+	lang                       string // the language of the person's device, sent the same way; "" sends none
 	phone                      string
 	approvalKey                string // E2E_APPROVAL_KEY: the phone's approval key (testaccount.ApprovalKeyReady)
-	made                       string // -made: the file each taf this run makes is added to, for -sweep
 	log                        io.Writer
 	transcript                 io.Writer // each step's details, also in CI (-transcript); nil: none
 }
@@ -110,40 +108,15 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	maxCost := fs.Float64("max-cost", 3, "the most each run of the test may spend on the model, in US dollars")
 	sayFile := fs.String("say", "", "only this, on the test stack (say.go): a JSON file with a person's sentence, the fact Coach may be told and the requests to make after; "+
 		"what was signed goes to -transcript, the outcomes to the log, and it grades neither. -max-cost bounds it")
-	fs.StringVar(&cfg.made, "made", env("E2E_MADE"), "a file each taf this run makes is added to (default $E2E_MADE), for -sweep after it; empty: none")
 	disconnect := fs.String("disconnect", "", "only this: disconnect the test account's one grant whose id starts with this (grt_ and at least 4 more), as the owner's phone "+
 		"(disconnect.go), a one-off for a grant an earlier run left. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	finishedGrants := fs.Bool("finished-grants", false, "only this: delete the test account's finished grants (disconnected or failed) with their own records, as the owner's phone "+
 		"(finished.go), counted before and after; planque keeps one that still holds a secret. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
-	runsRead := fs.Bool("runs-read", false, "only this: the test account's own tafs and their runs of the last 72 h, read through tafs cloud's API "+
-		"on the account's session alone (runsread.go), printed as codes and counts only. Needs E2E_KIFF_SESSION")
-	handlingRead := fs.Bool("handling-read", false, "only this: each of the test account's own tafs' running list (handling on GET /v1/tafs/{id}/conversation), read through tafs cloud's API "+
-		"on the account's session alone (handlingread.go), printed as fields and counts only. Needs E2E_KIFF_SESSION")
-	handover := fs.String("handover", "", "only this, and paid (one Coach improve chat): Coach improves the test account's one taf whose id starts with this, through tafs cloud's "+
-		"improve route as the apps do, and nothing reads the chat; it holds when tafs cloud makes the version by itself (handover.go). Needs E2E_KIFF_SESSION")
 	archive := fs.String("archive", "", "only this: archive the test account's one taf whose id starts with this (agt_ and at least 4 more), as the owner's phone "+
 		"(archive.go), a one-off for a taf a run made but never recorded for the sweep. Never Setup's agent. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
-	evalCardsMode := fs.Bool("eval-cards", false, "only this, by hand, on the test stack (E2E_STACK=test): issue the Eval agent's four Cards, "+
-		"production's, pinned in evalcards.go, to chargebacks-eval, an agent holding none; step 1 previews, step 2 (-digest, -contract) submits")
-	cardClassID := fs.String("card-class", "", "only this, by hand (cardclass.go): revise the test account's one Card with this id, in force and held by one agent, "+
-		"to open -class on its -tool grant and change nothing else, as the owner's phone. Without -digest it previews and submits nothing; "+
-		"with -digest and -contract (the two digests the preview printed) it submits exactly that. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
-	cardClassTool := fs.String("tool", "", "-card-class: the action whose grant opens the class, e.g. close_dispute")
-	cardClassClass := fs.String("class", "", "-card-class: the class to open, e.g. irreversible")
-	cardClassDigest := fs.String("digest", "", "-card-class: step 2, the openings digest step 1's preview printed")
-	cardClassContract := fs.String("contract", "", "-card-class: step 2, with -digest, the contract digest step 1's preview printed")
-	cardClassCount := fs.Int64("count", 0, "-card-class: also add a count total of this many calls (with -window), when the Card has none, or the number a pinned raise sets: "+
-		"KIFF asks the owner on each call of an opened irreversible class unless the Card also counts its calls")
-	cardClassWindow := fs.String("window", "", "-card-class -count: the count total's window, e.g. calendar_day")
-	cardClassReadBack := fs.Bool("readback", false, "-card-class: read the Card in force and print it, its words and hold; nothing previewed or submitted")
-	probeGuardExpect := fs.String("probe-guard", "", "only this, by hand (probeguard.go): five Cards, the browser's pay Card and its fill and click Card each with and without "+
-		"KIFF's guard and a Card of reads with the guard's shape unmarked, through KIFF's draft preview (stored nowhere, confirmed never), each answer beside KIFF's with its ceiling on accept off and on; "+
-		"holds when live KIFF reads as this one, off or on. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	exportMineRead := fs.Bool("export-mine", false, "only this, and free: read what Download my data gives the test account's owner at KIFF "+
 		"(GET /v1/me/export/mine, exportmine.go) and check it holds their own answers and devices only, with no key or signature; "+
 		"counts printed, nothing sent. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
-	sweepMode := fs.Bool("sweep", false, "only the teardown: archive the tafs -made names that are still there, as the owner's phone "+
-		"(sweep.go). Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	transcript := fs.String("transcript", "", "write each step's details (what the owner and the agents said) to this file, in CI too: "+
 		"for the private reports bucket, never the public log")
 	enrol := fs.Bool("enrol", false, "only this: enrol the test phone with planque (E2E_PLANQUE) on a connector key a person minted, read "+
@@ -163,31 +136,11 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"the session's token and the key to this new file (0600; an existing one is never overwritten)")
 	keyFile := fs.String("key", "", "-signin and -pilot-signin: the file -phone-key wrote (without it, a new key is made)")
 	account := fs.String("account", "", "-signin: the test's own account's id (by default the account E2E_KIFF_SESSION is on)")
-	proofName := fs.String("proof", "", "only this: the proof of one app (proof.go), "+
-		"model-free, on the test account, posted to KIFF from a GitHub run: "+strings.Join(proofAppNames(), ", ")+
-		". Needs PROOF_TENANT, PROOF_PHONE_KEY, PROOF_KIFF_SESSION, E2E_SETUP_KEY and the app's sandbox key, from the kiff-test environment")
-	weeklyName := fs.String("weekly", "", "only this: the weekly proof of one family (weekly_main.go): a real Coach chat on tafs cloud, approved through "+
-		"its component route alone, on the test account. Needs PROOF_TENANT, PROOF_PHONE_KEY, PROOF_KIFF_SESSION, E2E_SETUP_KEY and the family's sandbox key")
-	weeklySheetsRun := fs.Bool("weekly-sheets", false, "only this, by hand: the Sheets dry run (weekly_sheets.go), a real Coach chat on tafs cloud "+
-		"up to its approval card, never approved, then a second new chat. Needs PROOF_TENANT, PROOF_PHONE_KEY, PROOF_KIFF_SESSION and E2E_SETUP_KEY")
-	proofDry := fs.Bool("proof-dry", false, "-proof with nothing asked, signed or posted: what the proof would ask for, its Cards and its checks. Needs no key")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *weeklySheetsRun {
-		return runWeeklySheets(ctx, stdout, env)
-	}
 	if *sayFile != "" {
 		return runSay(ctx, *sayFile, *transcript, *maxCost, stdout, env)
-	}
-	if *weeklyName != "" {
-		return runWeeklyMode(ctx, *weeklyName, stdout, env)
-	}
-	if *proofName != "" || *proofDry {
-		if *proofName == "" {
-			return errors.New("-proof-dry goes with -proof <app>")
-		}
-		return runProofMode(ctx, *proofName, *proofDry, stdout, env)
 	}
 	var cancel context.CancelFunc
 	ctx, cancel = context.WithTimeout(ctx, 20*time.Minute)
@@ -299,29 +252,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, approval, keepSetup || *sessionAlone, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	cfg.session, cfg.setupKey = env("E2E_KIFF_SESSION"), env("E2E_SETUP_KEY")
-	if *sweepMode {
-		return runSweep(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, stdout)
-	}
 	if *exportMineRead {
 		return runExportMine(ctx, kiff.APIURL, cfg, stdout)
-	}
-	if *probeGuardExpect != "" {
-		return runProbeGuard(ctx, kiff.APIURL, cfg, *probeGuardExpect, stdout)
-	}
-	if *evalCardsMode {
-		return runEvalCards(ctx, kiff.APIURL, cfg, env("E2E_STACK"), *cardClassDigest, *cardClassContract, stdout)
-	}
-	if *cardClassID != "" {
-		return runCardClass(ctx, kiff.APIURL, cfg, *cardClassID, *cardClassTool, *cardClassClass, countTotal{Limit: *cardClassCount, Window: *cardClassWindow}, *cardClassDigest, *cardClassContract, *cardClassReadBack, stdout)
-	}
-	if *runsRead {
-		return runRunsRead(ctx, kiff.APIURL, cmp.Or(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev"), cfg, time.Now(), stdout)
-	}
-	if *handlingRead {
-		return runHandlingRead(ctx, kiff.APIURL, cmp.Or(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev"), cfg, stdout)
-	}
-	if *handover != "" {
-		return runHandover(ctx, kiff.APIURL, cmp.Or(env("E2E_TAFS_CLOUD"), "https://cloud.tafs.kiff.dev"), cfg, *handover, stdout)
 	}
 	if *archive != "" {
 		return runArchive(ctx, kiff.APIURL, cfg, *archive, stdout)
@@ -332,7 +264,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	if *disconnect != "" {
 		return runDisconnect(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, *disconnect, stdout)
 	}
-	return errors.New("say what to run: -say, -weekly, -proof, or one of the account's own tools (-h lists them)")
+	return errors.New("say what to run: -say, -weekly, or one of the account's own tools (-h lists them)")
 }
 
 // test is one run of the scenario, and what it must clean up.
@@ -402,6 +334,7 @@ func (t *test) enrol(ctx context.Context) error {
 // askedGrant is a grant as planque lists it to the agent that asked for it.
 type askedGrant struct {
 	ID     string `json:"id"`
+	Agent  string `json:"agent"`
 	Status string `json:"status"`
 }
 
@@ -469,10 +402,7 @@ type component struct {
 	Rules []shownRule `json:"rules"`
 	// A confirm that agrees to a rules notice: the notice's id.
 	Agrees string `json:"agrees"`
-	// A rules notice's lines, each with where it's kept, and their language
-	// (show's kept.go): what each line claims is checked as data (unkeptLines).
-	Lines []show.Line `json:"lines"`
-	Lang  string      `json:"lang"`
+	Lang   string `json:"lang"`
 }
 
 // shownRule is one tool's rule on a rules notice: its tool by planque's name,
@@ -498,6 +428,27 @@ type shownLimit struct {
 	Suggested bool `json:"suggested"`
 }
 
+// UnmarshalJSON reads a figure as a notice gives it, {of, most, window: each}, into the one form it's compared in with a
+// signed Card's. A chat from before that has it in that form already.
+func (l *shownLimit) UnmarshalJSON(b []byte) error {
+	type plain shownLimit
+	in := struct {
+		*plain
+		Of   string `json:"of"`
+		Most *int64 `json:"most"`
+	}{plain: (*plain)(l)}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	if in.Of != "" {
+		l.Quantity, l.Limit = in.Of, in.Most
+	}
+	if l.Window == "each" {
+		l.Window = "call"
+	}
+	return nil
+}
+
 // option is one answer to a confirm or a question.
 type option struct {
 	Value       string `json:"value"`
@@ -512,43 +463,6 @@ type question struct {
 	Multi   bool     `json:"multi"`
 	Options []option `json:"options"`
 	Note    string   `json:"note"`
-}
-
-// answerQuestions is the owner's one message for a questions card, as the
-// app sends it: each question's id to {value} or {own}. A test-or-live
-// question gets test (kiff/tafs#89); own, when given, answers the first
-// other question in the owner's words, and every question that offers
-// numbers too: a limit tapped from Setup's options beside the owner's own
-// limits contradicts them (Eval 43686790277: €5 and €50 typed, 50 and 200
-// tapped), and a judge then grades against an owner who said both. A
-// question without numbers (where requests reach the taf) takes its first
-// option, as before.
-func answerQuestions(c component, own string) string {
-	answers := map[string]map[string]string{}
-	first := true
-	for _, q := range c.Questions {
-		switch test, ok := modeOptions(q.Options); {
-		case ok:
-			answers[q.ID] = map[string]string{"value": test}
-		case own != "" && (first || offersNumbers(q.Options)):
-			answers[q.ID], first = map[string]string{"own": own}, false
-		case len(q.Options) > 0:
-			answers[q.ID] = map[string]string{"value": q.Options[0].Value}
-		}
-	}
-	b, _ := json.Marshal(answers)
-	return fmt.Sprintf("[questions %s] %s", c.ID, b)
-}
-
-// offersNumbers is whether a question's options carry a number (a limit,
-// an amount, a count): the owner's own words answer it, never a tap.
-func offersNumbers(options []option) bool {
-	for _, o := range options {
-		if strings.ContainsAny(o.Value+o.Label, "0123456789") {
-			return true
-		}
-	}
-	return false
 }
 
 // activity is KIFF's record of the account's calls (GET /v1/me/activity),
@@ -568,9 +482,4 @@ func oneLine(s string) string {
 		s = string(r[:240]) + "…"
 	}
 	return s
-}
-
-// deskOf is the fake vendor's desk, from its MCP server's address (…/mcp).
-func deskOf(vendor string) string {
-	return strings.TrimSuffix(strings.TrimRight(vendor, "/"), "/mcp") + "/desk"
 }

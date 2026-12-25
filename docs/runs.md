@@ -5,7 +5,7 @@ triggered job. It keeps one ID and one status for its whole life, through any
 number of pauses. A session is the thread of runs it belongs to.
 
 Packages: `run` (the type, its moves, the store port), `runner` (start and
-execute), `chat` (a conversation), `agent` (the loop), `eval` (grading runs).
+execute), `chat` (a conversation), `agent` (the loop).
 
 ## A run, as stored
 
@@ -88,7 +88,7 @@ A run KIFF holds a call of, as `Runs.Get` returns it (JSON):
 - `source`: set when a schedule or an event started the run (the schedule's ID).
 - `ended`: when the run moved to a final status, kept however it's written after.
 - `erased`: its person deleted the thread it ran in (`DELETE /sessions/{id}`). What was written in it is gone:
-  `input`, `said`, `aside`, the files sent with it, `output`, `error`, the text of what was written while it went, the
+  `input`, `said`, `aside`, `deliver_to`, the files sent with it, `output`, `error`, the text of what was written while it went, the
   calls' inputs and results (`withheld`'s included), and its turns. What stays is the record that it ran and what it cost: ids, status,
   times, turns, tokens, cost and meter, the tools called with KIFF's ids for them, how each held call was answered,
   and `stop` and `refusal`, which are categories, never words. A thread whose run hasn't ended can't be deleted
@@ -156,7 +156,6 @@ settings turn it on:
 | `AGENTS_BEDROCK_FALLBACK` | `on`: a new run whose first turn the Claude API refuses for credits, or can't serve once its retries are spent, goes to Bedrock |
 | `AGENTS_BEDROCK_DAILY_USD` | the most Bedrock's turns may cost in a UTC day; **without it, Bedrock refuses every turn** |
 | `AGENTS_BEDROCK_ACCOUNT_DAILY_USD` | each account's share of that day; without it, a tenth of the cap. A paying plan's share is never below it and grows with what the plan can pay for |
-| `AGENTS_BEDROCK_TRIAL_DAILY_USD` | an account with no plan's share; without it, $3 (less with a cap too small for it) |
 | `AGENTS_BEDROCK_UNBOUNDED_DAILY_USD` | an unbounded account's share (an agreement, or internal); without it, two fifths of the cap |
 | `AGENTS_BEDROCK_RESERVED_TENANTS` | the accounts (tenant ids, comma-separated) the reserved slice is for: the store reviewers'. They have no share of their own. Set on purpose, empty by default, never taken from another list |
 | `AGENTS_BEDROCK_RESERVED_USD` | the slice of the cap only those accounts may spend; without it, a fifth of the cap once any are listed |
@@ -241,8 +240,9 @@ settings turn it on:
     run. KIFF's balance stays what stops a run for credits; the share only
     bounds a run away (a loop, a failed run, which is free), and never stops a
     paying account that has credits left:
-    - **No plan (the trial):** $3 (`AGENTS_BEDROCK_TRIAL_DAILY_USD`). KIFF
-      stops its Coach at $0.54 first, with `no_plan`.
+    - **No plan:** the flat share. What bounds it is KIFF, whichever model
+      runs it: KIFF holds what each such run may cost, and stops them at a
+      day's ceiling, with `making_paused`.
     - **Solo and Team:** what the period can pay for, a tenth more and $20
       (`model.ShareHeadroomMicroUSD`: twenty Coach turns' worst cases in
       flight as the balance ends), and never below the flat share
@@ -305,40 +305,6 @@ settings turn it on:
   an alarm, tells the owner before and when it bites. A turn refused for its
   account's share logs *"bedrock: a turn was refused, its account's share of
   today's cap is spent"*, with the account.
-- **The Eval** runs on Bedrock with `-model-source bedrock` (or
-  `AGENTS_MODEL_SOURCE=bedrock`), its judge too, without the daily cap, and its
-  report names where the turns ran. `cmd/e2e` takes the same flag for the setup
-  agent and its judges, and says at the start where its turns run.
-  - **The live judge** (`judge-live.yml`): with `EVAL_MODEL_SOURCE=bedrock`, a
-    PR's `live` shows a notice and doesn't run. After merging a change to a
-    judge, dispatch `judge-live` on main and post its result before the next
-    release.
-  - **In the workflow:** `eval.yml` sets `AGENTS_MODEL_SOURCE=bedrock` only on
-    main, and only once the repository variable `EVAL_MODEL_SOURCE` is
-    `bedrock`. Main's Eval role may call the EU profiles once
-    `infra/eval-bedrock.sh` has run (the same document, that role alone).
-    Each suite's step takes fresh credentials first, since the role's sessions
-    last an hour.
-  - **A branch's run** goes to Bedrock once the repository variable
-    `EVAL_BRANCH_MODEL_SOURCE` is `bedrock`, with the branches' role
-    (`AWS_EVAL_BRANCH_ROLE`, trusted from any pushed branch of kiff/agents,
-    never from a pull request's or a fork's run). `infra/eval-bedrock.sh
-    branches` lets that role call **Sonnet only**, the judges' model, so a
-    branch's run on Opus is refused. The Eval has no daily cap of ours, so
-    the script refuses that grant unless the AWS budget
-    `agents-eval-branches-bedrock` (`AGENTS_EVAL_BRANCH_BUDGET`) exists, on
-    that role's Bedrock spend, with an action. A budget action can't remove
-    the inline grant, so the action attaches to the role a managed policy
-    denying `bedrock:InvokeModel*`, which wins over the grant: past the
-    daily amount, run automatically (not waiting for approval). The Deny
-    comes off the next day, by hand or with the action's reset. Until the
-    variable is set, a branch's run stays on the Claude API.
-  - **By hand only, for now:** while the variable is `bedrock`, the
-    Eval skips its scheduled runs. It's dispatched from main. The condition comes out once Bedrock's turns are paid for by
-    credits.
-  - **The cap:** `-max-cost` counts each turn from the usage Bedrock's reply
-    gives, at the list price times the EU profiles' 1.1 (`GeoFactor`), and so
-    does the judges' reported spend.
 
 ## Usage by day
 
@@ -477,7 +443,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   `runner.Runner.KeepSends`; off unless set). A run with no person behind it
   (a door's, a schedule's) can post before it knows how its other calls went:
   a bot told a writer "done" while the refund it spoke of was refused. With
-  the setting on, such a run keeps each call that can't be undone until it
+  the setting on, such a run keeps each call that reaches a person until it
   ends (`agent.keeps`), and the model reads that it wasn't sent
   (`agent.KeptText`). Its result event, recorded and streamed, says `kept`
   beside `not_made`, so a caller shows it as kept, not as refused back. What's kept is decided by what the call does, as KIFF
@@ -491,6 +457,20 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   owner already), nor a write KIFF reviewed as undoable (the run reads its
   result, a ticket's id, before it posts it). A run its person watches, and a
   trial, keep nothing.
+  - **Of the calls that can't be undone, only those that reach a person,**
+    as KIFF lists what a tool's calls do (`_meta["dev.kiff/does"]`, from the
+    same record: `[{"fact": "lets_in", "by": ["folder_id"]}]`, `tool.Fact`).
+    A call has a fact only when it sends one of the arguments in `by`, or
+    always without `by`. It also has it when the tool's own fields lack one
+    of them: a connection can rename an argument or fix it out of sight, and
+    then the call can't show it. One with none that reaches a person goes as its Card
+    allows, in its place: a sheet made, a row added, which the run's next step
+    needs. One that takes something out (`takes_out`) goes too, unless a call
+    of the run already missed: then it's kept, and waits for the owner. A
+    fact this runtime doesn't know, a listing it can't read, and a KIFF that
+    lists none keep the call. It only ever keeps less than the class does.
+    Until 23 December the class alone decided, so a taf asked to log quotes in
+    a new sheet read that the sheet would be made when it ended, and stopped.
   - **At its end** (`agent.settle`): when the run answered and its count has
     no call held, refused, failed or of unknown outcome, it makes the kept
     calls, in order, each as a call of its own (`<call id>_end`). Otherwise
@@ -503,10 +483,12 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     when the post breaks another of the Card's limits (a cap, a value limit,
     a recipient) on a Card set to "it stops": that one is recorded refused,
     not sent. Placing a hold is no call a cap refuses.
-  - A held one pauses the run (`run.Turn.Settling`). When the owner answers,
-    the run records what came of each (approved and sent once; declined, or
-    its hold expired: not sent) and ends with what it answered, with no model
-    turn more.
+  - A held one pauses the run, as any held call does. When the owner answers,
+    the run reads what came of each (approved and sent once; declined, or its
+    hold expired: not sent) and goes on, within the same caps. It's asked for
+    its last message again, whole, the lines for its owner in it, with what really happened
+    (`agent.KeptAnswered`): that one was written before the answer. If a cap
+    or its owner stops it first, the message it had written stands.
   - Kept calls go with a paused turn, and an acting turn's checkpoint
     (`run.Turn.Kept`), so a run that pauses or carries on after a crash still
     makes or holds them. One that its owner stopped, or that ended on an
@@ -528,6 +510,11 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
 - **Dates.** Each run reads today's date just before its input, in UTC:
   "Today is Friday 6 November 2026 (2026-11-06), 10:15 UTC."
   (`runner.Today`). It's never recorded, so a later run reads only its own.
+  A schedule's run has no message from a person to say where they are, so
+  with the schedule's `time_zone` the line goes on: "The person's time zone
+  is Europe/Paris: it's Friday 6 November 2026, 11:15 there now. Say every
+  date and time to them in it, never in UTC." The run keeps it (`zone`), so
+  it still stands after a wait.
   A vendor's times in a gateway call's result are dated beside their
   numbers, which stay as they came: `"due_date":1793892934 (2026-11-05)`.
   - A number is dated when the tool's `outputSchema` marks its field as a
@@ -569,6 +556,18 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     `TestAPausedRunReadsThePageAgainAndEndsWithoutIt`, `TestOnlyAPersonsOwnMessageCarriesWhatTheyHadOpen`,
     `TestAPageTurnsAnswerIsReadAsDataByLaterTurns`, `TestASummaryKeepsAPageTurnsAnswerAsData`.
 
+- **Where what it buys is delivered** (`deliver_to`). tafs cloud sends, with a member's own chat message to the agent that
+  drafts, the one address the person keeps for what they buy (`POST /agents/{id}/runs` with `deliver_to`, in the shape of a
+  Card's: `run.Run.DeliverTo`). `kiff_draft` writes it on each purchase drafted with no address; one the person named for this
+  taf stands. The model is told that an address is on the Card, never which, and KIFF's line says it to the person above
+  their yes. A purchase left with none is said to the model at the draft, since KIFF refuses each purchase on such a Card.
+  A draft made from the rules notice is KIFF's to write, and an agent's key names no address to it: one the person gives in the
+  chat is the notice's `deliver_to`, for that taf alone, beside its rules. tafs cloud hands it to KIFF on their own session, or
+  the one they keep where the notice has none. With neither, and KIFF still waiting for one (`missing`), `kiff_draft` says to
+  ask them before any approval. It learns whether the notice has one, never which.
+  A field with a character that draws nothing (a direction mark, a zero-width space) is refused on the notice, by its name:
+  KIFF and tafs cloud refuse the same set, and there it would cost the person an approval that can't work.
+  Kept only on a member's run, in no event, log or API view, and gone when the run ends, as `said` is.
 - **Where a typed value came from** (`said`, and a browser act's or open's mark). Each value a browser act types
   (planque's `browse_act`, a `fill` step's `value`) goes to KIFF with the runtime's mark of where it came from, by the
   ref of the field it fills, in the call's `_meta` as `dev.kiff/provenance` (`kiff.MetaProvenance`), beside the
@@ -715,6 +714,10 @@ for _, q := range r.Requirements {
   `KIFF held this call for the owner, who approved it. KIFF then sent it,
   once. The tool answered: …`, or that it was refused, expired or withdrawn
   and not sent.
+- In a chat, a message sent while a run waits starts a run of its own. When the
+  first one goes on, it reads after its results what was said there since: the
+  person's words and answers and the agent's, never a call, the newest within
+  `runner.CarriedTokens`. Without them it would ask again what they had answered.
 - Cancelling a paused run withdraws KIFF's held calls first
   (`server.Server.Withdraw`), records what became of each and sets `cancel`;
   it is then claimed again, records the outcomes and ends CANCELLED. A run
@@ -774,6 +777,14 @@ A run never ends on nothing because it kept reading: a taf's, a chat's or Coach'
   room for it, then takes one turn with no tool use (`CostNudge`): answer from
   what was read, say plainly what's left unread, and never give a partial
   count as the total. The run still ends `cost_cap`, within `MaxCost`.
+- **For a run of Coach's that KIFF pays for, KIFF may hold less than the cap for a run** (its allowance's
+  `left_micro_usd`). The run's cap is then what KIFF holds, a resumed run's
+  too, and it ends the same way, with `stop_why` beside `cost_cap`:
+  `allowance_share` while some of the day's ceiling is left for another run, and
+  `allowance_used` when this run had the last of it (KIFF's `last`). That yes is for one run, so it isn't kept for the next, and
+  KIFF lets the money go at the run's report, which such a run always sends. A start
+  that fails after the yes sends one at nothing (`Runner.Unstarted`); a named one
+  doesn't, since its next delivery uses the same hold.
 
 At its turn limit too, a run that stopped on its tool results gets one turn
 with no tool use to say what came of it (`CapNudge`). A run that came back
@@ -848,10 +859,14 @@ balance, and `Start` asks it before each run (`runner.Runner.Allowance`).
 
 - **The question:** `GET /v1/me/credits/allowance`, with the run's agent's own
   key (`kiff.AllowanceChecker`). KIFF answers for that agent: a taf's run waits
-  with the balance; Coach's goes on within its fair use while a plan runs.
+  with the balance; Coach's goes on within its fair use while a plan runs, and past it, or
+  with no plan, at KIFF's cost, up to a day's ceiling. The run is named (`?run=`), so KIFF
+  can hold what it may cost until it reports.
 - **A refusal** stores nothing, and is a `*server.CreditsRefusal` with KIFF's
-  code: `credits_used_up`, `limit_reached` or `no_plan`. The API answers 409
-  with that code; a code it doesn't know reads as `credits_used_up`. A
+  code: `credits_used_up`, `limit_reached`, `no_plan` or `making_paused`. The API answers 409
+  with that code. `making_paused` is Coach's alone: KIFF pays for making a taf up to a
+  day's ceiling, and it goes on the next day (UTC). `running: true` beside it says that only
+  other runs hold what's left of the day, so a wait may be enough. A code it doesn't know reads as `credits_used_up`. A
   schedule's firing is `skipped_credits` (schedules.md), and isn't tried again.
 - **An allowed answer is kept a minute per agent** (`kiff.AllowanceKept`), so a
   chat doesn't wait on KIFF each time; a refusal is never kept, so a raise or a
@@ -1105,6 +1120,18 @@ with the run in the background, or the run's stream from event 0), never a
 second message or run, and another text is 409. It's looked for among the
 agent's latest runs, as the flood guard reads them.
 
+**One run of its person at work in a chat.** With `joins: true`, a member's own
+message to a chat where their run is at work goes into that run, as a steer
+does, and the answer is that run with `joined: true` (streamed: `run`, then
+what it does from there). What a run at work can't take (files, `aside`, words
+past what it holds) is a run that waits for it (`after`), as a door's is. The
+caller says `joins` because a message a run ends without reading is its to send
+again. Which run is the chat's is written with the run, in one write
+(`run.Runs.CreateInChat`), so of two messages at once one starts it; whether it
+is at work is its own record's to say (`run.Run.AtWork`), so one that died
+holds nobody. A door's, a schedule's or the service's run is never joined, and
+a run that waits on its person is answered as it always was.
+
 `GET /agents/{id}/runs/by-key?dedup_key=<key>` tells a caller whether a key
 was already used, before it spends anything on the message (a Coach line, a
 flood slot). It reads as the other run reads do (`requester=member:<id>` or
@@ -1154,29 +1181,20 @@ ERROR.
 ```go
 runs.List(ctx, "t1", "rae", 20)                              // an agent's, newest first
 runs.ListSource(ctx, "t1", run.BySchedule, scheduleID, 20)   // one schedule's
-runs.ListTenantPaused(ctx, "t1", 100)                        // a tenant's PAUSED runs, across its agents
+runs.ListTenantPaused(ctx, "t1", run.Mark{}, 100)            // a tenant's PAUSED runs, across its agents
 ```
 
 `GET /runs/paused?tool=your_step&as=service` serves the last: the caller
-tenant's paused runs, newest first, from its own paused list, so a sweep of a
-whole account's waiting steps is one read, whatever its agents' histories.
+tenant's paused runs, newest first, from its own paused list, whatever its
+agents' histories, a page at a time. An answer with `next` isn't all of them:
+ask again with `after=<next>` until none comes back, since a page can hold few
+runs, or none, and still have more behind it (`tool` and `requester` are looked
+for in the page's 200 newest, `server.ActiveScanned`). An account with no more than that is one read.
 `tool` keeps the runs waiting on a call of that tool; `limit` is 1 to 100
 (100 by default); read as the service or as one `requester`, as an agent's
 runs are. Another tenant's runs are never in it. A run paused before this list
 existed is only in the operators' list until it leaves PAUSED: read it there,
 or wait it out, rather than counting on this route for it.
-
-## Evals
-
-```go
-rec, _ := session.NewRecorder(store, eval.Policy(30*24*time.Hour)) // keeps tool calls
-// ... run the case as a run with Trigger: run.ByEval ...
-er, err := eval.Load(ctx, store, runs, "t1", runID)
-res, err := evalCase.Grade(ctx, er, judge)
-```
-
-`eval.Policy` keeps tool calls and results; the default rules drop them when
-the run ends, and `Calls()` would grade nothing.
 
 ## Storage (DynamoDB)
 

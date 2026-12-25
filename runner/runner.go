@@ -30,6 +30,8 @@ import (
 	"github.com/kiff/agents/server"
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/show"
+	"github.com/kiff/agents/tool/workout"
 	"github.com/kiff/agents/usage"
 )
 
@@ -150,7 +152,11 @@ type Runner struct {
 	// answering fails the start, as any KIFF outage does. Nil asks nothing.
 	// It also says the account's plan, which the run keeps (run.Run.Plan) for
 	// its share of Bedrock's day (model.DailyCap.Share).
-	Allowance func(ctx context.Context, tenant, agent string) (allowed bool, why string, plan model.Plan, err error)
+	// run is the run's id, which KIFF holds money under for a run it pays for.
+	Allowance func(ctx context.Context, tenant, agent, run string) (allowed bool, why string, plan model.Plan, err error)
+	// Unstarted tells KIFF that a run it said yes to never started (its usage
+	// report, at nothing), so what it holds for it is let go. Nil tells nothing.
+	Unstarted func(ctx context.Context, r run.Run) error
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// NextFiring, when set, is when the schedule that started a run fires
@@ -249,23 +255,6 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			return run.Run{}, err
 		}
 	}
-	// No new run starts while the account's tafs wait for credits; a run
-	// already going finishes. KIFF's answer is the agent's: Coach's within
-	// its fair use goes on.
-	var plan model.Plan
-	if rn.Allowance != nil {
-		ok, why, p, err := rn.Allowance(ctx, s.Tenant, s.Agent)
-		plan = p
-		if err != nil {
-			if rn.Log != nil {
-				rn.Log.Warn("KIFF didn't say whether a run may start", logsafe.Attr(err))
-			}
-			return run.Run{}, server.KIFFUnanswered("KIFF didn't say whether a run may start")
-		}
-		if !ok {
-			return run.Run{}, &server.CreditsRefusal{Why: why}
-		}
-	}
 	// A person's files, theirs and unsent, read back and checked before
 	// anything is stored: a file that isn't what was declared stops here.
 	var files []attach.Attachment
@@ -293,6 +282,65 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	if err := d.CheckSessionSkills(s.Skills); err != nil {
 		return run.Run{}, err
 	}
+	if s.Session != "" {
+		sess, _, err := rn.Sessions.Read(ctx, s.Tenant, s.Session)
+		if err != nil {
+			return run.Run{}, err
+		}
+		// Another agent's session, or another person's, is not found: the
+		// service's turn offered no tool (NoTools) alone may say a line in a
+		// person's chat, acting on nothing.
+		if sess.Agent != s.Agent || !(sess.ContinuedBy(s.Requester.Key()) || (s.NoTools && s.Requester.Key() == "")) {
+			return run.Run{}, session.ErrNotFound
+		}
+		// A later run adds no named-only skill, and none at all to a
+		// session limited to its own (session.Only).
+		if err := d.CheckAddSkills(sess.Skills, s.Skills, sess.Only != nil && sess.Only.Skills); err != nil {
+			return run.Run{}, err
+		}
+	}
+	id := s.ID
+	if id == "" {
+		id = run.NewID()
+	}
+	// No new run starts while the account's tafs wait for credits; a run
+	// already going finishes. KIFF's answer is the agent's: Coach's within
+	// its fair use goes on. Asked after every check of the start's own and
+	// before anything is written: for a run KIFF pays for, a yes holds money until
+	// it reports.
+	var plan model.Plan
+	if rn.Allowance != nil {
+		ok, why, p, err := rn.Allowance(ctx, s.Tenant, s.Agent, id)
+		plan = p
+		if err != nil {
+			if rn.Log != nil {
+				rn.Log.Warn("KIFF didn't say whether a run may start", logsafe.Attr(err))
+			}
+			return run.Run{}, server.KIFFUnanswered("KIFF didn't say whether a run may start")
+		}
+		if !ok {
+			return run.Run{}, &server.CreditsRefusal{Why: why, Running: p.OthersHold}
+		}
+	}
+	stored := false
+	letGo := func() {
+		if plan.RunMicroUSD <= 0 || rn.Unstarted == nil {
+			return
+		}
+		now := rn.now().UTC()
+		r := run.Run{ID: id, Tenant: s.Tenant, Agent: s.Agent, Trigger: s.Trigger, Requester: s.Requester, Status: run.Cancelled, Created: now, Updated: now, Plan: plan}
+		if err := rn.Unstarted(context.WithoutCancel(ctx), r); err != nil && rn.Log != nil {
+			rn.Log.Warn("what KIFF holds for a run that didn't start wasn't let go", logsafe.Attr(err))
+		}
+	}
+	defer func() {
+		// Never stored, so it reports nothing: what KIFF holds for it is let go here.
+		// A named start isn't: its next delivery asks under the same name, and keeps
+		// the one hold.
+		if !stored && s.ID == "" {
+			letGo()
+		}
+	}()
 	opened := false // a session Start opens is removed again if the run can't be stored
 	if s.Session == "" {
 		rec, err := session.NewRecorderAt(rn.Sessions, d.Keep, rn.now)
@@ -313,22 +361,6 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			return run.Run{}, err
 		}
 		s.Session, opened = sess.ID, true
-	} else {
-		sess, _, err := rn.Sessions.Read(ctx, s.Tenant, s.Session)
-		if err != nil {
-			return run.Run{}, err
-		}
-		// Another agent's session, or another person's, is not found: the
-		// service's turn offered no tool (NoTools) alone may say a line in a
-		// person's chat, acting on nothing.
-		if sess.Agent != s.Agent || !(sess.ContinuedBy(s.Requester.Key()) || (s.NoTools && s.Requester.Key() == "")) {
-			return run.Run{}, session.ErrNotFound
-		}
-		// A later run adds no named-only skill, and none at all to a
-		// session limited to its own (session.Only).
-		if err := d.CheckAddSkills(sess.Skills, s.Skills, sess.Only != nil && sess.Only.Skills); err != nil {
-			return run.Run{}, err
-		}
 	}
 	// The session's skills, once it is known to be this agent's and this
 	// person's: a later run adds to what it holds, once.
@@ -345,9 +377,11 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	r.Plan = plan
 	r.Aside = s.Aside
 	if s.Requester.Kind == run.ByMember {
-		r.Said = s.Said
+		r.Said, r.DeliverTo = s.Said, s.DeliverTo
 	}
 	r.AsideTools = slices.Clone(s.AsideTools)
+	r.OnePerson = s.OnePerson
+	r.Zone = s.Zone
 	r.NoTools = s.NoTools
 	r.Outcomes = s.Outcomes
 	r.Requester = s.Requester
@@ -366,10 +400,12 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	if trial {
 		r.Draft = s.Draft
 	}
-	if s.ID != "" {
-		r.ID = s.ID
+	r.ID = id
+	create := rn.Runs.Create
+	if s.InChat {
+		create = func(ctx context.Context, r run.Run) error { return rn.Runs.CreateInChat(ctx, r, s.ChatRun) }
 	}
-	if err := rn.Runs.Create(ctx, r); err != nil {
+	if err := create(ctx, r); err != nil {
 		if opened {
 			if derr := rn.Sessions.Delete(context.WithoutCancel(ctx), s.Tenant, s.Session); derr != nil {
 				err = errors.Join(err, fmt.Errorf("runner: removing the session it opened: %w", derr))
@@ -380,15 +416,16 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 				return stored, err
 			}
 		}
+		if errors.Is(err, run.ErrChatRun) && s.ID != "" {
+			// The message may join the run that was first, and then this one never comes: its caller says so.
+			err = &server.ChatTaken{LetGo: letGo}
+		}
 		return run.Run{}, err
 	}
 	if len(files) > 0 {
 		// The files go when the message does: its keep rule's retention, or
 		// with its session.
-		var expires time.Time
-		if rule := d.Keep.Rule(session.OwnerMessage); rule.Keep == session.Kept && rule.Retention > 0 {
-			expires = rn.now().Add(rule.Retention)
-		}
+		expires := filesExpire(rn.now(), d.Keep)
 		if err := rn.Files.Bind(ctx, files, s.Session, r.ID, expires); err != nil {
 			// Sent meanwhile by another message: this one isn't stored.
 			cleanup := context.WithoutCancel(ctx)
@@ -399,6 +436,7 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 			return run.Run{}, err
 		}
 	}
+	stored = true
 	return r, nil
 }
 
@@ -417,7 +455,7 @@ func (rn *Runner) Startable(ctx context.Context, tenant, agent string) error {
 // notSwitching is registry.ErrSwitching while the agent is switching
 // versions (kiff/tafs#107), and nil otherwise.
 func (rn *Runner) notSwitching(ctx context.Context, tenant, agent string) error {
-	sw, on, err := rn.Builder.Agents.Switching(ctx, tenant, agent)
+	sw, on, err := registry.SwitchUnderWay(ctx, rn.Builder.Agents, tenant, agent, rn.now())
 	if err != nil {
 		return fmt.Errorf("runner: reading whether the agent is switching versions: %w", err)
 	}
@@ -474,11 +512,19 @@ func (rn *Runner) notHalted(ctx context.Context, tenant, agent string, created t
 // another invocation claimed first is left alone: run.ErrConflict, or
 // run.ErrTransition once it has moved on.
 func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agent.Event)) (run.Run, error) {
-	r, err := rn.execute(ctx, tenant, id, emit)
+	var worked atomic.Int64
+	r, err := rn.execute(ctx, tenant, id, func(e agent.Event) {
+		if e.Kind == agent.CallResult && e.Tool == workout.Name && e.Result != nil && !e.Result.IsError {
+			worked.Add(1)
+		}
+		if emit != nil {
+			emit(e)
+		}
+	})
 	// A run another invocation claimed, or one that had already ended, ended there: logged
 	// there, never twice.
 	if !errors.Is(err, run.ErrConflict) && !errors.Is(err, run.ErrTransition) {
-		rn.logEnd(r)
+		rn.logEnd(r, worked.Load())
 	}
 	return r, err
 }
@@ -488,13 +534,15 @@ func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agen
 // with no id and none of the run's input, output or error words. Every run an
 // invocation executes ends here once, a scheduled one included, so how runs end
 // can be counted from the logs. code is run.ErrorCode's: one of the AI's
-// failures (unavailable, a daily limit), empty for any other error.
-func (rn *Runner) logEnd(r run.Run) {
+// failures (unavailable, a daily limit), empty for any other error. worked is
+// how many times the agent worked figures out with its own tool on the way to
+// this end: that it did, and never a figure.
+func (rn *Runner) logEnd(r run.Run, worked int64) {
 	if rn.Log == nil || !r.Status.Final() {
 		return
 	}
 	rn.Log.Info("run ended", "trigger", string(r.Trigger), "status", string(r.Status), "stop", r.Stop,
-		"code", run.ErrorCode(r.Error), "refused", r.Refusal != "")
+		"code", run.ErrorCode(r.Error), "refused", r.Refusal != "", "worked_out", worked)
 }
 
 func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agent.Event)) (run.Run, error) {
@@ -626,6 +674,10 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		ctx = run.WithRequester(ctx, r.Requester)
 		loop = run.WithRequester(loop, r.Requester)
 	}
+	if r.DeliverTo != nil && r.Requester.Kind == run.ByMember {
+		ctx = run.WithDeliverTo(ctx, *r.DeliverTo)
+		loop = run.WithDeliverTo(loop, *r.DeliverTo)
+	}
 	if r.Grant != "" {
 		ctx = run.WithGrant(ctx, r.Grant)
 		loop = run.WithGrant(loop, r.Grant)
@@ -641,6 +693,11 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	// The plan KIFF said at the run's start: every turn's share of Bedrock's
 	// day, a resumed run's too, is sized by it.
 	a.Plan = r.Plan
+	if held := r.Plan.RunMicroUSD; held > 0 && held < a.MaxCost {
+		// KIFF holds this much for the run and no more: it stops there as at its
+		// own cap, at a turn's end, and answers from what it read.
+		a.MaxCost, x.heldCap = held, true
+	}
 	a.Tools = x.watchSkillReads(a.Tools)
 	a.RecordTotals = rn.RecordTotals
 	a.KeepSends = rn.KeepSends
@@ -655,6 +712,15 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	a.Aside = r.Aside
 	if rn.Files != nil {
 		a.Load = func(ctx context.Context, msgs []model.Message) error { return rn.Files.Load(ctx, tenant, msgs) }
+		a.KeepFile = func(ctx context.Context, f tool.File) (model.GivenFile, error) {
+			given, err := rn.Files.Keep(ctx, tenant, r.Agent, r.Session, r.ID, filesExpire(rn.now(), d.Keep), f)
+			if errors.Is(err, attach.ErrNotKept) {
+				// Our own store's word is for our log: the model hears what to do.
+				slog.WarnContext(ctx, "runner: a file a call gave wasn't kept", slog.String("run", r.ID), logsafe.Attr(err))
+				err = errors.New("it couldn't be opened just now; make the call again")
+			}
+			return given, err
+		}
 	}
 	sess, events, err := rn.Sessions.Read(ctx, tenant, r.Session)
 	if err != nil {
@@ -711,7 +777,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		}
 		history, _ := p.history()
 		a.HistoryPrev = p.prevEnd(history)
-		a.Preface = p.preface(loop, a.Tools, rn.now())
+		a.Preface = p.preface(loop, a.Tools, rn.now(), r.Zone)
 		// From the run's creation to its first model turn: the claim, the
 		// build, the session's read and any cold start, on that turn's Usage,
 		// with where it went step by step (its spans), logged too.
@@ -786,13 +852,16 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	history, _ := p.history()
 	a.HistoryPrev = p.prevEnd(history)
 	a.Source = sourceOf(r)
-	a.Preface = p.preface(loop, a.Tools, rn.now())
+	a.Preface = p.preface(loop, a.Tools, rn.now(), r.Zone)
 	if r.Paused != nil && len(r.Paused.Preface) > 0 {
 		// The preface the run first sent, as it was: a state note that
 		// appeared since, or a new minute in the date, would otherwise change
 		// the conversation's first message, and nothing after it would read
 		// from the cache. What changed goes after the continuation's results.
 		a.Preface, a.Since = r.Paused.Preface, since(r.Paused.Preface, a.Preface)
+	}
+	if p.later != "" {
+		a.Since = append(a.Since, model.Block{Kind: model.Text, Text: p.later})
 	}
 	out, msgs, err := agent.Continue(loop, a, recording, history, r, held, emit)
 	out, err = x.more(loop, a, recording, msgs, out, err, emit)
@@ -914,12 +983,13 @@ func ResumedOutcome(res tool.Result) tool.Result {
 
 // NoAnswer is a card's result when it stopped waiting (run.CardWait) with
 // no answer.
-const NoAnswer = "The owner didn't answer this card. Don't assume an answer: ask again only if it's still needed."
+const NoAnswer = "The owner didn't answer this card: that's neither a yes nor a no, and nothing was approved by it. Don't assume an answer: ask again only if it's still needed."
 
 // CardResult is a card's answer as the show call's result: what the owner
-// chose, as recorded on the run (run.AnswerCard), or NoAnswer. For an
-// event's requirement, it is the event's payload as the call's result, or
-// TimedOut when the wait ran out with no event.
+// chose, as recorded on the run (run.AnswerCard), with what it means
+// (show.WithMeans), or NoAnswer. For an event's requirement, it is the
+// event's payload as the call's result, or TimedOut when the wait ran out
+// with no event.
 func CardResult(q run.Requirement) agent.ToolResultBody {
 	if q.Event() {
 		return waitResult(q)
@@ -937,7 +1007,7 @@ func CardResult(q run.Requirement) agent.ToolResultBody {
 		}
 		return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: agent.SetAside}}
 	}
-	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: string(q.Result)}}
+	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: show.WithMeans(q.Input, q.Result)}}
 }
 
 // waitResult is an event's requirement as the call's result: the event's
@@ -1136,7 +1206,9 @@ type execution struct {
 	// lapsedNextRun: the lapsed question waited until its schedule's next
 	// run (run.Requirement.UntilNextRun), so the stop says so.
 	lapsedNextRun bool
-	notAgain      []run.Call
+	// heldCap: the run's cost cap is what KIFF holds for it (run.StopShare).
+	heldCap  bool
+	notAgain []run.Call
 	// halted: the agent was halted when this paused run was claimed, so its
 	// held calls aren't collected, and it ends
 	// CANCELLED saying so.
@@ -1517,6 +1589,12 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 			}
 		default:
 			n.Status, n.Stop, n.Output, n.Refusal = run.Completed, string(out.Stop), out.Text, out.Refusal
+			if out.Stop == agent.CostCap && x.heldCap {
+				n.StopWhy = run.StopShare
+				if n.Plan.RunLast {
+					n.StopWhy = run.StopAllowance
+				}
+			}
 		}
 		return nil
 	})
@@ -1711,4 +1789,12 @@ func (rn *Runner) untilNextRun(ctx context.Context, r run.Run, reqs []run.Requir
 		}
 	}
 	return out
+}
+
+// filesExpire is when a file kept with a chat's message goes: with its keep rule's retention, or, zero, with its session.
+func filesExpire(now time.Time, keep session.Policy) time.Time {
+	if rule := keep.Rule(session.OwnerMessage); rule.Keep == session.Kept && rule.Retention > 0 {
+		return now.Add(rule.Retention)
+	}
+	return time.Time{}
 }

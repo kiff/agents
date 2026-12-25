@@ -5,7 +5,6 @@
 package testaccount
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -21,11 +20,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kiff/agents/tool/kiff"
 )
 
 // client is a JSON client for one service, with a way to authenticate each
@@ -116,18 +116,19 @@ type Phone struct {
 	Key     *ecdsa.PrivateKey
 	Planque *Client
 	Tenant  string
+	// Lang is the phone's language, sent to planque with each call as the app sends it: planque's words come in it, and those
+	// are what the phone signs. "" sends none, and they come in English.
+	Lang string
 	// ApprovalKey is the phone's approval key (E2E_APPROVAL_KEY), registered
 	// on its KIFF session: it signs the owner's picks ("it only reads"), which
 	// KIFF takes only from the approval key. Nil: the phone has none.
 	ApprovalKey *ecdsa.PrivateKey
+	// Session is its session at KIFF, which a tap is taken from in place of a signature (TapSignIn). Empty: it never taps.
+	Session string
 	// device is this phone's id in KIFF, sent with each signature (d=), so
 	// planque asks KIFF whether it signed, as the tafs app does
 	// (kiff/planque#12). Empty signs with the key alone.
 	Device string
-	// Words reads KIFF's words for a grant's profile, checked as the phone
-	// checks them (Account.ProfileWords): what a grant with a profile is
-	// approved with. Nil: this phone approves no grant that has one.
-	Words func(ctx context.Context, profile json.RawMessage) (ProfileDigests, error)
 	// signIn completes the vendor's sign-in and returns the code from the
 	// app's link: on its own at the fake vendor, by a person at Stripe.
 	SignIn func(ctx context.Context, link string) (string, error)
@@ -173,6 +174,9 @@ func (p *Phone) planqueSignedBy(key *ecdsa.PrivateKey, base string, hc *http.Cli
 		digest := sha256.Sum256([]byte(msg))
 		sig, _ := ecdsa.SignASN1(rand.Reader, key, digest[:])
 		req.Header.Set("Planque-Device-Signature", SignatureHeader(at, sig, p.Device))
+		if p.Lang != "" {
+			req.Header.Set("Accept-Language", p.Lang)
+		}
 	}}
 }
 
@@ -239,17 +243,11 @@ type GrantTool struct {
 	Fixed map[string]any `json:"fixed_arguments"`
 	// Arguments are what the taf sets on a narrowed tool, each at the
 	// vendor's path. planque passes on nothing else.
-	Arguments  map[string]GrantArgument `json:"arguments"`
-	ReadOnly   bool                     `json:"read_only"`
-	SetupReads bool                     `json:"setup_reads"`
-	AmountArg  string                   `json:"amount_argument"`
-	// AmountUnit is the unit KIFF counts the amount in ("EUR"): a Card's
-	// money limits on the tool are in it.
-	AmountUnit string `json:"amount_unit"`
-	// AmountScale is the amount's scale as the call sends it (2: 5.00 is
-	// 500); nil when the tool has none, and then no figure is read in it.
-	AmountScale *int   `json:"amount_scale,omitempty"`
-	ResourceArg string `json:"resource_argument"`
+	Arguments   map[string]GrantArgument `json:"arguments"`
+	ReadOnly    bool                     `json:"read_only"`
+	SetupReads  bool                     `json:"setup_reads"`
+	AmountArg   string                   `json:"amount_argument"`
+	ResourceArg string                   `json:"resource_argument"`
 	UnitLookup  *struct {
 		Tool string `json:"tool"`
 	} `json:"unit_lookup"`
@@ -265,11 +263,15 @@ type Grant struct {
 	// SignIn is whether approving it now takes a sign-in at the vendor:
 	// "needed" or "none", from the same state its words are; "" for a key's
 	// or the browser's grant (planque's sign_in).
-	SignIn string   `json:"sign_in"`
-	Text   string   `json:"text"`
-	Digest string   `json:"digest"`
-	Tools  []string `json:"tools"`
-	Reason string   `json:"reason"`
+	SignIn string `json:"sign_in"`
+	// SignInTap is that the person's own tap opens its sign-in, with no signature: nothing is connected by it.
+	SignInTap bool     `json:"sign_in_tap"`
+	Text      string   `json:"text"`
+	Digest    string   `json:"digest"`
+	Tools     []string `json:"tools"`
+	Reason    string   `json:"reason"`
+	// Approval is who approved it and when; none while nobody has.
+	Approval json.RawMessage `json:"approval"`
 	// Account is a connected app's account, as the provider names it: the
 	// one its events are subscribed on.
 	Account string `json:"account"`
@@ -304,6 +306,8 @@ type Grant struct {
 		What string `json:"what"`
 	} `json:"events"`
 	Raw json.RawMessage `json:"-"`
+	// signs is the digest the phone made itself, words the language of the words it covers, and unsignable why there's none (checked).
+	signs, words, unsignable string
 }
 
 // MaxAnswer bounds an answer the e2e reads.
@@ -318,12 +322,19 @@ func (p *Phone) Grants(ctx context.Context) ([]Grant, error) {
 		return nil, fmt.Errorf("planque grants: %w", err)
 	}
 	var out struct {
-		Grants []Grant `json:"grants"`
+		Grants []json.RawMessage `json:"grants"`
 	}
 	if err := json.Unmarshal([]byte(a.Raw), &out); err != nil {
 		return nil, fmt.Errorf("planque grants: %w", err)
 	}
-	return out.Grants, nil
+	gs := make([]Grant, len(out.Grants))
+	for i, view := range out.Grants {
+		if err := json.Unmarshal(view, &gs[i]); err != nil {
+			return nil, fmt.Errorf("planque grants: %w", err)
+		}
+		gs[i] = gs[i].checked(view)
+	}
+	return gs, nil
 }
 
 func (p *Phone) Grant(ctx context.Context, id string) (Grant, error) {
@@ -371,20 +382,14 @@ func (p *Phone) ApproveSeen(ctx context.Context, g Grant) (status string, askedS
 		status, err := p.GiveKey(ctx, g)
 		return status, false, err
 	}
+	if err := g.Signable(); err != nil {
+		return "", false, err
+	}
 	body := map[string]any{"digest": g.Digest}
-	// A grant with a profile (a purchase's, say) is approved as the phone
-	// approves it: with KIFF's words for the profile, checked, and both
-	// digests beside the grant's (kiff_profile). planque refuses it without
-	// them ("approve the profile and KIFF's words on the phone first").
+	// A grant with a profile is approved with KIFF's words for it, which this
+	// phone doesn't read: planque would refuse the digest alone.
 	if len(g.Request.Profile) > 0 && string(g.Request.Profile) != "null" {
-		if p.Words == nil {
-			return "", false, errors.New("approve: the grant has a profile, and this phone reads no KIFF words to approve it with")
-		}
-		d, err := p.Words(ctx, g.Request.Profile)
-		if err != nil {
-			return "", false, fmt.Errorf("approve: %w", err)
-		}
-		body["kiff_profile"] = d
+		return "", false, errors.New("approve: the grant has a profile, and this phone reads no KIFF words to approve it with")
 	}
 	a, err := p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/approve", body)
 	if err != nil {
@@ -451,6 +456,10 @@ var signInTransport http.RoundTripper
 // link is the app's with the confirmation code.
 var openButton = regexp.MustCompile(`<a id="open" href="([^"]+)"`)
 
+// maxOpenPage bounds planque's open page. It carries its pictures in itself,
+// ahead of the button: about 85 KB today.
+const maxOpenPage = 1 << 20
+
 func signIn(ctx context.Context, link, planqueHost string) (string, error) {
 	if link == "" {
 		return "", errors.New("approve gave no sign-in link")
@@ -474,7 +483,7 @@ func signIn(ctx context.Context, link, planqueHost string) (string, error) {
 	raw := resp.Header.Get("Location")
 	if resp.StatusCode == http.StatusOK && planqueHost != "" && resp.Request.URL.Host == planqueHost &&
 		strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
-		b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		b, err := io.ReadAll(io.LimitReader(resp.Body, maxOpenPage))
 		if err != nil {
 			return "", err
 		}
@@ -498,6 +507,58 @@ func signIn(ctx context.Context, link, planqueHost string) (string, error) {
 	return code, nil
 }
 
+// TapSignIn is the person signing in to an app as they do on a computer: their tap opens its page, with their session and no
+// signature, and planque holds the sign-in unused until they sign for something. Between the two the connection has to read
+// as pending: a page that's only been opened is nobody's yes.
+func (p *Phone) TapSignIn(ctx context.Context, g Grant) (string, error) {
+	switch {
+	case p.Session == "":
+		return "", errors.New("a tap needs the phone's session at KIFF")
+	case !g.SignInTap:
+		return "", errors.New("planque takes no tap for this connection: it's approved with a signature")
+	}
+	if err := g.Signable(); err != nil {
+		return "", err
+	}
+	tapped := &Client{Base: p.Planque.Base, HTTP: p.Planque.HTTP, Auth: func(req *http.Request, _ []byte) {
+		req.Header.Set("Authorization", "Bearer "+p.Session)
+		if p.Lang != "" {
+			req.Header.Set("Accept-Language", p.Lang)
+		}
+	}}
+	at := p.AccountPath() + "/grants/" + url.PathEscape(g.ID) + "/sign-in/"
+	a, err := tapped.Do(ctx, http.MethodPost, at+"open", map[string]string{"digest": g.Digest})
+	if err != nil {
+		return "", err
+	}
+	if err := a.Err(); err != nil {
+		return "", fmt.Errorf("opening the sign-in by a tap: %w", err)
+	}
+	link, _ := a.Body["sign_in_url"].(string)
+	said, _ := a.Body["status"].(string)
+	open, err := p.Grant(ctx, g.ID)
+	if err != nil {
+		return "", err
+	}
+	if said != "pending" || open.Status != "pending" {
+		return "", fmt.Errorf("a sign-in that was only opened reads as %q, and as %q in the list: it's pending", said, open.Status)
+	}
+	code, err := p.SignIn(ctx, link)
+	if err != nil {
+		return "", err
+	}
+	if a, err = tapped.Do(ctx, http.MethodPost, at+"confirm", map[string]string{"confirm": code}); err != nil {
+		return "", err
+	}
+	if err := a.Err(); err != nil {
+		return "", fmt.Errorf("confirming the sign-in a tap opened: %w", err)
+	}
+	if st, _ := a.Body["status"].(string); st != "listed" {
+		return "", fmt.Errorf("after a sign-in that a tap opened, the connection is %q", st)
+	}
+	return "signed in at the vendor by a tap, confirmed: listed", nil
+}
+
 func (p *Phone) Disconnect(ctx context.Context, id string) error {
 	a, err := p.Planque.Do(ctx, http.MethodDelete, p.AccountPath()+"/grants/"+url.PathEscape(id), nil)
 	if err != nil {
@@ -513,6 +574,9 @@ func (p *Phone) Disconnect(ctx context.Context, id string) error {
 func (p *Phone) GiveKey(ctx context.Context, g Grant) (string, error) {
 	if p.VendorKey == "" {
 		return "", errors.New("an API-key grant needs E2E_DESK_KEY, the test vendor's key")
+	}
+	if err := g.Signable(); err != nil {
+		return "", err
 	}
 	sum := sha256.Sum256([]byte(p.VendorKey))
 	a, err := p.Planque.DoWith(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/key",
@@ -574,20 +638,37 @@ func KIFFSession(base, token, tenant string, key *ecdsa.PrivateKey, hc *http.Cli
 func KIFFPhone(base, token, tenant string, key, approval *ecdsa.PrivateKey, hc *http.Client) *Client {
 	return &Client{Base: strings.TrimRight(base, "/"), HTTP: hc, Refuse: keyRefusal, Auth: func(req *http.Request, body []byte) {
 		req.Header.Set("Authorization", "Bearer "+token)
-		key := key
 		switch {
 		case approval != nil && ApprovalRoute(req.Method, req.URL.Path):
-			key = approval
-		case !SignedPath(req.Method, req.URL.Path):
-			return
+			signRequest(req, body, tenant, approval)
+		case SignedPath(req.Method, req.URL.Path):
+			signRequest(req, body, tenant, key)
 		}
-		at := time.Now().UTC().Format(time.RFC3339)
-		sum := sha256.Sum256(body)
-		msg := strings.Join([]string{"kiff.request.v1", tenant, req.Method, req.URL.Path + query(req), hex.EncodeToString(sum[:]), at}, "\n")
-		digest := sha256.Sum256([]byte(msg))
-		sig, _ := ecdsa.SignASN1(rand.Reader, key, digest[:])
-		req.Header.Set("KIFF-Device-Signature", "t="+at+",v1="+base64.StdEncoding.EncodeToString(sig))
 	}}
+}
+
+// GatewayBatchPath connects the tools a person gives at once, at KIFF's gateway: the one call the phone makes there.
+const GatewayBatchPath = "/v1/connections/batch"
+
+// GatewayPhone is KIFF's gateway as a phone that holds an approval key calls it. Only the batch is signed, by that key:
+// it lets an agent reach the tools in it.
+func GatewayPhone(token, tenant string, approval *ecdsa.PrivateKey, hc *http.Client) *Client {
+	return &Client{Base: strings.TrimSuffix(kiff.URL, "/mcp"), HTTP: hc, Refuse: keyRefusal, Auth: func(req *http.Request, body []byte) {
+		req.Header.Set("Authorization", "Bearer "+token)
+		if req.Method == http.MethodPost && req.URL.Path == GatewayBatchPath {
+			signRequest(req, body, tenant, approval)
+		}
+	}}
+}
+
+// signRequest signs a request as the phone does for KIFF: kiff.request.v1 over the account, the call and its body.
+func signRequest(req *http.Request, body []byte, tenant string, key *ecdsa.PrivateKey) {
+	at := time.Now().UTC().Format(time.RFC3339)
+	sum := sha256.Sum256(body)
+	msg := strings.Join([]string{"kiff.request.v1", tenant, req.Method, req.URL.Path + query(req), hex.EncodeToString(sum[:]), at}, "\n")
+	digest := sha256.Sum256([]byte(msg))
+	sig, _ := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	req.Header.Set("KIFF-Device-Signature", "t="+at+",v1="+base64.StdEncoding.EncodeToString(sig))
 }
 
 func query(req *http.Request) string {
@@ -691,43 +772,6 @@ func PhoneAccess(ctx context.Context, kiffc *Client) (there map[string]bool, set
 		there[id] = true
 	}
 	return there, out.SetupAgent, nil
-}
-
-// recordMade appends a taf this run made to -made, for the sweep after it.
-func RecordMade(path, agent string) error {
-	if path == "" {
-		return nil
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(f, agent)
-	return errors.Join(err, f.Close())
-}
-
-// readMade is the tafs this job's runs made; none when no run got that far.
-func ReadMade(path string) ([]string, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) || path == "" {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return MadeFrom(f)
-}
-
-func MadeFrom(r io.Reader) ([]string, error) {
-	var made []string
-	s := bufio.NewScanner(r)
-	for s.Scan() {
-		if a := strings.TrimSpace(s.Text()); a != "" && !slices.Contains(made, a) {
-			made = append(made, a)
-		}
-	}
-	return made, s.Err()
 }
 
 // Left is how many of the swept tafs are still there after the sweep.

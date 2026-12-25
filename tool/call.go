@@ -1,6 +1,9 @@
 package tool
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 type callKey struct{}
 
@@ -76,4 +79,76 @@ func SteeringWaitsFrom(ctx context.Context) SteeringWaits {
 		return f
 	}
 	return func(context.Context) bool { return false }
+}
+
+type noticeKey struct{}
+
+// Notice is the rules notice that stands in this chat: its id, each of its rules as it was shown, and whether it says where
+// what the taf buys is delivered. The address itself is handed to no tool.
+type Notice struct {
+	ID       string
+	Rules    []json.RawMessage
+	Delivers bool
+}
+
+// NoticeShown reads the newest rules notice of the chat, as its record has it at the call; none is an empty id. Set by the
+// agent's loop, never by the model: a draft is made from the rules the owner was shown, and not from what a call says they are.
+type NoticeShown func(ctx context.Context) (Notice, error)
+
+// WithNotice marks ctx with the chat's rules notice.
+func WithNotice(ctx context.Context, n NoticeShown) context.Context {
+	return context.WithValue(ctx, noticeKey{}, n)
+}
+
+// NoticeReader is a tool that a call may have read the chat's rules notice. Such a call waits for the cards shown in its own
+// turn: a turn's calls go side by side, and the notice it names is often one of them.
+type NoticeReader interface {
+	ReadsNotice(input json.RawMessage) bool
+}
+
+// NoticeFrom is the rules notice ctx is marked with; ok is false where nobody reads one.
+func NoticeFrom(ctx context.Context) (n Notice, ok bool, err error) {
+	read, ok := ctx.Value(noticeKey{}).(NoticeShown)
+	if !ok || read == nil {
+		return Notice{}, false, nil
+	}
+	n, err = read(ctx)
+	return n, true, err
+}
+
+type typedKey struct{}
+
+// WithTyped marks ctx with what the person typed in this chat: their messages, and their own words on a card. What they
+// picked from the agent's options isn't there (Wrote has it too). Set by the agent's loop, never by the model.
+func WithTyped(ctx context.Context, w Wrote) context.Context {
+	return context.WithValue(ctx, typedKey{}, w)
+}
+
+// TypedFrom is what the person typed, or "" where nobody says.
+func TypedFrom(ctx context.Context) string {
+	if w, ok := ctx.Value(typedKey{}).(Wrote); ok && w != nil {
+		return w()
+	}
+	return ""
+}
+
+type wroteKey struct{}
+
+// Wrote is what the person wrote in this chat, as one text: their messages, and their answers to the cards they were
+// shown. Set by the agent's loop from the chat's own record, never by the model; a tool reads it to check that a word is
+// theirs.
+type Wrote func() string
+
+// WithWrote marks ctx with the person's own words.
+func WithWrote(ctx context.Context, w Wrote) context.Context {
+	return context.WithValue(ctx, wroteKey{}, w)
+}
+
+// WroteFrom is the person's own words ctx is marked with; ok is false when nobody said what they wrote.
+func WroteFrom(ctx context.Context) (words string, ok bool) {
+	w, ok := ctx.Value(wroteKey{}).(Wrote)
+	if !ok || w == nil {
+		return "", false
+	}
+	return w(), true
 }

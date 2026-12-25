@@ -211,9 +211,15 @@ const (
 	// OwnRefused is a call to one of the agent's own tools (a card it tried
 	// to show, a note) that the tool refused, and why (agent.OwnRefusedBody):
 	// the call's own result is dropped when its run ends, and without this a
-	// transcript only says a card failed. Kept like the agent's messages; no
-	// chat history reads it.
+	// transcript only says a card failed. Kept like the agent's messages; a
+	// chat's history reads only what a service outside refused (its reason).
 	OwnRefused EventKind = "own_refused"
+	// WorkedOut is a sum, a difference or a share that the agent's own tool
+	// worked out: the figures as the agent gave them, and the answer (package
+	// workout), so a figure copied wrong is seen beside its total. Figures
+	// alone, never what they're of. They're the person's data as the run is:
+	// kept like the agent's messages and gone with them.
+	WorkedOut EventKind = "worked_out"
 
 	// Summary is the agent's summary of a chat's earlier runs, written once
 	// they no longer fit its history (SummaryBody): kept like the agent's
@@ -228,9 +234,9 @@ var EventKinds = []EventKind{OwnerMessage, AgentMessage, ToolCall, ToolResult, R
 // Defaulted are kinds a Policy may leave out: each takes the rule of the kind
 // named here. A kind added later goes here, so a stored policy written before
 // it keeps working. A component, a trial's write, a call's reference and a
-// summary, a call's outcome (Called), an own tool's refusal (OwnRefused) and a run's result are kept like the agent's messages. A KeptRead left out is not
+// summary, a call's outcome (Called), an own tool's refusal (OwnRefused), what was worked out (WorkedOut) and a run's result are kept like the agent's messages. A KeptRead left out is not
 // written at all (Policy.Rule).
-var Defaulted = map[EventKind]EventKind{CallTrace: CallTrace, Component: AgentMessage, TrialWrite: AgentMessage, CallRef: AgentMessage, Summary: AgentMessage, KeptRead: KeptRead, Called: AgentMessage, Answered: AgentMessage, OwnRefused: AgentMessage, Result: AgentMessage}
+var Defaulted = map[EventKind]EventKind{CallTrace: CallTrace, Component: AgentMessage, TrialWrite: AgentMessage, CallRef: AgentMessage, Summary: AgentMessage, KeptRead: KeptRead, Called: AgentMessage, Answered: AgentMessage, OwnRefused: AgentMessage, WorkedOut: AgentMessage, Result: AgentMessage}
 
 // Event is one thing that happened in a run. Seq numbers a run's events from
 // 1, without gaps, and is set by the Recording, the run's only writer. Expires

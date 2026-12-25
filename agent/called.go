@@ -242,8 +242,13 @@ func reasonOf(r ToolResultBody) string {
 	if !r.IsError || r.NotMade || r.Held() {
 		return ""
 	}
+	return reasonIn(r.Text)
+}
+
+// reasonIn is a refusal's words as an event keeps them.
+func reasonIn(said string) string {
 	// Hidden before the cut, so a cut never leaves a key's start unmasked.
-	text := strings.Join(strings.Fields(withoutSecrets(r.Text)), " ")
+	text := strings.Join(strings.Fields(withoutSecrets(said)), " ")
 	if c := []rune(text); len(c) > CalledReasonMax {
 		text = strings.TrimSpace(string(c[:CalledReasonMax-1])) + "…"
 	}
@@ -273,10 +278,23 @@ type OwnRefusedBody struct {
 	// a closing turn): a wording miss, kept so it never passes silently.
 	Said bool `json:"said,omitempty"`
 	// ID is a refused card's id, read from the call's whole input (Input is
-	// cut), and IDUnread says a refused card's id couldn't be read: a confirm
-	// never agrees to a notice whose latest show was refused (unshownRules).
+	// cut), and IDUnread says a refused card's id couldn't be read: an approval
+	// never stands on a notice whose latest show was refused (unshownRules).
 	ID       string `json:"id,omitempty"`
 	IDUnread bool   `json:"id_unread,omitempty"`
+	// Reason is why, as a Called event keeps it, when a service outside the agent answered no (tool.Result.Asked): the chat's
+	// later messages read the refusal (RefusedLine). A chat with none of it said "I never tried a connection", twice, with
+	// two of its requests refused. Absent for a card or a message, and for a request that was only written wrong and is
+	// asked again at once (tool.CodeCoachRequest).
+	Reason string `json:"reason,omitempty"`
+}
+
+// RefusedLine is a refused call to an own tool as the chat's later messages read it, "" for one they don't (Reason).
+func RefusedLine(b OwnRefusedBody) string {
+	if b.Reason == "" {
+		return ""
+	}
+	return CalledLine(CalledBody{Tool: b.Tool, Input: b.Input, Outcome: OutcomeFailed, Reason: b.Reason})
 }
 
 // recordOwnRefused records a call to one of the agent's own tools that came
@@ -285,11 +303,18 @@ func recordOwnRefused(rec *session.Recording, t tool.Tool, name string, input js
 	if t == nil || t.Access() != tool.Own || !r.IsError {
 		return nil
 	}
+	return rec.Record(session.OwnRefused, ownRefused(t, name, input, r))
+}
+
+func ownRefused(t tool.Tool, name string, input json.RawMessage, r tool.Result) OwnRefusedBody {
 	b := OwnRefusedBody{Tool: name, Input: cutInput(input), Error: r.Text}
 	if shows(t) {
 		b.ID, b.IDUnread = cardID(input)
 	}
-	return rec.Record(session.OwnRefused, b)
+	if r.Asked && r.Code != tool.CodeCoachRequest {
+		b.Input, b.Reason = cutInput(withoutWriteOnly(t.Spec().InputSchema, input)), reasonIn(r.Text)
+	}
+	return b
 }
 
 // cardID is the id a card's input names, or unread when it names none it
@@ -429,7 +454,11 @@ func AnsweredLine(b AnsweredBody) string {
 	case b.AnsweredBy != "":
 		return line + Unforged(b.Words) + " (answered by " + Unforged(b.AnsweredBy) + ", not the owner)"
 	}
-	return line + Unforged(b.Words)
+	line += Unforged(b.Words)
+	if means := show.Means(b.Type, b.Answer); means != "" {
+		line += " (" + means + ")"
+	}
+	return line
 }
 
 // CalledLine is a Called event as the model reads it: the only text that

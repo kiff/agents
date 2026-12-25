@@ -133,3 +133,21 @@ func TestALeakedTagReachesNoOwner(t *testing.T) {
 		t.Fatalf("stored reply %+v", reply.Blocks)
 	}
 }
+
+// The files a call gave go inside its result, each as a person's own would: a PDF as a document, a photo as an image, text
+// as a plain document. One this turn doesn't carry is a line saying how to have it again.
+func TestAToolsFilesGoInItsResult(t *testing.T) {
+	req := screenshots(1)
+	req.Messages[2].Blocks[0].Images = nil
+	req.Messages[2].Blocks[0].Files = []model.GivenFile{{Name: "r.pdf", MediaType: "application/pdf", Bytes: []byte("%PDF-")}, {Name: "p.jpg", MediaType: "image/jpeg", Bytes: []byte("jpg")},
+		{Name: "o.xlsx", MediaType: model.FileText, Bytes: []byte("Order,Total")}, {Name: "old.pdf", MediaType: "application/pdf"}}
+	b, _ := json.Marshal(sentResults(t, sent(t, req))[0])
+	want := `[{"text":"look 0","type":"text"},` +
+		`{"source":{"data":"JVBERi0=","media_type":"application/pdf","type":"base64"},"title":"r.pdf","type":"document"},` +
+		`{"source":{"data":"anBn","media_type":"image/jpeg","type":"base64"},"type":"image"},` +
+		`{"source":{"data":"Order,Total","media_type":"text/plain","type":"text"},"title":"o.xlsx","type":"document"},` +
+		`{"text":"[old.pdf: read earlier, no longer in view; make the call again if you need more of it]","type":"text"}]`
+	if string(b) != want {
+		t.Fatalf("sent %s\nwant %s", b, want)
+	}
+}

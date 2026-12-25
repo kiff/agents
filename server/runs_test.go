@@ -37,8 +37,10 @@ import (
 // stores the run and its session, and an Execute that records what it does
 // and answers "done".
 type runner struct {
-	runs  *memory.Runs
-	store *memory.Store
+	inChat run.Runs // where a chat's run is stored, when a test has something come between
+	letGo  []string // named starts whose place another message took (server.ChatTaken)
+	runs   *memory.Runs
+	store  *memory.Store
 
 	mu        sync.Mutex
 	starts    []server.Start
@@ -75,6 +77,7 @@ func (rr *runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		}
 	}
 	r := run.New(s.Tenant, s.Agent, s.Session, s.Trigger, s.Input, now)
+	r.Zone = s.Zone
 	r.Source, r.AgentVersion, r.Draft, r.Requester, r.NewSession, r.Grant = s.Source, s.Version, s.Draft, s.Requester, opened, s.Grant
 	r.Outcomes = s.Outcomes
 	if opened { // the contract: the run that opens its session keeps the chat it follows on from
@@ -88,6 +91,18 @@ func (rr *runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 		if got, err := rr.runs.Get(ctx, s.Tenant, s.ID); err == nil {
 			return got, run.ErrExists
 		}
+	}
+	if s.InChat { // the contract: stored only while the chat's run is the one the caller read
+		var runs run.Runs = rr.runs
+		if rr.inChat != nil {
+			runs = rr.inChat
+		}
+		if err := runs.CreateInChat(ctx, r, s.ChatRun); errors.Is(err, run.ErrChatRun) && s.ID != "" {
+			return run.Run{}, &server.ChatTaken{LetGo: func() { rr.mu.Lock(); defer rr.mu.Unlock(); rr.letGo = append(rr.letGo, s.ID) }}
+		} else if err != nil {
+			return run.Run{}, err
+		}
+		return r, nil
 	}
 	return r, rr.runs.Create(ctx, r)
 }
@@ -1263,6 +1278,7 @@ func TestTriggerASchedule(t *testing.T) {
 	f := newRunFixture(t)
 	f.putAgent("t1", "payouts")
 	sc := scheduleBody("morning")
+	sc.TimeZone = "Europe/Paris"
 	code, body := f.do("t1", "POST", "/schedules", sc)
 	f.want(201, code, body, "create schedule")
 
@@ -1276,8 +1292,8 @@ func TestTriggerASchedule(t *testing.T) {
 		t.Fatalf("background %v, executed in the request %d", f.background, len(f.runner.execs))
 	}
 	stored, err := f.runs.Get(ctx, "t1", body["id"].(string))
-	if err != nil || stored.Input != sc.Input {
-		t.Fatalf("stored %+v (%v), want the schedule's input", stored, err)
+	if err != nil || stored.Input != sc.Input || stored.Zone != "Europe/Paris" {
+		t.Fatalf("stored %+v (%v), want the schedule's input and zone", stored, err)
 	}
 	code, body = f.do("t1", "GET", "/schedules/morning/runs", nil)
 	f.want(200, code, body, "its runs")
@@ -1869,6 +1885,86 @@ func TestPausedRunsOfTheCallersTenantOnly(t *testing.T) {
 	f.want(400, code, body, "neither the service nor a requester")
 	code, body = f.do("t1", "GET", "/runs/paused?as=service&limit=101", nil)
 	f.want(400, code, body, "a bad limit")
+}
+
+// An account with more paused runs than a page holds is read to its end, page
+// by page, each run once: a step older than the 200 newest is found too, and a
+// run that goes on or is deleted between two pages moves none of the others.
+func TestPausedRunsAreReadToTheirEnd(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	f.putAgent("t1", "gone")
+	var made []run.Run // oldest first
+	for i := range 2*server.ActiveScanned + 3 {
+		tool, agent := "show", "payouts"
+		if i == 0 || i == server.ActiveScanned+7 {
+			tool = "your_step"
+		}
+		if i == 2*server.ActiveScanned+3-100 {
+			agent = "gone" // the last run of the first page of 100
+		}
+		r := run.New("t1", agent, "s1", run.ByOwner, "x", now.Add(time.Duration(i)*time.Second))
+		r.Status = run.Paused
+		r.Requirements = []run.Requirement{{CallID: "c1", Tool: tool, Operation: "op_" + r.ID, Exception: "ex_" + r.ID, Expires: now.Add(time.Hour)}}
+		if err := f.runs.Create(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, r)
+	}
+	// read is every page of the list, and how many there were.
+	read := func(query string, between func()) (ids []string, pages int) {
+		t.Helper()
+		for after := ""; ; {
+			code, body := f.do("t1", "GET", "/runs/paused?as=service"+query+"&after="+after, nil)
+			f.want(200, code, body, query)
+			for _, r := range body["runs"].([]any) {
+				ids = append(ids, r.(map[string]any)["id"].(string))
+			}
+			pages++
+			next, more := body["next"].(string)
+			if !more {
+				return ids, pages
+			}
+			if next == after || pages > len(made) {
+				t.Fatalf("page %d goes on from %q again", pages, next)
+			}
+			if after = next; between != nil {
+				between()
+				between = nil
+			}
+		}
+	}
+	want := func(keep func(i int) bool) (ids []string) {
+		for i, r := range slices.Backward(made) {
+			if keep(i) {
+				ids = append(ids, r.ID)
+			}
+		}
+		return ids
+	}
+	all := want(func(int) bool { return true })
+	if got, _ := read("", nil); !slices.Equal(got, all) {
+		t.Fatalf("%d runs in pages of 100, want all %d, each once, newest first", len(got), len(all))
+	}
+	if got, _ := read("&limit=7", nil); !slices.Equal(got, all) {
+		t.Fatalf("%d runs in pages of 7, want all %d", len(got), len(all))
+	}
+	steps := want(func(i int) bool { return i == 0 || i == server.ActiveScanned+7 })
+	if got, pages := read("&tool=your_step", nil); !slices.Equal(got, steps) || pages != 3 {
+		t.Fatalf("the steps: %v in %d pages, want %v in 3: one is the account's oldest", got, pages, steps)
+	}
+	// The run the first page ended at is deleted before the second is read.
+	if got, _ := read("", func() {
+		if err := f.runs.DeleteAgent(ctx, "t1", "gone"); err != nil {
+			t.Fatal(err)
+		}
+	}); !slices.Equal(got, all) {
+		t.Fatalf("%d runs with one deleted between two pages, want all %d", len(got), len(all))
+	}
+	for _, bad := range []string{"fil_nope", "12.", "-1.abc"} {
+		code, body := f.do("t1", "GET", "/runs/paused?as=service&after="+bad, nil)
+		f.want(400, code, body, "after="+bad)
+	}
 }
 
 // One run at a time per door thread: a door message to a session whose door
@@ -2518,6 +2614,7 @@ func TestTriggerAScheduleThatChecksFirst(t *testing.T) {
 	f := newRunFixture(t)
 	f.putAgent("t1", "payouts")
 	sc := scheduleBody("inbox")
+	sc.TimeZone = "Europe/Paris"
 	sc.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}
 	code, body := f.do("t1", "POST", "/schedules", sc)
 	f.want(201, code, body, "create schedule")
@@ -2537,8 +2634,8 @@ func TestTriggerAScheduleThatChecksFirst(t *testing.T) {
 		t.Fatalf("got %v, background %v", body, f.background)
 	}
 	stored, err := f.runs.Get(ctx, "t1", body["id"].(string))
-	if err != nil || !strings.HasPrefix(stored.Input, sc.Input) || !strings.Contains(stored.Input, `"id":"r1"`) {
-		t.Fatalf("stored %+v (%v), want the schedule's input with the item", stored, err)
+	if err != nil || !strings.HasPrefix(stored.Input, sc.Input) || !strings.Contains(stored.Input, `"id":"r1"`) || stored.Zone != "Europe/Paris" {
+		t.Fatalf("stored %+v (%v), want the schedule's input with the item, and its zone", stored, err)
 	}
 	if got, _ := f.server.Schedules.Store.Get(ctx, "t1", "inbox"); got.AppCheck == nil || got.AppCheck.Last != "100" {
 		t.Fatalf("cursor %+v", got.AppCheck)

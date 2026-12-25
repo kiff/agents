@@ -411,13 +411,12 @@ func (b *blocking) Turn(context.Context, Request, func(string)) (Reply, error) {
 	return Reply{Usage: Usage{InputTokens: 1_000_000}, PriceFactor: 1.1}, nil
 }
 
-// An account's share follows its plan as KIFF said it: the trial's small
-// one, a paying plan's balance with room to spare and never below the flat
+// An account's share follows its plan as KIFF said it: a paying plan's balance with room to spare and never below the flat
 // share, an unbounded account's ceiling, and the flat share when KIFF said
 // nothing it knows. None passes what every account but the reviewers' may
 // take of the day, and a reviewer has none.
 func TestAnAccountsShareFollowsItsPlan(t *testing.T) {
-	c := &DailyCap{MicroUSD: 500_000_000, AccountMicroUSD: 50_000_000, TrialMicroUSD: 3_000_000, MaxMicroUSD: 200_000_000,
+	c := &DailyCap{MicroUSD: 500_000_000, AccountMicroUSD: 50_000_000, MaxMicroUSD: 200_000_000,
 		ReservedMicroUSD: 100_000_000, Reserved: map[string]bool{"t-review": true}}
 	for _, x := range []struct {
 		tenant string
@@ -425,7 +424,7 @@ func TestAnAccountsShareFollowsItsPlan(t *testing.T) {
 		want   int64
 	}{
 		{"t1", Plan{}, 50_000_000},
-		{"t1", Plan{Kind: PlanNone}, 3_000_000},
+		{"t1", Plan{Kind: PlanNone}, 50_000_000},                                    // flat: KIFF holds what its runs may cost
 		{"t1", Plan{Kind: PlanSolo, PeriodMicroUSD: 10_000_000}, 50_000_000},        // the floor
 		{"t1", Plan{Kind: PlanSolo, PeriodMicroUSD: 80_000_000}, 108_000_000},       // 80 + 8 + 20
 		{"t1", Plan{Kind: PlanCompany, PeriodMicroUSD: 160_000_000}, 196_000_000},   // a Team at its limit
@@ -439,12 +438,9 @@ func TestAnAccountsShareFollowsItsPlan(t *testing.T) {
 			t.Errorf("%s %+v: share %d, want %d", x.tenant, x.plan, got, x.want)
 		}
 	}
-	c.MaxMicroUSD, c.TrialMicroUSD = 0, 0
+	c.MaxMicroUSD = 0
 	if got := c.Share("t1", Plan{Kind: PlanUnbounded}); got != 50_000_000 {
 		t.Errorf("unbounded with no ceiling set: %d, want the flat share", got)
-	}
-	if got := c.Share("t1", Plan{Kind: PlanNone}); got != 50_000_000 {
-		t.Errorf("the trial with no share set: %d, want the flat share", got)
 	}
 	c.AccountMicroUSD = 0
 	if got := c.Share("t1", Plan{Kind: PlanSolo, PeriodMicroUSD: 80_000_000}); got != 0 {
@@ -456,7 +452,7 @@ func TestAnAccountsShareFollowsItsPlan(t *testing.T) {
 // its plan, a reviewer's included, still within what every account but the
 // reviewers' may take of the day; every other account keeps its plan's.
 func TestAnAccountsOwnAmountReplacesItsPlansShare(t *testing.T) {
-	c := &DailyCap{MicroUSD: 500_000_000, AccountMicroUSD: 50_000_000, TrialMicroUSD: 3_000_000, MaxMicroUSD: 200_000_000,
+	c := &DailyCap{MicroUSD: 500_000_000, AccountMicroUSD: 50_000_000, MaxMicroUSD: 200_000_000,
 		ReservedMicroUSD: 100_000_000, Reserved: map[string]bool{"t-review": true},
 		TenantMicroUSD: map[string]int64{"t-pilot": 15_000_000, "t-review": 5_000_000, "t-big": 450_000_000}}
 	for _, x := range []struct {

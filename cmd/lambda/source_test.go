@@ -48,8 +48,6 @@ func TestTheBedrockBackupIsOffUnlessConfigured(t *testing.T) {
 		{"AGENTS_BEDROCK_DAILY_USD": "60", "AGENTS_BEDROCK_ACCOUNT_DAILY_USD": "61"},
 		{"AGENTS_BEDROCK_DAILY_USD": "60", "AGENTS_BEDROCK_RESERVED_TENANTS": "t-review", "AGENTS_BEDROCK_RESERVED_USD": "60"},
 		{"AGENTS_BEDROCK_DAILY_USD": "60", "AGENTS_BEDROCK_RESERVED_TENANTS": "t-review", "AGENTS_BEDROCK_RESERVED_USD": "0"},
-		{"AGENTS_BEDROCK_DAILY_USD": "60", "AGENTS_BEDROCK_TRIAL_DAILY_USD": "three"},
-		{"AGENTS_BEDROCK_DAILY_USD": "60", "AGENTS_BEDROCK_TRIAL_DAILY_USD": "61"},
 		{"AGENTS_BEDROCK_DAILY_USD": "60", "AGENTS_BEDROCK_UNBOUNDED_DAILY_USD": "0"},
 		{"AGENTS_BEDROCK_DAILY_USD": "60", "AGENTS_BEDROCK_RESERVED_TENANTS": "t-review", "AGENTS_BEDROCK_RESERVED_USD": "12",
 			"AGENTS_BEDROCK_UNBOUNDED_DAILY_USD": "49"},
@@ -65,7 +63,6 @@ func TestTheBedrockBackupIsOffUnlessConfigured(t *testing.T) {
 		{"AGENTS_BEDROCK_DAILY_USD": "NaN"},
 		{"AGENTS_BEDROCK_DAILY_USD": "+Inf"},
 		{"AGENTS_BEDROCK_DAILY_USD": "60", "AGENTS_BEDROCK_ACCOUNT_DAILY_USD": "NaN"},
-		{"AGENTS_BEDROCK_DAILY_USD": "60", "AGENTS_BEDROCK_TRIAL_DAILY_USD": "NaN"},
 		{"AGENTS_BEDROCK_DAILY_USD": "60", "AGENTS_BEDROCK_UNBOUNDED_DAILY_USD": "Infinity"},
 		{"AGENTS_BEDROCK_DAILY_USD": "60", "AGENTS_BEDROCK_RESERVED_TENANTS": "t-review", "AGENTS_BEDROCK_RESERVED_USD": "12",
 			"AGENTS_BEDROCK_TENANT_CAPS": "t-pilot=49"},
@@ -100,28 +97,23 @@ func TestTheSharesOfTheBackupsDay(t *testing.T) {
 	}
 }
 
-// The trial's share is $3 and an unbounded account's two fifths of the cap,
-// by default; set, they're taken as set. A cap too small for the trial's $3
-// takes its default down to what the others may take of the day.
-func TestTheTrialsAndAnUnboundedAccountsShares(t *testing.T) {
+// An unbounded account's share is two fifths of the cap by default; set, it's
+// taken as set.
+func TestAnUnboundedAccountsShare(t *testing.T) {
 	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
 	sc, err := sourceConfigFrom(env(map[string]string{"AGENTS_MODEL_SOURCE": "bedrock", "AGENTS_BEDROCK_DAILY_USD": "500",
 		"AGENTS_BEDROCK_ACCOUNT_DAILY_USD": "50", "AGENTS_BEDROCK_RESERVED_TENANTS": "t-review"}))
-	if err != nil || sc.TrialMicro != 3_000_000 || sc.UnboundedMicro != 200_000_000 {
+	if err != nil || sc.UnboundedMicro != 200_000_000 {
 		t.Fatalf("defaults %+v, %v", sc, err)
 	}
 	s := sourced(&keyedModel{}, sc, aws.Config{Region: "eu-west-1"}, memory.NewUsage(), nil).(*model.Sourced)
-	if c := s.Cap; c.TrialMicroUSD != 3_000_000 || c.MaxMicroUSD != 200_000_000 {
+	if c := s.Cap; c.MaxMicroUSD != 200_000_000 {
 		t.Fatalf("the cap %+v", c)
 	}
 	sc, err = sourceConfigFrom(env(map[string]string{"AGENTS_MODEL_SOURCE": "bedrock", "AGENTS_BEDROCK_DAILY_USD": "500",
-		"AGENTS_BEDROCK_TRIAL_DAILY_USD": "2.5", "AGENTS_BEDROCK_UNBOUNDED_DAILY_USD": "300"}))
-	if err != nil || sc.TrialMicro != 2_500_000 || sc.UnboundedMicro != 300_000_000 {
+		"AGENTS_BEDROCK_UNBOUNDED_DAILY_USD": "300"}))
+	if err != nil || sc.UnboundedMicro != 300_000_000 {
 		t.Fatalf("set %+v, %v", sc, err)
-	}
-	sc, err = sourceConfigFrom(env(map[string]string{"AGENTS_BEDROCK_FALLBACK": "on", "AGENTS_BEDROCK_DAILY_USD": "2.50"}))
-	if err != nil || sc.TrialMicro != 2_500_000 {
-		t.Fatalf("a small cap %+v, %v", sc, err)
 	}
 }
 

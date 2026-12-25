@@ -27,6 +27,7 @@ import (
 //	                                       started (a run with a Source only)
 //	due   pk=W               sk=due|key    a run the sweep must look at, by when
 //	hold  pk=H|tenant|exception  sk=M      the run that held that call (ByHold)
+//	chat  pk=CR|tenant|session  sk=M       the run its person's last message started (ChatRun)
 //
 // The paused turn is cut into parts because what tools returned can be bigger
 // than one item holds; the parts are written in the same transaction as the
@@ -272,6 +273,39 @@ func (rs *Runs) dueItem(r run.Run) map[string]types.AttributeValue {
 }
 
 func (rs *Runs) Create(ctx context.Context, r run.Run) error {
+	return rs.create(ctx, r, nil)
+}
+
+// chatKept is how long a chat's item outlives the message that wrote it: longer than any run is at work, since past its
+// run's end it says nothing.
+const chatKept = 7 * 24 * time.Hour
+
+func chatRunKey(tenant, session string) map[string]types.AttributeValue {
+	return pkey(key("CR", tenant, session), metaSK)
+}
+
+func (rs *Runs) CreateInChat(ctx context.Context, r run.Run, was string) error {
+	item := chatRunKey(r.Tenant, r.Session)
+	item["id"] = s(r.ID)
+	put := &types.Put{TableName: &rs.table, Item: withTTL(item, n(r.Created.Add(chatKept).Unix())), ConditionExpression: aws.String("attribute_not_exists(pk)")}
+	if was != "" {
+		put.ConditionExpression = aws.String("#id = :was")
+		put.ExpressionAttributeNames = map[string]string{"#id": "id"}
+		put.ExpressionAttributeValues = map[string]types.AttributeValue{":was": s(was)}
+	}
+	return rs.create(ctx, r, &types.TransactWriteItem{Put: put})
+}
+
+func (rs *Runs) ChatRun(ctx context.Context, tenant, session string) (string, error) {
+	out, err := rs.db.GetItem(ctx, &ddb.GetItemInput{TableName: &rs.table, Key: chatRunKey(tenant, session), ConsistentRead: aws.Bool(true)})
+	if err != nil {
+		return "", err
+	}
+	return getS(out.Item, "id"), nil
+}
+
+// create stores r, with chat in the same write when it is a person's message (CreateInChat).
+func (rs *Runs) create(ctx context.Context, r run.Run, chat *types.TransactWriteItem) error {
 	st, err := storedOf(r)
 	if err != nil {
 		return err
@@ -287,10 +321,28 @@ func (rs *Runs) Create(ctx context.Context, r run.Run) error {
 	if r.Active() {
 		items = append(items, rs.put(activeKey(r), ""))
 	}
+	if chat != nil {
+		items = append(items, *chat)
+	}
 	_, err = rs.db.TransactWriteItems(ctx, &ddb.TransactWriteItemsInput{TransactItems: items})
 	var cancelled *types.TransactionCanceledException
-	if errors.As(err, &cancelled) && len(cancelled.CancellationReasons) > 0 && aws.ToString(cancelled.CancellationReasons[0].Code) == "ConditionalCheckFailed" {
+	if !errors.As(err, &cancelled) {
+		return err
+	}
+	// The run's own condition is the first item's, the chat's the last's. Two such writes at once can also cancel each other
+	// as a conflict: the caller reads the chat again either way.
+	why := func(i int) string {
+		if i < 0 || i >= len(cancelled.CancellationReasons) {
+			return ""
+		}
+		return aws.ToString(cancelled.CancellationReasons[i].Code)
+	}
+	last := why(len(items) - 1)
+	switch {
+	case why(0) == "ConditionalCheckFailed":
 		return run.ErrExists
+	case chat != nil && (last == "ConditionalCheckFailed" || last == "TransactionConflict"):
+		return run.ErrChatRun
 	}
 	return err
 }
@@ -564,18 +616,31 @@ func (rs *Runs) ListPaused(ctx context.Context, limit int) ([]run.Run, error) {
 }
 
 // ListTenantPaused leaves out the runs' paused turns: Get has them.
-func (rs *Runs) ListTenantPaused(ctx context.Context, tenant string, limit int) ([]run.Run, error) {
-	return rs.list(ctx, tenant, tenantPausedPK(tenant), limit)
+func (rs *Runs) ListTenantPaused(ctx context.Context, tenant string, after run.Mark, limit int) ([]run.Run, error) {
+	below := ""
+	if after != (run.Mark{}) {
+		below = allSK(run.Run{Tenant: tenant, ID: after.ID, Created: after.Created})
+	}
+	return rs.listBelow(ctx, tenant, tenantPausedPK(tenant), below, limit)
 }
 
 // list reads runs in a list partition, newest first: the tenant's, or with
 // no tenant, an operators' list across tenants.
 func (rs *Runs) list(ctx context.Context, tenant, pk string, limit int) ([]run.Run, error) {
+	return rs.listBelow(ctx, tenant, pk, "", limit)
+}
+
+// listBelow is list for the runs under the sort key below, or all of them with none.
+func (rs *Runs) listBelow(ctx context.Context, tenant, pk, below string, limit int) ([]run.Run, error) {
 	var out []run.Run
 	in := &ddb.QueryInput{
 		KeyConditionExpression:    aws.String("pk = :pk"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{":pk": s(pk)},
 		ScanIndexForward:          aws.Bool(false),
+	}
+	if below != "" {
+		in.KeyConditionExpression = aws.String("pk = :pk AND sk < :below")
+		in.ExpressionAttributeValues[":below"] = s(below)
 	}
 	if limit > 0 {
 		in.Limit = aws.Int32(int32(min(limit, 100)))
@@ -731,7 +796,16 @@ func (rs *Runs) removeAt(ctx context.Context, r run.Run) error {
 			items = append(items, rs.del(k))
 		}
 	}
-	_, err = rs.db.TransactWriteItems(ctx, &ddb.TransactWriteItemsInput{TransactItems: items})
+	if _, err = rs.db.TransactWriteItems(ctx, &ddb.TransactWriteItemsInput{TransactItems: items}); err != nil {
+		return err
+	}
+	// Its chat's item goes with it, if it still names this run: a later message's stays.
+	_, err = rs.db.DeleteItem(ctx, &ddb.DeleteItemInput{TableName: &rs.table, Key: chatRunKey(r.Tenant, r.Session), ConditionExpression: aws.String("#id = :id"),
+		ExpressionAttributeNames: map[string]string{"#id": "id"}, ExpressionAttributeValues: map[string]types.AttributeValue{":id": s(r.ID)}})
+	var other *types.ConditionalCheckFailedException
+	if errors.As(err, &other) {
+		return nil
+	}
 	return err
 }
 

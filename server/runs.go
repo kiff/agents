@@ -21,6 +21,7 @@ import (
 	"github.com/kiff/agents/schedule"
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool/show"
+	"github.com/kiff/cloud/contract"
 )
 
 // MaxInput bounds what a run is asked, in bytes.
@@ -102,6 +103,10 @@ type Start struct {
 	// Requester is who asked (run.Run.Requester): a new session is theirs,
 	// and an existing one must be theirs, or have no owner.
 	Requester run.Requester
+	// Zone is the time zone of the schedule that fired (run.Run.Zone).
+	Zone string
+	// OnePerson is whether the account is one person's own (run.Run.OnePerson).
+	OnePerson bool
 	// Grant is the account's run grant the requester came from (run.Run.Grant).
 	Grant string
 	Input string
@@ -115,6 +120,9 @@ type Start struct {
 	// Said is the requester's own words in Input as tafs cloud's masker leaves them (run.Run.Said): kept only
 	// when the requester is a member.
 	Said string
+	// DeliverTo is the one address the requester keeps for what they buy (run.Run.DeliverTo): kept only when the
+	// requester is a member.
+	DeliverTo *contract.CardAddress
 	// AsideTools names the only tools a run with an Aside is offered (run.Run.AsideTools): required with
 	// one, and none at all is a turn that only answers.
 	AsideTools []string
@@ -146,6 +154,10 @@ type Start struct {
 	// After is the thread's run still at work when this one came: it waits
 	// for it (run.Run.After), one run at a time per thread.
 	After string
+	// InChat makes it the chat's one run of its person at work (run.Runs' CreateInChat), only while the chat's is still
+	// ChatRun: *ChatTaken, or run.ErrChatRun with no ID, when another message was first.
+	InChat  bool
+	ChatRun string
 	// Only limits the session this run opens (session.Only): only with no
 	// Session. Never applied to a session that exists.
 	Only *session.Only
@@ -155,6 +167,13 @@ type Start struct {
 	Follows string
 }
 
+// ChatTaken is a named start refused because another message of the chat was first (run.ErrChatRun). KIFF may hold money
+// under the start's name: LetGo frees it, once the message went into the other run and this one never comes.
+type ChatTaken struct{ LetGo func() }
+
+func (*ChatTaken) Error() string { return run.ErrChatRun.Error() }
+func (*ChatTaken) Unwrap() error { return run.ErrChatRun }
+
 // runView is a run as the API shows it: no paused turn (it holds what tools
 // returned, and exists only to continue the run) and no claim.
 type runView struct {
@@ -162,7 +181,10 @@ type runView struct {
 	Agent   string `json:"agent"`
 	Session string `json:"session"`
 	// After is the thread's run it waits for: it starts once that one is done.
-	After     string        `json:"after,omitempty"`
+	After string `json:"after,omitempty"`
+	// Joined answers a message (startBody.Joins) that went into this run, at work in the chat already: it reads it before
+	// its next step (Steering), and one it hasn't read when it ends is the caller's to send as the next message.
+	Joined    bool          `json:"joined,omitempty"`
 	Trigger   run.Trigger   `json:"trigger"`
 	Source    string        `json:"source,omitempty"`
 	Requester run.Requester `json:"requester,omitzero"`
@@ -177,9 +199,12 @@ type runView struct {
 	Follows string     `json:"follows,omitempty"`
 	Status  run.Status `json:"status"`
 	Stop    string     `json:"stop,omitempty"`
-	Refusal string     `json:"refusal,omitempty"`
-	Output  string     `json:"output,omitempty"`
-	Error   string     `json:"error,omitempty"`
+	// StopWhy is "allowance_share" or "allowance_used" where cost_cap was what KIFF
+	// held for the run, one of Coach's at KIFF's own cost (run.Run.StopWhy).
+	StopWhy string `json:"stop_why,omitempty"`
+	Refusal string `json:"refusal,omitempty"`
+	Output  string `json:"output,omitempty"`
+	Error   string `json:"error,omitempty"`
 	// Code is Error's code when a client may treat it apart
 	// (run.ErrorCode): "ai_unavailable", "ai_limit_account" or
 	// "ai_limit_service".
@@ -230,7 +255,7 @@ func (s *Server) viewRun(r run.Run) runView { return viewRunAt(r, s.now()) }
 
 func viewRunAt(r run.Run, now time.Time) runView {
 	w := r.WorkAt(now)
-	return runView{State: w.State, Reason: w.Reason, Try: w.Try, Of: w.Of, NextAt: w.NextAt, ID: r.ID, Agent: r.Agent, Session: r.Session, After: r.After, Trigger: r.Trigger, Source: r.Source, Outcome: r.Outcome, Requester: r.Requester, NewSession: r.NewSession, Follows: r.Follows, Status: r.Status, Stop: r.Stop, Refusal: r.Refusal,
+	return runView{State: w.State, Reason: w.Reason, Try: w.Try, Of: w.Of, NextAt: w.NextAt, ID: r.ID, Agent: r.Agent, Session: r.Session, After: r.After, Trigger: r.Trigger, Source: r.Source, Outcome: r.Outcome, Requester: r.Requester, NewSession: r.NewSession, Follows: r.Follows, Status: r.Status, Stop: r.Stop, StopWhy: r.StopWhy, Refusal: r.Refusal,
 		Output: r.Output, Error: r.Error, Code: run.ErrorCode(r.Error), ResetsAt: run.ResetsAt(r), Cost: r.Cost, Turns: r.Turns, Requirements: r.Requirements, Done: r.Done, Withheld: r.Withheld, Sent: r.Sent, Tally: r.Tally,
 		CancelRequested: r.Cancel && !r.Status.Final(), Steering: r.Steering, AgentVersion: r.AgentVersion, Draft: r.Draft,
 		Created: r.Created, Updated: r.Updated}
@@ -390,10 +415,14 @@ func (s *Server) runByKey(ctx context.Context, c Caller, r *http.Request) (int, 
 }
 
 // pausedRuns lists the caller tenant's PAUSED runs across its agents, newest
-// first, from the tenant's own paused list: one read for a whole account,
-// whatever its agents' histories (tafs cloud's sweep of the steps handed to
-// owners). ?tool= keeps the runs waiting on a call of that tool. Read as the
-// service or as one requester, as an agent's runs are.
+// first, from the tenant's own paused list, whatever its agents' histories
+// (tafs cloud's sweep of the steps handed to owners). ?tool= keeps the runs
+// waiting on a call of that tool. Read as the service or as one requester, as
+// an agent's runs are.
+//
+// A page is what one read of the list holds (ActiveScanned) and at most limit.
+// "next" says the list goes on, with a page that has few runs or none too: the
+// caller asks again with after=<next> until none comes back.
 func (s *Server) pausedRuns(ctx context.Context, c Caller, r *http.Request) (int, any, error) {
 	limit := 100
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -407,21 +436,34 @@ func (s *Server) pausedRuns(ctx context.Context, c Caller, r *http.Request) (int
 	if err != nil {
 		return 0, nil, err
 	}
+	after, ok := run.ParseMark(r.URL.Query().Get("after"))
+	if !ok {
+		return 0, nil, bad("after is the next a page of this list ended with")
+	}
 	tool := r.URL.Query().Get("tool")
-	runs, err := s.Runs.ListTenantPaused(ctx, c.Tenant, ActiveScanned)
+	runs, err := s.Runs.ListTenantPaused(ctx, c.Tenant, after, ActiveScanned)
 	if err != nil {
 		return 0, nil, err
 	}
-	out := []runView{}
-	for _, rn := range runs {
+	out := struct {
+		Runs []runView `json:"runs"`
+		Next string    `json:"next,omitempty"`
+	}{Runs: []runView{}}
+	if len(runs) == ActiveScanned {
+		out.Next = run.MarkOf(runs[len(runs)-1]).String()
+	}
+	for i, rn := range runs {
 		if rn.Tenant != c.Tenant || !readBy(rn, q) || tool != "" && !waitsOn(rn, tool) {
 			continue
 		}
-		if out = append(out, s.viewRun(rn)); len(out) == limit {
+		if out.Runs = append(out.Runs, s.viewRun(rn)); len(out.Runs) == limit {
+			if i < len(runs)-1 {
+				out.Next = run.MarkOf(rn).String()
+			}
 			break
 		}
 	}
-	return http.StatusOK, map[string]any{"runs": out}, nil
+	return http.StatusOK, out, nil
 }
 
 // waitsOn is whether a paused run waits on a call of tool.
@@ -816,6 +858,12 @@ type startBody struct {
 	// they typed, masked, never what tafs cloud adds around it. Kept only on a member's run, and ignored on
 	// any other; at most MaxSaid bytes.
 	Said string `json:"said,omitempty"`
+	// DeliverTo is the one address the person keeps for what they buy, as tafs cloud reads it from their settings
+	// (run.Run.DeliverTo). Kept only on a member's run, and ignored on any other. KIFF reads the address on the Card it
+	// goes on, and refuses one it can't take.
+	DeliverTo *contract.CardAddress `json:"deliver_to,omitempty"`
+	// OnePerson is whether the account is one person's own (run.Run.OnePerson): with a member's message alone.
+	OnePerson bool `json:"one_person,omitempty"`
 	// AsideTools names the only tools the run is offered while it reads Aside, by the name the model sees:
 	// required with aside ([] is none), refused without one. The page can steer a call as any input can,
 	// so the sender says which tools a page may lead to, and a sender that forgets is refused rather than
@@ -826,6 +874,9 @@ type startBody struct {
 	NoTools    bool   `json:"no_tools,omitempty"`
 	SessionID  string `json:"session_id,omitempty"`
 	Background bool   `json:"background,omitempty"`
+	// Joins says that the caller knows an answer that joined (runView.Joined). A chat then has one run of its person at
+	// work: their message goes into the one there is, or, where it can't, waits for it. Only a member's own message.
+	Joins bool `json:"joins,omitempty"`
 	// AI counts the run's cost toward its account's AI fair use, and refuses
 	// to start it past the bound (kiff/tafs#193). Nil: not counted.
 	AI *aiBody `json:"ai,omitempty"`
@@ -1148,6 +1199,17 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
+		if !ok && body.Joins {
+			// Or after it went into the run at work then, though another has come since (inChat).
+			if rn, ok, err = s.joinedBefore(ctx, c.Tenant, id, body.SessionID, body.DedupKey, body.Input, q); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			if ok {
+				s.answerJoined(w, r, c, rn, body.Background)
+				return
+			}
+		}
 		if ok {
 			var was show.Answered
 			_ = json.Unmarshal(card.Result, &was)
@@ -1248,7 +1310,8 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	if q.Kind == run.ByMember {
 		// A door's, a manager's or another agent's run has no words that count as the person's: a said sent
 		// with one is ignored.
-		st.Said = body.Said
+		st.Said, st.DeliverTo = body.Said, body.DeliverTo
+		st.OnePerson = body.OnePerson
 	}
 	if len(st.Skills) > 0 {
 		// The session's skills are the definition's, by name and version:
@@ -1281,14 +1344,23 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	}
 	// One run at a time per door thread: a door's message to a session whose
 	// door run is still at work waits for it, and they run in the order they
-	// came. A person's own message isn't queued: it steers or answers.
+	// came. A person's own message goes into their run at work (inChat).
 	if body.SessionID != "" && q.Kind != run.ByMember && body.Source != "" {
 		if st.After, err = s.threadAtWork(ctx, c.Tenant, body.SessionID, body.Source); err != nil {
 			s.fail(w, r, err)
 			return
 		}
 	}
-	rn, err := s.start(ctx, st)
+	var rn run.Run
+	if body.Joins && q.Kind == run.ByMember {
+		var joined bool
+		if rn, joined, err = s.inChat(ctx, st, body.DedupKey); joined {
+			s.answerJoined(w, r, c, rn, body.Background)
+			return
+		}
+	} else {
+		rn, err = s.start(ctx, st)
+	}
 	if errors.Is(err, run.ErrExists) && !body.Background {
 		// Sent twice at once, streamed: the other send started it.
 		s.repeatStream(w, r, c, rn, body.Input, q)
@@ -1301,6 +1373,12 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if rn.After != "" && body.Joins && !body.Background {
+		sse := newStream(w)
+		sse.send("run", s.viewRun(rn))
+		s.follow(r, sse, c, rn, 0)
 		return
 	}
 	if rn.After != "" {
@@ -1510,6 +1588,9 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answered.AnsweredBy = body.AnsweredBy
+	if shown.Type == "result" {
+		answered.Plan = s.planLeft(ctx, c.Tenant, rn)
+	}
 	result, _ := json.Marshal(answered)
 	next, err := run.AnswerCard(ctx, s.Runs, c.Tenant, rn.ID, card.CallID, result, s.now())
 	switch {
@@ -1525,6 +1606,27 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.goOn(w, r, c, next, body.Background)
+}
+
+// planLeft says which steps of the plan shown last in rn's chat aren't finished (show.Unfinished). A chat that can't be read
+// says nothing: the result is answered all the same.
+func (s *Server) planLeft(ctx context.Context, tenant string, rn run.Run) string {
+	_, events, err := s.Sessions.Read(ctx, tenant, rn.Session)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.WarnContext(ctx, "plan not read for a result", "run", rn.ID, logsafe.Attr(err))
+		}
+		return ""
+	}
+	for _, e := range slices.Backward(events) {
+		var c struct {
+			Type string `json:"type"`
+		}
+		if e.Kind == session.Component && json.Unmarshal(e.Body, &c) == nil && c.Type == "steps" {
+			return show.Unfinished(e.Body)
+		}
+	}
+	return ""
 }
 
 // requesterAccess answers what the person who asked for the run may do now,
@@ -1938,7 +2040,7 @@ func (s *Server) triggerSchedule(ctx context.Context, c Caller, r *http.Request)
 		// check that couldn't read says why, for whoever drafted it to fix.
 		var rn run.Run
 		outcome, err := s.Schedules.TriggerNow(ctx, c.Tenant, id, runID, func(ctx context.Context, f schedule.Firing) error {
-			r, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: f.Input, ID: f.Key(), Notify: notify})
+			r, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: f.Input, Zone: f.Zone, ID: f.Key(), Notify: notify})
 			if runID != "" && (err == nil || errors.Is(err, run.ErrExists)) {
 				return nil // handed on below, once its items are kept as handed over
 			}
@@ -1965,7 +2067,7 @@ func (s *Server) triggerSchedule(ctx context.Context, c Caller, r *http.Request)
 		}
 		return http.StatusOK, map[string]any{"outcome": outcome}, nil
 	}
-	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: sc.Input, ID: runID, Notify: notify})
+	rn, err := s.start(ctx, Start{Tenant: c.Tenant, Agent: sc.Agent, Trigger: run.BySchedule, Source: id, Input: sc.Input, Zone: sc.TimeZone, ID: runID, Notify: notify})
 	if runID != "" && (err == nil || errors.Is(err, run.ErrExists)) {
 		return s.handOn(ctx, rn)
 	}
@@ -2181,16 +2283,27 @@ func (s *Server) scheduleFirings(ctx context.Context, c Caller, r *http.Request)
 // CreditsRefusal refuses a run KIFF's balance doesn't allow: the account's
 // tafs wait for credits, and no new run starts until they go on; a run
 // already going finishes. Why is KIFF's code (credits_used_up,
-// limit_reached or no_plan), which the 409 carries.
-type CreditsRefusal struct{ Why string }
+// limit_reached, no_plan or making_paused), which the 409 carries. making_paused
+// is Coach's alone, and about neither credits nor a plan: KIFF pays for making a
+// taf up to a day's ceiling, and it goes on the next day. Running, beside it, says
+// other runs hold what's left of the day: a short wait may be enough.
+type CreditsRefusal struct {
+	Why     string
+	Running bool
+}
 
 func (e *CreditsRefusal) Error() string {
+	if e.Why == makingPaused {
+		return e.Why + ": the day's ceiling for making tafs is reached; Coach goes on the next day (UTC)"
+	}
 	return e.Why + ": the account's tafs wait for credits; no new run starts until they go on"
 }
 
 // creditsCodes are the codes a credits refusal carries; any other KIFF
 // sends reads as credits_used_up's kind: waiting.
-var creditsCodes = []string{"credits_used_up", "limit_reached", "no_plan"}
+var creditsCodes = []string{"credits_used_up", "limit_reached", "no_plan", makingPaused}
+
+const makingPaused = "making_paused"
 
 // getAIUsage answers the period's spend.
 func (s *Server) getAIUsage(ctx context.Context, c Caller, r *http.Request) (int, any, error) {

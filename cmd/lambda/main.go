@@ -121,6 +121,7 @@ import (
 	"github.com/kiff/agents/tool/outcome"
 	"github.com/kiff/agents/tool/planque"
 	"github.com/kiff/agents/tool/result"
+	"github.com/kiff/agents/tool/workout"
 )
 
 func main() {
@@ -326,7 +327,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 			return warm.Tools(ctx, gateway, tenant, agent, key)
 		},
 		Own: func(tenant, agent string, version int) []tool.Tool {
-			return []tool.Tool{toolmemory.New(store, tenant, agent, version)}
+			return []tool.Tool{toolmemory.New(store, tenant, agent, version), workout.New()}
 		},
 		Drafts: draftTool(claims),
 		// A taf hands its owner a step it may never take, with its own key.
@@ -338,7 +339,8 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	}, Collect: kiff.Collect, Settle: kiff.Settle, Usage: use, Days: dynamodb.NewDays(db, table), Log: log,
 		// Before each new run, KIFF's balance, with the agent's own key: an
 		// allowed answer is kept a minute per agent, a refusal never.
-		Allowance: kiff.AllowanceChecker(agents, keys, runHTTP(allowanceTimeout), kiffAPI, nil)}
+		Allowance: kiff.AllowanceChecker(agents, keys, runHTTP(allowanceTimeout), kiffAPI, nil),
+		Unstarted: runs.Report}
 	// What a chat keeps of its reads for its next messages, sealed under the
 	// tenant's own key (#172): off unless set, so nothing is kept by default.
 	var sealingRecords *dynamodb.SealingKeys

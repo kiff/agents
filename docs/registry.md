@@ -61,11 +61,17 @@ of its eight kinds):
   its hold, then again with its result when its run goes on, and a replay reads
   that result in its place; a card's answer is the person's own and isn't traced.
 - Kinds a `keep` leaves out take another kind's rule (`session.Defaulted`):
-  `component`, `trial_write`, `call_ref`, `summary`, `called`, `answered` and
-  `own_refused` are kept like `agent_message`. `own_refused` is a call to the
+  `component`, `trial_write`, `call_ref`, `summary`, `called`, `answered`,
+  `own_refused` and `worked_out` are kept like `agent_message`. `worked_out` is
+  what `work_out` added up: each amount and currency as the agent gave it, and
+  the answer, without what each figure is of. `own_refused` is a call to the
   agent's own tool (a card, a note) that the tool refused, with the start of
   its input (512 bytes, which can hold the owner's words, as a card does) and
-  the tool's reason.
+  the tool's reason. Where a service outside the agent answered no (planque, to
+  a connection), the chat's later messages read it, as they read a `called`.
+- An `agent_message` written in a turn that also called tools says so,
+  `before_calls: true`: a note of the agent's as it works, not a message to
+  its person. The calls themselves are gone once the run ends.
 
 - `price` is per million tokens, in millionths of a dollar. With both cache
   prices set, every turn uses the prompt cache; without them it doesn't, so
@@ -108,8 +114,11 @@ of its eight kinds):
   and for whom, whatever the model wrote (Eval 42193895936; AI Act Art.
   50(1)).
   - **It goes first, in each part:** at the top of each of `fields` (dotted
-    paths) the call carries as text, or as the first field when the call
-    carries its parent and none of them. `fallback` (dotted paths, such as a
+    paths, a list's with `[]`, such as `content[].value`: each of its items) the call carries as text, or as the first field when the call
+    carries its parent and none of them. That last only when
+    the tool's own input schema has that field or takes words elsewhere: a
+    payment that takes an amount alone carries no line, and a field a tool
+    doesn't take is refused by KIFF. `fallback` (dotted paths, such as a
     mail's `subject`) takes it only when the call carries none of `fields` and
     no parent for the first: then each fallback the call carries as text starts
     with the line and a space, since a subject is one line. With a body there,
@@ -160,17 +169,12 @@ of its eight kinds):
   over is, and the chat's history records it answered (`agent.RepliedLine`).
   Unanswered by then, the run stops, CANCELLED, saying it stopped waiting,
   and collects nothing it waited on beside it. It's never an approval.
-- `wording` (optional, with `show`): rules on what the agent's cards may say,
-  as data: `[{patterns, unless_next?, fix}]`. Each pattern is RE2, matched
-  without case on whole words, an edge being anything but a letter or a digit
-  in any script (`show.Claim`). A pattern's first group, when it has one, is the
-  word after the phrase: one of `unless_next` lets that match through, as
-  "read only the new rows" names the job, not a sign-in's access. `show` refuses
-  a card whose own words match (title, text, yes, no, note, steps, options,
-  questions and theirs) with the rule's `fix`, so the agent redraws it, and it's
-  never recorded or drawn. At most 32 rules of 32 patterns. Coach's come from
-  kiff/tafs (`contracts/coach-wording.json`), and the Eval's plan gate reads the
-  same rules from the setup definition.
+- `wording` (optional): claims the agent may make only once its run did them, as data:
+  `[{patterns, unless_done, instead?, fix}]`. A message that says one ("I've noted it") with none of the calls
+  `unless_done` names (`memory:write`) gone through in the same run goes back to the agent with `fix`, twice at most;
+  then its sentence is said as `instead`. Each pattern is RE2, matched without case on whole words (`show.Claim`). At
+  most 32 rules of 32 patterns. A rule with no `unless_done` is a list of phrases and no more: it's read and left
+  aside, since no list of words decides what a person is shown.
 - `credit` (optional): `{line, after, in: [{tool, fields}]}`, checked as
   `disclose` is and kept, and **never put in a call**. Since 7 Nov no message
   carries a credit line ("Built with tafs."), on WhatsApp, SMS or email: the

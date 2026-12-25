@@ -391,6 +391,20 @@ func TestARepeatedFiringRunsWhatTheFirstLeftPending(t *testing.T) {
 	}
 }
 
+// The run a firing starts keeps the schedule's zone, which is where its person's hours are.
+func TestAFiringsRunKeepsItsZone(t *testing.T) {
+	f, _, agents, runs := newFunctionWith(t, &replies{next: []model.Reply{answer("Payouts are reconciled.")}}, &invocations{})
+	_ = agents.Put(ctx, registrytest.Definition("t1", "payouts"))
+	fi := schedule.Firing{Tenant: "t1", Schedule: "morning", Agent: "payouts", Input: "Reconcile payouts.", Zone: "Europe/Paris",
+		Due: time.Date(2026, 10, 19, 7, 0, 0, 0, time.UTC)}
+	if err := f.fire(ctx, fi); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := runs.Get(ctx, "t1", fi.Key()); err != nil || r.Zone != "Europe/Paris" {
+		t.Fatalf("got the zone %q (%v)", r.Zone, err)
+	}
+}
+
 // A firing whose run the model refused at its first call (no reply left
 // here, for want of credits there) did nothing: fire says so, and so does a
 // repeated delivery, so the schedule uses up nothing it handed over. A run
@@ -654,7 +668,7 @@ func TestAFiringWhileTheTafsWaitIsSkipped(t *testing.T) {
 	fi := schedule.Firing{Tenant: "t1", Schedule: "morning", Agent: "payouts", Input: "Reconcile payouts.",
 		Due: time.Date(2026, 10, 19, 7, 0, 0, 0, time.UTC)}
 	rn := f.runner.(*runner.Runner)
-	rn.Allowance = func(context.Context, string, string) (bool, string, model.Plan, error) {
+	rn.Allowance = func(context.Context, string, string, string) (bool, string, model.Plan, error) {
 		return false, "credits_used_up", model.Plan{}, nil
 	}
 	var credits *schedule.CreditsError
@@ -664,7 +678,7 @@ func TestAFiringWhileTheTafsWaitIsSkipped(t *testing.T) {
 	if _, err := runs.Get(ctx, "t1", fi.Key()); !errors.Is(err, run.ErrNotFound) {
 		t.Fatalf("a refused firing stored a run: %v", err)
 	}
-	rn.Allowance = func(context.Context, string, string) (bool, string, model.Plan, error) {
+	rn.Allowance = func(context.Context, string, string, string) (bool, string, model.Plan, error) {
 		return false, "", model.Plan{}, errors.New("down")
 	}
 	if err := f.fire(ctx, fi); err == nil || errors.As(err, &credits) {

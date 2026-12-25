@@ -159,7 +159,7 @@ func TestEnrolNamesAnHTTPSPlanqueAndProductionOnlyByName(t *testing.T) {
 }
 
 // The enrol job runs on a person's dispatch alone, with no inputs (an input shows on the run's page), in the test
-// environment, never while an Eval runs and never in the Eval's concurrency group. The connector key comes only from
+// environment, in a concurrency group of its own. The connector key comes only from
 // the test environment's secret, on a pipe into -enrol, and the session and both keys only from that environment's
 // own secrets.
 func TestTheEnrolJobTakesTheKeyFromASecretOnAPipe(t *testing.T) {
@@ -172,7 +172,6 @@ func TestTheEnrolJobTakesTheKeyFromASecretOnAPipe(t *testing.T) {
 		"on:\n  workflow_dispatch:\n\npermissions:",
 		"    environment: test\n",
 		"concurrency:\n  group: e2e-enrol\n",
-		"--workflow eval.yml",
 		"          ENROL_KEY: ${{ secrets.TEST_E2E_ENROL_KEY }}\n",
 		"          E2E_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}\n",
 		"          E2E_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}\n",

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// A check that names the wrong list says where the answer's lists are, as key
+// A check that names the wrong list, in an answer that has more than one or none, says where the answer's lists are, as key
 // paths only, so whoever drafted it fixes it without reading the answer
 // (Outlook's list is "value", 5 Dec 2026). Never a value.
 func TestAMisfitCheckNamesWhereTheListsAre(t *testing.T) {
@@ -16,16 +16,18 @@ func TestAMisfitCheckNamesWhereTheListsAre(t *testing.T) {
 		items, result, want string
 		reason              CheckReason
 	}{
-		{"emails", outlook, `has no list at "emails"; its lists are at "value"`, ReasonNotAList},
-		{"data.items", outlook, `has no "data.items"; its lists are at "value"`, ReasonNoItems},
-		{"value.items", `{"meta":{"page":1},"result":{"rows":[{"id":1}],"total":1}}`, `has no "value.items"; its lists are at "result.rows"`, ReasonNoItems},
+		{"emails", strings.Replace(outlook, `"value"`, `"sent":[{"id":"AAMk1"}],"value"`, 1), `has no list at "emails"; its lists are at "sent", "value"`, ReasonNotAList},
+		{"data.items", strings.Replace(outlook, `"value"`, `"sent":[{"id":"AAMk1"}],"value"`, 1), `has no "data.items"; its lists are at "sent", "value"`, ReasonNoItems},
+		// One list: it's the one, and what it lacks is said, both faults at once.
+		{"emails", outlook, `the check's items have no "created" field; those that hold a time are "receivedDateTime"`, ReasonNoCursor},
+		{"value.items", `{"meta":{"page":1},"result":{"rows":[{"id":1}],"total":1}}`, `the check's items have no "created" field`, ReasonNoCursor},
 		// Two lists and nothing else may be lists by name: the object is named, its keys aren't.
-		{"value.items", `{"meta":{"page":1},"result":{"rows":[{"id":1}],"tags":["a"]}}`, `has no "value.items"; its lists are at "result"`, ReasonNoItems},
+		{"value.items", `{"meta":{"page":1},"result":{"rows":[{"id":1}],"tags":[{"name":"a"}]}}`, `has no "value.items"; its lists are at "result"`, ReasonNoItems},
 		{"data", `{"data":"Order 1042 for ana@example.com","count":3}`, `has no list at "data"; the answer holds no list`, ReasonNotAList},
 		{"data", `{"data":{"x":1}}`, `has no list at "data"; the answer holds no list`, ReasonNotAList},
 	}
 	for _, c := range cases {
-		_, _, _, _, err := Check{Tool: "t", Items: c.items, Cursor: "id"}.batch("", c.result)
+		_, _, _, _, err := Check{Tool: "t", Items: c.items, Cursor: "created"}.batch("", c.result)
 		var ce *CheckError
 		if !errors.As(err, &ce) || ce.Reason != c.reason {
 			t.Fatalf("%s: err %v, want %s", c.items, err, c.reason)
@@ -48,7 +50,7 @@ func TestAMisfitCheckNamesWhereTheListsAre(t *testing.T) {
 // number, an id): it is never said. An object keyed by data is named itself, and
 // nothing under it is.
 func TestListsAtNamesAMapKeyedByDataByItsOwnKey(t *testing.T) {
-	result := `{"by_customer":{"Ana Lopez":[{"x":1}],"+33612345678":[1],"AAMk1":[2],"cus_Q1w2e3":[3]},` +
+	result := `{"by_customer":{"Ana Lopez":[{"x":1}],"+33612345678":[1],"AAMk1":[{"x":2}],"cus_Q1w2e3":[3]},` +
 		`"Ana Lopez":[1],"meta":{"page_items":[1]}}`
 	_, _, _, _, err := Check{Tool: "t", Items: "data.items", Cursor: "id"}.batch("", result)
 	var ce *CheckError
@@ -94,5 +96,44 @@ func TestListsAtNamesATopLevelOneWordKey(t *testing.T) {
 	got := listsAt(map[string]any{"by": map[string]any{"Ana": []any{1.0}, "Lopez": []any{2.0}}, "Carolina": []any{1.0}})
 	if got != `its lists are at "Carolina", "by"` {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// Where a check's list is was guessed before anybody saw an answer. When the answer has one list the check can read, that's
+// the one, wherever it is; when it could be more than one, none is picked.
+func TestACheckFindsTheOneListItCanRead(t *testing.T) {
+	const mail = `{"id":"AAMk1","subject":"School trip","receivedDateTime":"2026-12-05T14:00:00Z","attachments":[{"id":"a","receivedDateTime":"2026-12-05T14:00:00Z"}]}`
+	for name, c := range map[string]struct {
+		items, result string
+		n             int
+		reason        CheckReason
+	}{
+		"guessed another name":           {items: "emails", result: `{"value":[` + mail + `]}`, n: 1},
+		"Outlook's own answer":           {items: "emails", result: `{"@odata.context":"https://graph.example/$metadata#messages","value":[` + mail + `]}`, n: 1},
+		"lists by customer":              {items: "emails", result: `{"Ana Lopez":[` + mail + `],"Bo Smith":[` + mail + `]}`, reason: ReasonNotAList},
+		"guessed a path that isn't":      {items: "data.items", result: `{"data":{"response_data":{"value":[` + mail + `]}},"successful":true}`, n: 1},
+		"the answer itself is the list":  {items: "value", result: `[` + mail + `]`, n: 1},
+		"another list beside it":         {items: "emails", result: `{"value":[` + mail + `],"warnings":[{"code":"slow"}],"next":"p2"}`, n: 1},
+		"nothing there today":            {items: "emails", result: `{"value":[],"total":0}`},
+		"two lists it could read":        {items: "emails", result: `{"inbox":[` + mail + `],"sent":[` + mail + `],"page":1}`, reason: ReasonNotAList},
+		"two empty lists":                {items: "emails", result: `{"inbox":[],"warnings":[],"page":1}`, reason: ReasonNotAList},
+		"the one it names, among others": {items: "sent", result: `{"inbox":[` + mail + `],"sent":[],"page":1}`},
+	} {
+		_, next, n, _, err := Check{Tool: "t", Items: c.items, Cursor: "receivedDateTime", First: FirstAll}.batch("Work.", c.result)
+		var ce *CheckError
+		if c.reason != "" {
+			if !errors.As(err, &ce) || ce.Reason != c.reason {
+				t.Errorf("%s: %v, want %s", name, err, c.reason)
+			}
+			continue
+		}
+		if err != nil || n != c.n || next.Items != c.items {
+			t.Errorf("%s: %d items, items %q, %v; want %d", name, n, next.Items, err, c.n)
+		}
+	}
+	// A wrong cursor names the fields that hold a time, and no value.
+	_, _, _, _, err := Check{Tool: "t", Items: "value", Cursor: "created", First: FirstAll}.batch("Work.", `{"value":[`+mail+`]}`)
+	if err == nil || !strings.HasSuffix(err.Error(), `no "created" field; those that hold a time are "receivedDateTime"`) || strings.Contains(err.Error(), "2026") {
+		t.Errorf("a wrong cursor: %v", err)
 	}
 }

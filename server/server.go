@@ -7,6 +7,7 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -533,7 +534,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 			s.Log.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "status", status, "code", code, logsafe.Attr(err))
 		}
 	}
-	writeJSON(w, status, failure{Code: code, Message: msg})
+	writeJSON(w, status, failure{Code: code, Message: msg, Running: credits != nil && credits.Running})
 }
 
 // failure is every error the API answers: Code, which the caller switches
@@ -543,6 +544,8 @@ type failure struct {
 	Code    string `json:"error"`
 	Message string `json:"message"`
 	Need    string `json:"need,omitempty"`
+	// Running is a credits refusal's (CreditsRefusal.Running).
+	Running bool `json:"running,omitempty"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -625,7 +628,7 @@ func (s *Server) putAgent(ctx context.Context, c Caller, r *http.Request) (int, 
 	}
 	// A switch under way waits for its own version (kiff/tafs#107): nothing
 	// else replaces the definition meanwhile, an upgrade included.
-	if _, on, err := s.Agents.Switching(ctx, c.Tenant, d.ID); err != nil {
+	if _, on, err := registry.SwitchUnderWay(ctx, s.Agents, c.Tenant, d.ID, s.now()); err != nil {
 		return 0, nil, err
 	} else if on {
 		return 0, nil, registry.ErrSwitching
@@ -1391,18 +1394,37 @@ func (s *Server) updateSchedule(ctx context.Context, c Caller, r *http.Request) 
 // checkToolBody is POST /agents/{id}/check-tool's: the read a check would make.
 type checkToolBody struct {
 	Tool string `json:"tool"`
+	// Look makes the read too, once, with Arguments: a new taf's first look, so whoever set it up hears whether the app
+	// answers before anybody relies on it.
+	Look      bool            `json:"look"`
+	Arguments json.RawMessage `json:"arguments"`
+	// Items and Cursor are a check's, when the look is a check's read (schedule.Check): its answer then has to hold the
+	// check's list, so a check that could never find its work is known before anybody waits for it.
+	Items  string `json:"items"`
+	Cursor string `json:"cursor"`
 }
 
 // checkTool says whether the agent has a read named tool for a schedule's check, from the
 // same tool list a firing reads with, without making the read: 200 {tool, has: true}; a 409 whose
 // code is no_tool or not_a_read when it surely hasn't; 200 {tool, checked: false} when the list
 // couldn't be read now. tafs cloud asks it with a version's check before that version goes live.
+//
+// With look, the read is made: 200 {tool, looked: true, holds} when the app answered, where holds names its answer's fields
+// and their kinds (schedule.Service.Look), or {tool, looked: false, reason, refused?, vendor?},
+// where reason is a CheckReason (not_looked: KIFF doesn't make this one before the taf's Start, so how the app answers
+// isn't known), refused that the app's side answered with an error, and vendor how ("400 FAILED_PRECONDITION"). No value of its answer comes back.
 func (s *Server) checkTool(ctx context.Context, c Caller, r *http.Request) (int, any, error) {
 	var body checkToolBody
-	dec := json.NewDecoder(io.LimitReader(r.Body, 4096))
+	dec := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		return 0, nil, bad("the body is {tool}: %v", err)
+		return 0, nil, bad("the body is {tool, look?, arguments?, items?, cursor?}: %v", err)
+	}
+	if !body.Look && body.Items+body.Cursor != "" {
+		return 0, nil, bad("items and cursor are a look's")
+	}
+	if args := bytes.TrimSpace(body.Arguments); len(args) > 0 && (!body.Look || args[0] != '{') {
+		return 0, nil, bad("arguments are the look's input, an object")
 	}
 	t := strings.TrimSpace(body.Tool)
 	if t == "" || len(t) > 128 {
@@ -1422,7 +1444,41 @@ func (s *Server) checkTool(ctx context.Context, c Caller, r *http.Request) (int,
 	case !checked:
 		return http.StatusOK, map[string]any{"tool": t, "checked": false}, nil
 	}
+	if body.Look {
+		holds, err := s.Schedules.Look(ctx, c.Tenant, id, schedule.Check{Tool: t, Arguments: body.Arguments, Items: body.Items, Cursor: body.Cursor})
+		return http.StatusOK, looked(t, holds, err), nil
+	}
 	return http.StatusOK, map[string]any{"tool": t, "has": true}, nil
+}
+
+// looked is what a look came to (checkTool): that the app answered and what its answer holds, or why it isn't known, in fixed words.
+func looked(tool, holds string, err error) map[string]any {
+	out := map[string]any{"tool": tool, "looked": err == nil}
+	var ce *schedule.CheckError
+	switch {
+	case err == nil:
+		out["holds"] = holds
+	case errors.As(err, &ce):
+		out["reason"] = string(ce.Reason)
+		switch ce.Reason {
+		case schedule.ReasonNotJSON, schedule.ReasonNoItems, schedule.ReasonNotAList, schedule.ReasonNoCursor:
+			// The app answered: what's wrong is the check, in our own words and its fields' names.
+			out["check"] = strings.TrimPrefix(ce.Error(), "schedule: ")
+		}
+		if ce.App {
+			out["refused"] = true
+		}
+		if ce.Vendor != "" {
+			out["vendor"] = ce.Vendor
+		}
+	case errors.Is(err, schedule.ErrHalted):
+		out["reason"] = "halted"
+	case errors.Is(err, schedule.ErrNoLook), errors.Is(err, schedule.ErrSwitching):
+		out["reason"] = string(schedule.ReasonNotLooked)
+	default:
+		out["reason"] = string(schedule.ReasonReadFailed)
+	}
+	return out
 }
 
 // checkToolWords says why a check's read can't be made, for whoever sets the check to fix.

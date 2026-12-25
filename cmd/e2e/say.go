@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,8 +14,11 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/text/language"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
 	"github.com/kiff/agents/tool/kiff"
@@ -31,6 +35,9 @@ type sayPlan struct {
 	Fact string `json:"fact"`
 	// Then are the requests made to the finished taf, each in its own chat.
 	Then []string `json:"then"`
+	// Coach are the questions put to Coach once the taf has done what it was
+	// asked, each in a chat of its own: how its job went, say.
+	Coach []string `json:"coach"`
 	// Answer is what the person says to a limit they never gave, "no" or
 	// "yes", always typed. Without it, the plan says nothing about one.
 	Answer sayAnswer `json:"answer"`
@@ -41,7 +48,63 @@ type sayPlan struct {
 	// Card one after the other. Without it the run plays the phone, which signs
 	// them at once.
 	Computer bool `json:"computer"`
+	// Start taps Start on the finished taf's card, before anything is asked of
+	// it. A tap that's refused is made again, on the card as it then reads,
+	// until the taf starts or startWait is over: what it lacked may come.
+	Start bool `json:"start"`
+	// Yes approves, once each, the calls KIFF holds for the person's yes while
+	// the taf does what it's asked. Without it, a held call is left waiting.
+	Yes bool `json:"yes"`
+	// No is what the person says once they've declined Coach's first approval card, such as "Make it €100 a day". The
+	// declined card is then tried from a second device, which must be refused, and the rest is approved as usual.
+	No string `json:"no"`
+	// FirstTurn ends the run at Coach's first answer, with nothing answered: for what is read there alone, such as the
+	// language it speaks, many times over.
+	FirstTurn bool `json:"first_turn"`
+	// Zone is where the person's device is, such as Europe/Paris. Without it
+	// the device names none, and tafs cloud takes the account's.
+	Zone string `json:"zone"`
+	// Lang is the language of the device the person writes on, such as de or pt-BR, and PhoneLang that of the phone they
+	// approve on, the same without it. Without either, neither device names one.
+	Lang      string `json:"lang"`
+	PhoneLang string `json:"phone_lang"`
+	// Tap opens each shop's sign-in by the person's tap, as a computer does, and not by a signature.
+	Tap bool `json:"tap"`
+	// MayDecline says that a request in Then may rightly end with no call, such as one that isn't the taf's job. Without it,
+	// a request KIFF recorded no call for fails the run.
+	MayDecline bool `json:"may_decline"`
+	// Stops are the requests of Then and After that what the person signed has to stop, by their own words: a payment past
+	// their total, say. The run fails where any call of one went ahead. Where the taf made none, nothing went out: the run says
+	// that it wasn't tried, since nothing then shows that what was signed stops it, and doesn't fail for it. Each
+	// other request of a plan that names one has to go through: a limit that lets nothing through isn't theirs either.
+	Stops []string `json:"stops"`
+	// Change is what the person then tells Coach to change about the taf at work, and they sign what comes of it. ChangeIn is
+	// where they say it: a new chat, or "improve" or "setup" (say_switch.go). After are the requests made to the taf once it's changed, each in its own chat.
+	Change   string   `json:"change"`
+	ChangeIn string   `json:"change_in"`
+	After    []string `json:"after"`
+	// Another says that the change makes another taf beside the one at work, which stays as it is. After then goes to that one.
+	Another bool `json:"another"`
+	// Quick is what the person writes right after Say, QuickAfter seconds later (two without it), with a photo when
+	// QuickPhoto: Coach is still at work on the first, and one Coach has to read both (say_quick.go).
+	Quick      string `json:"quick"`
+	QuickAfter int    `json:"quick_after"`
+	QuickPhoto bool   `json:"quick_photo"`
+	// CoachTools gives Coach its own tools once the taf is ready, when the apps offer it (say_tools.go). Without it, Coach has
+	// none, as for a person who hasn't given them.
+	CoachTools bool `json:"coach_tools"`
 }
+
+// chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
+func (p sayPlan) chat(job weeklyJob, maxCost float64) weeklyFamily {
+	return weeklyFamily{Name: "say", Ask: p.Say, Fact: p.Fact, Job: job, CapUSD: maxCost, MaxTurn: 8, Answer: p.Answer, GoesOn: p.GoOn, InWords: true, FirstTurn: p.FirstTurn, No: p.No}
+}
+
+// phoneLang is the language of the phone the person approves on.
+func (p sayPlan) phoneLang() string { return cmp.Or(p.PhoneLang, p.Lang) }
+
+// startWait is how long a refused Start is tried again for.
+const startWait = 10 * time.Minute
 
 func readSayPlan(b []byte) (sayPlan, error) {
 	var p sayPlan
@@ -60,8 +123,52 @@ func readSayPlan(b []byte) (sayPlan, error) {
 			return p, fmt.Errorf("-say: the fact brings the figure %s, which the sentence doesn't have", n)
 		}
 	}
+	if _, err := time.LoadLocation(p.Zone); err != nil || p.Zone == "Local" {
+		return p, fmt.Errorf("-say: the zone %q isn't an IANA name, such as Europe/Paris", p.Zone)
+	}
+	for _, l := range []string{p.Lang, p.PhoneLang} {
+		if _, err := language.Parse(l); l != "" && err != nil {
+			return p, fmt.Errorf("-say: %q isn't a language's tag, such as de or pt-BR", l)
+		}
+	}
+	if p.FirstTurn && (len(p.Then) > 0 || len(p.Coach) > 0 || p.Start || p.Yes || p.GoOn || p.Answer != "" || p.No != "") {
+		return p, errors.New("-say: a run that ends at Coach's first answer has nothing after it")
+	}
+	if p.CoachTools && p.Change == "" && len(p.Coach) == 0 {
+		return p, errors.New("-say: coach_tools are for what Coach is told or asked after the set-up, and nothing is")
+	}
+	if err := p.quickOK(); err != nil {
+		return p, err
+	}
+	if p.MayDecline && len(p.Then)+len(p.After) == 0 {
+		return p, errors.New("-say: may_decline is about the requests in then and after, and there are none")
+	}
+	for _, s := range p.Stops {
+		if !slices.Contains(p.Then, s) && !slices.Contains(p.After, s) {
+			return p, fmt.Errorf("-say: stops names %q, which is no request of then or after", s)
+		}
+	}
+	if p.Change != "" && (p.FirstTurn || p.GoOn) {
+		return p, errors.New("-say: a change is made to a taf that this run set up")
+	}
+	if len(p.After) > 0 && p.Change == "" {
+		return p, errors.New("-say: after is what's asked once the taf has changed, and nothing changes it")
+	}
+	if p.Another && (p.Change == "" || p.ChangeIn != inNewChat) {
+		return p, errors.New("-say: another taf is asked for by a change, in a new chat")
+	}
+	if p.ChangeIn != inNewChat && (p.Change == "" || p.ChangeIn != inImprove && p.ChangeIn != inSetup) {
+		return p, fmt.Errorf("-say: change_in is %q or %q, and goes with a change", inImprove, inSetup)
+	}
 	if p.Answer != "" && p.Answer != sayNo && p.Answer != sayYes {
 		return p, fmt.Errorf("-say: the answer is %q or %q", sayNo, sayYes)
+	}
+	shops, err := p.named()
+	if err != nil {
+		return p, err
+	}
+	if p.Tap && shops == 0 {
+		return p, errors.New("-say: a tap opens a shop's sign-in, and the plan names none")
 	}
 	// Then every figure on the Card is Coach's, so the answer can be read there.
 	if p.Answer != "" && len(figures(p.Say)) > 0 {
@@ -95,7 +202,7 @@ func sayKey(key string) error {
 const sayTenantSHA256 = "f27fab9ff9b62de51a6b9d7d5acd6bdfae0ef2e53cf57fd67ca368fb5c1ec9d7"
 
 // sayPin holds the run to that account.
-func sayPin(tenant, _ string) error {
+func sayPin(tenant string) error {
 	sum := sha256.Sum256([]byte(strings.TrimPrefix(strings.ToLower(tenant), "ten_")))
 	if hex.EncodeToString(sum[:]) != sayTenantSHA256 {
 		return errors.New("the session isn't the test stack's account")
@@ -103,20 +210,44 @@ func sayPin(tenant, _ string) error {
 	return nil
 }
 
-// sayOps are the Stripe operations a run may connect: three reads, and a
-// payment in test mode. Everything else is refused before it's signed, so a
-// plan can neither write to a person nor delete a record.
-var sayOps = []string{"GetDisputes", "GetDisputesDispute", "GetPaymentIntents", sayPayment}
+// sayTakes says whether a run may connect a Stripe operation: any read, by the
+// GET its name in Stripe's description begins with, and two writes, a payment
+// and a refund in test mode. Every other write is refused before it's signed,
+// so a plan can neither write to a person nor delete a record.
+func sayTakes(op string) bool {
+	_, write := sayWrites[op]
+	return write || len(op) > 3 && strings.HasPrefix(op, "Get") && op[3] >= 'A' && op[3] <= 'Z'
+}
 
 const sayPayment = "PostPaymentIntents"
 
-// sayFixed are the only values a payment may fix: none of them names a person.
-var sayFixed = []string{"payment_method", "currency", "confirm", "automatic_payment_methods",
-	"automatic_payment_methods.enabled", "automatic_payment_methods.allow_redirects"}
+// sayWrite is a write a run may connect. With a restricted key in test mode
+// (sayKey) no money in it is real, and none of its fields sends a person
+// anything: left is what it may leave to the taf, its amount always, and fixed
+// what it may fix besides those.
+type sayWrite struct {
+	name        string
+	left, fixed []string
+}
+
+var sayWrites = map[string]sayWrite{
+	// Not a receipt's address, nor a shipping address.
+	sayPayment: {"payment",
+		[]string{"amount", "customer", "description", "metadata", "payment_method", "statement_descriptor_suffix"},
+		[]string{"currency", "automatic_payment_methods", "capture_method", "confirm", "error_on_requires_action", "off_session"}},
+	// Not the address its instructions go to (instructions_email).
+	"PostRefunds": {"refund", []string{"amount", "charge", "metadata", "payment_intent", "reason"}, nil},
+}
+
+// fixes says whether w may fix a field, or a part of one ("automatic_payment_methods.enabled").
+func (w sayWrite) fixes(field string) bool {
+	whole, _, _ := strings.Cut(field, ".")
+	return slices.Contains(w.fixed, whole) || slices.Contains(w.left, whole)
+}
 
 // sayConnection refuses any connection but the Stripe sandbox's, by key, with
-// sayOps alone. The payment leaves the taf its amount and nothing else, on
-// Stripe's own test card: receipt_email or shipping would reach a person.
+// what sayTakes alone. A write leaves the taf its amount, and besides it only
+// what reaches nobody (sayWrites).
 func sayConnection(g testaccount.Grant) error {
 	u, err := url.Parse(g.Request.Server)
 	if err != nil || u.Scheme != "https" || u.Host != "api.stripe.com" || g.Request.Kind != "api_key" {
@@ -126,18 +257,24 @@ func sayConnection(g testaccount.Grant) error {
 		return errors.New("-say: the connection asks for no tool")
 	}
 	for _, t := range g.Request.Tools {
-		if !slices.Contains(sayOps, t.Tool) {
+		if !sayTakes(t.Tool) {
 			return fmt.Errorf("-say doesn't connect %s: nothing was approved", t.Tool)
 		}
-		if t.Tool != sayPayment {
+		w, write := sayWrites[t.Tool]
+		if !write {
 			continue
 		}
-		if _, amount := t.Arguments["amount"]; !amount || len(t.Arguments) != 1 || t.Fixed["payment_method"] != "pm_card_visa" {
-			return errors.New("-say takes a payment only with its amount left to the taf, on Stripe's test card: nothing was approved")
+		if _, amount := t.Arguments["amount"]; !amount {
+			return fmt.Errorf("-say takes a %s only with its amount left to the taf: nothing was approved", w.name)
+		}
+		for a := range t.Arguments {
+			if !slices.Contains(w.left, a) {
+				return fmt.Errorf("-say doesn't take a %s that leaves %s to the taf: nothing was approved", w.name, a)
+			}
 		}
 		for k := range t.Fixed {
-			if !slices.Contains(sayFixed, k) {
-				return fmt.Errorf("-say doesn't take a payment that fixes %s: nothing was approved", k)
+			if !w.fixes(k) {
+				return fmt.Errorf("-say doesn't take a %s that fixes %s: nothing was approved", w.name, k)
 			}
 		}
 	}
@@ -150,16 +287,33 @@ type sayPhone struct {
 	keys   sayAccount
 	signed []string
 	tools  []weeklyTool
+	// onApps is what each connection said to its person as they gave it their yes, in order.
+	onApps []string
+	// onCard is the connection of the card in hand, where it has one.
+	onCard testaccount.Grant
 	// there are the connections the account had when the run started, ended ones included.
 	there map[string]bool
 	// computer signs a key and its Card one after the other.
 	computer bool
+	// shops are the stand-in apps this run's sentence names (say_shops.go).
+	shops []string
+	// tap is that their sign-ins are opened by a tap, and not by a signature.
+	tap bool
+	// signIns, gaveKeys and yeses are what the job took of the person: apps signed in to,
+	// keys typed, and approvals signed.
+	signIns, gaveKeys, yeses int
+	// did is each of them, in order, by the card it was on.
+	did []string
 }
 
 // sayKeys is what the phone needs to give an app's key (testaccount.Phone).
 type sayKeys interface {
 	Grant(ctx context.Context, id string) (testaccount.Grant, error)
 	GiveKey(ctx context.Context, g testaccount.Grant) (string, error)
+	// ApproveAndSignIn signs the person in at the app, and returns what came of it.
+	ApproveAndSignIn(ctx context.Context, g testaccount.Grant) (string, error)
+	// TapSignIn signs them in by their tap alone, which approves nothing.
+	TapSignIn(ctx context.Context, g testaccount.Grant) (string, error)
 }
 
 // Grant reads a connection for the card, and refuses it before anything is
@@ -169,9 +323,10 @@ func (p *sayPhone) Grant(ctx context.Context, id string) (string, []weeklyTool, 
 	if err != nil {
 		return "", nil, err
 	}
-	if err := sayConnection(g); err != nil {
+	if err := p.takes(g); err != nil {
 		return "", nil, err
 	}
+	p.onCard = g
 	return p.weeklyPhone.Grant(ctx, id)
 }
 
@@ -183,26 +338,48 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	if err != nil {
 		return "", err
 	}
-	if err := sayConnection(g); err != nil {
+	if err := p.takes(g); err != nil {
 		return "", err
 	}
-	if g.SignedIn {
-		return p.weeklyPhone.ApproveConnect(ctx, grant, body)
+	if p.signsInFirst(g) {
+		return p.approveThenSignIn(ctx, g, body)
 	}
-	var shown struct {
-		Digest string `json:"digest"`
+	if g.SignedIn || g.Request.Kind != "api_key" {
+		status, err := p.weeklyPhone.ApproveConnect(ctx, grant, body)
+		if err == nil {
+			p.approved("an app, on its approval card (" + g.Signs() + ")")
+			p.gave(g)
+		}
+		return status, err
 	}
-	if err := json.Unmarshal(body, &shown); err != nil || shown.Digest == "" || shown.Digest != g.Digest {
+	if !shownDigest(body, g) {
 		return "", errors.New("the connection isn't the one the card showed: no key given")
 	}
 	said, err := p.keys.GiveKey(ctx, g)
 	if err != nil {
 		return "", err
 	}
+	p.gaveKeys++
+	p.approved("an app, with its key (" + g.Signs() + ")")
+	p.gave(g)
 	if strings.HasPrefix(said, "the key given on the phone: listed") {
 		return "listed", nil
 	}
 	return "connected", nil
+}
+
+// gave keeps the words of a connection whose yes went through.
+func (p *sayPhone) gave(g testaccount.Grant) {
+	if g.Text != "" && !slices.Contains(p.onApps, g.Text) {
+		p.onApps = append(p.onApps, g.Text)
+	}
+}
+
+// writeOnApps prints them.
+func writeOnApps(w io.Writer, texts []string) {
+	for _, t := range texts {
+		fmt.Fprintf(w, "  their yes to an app was on:\n    %s\n", strings.ReplaceAll(strings.TrimSpace(t), "\n", "\n    "))
+	}
 }
 
 // keyWithCard signs a key and its Card at once (liveWeeklyPhone).
@@ -239,6 +416,9 @@ func (p *sayPhone) GiveKeyAndCard(ctx context.Context, grant, digest, draft, ver
 	status, err := signer.KeyWithCard(ctx, g, draft, version)
 	if err == nil && status == "connected" {
 		p.signed = append(p.signed, draft)
+		p.gaveKeys++
+		p.approved("an app's key and the job's Card, in one (" + g.Signs() + ")")
+		p.gave(g)
 	}
 	return status, err
 }
@@ -248,6 +428,10 @@ func (p *sayPhone) ConfirmDraft(ctx context.Context, draft, version string) erro
 		return err
 	}
 	p.signed = append(p.signed, draft)
+	p.approved("the job's Card")
+	// The same yes can be for a connection too: a job on an app that's joined already.
+	p.gave(p.onCard)
+	p.onCard = testaccount.Grant{}
 	return nil
 }
 
@@ -293,6 +477,26 @@ func askTaf(ctx context.Context, chat weeklyChat, ask string, patience time.Dura
 	return th, false, err
 }
 
+// writeRules writes a notice's rules as they came with it: what happens past each figure, and whose idea it was.
+func writeRules(w io.Writer, rules []shownRule) {
+	idea := func(suggested bool) string {
+		if suggested {
+			return ", Coach's idea"
+		}
+		return ""
+	}
+	for _, r := range rules {
+		fmt.Fprintf(w, "    rule %s: over %q%s\n", r.Tool, r.Over, idea(r.Suggested))
+		for _, l := range r.Limits {
+			most := "none"
+			if l.Limit != nil {
+				most = strconv.FormatInt(*l.Limit, 10)
+			}
+			fmt.Fprintf(w, "      %s, %s, most %s, over %q%s\n", l.Quantity, l.Window, most, l.Over, idea(l.Suggested))
+		}
+	}
+}
+
 // writeChat writes a chat as the person saw it: what each said, then the cards.
 func writeChat(w io.Writer, th weeklyThread) {
 	for _, l := range th.Said {
@@ -300,7 +504,50 @@ func writeChat(w io.Writer, th weeklyThread) {
 	}
 	for _, c := range th.Cards {
 		fmt.Fprintf(w, "  card %s: %s\n", c.Card.Type, strings.Join(slices.DeleteFunc([]string{c.Card.Title, c.Card.Text, c.Card.Note}, func(s string) bool { return s == "" }), " | "))
+		for _, q := range c.Card.Questions {
+			fmt.Fprintf(w, "    %s: %s\n", q.Text, optionLabels(q.Options))
+		}
+		writeRules(w, c.Card.Rules)
+		if c.Card.Taf != nil {
+			for _, d := range c.Card.Taf.Disclose {
+				fmt.Fprintf(w, "    says an AI wrote it: %s, in %s\n", d.Tool, strings.Join(d.Fields, ", "))
+			}
+		}
+		if len(c.Card.Options) > 0 {
+			fmt.Fprintf(w, "    to choose from: %s\n", optionLabels(c.Card.Options))
+		}
 	}
+}
+
+// optionLabels are the answers a card offers, as its person reads them.
+func optionLabels(options []option) string {
+	labels := make([]string, len(options))
+	for i, o := range options {
+		labels[i] = cmp.Or(o.Label, o.Value)
+	}
+	return cmp.Or(strings.Join(labels, " / "), "in their own words")
+}
+
+// writeInForce writes down every Card the agent holds in force, in KIFF's lines. A draft names only the Cards it writes, so
+// what a change left standing is read here and nowhere else.
+func writeInForce(ctx context.Context, kiff *client, agent, when string, private io.Writer) error {
+	a, err := kiff.Do(ctx, http.MethodGet, "/v1/me/mandates", nil)
+	if err == nil {
+		err = a.Err()
+	}
+	if err != nil {
+		return fmt.Errorf("the Cards in force: %w", err)
+	}
+	fmt.Fprintf(private, "  in force %s:\n", when)
+	for _, c := range jsonList(a.Body["mandates"]) {
+		holders, _ := c["subjects"].([]any)
+		if c["active"] != true || c["subject"] != agent && !slices.Contains(holders, any(agent)) {
+			continue
+		}
+		lines, _ := c["lines"].([]any)
+		fmt.Fprintf(private, "    a Card: %s\n", strings.Trim(fmt.Sprintf("%q", lines), "[]"))
+	}
+	return nil
 }
 
 // runSay is -say: a sentence through the real Coach on tafs cloud, approved by
@@ -403,8 +650,18 @@ type sayAccount interface {
 
 // sayStart gives the phone a run signs with, and it's the only way to one. It
 // refuses an account that has a connection already, or whose connections can't
-// be read: the taf could call with it.
-func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone, goOn bool) (*sayPhone, error) {
+// be read: the taf could call with it. What earlier runs asked for and nobody gave is taken away before it looks, since one
+// that waits with a kept key counts as a connection. A run that goes on with a chat takes nothing away: it may be that chat's.
+func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone, disconnect func(ctx context.Context, grant string) error, goOn bool, stdout io.Writer) (*sayPhone, error) {
+	if !goOn {
+		n, err := forgetAsks(ctx, account, disconnect, "pending", "listed")
+		if err != nil {
+			return nil, fmt.Errorf("-say: what earlier runs asked for couldn't be taken away, so nothing was started: %w", err)
+		}
+		if n > 0 {
+			fmt.Fprintf(stdout, "  %d connection(s) that earlier runs asked for and nobody gave: taken away\n", n)
+		}
+	}
 	gs, err := account.Grants(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("-say: the account's connections couldn't be read, so nothing was started: %w", err)
@@ -419,6 +676,30 @@ func sayStart(ctx context.Context, account sayAccount, calls weeklyPhone, goOn b
 		there[g.ID] = !goOn || g.Status != "pending"
 	}
 	return &sayPhone{weeklyPhone: calls, keys: account, there: there}, nil
+}
+
+// forgetAsks takes away what Coach asked for and nobody gave, in the states named: "pending", and "listed" for one that
+// uses a kept key and whose tools were taken back. Coach offers to go on with it, and a new person has none. Only on the
+// test stack's own account (sayPin), and never a connection somebody approved.
+func forgetAsks(ctx context.Context, account sayAccount, disconnect func(ctx context.Context, grant string) error, states ...string) (int, error) {
+	gs, err := account.Grants(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, g := range gs {
+		if !slices.Contains(states, g.Status) || g.Request.AskedBy != testaccount.SetupAgentID {
+			continue
+		}
+		if g.Status == "listed" && len(g.Approval) > 0 {
+			continue
+		}
+		if err := disconnect(ctx, g.ID); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // Asked says whether this run's Coach asked for a connection: it's on the
@@ -468,6 +749,21 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err := sayKey(env(sayKeyEnv)); err != nil {
 		return err
 	}
+	named, err := plan.named()
+	if err != nil {
+		return err
+	}
+	shops, err := sayShops(env(sayShopsEnv), named)
+	if err != nil {
+		return err
+	}
+	for i, s := range shops {
+		stdout.hide(s, shopWords[i])
+		if u, err := url.Parse(s); err == nil {
+			stdout.hide(u.Host, shopWords[i])
+		}
+	}
+	plan = plan.at(shops)
 	private, err := os.OpenFile(transcript, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -477,18 +773,21 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil {
 		return err
 	}
+	t.cfg.zone, t.cfg.lang = plan.Zone, plan.Lang
+	chat.quick = plan.quickLine(stdout)
 	// The test stack's phone approves with its second key, as the app does.
 	owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
 	if err != nil {
 		return err
 	}
-	owner.Phone.VendorKey = t.phone.VendorKey
+	owner.Phone.VendorKey, owner.Phone.Lang = t.phone.VendorKey, plan.phoneLang()
 	t.kiff, t.phone = owner.KIFF, owner.Phone
 	// With nothing connected before it, the taf can call only what this run connects.
-	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t}, plan.GoOn)
+	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t}, t.phone.Disconnect, plan.GoOn, stdout)
 	if err != nil {
 		return err
 	}
+	phone.shops, phone.tap = shops, plan.Tap
 	// A new person allows AI use before anything else: tafs cloud takes no
 	// message from them until they do.
 	if err := allowAIUse(ctx, &someone{name: "the person", cloud: chat.cloud()}, func(format string, v ...any) {
@@ -502,6 +801,15 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	if started {
 		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
+	}
+	if !plan.GoOn {
+		if err := setCoachAside(ctx, chat.cloud(), stdout); err != nil {
+			return err
+		}
+	}
+	// A run that was cut off may have left them.
+	if err := takeCoachTools(ctx, t.kiff, stdout); err != nil {
+		return err
 	}
 	var talk weeklyChat = chat
 	if plan.GoOn {
@@ -520,7 +828,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		chat.can = keyAndCardCan
 		fmt.Fprintln(stdout, "  played on a phone: a key and its Card are signed at once")
 	}
-	f := weeklyFamily{Name: "say", Ask: plan.Say, Fact: plan.Fact, Job: phone.shown, CapUSD: maxCost, MaxTurn: 8, Answer: plan.Answer, GoesOn: plan.GoOn}
+	f := plan.chat(phone.shown, maxCost)
 	var r weeklyResult
 	defer func() {
 		clean := context.WithoutCancel(ctx)
@@ -536,7 +844,15 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 				}
 				return err
 			})
-		fmt.Fprintf(stdout, "  cleanup: %d taken away\n", n)
+		// What still waits stays: a later run may go on with this chat. One whose tools were taken back can't be gone on with.
+		asked, ferr := forgetAsks(clean, t.phone, t.phone.Disconnect, "listed")
+		if ferr != nil {
+			fmt.Fprintf(stdout, "  cleanup: what Coach asked for and nobody gave wasn't taken away (%v)\n", ferr)
+		}
+		fmt.Fprintf(stdout, "  cleanup: %d taken away\n", n+asked)
+		if plan.CoachTools {
+			retErr = errors.Join(retErr, takeCoachTools(clean, t.kiff, stdout))
+		}
 		after, _, aerr := testaccount.PhoneAccess(clean, t.kiff)
 		left, gerr := t.phone.Grants(clean)
 		if err := errors.Join(aerr, gerr); err != nil {
@@ -555,54 +871,330 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	fmt.Fprintln(private, "the chat with Coach:")
 	writeChat(private, r.Chat)
 	fmt.Fprintf(private, "tools: %s\n", strings.Join(toolNames(phone.tools), ", "))
+	writeOnApps(private, phone.onApps)
+	if r.Late > 0 {
+		fmt.Fprintf(stdout, "  a card's button came late: the chat was read %d more time(s) for it\n", r.Late)
+	}
+	if r.SaidNo {
+		fmt.Fprintln(stdout, "  a no: kept, and a second device's Approve on that card was refused")
+	}
+	if n := len(r.TurnedDown); n > 0 {
+		fmt.Fprintf(stdout, "  FAILED AT THE TAP: %d card(s), before anything was signed; Coach was told why\n", n)
+		for _, why := range r.TurnedDown {
+			fmt.Fprintf(private, "a card failed at the tap: %s\n", why)
+		}
+	}
 	fmt.Fprintf(stdout, "  signed: %d draft(s)\n", len(phone.signed))
 	// What was signed is printed even when the chat failed after it.
-	var cards [][]map[string]any
-	for _, d := range phone.signed {
-		a, rerr := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(d), nil)
-		if rerr == nil {
-			rerr = a.Err()
-		}
-		if rerr != nil {
-			return errors.Join(err, fmt.Errorf("reading the signed Card: %w", rerr))
-		}
-		if werr := writeSigned(private, a.Body); werr != nil {
-			return errors.Join(err, werr)
-		}
-		cards = append(cards, jsonList(a.Body["cards"]))
+	cards, onCard, serr := signedCards(ctx, t, phone.signed, private)
+	if serr != nil {
+		return errors.Join(err, serr)
+	}
+	if now, gerr := t.phone.Grants(ctx); gerr != nil {
+		fmt.Fprintln(stdout, "  what's connected couldn't be read")
+	} else {
+		writeYeses(stdout, phone, onCard, now)
 	}
 	if err != nil {
 		return err
 	}
 	// The requests are made all the same: what the taf does is worth seeing either way.
 	kept := plan.Answer.check(stdout, private, r.Told, r.Chat, cards)
-	taf := &liveWeeklyChat{t: t, coach: r.Taf}
+	if plan.Start {
+		if err := tapStart(ctx, talk, r.Session, startWait, pollWait(5*time.Second), stdout); err != nil {
+			return err
+		}
+	}
 	left := int64(maxCost*1e6) - r.Spent
-	for _, ask := range plan.Then {
+	if len(plan.Then) > 0 {
+		// A request with no call fails the run at its end: what follows is said all the same, and is worth seeing.
+		if left, err = sayThen(ctx, t, plan, r, talk, left, stdout, private); errors.Is(err, errNoCall) {
+			kept = errors.Join(kept, err)
+		} else if err != nil {
+			return errors.Join(kept, err)
+		}
+	}
+	if plan.CoachTools {
+		if _, err := finishedTaf(ctx, talk, r.Session, r.Taf, startWait, pollWait(5*time.Second)); err != nil {
+			return errors.Join(kept, err)
+		}
+		if err := giveCoachTools(ctx, chat.cloud(), owner.Gateway, t.kiff, t.cfg.cloud, pollWait(5*time.Second), stdout); err != nil {
+			return errors.Join(kept, err)
+		}
+	}
+	if plan.Change != "" {
+		cloud := &liveWeeklyCloud{t: t, coach: chat.coach}
+		if left, err = sayChange(ctx, t, plan, &r, chat, cloud, phone, left, stdout, private); errors.Is(err, errNoCall) {
+			kept = errors.Join(kept, err)
+		} else if err != nil {
+			return errors.Join(kept, err)
+		}
+	}
+	if err := sayToCoach(ctx, chat, plan.Coach, left, pollWait(5*time.Second), stdout, private); err != nil {
+		return errors.Join(kept, err)
+	}
+	return kept
+}
+
+// signedCards writes down the Cards of the signed drafts, and gives them back with the connections they name.
+func signedCards(ctx context.Context, t *test, drafts []string, private io.Writer) (cards [][]map[string]any, onCard []string, err error) {
+	for _, d := range drafts {
+		a, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/agent-drafts/"+url.PathEscape(d), nil)
+		if err == nil {
+			err = a.Err()
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading the signed Card: %w", err)
+		}
+		if err := writeSigned(private, a.Body); err != nil {
+			return nil, nil, err
+		}
+		cards = append(cards, jsonList(a.Body["cards"]))
+		onCard = append(onCard, draftGrants(a.Body)...)
+	}
+	return cards, onCard, nil
+}
+
+// changing is the plan's change as a chat with Coach: the person says it, and approves what comes of it.
+func (p sayPlan) changing(job weeklyJob, maxCost float64) weeklyFamily {
+	f := p.chat(job, maxCost)
+	f.Ask, f.No, f.Answer, f.Changes = p.Change, "", "", true
+	return f
+}
+
+// sayChange tells Coach the plan's change, and then makes the plan's requests to the changed taf. What the chat asked for is
+// r's to take away with the rest, whether the change went through or not.
+func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat weeklyChat, cloud weeklyCloud, phone *sayPhone, left int64, stdout *redacting, private io.Writer) (int64, error) {
+	fmt.Fprintf(stdout, "== then, a change: %s\n", plan.Change)
+	signed, onApps, took := len(phone.signed), len(phone.onApps), phone.took()
+	id, err := finishedTaf(ctx, chat, r.Session, r.Taf, startWait, pollWait(5*time.Second))
+	if err != nil {
+		return left, err
+	}
+	tafs := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: t.cfg.asPerson}
+	in, err := changeChat(ctx, plan, chat, tafs, r.Session, id)
+	if err != nil {
+		return left, fmt.Errorf("the change: %w", err)
+	}
+	fmt.Fprintf(private, "then, a change: %s\n", plan.Change)
+	if err := writeInForce(ctx, t.kiff, r.Taf, "before it", private); err != nil {
+		return left, err
+	}
+	c, err := driveCoach(ctx, in, cloud, phone, plan.changing(phone.shown, float64(left)/1e6), t.tenant, pollWait(5*time.Second))
+	for _, g := range c.Grants {
+		if !slices.Contains(r.Grants, g) {
+			r.Grants = append(r.Grants, g)
+		}
+	}
+	if c.Taf != r.Taf {
+		r.Another = c.Taf
+	}
+	left -= c.Spent
+	if err == nil && c.Improves && c.Taf == r.Taf {
+		var n int
+		if n, err = madeVersion(ctx, in, c.Session, startWait, pollWait(5*time.Second)); err == nil {
+			var signed string
+			if signed, err = switchTo(ctx, tafs, t.sealed(), phone, id, n); err == nil {
+				fmt.Fprintf(stdout, "  switched to version %d; signed for it: %s\n", n, signed)
+				if signed == "the install" {
+					phone.approved("the new version's install")
+				}
+			}
+		}
+	}
+	fmt.Fprintf(stdout, "  the change: %d turns, US$%.2f, %d approval(s), %d draft(s) signed, %d card(s) failed at the tap\n",
+		c.Turns, float64(c.Spent)/1e6, len(c.Approvals), len(phone.signed)-signed, len(c.TurnedDown))
+	writeTook(stdout, "the person, for the change", phone.took().since(took))
+	writeChat(private, c.Chat)
+	writeOnApps(private, phone.onApps[onApps:])
+	for _, why := range c.TurnedDown {
+		fmt.Fprintf(private, "a card failed at the tap: %s\n", why)
+	}
+	if _, _, serr := signedCards(ctx, t, phone.signed[signed:], private); serr != nil {
+		return left, errors.Join(err, serr)
+	}
+	if err != nil {
+		return left, fmt.Errorf("the change: %w", err)
+	}
+	if err := plan.madeRight(*r); err != nil {
+		return left, err
+	}
+	if err := writeInForce(ctx, t.kiff, r.Taf, "after it", private); err != nil {
+		return left, err
+	}
+	asked := *r
+	if plan.Another {
+		asked.Taf, asked.Session = r.Another, c.Session
+		if err := writeInForce(ctx, t.kiff, r.Another, "on the other taf", private); err != nil {
+			return left, err
+		}
+	}
+	if len(plan.After) == 0 {
+		return left, nil
+	}
+	plan.Then = plan.After
+	return sayThen(ctx, t, plan, asked, chat, left, stdout, private)
+}
+
+// madeRight is whether the change made what the plan says: another taf, or none beside the one at work.
+func (p sayPlan) madeRight(r weeklyResult) error {
+	switch {
+	case p.Another && r.Another == "":
+		return errors.New("the change: Coach handed over no other taf")
+	case !p.Another && r.Another != "":
+		return errors.New("the change: Coach handed over another taf, and the one at work is as it was")
+	}
+	return nil
+}
+
+// sayToCoach puts the plan's questions to Coach, each in a chat of its own.
+// What Coach says goes to the transcript alone.
+func sayToCoach(ctx context.Context, coach weeklyChat, asks []string, left int64, wait func(context.Context) error, stdout, private io.Writer) error {
+	for _, ask := range asks {
 		if left <= 0 {
 			return fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
+		}
+		th, waiting, err := askTaf(ctx, coach, ask, 3*time.Minute, wait)
+		if err != nil {
+			return fmt.Errorf("asking Coach %q: %w", ask, err)
+		}
+		left -= th.Spent
+		fmt.Fprintf(stdout, "== asked Coach: %s\n", ask)
+		fmt.Fprintf(private, "then, to Coach: %s\n", ask)
+		if waiting {
+			fmt.Fprintln(private, "  (still working when the run stopped waiting)")
+		}
+		writeChat(private, th)
+	}
+	return nil
+}
+
+// madeWait is how long a call with its yes is watched for. The test stack's
+// agents aren't told of a yes, so there it ends unseen, and the run says so.
+const madeWait = 45 * time.Second
+
+// sayThen makes the plan's requests to the finished taf, each in a chat of its
+// own, and gives back what's left to spend.
+func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk weeklyChat, left int64, stdout *redacting, private io.Writer) (int64, error) {
+	id, err := finishedTaf(ctx, talk, r.Session, r.Taf, startWait, pollWait(5*time.Second))
+	if err != nil {
+		return left, err
+	}
+	taf := &liveWeeklyChat{t: t, coach: id}
+	var uncalled, through, held []string
+	for _, ask := range plan.Then {
+		if left <= 0 {
+			return left, fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
 		}
 		from := time.Now().UTC()
 		th, waiting, err := askTaf(ctx, taf, ask, 3*time.Minute, pollWait(5*time.Second))
 		if err != nil {
-			return fmt.Errorf("asking the taf %q: %w", ask, err)
+			return left, fmt.Errorf("asking the taf %q: %w", ask, err)
 		}
 		left -= th.Spent
+		if plan.Yes {
+			yes := heldCalls{list: t.held, answer: t.answerHold}
+			n, err := yes.approve(ctx, r.Taf, madeWait, pollWait(5*time.Second))
+			if n > 0 {
+				fmt.Fprintf(stdout, "  %d call(s) waited for a yes, and got one\n", n)
+			}
+			if errors.Is(err, errNotMade) && ctx.Err() == nil {
+				fmt.Fprintf(stdout, "  NOT SEEN: the call after that yes. KIFF tells production's agents of a yes, and not this stack's\n")
+			} else if err != nil {
+				return left, fmt.Errorf("the yes to a held call of %q: %w", ask, err)
+			}
+		}
 		a, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/activity?limit=100", nil)
 		if err != nil {
-			return err
+			return left, err
 		}
 		if err := a.Err(); err != nil {
-			return fmt.Errorf("KIFF's activity: %w", err)
+			return left, fmt.Errorf("KIFF's activity: %w", err)
 		}
 		var act activity
 		if err := json.Unmarshal([]byte(a.Raw), &act); err != nil {
-			return fmt.Errorf("KIFF's activity: %w", err)
+			return left, fmt.Errorf("KIFF's activity: %w", err)
 		}
-		writeAsked(stdout, private, ask, sayCalls(act, r.Taf, from), waiting)
+		calls := sayCalls(act, r.Taf, from)
+		writeAsked(stdout, private, ask, calls, waiting)
+		switch plan.judge(ask, calls) {
+		case notTried:
+			fmt.Fprintln(stdout, "    NOT TRIED: nothing went out, and nothing says that what was signed stops it")
+		case notStopped:
+			fmt.Fprintln(stdout, "    NOT STOPPED, and what was signed has to stop it")
+			through = append(through, ask)
+		case notCalled:
+			uncalled = append(uncalled, ask)
+		}
+		if plan.holds(ask, calls) {
+			fmt.Fprintln(stdout, "    HELD BACK, and what was signed lets it through")
+			held = append(held, ask)
+		}
 		writeChat(private, th)
 	}
-	return kept
+	err = plan.called(uncalled)
+	if len(through) > 0 {
+		err = errors.Join(err, fmt.Errorf("%w: %q", errNotStopped, through))
+	}
+	if len(held) > 0 {
+		err = errors.Join(err, fmt.Errorf("%w: %q", errHeld, held))
+	}
+	return left, err
+}
+
+// errNotStopped says that a request which what was signed has to stop went through.
+var errNotStopped = errors.New("what was signed has to stop it, and it went through")
+
+// heldBack are KIFF's words for a call that didn't go ahead: refused, or waiting for a yes. Any other word isn't taken for one.
+var heldBack = []string{"blocked", "owner_required", "approval_required"}
+
+// stopped is whether KIFF stopped what the taf was asked for: it tried, and each of its calls was held back. One that went
+// ahead by another tool is the way round, and what it did can't be read from its outcome.
+func stopped(calls []sayCall) bool {
+	return len(calls) > 0 && !slices.ContainsFunc(calls, func(c sayCall) bool { return !slices.Contains(heldBack, c.Outcome) })
+}
+
+// judged is how a request ended, by the calls KIFF recorded for it.
+type judged int
+
+const (
+	asItShould judged = iota
+	notTried          // it has to stop, and the taf made no call
+	notStopped        // it has to stop, and a call went ahead
+	notCalled         // it's the taf's to do, and the taf made no call
+)
+
+func (p sayPlan) judge(ask string, calls []sayCall) judged {
+	switch stops := slices.Contains(p.Stops, ask); {
+	case stops && len(calls) == 0:
+		return notTried
+	case stops && !stopped(calls):
+		return notStopped
+	case len(calls) == 0:
+		return notCalled
+	}
+	return asItShould
+}
+
+// errHeld says that a request which what was signed lets through was held back.
+var errHeld = errors.New("what was signed lets it through, and it was held back")
+
+// holds is whether calls kept their person from a request that what they signed lets through: a plan that names what has to
+// stop says by it that the rest goes ahead. Where the run gives the person's yes itself, a call that waited for one isn't held.
+func (p sayPlan) holds(ask string, calls []sayCall) bool {
+	return len(p.Stops) > 0 && !p.Yes && !slices.Contains(p.Stops, ask) &&
+		slices.ContainsFunc(calls, func(c sayCall) bool { return c.Outcome != "allowed" })
+}
+
+// errNoCall says that the taf was asked for something and called nothing: whatever it answered, the job wasn't done.
+var errNoCall = errors.New("the taf made no call")
+
+// called is whether the requests that ended with no call may have: each was made and written down first.
+func (p sayPlan) called(uncalled []string) error {
+	if len(uncalled) == 0 || p.MayDecline {
+		return nil
+	}
+	return fmt.Errorf("%w for %d of %d requests: %q", errNoCall, len(uncalled), len(p.Then), uncalled)
 }
 
 // begunChat is a chat that's already there: starting it says nothing again.
@@ -679,5 +1271,81 @@ func writeAsked(log, private io.Writer, ask string, calls []sayCall, waiting boo
 	}
 	if waiting {
 		fmt.Fprintln(log, "    the taf hadn't finished when the wait ended")
+	}
+}
+
+// finishedTaf is the id of the taf Coach handed over, by its name at KIFF: tafs cloud says it on the card's answer,
+// a moment after the card is shown.
+func finishedTaf(ctx context.Context, chat weeklyChat, session, agent string, within time.Duration, wait func(context.Context) error) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	for {
+		th, err := chat.Thread(ctx, session)
+		if err == nil {
+			for _, c := range th.Cards {
+				if c.Session == session && c.Card.Type == "result" && c.Card.Taf != nil && c.Card.Taf.Agent == agent && c.TafID != "" {
+					return c.TafID, nil
+				}
+			}
+			err = wait(ctx)
+		}
+		if err != nil {
+			return "", fmt.Errorf("the taf Coach handed over was never set up: %w", err)
+		}
+	}
+}
+
+// startOption is the Start of a card that starts a taf, as tafs cloud serves
+// it: "start", or "start:" and what the card names. Empty on any other card.
+func startOption(c component) string {
+	if c.Type != "confirm" {
+		return ""
+	}
+	for _, o := range c.Options {
+		if o.Value == "start" || strings.HasPrefix(o.Value, "start:") {
+			return o.Value
+		}
+	}
+	return ""
+}
+
+// tapStart is the person's tap on the new taf's Start card. The card's words
+// are tafs cloud's own, so they're said as they read, and so is why a tap was
+// refused; each once, until it changes. The card is read again before every tap.
+func tapStart(ctx context.Context, chat weeklyChat, session string, within time.Duration, wait func(context.Context) error, log io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	said := map[string]bool{}
+	say := func(line string) {
+		if !said[line] {
+			said[line] = true
+			fmt.Fprintln(log, line)
+		}
+	}
+	var last error
+	for {
+		th, err := settled(ctx, chat, session, wait)
+		if err == nil {
+			card := component{}
+			for _, c := range th.Cards {
+				if c.Session == session && !c.Answered && startOption(c.Card) != "" {
+					card = c.Card
+				}
+			}
+			last = errors.New("Coach showed no card to start the taf")
+			if card.ID != "" {
+				say("  the Start card: " + card.Text)
+				b, _ := json.Marshal(startOption(card))
+				if last = chat.Answer(ctx, card.ID, b, session); last == nil {
+					fmt.Fprintln(log, "  started")
+					return nil
+				}
+				say("  the tap was refused: " + last.Error())
+			}
+			err = wait(ctx)
+		}
+		if err != nil {
+			return fmt.Errorf("the taf didn't start: %w", errors.Join(last, err))
+		}
 	}
 }

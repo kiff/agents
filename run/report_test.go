@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/store/memory"
 )
@@ -285,5 +286,22 @@ func TestAReportKeptWhenItsRunCantBeReadAgainIsLogged(t *testing.T) {
 	if want := []string{"run: a usage report was not sent; it's kept and sent again",
 		"run: a run was not read again to keep its usage report; it's kept as it was put"}; !slices.Equal(logged, want) {
 		t.Fatalf("logged %q, want %q", logged, want)
+	}
+}
+
+// Invariant: a run KIFF holds money for always reports its end
+// Category: money and sends
+// Attack: a run stopped before its first turn used nothing, so it isn't reported, and what KIFF held for it stays held for days:
+// its person can't try again
+// Refused: it's reported at 0; one KIFF holds nothing for still isn't
+func TestARunKIFFHoldsForIsReportedEvenAtNothing(t *testing.T) {
+	for held, want := range map[int64]bool{180_000: true, 0: false} {
+		r := run.Run{Status: run.Cancelled, Plan: model.Plan{Kind: model.PlanNone, RunMicroUSD: held}}
+		if run.Reported(r) != want {
+			t.Errorf("held %d, cost 0: reported %v", held, !want)
+		}
+		if r.Status = run.Paused; run.Reported(r) {
+			t.Errorf("held %d: reported while it waits for its person", held)
+		}
 	}
 }

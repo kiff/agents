@@ -66,6 +66,11 @@ type past struct {
 	// that chat couldn't be read.
 	carried       string
 	carriedUnread bool
+	// later is what was said in the chat after this run began, in messages of
+	// their own, for a run that goes on after a pause (LaterNote).
+	later string
+	// did is what the agent did in its other runs, for a person's chat (did).
+	did string
 }
 
 // prevEnd is where, in history (as history() gives it), the history of the
@@ -248,6 +253,13 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 	if p.opening == "" && p.summary != nil {
 		p.opening = p.summary.Opening // the first run's own events are gone
 	}
+	if sess.Kind == session.KindChat && current.Paused != nil {
+		later, err := rn.later(ctx, sess, order, byRun, current, d)
+		if err != nil {
+			return past{}, err
+		}
+		p.later = later
+	}
 	if sess.Kind == session.KindChat {
 		follows, err := rn.follows(ctx, sess, order, current)
 		if err != nil {
@@ -256,12 +268,52 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 		if follows != "" {
 			p.carried, p.carriedUnread = rn.carried(ctx, sess, follows, d)
 		}
+		p.did = rn.did(ctx, sess, current, tools)
 	}
 	return p, nil
 }
 
+// LaterNote leads what was said in the chat since a run that goes on after a pause began (later).
+const LaterNote = "While this run waited, the chat went on without it. What was said there follows, theirs and yours, in order: it's newer than everything above, so what they chose or told you there stands."
+
+// later is what the person and the agent said in the chat in the runs that began after current did, whether they've ended or
+// wait themselves: their words and answers alone (saidIn), the newest kept, within the bound a carried chat has. A run that
+// waited on a held call woke eleven minutes on, knew nothing of the message sent beside it, and asked again what that had
+// answered.
+func (rn *Runner) later(ctx context.Context, sess session.Session, order []string, byRun map[string][]session.Event, current run.Run, d registry.Definition) (string, error) {
+	var msgs []model.Message
+	for _, id := range order {
+		if id == current.ID {
+			continue
+		}
+		r, err := rn.Runs.Get(ctx, sess.Tenant, id)
+		if errors.Is(err, run.ErrNotFound) {
+			continue // its run is gone: deleted, or expired before its events
+		}
+		if err != nil {
+			return "", err
+		}
+		if r.Created.After(current.Created) {
+			msgs = append(msgs, chat.Conversation(saidIn(byRun[id]))...)
+		}
+	}
+	turns := newestTurns(msgs, carriedLimit(d))
+	if len(turns) == 0 {
+		return "", nil
+	}
+	return LaterNote + "\n\n" + strings.Join(turns, "\n\n"), nil
+}
+
+// carriedLimit is how much of what was said elsewhere a run reads: CarriedTokens, or half the agent's own history bound.
+func carriedLimit(d registry.Definition) int {
+	if d.HistoryTokens > 0 {
+		return min(CarriedTokens, d.HistoryTokens/2)
+	}
+	return CarriedTokens
+}
+
 // CarriedTokens bounds what a new chat carries of the quiet one it follows
-// (carried), in tokens; an agent with a smaller history bound carries half of
+// (carried), and what a run that goes on reads of the chat since (later), in tokens; an agent with a smaller history bound carries half of
 // that bound.
 const CarriedTokens = 3000
 
@@ -306,18 +358,24 @@ func (rn *Runner) carried(ctx context.Context, sess session.Session, follows str
 		prev.Kind != session.KindChat || prev.Only != nil || prev.Archived {
 		return "", false
 	}
-	limit := CarriedTokens
-	if d.HistoryTokens > 0 {
-		limit = min(limit, d.HistoryTokens/2)
-	}
-	return carriedTurns(chat.Conversation(events), limit, prev.Updated), false
+	return carriedTurns(chat.Conversation(events), carriedLimit(d), prev.Updated), false
 }
 
-// carriedTurns is msgs' words, each turn on its own line ("Them:" for the
-// person, "You:" for the agent), the newest that fit in limit tokens, led by
-// CarriedNote with when the chat was last written in. A newest turn alone
-// over limit keeps its end. Empty when no turn has words.
+// carriedTurns is msgs' newest turns (newestTurns), led by CarriedNote with
+// when the chat was last written in. Empty when no turn has words.
 func carriedTurns(msgs []model.Message, limit int, last time.Time) string {
+	kept := newestTurns(msgs, limit)
+	if len(kept) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(CarriedNote, last.UTC().Format(time.RFC3339)) + "\n\n" + strings.Join(kept, "\n\n")
+}
+
+// newestTurns is msgs' words, each turn on its own line ("Them:" for the
+// person, "You:" for the agent), the newest that fit in limit tokens, oldest
+// first. A newest turn alone over limit keeps its end. None when no turn has
+// words.
+func newestTurns(msgs []model.Message, limit int) []string {
 	var turns []string
 	for _, m := range msgs {
 		var words []string
@@ -351,11 +409,8 @@ func carriedTurns(msgs []model.Message, limit int, last time.Time) string {
 		}
 		kept, size = append(kept, t), size+len(t)/4
 	}
-	if len(kept) == 0 {
-		return ""
-	}
 	slices.Reverse(kept)
-	return fmt.Sprintf(CarriedNote, last.UTC().Format(time.RFC3339)) + "\n\n" + strings.Join(kept, "\n\n")
+	return kept
 }
 
 // flatten is the runs' conversations, one after another.
@@ -492,12 +547,15 @@ func state(ctx context.Context, tools []tool.Tool, shown []json.RawMessage) stri
 // reads, and today's date, which a run otherwise never has (kiff/tafs#476:
 // "I couldn't read today's date"). It is never recorded: each run makes its
 // own.
-func (p past) preface(ctx context.Context, tools []tool.Tool, now time.Time) []model.Block {
+func (p past) preface(ctx context.Context, tools []tool.Tool, now time.Time, zone string) []model.Block {
 	_, out := p.history()
+	if p.did != "" {
+		out = append(out, model.Block{Kind: model.Text, Text: p.did})
+	}
 	if s := state(ctx, tools, p.shown); s != "" {
 		out = append(out, model.Block{Kind: model.Text, Text: s})
 	}
-	return append(out, model.Block{Kind: model.Text, Text: Today(now)})
+	return append(out, model.Block{Kind: model.Text, Text: Today(now, zone)})
 }
 
 // SinceNote opens what changed after a continued run's preface was first
@@ -546,10 +604,18 @@ func since(first, now []model.Block) []model.Block {
 }
 
 // Today is a run's date line, in UTC, as the dates beside a vendor's times
-// are: "Today is Friday 6 November 2026 (2026-11-06), 10:15 UTC."
-func Today(now time.Time) string {
+// are: "Today is Friday 6 November 2026 (2026-11-06), 10:15 UTC." With the
+// zone of its person (run.Run.Zone), it says their own date and time too, and
+// that what's said to them goes by it: a person's message carries that line,
+// and a schedule's run has no message.
+func Today(now time.Time, zone string) string {
 	u := now.UTC()
-	return "Today is " + u.Format("Monday 2 January 2006") + " (" + u.Format("2006-01-02") + "), " + u.Format("15:04") + " UTC."
+	line := "Today is " + u.Format("Monday 2 January 2006") + " (" + u.Format("2006-01-02") + "), " + u.Format("15:04") + " UTC."
+	loc, err := time.LoadLocation(zone)
+	if err != nil || zone == "" || zone == "UTC" || zone == "Local" {
+		return line
+	}
+	return line + " The person's time zone is " + zone + ": it's " + now.In(loc).Format("Monday 2 January 2006, 15:04") + " there now. Say every date and time to them in it, never in UTC."
 }
 
 // saidIn is what was said in a run still waiting: the owner's messages and

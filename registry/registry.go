@@ -119,12 +119,8 @@ type Definition struct {
 	// own (show.TafTypes: ask_coach, to send a setting to Coach;
 	// kiff/tafs#476, gap 15). It needs Show.
 	ShowTypes []string `json:"show_types,omitempty"`
-	// Wording are rules on what the agent's cards may say, as data (show.Wording): a card that
-	// breaks one is refused with the rule's fix, so the agent redraws it, and it's never recorded.
+	// Wording are the claims the agent may make only once its run did them (show.Wording).
 	Wording []show.Wording `json:"wording,omitempty"`
-	// KeptWords are a rules notice's line endings, by language and where the
-	// line is kept (show.KeptWords): show writes them, never the agent.
-	KeptWords show.KeptWords `json:"kept_words,omitempty"`
 	// Drafts gives the agent the kiff_draft tool: submit a taf's KIFF draft,
 	// whose claim secret the model never sees (kiff/agents#91). Off unless
 	// set; the server must offer drafts.
@@ -243,8 +239,33 @@ type CardRevision struct {
 type Switching struct {
 	N int `json:"n"`
 	// Draft is the KIFF draft whose confirmation the switch waits for.
-	Draft string    `json:"draft,omitempty"`
+	Draft string `json:"draft,omitempty"`
+	// Plain is a switch nobody has a Card to confirm for: whoever began it
+	// goes on to live at once. Draft, if any, is then only the one the
+	// version was made with.
+	Plain bool      `json:"plain,omitempty"`
 	At    time.Time `json:"at"`
+}
+
+// SwitchHalfway is how long a plain switch may stand before its other half
+// comes. Past it the switch is over: the live version stays and runs again,
+// whether or not anyone looks at the agent.
+const SwitchHalfway = 5 * time.Minute
+
+// Lapsed is whether the switch is over at now, though its mark is still
+// stored. One that waits for a Card's confirmation never is.
+func (sw Switching) Lapsed(now time.Time) bool {
+	return sw.Plain && now.Sub(sw.At) >= SwitchHalfway
+}
+
+// SwitchUnderWay returns the switch that holds the agent at now, and whether
+// there is one: a lapsed mark holds nothing.
+func SwitchUnderWay(ctx context.Context, agents Agents, tenant, id string, now time.Time) (Switching, bool, error) {
+	sw, on, err := agents.Switching(ctx, tenant, id)
+	if err != nil || !on || sw.Lapsed(now) {
+		return Switching{}, false, err
+	}
+	return sw, true, nil
 }
 
 // ErrSwitching means the agent is switching versions: no run of it starts
@@ -467,16 +488,7 @@ func (d Definition) Check() error {
 			return fmt.Errorf("registry: show_types names each of %s at most once, not %q", strings.Join(show.TafTypes, ", "), t)
 		}
 	}
-	if len(d.Wording) > 0 && !d.Show {
-		return errors.New("registry: wording needs show")
-	}
 	if err := show.CheckWording(d.Wording); err != nil {
-		return fmt.Errorf("registry: %w", err)
-	}
-	if len(d.KeptWords) > 0 && !d.Show {
-		return errors.New("registry: kept_words needs show")
-	}
-	if err := show.CheckKeptWords(d.KeptWords); err != nil {
 		return fmt.Errorf("registry: %w", err)
 	}
 	// Bound what is stored, not the raw text: encoding can make a string
@@ -685,13 +697,16 @@ type Agents interface {
 	SetCards(ctx context.Context, tenant, id string, n int, cards []CardRevision) error
 	// BeginSwitch marks the agent as switching to sw.N and returns the mark
 	// as stored. Again for the same N keeps the first mark; for another N,
-	// ErrSwitching. ErrNotFound for an agent not stored.
+	// ErrSwitching. A mark that has lapsed at sw.At is replaced, whatever its
+	// N. ErrNotFound for an agent not stored.
 	BeginSwitch(ctx context.Context, tenant, id string, sw Switching) (Switching, error)
-	// SwitchDraft replaces the KIFF draft a switch to n waits for, keeping
+	// SwitchDraft replaces the KIFF draft a switch to n waits for (one that
+	// was plain waits from then on), keeping
 	// the mark, so nothing of the agent runs in between (kiff/tafs#107: the
 	// version's Cards drafted again). ErrNoSwitch when it isn't switching to n.
 	SwitchDraft(ctx context.Context, tenant, id string, n int, draft string) (Switching, error)
-	// Switching returns the agent's mark, and whether it has one.
+	// Switching returns the agent's mark, lapsed or not, and whether it has
+	// one: SwitchUnderWay is what holds the agent.
 	Switching(ctx context.Context, tenant, id string) (Switching, bool, error)
 	// EndSwitch removes the agent's mark; none is not an error.
 	EndSwitch(ctx context.Context, tenant, id string) error
@@ -877,7 +892,7 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 		tools = append(tools, b.Own(tenant, id, d.Version)...)
 	}
 	if d.Show {
-		tools = append(tools, show.New(d.ShowTypes...).WithWording(d.Wording).WithKeptWords(d.KeptWords))
+		tools = append(tools, show.New(d.ShowTypes...))
 	}
 	if d.FollowUps {
 		if b.FollowUp == nil {
@@ -962,7 +977,7 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 	mark("tools and skills")
 	a := agent.Agent{Tenant: tenant, ID: id, Model: b.Model, ModelID: d.Model, Price: d.Price, PriceFast: d.PriceFast, StartSpans: spans,
 		MaxTokens: d.MaxTokens, Effort: d.Effort, Thinking: d.Thinking, System: system, Tools: tools, Deferred: d.DeferredTools, DeferVendor: d.DeferVendorTools,
-		MaxCost: d.MaxCost, MaxTurns: d.MaxTurns, MaxToolResult: d.MaxToolResult, Trace: d.Trace, CloseInText: d.CloseInText, Disclose: d.Disclose, Wording: d.Wording}
+		MaxCost: d.MaxCost, MaxTurns: d.MaxTurns, MaxToolResult: d.MaxToolResult, Trace: d.Trace, CloseInText: d.CloseInText, Disclose: d.Disclose, Wording: show.Claims(d.Wording)}
 	if err := a.Check(); err != nil {
 		return agent.Agent{}, d, err
 	}

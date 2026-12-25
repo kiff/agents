@@ -253,7 +253,7 @@ func TestFireStartsTheScheduleAsItIsNow(t *testing.T) {
 	if err := f.sv.Fire(ctx, "t1", "morning", due); err != nil {
 		t.Fatal(err)
 	}
-	want := schedule.Firing{Tenant: "t1", Schedule: "morning", Agent: "payouts", Input: s.Input, Due: due}
+	want := schedule.Firing{Tenant: "t1", Schedule: "morning", Agent: "payouts", Input: s.Input, Zone: s.TimeZone, Due: due}
 	if len(f.started) != 1 || f.started[0] != want {
 		t.Fatalf("started %+v, want %+v", f.started, want)
 	}
@@ -1950,7 +1950,7 @@ func TestACheckThatCouldntBeUsedLogsItsReason(t *testing.T) {
 		{&schedule.CheckError{Reason: schedule.ReasonNoTool, Err: errors.New("lambda: the agent has no tool gmail__list to check with")}, "", schedule.ReasonNoTool},
 		{errors.New("gateway: connection reset by acct_1Secret"), "", schedule.ReasonReadFailed},
 		{nil, `<html>Order 1042</html>`, schedule.ReasonNotJSON},
-		{nil, `{"other":[]}`, schedule.ReasonNotAList},
+		{nil, `{"other":[],"more":[],"page":1}`, schedule.ReasonNotAList},
 		{nil, `[1,2]`, schedule.ReasonNoCursor},
 		{nil, `{"data":"Order 1042 for ana@example.com"}`, schedule.ReasonNotAList},
 		{nil, `{"data":[{"id":"cus_9"}]}`, schedule.ReasonNoCursor},

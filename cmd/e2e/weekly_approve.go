@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -55,6 +54,19 @@ type weeklyKeyAndCard interface {
 	GiveKeyAndCard(ctx context.Context, grant, digest, draft, version string) (string, error)
 }
 
+// weeklySignsIn is a phone that signs in at an app from a sign-in card, before
+// the app's tools are chosen. ours is false for an app it doesn't sign in to:
+// its card is then answered as an approval.
+type weeklySignsIn interface {
+	SignInTo(ctx context.Context, grant string) (ours bool, err error)
+	// OpensSignIn is whether approving grant opens such a sign-in, with the
+	// app's tools chosen after it.
+	OpensSignIn(ctx context.Context, grant string) (bool, error)
+}
+
+// signedIn is what the app answers a sign-in card once the person has signed in.
+const signedIn = `"signed in"`
+
 // weeklyShown is an approval card as the thread shows it.
 type weeklyShown struct {
 	ID, Session  string
@@ -69,33 +81,6 @@ type weeklyTool struct{ Name, Op string }
 
 // weeklyJob says whether a grant's tools are the job's.
 type weeklyJob func(tools []weeklyTool) bool
-
-// exactly is a catalog entry's job: its tools are exactly these, by the
-// catalog's names (the key family).
-func exactly(names ...string) weeklyJob {
-	return func(tools []weeklyTool) bool { return sameTools(toolNames(tools), names, names) }
-}
-
-// operations is a raw request's job (the own-key family): its
-// tools call exactly the job's operations, and each of them is
-// one the vendor's own description has. A grant asking for more than the job,
-// a write for a reading job included, is refused.
-func operations(described []string, job ...string) weeklyJob {
-	return func(tools []weeklyTool) bool {
-		ops := make([]string, len(tools))
-		for i, t := range tools {
-			if !slices.Contains(described, t.Op) {
-				return false
-			}
-			ops[i] = t.Op
-		}
-		return sameTools(ops, job, job)
-	}
-}
-
-// deskOperations are the operations the fake vendor's desk describes
-// (planque internal/fakes/desk.go).
-var deskOperations = []string{"searchTickets", "fetchTicket", "postReply", "applyLabel"}
 
 func toolNames(tools []weeklyTool) []string {
 	out := make([]string, len(tools))
@@ -128,7 +113,13 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 		if len(shown) == 0 {
 			shown = names
 		}
-		if !sameTools(names, shown, names) || !job(tools) {
+		first := false
+		if at, can := phone.(weeklySignsIn); can && len(names) == 0 {
+			if first, err = at.OpensSignIn(ctx, c.Grant); err != nil {
+				return "", fmt.Errorf("the phone's read of the grant: %w", err)
+			}
+		}
+		if !first && (!sameTools(names, shown, names) || !job(tools)) {
 			return "", errMoreThanTheJob
 		}
 		card.ShownDigest, card.Tools = digest, names
@@ -159,7 +150,11 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 	}
 	switch d.Outcome {
 	case "answered":
-		return answered(d)
+		a, err := answered(d)
+		if err != nil {
+			return a, fmt.Errorf("%w: %w", errTurnedDown, err)
+		}
+		return a, nil
 	case "read_again":
 		return "", fmt.Errorf("tafs cloud says the card is out of date: %s", d.Note)
 	case "sign":
@@ -178,7 +173,7 @@ func approveCard(ctx context.Context, cloud weeklyCloud, phone weeklyPhone, c we
 		return "", errors.New("the ask isn't this card's: the phone signs nothing it can't rebuild")
 	}
 	if !stepMatchesMark(card.SignsCard, ask.Step) {
-		return "", errors.New("the ask's step isn't what the card drew")
+		return "", fmt.Errorf("the ask's step isn't what the card drew: card %q says it signs the Card: %t, and the ask's step is %q", c.ID, *card.SignsCard, ask.Step)
 	}
 	report := map[string]any{"session": c.Session}
 	switch ask.Step {
@@ -235,13 +230,51 @@ func asksKeyAndCard(ask weeklyAsk, c weeklyCard) bool {
 // alone, and the person reads "Gmail is connected. Next, its Card."
 const cardNext = " is connected; its Card is next: show the approval again for its Card alone"
 
+// toolsNext ends the answer of an app that's signed in to with no tools chosen yet (kiff/tafs' TOOLS_NEXT, the same
+// file): a step that worked too. Coach picks the job's tools and shows their approval.
+const toolsNext = " is signed in; nothing was approved and nothing failed: it was given no tools yet. Pick the job's tools from its catalog and show their approval."
+
+// errTurnedDown is a card tafs cloud turned down at the person's tap: nothing
+// was signed, and Coach was told why.
+var errTurnedDown = errors.New("turned down before the person signed")
+
+// declineCard is the person's no to an approval card, and then an Approve on it from a second device that read the card
+// before. Only tafs cloud saying that they said no keeps it: any other answer, a step to sign or one that couldn't be
+// read, fails the run. Nothing is signed here.
+func declineCard(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone weeklyPhone, c weeklyThreadCard) error {
+	body := map[string]any{"session": c.Session, "grant": c.Card.Grant}
+	var err error
+	if c.Card.Grant != "" {
+		if body["shown_digest"], _, err = phone.Grant(ctx, c.Card.Grant); err != nil {
+			return fmt.Errorf("the second device's read of the grant: %w", err)
+		}
+	}
+	if c.Card.Draft != "" {
+		body["draft"] = c.Card.Draft
+		if body["shown_draft"], err = phone.DraftVersion(ctx, c.Card.Draft); err != nil {
+			return fmt.Errorf("the second device's read of the draft: %w", err)
+		}
+	}
+	if err := chat.Answer(ctx, c.Card.ID, json.RawMessage(`"declined"`), c.Session); err != nil {
+		return fmt.Errorf("declining the card: %w", err)
+	}
+	switch d, err := cloud.Approval(ctx, c.Card.ID, body); {
+	case errors.Is(err, errSaidNo):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w: a second device's Approve on the declined card: %w", errNoNotKept, err)
+	default:
+		return fmt.Errorf("%w: a second device's Approve on the declined card was answered %q", errNoNotKept, d.Outcome)
+	}
+}
+
 // answered is tafs cloud's answer to Coach, or an error for one it answered
 // as failed.
 func answered(d weeklyDecision) (string, error) {
 	if d.Outcome != "answered" {
 		return "", fmt.Errorf("tafs cloud answered the report %q", d.Outcome)
 	}
-	if strings.HasPrefix(d.Answer, "failed") && !strings.HasSuffix(d.Answer, cardNext) {
+	if strings.HasPrefix(d.Answer, "failed") && !strings.HasSuffix(d.Answer, cardNext) && !strings.HasSuffix(d.Answer, toolsNext) {
 		return d.Answer, fmt.Errorf("tafs cloud answered Coach %q", d.Answer)
 	}
 	return d.Answer, nil

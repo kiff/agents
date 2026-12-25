@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -90,4 +92,74 @@ func (t *test) answerHold(ctx context.Context, exception, answer string) error {
 		return fmt.Errorf("the phone's signed %s: %v %v", answer, err, a.Err())
 	}
 	return nil
+}
+
+// heldCall is a call KIFF asks its person about, or asked.
+type heldCall struct {
+	ID      string `json:"id"`
+	Subject string `json:"subject"`
+	Status  string `json:"status"`
+}
+
+// held reads the account's calls KIFF asked its person about, as the app's list of what needs them does.
+func (t *test) held(ctx context.Context) ([]heldCall, error) {
+	a, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/card-exceptions", nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.Err(); err != nil {
+		return nil, err
+	}
+	var w struct {
+		Exceptions []heldCall `json:"exceptions"`
+	}
+	if err := json.Unmarshal([]byte(a.Raw), &w); err != nil {
+		return nil, fmt.Errorf("KIFF's held calls: %w", err)
+	}
+	return w.Exceptions, nil
+}
+
+// heldCalls is the person who says yes to what a taf's Card asks them.
+type heldCalls struct {
+	list   func(context.Context) ([]heldCall, error)
+	answer func(ctx context.Context, exception, answer string) error
+}
+
+// errNotMade is a call that has its yes, and wasn't made while the run watched.
+var errNotMade = errors.New("approved, and not made since")
+
+// approve says yes, once, to each call held for taf now, and to no other taf's, then waits until each was made: an
+// approval is KIFF's leave for that one call, and the taf goes on with it a moment later. It gives how many it approved.
+func (h heldCalls) approve(ctx context.Context, taf string, within time.Duration, wait func(context.Context) error) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	all, err := h.list(ctx)
+	if err != nil {
+		return 0, err
+	}
+	open := map[string]bool{}
+	for _, c := range all {
+		if c.Subject != taf || c.Status != "held" {
+			continue
+		}
+		if err := h.answer(ctx, c.ID, "approve-once"); err != nil {
+			return len(open), err
+		}
+		open[c.ID] = true
+	}
+	for {
+		waiting := false
+		for _, c := range all {
+			waiting = waiting || open[c.ID] && (c.Status == "held" || c.Status == "approved")
+		}
+		if !waiting {
+			return len(open), nil
+		}
+		if err := wait(ctx); err != nil {
+			return len(open), fmt.Errorf("%w: %w", errNotMade, err)
+		}
+		if all, err = h.list(ctx); err != nil {
+			return len(open), err
+		}
+	}
 }

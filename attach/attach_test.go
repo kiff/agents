@@ -14,6 +14,7 @@ import (
 	"github.com/kiff/agents/attach"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/store/memory"
+	"github.com/kiff/agents/tool"
 )
 
 const (
@@ -390,5 +391,35 @@ func TestEarlierFilesTakeASmallerShare(t *testing.T) {
 	}
 	if len(msgs[0].Blocks[1].Bytes) != 0 {
 		t.Fatal("an earlier 20-page PDF is over the earlier messages' share: it should be out of view")
+	}
+}
+
+// A file a tool gave is loaded again as a person's own is: after a pause, or for the chat's next message, within the
+// same budget, newest first.
+func TestAGivenFileIsLoadedAgain(t *testing.T) {
+	s, _, _ := service()
+	ctx := context.Background()
+	pdf := []byte("%PDF-1.7\n/Type /Page \ntotal 12.50")
+	f, err := s.Keep(ctx, "t1", "rae", "s1", "r1", time.Time{}, tool.File{Name: "a.pdf", MediaType: "application/pdf", Bytes: pdf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := f
+	stored.Bytes = nil
+	msgs := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Files: []model.GivenFile{stored}}}}}
+	if err := s.Load(ctx, "t1", msgs); err != nil || !bytes.Equal(msgs[0].Blocks[0].Files[0].Bytes, pdf) {
+		t.Fatalf("loaded %+v %v", msgs[0].Blocks[0].Files, err)
+	}
+	// Another account's run never reads it.
+	msgs[0].Blocks[0].Files[0].Bytes = nil
+	if err := s.Load(ctx, "t2", msgs); err != nil || msgs[0].Blocks[0].Files[0].Bytes != nil {
+		t.Fatalf("another account read it: %v", err)
+	}
+	// It goes with its chat.
+	if err := s.RemoveSession(ctx, "t1", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Load(ctx, "t1", msgs); err != nil || msgs[0].Blocks[0].Files[0].Bytes != nil {
+		t.Fatalf("it outlived its chat: %v", err)
 	}
 }

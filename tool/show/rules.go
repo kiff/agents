@@ -2,6 +2,7 @@ package show
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"github.com/kiff/cloud/contract"
 	"regexp"
@@ -11,15 +12,15 @@ import (
 	"unicode/utf8"
 )
 
-// A rules notice says, beside its words, what the owner agrees to for each
-// tool the draft will cover: what happens past its limit (Over), and the
-// figures of those limits (Limits). The confirm that agrees to them names the
-// notice (Component.Agrees), and the owner agrees by tapping its option whose
-// value is Agree. tafs cloud checks the draft's Cards against the newest rules
-// the owner agreed, at Approve (kiff/tafs, runtime/src/cloud/rules.ts): the
-// limits here are what it reads, published for it in testdata/rules-notice.json
-// (which it pins), so a notice it would read as carrying no rules is refused
-// here instead.
+// A rules notice says the job, in the agent's words, and carries beside them,
+// as data, the rules the draft will cover: what happens past each tool's limit
+// (Over), and the figures of those limits (Limits). Its words hold no rule:
+// what runs, what asks and each limit are KIFF's lines, drawn on the approval
+// that comes after it, and that one tap is the owner's yes. tafs cloud checks
+// the draft's Cards against the newest rules, at Approve (kiff/tafs,
+// runtime/src/cloud/rules.ts): the limits here are what it reads, published for
+// it in testdata/rules-notice.json (which it pins), so a notice it would read
+// as carrying no rules is refused here instead.
 const (
 	MaxRules      = 64
 	MaxRuleLimits = 4
@@ -32,8 +33,8 @@ const (
 	// it checked would not be the one the owner agreed (as KIFF and planque
 	// refuse past it).
 	MaxRuleLimit = 1<<53 - 1
-	// Agree is the value of a confirm's option by which the owner agrees to
-	// the rules notice it names.
+	// Agree is the value of the option by which the owner agreed to a rules
+	// notice, on a confirm shown before the approval alone did.
 	Agree = "agree"
 )
 
@@ -42,18 +43,15 @@ const (
 // tools are declared; Over is ask or refuse: what happens past a limit that
 // doesn't say its own.
 //
-// Title and Currency are optional, for the lines tafs cloud writes from the
-// figures (limit_lines): Title is the tool in the notice's own words
+// Title and Currency are optional: Title is the tool in the owner's own words
 // ("replies to customers"), never a figure, which come only from Limits;
-// Currency is the ISO 4217 code of a sum(<arg>) figure's minor units, so a
-// line says €5.00 and not 500. A rule without them is read as before. A
-// checkout pay's rule carries it with no sum: the currency the owner gave for
+// Currency is the ISO 4217 code of a sum(<arg>) figure's minor units, so 500
+// is €5.00. A rule without them is read as before. A checkout pay's rule carries it with no sum: the currency the owner gave for
 // its purchases, which its Card's purchase rule carries (KIFF's currency).
 //
 // DeliverTo is a checkout pay's only: the one address its purchases are
 // delivered to, as the owner gave it, which its Card's purchase rule carries
-// (KIFF's deliver_to) and tafs cloud checks the draft's against. The notice
-// writes it, so its numbers (a street's, a postcode) are figures it may say.
+// (KIFF's deliver_to) and tafs cloud checks the draft's against.
 //
 // Ways are a checkout pay's only too: how the owner pays, the ways they
 // picked, each once, in their order (shop_system, card_on_page, chrome_ready,
@@ -61,33 +59,27 @@ const (
 // signs no paying Card whose agreed rule has none, and checks the draft's
 // against them.
 //
-// Categories are a checkout pay's only as well: the kinds of shop the owner
-// said it may buy from, as the card issuers' merchant category names KIFF's
-// purchase rule holds (stationery_stores_office_and_school_supply_stores),
-// each once, so the notice holds every answer a pay's Card is built from.
-// agents checks their shape only: KIFF refuses a name it doesn't know, on the
-// preview, and people read them in KIFF's own words.
-//
-// Line is the notice's row for this rule, in the owner's words, every limit
-// in digits. When every rule carries one, show writes the notice's text from
-// them, one a row, so the notice can't hold fewer rows than rules however
-// Coach writes (an Eval saw three rules on one line, three rounds running).
-//
 // Suggested marks a tool the agent proposed and the owner didn't ask for;
 // Limit's marks a figure. tafs cloud labels the row as the agent's idea, so
 // the owner sees whose it was before they agree. It's a label only: nothing
 // is refused for it.
 type Rule struct {
-	Tool       string   `json:"tool"`
-	Over       string   `json:"over"`
-	Limits     []Limit  `json:"limits,omitempty"`
-	Title      string   `json:"title,omitempty"`
-	Currency   string   `json:"currency,omitempty"`
-	DeliverTo  *Address `json:"deliver_to,omitempty"`
-	Ways       []string `json:"ways,omitempty"`
-	Categories []string `json:"categories,omitempty"`
-	Line       string   `json:"line,omitempty"`
-	Suggested  bool     `json:"suggested,omitempty"`
+	Tool string `json:"tool"`
+	// On, EachCall, Wait and Purchase are a rule's in the shape KIFF writes Cards from (cardrules.go); Over, Title, Currency,
+	// DeliverTo and Ways the one before it. Asked is beside either: the owner's own words the tool is for, as they wrote them,
+	// which tafs cloud looks for in what they typed, and marks a tool whose words aren't there as the agent's idea.
+	On        string    `json:"on,omitempty"`
+	EachCall  string    `json:"each_call,omitempty"`
+	Wait      string    `json:"wait,omitempty"`
+	Purchase  *Purchase `json:"purchase,omitempty"`
+	Asked     string    `json:"asked,omitempty"`
+	Over      string    `json:"over,omitempty"`
+	Limits    []Limit   `json:"limits,omitempty"`
+	Title     string    `json:"title,omitempty"`
+	Currency  string    `json:"currency,omitempty"`
+	DeliverTo *Address  `json:"deliver_to,omitempty"`
+	Ways      []string  `json:"ways,omitempty"`
+	Suggested bool      `json:"suggested,omitempty"`
 }
 
 // PayWays are the ways a purchase may be paid, as KIFF's Card names them
@@ -127,7 +119,35 @@ const MaxAddressField = 200
 
 var countryCode = regexp.MustCompile(`^[A-Z]{2}$`)
 
-// checkAddress: each field one line and at most MaxAddressField, the four KIFF needs given, the country its code.
+// checkDelivery: an address on a notice is for a taf that buys, by a rule in the shape KIFF writes Cards from. KIFF refuses one
+// that nothing buys to, so it's said here, before the owner reads the notice.
+func checkDelivery(to *Address, rules []Rule) error {
+	switch {
+	case to == nil:
+		return nil
+	case !slices.ContainsFunc(rules, func(r Rule) bool { return r.Purchase != nil }):
+		return fmt.Errorf("deliver_to is where what a taf buys is delivered, and no rule here buys (a checkout pay's rule, with purchase). Leave it out")
+	}
+	return checkAddress("the notice", to)
+}
+
+// undrawn are the characters no field of an address may hold: KIFF's own set (api/internal/mandate/purchase_rule.go,
+// hiddenRanges), which tafs cloud holds to as well. The joiners U+200C and U+200D aren't in it: names are written with them.
+var undrawn = [][2]rune{
+	{0x0000, 0x001F}, {0x007F, 0x009F}, {0x00AD, 0x00AD}, {0x034F, 0x034F}, {0x0600, 0x0605}, {0x061C, 0x061C},
+	{0x06DD, 0x06DD}, {0x070F, 0x070F}, {0x0890, 0x0891}, {0x08E2, 0x08E2}, {0x115F, 0x1160}, {0x17B4, 0x17B5},
+	{0x180B, 0x180F}, {0x200B, 0x200B}, {0x200E, 0x200F}, {0x2028, 0x202E}, {0x2060, 0x2064}, {0x2066, 0x206F},
+	{0x2800, 0x2800}, {0x3164, 0x3164},
+	{0xFE00, 0xFE0F}, {0xFEFF, 0xFEFF}, {0xFFA0, 0xFFA0}, {0xFFF9, 0xFFFB}, {0x110BD, 0x110BD},
+	{0x110CD, 0x110CD}, {0x13430, 0x1343F}, {0x1BCA0, 0x1BCA3}, {0x1D173, 0x1D17A}, {0xE0000, 0xE007F},
+}
+
+func drawsNothing(r rune) bool {
+	return slices.ContainsFunc(undrawn, func(u [2]rune) bool { return r >= u[0] && r <= u[1] })
+}
+
+// checkAddress: each field one line that's drawn whole and at most MaxAddressField, the four KIFF needs given, the country its
+// code.
 func checkAddress(at string, a *Address) error {
 	fields := []struct {
 		name, v  string
@@ -144,6 +164,10 @@ func checkAddress(at string, a *Address) error {
 			return fmt.Errorf("%s: deliver_to.%s is at most %d characters", at, f.name, MaxAddressField)
 		case strings.ContainsAny(f.v, "\n\r\t"):
 			return fmt.Errorf("%s: deliver_to.%s is one line", at, f.name)
+		}
+		if i := strings.IndexFunc(f.v, drawsNothing); i >= 0 {
+			r, _ := utf8.DecodeRuneInString(f.v[i:])
+			return fmt.Errorf("%s: deliver_to.%s holds a character that draws nothing (%U), and nobody can approve an address with one. Give it again without it", at, f.name, r)
 		}
 	}
 	if !countryCode.MatchString(a.Country) {
@@ -165,12 +189,22 @@ func checkAddress(at string, a *Address) error {
 // the noun alone, singular ("customer", not "each customer"), since tafs
 // cloud's line says "for each" in the owner's language; never a figure.
 type Limit struct {
-	Quantity string `json:"quantity"`
+	// Of, Most, Currency and Past are a limit's in the shape KIFF writes Cards from (cardrules.go), with Window and Per;
+	// Quantity, Limit, Over and PerLabel the one before it.
+	Of       string `json:"of,omitempty"`
+	Most     *int64 `json:"most,omitempty"`
+	Currency string `json:"currency,omitempty"`
+	Past     string `json:"past,omitempty"`
+	With     []Also `json:"with,omitempty"`
+	Quantity string `json:"quantity,omitempty"`
 	Window   string `json:"window"`
-	Limit    *int64 `json:"limit"`
+	Limit    *int64 `json:"limit,omitempty"`
 	Over     string `json:"over,omitempty"`
 	Per      string `json:"per,omitempty"`
 	PerLabel string `json:"per_label,omitempty"`
+	// Asked is the owner's own words this limit is from, as they wrote them, no part of the rule: tafs cloud holds them to
+	// what they typed, and the owner reads them beside the limit before they sign.
+	Asked string `json:"asked,omitempty"`
 	// Suggested marks a figure the agent proposed (Rule.Suggested marks the tool).
 	Suggested bool `json:"suggested,omitempty"`
 }
@@ -186,19 +220,34 @@ var (
 	sumPattern   = regexp.MustCompile(`^sum\([A-Za-z0-9_.]{1,64}\)$`)
 	foldRuleTool = func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 	currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+	// checkoutPay matches a browser's pay as planque names its tool: browse_pay, or browse_pay_ and its suffix.
+	checkoutPay = regexp.MustCompile(`^browse_pay(_[a-z0-9]+)?$`)
+	// noticeLang is a rules notice's lang: the language its text is written in, as tafs codes it ("de", "pt-BR", "zh-Hant").
+	noticeLang = regexp.MustCompile(`^[a-z]{2}(-[A-Z][A-Za-z]{1,3})?$`)
 )
 
-// ruleWords checks a rule's title or a limit's per_label: short, one line,
-// and no digit, so it can never carry a figure of its own beside the agreed
-// ones.
+// linesOfRules says how to send a rules notice again that carries its rules' words, as notices did before KIFF's lines were
+// drawn on the approval, or nil. A conversation that showed one may send its like.
+func linesOfRules(input json.RawMessage) error {
+	var c struct {
+		Type  string                       `json:"type"`
+		Lines json.RawMessage              `json:"lines"`
+		Rules []map[string]json.RawMessage `json:"rules"`
+	}
+	_ = json.Unmarshal(input, &c)
+	if c.Type != "notice" || c.Lines == nil && !slices.ContainsFunc(c.Rules, func(r map[string]json.RawMessage) bool { return r["line"] != nil }) {
+		return nil
+	}
+	return fmt.Errorf("a rules notice carries no lines: leave out line and lines, and say in text what the taf will do. What runs, what asks and each limit are KIFF's lines, on the approval after it")
+}
+
+// ruleWords checks a rule's title or a limit's per_label: short, and one line.
 func ruleWords(name, s string) error {
 	switch {
 	case utf8.RuneCountInString(s) > MaxRuleTitle:
 		return fmt.Errorf("%s is at most %d characters: a short name", name, MaxRuleTitle)
 	case strings.TrimSpace(s) != s || strings.ContainsAny(s, "\n\r\t"):
 		return fmt.Errorf("%s is one line, with no spaces around it", name)
-	case strings.IndexFunc(s, unicode.IsDigit) >= 0:
-		return fmt.Errorf("%s names the tool or what is counted, with no figure: the figures are the limits'", name)
 	}
 	return nil
 }
@@ -206,13 +255,23 @@ func ruleWords(name, s string) error {
 // checkRules: a rules notice's rules, one per tool. An empty list is the
 // rules of a taf with no tools: nothing is limited, and the owner's Agree
 // names the notice's words, never nothing; it agrees to no tool.
-func checkRules(rules []Rule) error {
+func checkRules(rules []Rule, lang string) error {
+	if lang != "" && !noticeLang.MatchString(lang) {
+		return fmt.Errorf("lang is the language the notice is written in: a tafs language code, such as de or pt-BR")
+	}
 	if len(rules) > MaxRules {
 		return fmt.Errorf("rules has at most %d rules, one per tool", MaxRules)
+	}
+	if CardShape(rules) {
+		return checkCardRules(rules)
 	}
 	tools := map[string]bool{}
 	for i, r := range rules {
 		name := foldRuleTool(r.Tool)
+		// A limit's own currency is the other shape's: here a rule's amounts are all in the rule's.
+		if slices.ContainsFunc(r.Limits, func(l Limit) bool { return l.Currency != "" }) {
+			return fmt.Errorf("a limit takes no currency: put \"currency\" on its rule, beside \"tool\"")
+		}
 		switch {
 		case name == "":
 			return fmt.Errorf("rule %d: tool is required, planque's name before KIFF's suffix", i+1)
@@ -248,13 +307,12 @@ func checkRules(rules []Rule) error {
 				return err
 			}
 		}
+		if checkoutPay.MatchString(name) && !asks(r) {
+			return fmt.Errorf("rule %d (%s): every purchase asks the owner, since KIFF pays none they didn't approve: over is ask on the rule, "+
+				"with over refuse on a figure they never want passed. Say in text that it asks before each purchase, and that buying by itself up to a figure isn't there yet", i+1, r.Tool)
+		}
 		if r.Ways != nil {
 			if err := checkWays(i, r, name); err != nil {
-				return err
-			}
-		}
-		if r.Categories != nil {
-			if err := checkCategories(i, r, name); err != nil {
 				return err
 			}
 		}
@@ -292,11 +350,20 @@ func checkRules(rules []Rule) error {
 				if err := ruleWords(at+": per_label", l.PerLabel); err != nil {
 					return err
 				}
+				if strings.IndexFunc(l.PerLabel, unicode.IsDigit) >= 0 {
+					return fmt.Errorf("%s: per_label names what is counted, with no figure: the figures are the limits'", at)
+				}
 			}
 			pairs[pair] = true
 		}
 	}
 	return nil
+}
+
+// asks says whether every call under r waits for its owner, as tafs cloud reads a checkout pay's rule: the rule asks, or one
+// of its figures does.
+func asks(r Rule) bool {
+	return r.Over == "ask" || slices.ContainsFunc(r.Limits, func(l Limit) bool { return l.Over == "ask" })
 }
 
 // checkWays: a checkout pay's ways, at least one, each a way KIFF knows, each once.
@@ -321,47 +388,14 @@ func checkWays(i int, r Rule, name string) error {
 	return nil
 }
 
-// MaxRuleCategories is how many kinds of shop a checkout pay's rule names, as
-// many as KIFF's purchase rule takes (MaxPurchaseCategories).
-const MaxRuleCategories = 20
-
-// categoryName is a merchant category's name, as KIFF's purchase rule holds it
-// and tafs cloud reads it ([a-z0-9_]{1,80}).
-var categoryName = regexp.MustCompile(`^[a-z0-9_]{1,80}$`)
-
-// checkCategories: a checkout pay's kinds of shop, 1 to MaxRuleCategories, each
-// once, each a merchant category's name.
-func checkCategories(i int, r Rule, name string) error {
-	at := fmt.Sprintf("rule %d (%s)", i+1, r.Tool)
-	switch {
-	case !checkoutPay.MatchString(name):
-		return fmt.Errorf("%s: categories are a checkout pay's (browse_pay) only: the kinds of shop it may buy from", at)
-	case len(r.Categories) == 0:
-		return fmt.Errorf("%s: categories, when given, has at least one: the kinds of shop the owner named", at)
-	case len(r.Categories) > MaxRuleCategories:
-		return fmt.Errorf("%s: at most %d categories", at, MaxRuleCategories)
-	}
-	seen := map[string]bool{}
-	for _, c := range r.Categories {
-		switch {
-		case !categoryName.MatchString(c):
-			return fmt.Errorf("%s: a category is a merchant category's name as KIFF's purchase rule holds it (stationery_stores_office_and_school_supply_stores), not the owner's words", at)
-		case seen[c]:
-			return fmt.Errorf("%s: categories has each kind of shop once", at)
-		}
-		seen[c] = true
-	}
-	return nil
-}
-
 // checkAgrees: a confirm that agrees names a notice by its id, and has the
 // option the owner taps to agree.
 func checkAgrees(agrees string, options []Option) error {
 	if agrees == "" {
 		// An Agree with no notice named agrees to nothing the owner can read: every app draws it as rules that didn't
-		// come through. It's refused here, so the agent shows the notice with its rules and a confirm naming it.
+		// come through.
 		if slices.ContainsFunc(options, func(o Option) bool { return o.Value == Agree }) {
-			return fmt.Errorf("a confirm with an option %q agrees to rules: set agrees to the id of the rules notice (type notice, with rules) shown before it, and show that notice first if it wasn't", Agree)
+			return fmt.Errorf("a confirm has no option with value %q: the approval of their Cards agrees to rules, with its one tap", Agree)
 		}
 		return nil
 	}

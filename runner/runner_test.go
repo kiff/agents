@@ -506,7 +506,7 @@ func TestARunKnowsTodaysDate(t *testing.T) {
 	if _, err := f.r.Execute(ctx, "t1", first.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	day := runner.Today(f.clock.now())
+	day := runner.Today(f.clock.now(), "")
 	msgs := f.model.requests()[0].Messages
 	if blocks := msgs[len(msgs)-1].Blocks; len(blocks) < 2 || blocks[len(blocks)-2].Text != day || blocks[len(blocks)-1].Text != "hello" {
 		t.Fatalf("the run's message was %+v, want %q before its input", blocks, day)
@@ -528,8 +528,56 @@ func TestARunKnowsTodaysDate(t *testing.T) {
 		t.Fatalf("the second run read %q, want only its own date", dates)
 	}
 	at := time.Date(2026, 11, 6, 11, 15, 0, 0, time.FixedZone("CET", 3600))
-	if got := runner.Today(at); got != "Today is Friday 6 November 2026 (2026-11-06), 10:15 UTC." {
+	if got := runner.Today(at, ""); got != "Today is Friday 6 November 2026 (2026-11-06), 10:15 UTC." {
 		t.Fatalf("the line reads %q", got)
+	}
+}
+
+// A schedule's run has nobody's message to say where its person is, so its
+// date line says their own time and that what they're told goes by it: a new
+// taf's first run wrote "from 24 Dec 03:00 UTC" to somebody in Paris. The zone
+// is the run's, so a run that goes on after a wait still has it.
+func TestAScheduledRunKnowsItsPersonsClock(t *testing.T) {
+	f := newFixture(t, use("c1", "stripe_refund", `{"order":42}`), say("Waiting for approval."))
+	r := f.start(server.Start{Input: "refund order 42", Trigger: run.BySchedule, Source: "morning", Zone: "Europe/Paris"})
+	there := func() string {
+		at := f.clock.now()
+		paris, _ := time.LoadLocation("Europe/Paris")
+		return runner.Today(at, "") + " The person's time zone is Europe/Paris: it's " + at.In(paris).Format("Monday 2 January 2006, 15:04") +
+			" there now. Say every date and time to them in it, never in UTC."
+	}
+	first := there()
+	if paused := f.pause(r); paused.Paused == nil || !slices.ContainsFunc(paused.Paused.Preface, func(b model.Block) bool { return b.Text == first }) {
+		t.Fatalf("the run read %+v, want %q", paused.Paused, first)
+	}
+	f.clock.add(3 * time.Minute)
+	f.answer(r)
+	f.r.Collect = func(context.Context, agent.Agent, []run.Requirement) ([]agent.ToolResultBody, error) {
+		return []agent.ToolResultBody{{CallID: "c1", Tool: "stripe_refund", Result: tool.Result{Text: "refunded", State: "allowed"}}}, nil
+	}
+	f.model.add(say("Refunded order 42."))
+	if got, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed {
+		t.Fatalf("continued: %+v, %v", got, err)
+	}
+	reqs := f.model.requests()
+	msgs := reqs[len(reqs)-1].Messages
+	last := msgs[len(msgs)-1].Blocks
+	if got := last[len(last)-1].Text; got != runner.SinceNote+"\n\n"+there() {
+		t.Fatalf("the run that went on read %q, want %q", got, there())
+	}
+}
+
+// Their day can be another than UTC's, and a zone that isn't one adds nothing.
+func TestTodaySaysThePersonsOwnDay(t *testing.T) {
+	at := time.Date(2026, 12, 24, 23, 30, 0, 0, time.UTC)
+	utc := "Today is Thursday 24 December 2026 (2026-12-24), 23:30 UTC."
+	if got, want := runner.Today(at, "Europe/Paris"), utc+" The person's time zone is Europe/Paris: it's Friday 25 December 2026, 00:30 there now. Say every date and time to them in it, never in UTC."; got != want {
+		t.Fatalf("the line reads %q, want %q", got, want)
+	}
+	for _, zone := range []string{"", "UTC", "Local", "Mars/Olympus"} {
+		if got := runner.Today(at, zone); got != utc {
+			t.Fatalf("with the zone %q the line reads %q", zone, got)
+		}
 	}
 }
 
@@ -594,8 +642,8 @@ func TestHistoryWhenAPausedRunsEventsExpired(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs := f.model.requests()
-	if got := ownTexts(reqs[len(reqs)-1].Messages); !slices.Equal(got, []string{"user: original request"}) {
-		t.Fatalf("the continued run saw %q, want only its own input", got)
+	if got := ownTexts(reqs[len(reqs)-1].Messages); !slices.Equal(got, []string{"user: original request", "user: " + runner.LaterNote + "\n\nThem: later request\n\nYou: Later answer."}) {
+		t.Fatalf("the continued run saw %q, want its own input, then what was said since", got)
 	}
 }
 
@@ -841,12 +889,12 @@ func TestACollectedStepAndTheRunsReadShareTheirChecks(t *testing.T) {
 func TestAContinuedRunSendsItsFirstPrefaceAndThenWhatChanged(t *testing.T) {
 	f := newFixture(t, use("c1", "stripe_refund", `{"order":42}`), say("Waiting for approval."))
 	r := f.start(server.Start{Input: "refund order 42"})
-	first := runner.Today(f.clock.now())
+	first := runner.Today(f.clock.now(), "")
 	if paused := f.pause(r); paused.Paused == nil || !slices.ContainsFunc(paused.Paused.Preface, func(b model.Block) bool { return b.Text == first }) {
 		t.Fatalf("the paused turn kept %+v", paused.Paused)
 	}
 	f.clock.add(3 * time.Minute)
-	now := runner.Today(f.clock.now())
+	now := runner.Today(f.clock.now(), "")
 	if now == first {
 		t.Fatal("the clock didn't move to another minute")
 	}
@@ -975,7 +1023,7 @@ func (c *classedTool) Call(context.Context, json.RawMessage) (tool.Result, error
 func TestARunKeepsTheKeptCallsThatWerentSent(t *testing.T) {
 	refused := tool.Result{Text: "Refused by the Card.", IsError: true, State: tool.StateRefused}
 	f := newFixture(t, use("c0", "stripe_pay", `{"order":42}`), use("p1", "slack_post", `{"text":"one"}`), use("p2", "slack_post", `{"text":"two"}`),
-		say("The payment was refused."))
+		say("The payment was refused."), say("The payment was refused, and nobody was told."))
 	f.extra = []tool.Tool{
 		&classedTool{name: "stripe_pay", class: "money", results: []tool.Result{refused}},
 		// The first kept post's hold is refused (a Card set to stop), the second's is placed.
@@ -1067,7 +1115,7 @@ func TestANewMessageWhilePaused(t *testing.T) {
 		t.Fatalf("saw %q, want the paused run's words and none of its held call", got)
 	}
 
-	// Continued, the paused run sees what came before it, not what came after.
+	// Continued, the paused run's own conversation is what came before it; what was said since comes after its results.
 	f.answer(r)
 	f.r.Collect = func(context.Context, agent.Agent, []run.Requirement) ([]agent.ToolResultBody, error) {
 		return []agent.ToolResultBody{{CallID: "c1", Tool: "stripe_refund", Result: tool.Result{Text: "refunded"}}}, nil
@@ -1077,8 +1125,8 @@ func TestANewMessageWhilePaused(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs = f.model.requests()
-	if got := ownTexts(reqs[len(reqs)-1].Messages); !slices.Equal(got, []string{"user: refund order 42"}) {
-		t.Fatalf("the continued run saw %q, want only its own input", got)
+	if got := ownTexts(reqs[len(reqs)-1].Messages); !slices.Equal(got, []string{"user: refund order 42", "user: " + runner.LaterNote + "\n\nThem: hi\n\nYou: Hello."}) {
+		t.Fatalf("the continued run saw %q, want its own input, then what was said since", got)
 	}
 }
 

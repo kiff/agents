@@ -55,12 +55,12 @@ would only cost more.
 ANTHROPIC_API_KEY=… AGENTS_LIVE_MODEL=claude-opus-5-5 go test -run LiveCache ./model/anthropic/
 ```
 
-**Prices on the command line.** `cmd/chat` and `cmd/eval -run` take
+**Prices on the command line.** `cmd/chat` takes
 `-price in,out` or `-price in,out,cache-read,cache-write`. Only the second
 caches. Opus 5.5:
 
 ```sh
-eval -run -model claude-opus-5-5 -price 4000000,20000000,200000,5000000 …
+go run ./cmd/chat -model claude-opus-5-5 -price 4000000,20000000,200000,5000000 …
 ```
 
 **A context report per turn.** Each turn's Usage event carries `context`:

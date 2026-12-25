@@ -67,6 +67,7 @@ func Run(t *testing.T, newRuns func(t *testing.T, now func() time.Time) run.Runs
 		{"TenantsAreApart", tenantsAreApart},
 		{"DeleteAgentLeavesNothing", deleteAgentLeavesNothing},
 		{"ActiveRunsAreCounted", activeRunsAreCounted},
+		{"AChatHasOneRunOfItsPersonsMessages", aChatHasOneRun},
 	}
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) {
@@ -109,6 +110,57 @@ func get(t *testing.T, s run.Runs, r run.Run) run.Run {
 	got, err := s.Get(ctx, r.Tenant, r.ID)
 	check(t, err)
 	return got
+}
+
+// Of messages at once in a chat, one is stored and the others are told; the next is stored over the run it read, and never
+// over one it didn't. A chat is one tenant's, a run's plain Create leaves it alone, and a deleted run leaves no trace of it.
+func aChatHasOneRun(t *testing.T, s run.Runs, c *clock) {
+	chatRun := func(tenant, session, want string) {
+		t.Helper()
+		if got, err := s.ChatRun(ctx, tenant, session); err != nil || got != want {
+			t.Fatalf("%s's %s has run %q, %v; want %q", tenant, session, got, err, want)
+		}
+	}
+	message := func() run.Run { return run.New("t1", "refunds", "s1", run.ByOwner, "go", c.now()) }
+	created(t, s, c, "t1", "refunds")
+	chatRun("t1", "s1", "")
+	runs := make([]run.Run, 5)
+	errs := make([]error, len(runs))
+	var all sync.WaitGroup
+	for i := range runs {
+		runs[i] = message()
+		all.Go(func() { errs[i] = s.CreateInChat(ctx, runs[i], "") })
+	}
+	all.Wait()
+	first := -1
+	for i, err := range errs {
+		_, gerr := s.Get(ctx, "t1", runs[i].ID)
+		switch {
+		case err == nil && first < 0 && gerr == nil:
+			first = i
+		case !errors.Is(err, run.ErrChatRun) || !errors.Is(gerr, run.ErrNotFound):
+			t.Fatalf("message %d: %v, and its run read: %v; one is stored, the others told and not stored", i, err, gerr)
+		}
+	}
+	if first < 0 {
+		t.Fatal("none was stored")
+	}
+	chatRun("t1", "s1", runs[first].ID)
+	chatRun("t2", "s1", "")
+	chatRun("t1", "s2", "")
+	next := message()
+	if err := s.CreateInChat(ctx, next, "another"); !errors.Is(err, run.ErrChatRun) {
+		t.Fatalf("over a run it didn't read: %v", err)
+	}
+	check(t, s.CreateInChat(ctx, next, runs[first].ID))
+	chatRun("t1", "s1", next.ID)
+	if err := s.CreateInChat(ctx, next, next.ID); !errors.Is(err, run.ErrExists) {
+		t.Fatalf("the same run again: %v", err)
+	}
+	check(t, s.Delete(ctx, "t1", runs[first].ID))
+	chatRun("t1", "s1", next.ID) // a later message's stays
+	check(t, s.Delete(ctx, "t1", next.ID))
+	chatRun("t1", "s1", "")
 }
 
 // claimed is a run claimed by invocation "i1", whose deadline is 15 minutes on.
@@ -1001,7 +1053,7 @@ func tenantsListTheirPaused(t *testing.T, s run.Runs, c *clock) {
 	other := pause(created(t, s, c, "t2", "refunds"), "your_step")
 	c.add(time.Second)
 	second := pause(created(t, s, c, "t1", "chargebacks"), "stripe_refund")
-	mine, err := s.ListTenantPaused(ctx, "t1", 0)
+	mine, err := s.ListTenantPaused(ctx, "t1", run.Mark{}, 0)
 	check(t, err)
 	if want := []string{second.ID, first.ID}; !slices.Equal(ids(mine), want) {
 		t.Fatalf("t1's paused = %v, want %v (not %s, running, nor t2's %s)", ids(mine), want, running.ID, other.ID)
@@ -1009,11 +1061,35 @@ func tenantsListTheirPaused(t *testing.T, s run.Runs, c *clock) {
 	if mine[1].Requirements[0].Tool != "your_step" || mine[0].Paused != nil {
 		t.Fatalf("listed %+v: want each with its requirements, without its paused turn", mine)
 	}
-	if one, _ := s.ListTenantPaused(ctx, "t1", 1); !slices.Equal(ids(one), []string{second.ID}) {
+	if one, _ := s.ListTenantPaused(ctx, "t1", run.Mark{}, 1); !slices.Equal(ids(one), []string{second.ID}) {
 		t.Fatalf("limit 1: %v", ids(one))
 	}
-	if theirs, _ := s.ListTenantPaused(ctx, "t2", 0); !slices.Equal(ids(theirs), []string{other.ID}) {
+	if theirs, _ := s.ListTenantPaused(ctx, "t2", run.Mark{}, 0); !slices.Equal(ids(theirs), []string{other.ID}) {
 		t.Fatalf("t2's paused = %v", ids(theirs))
+	}
+	// Read on from a place: what's older than it, and its own run no more. The place stays when its run has gone on.
+	if rest, _ := s.ListTenantPaused(ctx, "t1", run.MarkOf(mine[0]), 1); !slices.Equal(ids(rest), []string{first.ID}) {
+		t.Fatalf("past %s: %v, want %s", second.ID, ids(rest), first.ID)
+	}
+	if rest, _ := s.ListTenantPaused(ctx, "t1", run.MarkOf(mine[1]), 0); len(rest) != 0 {
+		t.Fatalf("past the oldest: %v", ids(rest))
+	}
+	if rest, _ := s.ListTenantPaused(ctx, "t1", run.MarkOf(other), 0); !slices.Equal(ids(rest), []string{first.ID}) {
+		t.Fatalf("past a place where t1 has no run: %v, want %s", ids(rest), first.ID)
+	}
+	// Two runs of one moment, on each side of a page's end: neither is lost, nor given twice.
+	pause(created(t, s, c, "t3", "refunds"), "your_step")
+	pause(created(t, s, c, "t3", "refunds"), "your_step")
+	pair, err := s.ListTenantPaused(ctx, "t3", run.Mark{}, 0)
+	check(t, err)
+	if len(pair) != 2 || !pair[0].Created.Equal(pair[1].Created) {
+		t.Fatalf("t3's paused: %v, want two of one moment", ids(pair))
+	}
+	if rest, _ := s.ListTenantPaused(ctx, "t3", run.MarkOf(pair[0]), 1); !slices.Equal(ids(rest), []string{pair[1].ID}) {
+		t.Fatalf("past one of two of one moment: %v, want %s", ids(rest), pair[1].ID)
+	}
+	if rest, _ := s.ListTenantPaused(ctx, "t3", run.MarkOf(pair[1]), 1); len(rest) != 0 {
+		t.Fatalf("past the second of one moment: %v", ids(rest))
 	}
 	// Continued (its requirement past its expiry): no longer listed. Deleted
 	// while paused: gone too.
@@ -1021,10 +1097,10 @@ func tenantsListTheirPaused(t *testing.T, s run.Runs, c *clock) {
 	_, err = run.Claim(ctx, s, "t1", first.ID, "i2", c.now().Add(15*time.Minute), c.now())
 	check(t, err)
 	check(t, s.DeleteAgent(ctx, "t1", "chargebacks"))
-	if mine, _ := s.ListTenantPaused(ctx, "t1", 0); len(mine) != 0 {
+	if mine, _ := s.ListTenantPaused(ctx, "t1", run.Mark{}, 0); len(mine) != 0 {
 		t.Fatalf("t1 still lists %v: a continued run and a deleted one", ids(mine))
 	}
-	if theirs, _ := s.ListTenantPaused(ctx, "t2", 0); len(theirs) != 1 {
+	if theirs, _ := s.ListTenantPaused(ctx, "t2", run.Mark{}, 0); len(theirs) != 1 {
 		t.Fatalf("t2's paused run went with t1's: %v", ids(theirs))
 	}
 }

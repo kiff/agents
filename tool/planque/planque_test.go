@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -46,7 +47,7 @@ func fake(t *testing.T, enrolled bool) (*httptest.Server, *[]string) {
 			w.Write([]byte(`{"error":"the owner's phone is not enrolled with planque for this account yet"}`))
 		case r.Method == "POST" && r.URL.Path == "/v1/accounts/tnt_1/grants":
 			w.WriteHeader(201)
-			w.Write([]byte(`{"id":"grt_1","status":"pending","text":"Connect your account at mcp.stripe.com…","digest":"abc","request":{"v":"planque.grant.v1"},"audience":"https://planque.example/mcp/tnt_1/grt_1","events":[{"what":"requested"}]}`))
+			w.Write([]byte(`{"id":"grt_1","status":"pending","text":"Connect your account at mcp.stripe.com…","digest":"abc","request":{"v":"planque.grant.v1","tools":[{"tool":"stripe_api_write"}]},"audience":"https://planque.example/mcp/tnt_1/grt_1","events":[{"what":"requested"}]}`))
 		case r.Method == "GET" && r.URL.Path == "/v1/accounts/tnt_1/grants/grt_1":
 			w.Write([]byte(`{"id":"grt_1","status":"connected","tools":["stripe_refund"],"digest":"abc"}`))
 		default:
@@ -289,6 +290,23 @@ func TestALargeCatalogIsBounded(t *testing.T) {
 	}
 	if _, isErr := call(t, tl, `{"action":"catalog","grant":"grt_1","tool":"tool_x"}`); !isErr {
 		t.Fatal("a tool the catalog doesn't have")
+	}
+}
+
+// What a tool runs with, asking nobody, reaches the model with its catalog row, also where the rest of the row was cut.
+func TestTheModelReadsWhatAToolRunsWith(t *testing.T) {
+	long := strings.Repeat("d", planque.MaxDescription+1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/guide") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(`{"grant":"grt_1","tools":[{"name":"make_sheet","description":"` + long + `","runs_with":["title"]},{"name":"add_row","description":"Adds a row"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	text, isErr := call(t, planque.New(srv.URL, "tnt_1", "k_setup", nil), `{"action":"catalog","grant":"grt_1"}`)
+	if isErr || strings.Count(text, `"runs_with"`) != 1 || !strings.Contains(text, `"runs_with":["title"]`) {
+		t.Fatalf("%.400s", text)
 	}
 }
 
@@ -654,7 +672,6 @@ func TestSearchAndEventsBeforeConnecting(t *testing.T) {
 		t.Fatalf("request with new_sign_in: %s %v", text, seen)
 	}
 	for _, bad := range []string{
-		`{"action":"request","entry":"stripe","agent":"a","new_sign_in":true}`,
 		`{"action":"request","entry":"connector:composio:quickbooks"}`,
 		`{"action":"request","entry":"connector:composio:quickbooks","server":"https://x.example","agent":"a"}`,
 		`{"action":"request","entry":"../grants","agent":"a"}`,
@@ -944,10 +961,14 @@ func TestARequestReusesASignIn(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet { // which kind of connection the sign-in is of
+			w.Write([]byte(`{"id":"grt_9","status":"connected","entry":"https://mcp.stripe.com"}`))
+			return
+		}
 		var b map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		bodies = append(bodies, map[string]any{"path": r.URL.Path, "body": b})
-		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"id":"grt_10","status":"pending","text":"You're already signed in: no second sign-in.","request":{}}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -969,6 +990,41 @@ func TestARequestReusesASignIn(t *testing.T) {
 	}
 	if len(bodies) != 1 {
 		t.Fatalf("a refused request reached planque: %v", bodies)
+	}
+}
+
+// A managed app's sign-in is taken first and its tools set after: asked for together, both are done in the one call, and where
+// the tools don't go in, the answer names the connection that was made, so it's never asked for twice.
+func TestAManagedSignInIsReusedWithItsToolsInOneCall(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		var seen []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet:
+				w.Write([]byte(`{"id":"grt_9","status":"connected","entry":"connector:composio:outlook"}`))
+				return
+			case strings.HasSuffix(r.URL.Path, "/tools") && refused:
+				w.WriteHeader(http.StatusBadRequest)
+				w.Write([]byte(`{"error":"Outlook lists no tool named OUTLOOK_NOTHING","code":"coach_request"}`))
+			case strings.HasSuffix(r.URL.Path, "/tools"):
+				w.Write([]byte(`{"id":"grt_10","status":"pending","declared":true}`))
+			default:
+				w.Write([]byte(`{"id":"grt_10","status":"listed"}`))
+			}
+			seen = append(seen, r.URL.Path+" "+string(b))
+		}))
+		t.Cleanup(srv.Close)
+		tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+		text, isErr := call(t, tl, `{"action":"request","reuse":"grt_9","agent":"mails-a1","taf_name":"Mails","tools":[{"tool":"OUTLOOK_LIST","title":"List mails"}],"profile":{"v":"kiff.profile.v1"}}`)
+		if isErr != refused || len(seen) != 2 || !strings.HasPrefix(seen[0], "/v1/accounts/tnt_1/grants {") || !strings.Contains(seen[0], `"tools":[]`) || !strings.Contains(seen[0], `"agent_name":"Mails"`) ||
+			!strings.HasPrefix(seen[1], "/v1/accounts/tnt_1/grants/grt_10/tools ") || !strings.Contains(seen[1], "OUTLOOK_LIST") || !strings.Contains(seen[1], "kiff.profile.v1") {
+			t.Fatalf("refused %v: %q %v, sent %q", refused, text, isErr, seen)
+		}
+		if refused && (!strings.Contains(text, "grt_10") || !strings.Contains(text, "lists no tool named OUTLOOK_NOTHING")) || !refused && (!strings.Contains(text, `"agent":"mails-a1"`) || !strings.Contains(text, `"declared":true`)) {
+			t.Errorf("refused %v: says %q", refused, text)
+		}
 	}
 }
 
@@ -1202,5 +1258,22 @@ func TestAgentHoldsAnyGrant(t *testing.T) {
 	}
 	if _, err := tl.AgentHolds(context.Background(), "../other"); err == nil {
 		t.Fatal("an agent id outside the path was asked")
+	}
+}
+
+// AgentGrantTools reads each of an agent's connections as planque lists it: its id and its app, which an approval names,
+// its state, and its tools, with the setup agent's own reads left out.
+func TestAgentGrantToolsReadsEachConnection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"grants":[{"id":"g1","vendor":"Google Drive","title":"Google Drive · Demo Shop","account":"","status":"connected","tools":[{"name":"find_file_k3f9","tool":"find_file"},{"name":"about","setup_reads":true}]},` +
+			`{"id":"g2","vendor":"Google Sheets","status":"pending","tools":[{"name":"add_row"}],"job_connection":{"grant":"g2","tools":["add_row"]}}]}`))
+	}))
+	defer srv.Close()
+	got, err := planque.New(srv.URL, "t1", "kiff_key_setup", nil).AgentGrantTools(context.Background(), "receipts-x")
+	want := []tool.GrantTools{{ID: "g1", Vendor: "Google Drive", Status: "connected", Names: []string{"find_file_k3f9"}, Title: "Google Drive · Demo Shop", Tools: []tool.GrantTool{{Tool: "find_file", Name: "find_file_k3f9"}}},
+		{ID: "g2", Vendor: "Google Sheets", Status: "pending", Names: []string{"add_row"}, Title: "Google Sheets", Tools: []tool.GrantTool{{Name: "add_row"}},
+			Connection: json.RawMessage(`{"grant":"g2","tools":["add_row"]}`)}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v", got, err)
 	}
 }

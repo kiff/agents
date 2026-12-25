@@ -31,6 +31,29 @@ type Draft struct {
 	// already (kiff/tafs#107): no key comes out of it, so it has no claim
 	// secret.
 	Revision bool `json:"revision,omitempty"`
+	// Holds is what KIFF says the draft's Cards hold, tool by tool, on one made from rules: the model reads it.
+	Holds []Held `json:"holds,omitempty"`
+	// LeftOut is what the taf has today and a change's rules leave out. The model reads it, and nothing is refused by it.
+	LeftOut []LeftOut `json:"left_out,omitempty"`
+	// Missing is what KIFF still waits for on one made from rules, from its owner's own session: deliver_to among it where the
+	// taf buys and no Card of it says yet where that goes.
+	Missing []string `json:"missing,omitempty"`
+}
+
+// LeftOut is one of them, by KIFF's name for the tool: a figure, as a rule says one; with EachCall, that it goes ahead by itself
+// and would ask about every call; with neither, the whole tool.
+type LeftOut struct {
+	Action   string          `json:"action"`
+	EachCall string          `json:"each_call,omitempty"`
+	Limit    json.RawMessage `json:"limit,omitempty"`
+	Beside   []string        `json:"beside,omitempty"`
+}
+
+// Held is what a draft's Cards do with one tool, by KIFF's name for it: runs, asks, some (KIFF asks about some of its calls)
+// or refused.
+type Held struct {
+	Action   string `json:"action"`
+	EachCall string `json:"each_call"`
 }
 
 // Record is what is kept of one submitted draft: its claim secret until the

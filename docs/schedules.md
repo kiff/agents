@@ -77,8 +77,10 @@ untrusted data.
 ```
 
 - `items` is the dotted path to the list in the read's result (empty: the
-  result is the list); `cursor` the field compared with the last check's value
-  (numbers as numbers, anything else as text); `id` names an item for good
+  result is the list). It's written before anybody has seen an answer, so with no
+  list there, the check reads the only list whose items have its `cursor` field,
+  wherever it is; with more than one, it fails and names them. `cursor` is the field
+  compared with the last check's value (numbers as numbers, anything else as text); `id` names an item for good
   (`id` when empty).
 - `first` says what the first check does. `"new"` (the default) hands only
   what came after the check was stored (`since`, kept by the service): when
@@ -198,6 +200,26 @@ A check's read is asked before it's set, from the same list a firing reads with
   it with a version's check before that version goes live, so a version that
   moved a taf to another connection while its check kept the old read never
   goes live to fail at every firing.
+- **With `look: true` and `arguments?`** it makes that read too, once, through the
+  agent's own Card and without the model: a new taf's first look, so whoever set it
+  up hears whether its app answers, and with what. `{tool, looked: true, holds}`, or
+  `{tool, looked: false, reason, refused?, vendor?}`: `reason` is one of the reasons above, `halted`, or `not_looked`
+  when KIFF doesn't make this read before the taf's Start, so nobody knows yet how the
+  app answers. `refused: true` says the read went out and an error came back, and
+  `vendor` which, when it gave one, such as `400 FAILED_PRECONDITION`.
+  `holds` says what the answer holds, for whoever set the taf up to hold against its job
+  before calling it ready: the names of its fields and each one's kind, such as
+  `data[]: amount (number), id (text)`, where a job by date needs a time or a date (`date`
+  is one that a check's cursor can't go by: a day alone, or a moment with no zone). No value
+  comes back. It names the outer fields first, in at most 1500 bytes and four objects deep, and
+  says when there's more; under an object whose keys may be somebody's data it names none.
+  A page of a list as GraphQL writes one (`nodes` or `edges` beside `pageInfo`) is named,
+  and costs no depth.
+  With a check's `items` and `cursor`, its answer
+  has to hold the check's list too: one that doesn't is `looked: false` with the reasons
+  above (`no_items_path`, `not_a_list`, `no_cursor_field`), and `check` says in our own
+  words what it lacks, by its fields' names. A new taf's hand-over names the read
+  (`taf.look`), unless it has a check, which is that read.
 - **An update that sets a check to another read** (or moves the schedule to
   another agent) is refused the same way, a 409 `no_tool` or `not_a_read`, and
   the schedule stays as it was. One that keeps reading what it read is never

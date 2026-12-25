@@ -1,7 +1,10 @@
 package show_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,6 +108,7 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 		{newTaf, `{"taf_id":"taf_9","check":"the read answered with an error"}`, "Refunds is set up, but its first check couldn't read its work: the read answered with an error"},
 		{newTaf, `{"taf_id":"taf_9","waits_for_start":true}`, "Refunds is set up and waits for its person's Start"},
 		{newTaf, `{"taf_id":"taf_9","check":"no access","waits_for_start":true}`, "Refunds is set up and waits for its person's Start, but its first check couldn't read its work: no access"},
+		{newTaf, `{"taf_id":"taf_9","look":"its app answered with data[]: amount (number)"}`, "Refunds is set up"},
 		{improves, `{"version":3}`, "Version 3 of Refunds is ready to try"},
 		{newTaf, `{"failed":"the name is taken"}`, "It didn't go through: the name is taken"},
 	} {
@@ -126,6 +130,10 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 		{newTaf, `{"taf_id":"taf_9","check":"  "}`, "check says why"},
 		{improves, `{"version":3,"check":"x"}`, "check goes only with taf_id"},
 		{improves, `{"version":3,"waits_for_start":true}`, "waits_for_start goes only with taf_id"},
+		{newTaf, `{"failed":"taken","look":"x"}`, "look goes only with taf_id"},
+		{improves, `{"version":3,"look":"x"}`, "look goes only with taf_id"},
+		{newTaf, `{"taf_id":"taf_9","look":"  "}`, "look says what"},
+		{newTaf, `{"taf_id":"taf_9","look":"` + strings.Repeat("x", show.MaxOwn+1) + `"}`, "look says what"},
 		{newTaf, `{"version":2}`, "sets up a new taf"},
 		{improves, `{"taf_id":"taf_9"}`, "improves a taf"},
 		{improves, `{"version":-1}`, "from 1"},
@@ -256,4 +264,67 @@ func TestAQuestionsAnswerIsThePersonsOwnWords(t *testing.T) {
 	if _, err := show.Answer(open, json.RawMessage(`"anything"`)); err == nil {
 		t.Error("a question with no options took an answer: its answer is a message")
 	}
+}
+
+// The answers a card takes are one list with tafs cloud's (kiff/tafs contracts/card-answers.json, the same file): each one on
+// it is taken, and nothing else is. 23 Dec: tafs cloud put a sentence after "approved", its own test's stand-in took it, and
+// here it was refused, so the person's yes was lost.
+func TestTheAnswersTakenAreTheListTafsCloudSends(t *testing.T) {
+	types, whyMax := cardAnswers(t)
+	if whyMax != show.MaxOwn {
+		t.Fatalf("the list's room for a reason is %d, and here it's %d", whyMax, show.MaxOwn)
+	}
+	takes := func(card, answer string) bool {
+		raw, _ := json.Marshal(answer)
+		_, err := show.Answer(show.Component{Type: card}, raw)
+		return err == nil
+	}
+	everyWord, everyWhy := []string{"", "yes"}, []string{}
+	for _, a := range types {
+		everyWord, everyWhy = append(everyWord, a.Alone...), append(everyWhy, a.WithWhy...)
+	}
+	for card, a := range types {
+		for _, w := range everyWord {
+			if got, want := takes(card, w), slices.Contains(a.Alone, w); got != want {
+				t.Errorf("%s: %q taken %v, and the list says %v", card, w, got, want)
+			}
+			if w != "" && takes(card, w+"; and more") {
+				t.Errorf("%s: %q was taken with more after it", card, w)
+			}
+		}
+		for _, w := range everyWhy {
+			on := slices.Contains(a.WithWhy, w)
+			if takes(card, w+" "+strings.Repeat("é", whyMax)) != on || takes(card, w+" "+strings.Repeat("é", whyMax+1)) || takes(card, w) {
+				t.Errorf("%s: %q isn't taken as the list says", card, w)
+			}
+		}
+	}
+}
+
+// answers are a card type's in testdata/card-answers.json.
+type answers struct {
+	Alone   []string `json:"alone"`
+	WithWhy []string `json:"with_why"`
+}
+
+// cardAnswers is testdata/card-answers.json: each type's answers, and the most characters a reason takes.
+func cardAnswers(t *testing.T) (map[string]answers, int) {
+	t.Helper()
+	b, err := os.ReadFile("testdata/card-answers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		About    string  `json:"about"`
+		WhyMax   int     `json:"why_max"`
+		Approval answers `json:"approval"`
+		SignIn   answers `json:"sign_in"`
+		Drive    answers `json:"drive"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]answers{"approval": list.Approval, "sign_in": list.SignIn, "drive": list.Drive}, list.WhyMax
 }

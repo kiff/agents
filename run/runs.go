@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kiff/agents/logsafe"
@@ -63,6 +65,7 @@ const PausedGiveUp = 24 * time.Hour
 var (
 	ErrNotFound   = logsafe.Register(errors.New("run: not found"), "run.not_found")
 	ErrExists     = errors.New("run: already exists")
+	ErrChatRun    = errors.New("run: another message of the chat started its run")
 	ErrConflict   = logsafe.Register(errors.New("run: changed meanwhile"), "run.conflict")
 	ErrTransition = logsafe.Register(errors.New("run: status can't move so"), "run.transition")
 	ErrLeaseLost  = errors.New("run: lease ran out")
@@ -120,6 +123,12 @@ func CanMove(from, to Status) bool {
 // Active reports whether the run holds one of its tenant's places: PENDING
 // or RUNNING. A PAUSED run waits on KIFF and holds none.
 func (r Run) Active() bool { return r.Status == Pending || r.Status == Running }
+
+// AtWork is whether the run is active and somebody is still on it as of now: queued, waiting for a claim in its time, or
+// claimed with its lease standing. One whose claimant died isn't, from the moment its lease ran out.
+func (r Run) AtWork(now time.Time) bool {
+	return r.Active() && (r.After != "" || now.Before(r.statusDue()))
+}
 
 // Due is when the sweep must look at the run, or zero: a RUNNING run when its
 // lease runs out, a PENDING one when its wait for a claim does, and a PAUSED
@@ -195,6 +204,39 @@ func retryWait(n int) time.Duration {
 	return min(ResolvedGrace<<n, MaxRetryWait)
 }
 
+// Mark is a place in a list of runs, newest first: just past the run made at
+// Created with this ID. It's the place and not the run, so a list goes on from
+// it when that run has since gone on, or was deleted. The zero Mark is the
+// list's beginning.
+type Mark struct {
+	Created time.Time
+	ID      string
+}
+
+// MarkOf is the place just past r.
+func MarkOf(r Run) Mark { return Mark{Created: r.Created, ID: r.ID} }
+
+// String is m as a list's reader hands it back (ParseMark), "" for the zero Mark.
+func (m Mark) String() string {
+	if m.ID == "" {
+		return ""
+	}
+	return strconv.FormatInt(m.Created.UnixNano(), 10) + "." + m.ID
+}
+
+// ParseMark reads a Mark as String wrote it, and says whether it is one.
+func ParseMark(s string) (Mark, bool) {
+	if s == "" {
+		return Mark{}, true
+	}
+	at, id, _ := strings.Cut(s, ".")
+	n, err := strconv.ParseInt(at, 10, 64)
+	if err != nil || n < 0 || id == "" {
+		return Mark{}, false
+	}
+	return Mark{Created: time.Unix(0, n).UTC(), ID: id}, true
+}
+
 // Runs keeps runs. Every call names the tenant, so one tenant never reaches
 // another's runs, except Due, which the sweep uses across tenants.
 //
@@ -204,6 +246,13 @@ func retryWait(n int) time.Duration {
 type Runs interface {
 	// Create stores a new run (ErrExists if its ID is taken).
 	Create(ctx context.Context, r Run) error
+	// CreateInChat is Create for a person's own message, in one write with their chat's run: r becomes it only while it is
+	// still was ("" for none), as ChatRun answered, and nothing is stored otherwise (ErrChatRun). So of two messages at
+	// once, one starts a run and the other is told.
+	CreateInChat(ctx context.Context, r Run, was string) error
+	// ChatRun is the run CreateInChat last stored in the session, "" when none is known. It says nothing of whether that
+	// run is at work: its own record does (AtWork), so one that died holds nobody, and there is no lock to free.
+	ChatRun(ctx context.Context, tenant, session string) (string, error)
 	// Get returns a run.
 	Get(ctx context.Context, tenant, id string) (Run, error)
 	// Put replaces prev, as read, with next, if the stored run is still at
@@ -224,10 +273,11 @@ type Runs interface {
 	ListAll(ctx context.Context, limit int) ([]Run, error)
 	// ListPaused is ListAll for PAUSED runs only.
 	ListPaused(ctx context.Context, limit int) ([]Run, error)
-	// ListTenantPaused returns the tenant's PAUSED runs, newest first, at
-	// most limit, without their paused turn: one read for a whole account,
-	// whatever its agents' histories.
-	ListTenantPaused(ctx context.Context, tenant string, limit int) ([]Run, error)
+	// ListTenantPaused returns the tenant's PAUSED runs past after (the zero
+	// Mark: from the newest), newest first, at most limit, without their
+	// paused turn: a whole account's in one list, whatever its agents'
+	// histories. Fewer than limit come back only at the list's end.
+	ListTenantPaused(ctx context.Context, tenant string, after Mark, limit int) ([]Run, error)
 	// Due returns RUNNING and PENDING runs whose Due is before now, across
 	// tenants, the oldest due first, at most limit, without their paused turn.
 	Due(ctx context.Context, now time.Time, limit int) ([]Run, error)
@@ -278,8 +328,8 @@ func Change(ctx context.Context, runs Runs, r Run, now time.Time, change func(*R
 	}
 	if next.Status.Final() {
 		// A final run moves no more, so this is the change that ended it. What the person had open
-		// (Aside), and their words as masked (Said), are kept no longer than the run.
-		next.Paused, next.Ended, next.Aside, next.AsideTools, next.Said = nil, now.UTC(), "", nil, ""
+		// (Aside), their words as masked (Said), and their address (DeliverTo) are kept no longer than the run.
+		next.Paused, next.Ended, next.Aside, next.AsideTools, next.Said, next.DeliverTo = nil, now.UTC(), "", nil, "", nil
 	}
 	next.Holds = HoldsOf(r, next)
 	next.ID, next.Tenant, next.Agent, next.Session, next.Created = r.ID, r.Tenant, r.Agent, r.Session, r.Created
@@ -318,6 +368,10 @@ func (r Run) clone() Run {
 	c.Attachments = slices.Clone(r.Attachments)
 	c.Outcomes = slices.Clone(r.Outcomes)
 	c.AsideTools = slices.Clone(r.AsideTools)
+	if r.DeliverTo != nil {
+		a := *r.DeliverTo
+		c.DeliverTo = &a
+	}
 	c.Holds = slices.Clone(r.Holds)
 	c.NotAgain = nil
 	for _, k := range r.NotAgain {
@@ -359,7 +413,7 @@ func (t *Turn) clone() *Turn {
 	}
 	// Its count too: a copy without it started a continued run's count from
 	// nothing, so after a pause the model read only what came after it.
-	c := Turn{Reply: model.Message{Role: t.Reply.Role, Blocks: cloneBlocks(t.Reply.Blocks)}, Results: cloneBlocks(t.Results), Preface: cloneBlocks(t.Preface), Tally: maps.Clone(t.Tally), Kept: cloneBlocks(t.Kept), Settling: t.Settling}
+	c := Turn{Reply: model.Message{Role: t.Reply.Role, Blocks: cloneBlocks(t.Reply.Blocks)}, Results: cloneBlocks(t.Results), Preface: cloneBlocks(t.Preface), Tally: maps.Clone(t.Tally), Kept: cloneBlocks(t.Kept)}
 	for _, m := range t.Before {
 		c.Before = append(c.Before, model.Message{Role: m.Role, Blocks: cloneBlocks(m.Blocks)})
 	}
@@ -379,6 +433,10 @@ func cloneBlocks(blocks []model.Block) []model.Block {
 				images[j] = model.Image{MediaType: img.MediaType, Bytes: bytes.Clone(img.Bytes)}
 			}
 			b.Images = images
+		}
+		b.Files = slices.Clone(b.Files)
+		for j := range b.Files {
+			b.Files[j].Bytes = bytes.Clone(b.Files[j].Bytes)
 		}
 		out[i] = b
 	}
