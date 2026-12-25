@@ -114,7 +114,7 @@ of its eight kinds):
   and for whom, whatever the model wrote (Eval 42193895936; AI Act Art.
   50(1)).
   - **It goes first, in each part:** at the top of each of `fields` (dotted
-    paths) the call carries as text, or as the first field when the call
+    paths, a list's with `[]`, such as `content[].value`: each of its items) the call carries as text, or as the first field when the call
     carries its parent and none of them. That last only when
     the tool's own input schema has that field or takes words elsewhere: a
     payment that takes an amount alone carries no line, and a field a tool

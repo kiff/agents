@@ -438,3 +438,27 @@ func TestTheDisclosureMakesAFieldOnlyInAToolThatTakesWords(t *testing.T) {
 		t.Errorf("words the call carries: %s", out)
 	}
 }
+
+// A message in parts, or a list of comments: each of its texts has the line, since whoever reads is shown one of them. It had
+// gone out with none. Nothing is made in a list, and an amount beside it stays as it was written.
+func TestTheLineIsFirstInEachTextOfAList(t *testing.T) {
+	d := &Disclosure{Line: line, In: []DisclosureIn{
+		{Tool: "mail", Fields: []string{"content[].value", "notes[]", "threads[].comments[].body"}, Fallback: []string{"subject"}},
+		{Tool: "both", Fields: []string{"parts[].text", "body"}},
+	}}
+	words := `{"properties":{"body":{"type":"string"},"parts":{"type":"array","items":{"properties":{"text":{"type":"string"}}}}}}`
+	for name, c := range map[string]struct{ tool, in, want string }{
+		"a mail's parts": {"mail", `{"content":[{"type":"text/plain","value":"Hi."},{"type":"text/html","value":"<html><body>Hi.</body></html>"}],"n":1.10}`,
+			`{"content":[{"type":"text/plain","value":"` + line + `\n\nHi."},{"type":"text/html","value":"<html><body><p>` + line + `</p>Hi.</body></html>"}],"n":1.10}`},
+		"a list of texts":          {"mail", `{"notes":["One.",2,"` + line + `\n\nThree."]}`, `{"notes":["` + line + `\n\nOne.",2,"` + line + `\n\nThree."]}`},
+		"a list in a list":         {"mail", `{"threads":[{"comments":[{"body":"A."},{"id":7}]},{"comments":[{"body":"B."}]}]}`, `{"threads":[{"comments":[{"body":"` + line + `\n\nA."},{"id":7}]},{"comments":[{"body":"` + line + `\n\nB."}]}]}`},
+		"an empty list, a subject": {"mail", `{"content":[],"subject":"Hello"}`, `{"content":[],"subject":"` + line + ` Hello"}`},
+		"a text for a list":        {"mail", `{"content":"Hi.","n":1}`, `{"content":"` + line + `\n\nHi.","n":1}`},
+		"no text in it":            {"mail", `{"content":{"value":"x"},"notes":7}`, `{"content":{"value":"` + line + `\n\nx"},"notes":7}`},
+		"made beside a list":       {"both", `{"parts":[]}`, `{"body":"` + line + `","parts":[]}`},
+	} {
+		if out := d.First(c.tool, "", json.RawMessage(words), json.RawMessage(c.in)); string(out) != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", name, out, c.want)
+		}
+	}
+}

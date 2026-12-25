@@ -29,8 +29,8 @@ type Disclosure struct {
 	// is in it, and as Line otherwise.
 	Lines map[string]string `json:"lines,omitempty"`
 	// In is where it goes: for each tool that writes outside, the free-text
-	// fields of its input, by dotted path. Each one a call carries as text
-	// starts with it; the first is where it goes alone when a call carries
+	// fields of its input, by dotted path, with "[]" after a list
+	// ("content[].value"). Each one a call carries as text starts with it; the first is where it goes alone when a call carries
 	// none of them.
 	In []DisclosureIn `json:"in"`
 	// After is what a credit's line followed (registry Definition.Credit):
@@ -161,23 +161,21 @@ func word(s string) bool {
 	return true
 }
 
-// textField is one of a call's fields that carries text: its parent object and its key.
+// textField is one of a call's fields that carries text: its name, its text as it was, and how to write it.
 type textField struct {
-	parent map[string]any
-	key    string
+	name, was string
+	put       func(string)
 	// line: a one-line field (a fallback such as a subject), where the line is followed by a space, never a blank line.
 	line bool
 }
 
-func (f textField) text() string { return f.parent[f.key].(string) }
-
 // html says whether the field is a message's html part: its name says so
 // ("html", "body_html", "htmlBody"), or its text is a whole html document.
 func (f textField) html() bool {
-	if strings.Contains(strings.ToLower(f.key), "html") {
+	if strings.Contains(strings.ToLower(f.name), "html") {
 		return true
 	}
-	t := strings.ToLower(strings.TrimLeft(f.text(), space))
+	t := strings.ToLower(strings.TrimLeft(f.was, space))
 	return strings.HasPrefix(t, "<!doctype") || strings.HasPrefix(t, "<html")
 }
 
@@ -213,27 +211,22 @@ func (d *Disclosure) First(tool, vendor string, schema, input json.RawMessage) j
 	}
 	var texts []textField // the tool's fields the call carries as text, in order
 	for _, path := range paths {
-		parent, last := parentOf(call, path)
-		if parent == nil {
-			continue
-		}
-		if _, ok := parent[last].(string); ok {
-			texts = append(texts, textField{parent: parent, key: last})
-		}
+		texts = append(texts, textsAt(call, path)...)
 	}
 	changed := false
 	if len(texts) == 0 {
-		parent, last := parentOf(call, paths[0])
-		if parent != nil && (takes(schema, paths[0]) || takesWords(schema)) {
+		// Never made inside a list: what else an item of it needs isn't known.
+		first := paths[max(0, slices.IndexFunc(paths, func(p string) bool { return !strings.Contains(p, "[]") }))]
+		parent, last := parentOf(call, first)
+		if parent != nil && !strings.Contains(first, "[]") && (takes(schema, first) || takesWords(schema)) {
 			parent[last], changed = d.Line, true
 		} else {
 			// No body to carry it, nor a place to make one in: the fallback fields the call carries as text (a
 			// mail's subject), so a write to someone outside never leaves without the line.
 			for _, path := range in.Fallback {
-				if fp, fl := parentOf(call, path); fp != nil {
-					if _, ok := fp[fl].(string); ok {
-						texts = append(texts, textField{parent: fp, key: fl, line: true})
-					}
+				for _, f := range textsAt(call, path) {
+					f.line = true
+					texts = append(texts, f)
 				}
 			}
 			if len(texts) == 0 {
@@ -244,7 +237,7 @@ func (d *Disclosure) First(tool, vendor string, schema, input json.RawMessage) j
 	lines := d.lines()
 	rest := make([]string, len(texts)) // each field's text without the line
 	for i, f := range texts {
-		rest[i] = strings.TrimLeft(without(f.text(), lines), space)
+		rest[i] = strings.TrimLeft(without(f.was, lines), space)
 	}
 	line := d.lineFor(strings.Join(rest, "\n\n"))
 	for i, f := range texts {
@@ -257,8 +250,9 @@ func (d *Disclosure) First(tool, vendor string, schema, input json.RawMessage) j
 		case strings.TrimSpace(rest[i]) != "":
 			next += "\n\n" + rest[i]
 		}
-		if next != f.text() {
-			f.parent[f.key], changed = next, true
+		if next != f.was {
+			f.put(next)
+			changed = true
 		}
 	}
 	if !changed {
@@ -423,6 +417,33 @@ func takesWords(schema json.RawMessage) bool {
 		}
 	}
 	return len(s.Items) > 0 && takesWords(s.Items)
+}
+
+// textsAt are the texts of call at path, in order. A part that ends in "[]" is a list, and its texts are those of each item
+// ("content[].value", "notes[]"): whoever gets a message in parts is shown one of them, so each has the line.
+func textsAt(call map[string]any, path string) []textField {
+	part, rest, more := strings.Cut(path, ".")
+	name, list := strings.CutSuffix(part, "[]")
+	at, put := []any{call[name]}, func(_ int, s string) { call[name] = s }
+	if items, ok := call[name].([]any); ok && list {
+		at, put = items, func(i int, s string) { items[i] = s }
+	} else if _, ok := call[name].(string); ok && list {
+		more = false // words where a list of parts was looked for: they're the message all the same
+	}
+	var out []textField
+	for i, v := range at {
+		switch v := v.(type) {
+		case map[string]any:
+			if more {
+				out = append(out, textsAt(v, rest)...)
+			}
+		case string:
+			if !more {
+				out = append(out, textField{name: name, was: v, put: func(s string) { put(i, s) }})
+			}
+		}
+	}
+	return out
 }
 
 // parentOf is the object holding path's last part in call, and that part;
