@@ -460,7 +460,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		if errors.Is(err, kiff.ErrNoPay) {
 			return server.Pay{}, server.ErrNoPay
 		}
-		return server.Pay{Proposal: p.Proposal, Status: p.Status, Asked: p.Asked, Money: p.Money, Paid: (*server.Paid)(p.Paid), Ended: p.Ended}, err
+		return payOf(p), err
 	}
 	if keyRecords != nil {
 		f.api.Keys, f.api.KeyWriters = movingKeys, keyWriters
@@ -789,4 +789,10 @@ func accountErase(sm secretsmanager.EraseAPI, sealingPrefix, draftsPrefix, keysP
 		}
 		return nil
 	}
+}
+
+// payOf is KIFF's word on a pay as the runtime's own route answers it: the
+// same fields, each passed on (TestEachWordOfAPayIsPassedOn).
+func payOf(p kiff.Pay) server.Pay {
+	return server.Pay{Proposal: p.Proposal, Status: p.Status, Asked: p.Asked, Money: p.Money, Paid: (*server.Paid)(p.Paid), Ended: p.Ended}
 }
