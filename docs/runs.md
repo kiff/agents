@@ -1132,7 +1132,8 @@ agent's latest runs, as the flood guard reads them.
 **One run of its person at work in a chat.** With `joins: true`, a member's own
 message to a chat where their run is at work goes into that run, as a steer
 does, and the answer is that run with `joined: true` (streamed: `run`, then
-what it does from there). What a run at work can't take (files, `aside`, words
+what it does from there). One written right after their yes is read once what
+they approved is handed over (`docs/issues/102-steer.md`). What a run at work can't take (files, `aside`, words
 past what it holds) is a run that waits for it (`after`), as a door's is. The
 caller says `joins` because a message a run ends without reading is its to send
 again. Which run is the chat's is written with the run, in one write

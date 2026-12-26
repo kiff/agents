@@ -192,10 +192,10 @@ func TestTheGatewaysBatchIsSigned(t *testing.T) {
 }
 
 func TestAPlanGivesCoachItsToolsForSomething(t *testing.T) {
-	if _, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.","coach_tools":true}`)); err == nil {
+	if _, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"Every evening.","fact":"None.","coach_tools":true}`)); err == nil {
 		t.Error("Coach was given tools for nothing")
 	}
-	p, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.","change":"At 9.","coach_tools":true}`))
+	p, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"Every evening.","fact":"None.","change":"At 9.","coach_tools":true}`))
 	if err != nil || !p.CoachTools {
 		t.Errorf("%v, %v", p.CoachTools, err)
 	}

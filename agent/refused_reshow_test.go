@@ -16,10 +16,10 @@ import (
 // unshows every notice, since which it was can't be told.
 func TestARefusedReshowUnshowsTheNotice(t *testing.T) {
 	// Its id after the 512 bytes the refusal's kept input is cut to.
-	longRefused := `{"type":"notice","tone":"loud","text":"` + strings.Repeat("Refunds up to 50 a call. ", 30) + `","rules":[{"tool":"refund_charge","over":"ask"}],"id":"n1"}`
-	refusedN2 := `{"type":"notice","id":"n2","tone":"loud","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","over":"ask"}]}`
+	longRefused := `{"type":"notice","tone":"loud","text":"` + strings.Repeat("Refunds up to 50 a call. ", 30) + `","rules":[{"tool":"refund_charge","each_call":"asks"}],"id":"n1"}`
+	refusedN2 := `{"type":"notice","id":"n2","tone":"loud","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","each_call":"asks"}]}`
 	longRefusedN2 := strings.Replace(longRefused, `"id":"n1"`, `"id":"n2"`, 1)
-	noID := `{"type":"notice","tone":"info","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","over":"ask"}]}`
+	noID := `{"type":"notice","tone":"info","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","each_call":"asks"}]}`
 	for name, tc := range map[string]struct {
 		replies []model.Reply
 		want    []string

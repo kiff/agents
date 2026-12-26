@@ -166,12 +166,14 @@ type Agent struct {
 	// after Cancel; More asks once the agent has answered, so a message that
 	// came while it wrote its answer gets a turn of its own. Each one taken is
 	// recorded as an owner message, streamed as Steered, and added to what the
-	// model reads next, never inside a tool's result.
+	// model reads next, never inside a tool's result. Between the owner's yes
+	// and the hand-over of what it approved, no checkpoint asks (handsOver).
 	Steer func(ctx context.Context) ([]string, error)
 	// SteerWaiting, when set, says whether the run holds a message the owner wrote that Steer hasn't
 	// taken yet, without taking it. A tool call that waits on the owner reads it (tool.SteeringWaits):
 	// a step paused in their Chrome isn't sent again on Resume while one waits, so the run reaches its
-	// next checkpoint, takes the message, and plans its next step on it.
+	// next checkpoint, takes the message, and plans its next step on it. While the message waits for a
+	// hand-over (handsOver), the call is told of none.
 	SteerWaiting func(ctx context.Context) bool
 	// Said, when set, is the person's own words the run has read so far, as tafs cloud's masker left them:
 	// its input's, and those of the messages it took while it went, on a member's run only (run.Run.Said).
@@ -1125,7 +1127,9 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 	// batches, so the calls of a batch read it without a lock.
 	latest := a.outcomesIn(msgs)
 	if a.SteerWaiting != nil {
-		ctx = tool.WithSteeringWaits(ctx, a.SteerWaiting)
+		ctx = tool.WithSteeringWaits(ctx, func(ctx context.Context) bool {
+			return !a.handsOver(msgs) && a.SteerWaiting(ctx)
+		})
 	}
 	ctx = tool.WithOutcomes(ctx, func(name string) string {
 		if oc, ok := latest[name]; ok {
@@ -1188,8 +1192,10 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 					return out, msgs, nil
 				}
 			}
-			if _, err := a.steer(ctx, rec, &msgs, emit); err != nil {
-				return out, msgs, err
+			if !a.handsOver(msgs) {
+				if _, err := a.steer(ctx, rec, &msgs, emit); err != nil {
+					return out, msgs, err
+				}
 			}
 		}
 		reply, err := a.turn(ctx, rec, msgs, specs, false, waited, &out, emit)
@@ -2462,13 +2468,13 @@ func unshownRules(ctx context.Context, rec *session.Recording, component json.Ra
 
 // unshownWhy is what a card for an unshown notice gets back, with what show
 // said of that notice, so the next draft fixes it and shows the notice again,
-// before the card (runs 50690170254's 09 and 16). "" once it was shown.
+// before the card (runs 50690170254's 09 and 16). A notice's refusal names all its faults, so it's quoted with room for them. "" once it was shown.
 func unshownWhy(shown bool, refused string) string {
 	switch {
 	case shown:
 		return ""
 	case refused != "":
-		return UnshownRules + "; its last show was refused (" + cutText(refused, 300) + "): fix that and show the notice again, then this approval"
+		return UnshownRules + "; its last show was refused (" + cutText(refused, 2000) + "): fix that and show the notice again, then this approval"
 	}
 	return UnshownRules
 }

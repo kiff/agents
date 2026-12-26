@@ -35,6 +35,10 @@ type Outcome struct {
 	// Look, beside TafID, is what the app's answer to the new taf's first look holds, by its fields' names, for the run to
 	// hold against the job before it calls the taf ready. The run reads it in the answer; the owner's words don't have it.
 	Look string `json:"look,omitempty"`
+	// FirstRun, beside TafID, is what became of the run its owner approved for as soon as it was set up (AtSetup): that it's at
+	// work and its end will come, that there was nothing to work on, or why it didn't start. The run reads it before it tells
+	// them anything of that run.
+	FirstRun string `json:"first_run,omitempty"`
 	// Hours, beside Version, is the line the version's card says of when the taf works once it's installed: its new hours, or
 	// that they stay. The run reads it before it writes to the person.
 	Hours string `json:"hours,omitempty"`
@@ -97,7 +101,8 @@ type QuestionAnswer struct {
 //     their own signature), or "failed: <why>" (the phone's approval didn't
 //     go through);
 //   - sign_in: "signed in", "not now", or "failed: <why>";
-//   - result: an Outcome, {"taf_id": …, "check"?: "<why its first check couldn't read>", "look"?: "<what its first look's answer holds>"} | {"version": n} |
+//   - result: an Outcome, {"taf_id": …, "check"?: "<why its first check couldn't read>", "look"?: "<what its first look's answer holds>",
+//     "first_run"?: "<what became of the run its owner approved for as soon as it was set up>"} | {"version": n} |
 //     {"failed": "<why>"};
 //   - drive: "approved: the drive is on" (the person approved it with the
 //     approval key, which tafs cloud checked before answering) or "declined".
@@ -176,7 +181,7 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 	dec := json.NewDecoder(bytes.NewReader(answer))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&o); err != nil {
-		return Answered{}, errors.New(`a result's answer is {"taf_id": "…"} (with "check": "<why>" when its first check couldn't read, and "look": "<what its first look's answer holds>"), {"version": n} (with "hours": "<when it works once installed>") or {"failed": "<why>"}`)
+		return Answered{}, errors.New(`a result's answer is {"taf_id": "…"} (with "check": "<why>" when its first check couldn't read, "look": "<what its first look's answer holds>", and "first_run": "<what became of its run as soon as it was set up>"), {"version": n} (with "hours": "<when it works once installed>") or {"failed": "<why>"}`)
 	}
 	set := 0
 	for _, b := range []bool{o.TafID != "", o.Version != 0, o.Failed != ""} {
@@ -184,7 +189,7 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 			set++
 		}
 	}
-	check, look, hours := strings.TrimSpace(o.Check), strings.TrimSpace(o.Look), strings.TrimSpace(o.Hours)
+	check, look, firstRun, hours := strings.TrimSpace(o.Check), strings.TrimSpace(o.Look), strings.TrimSpace(o.FirstRun), strings.TrimSpace(o.Hours)
 	switch {
 	case set != 1:
 		return Answered{}, errors.New(`a result's answer sets exactly one of taf_id, version and failed`)
@@ -196,6 +201,10 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 		return Answered{}, errors.New("look goes only with taf_id: what the answer to a new taf's first look holds")
 	case o.Look != "" && (look == "" || utf8.RuneCountInString(look) > MaxOwn):
 		return Answered{}, errors.New("look says what the answer holds, at most 2000 characters")
+	case o.FirstRun != "" && o.TafID == "":
+		return Answered{}, errors.New("first_run goes only with taf_id: what became of a new taf's run as soon as it was set up")
+	case o.FirstRun != "" && (firstRun == "" || utf8.RuneCountInString(firstRun) > MaxOwn):
+		return Answered{}, errors.New("first_run says what became of it, at most 2000 characters")
 	case o.Hours != "" && o.Version == 0:
 		return Answered{}, errors.New("hours goes only with version: when the taf works once that version is installed")
 	case o.Hours != "" && (hours == "" || utf8.RuneCountInString(hours) > MaxOwn):

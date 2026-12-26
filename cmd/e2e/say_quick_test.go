@@ -169,7 +169,7 @@ func TestAPhotoThatStaysBehindEndsTheRun(t *testing.T) {
 
 func TestAPlanSaysItsSecondLine(t *testing.T) {
 	read := func(more string) (sayPlan, error) {
-		return readSayPlan([]byte(`{"say":"Every evening.","fact":"None.",` + more + `}`))
+		return readSayPlan([]byte(`{"zone":"Europe/Paris","say":"Every evening.","fact":"None.",` + more + `}`))
 	}
 	for more, want := range map[string]time.Duration{`"quick":"At 8."`: 2 * time.Second, `"quick":"At 8.","quick_after":40`: 40 * time.Second} {
 		p, err := read(more)

@@ -11,6 +11,7 @@ package show
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -382,9 +383,9 @@ func checkDisclose(ds []Disclose) error {
 // Check is a new taf's schedule check, as schedule.Check takes it: the read
 // tool that lists the taf's work, its arguments, the dotted path to the list
 // in its result ("" when the result is the list), the field that only grows
-// (cursor), the field naming an item (id, "id" when empty), and what the
-// first check does ("all": hand the queue already there; "new": only take
-// the cursor).
+// (cursor), and the field naming an item (id, "id" when empty). First is read
+// from a result that waits since before the approval said it (AtSetup), and
+// refused in a new one.
 type Check struct {
 	Tool      string          `json:"tool"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
@@ -455,8 +456,6 @@ func checkCheck(c *Check, tools []string) error {
 		return fmt.Errorf("taf.check.tool is the read that lists the taf's work, as KIFF names it")
 	case len(tools) > 0 && !slices.Contains(tools, c.Tool):
 		return fmt.Errorf("taf.check.tool %s isn't among the result's tools: name the read that lists the taf's work, as tools names it", c.Tool)
-	case c.First != "" && c.First != "new" && c.First != "all":
-		return fmt.Errorf(`taf.check.first is "all" (the first check works the queue already there) or "new"`)
 	}
 	if err := field("items", c.Items, false); err != nil {
 		return err
@@ -498,6 +497,54 @@ func whoseTime(c Component) error {
 		return fmt.Errorf("asked is the part of the owner's words that says when, at most %d characters", maxQuote)
 	case timed && asked == c.Suggested:
 		return fmt.Errorf("the approval says when the taf works, and has to say whose idea that was, one or the other: asked, the owner's own words for it, copied as they typed them in this chat; or suggested, for a time you proposed, and they read it as your suggestion before they sign. If they gave no time and you have no reason to propose one, leave once and cron out: the taf waits for their request in its chat, and its result is unscheduled")
+	}
+	return nil
+}
+
+// AtSetup is a new taf's first run, right after the owner's yes: whether there is one, what it works on, and whose idea it was,
+// as Asked and Suggested say it of its hour.
+type AtSetup struct {
+	Runs      bool   `json:"runs"`
+	On        string `json:"on,omitempty"`
+	Asked     string `json:"asked,omitempty"`
+	Suggested bool   `json:"suggested,omitempty"`
+}
+
+// MaxAtSetupOn bounds what a first run works on: it ends a line of the approval that tafs cloud writes.
+const MaxAtSetupOn = 60
+
+// checkAtSetup says what's wrong with an approval's first run, if anything.
+func checkAtSetup(c Component) error {
+	a := c.AtSetup
+	switch {
+	case a == nil:
+		return nil
+	case c.Draft == "":
+		return fmt.Errorf("at_setup says whether a new taf works as soon as it's set up: it goes on the approval that names its draft")
+	case c.Once != "":
+		return fmt.Errorf("a job for one date runs on that date alone: leave at_setup out")
+	case !a.Runs && (a.On != "" || a.Asked != "" || a.Suggested):
+		return fmt.Errorf("at_setup is {runs: false} alone where nothing runs until its hour")
+	case !a.Runs:
+		return nil
+	case strings.TrimSpace(a.On) == "" || strings.ContainsFunc(a.On, unicode.IsControl) || utf8.RuneCountInString(a.On) > MaxAtSetupOn:
+		return fmt.Errorf("at_setup.on is what that first run works on, in the owner's language, one line of at most %d characters, such as this week's orders: the owner reads it before they sign", MaxAtSetupOn)
+	case utf8.RuneCountInString(a.Asked) > maxQuote:
+		return fmt.Errorf("at_setup.asked is the part of the owner's words that asks for it now, at most %d characters", maxQuote)
+	case (tool.Joined(a.Asked) != "") == a.Suggested:
+		return fmt.Errorf("at_setup says whose idea that first run was, one or the other: asked, the owner's own words for it, copied as they typed them in this chat; or suggested, where it's yours, and they read it as your suggestion")
+	}
+	return nil
+}
+
+// startsAsApproved refuses what would start a new taf with its owner not told: an approval with an hour that doesn't say whether
+// it works before then too, and a result that says it in the approval's place. Asked as the card is shown, as whoseTime is.
+func startsAsApproved(c Component) error {
+	switch {
+	case c.Type == "approval" && c.Cron != "" && c.AtSetup == nil:
+		return fmt.Errorf("the approval says when the taf comes back, and has to say whether it works before that as well: at_setup {runs: true, on, asked or suggested} for once as soon as it's set up, or {runs: false} where nothing runs until its hour. Somebody who asks for this week's and then each Monday's asked for both")
+	case c.Type == "result" && c.Taf != nil && c.Taf.Check != nil && c.Taf.Check.First != "":
+		return fmt.Errorf("leave taf.check.first out: whether a new taf works on what's there already is at_setup's, on the approval its owner signed")
 	}
 	return nil
 }
@@ -551,11 +598,14 @@ type Component struct {
 	// Asked and Suggested say whose idea that time was, as they do on a rule (Rule.Asked): the owner's own words for it, or
 	// the agent's. tafs cloud holds the words against what the owner typed, and names the time as Coach's suggestion where
 	// they aren't there.
-	Asked     string   `json:"asked,omitempty"`
-	Suggested bool     `json:"suggested,omitempty"`
-	Service   string   `json:"service,omitempty"`
-	Taf       *Taf     `json:"taf,omitempty"`
-	Tools     []string `json:"tools,omitempty"`
+	Asked     string `json:"asked,omitempty"`
+	Suggested bool   `json:"suggested,omitempty"`
+	// AtSetup says whether an approval's new taf works once as soon as it's set up. The owner reads it on the approval beside
+	// its hour, and tafs cloud goes by what they approved: one that says nothing starts nothing.
+	AtSetup *AtSetup `json:"at_setup,omitempty"`
+	Service string   `json:"service,omitempty"`
+	Taf     *Taf     `json:"taf,omitempty"`
+	Tools   []string `json:"tools,omitempty"`
 	// The card's own words for its buttons and the line under them, in the
 	// owner's language (kiff/tafs#75). Yes is the main button, No the other,
 	// Note the line below. A card without them shows the app's words. Never
@@ -623,7 +673,7 @@ var fields = map[string][]string{
 	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
-	"approval":  {"grant", "draft", "hands_off", "once", "cron", "asked", "suggested"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
+	"approval":  {"grant", "draft", "hands_off", "once", "cron", "asked", "suggested", "at_setup"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
 	"sign_in":   {"grant", "service", "title", "text", "yes", "no", "note"},
 	"result":    {"taf", "text", "tools", "yes"},
 	"knob":      {"taf_id", "version"},  // no agent words: the app draws the dial's draft as tafs cloud words it
@@ -669,7 +719,7 @@ func (t Tool) Spec() model.ToolSpec {
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 0 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: what you ask the owner, one question or several, answered together, when none depends on another's answer. What only they can type, such as an address, is a question here too, with options [], and never asked for in a message. Ask only what their words leave open and the job can't be done without: what they said they give with each request is settled, and how they come to it is theirs; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
 			"[questions <id>] then a JSON object from each question's id to {value}, {values} (multi) or {own} (the owner's own words); " +
-			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will, and whose idea that time was, asked or suggested. One with no time tells the owner that the taf starts nothing by itself: its result is unscheduled; " +
+			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will, and whose idea that time was, asked or suggested, and whether it works once as soon as it's set up, at_setup. One with no time starts nothing by itself later: its result is unscheduled; " +
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: a change that waits for its owner, by the version that a tafs tool's answer names for this card, which the app draws from tafs cloud's words, with the yes that installs it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
@@ -691,8 +741,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"limits":{"type":"array","minItems":1,"maxItems":` + strconv.Itoa(MaxRuleLimits) + `,"description":"only figures the owner gave or said yes to: none is needed, and a job is never held up for a number","items":{"type":"object","properties":{` +
 			`"asked":{"type":"string","maxLength":120,"description":"where the owner gave this limit, in figures or in words (never more than 200 a day; three times a week, then stop): the words they gave it in, copied exactly as they typed them in this chat. Written first, and past goes by them. They read them beside the limit before they sign. Never on a limit you proposed: with suggested it's left out"},` +
 			`"of":{"type":"string","description":"count, or sum(<the tool's own argument>) such as sum(amount); sum(total) for a checkout pay"},` +
-			`"most":{"type":"integer","minimum":1,"description":"in the argument's own units, as the call sends it: with amount_scale 2, 50.00 is 5000; with scale 0, 50. Every limit has it but what a checkout pay may cost, which has amount"},` +
-			`"amount":{"type":"string","description":"what a checkout pay may cost (sum(total)), in place of most: the amount as the owner would write it, in digits, 30 for 30 euros and 30.50 for 30 euros 50. KIFF's units are worked out from it"},` +
+			`"amount":{"type":"string","description":"what a checkout pay may cost (sum(total)), and only that: the amount as the owner would write it, in digits, 30 for 30 euros and 30.50 for 30 euros 50. That limit has no most"},` +
+			`"most":{"type":"integer","minimum":1,"description":"every other limit's figure, in the argument's own units, as the call sends it: with amount_scale 2, 50.00 is 5000; with scale 0, 50"},` +
 			`"currency":{"type":"string","description":"of a sum, always: the ISO 4217 code of the tool's amount (EUR), or none for a sum that isn't money"},` +
 			`"window":{"type":"string","enum":["each","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime","rolling_30d"],"description":"each: one call. Else a total: rolling_7d is a week (any 7 days), lifetime is in all, rolling_30d is a month (any 30 days), for a checkout pay alone"},` +
 			`"past":{"type":"string","enum":["asks","refused"],"description":"what happens to a call past it. asks: it waits for the owner, and goes if they say yes, so the figure can be passed. refused: it never goes, and nobody is asked, so the figure is never passed. Up to 50 alone, above that ask me, never more than 200 a day is two limits, one asks and one refused. A figure they gave with nothing said of what comes past it asks"},` +
@@ -702,8 +752,10 @@ func (t Tool) Spec() model.ToolSpec {
 			`"wait":{"type":"string","description":"how long a question about it waits for the owner before it's refused (2h, 72h), only where this job needs another wait than KIFF's own"},` +
 			`"on":{"type":"string","description":"only where the taf has this tool on two connections and the owner said which: the connection's title, as planque lists it (Gmail · Demo Shop)"},` +
 			`"purchase":{"type":"object","description":"a checkout pay's rule only (browse_pay), and always there. each_call asks: each purchase asks, and one past a refused limit is refused. runs, only where the owner said it may buy by itself: up to a figure (window each, past asks) and inside a total they gave (past asks). At a shop where the owner has never approved a purchase themselves that went through it asks all the same, and at one where they have it doesn't: which those are isn't said here, so never say of a named shop that its first will ask. KIFF says if this account can't yet, and then each asks. Beside one that runs, every other tool of the same browser runs too: opening and reading its pages and the checkout, and its page tool (browse_act) runs too, with no limit and no kind: choosing, the cart and the delivery address go under the purchase's yes, and what else it does on a page still asks. asks there means a question at every page or click, so only where the owner chose that, with their words for it in that rule's asked","properties":{"currency":{"type":"string"},` +
-			`"categories":{"type":"array","minItems":1,"items":{"type":"string"},"description":"the kinds of shop, as the card issuer names them (stationery_stores_office_and_school_supply_stores, book_stores)"}},"required":["currency","categories"]},` +
-			`"asked":{"type":"string","description":"the owner's own words in this chat that this tool is for, copied exactly as they typed them: a limit's own asked is only the part that says how much, and not whose idea the tool was. Beside a purchase that runs, for another tool of the same browser that asks, it's their words that they want to be asked before it, and never the job's: a choice they picked on a question that names the tool counts by itself. Leave it out when they asked for no such thing: they see the tool named as your suggestion"},` +
+			`"categories":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"string","enum":` + shopKinds + `},"description":"the kinds of shop it may buy at. Where the owner named the kinds, those and no other. Where they named none (any pens you find), every kind here that sells the thing they asked for, the general ones among them, since a shop of a kind that isn't here is refused at the end of the purchase: with suggested. Never every kind there is, and never one that doesn't sell it. Pick by what the owner reads for each, and not by its code: ` + shopKindWords + `"},` +
+			`"asked":{"type":"array","maxItems":20,"items":{"type":"object","additionalProperties":false,"properties":{"kind":{"type":"string","enum":` + shopKinds + `},"words":{"type":"string"}},"required":["kind","words"]},"description":"where the owner named the kinds of shop, each kind in categories with the words of theirs that name it, copied exactly as they typed them in this chat. They read the two side by side. Words that name one kind name no other: a kind they didn't name is left out of categories"},` +
+			`"suggested":{"type":"boolean","description":"true where the owner named no kind of shop and you picked them: they see them named as your suggestion. Always one of asked and suggested"}},"required":["currency","categories"]},` +
+			`"asked":{"type":"string","description":"the owner's own words in this chat that this tool is for, copied exactly as they typed them: a limit's own asked is only the part that says how much, and not whose idea the tool was. Beside a purchase that runs, for another tool of the same browser that asks, it's their words that they want to be asked before it, and never the job's: a choice they picked on a question that names the tool counts by itself. Every tool that does a thing they asked for has it, one that writes, sends or pays as much as one that looks. Leave it out only where no words of theirs name what it does: they see the tool named as your suggestion"},` +
 			`"for":{"type":"object","description":"a tool they didn't ask for that only looks, where another tool they did ask for can't do its work without it: that other rule, by its tool. The owner then reads it as needed for what they asked, and not as your suggestion. Never on a tool that writes, sends or pays, nor on a look that only helps. They may still have it taken off: then leave it out, and say in the notice's text what the taf can't do without it","properties":{"tool":{"type":"string"},"on":{"type":"string"}},"required":["tool"]},` +
 			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed"}},"required":["tool","each_call"]}},` +
 			`"deliver_to":{"type":"object","description":"a rules notice, for a taf that buys: where that's delivered, each field as the owner said it in this chat, never a guess. It's for this taf alone and stands over an address they keep. Leave it out where they said none: the one they keep is then used, and kiff_draft says when there's none to use",` +
@@ -723,6 +775,10 @@ func (t Tool) Spec() model.ToolSpec {
 			`"cron":{"type":"string","description":"an approval of a new taf on a schedule: when it runs, the same as taf.cron in its result. The owner reads it before they sign, and a result with another is refused, as is one with a time where the approval had none"},` +
 			`"asked":{"type":"string","maxLength":120,"description":"an approval with once or cron: the owner's own words in this chat for when it works, copied exactly as they typed them. Leave it out when they gave no time, and say suggested"},` +
 			`"suggested":{"type":"boolean","description":"an approval with once or cron: true for a time you proposed. The owner sees it named as your suggestion before they sign"},` +
+			`"at_setup":{"type":"object","description":"an approval of a new taf: whether it works once as soon as it's set up, said beside every cron. True where they want it now, alone or as well as at its hour; and where the job is one to do now, with no hour, their yes is its start. False where they only named an hour, unless you have a reason to propose it. Never beside once",` +
+			`"properties":{"runs":{"type":"boolean"},"on":{"type":"string","maxLength":60,"description":"with runs true: what that first run works on, in the owner's language, as they'd say it, since what's there already can be a month of mail"},` +
+			`"asked":{"type":"string","maxLength":120,"description":"the owner's own words in this chat that ask for it now, copied exactly as they typed them"},` +
+			`"suggested":{"type":"boolean","description":"true where it's your idea, with no asked: the owner reads it as your suggestion"}},"required":["runs"]},` +
 			`"service":{"type":"string","description":"the vendor's host: its MCP server's, or its API's base"},` +
 			`"taf":{"type":"object","properties":{"agent":{"type":"string"},"name":{"type":"string"},` +
 			`"draft":{"type":"string","description":"the taf's KIFF draft id: confirmed by the owner for a new taf; an improvement's Card revision, confirmed at the switch"},` +
@@ -747,7 +803,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"check":{"type":"object","description":"a new taf with a schedule (required with cron, unless timed): the read that lists its open work, checked at each firing without the AI, which runs only when there's something new",` +
 			`"properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input, e.g. only open requests"},` +
 			`"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},` +
-			`"id":{"type":"string","description":"the field naming an item; id when empty"},"first":{"type":"string","enum":["all","new"],"description":"all: the first check works the queue already there; new: only what comes after"}},"required":["tool","cursor"]},` +
+			`"id":{"type":"string","description":"the field naming an item; id when empty"}},"required":["tool","cursor"]},` +
 			`"look":{"type":"object","description":"a new taf with tools and no check: the read its job begins with, made once when it's set up, so its owner hears whether its app answers before they rely on it. Pick one that answers whatever is there today (an empty list is a good answer), never one that needs an id nobody has yet",` +
 			`"properties":{"tool":{"type":"string","description":"the read, one of tools"},"arguments":{"type":"object","description":"its input, as small as answers it"},"none":{"type":"boolean","description":"true, alone, when none of its tools reads"}}},` +
 			`"sources":{"type":"array","description":"a new taf: each form, sheet, folder or board its job names, with the id its connection gives it, found by name in the connection's list or asked of the owner; never a placeholder for the id",` +
@@ -777,12 +833,17 @@ func (g grantRefused) Error() string { return string(g) }
 // Call checks the component and returns it to be recorded. A component that
 // doesn't fit is an error result naming what to fix.
 func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
-	c, err := Parse(input)
+	c, f, err := parse(input)
 	if err == nil {
-		err = amountsNotUnits(input)
+		// What its person typed and tapped is known here alone.
+		ownFigures(c.Rules, tool.TypedFrom(ctx))
+		if wrote, ok := tool.WroteFrom(ctx); ok {
+			theirPurchaseFigures(c.Rules, wrote, &f)
+		}
+		err = f.err(c)
 	}
 	if err == nil {
-		err = whoseTime(c)
+		err = cmp.Or(whoseTime(c), startsAsApproved(c))
 	}
 	if err != nil {
 		r := tool.Result{Text: err.Error(), IsError: true}
@@ -808,12 +869,6 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 		return tool.Result{Text: agreesNoMore, IsError: true}, nil
 	}
 	c.Waits = waitsOn(c.Type)
-	ownFigures(c.Rules, tool.TypedFrom(ctx))
-	if wrote, ok := tool.WroteFrom(ctx); ok {
-		if err := theirPurchaseFigures(c.Rules, wrote); err != nil {
-			return tool.Result{Text: err.Error(), IsError: true}, nil
-		}
-	}
 	c.Questions = forApps(c.Questions)
 	b, _ := json.Marshal(c)
 	if slices.Contains(Answerable, c.Type) {
@@ -848,12 +903,6 @@ func (c *Component) clean() {
 	for i := range c.Questions {
 		c.Questions[i].Text, c.Questions[i].Note = s(c.Questions[i].Text), s(c.Questions[i].Note)
 		cleanOptions(c.Questions[i].Options)
-	}
-	for i := range c.Rules {
-		c.Rules[i].Title = s(c.Rules[i].Title)
-		for j := range c.Rules[i].Limits {
-			c.Rules[i].Limits[j].PerLabel = s(c.Rules[i].Limits[j].PerLabel)
-		}
 	}
 	if a := c.DeliverTo; a != nil {
 		a.Name, a.Line1, a.Line2, a.PostalCode, a.City, a.Region = s(a.Name), s(a.Line1), s(a.Line2), s(a.PostalCode), s(a.City), s(a.Region)
@@ -915,97 +964,76 @@ func mustJSON(v any) string {
 // Parse checks one component against contract 1 and returns it, cleaned of
 // leaked tags: a field that held only a tag is then empty, and checked so.
 func Parse(input json.RawMessage) (Component, error) {
+	c, f, err := parse(input)
+	if err == nil {
+		err = f.err(c)
+	}
+	if err != nil {
+		return Component{}, err
+	}
+	return c, nil
+}
+
+// parse is Parse, with a rules notice's faults apart: Call adds those it alone can see, for one answer.
+func parse(input json.RawMessage) (Component, faults, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(input, &raw); err != nil {
-		return Component{}, fmt.Errorf("a component is a JSON object with type and id")
+		return Component{}, nil, fmt.Errorf("a component is a JSON object with type and id")
 	}
 	var c Component
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
-		if err := linesOfRules(input); err != nil {
-			return Component{}, err
+		err = fmt.Errorf("the component has a field of the wrong shape or an unknown one: %v", err)
+		if string(raw["type"]) == `"notice"` && raw["rules"] != nil {
+			err = fmt.Errorf("%w. %s", err, noticeShape)
 		}
-		// A money rule's currency anywhere but on its rule: said where it goes, so
-		// one retry fixes it (Setup Evals 50168392323, on a limit, and 50259639093,
-		// four rounds of the decoder's bare "unknown field currency").
-		if where := currencyMisplaced(input); where != "" {
-			return Component{}, fmt.Errorf("%s takes no currency: put \"currency\" on its rule, beside \"tool\", and keep each limit's figure in minor units", where)
-		}
-		return Component{}, fmt.Errorf("the component has a field of the wrong shape or an unknown one: %v", err)
+		return Component{}, nil, err
 	}
 	if !slices.Contains(Types, c.Type) && !slices.Contains(TafTypes, c.Type) {
-		return Component{}, fmt.Errorf("type must be one of %s", strings.Join(Types, ", "))
+		return Component{}, nil, fmt.Errorf("type must be one of %s", strings.Join(Types, ", "))
 	}
 	if !idPattern.MatchString(c.ID) {
-		return Component{}, fmt.Errorf("id must be 1 to 64 of a-z 0-9 - _")
+		return Component{}, nil, fmt.Errorf("id must be 1 to 64 of a-z 0-9 - _")
 	}
 	for k := range raw {
 		if k != "type" && k != "id" && !slices.Contains(fields[c.Type], k) {
 			// The rules go on a notice of their own, which the approval then agrees to: said
 			// here, so one retry fixes it (Eval 19, intros: a confirm with rules, refused 3 times).
 			if k == "rules" {
-				return Component{}, fmt.Errorf("a %s has no field \"rules\": show the rules on a notice of their own (type notice, with rules), then the approval of their Cards, which agrees to both", c.Type)
+				return Component{}, nil, fmt.Errorf("a %s has no field \"rules\": show the rules on a notice of their own (type notice, with rules), then the approval of their Cards, which agrees to both", c.Type)
 			}
-			return Component{}, fmt.Errorf("a %s has no field %q; it takes %s", c.Type, k, strings.Join(fields[c.Type], ", "))
+			return Component{}, nil, fmt.Errorf("a %s has no field %q; it takes %s", c.Type, k, strings.Join(fields[c.Type], ", "))
 		}
 	}
 	c.clean()
-	if err := inUnits(c.Rules); err != nil {
-		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
-	}
-	if err := c.check(); err != nil {
-		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
-	}
-	if err := inItsWays(c.Rules); err != nil {
-		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
+	var f faults
+	if c.Type == "notice" {
+		c.checkNotice(&f)
+	} else if err := c.check(); err != nil {
+		return Component{}, nil, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
 	}
 	noMoney(c.Rules)
-	return c, nil
+	return c, f, nil
 }
 
-// currencyMisplaced is where a rules notice carries a currency that only its
-// rule takes: on the notice itself, a rule's limit or a
-// rule's delivery address, or "" when none does or it's another card, which
-// has no rule to send it to. Each place is read on its
-// own, so a stray shape in one never hides a currency in another.
-func currencyMisplaced(input json.RawMessage) string {
-	var c map[string]json.RawMessage
-	_ = json.Unmarshal(input, &c)
-	// Only a rules notice has rules to send it to.
-	if _, rules := c["rules"]; string(c["type"]) != `"notice"` || !rules {
-		return ""
-	}
-	if hasCurrency(input) {
-		return "the notice"
-	}
-	var rules []json.RawMessage
-	_ = json.Unmarshal(c["rules"], &rules)
-	for _, raw := range rules {
-		var r map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &r)
-		var limits []json.RawMessage
-		_ = json.Unmarshal(r["limits"], &limits)
-		for _, l := range limits {
-			if hasCurrency(l) {
-				return "a limit"
-			}
-		}
-		if hasCurrency(r["deliver_to"]) {
-			return "a delivery address"
-		}
-	}
-	return ""
-}
+// noticeShape says how a rules notice is written, whole: a field it doesn't have may be one of several.
+const noticeShape = "A rules notice is {type, id, tone, title?, text, rules, deliver_to?, lang?}. A rule is {tool, on?, asked?, suggested?, each_call, limits?, wait?, purchase?}. " +
+	"A limit is {asked?, suggested?, of, most or amount, currency?, window, past, per?, with?}: past and currency are each limit's own, and deliver_to stands beside rules. " +
+	"What runs, what asks and each limit are KIFF's lines, on the approval after it, so none is written here"
 
-// hasCurrency says whether raw is an object with a currency field.
-func hasCurrency(raw json.RawMessage) bool {
-	var o map[string]json.RawMessage
-	if json.Unmarshal(raw, &o) != nil {
-		return false
+// checkNotice finds all that's wrong with a notice.
+func (c *Component) checkNotice(f *faults) {
+	if !slices.Contains(tones, c.Tone) {
+		f.add("", "tone is one of "+strings.Join(tones, ", "))
 	}
-	_, ok := o["currency"]
-	return ok
+	f.addErr(text("title", c.Title, false, MaxLabel))
+	f.addErr(text("text", c.Text, true, MaxText))
+	if c.Lang != "" && !noticeLang.MatchString(c.Lang) {
+		f.add("", "lang is the language the notice is written in: a tafs language code, such as de or pt-BR")
+	}
+	checkRules(c.Rules, f)
+	checkDelivery(c.DeliverTo, c.Rules, f)
 }
 
 // MarshalJSON keeps a rules notice's empty rules: [] is a taf with no tools'
@@ -1069,20 +1097,6 @@ func (c Component) check() error {
 			return fmt.Errorf("options has at most %d choices; with none, the person answers in their own words", MaxOptions)
 		}
 		return checkOptions(c.Options, false)
-	case "notice":
-		if !slices.Contains(tones, c.Tone) {
-			return fmt.Errorf("tone is one of %s", strings.Join(tones, ", "))
-		}
-		if err := text("title", c.Title, false, MaxLabel); err != nil {
-			return err
-		}
-		if err := checkRules(c.Rules, c.Lang); err != nil {
-			return err
-		}
-		if err := checkDelivery(c.DeliverTo, c.Rules); err != nil {
-			return err
-		}
-		return text("text", c.Text, true, MaxText)
 	case "confirm":
 		if err := text("text", c.Text, true, MaxText); err != nil {
 			return err
@@ -1178,6 +1192,7 @@ func (c Component) check() error {
 		case c.Cron != "" && !cronPattern.MatchString(c.Cron):
 			return fmt.Errorf("cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\"")
 		}
+		return checkAtSetup(c)
 	case "knob":
 		if !refPattern.MatchString(c.TafID) {
 			return fmt.Errorf("taf_id is the taf's tafs id")
@@ -1258,7 +1273,7 @@ func (c Component) check() error {
 			case !c.Taf.Unscheduled && !c.Taf.timed() && c.Taf.Check == nil:
 				// Every schedule checks first, so a firing with nothing to do
 				// wakes no AI and costs nothing.
-				return fmt.Errorf("a taf on a schedule checks its work first: add taf.check, the read that lists its open work (tool, items, cursor, first: all), or set taf.timed for a job at set times that reads no work list")
+				return fmt.Errorf("a taf on a schedule checks its work first: add taf.check, the read that lists its open work (tool, items, cursor), or set taf.timed for a job at set times that reads no work list")
 			}
 			if c.Taf.Check != nil {
 				if err := checkCheck(c.Taf.Check, c.Tools); err != nil {

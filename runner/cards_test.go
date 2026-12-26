@@ -179,6 +179,62 @@ func TestARunActsAfterACardsAnswerAndFinishes(t *testing.T) {
 	}
 }
 
+// What the owner types right after their yes is read once what they approved is
+// handed over, whichever way that ended: made, refused, or with no answer in
+// time. Until then it waits on the run, and the model is given the yes alone.
+func TestAMessageRightAfterAYesIsReadOnceItsTafIsHandedOver(t *testing.T) {
+	const (
+		approval = `{"type":"approval","id":"approval-1","draft":"drf_7"}`
+		result   = `{"type":"result","id":"result-1","taf":{"agent":"notes","name":"Meeting notes","draft":"drf_7","unscheduled":true,"kickoff":"List each action item."},"text":"Meeting notes is ready."}`
+		next     = "and one for my invoices?"
+	)
+	for name, answer := range map[string]string{
+		"made": `{"taf_id":"taf_1"}`, "refused": `{"failed":"Stripe didn't answer."}`, "no answer": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, use("s1", "show", approval), say("It's on the card."), use("s2", "show", result), say("Setting it up."), say("Now, your invoices."))
+			f.extra = append(f.extra, show.New())
+			r := f.start(server.Start{Input: "Take notes of my meetings."})
+			got, err := f.r.Execute(ctx, "t1", r.ID, nil)
+			if err != nil || got.Status != run.Paused {
+				t.Fatalf("ran to %s, %v", got.Status, err)
+			}
+			answers := func(c show.Component, said string) {
+				t.Helper()
+				a, err := show.Answer(c, json.RawMessage(said))
+				if err != nil {
+					t.Fatal(err)
+				}
+				kept, _ := json.Marshal(a)
+				open := got.Requirements[len(got.Requirements)-1]
+				if _, err := run.AnswerCard(ctx, f.runs, "t1", r.ID, open.CallID, kept, f.clock.now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			answers(show.Component{Type: "approval", ID: "approval-1", Draft: "drf_7"}, `"approved"`)
+			if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, next, "", "", run.Requester{}, f.clock.now()); err != nil {
+				t.Fatal(err)
+			}
+			if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Paused || !slices.Equal(got.Untaken(), []string{next}) {
+				t.Fatalf("after the yes: %s, untaken %q, %v; want the result shown and the message where it was", got.Status, got.Untaken(), err)
+			}
+			for _, req := range f.model.requests() {
+				if h := strings.Join(texts(req.Messages), "\n"); strings.Contains(h, next) {
+					t.Fatalf("a turn before the hand-over read %q", h)
+				}
+			}
+			if answer == "" {
+				f.clock.add(run.CardWait + time.Second)
+			} else {
+				answers(show.Component{Type: "result", ID: "result-1", Taf: &show.Taf{Agent: "notes", Draft: "drf_7"}}, answer)
+			}
+			if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed || !slices.Equal(got.Taken(), []string{next}) || got.Turns != 5 {
+				t.Fatalf("after the hand-over: %s in %d turns, taken %q, %v; want the message read with its answer", got.Status, got.Turns, got.Taken(), err)
+			}
+		})
+	}
+}
+
 const approveCard = `{"type":"confirm","id":"install","text":"Install version 7?","options":[{"value":"approve","label":"Approve"},{"value":"decline","label":"Decline"}]}`
 
 // The owner writing while a card waits sets the card aside: the card's result

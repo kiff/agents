@@ -16,7 +16,7 @@ import (
 // Refused: nothing, for its words: what a tool does is on the approval beside it, from the Card's terms
 func TestACardIsNeverRefusedForItsWords(t *testing.T) {
 	for _, in := range []string{
-		`{"type":"notice","id":"rules","tone":"info","text":"It reads your new mail and changes nothing.","rules":[{"tool":"read_mail","over":"ask","title":"Read mail of shop 1"}]}`,
+		`{"type":"notice","id":"rules","tone":"info","text":"It reads your new mail and changes nothing.","rules":[{"tool":"read_mail","each_call":"runs"}]}`,
 		`{"type":"notice","id":"n1","tone":"info","title":"Read-only","text":"Ele lê o seu correio e não altera nada."}`,
 		`{"type":"questions","id":"q1","text":"Before I connect:","questions":[{"id":"a","text":"Read only?","options":[{"value":"y","label":"Somente leitura"},{"value":"n","label":"No"}]}]}`,
 		`{"type":"steps","id":"p1","steps":[{"label":"Connect Google Sheets, read-only","status":"active"}]}`,

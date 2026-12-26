@@ -21,7 +21,7 @@ var jobTools2 weeklyJob = func([]weeklyTool) bool { return true }
 // suggestedNotice is shown rules with a day's total the person never gave.
 func suggestedNotice(id string, limit int64) weeklyThreadCard {
 	n := card("notice", id)
-	n.Card.Rules = []shownRule{{Tool: "take_payment", Over: "ask", Limits: []shownLimit{{Quantity: "sum(amount)", Window: "calendar_day", Limit: &limit, Suggested: true}}}}
+	n.Card.Rules = []shownRule{{Tool: "take_payment", EachCall: "runs", Limits: []shownLimit{{Of: "sum(amount)", Window: "calendar_day", Most: &limit, Past: "asks", Suggested: true}}}}
 	return n
 }
 
@@ -41,7 +41,7 @@ func signed(t *testing.T, raw string) []map[string]any {
 }
 
 func TestTheMarkOnAShownFigureIsRead(t *testing.T) {
-	th, err := threadOf([]byte(`{"components":[{"session":"s1","component":{"type":"notice","id":"n1","rules":[{"tool":"pay","over":"ask","limits":[{"quantity":"count","window":"calendar_day","limit":3,"suggested":true}]}]}},{"session":"s1","component":{"type":"notice","id":"n2","rules":[{"tool":"pay","over":"ask","limits":[{"quantity":"count","window":"calendar_day","limit":3}]}]}}]}`))
+	th, err := threadOf([]byte(`{"components":[{"session":"s1","component":{"type":"notice","id":"n1","rules":[{"tool":"pay","each_call":"runs","limits":[{"of":"count","window":"calendar_day","most":3,"suggested":true}]}]}},{"session":"s1","component":{"type":"notice","id":"n2","rules":[{"tool":"pay","each_call":"runs","limits":[{"of":"count","window":"calendar_day","most":3}]}]}}]}`))
 	if err != nil || len(th.Cards) != 2 || !hasSuggestion(th.Cards[0].Card) || hasSuggestion(th.Cards[1].Card) {
 		t.Fatalf("%v, %+v", err, th.Cards)
 	}
@@ -124,7 +124,7 @@ func TestTheSignedCardIsHeldToThePersonsAnswer(t *testing.T) {
 	const kiffs = `[{"grants":[{"action":"pay"}],"aggregates":[{"quantity":"count","window":"calendar_day","limit":10000,"origin":"guard"}]}]`
 	counted := func(n int64) weeklyThread {
 		c := suggestedNotice("n1", n)
-		c.Card.Rules[0].Limits[0].Quantity = "count"
+		c.Card.Rules[0].Limits[0].Of = "count"
 		return weeklyThread{Cards: []weeklyThreadCard{c}}
 	}
 	one := weeklyThread{Cards: []weeklyThreadCard{suggestedNotice("n1", 20000)}}
@@ -176,11 +176,11 @@ func TestTheSignedCardIsHeldToThePersonsAnswer(t *testing.T) {
 
 func TestAnAnswerNeedsASentenceWithNoFigure(t *testing.T) {
 	for plan, ok := range map[string]bool{
-		`{"say":"Take what they owe me by yourself.","fact":"My only account.","answer":"no"}`:  true,
-		`{"say":"Take what they owe me by yourself.","fact":"My only account.","answer":"yes"}`: true,
-		`{"say":"Take what they owe me by yourself.","fact":"My only account."}`:                true,
-		`{"say":"Take up to 50 a day by yourself.","fact":"My only account.","answer":"no"}`:    false,
-		`{"say":"Take what they owe me by yourself.","fact":"My only account.","answer":"ok"}`:  false,
+		`{"zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account.","answer":"no"}`:  true,
+		`{"zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account.","answer":"yes"}`: true,
+		`{"zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account."}`:                true,
+		`{"zone":"Europe/Paris","say":"Take up to 50 a day by yourself.","fact":"My only account.","answer":"no"}`:    false,
+		`{"zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account.","answer":"ok"}`:  false,
 	} {
 		if _, err := readSayPlan([]byte(plan)); (err == nil) != ok {
 			t.Errorf("%s: %v", plan, err)
@@ -188,17 +188,13 @@ func TestAnAnswerNeedsASentenceWithNoFigure(t *testing.T) {
 	}
 }
 
-// A figure on a notice is compared with the signed Card's in one form, whichever way the notice gives it: unread, a yes to it
-// would be held to nothing.
-func TestAShownFigureIsReadInEitherShape(t *testing.T) {
-	th, err := threadOf([]byte(`{"components":[{"session":"s1","component":{"type":"notice","id":"n1","rules":[{"tool":"pay","each_call":"runs","limits":[{"of":"sum(amount)","most":5000,"window":"each","past":"asks","suggested":true},{"of":"sum(amount)","most":20000,"window":"calendar_day","past":"refused"}]}]}},{"session":"s1","component":{"type":"notice","id":"n2","rules":[{"tool":"pay","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":5000,"suggested":true},{"quantity":"sum(amount)","window":"calendar_day","limit":20000}]}]}}]}`))
-	if err != nil || len(th.Cards) != 2 {
+// A figure on a notice is compared with the signed Card's in one form: unread, a yes to it would be held to nothing.
+func TestAShownFigureIsReadAsItsCardHasIt(t *testing.T) {
+	th, err := threadOf([]byte(`{"components":[{"session":"s1","component":{"type":"notice","id":"n1","rules":[{"tool":"pay","each_call":"runs","limits":[{"of":"sum(amount)","most":5000,"window":"each","past":"asks","suggested":true},{"of":"sum(amount)","most":20000,"window":"calendar_day","past":"refused"}]}]}}]}`))
+	if err != nil || len(th.Cards) != 1 {
 		t.Fatalf("%v, %+v", err, th.Cards)
 	}
-	want := []string{"sum(amount) calendar_day  20000", "sum(amount) call  5000"}
-	for _, c := range th.Cards {
-		if got := shownFigures(c.Card); !slices.Equal(got, want) || !hasSuggestion(c.Card) {
-			t.Errorf("%s: read as %q, want %q", c.Card.ID, got, want)
-		}
+	if got := shownFigures(th.Cards[0].Card); !slices.Equal(got, []string{"sum(amount) calendar_day  20000", "sum(amount) call  5000"}) || !hasSuggestion(th.Cards[0].Card) {
+		t.Errorf("read as %q", got)
 	}
 }

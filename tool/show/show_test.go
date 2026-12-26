@@ -54,12 +54,15 @@ func TestEveryComponentIsShown(t *testing.T) {
 		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","hands_off":["Factures du mois","taf_billing-1"]}`,
 		// When the new taf works, as its result will say it: one date, or a time that comes back. And whose idea that was.
 		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","once":"2027-01-14T09:00","asked":"on 14 January at 9"}`,
-		`{"type":"approval","id":"desk-setup","draft":"draft_11","hands_off":["taf_billing-1"],"cron":"0 9 * * 1-5","suggested":true}`,
+		`{"type":"approval","id":"desk-setup","draft":"draft_11","hands_off":["taf_billing-1"],"cron":"0 9 * * 1-5","suggested":true,"at_setup":{"runs":false}}`,
+		// Whether it works once as soon as it's set up, beside its hour or with none, and whose idea that was.
+		`{"type":"approval","id":"desk-setup","draft":"draft_11","cron":"0 9 * * 1","asked":"each Monday at 9","at_setup":{"runs":true,"on":"this week's orders","asked":"this week"}}`,
+		`{"type":"approval","id":"desk-setup","draft":"draft_11","at_setup":{"runs":true,"on":"注文","suggested":true}}`,
 		`{"type":"sign_in","id":"connect-stripe","grant":"grt_AbC-1","service":"mcp.stripe.com"}`,
 		// The card's own words, in the owner's language (kiff/tafs#75).
 		`{"type":"sign_in","id":"entrar","grant":"grt_AbC-1","service":"mcp.stripe.com","title":"Inicia sesión en Stripe","text":"Se abre la página de Stripe.","yes":"Abrir","no":"Ahora no"}`,
-		`{"type":"result","id":"listo","taf":{"agent":"refunds","name":"Reembolsos","draft":"drf_01","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}},"text":"Listo.","yes":"Ver Reembolsos"}`,
-		`{"type":"result","id":"done","taf":{"agent":"refunds","name":"Refunds","job":"custom","draft":"drf_01","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"},"instructions":"Never refund twice."},"text":"Refunds is ready.","tools":["stripe_refund","helpdesk_list_open"]}`,
+		`{"type":"result","id":"listo","taf":{"agent":"refunds","name":"Reembolsos","draft":"drf_01","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"}},"text":"Listo.","yes":"Ver Reembolsos"}`,
+		`{"type":"result","id":"done","taf":{"agent":"refunds","name":"Refunds","job":"custom","draft":"drf_01","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"},"instructions":"Never refund twice."},"text":"Refunds is ready.","tools":["stripe_refund","helpdesk_list_open"]}`,
 		// Its tools can't find its work: no schedule, the owner hands it work (kiff/tafs#138).
 		`{"type":"result","id":"chat","taf":{"agent":"refunds","name":"Refunds","draft":"drf_01","unscheduled":true,"kickoff":"Refund what the owner hands you."},"text":"Refunds is ready: tell it what to refund."}`,
 		// An improvement (kiff/tafs#107): the next version of a taf tafs runs, its Card
@@ -67,7 +70,7 @@ func TestEveryComponentIsShown(t *testing.T) {
 		`{"type":"result","id":"v2","taf":{"agent":"refunds-k3f9","name":"Reembolsos","job":"refunds","improves":"taf-0123456789abcdef0123","note":"Lee el cobro antes de reembolsar.","notes":"Revisa cada cobro antes.","draft":"drf_02"},"text":"Listo: es su versión 2."}`,
 		`{"type":"result","id":"v3","taf":{"agent":"refunds-k3f9","name":"Refunds","job":"refunds","improves":"taf-0123456789abcdef0123","note":"Asks before refunds over 50 EUR."},"text":"Ready as version 3."}`,
 		`{"type":"result","id":"v4","taf":{"agent":"refunds-k3f9","name":"Refunds","job":"refunds","improves":"taf-0123456789abcdef0123","note":"Offers a free month first.","summary":"Offers a free month to customers who cancel."},"text":"Ready as version 4."}`,
-		`{"type":"result","id":"new","taf":{"agent":"refunds","name":"Refunds","draft":"drf_01","summary":"Answers refund requests within its Card.","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}},"text":"Refunds is ready."}`,
+		`{"type":"result","id":"new","taf":{"agent":"refunds","name":"Refunds","draft":"drf_01","summary":"Answers refund requests within its Card.","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"}},"text":"Refunds is ready."}`,
 		// The dial version Coach drafted: the app draws it from tafs cloud's words.
 		`{"type":"knob","id":"dial-v8","taf_id":"taf-0123456789abcdef0123","version":8}`,
 		// A door from another application Coach drafted: the app draws it as tafs cloud keeps it.
@@ -92,7 +95,19 @@ func TestEveryComponentIsShown(t *testing.T) {
 	}
 }
 
-// An approval that waited while whose idea its time was began to be asked is answered as it was shown.
+// A result that waits since before its approval said whether it works at once is answered as it was shown.
+func TestAResultShownWithItsFirstCheckIsStillAnswered(t *testing.T) {
+	c, err := show.Parse(json.RawMessage(`{"type":"result","id":"done","taf":{"agent":"refunds","name":"Refunds","draft":"drf_01","kickoff":"Work the refund queue.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","cursor":"created","first":"new"}},"text":"done"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := show.Answer(c, json.RawMessage(`{"taf_id":"taf-1"}`)); err != nil {
+		t.Error(err)
+	}
+}
+
+// An approval that waited while whose idea its time was, or whether it works at once, began to be asked is answered as it was
+// shown.
 func TestAnApprovalShownBeforeItsTimeSaidWhoseIsStillAnswered(t *testing.T) {
 	c, err := show.Parse(json.RawMessage(`{"type":"approval","id":"desk-setup","draft":"draft_11","cron":"0 9 * * 1-5"}`))
 	if err != nil {
@@ -163,6 +178,22 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"approval","id":"a","draft":"d1","asked":"at 9"}`:                                                  "an approval with no time has neither",
 		`{"type":"approval","id":"a","draft":"d1","suggested":true}`:                                                "an approval with no time has neither",
 		`{"type":"approval","id":"a","draft":"d1","cron":"0 9 * * 1-5","asked":"` + strings.Repeat("é", 121) + `"}`: "at most 120 characters",
+		// And whether it works before its hour, as soon as it's set up: said beside an hour that comes back, and never of one date.
+		`{"type":"approval","id":"a","draft":"d1","cron":"0 9 * * 1-5","asked":"at 9"}`:                                                                                                    "at_setup {runs: true, on, asked or suggested}",
+		`{"type":"approval","id":"a","draft":"d1","once":"2027-01-14T09:00","asked":"at 9","at_setup":{"runs":false}}`:                                                                     "on that date alone",
+		`{"type":"approval","id":"a","grant":"g1","at_setup":{"runs":false}}`:                                                                                                              "the approval that names its draft",
+		`{"type":"approval","id":"a","draft":"d1","at_setup":{"runs":false,"suggested":true}}`:                                                                                             "{runs: false} alone",
+		`{"type":"approval","id":"a","draft":"d1","at_setup":{"runs":false,"on":"orders"}}`:                                                                                                "{runs: false} alone",
+		`{"type":"approval","id":"a","draft":"d1","at_setup":{"runs":true,"asked":"this week"}}`:                                                                                           "at_setup.on is what",
+		`{"type":"approval","id":"a","draft":"d1","at_setup":{"runs":true,"on":" ","asked":"this week"}}`:                                                                                  "at_setup.on is what",
+		`{"type":"approval","id":"a","draft":"d1","at_setup":{"runs":true,"on":"orders\nand mail","asked":"this week"}}`:                                                                   "one line",
+		`{"type":"approval","id":"a","draft":"d1","at_setup":{"runs":true,"on":"` + strings.Repeat("é", show.MaxAtSetupOn+1) + `","asked":"this week"}}`:                                   "at most 60 characters",
+		`{"type":"approval","id":"a","draft":"d1","at_setup":{"runs":true,"on":"orders"}}`:                                                                                                 "whose idea that first run was",
+		`{"type":"approval","id":"a","draft":"d1","at_setup":{"runs":true,"on":"orders","asked":" "}}`:                                                                                     "whose idea that first run was",
+		`{"type":"approval","id":"a","draft":"d1","at_setup":{"runs":true,"on":"orders","asked":"now","suggested":true}}`:                                                                  "whose idea that first run was",
+		`{"type":"approval","id":"a","draft":"d1","at_setup":{"runs":true,"on":"orders","asked":"` + strings.Repeat("é", 121) + `"}}`:                                                      "at most 120 characters",
+		`{"type":"notice","id":"a","text":"t","at_setup":{"runs":false}}`:                                                                                                                  `has no field "at_setup"`,
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5","check":{"tool":"t","cursor":"created","first":"all"}},"text":"done"}`: "at_setup's, on the approval",
 		// The Card's approval alone still names its grant (a setup lost a round leaving it out, 14 Nov): only a taf with no
 		// app names its draft alone, and an approval naming neither is refused.
 		`{"type":"approval","id":"a"}`:                                                                                     "the Card's alone too",
@@ -175,7 +206,7 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"sign_in","id":"a","grant":"grt_1","service":"x.test","yes":"` + strings.Repeat("y", 41) + `"}`:           "yes is 41 characters",
 		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"yes":"Y"}`: `has no field "yes"`,
 		// Rules on a confirm say where they go, so one retry fixes it (Eval 19, intros: refused 3 times).
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Agree"},{"value":"n","label":"N"}],"rules":[{"tool":"t","over":"ask"}]}`: `on a notice of their own (type notice, with rules), then the approval of their Cards`,
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Agree"},{"value":"n","label":"N"}],"rules":[{"tool":"t","each_call":"asks"}]}`: `on a notice of their own (type notice, with rules), then the approval of their Cards`,
 		// An Agree that names no rules notice agrees to nothing the owner can read: every app draws it as "the rules didn't
 		// come through", so it's refused here and Coach shows the notice with its rules and a confirm that names it.
 		`{"type":"confirm","id":"a","text":"Agree?","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change"}]}`: `the approval of their Cards agrees to rules`,
@@ -189,25 +220,24 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"sign_in","id":"a","grant":"grt_1"}`:                                             "service is",
 		`{"type":"result","id":"a","text":"done"}`:                                                "taf.agent",
 		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1"},"text":"done"}`: "taf.kickoff",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"billpay","draft":"drf_1","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}},"text":"done"}`: "leave taf.job out",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k"},"text":"done"}`:                                                                                                                                                  "taf.cron",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"billpay","draft":"drf_1","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"}},"text":"done"}`: "leave taf.job out",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k"},"text":"done"}`:                                                                                                                                    "taf.cron",
 		// Every schedule checks first: a scheduled taf names the read that lists its work.
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5"},"text":"done"}`:                                                                                                                                                                      "checks its work first",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","unscheduled":true,"check":{"tool":"t","cursor":"created"}},"text":"done"}`:                                                                                                                                "works from its chat",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5","check":{"tool":"other","cursor":"created"}},"text":"done","tools":["t"]}`:                                                                                                            "isn't among the result's tools",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5","check":{"tool":"t","cursor":"created","first":"some"}},"text":"done"}`:                                                                                                               "taf.check.first",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5","check":{"tool":"t","cursor":"created at"}},"text":"done"}`:                                                                                                                           "taf.check.cursor",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5","check":{"tool":"t","cursor":"created","arguments":[1]}},"text":"done"}`:                                                                                                              "taf.check.arguments",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","check":{"tool":"t","cursor":"created"}},"text":"done"}`:                                                                                                                                   "the dial changes its check",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"every morning"},"text":"done"}`:                                                                                                                                                                    "taf.cron",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"},"unscheduled":true},"text":"done"}`:                                                             "an unscheduled one",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"` + strings.Repeat("k", show.MaxJob+1) + `","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}},"text":"done"}`:                                       "taf.kickoff",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}},"text":"done"}`:                                                                "for a new taf",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R"},"text":"done"}`:                                                                                                                                                                                                                         "taf.draft",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","note":"x"},"text":"done"}`:                                                                                                                                                                                              "for an improvement",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1"},"text":"done"}`:                                                                                                                                                                                      "taf.note",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","unscheduled":true},"text":"done"}`:                                                                                                                                                        "for a new taf",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"},"summary":"` + strings.Repeat("s", show.MaxLabel+1) + `"},"text":"done"}`: "taf.summary",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5"},"text":"done"}`:                                                                                                                                                        "checks its work first",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","unscheduled":true,"check":{"tool":"t","cursor":"created"}},"text":"done"}`:                                                                                                                  "works from its chat",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5","check":{"tool":"other","cursor":"created"}},"text":"done","tools":["t"]}`:                                                                                              "isn't among the result's tools",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5","check":{"tool":"t","cursor":"created at"}},"text":"done"}`:                                                                                                             "taf.check.cursor",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5","check":{"tool":"t","cursor":"created","arguments":[1]}},"text":"done"}`:                                                                                                "taf.check.arguments",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","check":{"tool":"t","cursor":"created"}},"text":"done"}`:                                                                                                                     "the dial changes its check",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"every morning"},"text":"done"}`:                                                                                                                                                      "taf.cron",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"},"unscheduled":true},"text":"done"}`:                                                             "an unscheduled one",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"` + strings.Repeat("k", show.MaxJob+1) + `","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"}},"text":"done"}`:                                       "taf.kickoff",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"}},"text":"done"}`:                                                                "for a new taf",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R"},"text":"done"}`:                                                                                                                                                                                                           "taf.draft",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","note":"x"},"text":"done"}`:                                                                                                                                                                                "for an improvement",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1"},"text":"done"}`:                                                                                                                                                                        "taf.note",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","unscheduled":true},"text":"done"}`:                                                                                                                                          "for a new taf",
+		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"},"summary":"` + strings.Repeat("s", show.MaxLabel+1) + `"},"text":"done"}`: "taf.summary",
 		`{"type":"knob","id":"d","version":8}`:                                                    "taf_id is",
 		`{"type":"knob","id":"d","taf_id":"taf-1"}`:                                               "version is",
 		`{"type":"knob","id":"d","taf_id":"taf-1","version":8,"text":"Runs at 9"}`:                `has no field "text"`,
@@ -289,7 +319,7 @@ func TestAStepIsDoneOnlyOnceItsCallWentThrough(t *testing.T) {
 // their free-text fields: tafs gives the taf its AI disclosure there
 // (kiff/tafs#476, gap 9). What doesn't fit is refused in words for Coach.
 func TestAResultNamesWhereItsDisclosureGoes(t *testing.T) {
-	ok := call(t, `{"type":"result","id":"done","taf":{"agent":"invoices","name":"Invoices","draft":"drf_01","kickoff":"Remind each customer.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"},`+
+	ok := call(t, `{"type":"result","id":"done","taf":{"agent":"invoices","name":"Invoices","draft":"drf_01","kickoff":"Remind each customer.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"},`+
 		`"disclose":[{"tool":"send_message_k3f9","fields":["text"]}]},"text":"Invoices is ready."}`)
 	if ok.IsError || !strings.Contains(string(ok.Component), `"disclose":[{"tool":"send_message_k3f9","fields":["text"]}]`) {
 		t.Fatalf("a result with its disclosure: %+v", ok)
@@ -300,7 +330,7 @@ func TestAResultNamesWhereItsDisclosureGoes(t *testing.T) {
 		"a path with a gap":                 `"disclose":[{"tool":"send","fields":["a..b"]}]`,
 		"an improvement's, without a field": `"improves":"taf-1","job":"refunds","note":"n","disclose":[{"tool":"send","fields":[]}]`,
 	} {
-		in := `{"type":"result","id":"done","taf":{"agent":"invoices","name":"Invoices","draft":"drf_01","kickoff":"Remind.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"},` + taf + `},"text":"t"}`
+		in := `{"type":"result","id":"done","taf":{"agent":"invoices","name":"Invoices","draft":"drf_01","kickoff":"Remind.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"},` + taf + `},"text":"t"}`
 		if strings.Contains(taf, "improves") {
 			in = `{"type":"result","id":"done","taf":{"agent":"invoices","name":"Invoices",` + taf + `},"text":"t"}`
 		}
@@ -320,7 +350,7 @@ func TestAResultNamesWhereItsDisclosureGoes(t *testing.T) {
 // taf writes for the name the owner gave, on one line (kiff/tafs#476: the
 // owner's calls at 11:32, gaps 16 and 18).
 func TestAResultSaysWhoItWritesForAndWhereNoCreditGoes(t *testing.T) {
-	ok := call(t, `{"type":"result","id":"done","taf":{"agent":"disputes","name":"Chargebacks","draft":"drf_01","kickoff":"Answer each dispute.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"},`+
+	ok := call(t, `{"type":"result","id":"done","taf":{"agent":"disputes","name":"Chargebacks","draft":"drf_01","kickoff":"Answer each dispute.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"},`+
 		`"writes_for":"Kiff Agents OÜ","disclose":[{"tool":"update_dispute","fields":["evidence.uncategorized_text"],"credit":false},{"tool":"send_reply","fields":["body"]}]},"text":"Chargebacks is ready."}`)
 	if ok.IsError || !strings.Contains(string(ok.Component), `{"tool":"update_dispute","fields":["evidence.uncategorized_text"],"credit":false},{"tool":"send_reply","fields":["body"]}`) ||
 		!strings.Contains(string(ok.Component), `"writes_for":"Kiff Agents OÜ"`) {
@@ -329,7 +359,7 @@ func TestAResultSaysWhoItWritesForAndWhereNoCreditGoes(t *testing.T) {
 	for name, w := range map[string]string{
 		"two lines": `"Kiff\nAgents"`, "padded": `" Kiff Agents"`, "too long": `"` + strings.Repeat("x", show.MaxWritesFor+1) + `"`,
 	} {
-		in := `{"type":"result","id":"done","taf":{"agent":"disputes","name":"Chargebacks","draft":"drf_01","kickoff":"Answer.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"},"writes_for":` + w + `},"text":"t"}`
+		in := `{"type":"result","id":"done","taf":{"agent":"disputes","name":"Chargebacks","draft":"drf_01","kickoff":"Answer.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"},"writes_for":` + w + `},"text":"t"}`
 		if r := call(t, in); !r.IsError || !strings.Contains(r.Text, "writes_for") {
 			t.Errorf("%s: %+v", name, r)
 		}
@@ -407,24 +437,19 @@ func TestATafShowsOnlyItsOwnCards(t *testing.T) {
 	}
 }
 
-// A rules notice carries, beside its words, what the owner agrees to for each
-// tool (over) and its figures (limits); the confirm that agrees names it and
-// has the agree option. Both come back from Parse as shown, figures included,
-// 0 among them: tafs cloud checks the draft's Cards against them at Approve.
+// A rules notice carries, beside its words, what each call of a tool does and its figures, and they come back from Parse as
+// shown: tafs cloud checks the draft's Cards against them at Approve. A confirm shown before the approval alone agreed names it.
 func TestARulesNoticeAndItsAgreementAreShown(t *testing.T) {
 	notice := `{"type":"notice","id":"rules","tone":"info","text":"Refunds up to €5 each, €50 a day; past that, I stop.",` +
-		`"rules":[{"tool":"refund_charge","over":"refuse","limits":[{"quantity":"sum(amount)","window":"call","limit":500},` +
-		`{"quantity":"sum(amount)","window":"calendar_day","limit":9007199254740991},{"quantity":"count","window":"calendar_day","limit":0}]},` +
-		`{"tool":"send_reply","over":"ask"}]}`
+		`"rules":[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)","most":500,"currency":"EUR","past":"asks","window":"each"},` +
+		`{"of":"sum(amount)","most":9007199254740991,"currency":"EUR","past":"refused","window":"calendar_day"}]},` +
+		`{"tool":"send_reply","each_call":"asks"}]}`
 	c, err := show.Parse(json.RawMessage(notice))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Rules) != 2 || c.Rules[0].Over != "refuse" || len(c.Rules[0].Limits) != 3 || *c.Rules[0].Limits[2].Limit != 0 || c.Rules[1].Limits != nil {
-		t.Fatalf("rules: %+v", c.Rules)
-	}
 	b, _ := json.Marshal(c)
-	if !strings.Contains(string(b), `{"quantity":"count","window":"calendar_day","limit":0}`) || !strings.Contains(string(b), `{"tool":"send_reply","over":"ask"}`) {
+	if _, rules, _ := strings.Cut(notice, `"rules":`); !strings.Contains(string(b), `"rules":`+strings.TrimSuffix(rules, "}")) {
 		t.Fatalf("recorded: %s", b)
 	}
 	agree := `{"type":"confirm","id":"agree-rules","text":"Agree to these rules?","agrees":"rules","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change something"}]}`
@@ -438,72 +463,32 @@ func TestARulesNoticeAndItsAgreementAreShown(t *testing.T) {
 	}
 }
 
-// A total for each item ("one invoice per order, ever") is a figure the owner
-// agrees like the others: its per and its window as on the Card's aggregate,
-// beside the day's total on the same quantity.
-func TestARuleNamesATotalForEachItem(t *testing.T) {
-	notice := `{"type":"notice","id":"rules","tone":"info","text":"One invoice per order, ever, and 20 a day.",` +
-		`"rules":[{"tool":"create_invoice","over":"refuse","limits":[{"quantity":"count","window":"lifetime","per":"order_id","limit":1},` +
-		`{"quantity":"count","window":"calendar_day","limit":20}]}]}`
-	c, err := show.Parse(json.RawMessage(notice))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if l := c.Rules[0].Limits; len(l) != 2 || l[0].Per != "order_id" || l[0].Window != "lifetime" || l[1].Per != "" {
-		t.Fatalf("limits: %+v", l)
-	}
-	b, _ := json.Marshal(c)
-	if !strings.Contains(string(b), `"per":"order_id"`) || strings.Count(string(b), `"per"`) != 1 {
-		t.Fatalf("recorded: %s", b)
-	}
-}
-
 func TestRulesThatDoNotFitAreRefused(t *testing.T) {
 	notice := func(rules string) string {
 		return `{"type":"notice","id":"rules","tone":"info","text":"x","rules":` + rules + `}`
 	}
-	limit := func(q, w, l string) string {
-		return `{"tool":"refund_charge","over":"refuse","limits":[{"quantity":"` + q + `","window":"` + w + `"` + l + `}]}`
+	limit := func(l string) string {
+		return notice(`[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"count","past":"asks",` + l + `}]}]`)
 	}
 	many := make([]string, show.MaxRules+1)
 	for i := range many {
-		many[i] = fmt.Sprintf(`{"tool":"t%d","over":"ask"}`, i)
+		many[i] = fmt.Sprintf(`{"tool":"t%d","each_call":"asks"}`, i)
 	}
-	five := `{"tool":"refund_charge","over":"refuse","limits":[` + strings.Repeat(`{"quantity":"count","window":"call","limit":1},`, 4) + `{"quantity":"count","window":"call","limit":1}]}`
 	for in, want := range map[string]string{
-		notice(`[{"tool":"","over":"ask"}]`):                                                  "tool is required",
-		notice(`[{"tool":"` + strings.Repeat("t", 129) + `","over":"ask"}]`):                  "at most 128",
-		notice(`[{"tool":"send_reply","over":"ask"},{"tool":" Send_Reply","over":"refuse"}]`): "one rule per tool",
-		notice(`[{"tool":"send_reply","over":"maybe"}]`):                                      "over is ask or refuse",
-		notice(`[{"tool":"send_reply"}]`):                                                     "over is ask or refuse",
-		notice(`[` + strings.Join(many, ",") + `]`):                                           "at most 64 rules",
-		notice(`[` + five + `]`):                                                              "at most 4 limits",
-		notice(`[` + limit("max(amount)", "call", `,"limit":1`) + `]`):                        "count or sum(<arg>)",
-		notice(`[` + limit("sum()", "call", `,"limit":1`) + `]`):                              "count or sum(<arg>)",
-		notice(`[` + limit("count", "calendar_month", `,"limit":1`) + `]`):                    "window is call, or the Card's aggregate's",
-		notice(`[` + limit("count", "call", `,"limit":1,"per":"order_id"`) + `]`):             "the window of the Card's aggregate",
-		notice(`[` + limit("count", "lifetime", `,"limit":1,"per":"order id"`) + `]`):         "per is the argument",
-		notice(`[{"tool":"t","over":"refuse","limits":[{"quantity":"count","window":"lifetime","per":"order_id","limit":1},{"quantity":"count","window":"lifetime","per":"order_id","limit":2}]}]`): "one figure each",
-		notice(`[` + limit("count", "calendar_day", `,"limit":1,"over":"maybe"`) + `]`):                                                                                                             "over is ask or refuse, or left out",
-		notice(`[` + limit("count", "calendar_day", `,"limit":1,"over":"Ask"`) + `]`):                                                                                                               "over is ask or refuse, or left out",
-		notice(`[` + limit("count", "calendar_day", ``) + `]`):                                                                                                                                      "limit is required",
-		notice(`[` + limit("count", "calendar_day", `,"limit":-1`) + `]`):                                                                                                                           "0 or more",
-		notice(`[` + limit("count", "calendar_day", `,"limit":1.5`) + `]`):                                                                                                                          "wrong shape",
-		notice(`[` + limit("sum(amount)", "call", `,"limit":9007199254740992`) + `]`):                                                                                                               "larger than a Card takes",
-		notice(`[{"tool":"send_reply","over":"ask","limits":[]}]`):                                                                                                                                  "at least one limit",
-		notice(`[{"tool":"refund_charge","over":"refuse","limits":[{"quantity":"sum(amount)","window":"call","limit":500},{"quantity":"sum(amount)","window":"call","limit":100}]}]`):               "one figure each",
-		notice(`[{"tool":"send_reply","over":"ask","per":"day"}]`):                                                                                                                                  "unknown",
-		notice(`[{"tool":"send_reply","over":"ask","title":"` + strings.Repeat("r", 81) + `"}]`):                                                                                                    "at most 80",
-		notice(`[{"tool":"send_reply","over":"ask","title":"replies\nto customers"}]`):                                                                                                              "one line",
-		notice(`[` + limit("sum(amount)", "call", `,"limit":500`)[:len(limit("sum(amount)", "call", `,"limit":500`))-1] + `,"currency":"eur"}]`):                                                    "ISO 4217",
-		notice(`[{"tool":"send_reply","over":"ask","currency":"EUR","limits":[{"quantity":"count","window":"call","limit":1}]}]`):                                                                   "a sum(<arg>) limit",
-		notice(`[{"tool":"send_reply","over":"ask","currency":"EUR"}]`):                                                                                                                             "a sum(<arg>) limit",
-		notice(`[` + limit("count", "calendar_day", `,"limit":3,"per_label":"customer"`) + `]`):                                                                                                     "leave it out without per",
-		notice(`[` + limit("count", "lifetime", `,"limit":1,"per":"order_id","per_label":"2 orders"`) + `]`):                                                                                        "with no figure",
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"agrees":"rules"}`:                                                                   `value "agree"`,
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Y"},{"value":"n","label":"N"}],"agrees":"Rules Notice"}`:                                                        "by its id",
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"rules":[]}`:                                                                         `has no field "rules"`,
-		`{"type":"notice","id":"a","tone":"info","text":"x","agrees":"rules"}`:                                                                                                                      `has no field "agrees"`,
+		notice(`[{"tool":"","each_call":"asks"}]`):                                 "tool is planque's name",
+		notice(`[{"tool":" send_reply","each_call":"asks"}]`):                      "tool is planque's name",
+		notice(`[{"tool":"` + strings.Repeat("t", 129) + `","each_call":"asks"}]`): "at most 128",
+		notice(`[` + strings.Join(many, ",") + `]`):                                "at most 64 rules",
+		limit(`"most":1,"window":"calendar_month"`):                                "window is each",
+		limit(`"most":1,"window":"lifetime","per":"order id"`):                     "per is the argument",
+		limit(`"window":"lifetime"`):                                               "a limit has its figure",
+		limit(`"most":-1,"window":"lifetime"`):                                     "a limit has its figure",
+		limit(`"most":9007199254740992,"window":"lifetime"`):                       "a limit has its figure",
+		limit(`"most":1.5,"window":"lifetime"`):                                    "wrong shape",
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"agrees":"rules"}`:            `value "agree"`,
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Y"},{"value":"n","label":"N"}],"agrees":"Rules Notice"}`: "by its id",
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"rules":[]}`:                  `has no field "rules"`,
+		`{"type":"notice","id":"a","tone":"info","text":"x","agrees":"rules"}`:                                                               `has no field "agrees"`,
 	} {
 		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in, err, want)
@@ -524,7 +509,7 @@ func TestTheLargestLimitIsNotInTheSpec(t *testing.T) {
 
 // A refused limit names no figure either: Coach reads the refusal.
 func TestARefusedLimitNamesNoFigure(t *testing.T) {
-	in := `{"type":"notice","id":"rules","tone":"info","text":"x","rules":[{"tool":"refund_charge","over":"refuse","limits":[{"quantity":"sum(amount)","window":"call","limit":9007199254740992}]}]}`
+	in := `{"type":"notice","id":"rules","tone":"info","text":"x","rules":[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)","most":9007199254740992,"currency":"EUR","window":"each","past":"asks"}]}]}`
 	_, err := show.Parse(json.RawMessage(in))
 	if err == nil {
 		t.Fatal("accepted a limit past 2^53-1")
@@ -533,26 +518,6 @@ func TestARefusedLimitNamesNoFigure(t *testing.T) {
 		if strings.Contains(err.Error(), n) {
 			t.Fatalf("the refusal says %s: %v", n, err)
 		}
-	}
-}
-
-// Each limit may say what happens past it, where the owner agreed otherwise
-// than the rule's over: ask past €5 a refund, refuse past €50 a day (Eval 16).
-// A limit that doesn't say keeps the rule's; both come back as shown.
-func TestALimitSaysItsOwnOver(t *testing.T) {
-	in := `{"type":"notice","id":"refunds-rules","tone":"info","text":"A refund over €5 waits for you; at most €50 a day, then refused.",` +
-		`"rules":[{"tool":"create_refund","over":"refuse","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"ask"},` +
-		`{"quantity":"sum(amount)","window":"calendar_day","limit":5000}]}]}`
-	c, err := show.Parse(json.RawMessage(in))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if l := c.Rules[0].Limits; l[0].Over != "ask" || l[1].Over != "" || c.Rules[0].Over != "refuse" {
-		t.Fatalf("limits: %+v", l)
-	}
-	b, _ := json.Marshal(c)
-	if !strings.Contains(string(b), `"limit":500,"over":"ask"}`) || !strings.Contains(string(b), `"limit":5000}`) {
-		t.Fatalf("recorded: %s", b)
 	}
 }
 
@@ -615,34 +580,6 @@ func TestAQuestionThatIsOnlyTypedNeedsNoChoice(t *testing.T) {
 			t.Fatalf("%s: a choice that the question never offered was taken", name)
 		}
 	}
-}
-
-// A rule may name its tool and its currency, and a total for each item what it
-// counts, in the notice's own words: for the lines tafs cloud writes from the
-// figures. All three come back as shown, and a rule without them is as before.
-func TestARuleNamesItsToolAndCurrency(t *testing.T) {
-	in := `{"type":"notice","id":"rules","tone":"info","text":"x","rules":[` +
-		`{"tool":"create_refund","over":"refuse","title":"refunds","currency":"EUR","limits":[{"quantity":"sum(amount)","window":"calendar_day","limit":5000}]},` +
-		`{"tool":"send_reply","over":"ask","title":"replies to customers","limits":[{"quantity":"count","window":"lifetime","limit":3,"per":"customer_id","per_label":"customer"}]},` +
-		`{"tool":"list_charges","over":"ask"}]}`
-	c, err := show.Parse(json.RawMessage(in))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := c.Rules
-	if r[0].Title != "refunds" || r[0].Currency != "EUR" || r[1].Title != "replies to customers" || r[1].Limits[0].PerLabel != "customer" || r[2].Title != "" || r[2].Currency != "" {
-		t.Fatalf("rules: %+v", r)
-	}
-	b, _ := json.Marshal(c)
-	for _, want := range []string{`"title":"refunds"`, `"currency":"EUR"`, `"per_label":"customer"`} {
-		if !strings.Contains(string(b), want) {
-			t.Fatalf("recorded without %s: %s", want, b)
-		}
-	}
-	if strings.Count(string(b), `"title"`) != 2 || strings.Count(string(b), `"currency"`) != 1 {
-		t.Fatalf("a rule without them gained them: %s", b)
-	}
-
 }
 
 // A change that names an hour hands it over as a value: said in its note alone,
