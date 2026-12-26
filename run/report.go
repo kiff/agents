@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 )
 
@@ -74,22 +75,44 @@ var ErrNotTaken = errors.New("run: KIFF didn't take the usage report")
 
 // DeleteAgent is Runs.DeleteAgent, after what the agent's runs still owe KIFF is sent: a report that waits for its next try, and
 // what an open run has used so far, as a run cancelled now. The agent's key goes with it (server's removeAgent ends it after
-// this), so this is the last time any of it can be said. A removal never fails or waits for it: at the first report KIFF doesn't
-// take, that one and the rest are given up, and the log says how many.
+// this), so this is the last time any of it can be said. A removal never fails or waits for it: each report has one try, and none
+// after one that KIFF didn't answer. The log says how many are given up, in its message, since an error's own words never reach
+// production's log (logsafe).
 func (rp Reporting) DeleteAgent(ctx context.Context, tenant, agent string) error {
 	if rp.Report != nil {
 		if owed, err := rp.owed(ctx, tenant, agent); err != nil {
 			rp.log(UsageGivenUp+": its agent is removed, and its runs weren't read", err)
 		} else {
+			lost, last := 0, error(nil)
 			for i, r := range owed {
-				if err := rp.Report(ctx, r); err != nil {
-					rp.log(UsageGivenUp+": its agent is removed", fmt.Errorf("%d not sent: %w", len(owed)-i, err))
+				err := rp.Report(ctx, r)
+				if err == nil {
+					continue
+				}
+				last = err
+				if !refused(err) {
+					lost += len(owed) - i
 					break
 				}
+				lost++
+			}
+			if lost > 0 {
+				rp.log(fmt.Sprintf("%s: its agent is removed, %d of %d", UsageGivenUp, lost, len(owed)), last)
 			}
 		}
 	}
 	return rp.Runs.DeleteAgent(ctx, tenant, agent)
+}
+
+// refused says KIFF answered that it doesn't take this report, which says nothing of the next one: a 4xx, but for the two that
+// ask for patience.
+func refused(err error) bool {
+	var answer interface{ HTTPStatusCode() int }
+	if !errors.As(err, &answer) {
+		return false
+	}
+	s := answer.HTTPStatusCode()
+	return s >= 400 && s < 500 && s != http.StatusTooManyRequests && s != http.StatusRequestTimeout
 }
 
 // UsageGivenUp begins every line that says a run's usage won't be counted. An alarm reads it.
