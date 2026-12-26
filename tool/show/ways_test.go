@@ -1,18 +1,15 @@
 package show
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 )
 
-// Try 5 (15 Dec): tafs cloud signs no paying Card whose agreed rule doesn't say how the owner pays, so a pay's rule
-// carries the ways the owner picked, in their order, as its Card's purchase rule will (KIFF's ways). Without the field
-// here the notice was refused as an unknown field, and the owner's answer had nowhere to go.
+// In the rules' older shape, which a conversation that showed one still has. Try 5 (15 Dec): tafs cloud signs no paying Card
+// whose agreed rule doesn't say how the owner pays, so a pay's rule carries the ways the owner picked, in their order, as its
+// Card's purchase rule will (KIFF's ways). Without the field here the notice was refused as an unknown field, and the owner's
+// answer had nowhere to go.
 func TestAPaysRuleCarriesTheWaysTheOwnerPicked(t *testing.T) {
-	if s := string(New().Spec().InputSchema); !strings.Contains(s, `"ways":{"type":"array"`) || !json.Valid([]byte(s)) {
-		t.Fatal("the rules' schema doesn't offer ways")
-	}
 	rules := func(tool, ways string) string {
 		return `"rules":[{"tool":"` + tool + `","over":"ask","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"},` +
 			`{"quantity":"sum(amount)","window":"calendar_day","limit":1500,"over":"refuse"},{"quantity":"count","window":"calendar_day","limit":6,"over":"refuse"}]` + ways + `}]`
