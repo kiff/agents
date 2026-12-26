@@ -30,6 +30,12 @@ type rule struct {
 	EachCall string    `json:"each_call"`
 	Asked    string    `json:"asked"`
 	Purchase *struct{} `json:"purchase"`
+	Limits   []limit   `json:"limits"`
+}
+
+// limit is one of its figures: whether it's the agent's own, and none that the owner typed (tool/show's ownFigures).
+type limit struct {
+	Suggested bool `json:"suggested"`
 }
 
 // notAgreed are what stands beside a rule on a notice and is no part of what was agreed: whose idea it was is said to KIFF on
@@ -83,12 +89,20 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	if len(bare) > 0 {
 		return refuse("no connection of this taf gives it %s. Its tools are %s. Show the notice again with a rule for each tool it has, by planque's name for it, then submit it.", strings.Join(bare, ", "), strings.Join(toolNames(grants), ", "))
 	}
-	answered, known := tool.AnsweredFrom(ctx)
-	if stops := stopsPurchase(rules, grants, func(quote string) bool { return tool.Holds(tool.Joined(answered), quote) || !known && quote != "" }); len(stops) > 0 {
+	picks, known := tool.PickedFrom(ctx)
+	typed := tool.Joined(tool.TypedFrom(ctx))
+	theirs := func(r rule, tools []tool.GrantTool, grant string) bool {
+		return tool.Holds(typed, r.Asked) || pickedAsks(picks, r, tools, grant) || !known && r.Asked != ""
+	}
+	kiffs, figured := kiffAsks(ctx, agent)
+	if stops := limitsPurchase(rules, grants, figured); len(stops) > 0 {
+		return refuse("the purchase goes by itself, and %s of the same browser has a limit that the owner never gave: past it the purchase would stop. "+
+			"Show notice %q again under the same id with no limit there, then submit it. If KIFF needs a figure for one of them, its answer says so, and which.", strings.Join(stops, ", "), id)
+	}
+	if stops := stopsPurchase(rules, grants, theirs, kiffs); len(stops) > 0 {
 		return refuse("the purchase goes by itself, and %s of the same browser would ask before every call: it would stop at a page each time, and nothing here shows that the owner chose that. "+
-			"Show notice %q again under the same id, with each_call runs there, then submit it. What KIFF asks about by itself it still asks. "+
-			"Where they did choose to be asked before it, keep asks, and copy into that rule's asked the words they typed, or the choice they picked on a question (type questions) about just that: a yes to a whole card isn't one. "+
-			"You may ask them that once.", strings.Join(stops, ", "), id)
+			"Show notice %q again under the same id, with each_call runs there, then submit it. If KIFF asks before one of them all the same, its answer says so, and why. "+
+			"Where the owner did say that they want to be asked before it, keep asks, and copy the words they typed into that rule's asked. Only where they already said something of it and it isn't clear which they meant, ask them: a question (type questions) that names those tools and offers both ways, whose answer counts by itself. A yes to a whole card isn't one.", strings.Join(stops, ", "), id)
 	}
 	covered := map[string]bool{}
 	for _, a := range actions {
@@ -115,11 +129,12 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		}
 		where, first := deliveredOn(ctx, d.Missing, n)
 		d.Missing = nil // tafs cloud's to give: the model hears of the address alone, in words
+		asks := asksInstead(rules, actions, d)
+		d.AsksAnyway = asks // whole in the chat's record, where kiffAsks reads it
 		b, _ := json.Marshal(d)
-		if asks := asksInstead(rules, actions, d.Holds); len(asks) > 0 {
+		if len(asks) > 0 {
 			// Known here, before any approval is drawn: the owner reads it on the notice, and never on a card that comes back.
-			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + fmt.Sprintf("\nKIFF will ask before every call of %s, though the notice says it runs. Ask the owner for no figure to change that, but for one: where it moves money and you haven't proposed a total yet, propose one once, theirs to change or refuse. Any other figure is theirs to bring. A purchase goes by itself only on an account where KIFF pays it so: for one named here, no figure changes that, and each purchase asks. "+
-				"Show no approval yet. Show notice %q again under the same id, with that total, or else with each_call asks there and saying that KIFF asks them first each time, and every figure they gave as it is, then submit it again.", strings.Join(asks, ", "), id) + where}, nil
+			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + kiffsReason(asks, id) + where}, nil
 		}
 		if first {
 			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + where}, nil
@@ -270,24 +285,50 @@ func toolNames(grants []tool.GrantTools) (out []string) {
 }
 
 // stopsPurchase names the rules that ask before every call of a tool beside a purchase that goes by itself, on the connection
-// that pays, and that their owner didn't choose: theirs has a quote of what they typed or picked (theirs). Whose tool it is goes
+// that pays, and that their owner didn't choose: theirs quotes what they typed, or was picked on a question that offered both ways (theirs). Whose tool it is goes
 // by planque's list of the connection, never by its name; another connection's rules, and those beside a purchase that asks,
-// are as they were written.
-func stopsPurchase(rules []rule, grants []tool.GrantTools, theirs func(quote string) bool) (out []string) {
-	of := func(r rule, g tool.GrantTools) bool {
-		return (r.On == "" || r.On == g.Title) && slices.ContainsFunc(g.Tools, func(tl tool.GrantTool) bool { return named(r.Tool, tl, g.ID) })
+// are as they were written. So is a tool that KIFF asks about by itself (kiffs, by KIFF's name for it): that's nobody's pick.
+func stopsPurchase(rules []rule, grants []tool.GrantTools, theirs func(r rule, tools []tool.GrantTool, grant string) bool, kiffs map[string]bool) []string {
+	return besidePurchase(rules, grants, kiffs, func(r rule, g tool.GrantTools) bool { return r.EachCall == "asks" && !theirs(r, g.Tools, g.ID) })
+}
+
+// limitsPurchase names the same rules where they run with a figure of the agent's own, past which the purchase stops as well.
+// Not one of a tool that KIFF said in this chat it needs a figure for (figured): what its owner then picks is a figure too.
+func limitsPurchase(rules []rule, grants []tool.GrantTools, figured map[string]bool) []string {
+	return besidePurchase(rules, grants, figured, func(r rule, _ tool.GrantTools) bool {
+		return r.EachCall == "runs" && slices.ContainsFunc(r.Limits, func(l limit) bool { return l.Suggested })
+	})
+}
+
+// besidePurchase names the rules that stops says would stop a purchase that goes by itself, of the tools of the browser it pays
+// in. One whose every tool is in but (by KIFF's name for it) isn't among them.
+func besidePurchase(rules []rule, grants []tool.GrantTools, but map[string]bool, stops func(r rule, g tool.GrantTools) bool) (out []string) {
+	of := func(r rule, g tool.GrantTools, but map[string]bool) bool {
+		return (r.On == "" || r.On == g.Title) && slices.ContainsFunc(g.Tools, func(tl tool.GrantTool) bool { return named(r.Tool, tl, g.ID) && !but[strings.ToLower(tl.Name)] })
 	}
 	for _, g := range grants {
-		if !knownStatus[g.Status] && !comingStatus[g.Status] || !slices.ContainsFunc(rules, func(r rule) bool { return r.Purchase != nil && r.EachCall == "runs" && of(r, g) }) {
+		if !knownStatus[g.Status] && !comingStatus[g.Status] || !slices.ContainsFunc(rules, func(r rule) bool { return r.Purchase != nil && r.EachCall == "runs" && of(r, g, nil) }) {
 			continue
 		}
 		for _, r := range rules {
-			if r.Purchase == nil && r.EachCall == "asks" && of(r, g) && !theirs(r.Asked) && !slices.Contains(out, r.Tool) {
+			if r.Purchase == nil && of(r, g, but) && stops(r, g) && !slices.Contains(out, r.Tool) {
 				out = append(out, r.Tool)
 			}
 		}
 	}
 	return out
+}
+
+// pickedAsks says whether the owner's newest choice for r's tool, among tools, was that it asks before each call.
+func pickedAsks(picks []tool.Picked, r rule, tools []tool.GrantTool, grant string) bool {
+	for _, p := range slices.Backward(picks) {
+		if slices.ContainsFunc(tools, func(tl tool.GrantTool) bool {
+			return named(r.Tool, tl, grant) && slices.ContainsFunc(p.Tools, func(n string) bool { return named(n, tl, grant) })
+		}) {
+			return p.EachCall == "asks"
+		}
+	}
+	return false
 }
 
 // goesWithIt tells the model what a change takes with it that its rules don't mention: a figure, a tool, or that one goes ahead
@@ -301,20 +342,116 @@ func goesWithIt(left []drafts.LeftOut) string {
 		"what they did ask to end is said in the notice's text."
 }
 
-// asksInstead names the rules that say their tool runs where KIFF asks before every call of it, a purchase's too: whether one
-// goes by itself on this account is KIFF's to say.
-func asksInstead(rules []rule, actions []action, holds []drafts.Held) (out []string) {
+// asksInstead are the tools whose rule says that they run and that KIFF asks about before every call, a purchase's too, each
+// with KIFF's reason. One that KIFF only holds so, with no reason said, has none here either.
+func asksInstead(rules []rule, actions []action, d drafts.Draft) []drafts.AsksAnyway {
+	out := slices.Clone(d.AsksAnyway)
 	for _, r := range rules {
 		if r.EachCall != "runs" {
 			continue
 		}
-		if slices.ContainsFunc(actions, func(a action) bool {
-			return a.Tool == r.Tool && (r.On == "" || a.On == r.On) && slices.ContainsFunc(holds, func(h drafts.Held) bool { return strings.EqualFold(h.Action, a.Action) && h.EachCall == "asks" })
-		}) {
-			out = append(out, r.Tool)
+		for _, a := range actions {
+			same := func(name string) bool { return strings.EqualFold(name, a.Action) }
+			if a.Tool == r.Tool && (r.On == "" || a.On == r.On) &&
+				slices.ContainsFunc(d.Holds, func(h drafts.Held) bool { return same(h.Action) && h.EachCall == "asks" }) &&
+				!slices.ContainsFunc(out, func(k drafts.AsksAnyway) bool { return same(k.Action) }) {
+				out = append(out, drafts.AsksAnyway{Tool: a.Tool, On: a.On, Action: a.Action})
+			}
 		}
 	}
 	return out
+}
+
+// whys are KIFF's reasons to ask before every call of a tool that a rule lets run (kiff/cloud's cardrules), as Coach is told
+// them. One that isn't here is told as KIFF wrote it.
+var whys = map[string]string{
+	"lets_somebody_in": "each answer of it carries something that lets whoever holds it in",
+	"not_known":        "KIFF doesn't know what it does",
+	"moves_money":      "it moves money",
+	"no_currency":      "it moves money, and says no amount in a currency that KIFF knows",
+	"cant_be_undone":   "what it does can't be undone",
+	"buys":             "a purchase goes by itself only up to a figure for each, inside a total over a time, past both of which it asks",
+	"not_paid_alone":   "KIFF pays no purchase on this account that the owner didn't approve",
+	"refused_past":     "a purchase goes by itself only where every figure of it asks past it, and one here refuses. If the owner said that they want to be asked past that figure, write past asks there, and it may run",
+}
+
+// figures are what KIFF says would let such a tool run, the same way.
+var figures = map[string]string{
+	"total":       "a total of its amount over a time",
+	"count":       "how many calls over a time",
+	"count_alone": "how many calls over a time as its only figure (a count that they gave isn't asked for again)",
+	"each":        "what one purchase may cost before it asks",
+}
+
+// kiffsReason tells the model why KIFF asks, tool by tool, and what to do of it before any approval: a figure is the owner's,
+// from what they said or asked for once, and a reason that no figure changes is a fact they read and nothing they choose.
+func kiffsReason(asks []drafts.AsksAnyway, notice string) string {
+	var b strings.Builder
+	b.WriteString("\nKIFF asks the owner before every call of these, though the notice says that they run:")
+	needs, fact := false, false
+	for _, a := range asks {
+		b.WriteString("\n- " + a.Tool)
+		if a.On != "" {
+			b.WriteString(" on " + a.On)
+		}
+		switch why := whys[a.Why]; {
+		case a.Why == "":
+			b.WriteString(": KIFF doesn't say why.")
+		case why == "":
+			fmt.Fprintf(&b, ": KIFF's reason, as it wrote it, is %q.", a.Why)
+		default:
+			b.WriteString(": " + why + ".")
+		}
+		if len(a.Needs) == 0 {
+			fact = true
+			continue
+		}
+		needs = true
+		var said []string
+		for _, n := range a.Needs {
+			if f := figures[n]; f != "" {
+				said = append(said, f)
+			} else {
+				said = append(said, fmt.Sprintf("%q, as KIFF wrote it", n))
+			}
+		}
+		b.WriteString(" It would run inside " + strings.Join(said, " and ") + ".")
+	}
+	b.WriteString("\nShow no approval yet.")
+	if needs {
+		b.WriteString(" Where a figure would let it run and the owner already said it in this chat, the notice left it out or wrote it otherwise: write it in that rule as they said it. " +
+			"If they never gave it, ask them for it once, and name no figure of your own; with none from them, that rule says each_call asks.")
+	}
+	if fact {
+		b.WriteString(" Where no figure is named, that rule says each_call asks, with no asked and no suggested. It's a fact for the owner to read and no choice of theirs: say KIFF's reason in the notice's text, in their language, and ask them nothing about it.")
+	}
+	fmt.Fprintf(&b, " Then show notice %q again under the same id, with every other figure they gave as it is, and submit it again.", notice)
+	return b.String()
+}
+
+// kiffAsks are the tools that KIFF said in this chat it asks about by itself, by KIFF's name for each: of this agent's drafts,
+// the newest that says how that tool is held where its rule let it run. A draft whose rule asks says nothing of KIFF. figured are
+// those that any of them said a figure would let run.
+func kiffAsks(ctx context.Context, agent string) (asks, figured map[string]bool) {
+	asks, figured = map[string]bool{}, map[string]bool{}
+	for _, said := range tool.EarlierFrom(ctx, Name) {
+		var d drafts.Draft
+		if json.NewDecoder(strings.NewReader(said)).Decode(&d) != nil || d.AgentID != agent {
+			continue
+		}
+		for _, h := range d.Holds {
+			if h.EachCall != "asks" {
+				delete(asks, strings.ToLower(h.Action))
+			}
+		}
+		for _, a := range d.AsksAnyway {
+			asks[strings.ToLower(a.Action)] = true
+			if len(a.Needs) > 0 {
+				figured[strings.ToLower(a.Action)] = true
+			}
+		}
+	}
+	return asks, figured
 }
 
 // refusedRules is KIFF's refusal of a draft of rules, whole: every rule it can't hold, with what it can.

@@ -3,6 +3,7 @@ name: Result contract
 # must equal tafs cloud's copy (kiff/tafs contracts/coach-result-fields.json), or this fails. go.yml lets
 # one side lead in a pull request and only warns on main, because the Deploy workflow follows Go: a contract
 # change lands as a pair merged back to back, and failing Go on the first half's push would skip its deploy.
+# KIFF's reasons to ask before a call (tool/drafts/testdata/kiff-asks-anyway.json) are held to KIFF's code the same way.
 # This workflow gates nothing, so it can fail on main and show a side left behind.
 on:
   push:
@@ -45,5 +46,21 @@ jobs:
           fi
           if ! diff <(jq -S . tool/show/testdata/card-answers.json) <(jq -S . tafs-answers.json); then
             echo "::error::the answers differ from kiff/tafs' contracts/card-answers.json: one side hasn't followed"
+            exit 1
+          fi
+      - name: KIFF's reasons to ask are the ones Coach has words for
+        # tool/drafts/testdata/kiff-asks-anyway.json is every why and need that KIFF's asks_anyway has, from the constants of
+        # kiff/cloud's cardrules.go. A test holds tool/drafts to words for each; a reason that's new there fails here.
+        run: |
+          set -euo pipefail
+          url=https://raw.githubusercontent.com/kiff/cloud/main/api/internal/cardrules/cardrules.go
+          code=$(curl -sL --max-time 20 -o cardrules.go.txt -w '%{http_code}' "$url" || echo 000)
+          if [ "$code" != 200 ]; then
+            echo "::error::couldn't read kiff/cloud's api/internal/cardrules/cardrules.go (HTTP $code)"
+            exit 1
+          fi
+          said() { { sed -nE "s/^[[:space:]]+$1[A-Za-z]+[[:space:]]*= \"([a-z_]+)\".*/\1/p" cardrules.go.txt | sort | jq -R . | jq -sc .; }; }
+          if ! diff <(jq -c '.why, .needs' tool/drafts/testdata/kiff-asks-anyway.json) <(said Why; said Needs); then
+            echo "::error::KIFF's reasons differ from tool/drafts/testdata/kiff-asks-anyway.json: Coach has no words for one, or keeps one that's gone"
             exit 1
           fi

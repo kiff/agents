@@ -247,7 +247,7 @@ func TestAPurchaseSaysItsBrowsersToolsRunBesideIt(t *testing.T) {
 			t.Errorf("purchase doesn't say %q: %s", want, said.Purchase.Description)
 		}
 	}
-	if !strings.Contains(said.Asked.Description, "their words that they want to be asked before it, or the choice they picked") {
+	if !strings.Contains(said.Asked.Description, "their words that they want to be asked before it, and never the job's: a choice they picked on a question that names the tool counts by itself") {
 		t.Errorf("asked: %s", said.Asked.Description)
 	}
 }

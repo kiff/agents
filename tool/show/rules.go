@@ -102,6 +102,34 @@ func checkWaysQuestion(q Question) error {
 	return fmt.Errorf("question %s offers all four ways or none: a ways question's options are exactly %s, each once and nothing else, whatever fits this shop; the owner picks", q.ID, strings.Join(PayWays, ", "))
 }
 
+// BothWays says whether q asks its owner to choose between tools that go by themselves and tools that ask before each call: it
+// names them, it takes one answer, and it offers both.
+func (q Question) BothWays() bool {
+	offers := func(way string) bool {
+		return slices.ContainsFunc(q.Options, func(o Option) bool { return o.EachCall == way })
+	}
+	return len(q.Tools) > 0 && !q.Multi && offers("runs") && offers("asks")
+}
+
+// checkBothWays holds a question that asks whether tools ask the owner before each call to offering both ways: one that
+// offers a single way, or doesn't say what an option means, leaves no choice to read from its answer.
+func checkBothWays(q Question) error {
+	means := false
+	for _, o := range q.Options {
+		means = means || o.EachCall != ""
+		if len(q.Tools) > 0 && o.EachCall != "runs" && o.EachCall != "asks" {
+			return fmt.Errorf("question %s names tools, so each of its options says each_call, runs or asks", q.ID)
+		}
+	}
+	switch {
+	case len(q.Tools) == 0 && means:
+		return fmt.Errorf("question %s: an option says each_call only where the question names its tools", q.ID)
+	case len(q.Tools) > 0 && !q.BothWays():
+		return fmt.Errorf("question %s names tools, so it offers both ways, runs and asks, and takes one answer. Where KIFF asks by itself there is no choice to offer: say so, and ask nothing", q.ID)
+	}
+	return nil
+}
+
 // Address is a delivery address in the shape of KIFF's Card (contract.CardAddress): line1, postal_code, city and
 // country (ISO 3166-1 alpha-2, as KIFF reads it) always; name, line2 and region only when the owner gave them.
 type Address struct {

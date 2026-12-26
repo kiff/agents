@@ -81,7 +81,7 @@ func TestAShopsReadsReachKIFFAsShown(t *testing.T) {
 }
 
 // Beside a purchase that goes by itself, a rule that has the same browser ask before every call is kept only where its owner
-// chose that: by words they typed, or by a choice they picked on a question. Any other is refused by its name, before KIFF is
+// chose that: by words they typed, or by a choice they picked on a question that named it and offered both ways. Any other is refused by its name, before KIFF is
 // asked, and never turned into one that runs. A purchase that asks, another connection's rules and what runs are as written.
 func TestARuleNobodyChoseDoesntStopAPurchaseThatRuns(t *testing.T) {
 	const pays = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"}]}`
@@ -96,17 +96,29 @@ func TestARuleNobodyChoseDoesntStopAPurchaseThatRuns(t *testing.T) {
 	one := []tool.GrantTools{browser("grt_cccc1", "Browser", "cccc")}
 	two := append(one[:1:1], browser("grt_dddd1", "Office browser", "dddd"),
 		tool.GrantTools{ID: "grt_eeee1", Vendor: "Gmail", Title: "Gmail", Status: "connected", Tools: []tool.GrantTool{{Tool: "send_mail", Name: "send_mail_eeee"}}})
+	picks := map[string][]tool.Picked{
+		"a choice they picked":          {{Tools: []string{"browse_open"}, EachCall: "asks"}},
+		"picked for both by one answer": {{Tools: []string{"browse_open", "browse_read"}, EachCall: "asks"}},
+		"picked for another tool":       {{Tools: []string{"browse_read"}, EachCall: "asks"}},
+		"picked that it runs":           {{Tools: []string{"browse_open"}, EachCall: "runs"}},
+		"picked that it asks, then not": {{Tools: []string{"browse_open"}, EachCall: "asks"}, {Tools: []string{"browse_open"}, EachCall: "runs"}},
+	}
 	for name, c := range map[string]struct {
-		rules, answered string
-		on              []tool.GrantTools
-		refused         []string // the tools the refusal names; none when the draft goes to KIFF
+		rules, typed string
+		on           []tool.GrantTools
+		refused      []string // the tools the refusal names; none when the draft goes to KIFF
 	}{
 		"nobody chose it":                     {`{"tool":"browse_open","each_call":"asks"},{"tool":"browse_read","each_call":"asks","suggested":true},{"tool":"browse_checkout","each_call":"runs"},` + pays, typed, one, []string{"browse_open", "browse_read"}},
 		"its page tool too":                   {`{"tool":"browse_act","each_call":"asks"},` + pays, typed, one, []string{"browse_act"}},
 		"by the connection's own name for it": {`{"tool":"browse_open_cccc","each_call":"asks"},` + pays, typed, one, []string{"browse_open_cccc"}},
 		"words that aren't theirs":            {`{"tool":"browse_open","each_call":"asks","asked":"check with me at each step"},` + pays, typed, one, []string{"browse_open"}},
 		"their own words":                     {`{"tool":"browse_open","each_call":"asks","asked":"ask me before you open a page"},` + pays, typed, one, nil},
-		"a choice they picked":                {`{"tool":"browse_open","each_call":"asks","asked":"Yes, at every page"},` + pays, "Buy my books.\nYes, at every page", one, nil},
+		"a choice they picked":                {`{"tool":"browse_open","each_call":"asks"},` + pays, "Buy my books.", one, nil},
+		"picked for both by one answer":       {`{"tool":"browse_open","each_call":"asks"},{"tool":"browse_read_cccc","each_call":"asks"},` + pays, "Buy my books.", one, nil},
+		"picked for another tool":             {`{"tool":"browse_open","each_call":"asks","asked":"Yes, at every page"},` + pays, "Buy my books.", one, []string{"browse_open"}},
+		"picked that it runs":                 {`{"tool":"browse_open","each_call":"asks","asked":"No, go ahead"},` + pays, "Buy my books.", one, []string{"browse_open"}},
+		"picked that it asks, then not":       {`{"tool":"browse_open","each_call":"asks"},` + pays, "Buy my books.", one, []string{"browse_open"}},
+		"the words of a pick alone":           {`{"tool":"browse_open","each_call":"asks","asked":"Yes, ask me before each page"},` + pays, "Buy my books.", one, []string{"browse_open"}},
 		"one chosen, one not":                 {`{"tool":"browse_open","each_call":"asks","asked":"ask me before you open a page"},{"tool":"browse_checkout","each_call":"asks"},` + pays, typed, one, []string{"browse_checkout"}},
 		"beside a purchase that asks":         {`{"tool":"browse_open","each_call":"asks"},` + strings.Replace(pays, `"runs"`, `"asks"`, 1), typed, one, nil},
 		"another browser, and another app":    {`{"tool":"browse_open","on":"Office browser","each_call":"asks"},{"tool":"send_mail","each_call":"asks"},` + strings.Replace(pays, `"each_call"`, `"on":"Browser","each_call"`, 1), typed, two, nil},
@@ -114,7 +126,8 @@ func TestARuleNobodyChoseDoesntStopAPurchaseThatRuns(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tl, sent := kiffSays(t, lists{all: c.on}, 201, `{"id":"drf_1","agent_id":"refunds","status":"draft","claim_secret":"kiff_claim_x"}`)
-			ctx := tool.WithAnswered(chat("rules-1", "["+c.rules+"]"), func() string { return c.answered })
+			ctx := tool.WithTyped(chat("rules-1", "["+c.rules+"]"), func() string { return c.typed })
+			ctx = tool.WithPicked(ctx, func() []tool.Picked { return picks[name] })
 			r, err := tl.Call(ctx, json.RawMessage(submitNotice))
 			if err != nil {
 				t.Fatal(err)
