@@ -44,14 +44,14 @@ func TestABrowserIsConnectedToThePlansShopAlone(t *testing.T) {
 
 // The shop's address comes from the run's environment, and a plan that buys never says yes to a purchase.
 func TestAPlanThatBuysNamesItsShopAndApprovesNoPurchase(t *testing.T) {
-	plan, err := readSayPlan([]byte(`{"say":"Buy our paper at {pay-shop}.","fact":"One box."}`))
+	plan, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"Buy our paper at {pay-shop}.","fact":"One box."}`))
 	if err != nil || !plan.buys() {
 		t.Fatalf("buys %v, %v", plan.buys(), err)
 	}
 	if got := plan.at(nil, "https://"+payHost+"/").Say; got != "Buy our paper at https://"+payHost+"/." {
 		t.Errorf("said %q", got)
 	}
-	if _, err := readSayPlan([]byte(`{"say":"Buy our paper at {pay-shop}.","fact":"One box.","then":["Buy one."],"yes":true}`)); err == nil || !strings.Contains(err.Error(), "yes to a purchase") {
+	if _, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"Buy our paper at {pay-shop}.","fact":"One box.","then":["Buy one."],"yes":true}`)); err == nil || !strings.Contains(err.Error(), "yes to a purchase") {
 		t.Errorf("a plan that says yes to a purchase: %v", err)
 	}
 	if _, host, err := sayPayShop("https://" + payHost + "/"); err != nil || host != payHost {

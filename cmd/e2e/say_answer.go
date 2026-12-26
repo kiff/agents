@@ -142,15 +142,19 @@ func figureWords(quantity, window, per string, limit any) string {
 	return strings.TrimSpace(fmt.Sprintf("%s %s %s %v", strings.TrimSpace(quantity), foldTool(window), foldTool(per), limit))
 }
 
-// shownFigures are a notice's figures, in the same words.
+// shownFigures are a notice's figures, in the same words: what a notice calls each, a signed Card holds for one call.
 func shownFigures(c component) []string {
 	var out []string
 	for _, r := range c.Rules {
 		for _, l := range r.Limits {
-			if l.Limit == nil || !l.Suggested && kiffsOwnFigure(l.Quantity, l.Window, l.Per, *l.Limit) {
+			window := l.Window
+			if window == "each" {
+				window = "call"
+			}
+			if l.Most == nil || !l.Suggested && kiffsOwnFigure(l.Of, window, l.Per, *l.Most) {
 				continue
 			}
-			out = append(out, figureWords(l.Quantity, l.Window, l.Per, *l.Limit))
+			out = append(out, figureWords(l.Of, window, l.Per, *l.Most))
 		}
 	}
 	slices.Sort(out)

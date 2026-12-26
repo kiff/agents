@@ -402,8 +402,7 @@ type component struct {
 	Options []option `json:"options"`
 	// A questions card's questions (kiff/tafs#138 item 57).
 	Questions []question `json:"questions"`
-	// A rules notice's rules, as data beside its words (draft-the-card@26):
-	// one per tool, what happens past its limit and the figures the owner read.
+	// A rules notice's rules, as data beside its words: one per tool.
 	Rules []shownRule `json:"rules"`
 	// A confirm that agrees to a rules notice: the notice's id.
 	Agrees string `json:"agrees"`
@@ -418,48 +417,25 @@ type component struct {
 	Lang string `json:"lang"`
 }
 
-// shownRule is one tool's rule on a rules notice: its tool by planque's name,
-// ask or refuse past its limit, and its figures.
+// shownRule is one tool's rule on a rules notice: its tool by planque's name, what each call does, and its figures.
 type shownRule struct {
-	Tool   string       `json:"tool"`
-	Over   string       `json:"over"`
-	Limits []shownLimit `json:"limits"`
+	Tool     string       `json:"tool"`
+	EachCall string       `json:"each_call"`
+	Limits   []shownLimit `json:"limits"`
 	// Suggested, as tafs cloud marks it: the tool is Coach's idea, not the person's.
 	Suggested bool `json:"suggested"`
 }
 
-// shownLimit is one of a rule's figures. Its own over, when it says one, is
-// what the owner agreed past that figure; else the rule's over is.
+// shownLimit is one of a rule's figures, and what happens past it.
 type shownLimit struct {
-	Quantity string `json:"quantity"`
-	Window   string `json:"window"`
-	Limit    *int64 `json:"limit"`
-	Over     string `json:"over"`
+	Of     string `json:"of"`
+	Window string `json:"window"`
+	Most   *int64 `json:"most"`
+	Past   string `json:"past"`
 	// Per, on a total for each item: the argument the Card's aggregate counts it by.
 	Per string `json:"per"`
 	// Suggested, as tafs cloud marks it: the person never gave this figure.
 	Suggested bool `json:"suggested"`
-}
-
-// UnmarshalJSON reads a figure as a notice gives it, {of, most, window: each}, into the one form it's compared in with a
-// signed Card's. A chat from before that has it in that form already.
-func (l *shownLimit) UnmarshalJSON(b []byte) error {
-	type plain shownLimit
-	in := struct {
-		*plain
-		Of   string `json:"of"`
-		Most *int64 `json:"most"`
-	}{plain: (*plain)(l)}
-	if err := json.Unmarshal(b, &in); err != nil {
-		return err
-	}
-	if in.Of != "" {
-		l.Quantity, l.Limit = in.Of, in.Most
-	}
-	if l.Window == "each" {
-		l.Window = "call"
-	}
-	return nil
 }
 
 // option is one answer to a confirm or a question.
