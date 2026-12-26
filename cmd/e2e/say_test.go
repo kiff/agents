@@ -991,6 +991,7 @@ func TestTheTranscriptHasEachNoticesRules(t *testing.T) {
 	notice := func(each, past string) weeklyThreadCard {
 		var c weeklyThreadCard
 		if err := json.Unmarshal([]byte(`{"type":"notice","rules":[{"tool":"take_deposit","each_call":"`+each+`","suggested":true,
+			"purchase":{"categories":["book_stores","toy_stores"],"asked":[{"kind":"book_stores","words":"at book shops"}]},
 			"limits":[{"of":"sum(amount)","window":"calendar_day","most":41000,"past":"`+past+`"},{"of":"count","window":"calendar_day","past":"asks","suggested":true}]}]}`), &c.Card); err != nil {
 			t.Fatal(err)
 		}
@@ -1002,6 +1003,7 @@ func TestTheTranscriptHasEachNoticesRules(t *testing.T) {
 		`rule take_deposit: each call asks, Coach's idea`, `sum(amount), calendar_day, most 41000, past it refused` + "\n",
 		`rule take_deposit: each call runs, Coach's idea`, `sum(amount), calendar_day, most 41000, past it asks` + "\n",
 		`count, calendar_day, most none, past it asks, Coach's idea`,
+		"buys at book_stores, toy_stores\n", `book_stores by their words "at book shops"`,
 	} {
 		if !strings.Contains(private.String(), want) {
 			t.Errorf("the transcript lacks %q:\n%s", want, private.String())

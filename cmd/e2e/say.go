@@ -519,6 +519,12 @@ func startOf(c component) (string, bool) {
 func writeRules(w io.Writer, rules []shownRule) {
 	for _, r := range rules {
 		fmt.Fprintf(w, "    rule %s: each call %s%s\n", r.Tool, r.EachCall, idea(r.Suggested))
+		if r.Purchase != nil {
+			fmt.Fprintf(w, "      buys at %s%s\n", strings.Join(r.Purchase.Categories, ", "), idea(r.Purchase.Suggested))
+			for _, a := range r.Purchase.Asked {
+				fmt.Fprintf(w, "        %s by their words %q\n", a.Kind, a.Words)
+			}
+		}
 		for _, l := range r.Limits {
 			most := "none"
 			if l.Most != nil {

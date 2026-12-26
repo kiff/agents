@@ -31,7 +31,7 @@ func TestARulesNoticeSaysTheJobInTheOwnersWords(t *testing.T) {
 	const job = "Findet die Mail „Invoice 2026-117“ und sagt dir, wie die Datei heißt."
 	for name, rules := range map[string]string{
 		"a look, with no limit":         `{"tool":"query_emails","each_call":"runs"}`,
-		"a pay with its figure":         `{"tool":"browse_pay_k3","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"5","window":"each","past":"refused"}]}`,
+		"a pay with its figure":         `{"tool":"browse_pay_k3","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"5","window":"each","past":"refused"}]}`,
 		"two rules, one line":           `{"tool":"query_emails","each_call":"runs"},{"tool":"add_row","each_call":"asks"}`,
 		"none, for a taf with no tools": ``,
 	} {

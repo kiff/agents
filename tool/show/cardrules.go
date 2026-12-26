@@ -24,10 +24,17 @@ type Purchase struct {
 	Currency   string   `json:"currency"`
 	Ways       []string `json:"ways,omitempty"`
 	Categories []string `json:"categories"`
-	// Asked and Suggested say whose idea the kinds of shop were, as a figure's do: the owner's own words for them, or the agent's
-	// pick. KIFF wants some named, so an agent whose owner named none has to pick. No part of what's agreed (drafts, agreedPart).
-	Asked     string `json:"asked,omitempty"`
-	Suggested bool   `json:"suggested,omitempty"`
+	// Asked and Suggested say whose idea the kinds of shop were: the owner's own words for each, or the agent's pick. KIFF wants
+	// some named, so an agent whose owner named none has to pick. No part of what's agreed (drafts, agreedPart).
+	Asked     []AskedKind `json:"asked,omitempty"`
+	Suggested bool        `json:"suggested,omitempty"`
+}
+
+// AskedKind is a kind of shop that the owner named, and the words of theirs that name it. One quote is for one kind: "from
+// stationery shops only" once stood behind office supply shops too, which its owner had left out.
+type AskedKind struct {
+	Kind  string `json:"kind"`
+	Words string `json:"words"`
 }
 
 // shopKinds is every kind of shop that a Card may name, as KIFF has them, for the schema: whoever writes a rule that buys picks
@@ -111,8 +118,10 @@ func (l *Limit) inUnits(at, code string, f *faults) {
 		f.add(at, noFigure)
 	case most != nil && *most != n:
 		f.add(at, fmt.Sprintf("amount is %s and most is another sum: write what the purchase may cost in amount alone, and leave most out", currency.Amount(n, code)))
+	case l.Currency != "" && l.Currency != code:
+		f.add(at, "what a purchase may cost is in the purchase's currency: leave currency out of its limits")
 	default:
-		l.Most, l.Amount = &n, ""
+		l.Most, l.Amount, l.Currency = &n, "", code // the purchase says it once, and KIFF reads it on each figure
 	}
 }
 
@@ -134,6 +143,30 @@ func (r Rule) inItsWays(at string, f *faults) {
 		r.Purchase.Ways = slices.Clone(can)
 	case len(r.Purchase.Ways) == 0 || slices.ContainsFunc(r.Purchase.Ways, func(w string) bool { return !slices.Contains(can, w) }):
 		f.add(at, fmt.Sprintf("how it's paid is the owner's choice, of %s: ask them which, and put it in the purchase's ways", strings.Join(can, ", ")))
+	}
+}
+
+// whoseKinds holds a purchase to saying whose idea its kinds of shop were: all the agent's, or each the owner's by words of its
+// own. Which kind a quote means is for its owner to see: KIFF draws the two side by side.
+func (p *Purchase) whoseKinds(at string, f *faults) {
+	named := func() bool {
+		said := map[string]string{}
+		for _, a := range p.Asked {
+			words := tool.Joined(a.Words)
+			if words == "" || len([]rune(a.Words)) > maxQuote || said[a.Kind] != "" || !slices.Contains(p.Categories, a.Kind) {
+				return false
+			}
+			for _, other := range said {
+				if strings.Contains(other, words) || strings.Contains(words, other) {
+					return false
+				}
+			}
+			said[a.Kind] = words
+		}
+		return len(said) == len(p.Categories)
+	}
+	if p.Suggested == (len(p.Asked) > 0) || !p.Suggested && !named() {
+		f.add(at, fmt.Sprintf("the purchase says whose idea its kinds of shop were. Where the owner named the kinds, asked has each of them once with the words of theirs that name that one, at most %d characters, copied as they typed them, and no words serve two: leave out a kind with none. Where they named none, suggested is true, with no asked", maxQuote))
 	}
 }
 
@@ -169,6 +202,7 @@ func checkRules(rules []Rule, f *faults) {
 			if !currencyCode.MatchString(code) || len(r.Purchase.Categories) == 0 {
 				f.add(at, "purchase has the currency (EUR) and 1 or more categories, as the card issuer names them")
 			}
+			r.Purchase.whoseKinds(at, f)
 			r.inItsWays(at, f)
 		}
 		if buys && r.EachCall == CallRuns && !buysUpTo(r.Limits) {

@@ -21,7 +21,7 @@ func TestANoticeIsToldAllItsFaultsAtOnce(t *testing.T) {
 		}
 		return r.Text
 	}
-	const pay = `{"tool":"browse_pay","each_call":"asks","asked":"it buys paper","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"3000","window":"each","past":"refused"}]}`
+	const pay = `{"tool":"browse_pay","each_call":"asks","asked":"it buys paper","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"3000","window":"each","past":"refused"}]}`
 	got := said(`[` + pay + `,` +
 		`{"tool":"add_row","each_call":"runs","limits":[{"of":"count","most":20,"window":"a week","asked":"20 a week"}]},` +
 		`{"tool":"send_reply","each_call":"runs","limits":[{"of":"count","most":5,"window":"calendar_day","past":"asks","asked":"five a day"}]}]`)
