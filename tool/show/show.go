@@ -732,7 +732,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"credit":{"type":"boolean","description":"false for evidence or a filing, to a bank or a card network: the disclosure alone, without \"Built with tafs.\"; leave it out for messages to people"}},"required":["tool","fields"]}},` +
 			`"writes_for":{"type":"string","description":"who the taf's messages come from, as the owner answered (the account's company unless they said otherwise): its disclosure names it"}},` +
 			`"required":["agent","name"]},` +
-			`"tools":{"type":"array","items":{"type":"string"},"description":"a result: the taf's tools, each by the action its draft's answer gives it in holds"},` +
+			`"tools":{"type":"array","items":{"type":"string"},"description":"a result: the taf's tools, each by the action its draft's answer gives it in holds, or as its connection names it where the answer has none"},` +
 			`"yes":{"type":"string","description":"the main button's label (sign_in, result)"},` +
 			`"no":{"type":"string","description":"the other button's label (sign_in)"},` +
 			`"note":{"type":"string","description":"the line under the buttons (sign_in)"},` +
