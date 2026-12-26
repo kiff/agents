@@ -1,7 +1,6 @@
 package show
 
 import (
-	"encoding/json"
 	"fmt"
 	"github.com/kiff/agents/undrawn"
 	"github.com/kiff/cloud/contract"
@@ -147,18 +146,18 @@ func (a *Address) check(f *faults) {
 	}
 }
 
-// Limit is one figure the owner agreed for a tool: Of (count, or sum(<arg>)) over Window, at most Most, and what happens to a call Past it. Per is the argument that each item is counted by, for a total of its own ("one invoice per
+// Limit is one figure the owner agreed for a tool: Of (count, or sum(<arg>)) over Window, at most Most, in the tool's own units, and what happens to a call Past it. Per is the argument that each item is counted by, for a total of its own ("one invoice per
 // order, ever"). With names the other tools that one total counts.
 type Limit struct {
-	Of string `json:"of,omitempty"`
-	// Most is in the tool's own units, whole. What a checkout pay may cost the agent gives as its person writes it, and it's kept
-	// in the Card's units like the others (inUnits).
-	Most     json.Number `json:"most,omitempty"`
-	Currency string      `json:"currency,omitempty"`
-	Past     string      `json:"past,omitempty"`
-	With     []Also      `json:"with,omitempty"`
-	Window   string      `json:"window"`
-	Per      string      `json:"per,omitempty"`
+	Of   string `json:"of,omitempty"`
+	Most *int64 `json:"most,omitempty"`
+	// Amount is Most as a person writes it, for what a checkout pay may cost: the agent gives it, and it's never kept (inUnits).
+	Amount   string `json:"amount,omitempty"`
+	Currency string `json:"currency,omitempty"`
+	Past     string `json:"past,omitempty"`
+	With     []Also `json:"with,omitempty"`
+	Window   string `json:"window"`
+	Per      string `json:"per,omitempty"`
 	// Asked is the owner's own words this limit is from, as they wrote them, no part of the rule: tafs cloud holds them to
 	// what they typed, and the owner reads them beside the limit before they sign.
 	Asked string `json:"asked,omitempty"`

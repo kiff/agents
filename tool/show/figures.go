@@ -22,10 +22,10 @@ func ownFigures(rules []Rule, typed string) {
 				// happens to be in what they typed, once the mark is taken off below.
 				l.Asked = ""
 			}
-			if !l.Suggested || l.units() == 0 {
+			if !l.Suggested || l.Most == nil {
 				continue
 			}
-			most, three := thousandths(l.units(), l.Currency)
+			most, three := thousandths(*l.Most, l.Currency)
 			if said[three] == nil {
 				said[three] = figuresIn(typed, three)
 			}
@@ -55,13 +55,13 @@ func thousandths(most int64, code string) (n int64, three bool) {
 func theirPurchaseFigures(rules []Rule, wrote string, f *faults) {
 	for i, r := range rules {
 		for j, l := range r.Limits {
-			if r.Purchase == nil || !checkoutPay.MatchString(foldRuleTool(r.Tool)) || l.Of == "count" || l.units() == 0 || l.Suggested || l.Asked != "" && len(figuresIn(l.Asked, false)) == 0 {
+			if r.Purchase == nil || !checkoutPay.MatchString(foldRuleTool(r.Tool)) || l.Of == "count" || l.Most == nil || l.Suggested || l.Asked != "" && len(figuresIn(l.Asked, false)) == 0 {
 				continue
 			}
-			most, three := thousandths(l.units(), r.Purchase.Currency)
+			most, three := thousandths(*l.Most, r.Purchase.Currency)
 			if !figuresIn(wrote, three)[most] {
-				f.add(fmt.Sprintf("limit %d of rule %d (%s)", j+1, i+1, r.Tool), fmt.Sprintf("most is %s there, and that number is neither in what the owner typed here nor in a choice they tapped. "+
-					"Write the figure they gave, as they gave it. If it's yours, say so with suggested; if they said it in letters, copy their words into asked", currency.Amount(l.units(), r.Purchase.Currency)))
+				f.add(fmt.Sprintf("limit %d of rule %d (%s)", j+1, i+1, r.Tool), fmt.Sprintf("amount is %s, and that number is neither in what the owner typed here nor in a choice they tapped. "+
+					"Write the figure they gave, as they gave it. If it's yours, say so with suggested; if they said it in letters, copy their words into asked", currency.Amount(*l.Most, r.Purchase.Currency)))
 			}
 		}
 	}

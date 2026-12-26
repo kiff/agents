@@ -16,7 +16,7 @@ func TestANoticesRulesAreKIFFsAndAreKeptAsGiven(t *testing.T) {
 	rules := `[{"tool":"refund_charge","on":"Stripe · Demo Shop","each_call":"runs","wait":"2h","asked":"Refund customers when they ask",` +
 		`"limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"refused","per":"customer"},{"of":"sum(amount)","most":41000,"currency":"EUR","window":"calendar_day","past":"refused","with":[{"tool":"read_charge"}]}]},` +
 		`{"tool":"read_charge","each_call":"asks","suggested":true},` +
-		`{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":30,"currency":"EUR","window":"each","past":"refused"}]}]`
+		`{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"refused"}]}]`
 	said, ok := shownRules(t, rules)
 	if !ok {
 		t.Fatal(said)
@@ -50,14 +50,14 @@ func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 		`[{"tool":"a","each_call":"runs","over":"ask"}]`:                                               `unknown field "over"`,
 		`[{"tool":"a","each_call":"runs"},{"tool":"b"}]`:                                               "each_call is runs, or asks",
 		`[{"tool":"a","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]}}]`: "on no other",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":30,"window":"each","past":"asks"}]}]`:                                                                        "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":200,"window":"rolling_30d","past":"asks"}]}]`:                                                                "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":30,"window":"each","past":"asks"},{"of":"sum(total)","most":200,"window":"rolling_30d","past":"refused"}]}]`: "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":30,"window":"each","past":"refused"},{"of":"sum(total)","most":200,"window":"rolling_30d","past":"asks"}]}]`: "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":30,"window":"each","past":"asks"},{"of":"count","most":3,"window":"calendar_day","past":"asks"}]}]`:          "goes by itself only up to a figure of the owner's",
-		`[{"tool":"a","each_call":"runs","limits":[{"of":"sum(amount)","most":3000,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`:                                                                                                                 "window is each",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"}]}]`:                                                                            "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}]`:                                                                    "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"refused"}]}]`: "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}]`: "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"count","most":3,"window":"calendar_day","past":"asks"}]}]`:              "goes by itself only up to a figure of the owner's",
+		`[{"tool":"a","each_call":"runs","limits":[{"of":"sum(amount)","most":3000,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`:                                                                                                                         "window is each",
 		`[{"tool":"browse_pay","each_call":"runs"}]`:                                                                                    "checkout pay's rule",
-		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                                 "A limit is {asked?, suggested?, of, most,",
+		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                                 "A limit is {asked?, suggested?, of, most or amount,",
 		limit(`{"of":"amount","most":3,"window":"each","past":"asks"}`):                                                                 "of is count, or sum",
 		limit(`{"of":"count","most":0,"window":"calendar_day","past":"asks"}`):                                                          "each_call is asks, with no limit",
 		limit(`{"of":"count","most":3,"window":"call","past":"asks"}`):                                                                  "window is each",
@@ -124,42 +124,48 @@ func purchase(code, limit string) string {
 	return fmt.Sprintf(`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":%q,"categories":["book_stores"]},"limits":[%s]}]`, code, limit)
 }
 
-// What a purchase may cost is written as its person writes it, in the one field that every limit has, and kept in the Card's
-// units, worked out in one place. That tool sends no amount, so its units were nowhere to be read: "up to 30 euros" was written
-// as 30 and drawn as €0.30, on a card that waited for a yes.
+// What a purchase may cost is written as money and kept in the Card's units, worked out in one place. That tool sends no amount,
+// so a bare number had no unit: "up to 30 euros" was written as 30 and drawn as €0.30, on a card that waited for a yes.
 func TestWhatAPurchaseMayCostIsWrittenAsMoney(t *testing.T) {
 	for _, c := range []struct {
-		code, most string
-		units      int64 // 0 where it's refused
+		code, amount string
+		units        int64 // 0 where it's refused
 	}{
-		{"EUR", `30`, 3000}, {"EUR", `30.50`, 3050}, {"EUR", `30.5`, 3050}, {"EUR", `0.30`, 30}, {"EUR", `100`, 10000}, {"EUR", `"30"`, 3000},
-		{"JPY", `3000`, 3000}, {"KWD", `30`, 30000}, {"KWD", `30.125`, 30125},
-		{"JPY", `30.5`, 0}, {"EUR", `30.505`, 0}, {"EUR", `"1,200"`, 0}, {"EUR", `"30 EUR"`, 0}, {"EUR", `-30`, 0}, {"EUR", `0`, 0}, {"EUR", `3e1`, 0},
-		{"EUR", `""`, 0}, {"EUR", `null`, 0}, {"EUR", `999999999999999`, 0},
+		{"EUR", "30", 3000}, {"EUR", "30.50", 3050}, {"EUR", "30.5", 3050}, {"EUR", "0.30", 30}, {"EUR", "100", 10000},
+		{"JPY", "3000", 3000}, {"KWD", "30", 30000}, {"KWD", "30.125", 30125},
+		{"JPY", "30.5", 0}, {"EUR", "30.505", 0}, {"EUR", "1,200", 0}, {"EUR", "30 EUR", 0}, {"EUR", "-30", 0}, {"EUR", "0", 0},
+		{"EUR", "999999999999999", 0},
 	} {
-		said, ok := shownRules(t, purchase(c.code, fmt.Sprintf(`{"of":"sum(total)","most":%s,"currency":%q,"window":"each","past":"refused"}`, c.most, c.code)))
-		if ok != (c.units > 0) || ok && !strings.Contains(said, fmt.Sprintf(`"most":%d,`, c.units)) {
-			t.Errorf("%s %s, want %d: %v %s", c.most, c.code, c.units, ok, said)
+		said, ok := shownRules(t, purchase(c.code, fmt.Sprintf(`{"of":"sum(total)","amount":%q,"currency":%q,"window":"each","past":"refused"}`, c.amount, c.code)))
+		if ok != (c.units > 0) || ok && (!strings.Contains(said, fmt.Sprintf(`"most":%d,`, c.units)) || strings.Contains(said, `"amount"`)) {
+			t.Errorf("%s %s, want %d: %v %s", c.amount, c.code, c.units, ok, said)
 		}
 	}
-	// How many it may make is a count, whole.
-	if said, ok := shownRules(t, purchase("EUR", `{"of":"count","most":3,"window":"calendar_day","past":"refused"}`)); !ok || !strings.Contains(said, `"most":3,`) {
-		t.Errorf("a count: %v %s", ok, said)
+	for limit, says := range map[string]string{
+		`{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"refused"}`:             "goes in amount",
+		`{"of":"sum(total)","most":30,"amount":"30","currency":"EUR","window":"each","past":"refused"}`: "most is another sum",
+		`{"of":"count","amount":"3","window":"calendar_day","past":"refused"}`:                          "every other limit has most",
+		`{"of":"sum(total)","currency":"EUR","window":"each","past":"refused"}`:                         "a limit has its figure",
+	} {
+		if said, ok := shownRules(t, purchase("EUR", limit)); ok || !strings.Contains(said, says) {
+			t.Errorf("%s: %v %s, want %q", limit, ok, said, says)
+		}
 	}
-	if said, ok := shownRules(t, purchase("EUR", `{"of":"count","most":3.5,"window":"calendar_day","past":"refused"}`)); ok || !strings.Contains(said, "a whole number above 0") {
-		t.Errorf("half a purchase: %v %s", ok, said)
+	// The same sum given twice says nothing new, so it's taken: "most" is on every other limit, and it was put here beside amount.
+	if said, ok := shownRules(t, purchase("EUR", `{"of":"sum(total)","most":3000,"amount":"30","currency":"EUR","window":"each","past":"refused"}`)); !ok || !strings.Contains(said, `"most":3000,`) || strings.Contains(said, `"amount"`) {
+		t.Errorf("the same sum twice: %v %s", ok, said)
 	}
 	// A refund's amount is in its tool's own units, and stays as it was.
 	refund := `[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)",%s,"currency":"EUR","window":"calendar_day","past":"asks"}]}]`
 	if said, ok := shownRules(t, fmt.Sprintf(refund, `"most":2000`)); !ok || !strings.Contains(said, `"most":2000`) {
 		t.Errorf("a refund: %v %s", ok, said)
 	}
-	if said, ok := shownRules(t, fmt.Sprintf(refund, `"most":20.50`)); ok || !strings.Contains(said, "a whole number above 0") {
-		t.Errorf("a refund written as money: %v %s", ok, said)
+	if said, ok := shownRules(t, fmt.Sprintf(refund, `"amount":"20"`)); ok {
+		t.Errorf("a refund written as money was taken: %s", said)
 	}
 }
 
-const paper = `[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":30,"currency":"EUR","window":"each","past":"asks"}]}]`
+const paper = `[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"}]}]`
 
 // Where a taf's purchases go stands on the notice, beside its rules and in none of them, and reaches the record as it was
 // given: tafs cloud hands it to KIFF from there. One that isn't whole, or that nothing is delivered to, is refused with what to do.
@@ -285,8 +291,8 @@ func TestALimitsWindowsAreKIFFs(t *testing.T) {
 // is in its purchase's currency, and isn't asked for one of its own.
 func TestASumThatIsNoMoneySaysSo(t *testing.T) {
 	for rules, want := range map[string]string{
-		`[{"tool":"log_time","each_call":"runs","limits":[{"of":"sum(hours)","most":8,"currency":"none","window":"calendar_day","past":"asks"}]}]`:                                        `{"of":"sum(hours)","most":8,"past":"asks","window":"calendar_day"}`,
-		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":30,"window":"each","past":"refused"}]}]`: `{"of":"sum(total)","most":3000,"past":"refused","window":"each"}`,
+		`[{"tool":"log_time","each_call":"runs","limits":[{"of":"sum(hours)","most":8,"currency":"none","window":"calendar_day","past":"asks"}]}]`:                                            `{"of":"sum(hours)","most":8,"past":"asks","window":"calendar_day"}`,
+		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"}]}]`: `{"of":"sum(total)","most":3000,"past":"refused","window":"each"}`,
 	} {
 		said, ok := shownRules(t, rules)
 		if !ok {
@@ -311,9 +317,9 @@ func TestASumThatIsNoMoneySaysSo(t *testing.T) {
 // that asks each time
 // Refused: only what lacks a part (TestARuleOutOfShapeIsRefusedWithHowToWriteIt)
 func TestAPurchaseGoesByItselfUpToTheirFigure(t *testing.T) {
-	const more = `{"of":"count","most":3,"window":"calendar_day","past":"asks"},{"of":"sum(total)","most":100,"currency":"EUR","window":"each","past":"refused"},`
+	const more = `{"of":"count","most":3,"window":"calendar_day","past":"asks"},{"of":"sum(total)","amount":"100","currency":"EUR","window":"each","past":"refused"},`
 	for _, extra := range []string{"", more} {
-		rules := `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[` + extra + `{"of":"sum(total)","most":30,"currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","most":200,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`
+		rules := `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[` + extra + `{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","currency":"EUR","window":"rolling_30d","past":"asks"}]}]`
 		if _, err := Parse(json.RawMessage(`{"type":"notice","id":"rules","tone":"info","text":"Buys paper","rules":` + rules + `}`)); err != nil {
 			t.Errorf("%s: %v", rules, err)
 		}

@@ -51,7 +51,7 @@ func TestAFigureIsReadInItsCurrencysUnits(t *testing.T) {
 		{"100 a day", "KWD", 100000, true}, {"we have 1000 customers", "KWD", 100000, false}, {"99.50", "KWD", 99500, true}, {"99.50", "KWD", 99505, false},
 		{"99.500 a day", "KWD", 99500, true}, {"1,000 a day", "KWD", 1000000, true}, {"99.500", "EUR", 9950, false}, {"99.500", "EUR", 9950000, true},
 	} {
-		rules := []Rule{{Limits: []Limit{{Of: "sum(amount)", Most: json.Number(strconv.FormatInt(c.most, 10)), Currency: c.currency, Suggested: true}}}}
+		rules := []Rule{{Limits: []Limit{{Of: "sum(amount)", Most: &c.most, Currency: c.currency, Suggested: true}}}}
 		if ownFigures(rules, c.typed); rules[0].Limits[0].Suggested == c.own {
 			t.Errorf("%q for %d %s: theirs %v", c.typed, c.most, c.currency, !c.own)
 		}
@@ -125,7 +125,7 @@ func TestAToolWhoseLimitIsInTheOwnersWordsSaysWhoseIdeaItWas(t *testing.T) {
 	// owner's wish to be asked, and the job's would pass for it.
 	asks := `{"tool":"browse_act","each_call":"asks","limits":[{"of":"count","most":3,"window":"calendar_day","past":"refused","asked":"never more than 3 a day"}]}`
 	buys := `,{"tool":"browse_pay","asked":"buy paper","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[` +
-		`{"of":"sum(total)","most":30,"window":"each","past":"asks"},{"of":"sum(total)","most":200,"window":"rolling_30d","past":"asks"}]}`
+		`{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}`
 	if said, ok := shownRules(t, "["+asks+"]"); ok || !strings.Contains(said, "whose idea the tool was") {
 		t.Errorf("a tool that asks: shown %v, %s", ok, said)
 	}
@@ -170,25 +170,25 @@ func TestAPurchasesFigureIsTheOneItsPersonGave(t *testing.T) {
 		wrote, code, limit string
 		refused            string // the amount it names; "" where it's shown
 	}{
-		{said, "EUR", `"most":30`, ""},
-		{said + "\n" + chose, "EUR", `"most":100`, ""},
-		{said, "EUR", `"most":3000`, "3000.00 EUR"},
-		{said, "EUR", `"most":0.30`, "0.30 EUR"},
-		{said, "EUR", `"most":100`, "100.00 EUR"}, // they never chose it
-		{said, "EUR", `"most":100,"suggested":true`, ""},
-		{"höchstens 1.200,50 €", "EUR", `"most":1200.50`, ""},
-		{"3,000円まで", "JPY", `"most":3000`, ""},
-		{"3,000円まで", "JPY", `"most":30`, "30 JPY"},
-		{"up to 30 dinars", "KWD", `"most":30`, ""},
-		{"up to 30 dinars", "KWD", `"most":0.03`, "0.030 KWD"},
-		{"up to thirty euros", "EUR", `"most":30,"asked":"up to thirty euros"`, ""}, // no number to hold; the card says €30
-		{said, "EUR", `"most":3000,"asked":"up to 30 euros by itself"`, "3000.00 EUR"},
+		{said, "EUR", `"amount":"30"`, ""},
+		{said + "\n" + chose, "EUR", `"amount":"100"`, ""},
+		{said, "EUR", `"amount":"3000"`, "3000.00 EUR"},
+		{said, "EUR", `"amount":"0.30"`, "0.30 EUR"},
+		{said, "EUR", `"amount":"100"`, "100.00 EUR"}, // they never chose it
+		{said, "EUR", `"amount":"100","suggested":true`, ""},
+		{"höchstens 1.200,50 €", "EUR", `"amount":"1200.50"`, ""},
+		{"3,000円まで", "JPY", `"amount":"3000"`, ""},
+		{"3,000円まで", "JPY", `"amount":"30"`, "30 JPY"},
+		{"up to 30 dinars", "KWD", `"amount":"30"`, ""},
+		{"up to 30 dinars", "KWD", `"amount":"0.03"`, "0.030 KWD"},
+		{"up to thirty euros", "EUR", `"amount":"30","asked":"up to thirty euros"`, ""}, // no number to hold; the card says €30
+		{said, "EUR", `"amount":"3000","asked":"up to 30 euros by itself"`, "3000.00 EUR"},
 	} {
 		ctx := tool.WithWrote(context.Background(), func() string { return c.wrote })
 		rules := purchase(c.code, `{"of":"sum(total)",`+c.limit+`,"window":"each","past":"refused"}`)
 		rules = strings.Replace(rules, `"each_call"`, `"asked":"it buys paper","each_call"`, 1)
 		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Buys paper","rules":`+rules+`}`))
-		if err != nil || r.IsError != (c.refused != "") || r.IsError && !strings.Contains(r.Text, "most is "+c.refused) {
+		if err != nil || r.IsError != (c.refused != "") || r.IsError && !strings.Contains(r.Text, "amount is "+c.refused) {
 			t.Errorf("%q, %s %s: %v %v %s", c.wrote, c.code, c.limit, err, r.IsError, r.Text)
 		}
 	}

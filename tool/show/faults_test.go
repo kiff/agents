@@ -21,13 +21,13 @@ func TestANoticeIsToldAllItsFaultsAtOnce(t *testing.T) {
 		}
 		return r.Text
 	}
-	const pay = `{"tool":"browse_pay","each_call":"asks","asked":"it buys paper","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"window":"each","past":"refused"}]}`
+	const pay = `{"tool":"browse_pay","each_call":"asks","asked":"it buys paper","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"3000","window":"each","past":"refused"}]}`
 	got := said(`[` + pay + `,` +
 		`{"tool":"add_row","each_call":"runs","limits":[{"of":"count","most":20,"window":"a week","asked":"20 a week"}]},` +
 		`{"tool":"send_reply","each_call":"runs","limits":[{"of":"count","most":5,"window":"calendar_day","past":"asks","asked":"five a day"}]}]`)
 	for _, want := range []string{
 		"4 things to put right, and these are all.",
-		"limit 1 of rule 1 (browse_pay): most is 3000.00 EUR there", // told by what its person typed, which Call alone sees
+		"limit 1 of rule 1 (browse_pay): amount is 3000.00 EUR, and", // told by what its person typed, which Call alone sees
 		"limit 1 of rule 2 (add_row): window is each",
 		"limit 1 of rule 2 (add_row): past is asks or refused",
 		"rule 2 (add_row), rule 3 (send_reply): the owner gave a limit there in their own words", // said once, for both
@@ -40,8 +40,12 @@ func TestANoticeIsToldAllItsFaultsAtOnce(t *testing.T) {
 		t.Errorf("not one ending:\n%s", got)
 	}
 	// One fault is said alone, with no count.
-	if got := said(`[` + pay + `]`); strings.Contains(got, "(1)") || strings.Contains(got, "these are all") || !strings.HasPrefix(got, "notice rules-1: limit 1 of rule 1 (browse_pay): most is 3000.00 EUR") {
+	if got := said(`[` + pay + `]`); strings.Contains(got, "(1)") || strings.Contains(got, "these are all") || !strings.HasPrefix(got, "notice rules-1: limit 1 of rule 1 (browse_pay): amount is 3000.00 EUR") {
 		t.Errorf("one fault: %s", got)
+	}
+	// A cost in most alone is in no unit that can be said, so it isn't held against their words as well.
+	if got := said(`[` + strings.Replace(pay, `"amount":"3000"`, `"most":3000`, 1) + `]`); !strings.Contains(got, "goes in amount") || strings.Contains(got, "neither in what the owner typed") {
+		t.Errorf("a cost in most: %s", got)
 	}
 }
 
@@ -61,8 +65,8 @@ func TestANoticesOwnFaultsAreInTheSameAnswer(t *testing.T) {
 
 // A currency nobody can read is one fault: what's wrong with the amounts can't be known before it.
 func TestAnAmountIsntBlamedForItsCurrency(t *testing.T) {
-	said, ok := shownRules(t, purchase("euro", `{"of":"sum(total)","most":30,"window":"each","past":"refused"}`))
-	if ok || strings.Contains(said, "most is") || strings.Contains(said, "these are all") || !strings.Contains(said, "purchase has the currency") {
+	said, ok := shownRules(t, purchase("euro", `{"of":"sum(total)","amount":"30.505","window":"each","past":"refused"}`))
+	if ok || strings.Contains(said, "amount is") || strings.Contains(said, "these are all") || !strings.Contains(said, "purchase has the currency") {
 		t.Errorf("%v %s", ok, said)
 	}
 }

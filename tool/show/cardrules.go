@@ -1,10 +1,8 @@
 package show
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/kiff/agents/currency"
@@ -75,29 +73,32 @@ func buysUpTo(limits []Limit) bool {
 }
 
 // inUnits turns what a checkout pay may cost, as its person writes it, into the Card's units, exactly. That tool sends no amount,
-// so its units are nowhere to be read: "up to 30 euros" was once written as 30, and drawn as €0.30. From here on a rule holds
-// units alone, as KIFF takes it.
+// so nothing tells what a bare number is in: "up to 30 euros" was once written as 30, and drawn as €0.30. So amount is what's
+// read, and most beside it passes only where it's the same sum. From here on a rule holds units alone, as KIFF takes it.
 func (l *Limit) inUnits(at, code string, f *faults) {
-	if !currencyCode.MatchString(code) {
-		l.Most = "" // said of the purchase: no amount is read before its currency is
-		return
+	n, ok := currency.Units(l.Amount, code)
+	most := l.Most
+	l.Most = nil // a figure that's refused here is in no unit anybody can say, so nothing else is made of it
+	switch {
+	case l.Amount == "" && most == nil:
+		f.add(at, noFigure)
+	case l.Amount == "":
+		f.add(at, "what a checkout pay may cost goes in amount, as its person would write it, and most is left out there: 30 for 30 euros, 30.50 for 30 euros 50")
+	case !currencyCode.MatchString(code):
+		// Said of the purchase: no amount is read before its currency is.
+	case !ok:
+		f.add(at, fmt.Sprintf("amount is written in digits, with a point before any decimals and none before thousands, and no more decimals than %s has: 30, or 1200.50 of a currency with cents", code))
+	case n <= 0 || n > MaxRuleLimit:
+		f.add(at, noFigure)
+	case most != nil && *most != n:
+		f.add(at, fmt.Sprintf("amount is %s and most is another sum: write what the purchase may cost in amount alone, and leave most out", currency.Amount(n, code)))
+	default:
+		l.Most, l.Amount = &n, ""
 	}
-	n, ok := currency.Units(string(l.Most), code)
-	if !ok || n <= 0 || n > MaxRuleLimit {
-		f.add(at, fmt.Sprintf("most is what the purchase may cost, as its person would write it: 30 for 30 euros, 30.50 for 30 euros 50, above 0, with nothing between thousands and no more decimals than %s has", code))
-		l.Most = ""
-		return
-	}
-	l.Most = json.Number(strconv.FormatInt(n, 10))
 }
 
-// units is the limit's figure in units, or 0 where it has none that a Card takes.
-func (l Limit) units() int64 {
-	if n, err := strconv.ParseInt(string(l.Most), 10, 64); err == nil && n > 0 && n <= MaxRuleLimit {
-		return n
-	}
-	return 0
-}
+// noFigure is said of a limit with no figure, or with one that no Card takes. It names no number: the agent copied one once.
+const noFigure = "a limit has its figure: most, above 0, in the tool's own units, or, for what a checkout pay may cost, amount, as a person writes it. For a tool that asks every time, each_call is asks, with no limit"
 
 // toolPays is how each of planque's pay tools pays, of KIFF's ways, and the one place that says it: a tool that learns another way
 // gets it here. Its one entry is the hosted browser's, which enters a card made for the order on the shop's page.
@@ -178,9 +179,10 @@ func (l *Limit) check(at string, r Rule, rules []Rule, buys bool, code string, f
 	switch {
 	case buys && !counts:
 		l.inUnits(at, code, f)
-	case l.units() == 0:
-		// No figure is named: the agent copied one once.
-		f.add(at, "most is the limit's figure, a whole number above 0 in the tool's own units. For a tool that asks every time, each_call is asks, with no limit")
+	case l.Amount != "":
+		f.add(at, "amount is what a checkout pay may cost, of sum(total); every other limit has most, in the tool's own units")
+	case l.Most == nil || *l.Most <= 0 || *l.Most > MaxRuleLimit:
+		f.add(at, noFigure)
 	}
 	switch {
 	case !counts && l.Currency == "" && !buys:

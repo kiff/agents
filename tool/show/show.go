@@ -691,7 +691,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"limits":{"type":"array","minItems":1,"maxItems":` + strconv.Itoa(MaxRuleLimits) + `,"description":"only figures the owner gave or said yes to: none is needed, and a job is never held up for a number","items":{"type":"object","properties":{` +
 			`"asked":{"type":"string","maxLength":120,"description":"where the owner gave this limit, in figures or in words (never more than 200 a day; three times a week, then stop): the words they gave it in, copied exactly as they typed them in this chat. Written first, and past goes by them. They read them beside the limit before they sign. Never on a limit you proposed: with suggested it's left out"},` +
 			`"of":{"type":"string","description":"count, or sum(<the tool's own argument>) such as sum(amount); sum(total) for a checkout pay"},` +
-			`"most":{"type":"number","exclusiveMinimum":0,"description":"the figure, on every limit. In the argument's own units, as the call sends it, and whole: with amount_scale 2, 50.00 is 5000; with scale 0, 50. What a checkout pay may cost (sum(total)) is the one that isn't in units: there it's the amount as the owner would write it, 30 for 30 euros and 30.50 for 30 euros 50"},` +
+			`"amount":{"type":"string","description":"what a checkout pay may cost (sum(total)), and only that: the amount as the owner would write it, in digits, 30 for 30 euros and 30.50 for 30 euros 50. That limit has no most"},` +
+			`"most":{"type":"integer","minimum":1,"description":"every other limit's figure, in the argument's own units, as the call sends it: with amount_scale 2, 50.00 is 5000; with scale 0, 50"},` +
 			`"currency":{"type":"string","description":"of a sum, always: the ISO 4217 code of the tool's amount (EUR), or none for a sum that isn't money"},` +
 			`"window":{"type":"string","enum":["each","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime","rolling_30d"],"description":"each: one call. Else a total: rolling_7d is a week (any 7 days), lifetime is in all, rolling_30d is a month (any 30 days), for a checkout pay alone"},` +
 			`"past":{"type":"string","enum":["asks","refused"],"description":"what happens to a call past it. asks: it waits for the owner, and goes if they say yes, so the figure can be passed. refused: it never goes, and nobody is asked, so the figure is never passed. Up to 50 alone, above that ask me, never more than 200 a day is two limits, one asks and one refused. A figure they gave with nothing said of what comes past it asks"},` +
@@ -961,7 +962,7 @@ func parse(input json.RawMessage) (Component, faults, error) {
 
 // noticeShape says how a rules notice is written, whole: a field it doesn't have may be one of several.
 const noticeShape = "A rules notice is {type, id, tone, title?, text, rules, deliver_to?, lang?}. A rule is {tool, on?, asked?, suggested?, each_call, limits?, wait?, purchase?}. " +
-	"A limit is {asked?, suggested?, of, most, currency?, window, past, per?, with?}: past and currency are each limit's own, and deliver_to stands beside rules. " +
+	"A limit is {asked?, suggested?, of, most or amount, currency?, window, past, per?, with?}: past and currency are each limit's own, and deliver_to stands beside rules. " +
 	"What runs, what asks and each limit are KIFF's lines, on the approval after it, so none is written here"
 
 // checkNotice finds all that's wrong with a notice.
