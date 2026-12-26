@@ -104,11 +104,23 @@ func TestAListHasItsCountBesideIt(t *testing.T) {
 		"more, by a link":         {`{"@odata.nextLink":"https://a.example","value":` + list(2) + `}`, `{"@odata.nextLink":"https://a.example","value":` + list(2) + `,"value (counted; more: @odata.nextLink)":2}`},
 		"more, in an object":      {`{"nodes":` + list(2) + `,"page":{"hasNextPage":true}}`, `{"nodes":` + list(2) + `,"nodes (counted; more: hasNextPage)":2,"page":{"hasNextPage":true}}`},
 		"the last page":           {`{"messages":` + list(2) + `,"nextPageToken":""}`, `{"messages":` + list(2) + `,"messages (counted)":2,"nextPageToken":""}`},
-		"two lists, one has more": {`{"a":{"rows":` + list(2) + `,"next":"x"},"b":{"rows":` + list(4) + `}}`, `{"a":{"rows":` + list(2) + `,"rows (counted; more: next)":2,"next":"x"},"b":{"rows":` + list(4) + `,"rows (counted)":4}}`},
-		"one record":              {`{"data":[{"id":"m","parts":` + list(5) + `}]}`, ``},
-		"no records":              {`{"tags":["a","b"],"data":[]}`, ``},
-		"a list by itself":        {list(3), ``},
-		"words":                   {`17 messages`, ``},
+		"two lists, one has more": {`{"a":{"rows":` + list(2) + `,"next_page":"x"},"b":{"rows":` + list(4) + `}}`, `{"a":{"rows":` + list(2) + `,"rows (counted; more: next_page)":2,"next_page":"x"},"b":{"rows":` + list(4) + `,"rows (counted)":4}}`},
+		"more, asked for after":   {`{"results":` + list(2) + `,"paging":{"next":{"after":"40"}}}`, `{"results":` + list(2) + `,"results (counted; more: next)":2,"paging":{"next":{"after":"40"}}}`},
+		"more, at an address":     {`{"next":"https://a.example/?page=2","results":` + list(2) + `}`, `{"next":"https://a.example/?page=2","results":` + list(2) + `,"results (counted; more: next)":2}`},
+		// Named like it, and saying nothing of the page: a calendar's token for a later sync comes on the last one.
+		"a later sync's token": {`{"nextSyncToken":"CPj","items":` + list(2) + `}`, `{"nextSyncToken":"CPj","items":` + list(2) + `,"items (counted)":2}`},
+		"a link to read more":  {`{"moreInfo":"https://a.example","orders":` + list(2) + `}`, `{"moreInfo":"https://a.example","orders":` + list(2) + `,"orders (counted)":2}`},
+		"a day named next":     {`{"next":"2027-01-14","visits":` + list(2) + `}`, `{"next":"2027-01-14","visits":` + list(2) + `,"visits (counted)":2}`},
+		"an invoice's next try, its lines whole": {`{"next_payment_attempt":1793892934,"lines":{"data":` + list(2) + `,"has_more":false}}`,
+			`{"next_payment_attempt":1793892934,"lines":{"data":` + list(2) + `,"data (counted)":2,"has_more":false}}`},
+		"its own no beside a yes around it": {`{"has_more":true,"lines":{"data":` + list(2) + `,"has_more":false}}`,
+			`{"has_more":true,"lines":{"data":` + list(2) + `,"data (counted)":2,"has_more":false}}`},
+		"a yes around it, and nothing of its own": {`{"has_more":true,"page":{"data":` + list(2) + `}}`,
+			`{"has_more":true,"page":{"data":` + list(2) + `,"data (counted; more: has_more)":2}}`},
+		"one record":       {`{"data":[{"id":"m","parts":` + list(5) + `}]}`, ``},
+		"no records":       {`{"tags":["a","b"],"data":[]}`, ``},
+		"a list by itself": {list(3), ``},
+		"words":            {`17 messages`, ``},
 	} {
 		if c.want == "" {
 			c.want = c.text

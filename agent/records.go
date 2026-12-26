@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // A list from an app is often longer than what one result may put in the model's context. Cut in the middle of a record, it
@@ -165,13 +166,14 @@ func countLists(text string) string {
 }
 
 // withCounts is raw, an object, with its lists counted, and whether it had one. more is the field around it that says there are
-// more. A list inside another list's records isn't counted.
+// more: an object that says it of its own list, yes or no, takes no word from around it. A list inside another list's records
+// isn't counted.
 func withCounts(raw json.RawMessage, more string) (json.RawMessage, bool) {
 	ms, ok := members(raw)
 	if !ok {
 		return raw, false
 	}
-	if own := moreIn(ms); own != "" {
+	if own, said := moreIn(ms); said {
 		more = own
 	}
 	var out []member
@@ -186,9 +188,7 @@ func withCounts(raw json.RawMessage, more string) (json.RawMessage, bool) {
 			found = found || in
 		case m.value[0] == '[' && json.Unmarshal(m.value, &records) == nil && len(records) > 1 && records[0][0] == '{':
 			out, found = append(out, m), true
-			var name string
-			_ = json.Unmarshal(m.key, &name)
-			name += " (counted"
+			name := nameOf(m) + " (counted"
 			if more != "" {
 				name += "; more: " + more
 			}
@@ -200,28 +200,59 @@ func withCounts(raw json.RawMessage, more string) (json.RawMessage, bool) {
 	return object(out), found
 }
 
-// moreIn is the field beside a list, or in an object beside it, by which its app says that there are more: one that's named for
-// what comes next or for more, and holds something ("nextPageToken", "has_more": true, "@odata.nextLink").
-func moreIn(ms []member) string {
+// moreFields are the names by which apps say whether a list goes on after this page, without case or signs: whether there are
+// more, or what the next page is asked for with. They're whole names: a token for a later sync, or a link to read more, says
+// nothing of the page. A field that isn't here says nothing.
+var moreFields = map[string]bool{
+	"hasmore": true, "morerecords": true, "hasnext": true, "hasnextpage": true,
+	"nextpage": true, "nextpagetoken": true, "nextpageurl": true, "nextpageuri": true, "nextpagelink": true, "nextpagecursor": true,
+	"nextcursor": true, "nexttoken": true, "nextlink": true, "odatanextlink": true, "nexturl": true, "nextoffset": true,
+}
+
+// moreIn is what an object says of its list, in its own fields or in an object beside the list: the name of the field that says
+// there are more, or none where one says there aren't, and whether any says either. "next" is one only as a page's own address,
+// or as an object that holds what the next page is asked for with: a date may have that name too.
+func moreIn(ms []member) (more string, said bool) {
 	for _, m := range ms {
-		var name string
-		_ = json.Unmarshal(m.key, &name)
-		switch v := string(m.value); {
-		case v == "" || v[0] == '[':
-		case v[0] == '{':
-			if in, ok := members(m.value); ok && !holdsAList(in) {
-				if more := moreIn(in); more != "" {
-					return more
-				}
+		if len(m.value) == 0 || m.value[0] == '[' {
+			continue
+		}
+		name, v := nameOf(m), string(m.value)
+		in, isObject := members(m.value)
+		isObject = isObject && v[0] == '{'
+		if moreFields[bare(name)] || bare(name) == "next" && (isObject || v == "null" || strings.Contains(v, "/")) {
+			said = true
+			if v != "null" && v != "false" && v != "0" && v != `""` && v != "{}" {
+				return name, true
 			}
-		case v == "null" || v == "false" || v == "0" || v == `""`:
-		default:
-			if n := strings.ToLower(name); strings.Contains(n, "next") || strings.Contains(n, "more") {
-				return name
+			continue
+		}
+		if isObject && !holdsAList(in) {
+			own, saidIn := moreIn(in)
+			if own != "" {
+				return own, true
 			}
+			said = said || saidIn
 		}
 	}
-	return ""
+	return "", said
+}
+
+// nameOf is a member's name as its app writes it.
+func nameOf(m member) string {
+	var name string
+	_ = json.Unmarshal(m.key, &name)
+	return name
+}
+
+// bare is a field's name without case or signs, as moreFields has it.
+func bare(name string) string {
+	return strings.Map(func(c rune) rune {
+		if unicode.IsLetter(c) || unicode.IsDigit(c) {
+			return unicode.ToLower(c)
+		}
+		return -1
+	}, name)
 }
 
 // holdsAList is whether ms has a list among its values: what it says of more is about that list, and not one beside it.
