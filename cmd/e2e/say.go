@@ -514,6 +514,10 @@ func writeChat(w io.Writer, th weeklyThread) {
 		}
 		writeRules(w, c.Card.Rules)
 		if c.Card.Taf != nil {
+			// What a taf's own card says above its yes: tafs cloud writes "A change to <taf>" and what's new here.
+			if n := strings.TrimSpace(c.Card.Taf.Note); n != "" {
+				fmt.Fprintf(w, "    above its yes: %s\n", strings.ReplaceAll(n, "\n", "\n      "))
+			}
 			for _, d := range c.Card.Taf.Disclose {
 				fmt.Fprintf(w, "    says an AI wrote it: %s, in %s\n", d.Tool, strings.Join(d.Fields, ", "))
 			}
@@ -850,13 +854,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		}
 		n := weeklyCleanup(r, before, stdout,
 			func(g string) error { return t.phone.Disconnect(clean, g) },
-			func(taf string) error {
-				c, err := testaccount.Sweep(clean, t.kiff, []string{taf})
-				if err == nil && c.Left() > 0 {
-					err = errors.New("it's still on the account")
-				}
-				return err
-			})
+			func(taf string) error { return takeTafAway(clean, chat.cloud(), t.sealed(), t.kiff, taf) })
 		// What still waits stays: a later run may go on with this chat. One whose tools were taken back can't be gone on with.
 		asked, ferr := forgetAsks(clean, t.phone, t.phone.Disconnect, "listed")
 		if ferr != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/kiff/agents/undrawn"
 	"slices"
 	"strings"
 	"testing"
@@ -197,7 +198,7 @@ func TestWhereItDeliversStandsBesideTheRules(t *testing.T) {
 	}
 	// A character that draws nothing is refused by its field and its number, at each end of what KIFF refuses; one that a name is
 	// written with is taken.
-	for _, u := range undrawn {
+	for _, u := range undrawn.Ranges {
 		for _, r := range u {
 			if r < 0x20 {
 				continue // JSON takes them only escaped: the line break and the tab have words of their own.
@@ -224,22 +225,31 @@ func TestWhereItDeliversStandsBesideTheRules(t *testing.T) {
 	}
 }
 
-// A purchase that runs asks at every click before it unless the page tool runs beside it, and the agent hears that nowhere else:
-// its general rule is that what can't be undone asks.
-func TestAPurchaseSaysItsPageToolRunsBesideIt(t *testing.T) {
+// A purchase that runs asks at every page and click before it unless its browser's other tools run beside it, and the agent hears
+// that nowhere else: its general rule is that what can't be undone asks.
+func TestAPurchaseSaysItsBrowsersToolsRunBesideIt(t *testing.T) {
 	var s struct {
 		Properties struct {
 			Rules struct {
 				Items struct {
 					Properties struct {
-						Purchase struct{ Description string }
+						Purchase, Asked struct{ Description string }
 					}
 				}
 			}
 		}
 	}
-	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil || !strings.Contains(s.Properties.Rules.Items.Properties.Purchase.Description, "page tool (browse_act) runs too, with no limit and no kind") {
-		t.Errorf("%v %q", err, s.Properties.Rules.Items.Properties.Purchase.Description)
+	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
+		t.Fatal(err)
+	}
+	said := s.Properties.Rules.Items.Properties
+	for _, want := range []string{"every other tool of the same browser runs too: opening and reading its pages and the checkout", "page tool (browse_act) runs too, with no limit and no kind", "only where the owner chose that"} {
+		if !strings.Contains(said.Purchase.Description, want) {
+			t.Errorf("purchase doesn't say %q: %s", want, said.Purchase.Description)
+		}
+	}
+	if !strings.Contains(said.Asked.Description, "their words that they want to be asked before it, and never the job's: a choice they picked on a question that names the tool counts by itself") {
+		t.Errorf("asked: %s", said.Asked.Description)
 	}
 }
 
@@ -308,6 +318,36 @@ func TestAPurchaseGoesByItselfUpToTheirFigure(t *testing.T) {
 		rules := `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[` + extra + `{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","currency":"EUR","window":"rolling_30d","past":"asks"}]}]`
 		if _, err := Parse(json.RawMessage(`{"type":"notice","id":"rules","tone":"info","text":"Buys paper","rules":` + rules + `}`)); err != nil {
 			t.Errorf("%s: %v", rules, err)
+		}
+	}
+}
+
+// A tool that only looks goes ahead unless its owner asked to be asked before it, and the agent hears that nowhere else. A page
+// is named: the agent knows that no browser tool is marked read-only, so "a tool that only looks" alone wouldn't say it.
+func TestEachCallSaysThatALookRuns(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Rules struct {
+				Items struct {
+					Properties struct {
+						EachCall struct{ Description string } `json:"each_call"`
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
+		t.Fatal(err)
+	}
+	said := s.Properties.Rules.Items.Properties.EachCall.Description
+	for _, want := range []string{
+		"A tool that only looks runs, unless the owner said in this chat that they want to be asked before it",
+		"one that opens a page or reads it, a checkout's page too",
+		"A tool that moves money runs by itself only inside a total over a time that the owner gave",
+		"So does a tool that deletes, or can't be undone, with no count of theirs",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("each_call doesn't say %q: %q", want, said)
 		}
 	}
 }

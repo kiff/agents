@@ -132,6 +132,47 @@ func TypedFrom(ctx context.Context) string {
 	return ""
 }
 
+// Picked is a choice the person made on a question that offered both ways for its tools, to go by themselves and to ask before
+// each call: planque's names for them, and the way picked, "runs" or "asks".
+type Picked struct {
+	Tools    []string
+	EachCall string
+}
+
+type pickedKey struct{}
+
+// WithPicked marks ctx with the choices of that kind made in this chat, oldest first. A yes to a whole card is none, nor is a
+// pick where one way alone was offered. Set by the agent's loop from the chat's record, never by the model.
+func WithPicked(ctx context.Context, p func() []Picked) context.Context {
+	return context.WithValue(ctx, pickedKey{}, p)
+}
+
+// PickedFrom is what WithPicked marked ctx with; ok is false where nobody says.
+func PickedFrom(ctx context.Context) (picked []Picked, ok bool) {
+	p, ok := ctx.Value(pickedKey{}).(func() []Picked)
+	if !ok || p == nil {
+		return nil, false
+	}
+	return p(), true
+}
+
+type earlierKey struct{}
+
+// WithEarlier marks ctx with what each tool answered before in this chat, oldest first, by the tool's own name: read from the
+// chat's record, and never from what the model says of it. Set by the agent's loop.
+func WithEarlier(ctx context.Context, of func(name string) []string) context.Context {
+	return context.WithValue(ctx, earlierKey{}, of)
+}
+
+// EarlierFrom is what the tool of that name answered before in this chat, oldest first; none where nobody says.
+func EarlierFrom(ctx context.Context, name string) []string {
+	of, ok := ctx.Value(earlierKey{}).(func(string) []string)
+	if !ok || of == nil {
+		return nil
+	}
+	return of(name)
+}
+
 type wroteKey struct{}
 
 // Wrote is what the person wrote in this chat, as one text: their messages, and their answers to the cards they were

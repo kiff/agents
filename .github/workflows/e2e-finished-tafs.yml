@@ -1,0 +1,44 @@
+name: E2E finished tafs (test stack)
+# A one-off beside each run's own cleanup: remove the test stack's account's tafs that KIFF has archived and tafs cloud still
+# lists (cmd/e2e -finished-tafs, taf_gone.go). It runs as the owner's phone, by the call a person's Delete makes. A taf that
+# may still work stays, and so does one with a timetable. It stops at the first that isn't removed whole, and reads both
+# lists again after.
+#
+# By hand only, and never beside a proof or a sentence. The log is public: it says counts, never a taf's id or name.
+on:
+  workflow_dispatch:
+    inputs:
+      most:
+        description: "how many at most"
+        type: number
+        default: 10
+permissions:
+  contents: read
+# The test account's group: it never runs beside a proof or a sentence.
+concurrency:
+  group: test-account-2
+  # Each waiting run keeps its place, a deploy to the test server among them.
+  queue: max
+jobs:
+  finished-tafs:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: test
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Remove the finished tafs, as the owner's phone
+        env:
+          E2E_STACK: test
+          E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
+          PROOF_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
+          PROOF_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
+          MOST: ${{ inputs.most }}
+        run: go run ./cmd/e2e -finished-tafs "$MOST"

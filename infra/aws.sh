@@ -497,9 +497,11 @@ function_up() { # name, role, zip, timeout, memory, environment
     aws lambda update-function-configuration --function-name "$1" --role "arn:aws:iam::$ACCOUNT:role/$2" \
       --timeout "$4" --memory-size "$5" --environment "$6" >/dev/null
     aws lambda wait function-updated-v2 --function-name "$1"
+    label_commit "$STACK" "$1" changing
     aws lambda update-function-code --function-name "$1" --zip-file "fileb://$3" >/dev/null
   fi
   aws lambda wait function-updated-v2 --function-name "$1"
+  label_commit "$STACK" "$1" "$(commit_here)"
   aws logs create-log-group --log-group-name "/aws/lambda/$1" 2>/dev/null || true
   aws logs put-retention-policy --log-group-name "/aws/lambda/$1" --retention-in-days 30
 }
@@ -573,11 +575,16 @@ role "$DEPLOY_ROLE" "$(cat <<EOF
  "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$DEPLOY_SUB"}}}]}
 EOF
 )"
+# On the test stack it also labels them with the commit it put there, which is what a try reads.
+DEPLOY_MAY='"lambda:UpdateFunctionCode","lambda:GetFunction","lambda:GetFunctionConfiguration"'
+if [ "$STACK" = test ]; then DEPLOY_MAY="$DEPLOY_MAY,\"lambda:TagResource\""; fi
 aws iam put-role-policy --role-name "$DEPLOY_ROLE" --policy-name deploy-agents --policy-document \
-  '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["lambda:UpdateFunctionCode","lambda:GetFunction","lambda:GetFunctionConfiguration"],
+  '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":['"$DEPLOY_MAY"'],
     "Resource":["'"$ARN_FN"'","arn:aws:lambda:'"$REGION:$ACCOUNT"':function:'"$ALERTS_FN"'"]}]}'
-# The workflow reads the role from the secret AWS_DEPLOY_ROLE, never from code.
-echo "deploy role: set it as the secret AWS_DEPLOY_ROLE: aws iam get-role --role-name $DEPLOY_ROLE --query Role.Arn --output text | gh secret set AWS_DEPLOY_ROLE --repo kiff/agents" >&2
+# The workflow reads the role from a secret, never from code.
+SECRET="AWS_DEPLOY_ROLE --repo kiff/agents"
+if [ "$STACK" = test ]; then SECRET="TEST_AWS_DEPLOY_ROLE --repo kiff/agents --env test"; fi
+echo "deploy role: set it as the workflow's secret: aws iam get-role --role-name $DEPLOY_ROLE --query Role.Arn --output text | gh secret set $SECRET" >&2
 
 # --- The reports of sentences tried by hand, private (#78), test stack only --
 

@@ -1,0 +1,155 @@
+{
+ "about": "What KIFF answers of a rule whose figures are on no Card (on_no_card), beside why its tool asks (asks_anyway): written by kiff/cloud's own api/internal/cardrules, at e95d806102704a457dfc395badc8580df52558b2, and never by hand.",
+ "cases": [
+  {
+   "asks_anyway": [
+    {
+     "tool": "pay",
+     "action": "pay",
+     "why": "not_paid_alone",
+     "needs": []
+    }
+   ],
+   "case": "KIFF pays no purchase alone here",
+   "on_no_card": [
+    {
+     "tool": "pay",
+     "action": "pay",
+     "limits": [
+      {
+       "of": "sum(total)",
+       "most": 3000,
+       "currency": "EUR",
+       "window": "each",
+       "past": "asks"
+      },
+      {
+       "of": "sum(total)",
+       "most": 10000,
+       "currency": "EUR",
+       "window": "rolling_7d",
+       "past": "asks"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "asks_anyway": [
+    {
+     "tool": "pay",
+     "action": "pay",
+     "why": "buys",
+     "needs": [
+      "total"
+     ]
+    }
+   ],
+   "case": "the total is missing",
+   "on_no_card": [
+    {
+     "tool": "pay",
+     "action": "pay",
+     "limits": [
+      {
+       "of": "sum(total)",
+       "most": 3000,
+       "currency": "EUR",
+       "window": "each",
+       "past": "asks"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "asks_anyway": [
+    {
+     "tool": "pay",
+     "action": "pay",
+     "why": "refused_past",
+     "needs": []
+    }
+   ],
+   "case": "one figure refuses",
+   "on_no_card": [
+    {
+     "tool": "pay",
+     "action": "pay",
+     "limits": [
+      {
+       "of": "sum(total)",
+       "most": 3000,
+       "currency": "EUR",
+       "window": "each",
+       "past": "asks"
+      },
+      {
+       "of": "sum(total)",
+       "most": 10000,
+       "currency": "EUR",
+       "window": "rolling_7d",
+       "past": "asks"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "asks_anyway": null,
+   "case": "its owner wants each purchase asked",
+   "on_no_card": [
+    {
+     "tool": "pay",
+     "action": "pay",
+     "limits": [
+      {
+       "of": "sum(total)",
+       "most": 3000,
+       "currency": "EUR",
+       "window": "each",
+       "past": "asks"
+      },
+      {
+       "of": "sum(total)",
+       "most": 10000,
+       "currency": "EUR",
+       "window": "rolling_7d",
+       "past": "asks"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "asks_anyway": null,
+   "case": "up to a figure, inside a total",
+   "on_no_card": null
+  },
+  {
+   "asks_anyway": [
+    {
+     "tool": "read_charge",
+     "action": "read_charge",
+     "why": "lets_somebody_in",
+     "needs": []
+    }
+   ],
+   "case": "a look that KIFF always asks about",
+   "on_no_card": [
+    {
+     "tool": "read_charge",
+     "action": "read_charge",
+     "limits": [
+      {
+       "of": "count",
+       "most": 10,
+       "window": "calendar_day",
+       "past": "asks"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

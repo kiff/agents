@@ -128,11 +128,54 @@ func TestAHaltOutlivesItsResume(t *testing.T) {
 	if _, err := f.agents.Halt(ctx, "t1", "payouts", at); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.agents.Resume(ctx, "t1", "payouts"); err != nil {
+	if _, _, err := f.agents.Resume(ctx, "t1", "payouts", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	h, err := registry.Halts(ctx, f.agents, "t1", "payouts")
 	if err != nil || h.On || !h.Before(at) || !h.Before(at.Add(-time.Second)) || h.Before(now) {
 		t.Fatalf("Halts after the resume = %+v, %v", h, err)
+	}
+}
+
+// Invariant: a resume that names its hour lifts only a halt last pressed before it, and says whether it did
+// Category: halt
+// Attack: a yes to resume is told late, after the person pressed Halt again, on this agent or on all of them
+// Refused: it stays halted, by a second press over a halt that's on as by a new halt, and the answer says that nothing was lifted
+func TestALateResumeLeavesALaterHalt(t *testing.T) {
+	for _, path := range []string{"/agents/payouts", ""} {
+		f := newRunFixture(t)
+		f.putAgent("t1", "payouts")
+		at := now
+		f.server.Now = func() time.Time { return at }
+		f.restart()
+		resume := func(name string, body any, lifted, halted bool) {
+			t.Helper()
+			code, got := f.do("t1", "POST", path+"/resume", body)
+			if code != 200 || got["lifted"] != lifted || got["halted"] != halted {
+				t.Errorf("%s%s: %d %v; want lifted %v, halted %v", path, name, code, got, lifted, halted)
+			}
+		}
+		before := func(at time.Time) map[string]any { return map[string]any{"before": at.Format(time.RFC3339Nano)} }
+		f.do("t1", "POST", path+"/halt", nil)
+		at = now.Add(time.Hour)
+		code, body := f.do("t1", "POST", path+"/halt", nil)
+		f.want(200, code, body, "pressed again")
+		last := map[string]string{"": "tenant_last_halted_at", "/agents/payouts": "own_last_halted_at"}[path]
+		if body["halted_at"] != now.UTC().Format(time.RFC3339Nano) || body[last] != at.UTC().Format(time.RFC3339Nano) {
+			t.Errorf("%s pressed again: %v; want its first hour kept and the last one said", path, body)
+		}
+		resume(" between the two presses", before(now.Add(time.Minute)), false, true)
+		resume(" at the hour of the last press", before(at), false, true)
+		for name, bad := range map[string]any{"an hour lost on the way": map[string]any{}, "another field": map[string]any{"after": "x"}, "no hour": map[string]any{"before": "today"}} {
+			if code, got := f.do("t1", "POST", path+"/resume", bad); code != 400 {
+				t.Errorf("%s: %s: %d %v; want 400", path, name, code, got)
+			}
+		}
+		resume(" after the last press", before(at.Add(time.Second)), true, false)
+		resume(" told a second time", before(at.Add(time.Second)), false, false)
+		at = now.Add(2 * time.Hour)
+		f.do("t1", "POST", path+"/halt", nil)
+		resume(" told once more, after a new halt", before(now.Add(time.Hour+time.Second)), false, true)
+		resume(" with no hour, as before", nil, true, false)
 	}
 }

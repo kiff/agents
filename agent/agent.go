@@ -1151,6 +1151,8 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 	// taken while the run went is in msgs, which is written only between batches.
 	ctx = tool.WithWrote(ctx, func() string { return wroteIn(msgs) })
 	ctx = tool.WithTyped(ctx, func() string { return typedIn(msgs) })
+	ctx = tool.WithPicked(ctx, func() []tool.Picked { return pickedIn(msgs) })
+	ctx = tool.WithEarlier(ctx, func(name string) []string { return earlierIn(msgs, name) })
 	// The rules notice that stands in the chat, for the draft made from it: read from the record, as an approval's is.
 	ctx = tool.WithNotice(ctx, func(ctx context.Context) (tool.Notice, error) {
 		events, err := rec.Events(ctx)
@@ -2297,6 +2299,10 @@ func call(ctx context.Context, t tool.Tool, c model.Block, max int) tool.Result 
 		show = func(s string) string { return dated(s, units) }
 	}
 	text := compactJSON(r.Text)
+	if t.Gateway() && !r.IsError && !acts(t, c.Input) && !browserRead(t, c.Tool) {
+		// What an app lists is counted here. A page's links are no list of the app's, and an act's answer stays as it came.
+		text = countLists(text)
+	}
 	shown := show(text)
 	if len(shown) > max {
 		if whole, ok := wholeRecords(text, max, show); ok {

@@ -40,7 +40,10 @@ of its eight kinds):
 - `max_tool_result_bytes` bounds what one tool result puts in the model's
   context, after a result that is wholly JSON is compacted: 0 or left out is
   32 KB, up to 256 KB. A longer result is cut with a note to call again with a
-  filter or a smaller limit. The turn that reads a result writes all of it to
+  filter or a smaller limit. A list that an app answers has how many records
+  came beside it, counted by the engine in a field of its own
+  (`"messages (counted)": 17`); whether the app has more is in the app's own
+  fields, as they came. The turn that reads a result writes all of it to
   the cache, so a broad search paging through long answers costs more each
   turn than the thread does.
 - `keep.kept_read`, `{ "Keep": 3, "Retention": <idle>, "Max": <at most> }`
@@ -162,7 +165,12 @@ of its eight kinds):
   its Card, tools or schedule). It waits for nothing. And `ask_owner`, the
   taf's question for the person its run acts for, when only they can give
   what it needs (a word, a choice, a missing value): its text and up to four
-  options. The run waits on it for 24 hours (`run.ReplyWait`) and goes on
+  options. Words that only describe the work (a title, a note) are no
+  such thing: the taf writes them from the request, or leaves them out where
+  the tool lets it, and says in its answer when something it was asked to
+  write there is missing. How much, to whom and which one it never guesses:
+  it asks, and an agent without `ask_owner` stops there and says what's
+  missing. The run waits on it for 24 hours (`run.ReplyWait`) and goes on
   with the answer as the person's own message, never as the call's result.
   A choice or a reply typed in its session is its answer: the call's result
   says it was answered (`agent.Replied`), never set aside as a card written
