@@ -105,6 +105,17 @@ func TestAToolWhoseLimitIsInTheOwnersWordsSaysWhoseIdeaItWas(t *testing.T) {
 			t.Errorf("%s %s: shown %v, %s", c.rule, c.limit, ok, said)
 		}
 	}
+	// One that asks before every call says so too, but not beside a purchase that goes by itself: there its words are the
+	// owner's wish to be asked, and the job's would pass for it.
+	asks := `{"tool":"browse_act","each_call":"asks","limits":[{"of":"count","most":3,"window":"calendar_day","past":"refused","asked":"never more than 3 a day"}]}`
+	buys := `,{"tool":"browse_pay","asked":"buy paper","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[` +
+		`{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}`
+	if said, ok := shownRules(t, "["+asks+"]"); ok || !strings.Contains(said, "whose idea the tool was") {
+		t.Errorf("a tool that asks: shown %v, %s", ok, said)
+	}
+	if said, ok := shownRules(t, "["+asks+buys+"]"); !ok {
+		t.Errorf("a tool that asks beside a purchase that runs: %s", said)
+	}
 }
 
 // A limit the agent proposed is from no words of the owner's: sent with a quote of theirs, it keeps none, also where the

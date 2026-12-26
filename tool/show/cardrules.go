@@ -153,6 +153,7 @@ func amountsNotUnits(input json.RawMessage) error {
 
 // checkCardRules is the first thing wrong with the shape of a notice's rules, and how to write it.
 func checkCardRules(rules []Rule) error {
+	buysAlone := slices.ContainsFunc(rules, func(r Rule) bool { return r.Purchase != nil && r.EachCall == CallRuns })
 	seen := map[string]bool{}
 	for i, r := range rules {
 		at := fmt.Sprintf("rule %d (%s)", i+1, r.Tool)
@@ -210,7 +211,9 @@ func checkCardRules(rules []Rule) error {
 			}
 		}
 		// With neither, the owner reads the tool as the agent's idea, beside their own words for how much of it: a gap isn't an answer.
-		if r.Asked == "" && !r.Suggested && slices.ContainsFunc(r.Limits, func(l Limit) bool { return l.Asked != "" && !l.Suggested }) {
+		// Not one that asks beside a purchase that runs: its asked is their wish to be asked, which tool/drafts holds it to.
+		if r.Asked == "" && !r.Suggested && !(r.EachCall == CallAsks && buysAlone) &&
+			slices.ContainsFunc(r.Limits, func(l Limit) bool { return l.Asked != "" && !l.Suggested }) {
 			return fmt.Errorf("%s: the owner gave its limit in their own words, and nothing says whose idea the tool was. Copy into this rule's asked the words of theirs that the tool itself is for, beside the limit's own; where they asked for no such thing, suggested is true. The owner hasn't seen this notice: show it again with one of the two", at)
 		}
 	}
