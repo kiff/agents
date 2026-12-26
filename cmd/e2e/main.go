@@ -411,7 +411,13 @@ type component struct {
 	Once      string `json:"once"`
 	Cron      string `json:"cron"`
 	Suggested bool   `json:"suggested"`
-	Signs     struct {
+	// Whether it works as soon as it's set up, what that first run works on, and whose idea it was.
+	AtSetup *struct {
+		Runs      bool   `json:"runs"`
+		On        string `json:"on"`
+		Suggested bool   `json:"suggested"`
+	} `json:"at_setup"`
+	Signs struct {
 		Words string `json:"words"`
 	} `json:"signs"`
 	Lang string `json:"lang"`

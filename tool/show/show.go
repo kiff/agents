@@ -11,6 +11,7 @@ package show
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -382,9 +383,9 @@ func checkDisclose(ds []Disclose) error {
 // Check is a new taf's schedule check, as schedule.Check takes it: the read
 // tool that lists the taf's work, its arguments, the dotted path to the list
 // in its result ("" when the result is the list), the field that only grows
-// (cursor), the field naming an item (id, "id" when empty), and what the
-// first check does ("all": hand the queue already there; "new": only take
-// the cursor).
+// (cursor), and the field naming an item (id, "id" when empty). First is read
+// from a result that waits since before the approval said it (AtSetup), and
+// refused in a new one.
 type Check struct {
 	Tool      string          `json:"tool"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
@@ -455,8 +456,6 @@ func checkCheck(c *Check, tools []string) error {
 		return fmt.Errorf("taf.check.tool is the read that lists the taf's work, as KIFF names it")
 	case len(tools) > 0 && !slices.Contains(tools, c.Tool):
 		return fmt.Errorf("taf.check.tool %s isn't among the result's tools: name the read that lists the taf's work, as tools names it", c.Tool)
-	case c.First != "" && c.First != "new" && c.First != "all":
-		return fmt.Errorf(`taf.check.first is "all" (the first check works the queue already there) or "new"`)
 	}
 	if err := field("items", c.Items, false); err != nil {
 		return err
@@ -498,6 +497,54 @@ func whoseTime(c Component) error {
 		return fmt.Errorf("asked is the part of the owner's words that says when, at most %d characters", maxQuote)
 	case timed && asked == c.Suggested:
 		return fmt.Errorf("the approval says when the taf works, and has to say whose idea that was, one or the other: asked, the owner's own words for it, copied as they typed them in this chat; or suggested, for a time you proposed, and they read it as your suggestion before they sign. If they gave no time and you have no reason to propose one, leave once and cron out: the taf waits for their request in its chat, and its result is unscheduled")
+	}
+	return nil
+}
+
+// AtSetup is a new taf's first run, right after the owner's yes: whether there is one, what it works on, and whose idea it was,
+// as Asked and Suggested say it of its hour.
+type AtSetup struct {
+	Runs      bool   `json:"runs"`
+	On        string `json:"on,omitempty"`
+	Asked     string `json:"asked,omitempty"`
+	Suggested bool   `json:"suggested,omitempty"`
+}
+
+// MaxAtSetupOn bounds what a first run works on: it ends a line of the approval that tafs cloud writes.
+const MaxAtSetupOn = 60
+
+// checkAtSetup says what's wrong with an approval's first run, if anything.
+func checkAtSetup(c Component) error {
+	a := c.AtSetup
+	switch {
+	case a == nil:
+		return nil
+	case c.Draft == "":
+		return fmt.Errorf("at_setup says whether a new taf works as soon as it's set up: it goes on the approval that names its draft")
+	case c.Once != "":
+		return fmt.Errorf("a job for one date runs on that date alone: leave at_setup out")
+	case !a.Runs && (a.On != "" || a.Asked != "" || a.Suggested):
+		return fmt.Errorf("at_setup is {runs: false} alone where nothing runs until its hour")
+	case !a.Runs:
+		return nil
+	case strings.TrimSpace(a.On) == "" || strings.ContainsFunc(a.On, unicode.IsControl) || utf8.RuneCountInString(a.On) > MaxAtSetupOn:
+		return fmt.Errorf("at_setup.on is what that first run works on, in the owner's language, one line of at most %d characters, such as this week's orders: the owner reads it before they sign", MaxAtSetupOn)
+	case utf8.RuneCountInString(a.Asked) > maxQuote:
+		return fmt.Errorf("at_setup.asked is the part of the owner's words that asks for it now, at most %d characters", maxQuote)
+	case (tool.Joined(a.Asked) != "") == a.Suggested:
+		return fmt.Errorf("at_setup says whose idea that first run was, one or the other: asked, the owner's own words for it, copied as they typed them in this chat; or suggested, where it's yours, and they read it as your suggestion")
+	}
+	return nil
+}
+
+// startsAsApproved refuses what would start a new taf with its owner not told: an approval with an hour that doesn't say whether
+// it works before then too, and a result that says it in the approval's place. Asked as the card is shown, as whoseTime is.
+func startsAsApproved(c Component) error {
+	switch {
+	case c.Type == "approval" && c.Cron != "" && c.AtSetup == nil:
+		return fmt.Errorf("the approval says when the taf comes back, and has to say whether it works before that as well: at_setup {runs: true, on, asked or suggested} for once as soon as it's set up, or {runs: false} where nothing runs until its hour. Somebody who asks for this week's and then each Monday's asked for both")
+	case c.Type == "result" && c.Taf != nil && c.Taf.Check != nil && c.Taf.Check.First != "":
+		return fmt.Errorf("leave taf.check.first out: whether a new taf works on what's there already is at_setup's, on the approval its owner signed")
 	}
 	return nil
 }
@@ -551,11 +598,14 @@ type Component struct {
 	// Asked and Suggested say whose idea that time was, as they do on a rule (Rule.Asked): the owner's own words for it, or
 	// the agent's. tafs cloud holds the words against what the owner typed, and names the time as Coach's suggestion where
 	// they aren't there.
-	Asked     string   `json:"asked,omitempty"`
-	Suggested bool     `json:"suggested,omitempty"`
-	Service   string   `json:"service,omitempty"`
-	Taf       *Taf     `json:"taf,omitempty"`
-	Tools     []string `json:"tools,omitempty"`
+	Asked     string `json:"asked,omitempty"`
+	Suggested bool   `json:"suggested,omitempty"`
+	// AtSetup says whether an approval's new taf works once as soon as it's set up. The owner reads it on the approval beside
+	// its hour, and tafs cloud goes by what they approved: one that says nothing starts nothing.
+	AtSetup *AtSetup `json:"at_setup,omitempty"`
+	Service string   `json:"service,omitempty"`
+	Taf     *Taf     `json:"taf,omitempty"`
+	Tools   []string `json:"tools,omitempty"`
 	// The card's own words for its buttons and the line under them, in the
 	// owner's language (kiff/tafs#75). Yes is the main button, No the other,
 	// Note the line below. A card without them shows the app's words. Never
@@ -623,7 +673,7 @@ var fields = map[string][]string{
 	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
-	"approval":  {"grant", "draft", "hands_off", "once", "cron", "asked", "suggested"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
+	"approval":  {"grant", "draft", "hands_off", "once", "cron", "asked", "suggested", "at_setup"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
 	"sign_in":   {"grant", "service", "title", "text", "yes", "no", "note"},
 	"result":    {"taf", "text", "tools", "yes"},
 	"knob":      {"taf_id", "version"},  // no agent words: the app draws the dial's draft as tafs cloud words it
@@ -669,7 +719,7 @@ func (t Tool) Spec() model.ToolSpec {
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 0 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: what you ask the owner, one question or several, answered together, when none depends on another's answer. What only they can type, such as an address, is a question here too, with options [], and never asked for in a message. Ask only what their words leave open and the job can't be done without: what they said they give with each request is settled, and how they come to it is theirs; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
 			"[questions <id>] then a JSON object from each question's id to {value}, {values} (multi) or {own} (the owner's own words); " +
-			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will, and whose idea that time was, asked or suggested. One with no time tells the owner that the taf starts nothing by itself: its result is unscheduled; " +
+			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will, and whose idea that time was, asked or suggested, and whether it works once as soon as it's set up, at_setup. One with no time starts nothing by itself later: its result is unscheduled; " +
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: a change that waits for its owner, by the version that a tafs tool's answer names for this card, which the app draws from tafs cloud's words, with the yes that installs it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
@@ -724,6 +774,10 @@ func (t Tool) Spec() model.ToolSpec {
 			`"cron":{"type":"string","description":"an approval of a new taf on a schedule: when it runs, the same as taf.cron in its result. The owner reads it before they sign, and a result with another is refused, as is one with a time where the approval had none"},` +
 			`"asked":{"type":"string","maxLength":120,"description":"an approval with once or cron: the owner's own words in this chat for when it works, copied exactly as they typed them. Leave it out when they gave no time, and say suggested"},` +
 			`"suggested":{"type":"boolean","description":"an approval with once or cron: true for a time you proposed. The owner sees it named as your suggestion before they sign"},` +
+			`"at_setup":{"type":"object","description":"an approval of a new taf: whether it works once as soon as it's set up, said beside every cron. True where they want it now, alone or as well as at its hour; and where the job is one to do now, with no hour, their yes is its start. False where they only named an hour, unless you have a reason to propose it. Never beside once",` +
+			`"properties":{"runs":{"type":"boolean"},"on":{"type":"string","maxLength":60,"description":"with runs true: what that first run works on, in the owner's language, as they'd say it, since what's there already can be a month of mail"},` +
+			`"asked":{"type":"string","maxLength":120,"description":"the owner's own words in this chat that ask for it now, copied exactly as they typed them"},` +
+			`"suggested":{"type":"boolean","description":"true where it's your idea, with no asked: the owner reads it as your suggestion"}},"required":["runs"]},` +
 			`"service":{"type":"string","description":"the vendor's host: its MCP server's, or its API's base"},` +
 			`"taf":{"type":"object","properties":{"agent":{"type":"string"},"name":{"type":"string"},` +
 			`"draft":{"type":"string","description":"the taf's KIFF draft id: confirmed by the owner for a new taf; an improvement's Card revision, confirmed at the switch"},` +
@@ -748,7 +802,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"check":{"type":"object","description":"a new taf with a schedule (required with cron, unless timed): the read that lists its open work, checked at each firing without the AI, which runs only when there's something new",` +
 			`"properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input, e.g. only open requests"},` +
 			`"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},` +
-			`"id":{"type":"string","description":"the field naming an item; id when empty"},"first":{"type":"string","enum":["all","new"],"description":"all: the first check works the queue already there; new: only what comes after"}},"required":["tool","cursor"]},` +
+			`"id":{"type":"string","description":"the field naming an item; id when empty"}},"required":["tool","cursor"]},` +
 			`"look":{"type":"object","description":"a new taf with tools and no check: the read its job begins with, made once when it's set up, so its owner hears whether its app answers before they rely on it. Pick one that answers whatever is there today (an empty list is a good answer), never one that needs an id nobody has yet",` +
 			`"properties":{"tool":{"type":"string","description":"the read, one of tools"},"arguments":{"type":"object","description":"its input, as small as answers it"},"none":{"type":"boolean","description":"true, alone, when none of its tools reads"}}},` +
 			`"sources":{"type":"array","description":"a new taf: each form, sheet, folder or board its job names, with the id its connection gives it, found by name in the connection's list or asked of the owner; never a placeholder for the id",` +
@@ -788,7 +842,7 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 		err = f.err(c)
 	}
 	if err == nil {
-		err = whoseTime(c)
+		err = cmp.Or(whoseTime(c), startsAsApproved(c))
 	}
 	if err != nil {
 		r := tool.Result{Text: err.Error(), IsError: true}
@@ -1137,6 +1191,7 @@ func (c Component) check() error {
 		case c.Cron != "" && !cronPattern.MatchString(c.Cron):
 			return fmt.Errorf("cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\"")
 		}
+		return checkAtSetup(c)
 	case "knob":
 		if !refPattern.MatchString(c.TafID) {
 			return fmt.Errorf("taf_id is the taf's tafs id")
@@ -1217,7 +1272,7 @@ func (c Component) check() error {
 			case !c.Taf.Unscheduled && !c.Taf.timed() && c.Taf.Check == nil:
 				// Every schedule checks first, so a firing with nothing to do
 				// wakes no AI and costs nothing.
-				return fmt.Errorf("a taf on a schedule checks its work first: add taf.check, the read that lists its open work (tool, items, cursor, first: all), or set taf.timed for a job at set times that reads no work list")
+				return fmt.Errorf("a taf on a schedule checks its work first: add taf.check, the read that lists its open work (tool, items, cursor), or set taf.timed for a job at set times that reads no work list")
 			}
 			if c.Taf.Check != nil {
 				if err := checkCheck(c.Taf.Check, c.Tools); err != nil {

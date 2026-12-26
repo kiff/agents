@@ -1780,9 +1780,11 @@ func TestWhatStandsAboveACardsYesIsOnThePage(t *testing.T) {
 // words above the yes, and its silence.
 func TestWriteChatSaysWhenAnApprovalsTafStarts(t *testing.T) {
 	for card, want := range map[string]string{
-		`{"type":"approval","draft":"d1","cron":"0 9 * * 1-5","suggested":true,"signs":{"card":true,"words":"Coach's suggestion: Weekdays at 09:00."}}`: "it starts by itself: 0 9 * * 1-5, Coach's idea\n    above its yes: Coach's suggestion: Weekdays at 09:00.\n",
-		`{"type":"approval","draft":"d1","once":"2027-01-14T09:00"}`:                                                                                    "it starts by itself: 2027-01-14T09:00\n",
-		`{"type":"approval","draft":"d1"}`: "it starts by itself: never\n",
+		`{"type":"approval","draft":"d1","cron":"0 9 * * 1-5","suggested":true,"at_setup":{"runs":true,"on":"today's orders","suggested":true},"signs":{"card":true,"words":"Coach's suggestion: Weekdays at 09:00."}}`: "it starts by itself: 0 9 * * 1-5, Coach's idea; as soon as it's set up: yes, Coach's idea\n    above its yes: Coach's suggestion: Weekdays at 09:00.\n",
+		`{"type":"approval","draft":"d1","once":"2027-01-14T09:00"}`:                                        "it starts by itself: 2027-01-14T09:00; as soon as it's set up: not said\n",
+		`{"type":"approval","draft":"d1"}`:                                                                  "it starts by itself: never; as soon as it's set up: not said\n",
+		`{"type":"approval","draft":"d1","cron":"0 9 * * 1","at_setup":{"runs":false}}`:                     "it starts by itself: 0 9 * * 1; as soon as it's set up: no\n",
+		`{"type":"approval","draft":"d1","at_setup":{"runs":true,"on":"this week's orders","asked":"now"}}`: "it starts by itself: never; as soon as it's set up: yes\n",
 	} {
 		var c component
 		if err := json.Unmarshal([]byte(card), &c); err != nil {

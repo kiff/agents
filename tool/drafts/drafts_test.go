@@ -690,7 +690,7 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 		}
 		text := r.Text
 		// The yes alone makes no taf: Coach hears what does, and that the person reads the job's time, and whose idea it was, before it.
-		if c.want != "" && !strings.HasSuffix(text, "A job with a time has it on that approval, once or cron, as its result will, with asked, the owner's own words for it, or suggested where the time is your idea: the owner reads both before they sign. With no time there, it starts nothing by itself, and its result is unscheduled. Once it's approved, show the result with this draft: the taf isn't made before.") {
+		if c.want != "" && !strings.HasSuffix(text, "A job with a time has it on that approval, once or cron, as its result will, with asked, the owner's own words for it, or suggested where the time is your idea: the owner reads both before they sign. at_setup says there whether it works once as soon as it's set up: what they want now runs right after their yes, and nothing runs that the approval doesn't say. With no time there, its result is unscheduled. Once it's approved, show the result with this draft: the taf isn't made before.") {
 			t.Errorf("%s: what comes after the yes: %s", name, text)
 		}
 		if c.want == "" && strings.Contains(text, "approval") || !strings.Contains(text, c.want) || !strings.Contains(text, `"id":"drf_1"`) {

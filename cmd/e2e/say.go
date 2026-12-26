@@ -512,7 +512,13 @@ func idea(suggested bool) string {
 // startOf is what an approval says of when its new taf works, silence too: a start that nobody was asked about is read there.
 // It's a time alone, and none of anybody's words, so the public log has it as well. A connection's own approval starts nothing.
 func startOf(c component) (string, bool) {
-	return "starts by itself: " + cmp.Or(c.Once, c.Cron, "never") + idea(c.Suggested), c.Type == "approval" && c.Draft != ""
+	now := "not said"
+	if a := c.AtSetup; a != nil && a.Runs {
+		now = "yes" + idea(a.Suggested)
+	} else if a != nil {
+		now = "no"
+	}
+	return "starts by itself: " + cmp.Or(c.Once, c.Cron, "never") + idea(c.Suggested) + "; as soon as it's set up: " + now, c.Type == "approval" && c.Draft != ""
 }
 
 // writeRules writes a notice's rules as they came with it: what each call does, what happens past each figure, and whose idea each was.
