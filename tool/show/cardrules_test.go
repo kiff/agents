@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kiff/cloud/contract"
 )
 
 // A notice carries its rules in the shape KIFF writes Cards from, and they reach the record as they were given, field for
@@ -254,6 +256,38 @@ func TestAPurchaseSaysItsBrowsersToolsRunBesideIt(t *testing.T) {
 	}
 	if !strings.Contains(said.Asked.Description, "Beside a purchase that runs, for another tool of the same browser that asks, it's their words that they want to be asked before it, and never the job's: a choice they picked on a question that names the tool counts by itself") {
 		t.Errorf("asked: %s", said.Asked.Description)
+	}
+}
+
+// A purchase names some kinds of shop, so the agent says whose idea they were: an owner's own words, or its pick. It hears that
+// from the field itself.
+func TestAPurchaseSaysWhoseItsKindsOfShopWere(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Rules struct {
+				Items struct {
+					Properties struct {
+						Purchase struct {
+							Properties map[string]struct {
+								Type  string
+								Items struct{ Enum []string }
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
+		t.Fatal(err)
+	}
+	p := s.Properties.Rules.Items.Properties.Purchase.Properties
+	if p["asked"].Type != "string" || p["suggested"].Type != "boolean" {
+		t.Errorf("the purchase's fields: %v", p)
+	}
+	// They're picked from KIFF's own list, whole: one it hasn't is refused, and one it has and doesn't offer is never picked.
+	if kinds := p["categories"].Items.Enum; len(kinds) < 40 || !slices.Equal(kinds, contract.ShopKindCodes()) {
+		t.Errorf("the kinds of shop to pick from: %v", kinds)
 	}
 }
 
