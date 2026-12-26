@@ -1,6 +1,7 @@
 package show
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,10 +31,15 @@ type Purchase struct {
 }
 
 // shopKinds is every kind of shop that a Card may name, as KIFF has them, for the schema: whoever writes a rule that buys picks
-// from KIFF's own list, and KIFF refuses any other.
-var shopKinds = func() string {
+// from KIFF's own list, and KIFF refuses any other. shopKindWords is what its owner reads on the Card for each: a code is the card
+// issuer's, and two of them can begin with one word and be two kinds.
+var shopKinds, shopKindWords = func() (string, string) {
 	b, _ := json.Marshal(contract.ShopKindCodes())
-	return string(b)
+	var words []string
+	for _, k := range contract.ShopKinds() {
+		words = append(words, k.Code+": "+k.En)
+	}
+	return string(b), strings.Join(words, "; ")
 }()
 
 // Also is another of the taf's rules whose calls a limit counts too: one total in all, on one rule, that names the others.

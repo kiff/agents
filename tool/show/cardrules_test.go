@@ -269,8 +269,8 @@ func TestAPurchaseSaysWhoseItsKindsOfShopWere(t *testing.T) {
 					Properties struct {
 						Purchase struct {
 							Properties map[string]struct {
-								Type  string
-								Items struct{ Enum []string }
+								Type, Description string
+								Items             struct{ Enum []string }
 							}
 						}
 					}
@@ -288,6 +288,13 @@ func TestAPurchaseSaysWhoseItsKindsOfShopWere(t *testing.T) {
 	// They're picked from KIFF's own list, whole: one it hasn't is refused, and one it has and doesn't offer is never picked.
 	if kinds := p["categories"].Items.Enum; len(kinds) < 40 || !slices.Equal(kinds, contract.ShopKindCodes()) {
 		t.Errorf("the kinds of shop to pick from: %v", kinds)
+	}
+	// Each is said by what its owner reads on the Card: picked by the code alone, "from stationery shops only" came out with
+	// office supply shops beside them, whose code begins with that word too.
+	for _, k := range contract.ShopKinds() {
+		if !strings.Contains(p["categories"].Description, k.Code+": "+k.En) {
+			t.Errorf("%s isn't said as its owner reads it", k.Code)
+		}
 	}
 }
 
