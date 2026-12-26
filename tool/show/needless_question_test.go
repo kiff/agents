@@ -6,7 +6,7 @@ import (
 )
 
 // Somebody who says that they give the figure each time was asked how it's worked out, and the taf made from the answer
-// stopped to ask which job the figure was for: a name it wanted for a field of words that its tool lets it leave out.
+// stopped to ask which job the figure was for: a name it wanted for a field of words that the app lets a call leave out.
 // Both sides are told: Coach what a question is for and what a taf starts on, the taf what it writes by itself. And
 // what a tool lets out isn't always free of meaning: with no amount, some calls take the whole. So that is still asked.
 func TestNobodyIsAskedForWordsThatOnlyDescribeTheWork(t *testing.T) {
