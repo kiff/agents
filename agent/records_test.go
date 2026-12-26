@@ -123,7 +123,7 @@ func TestACountIsNoRecordOfThePersons(t *testing.T) {
 		t.Errorf("%q, want %q", got, want)
 	}
 	r := recordsOf([]string{countLists(text)})
-	for _, own := range []string{"counted-messages", "messages (counted)"} {
+	for _, own := range []string{"counted-messages", "messages-counted"} {
 		if got := r.mark(own, nil); got != FromUnknown {
 			t.Errorf("%s is %s", own, got)
 		}
