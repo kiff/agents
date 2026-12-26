@@ -44,7 +44,7 @@ func TestANoticeIsToldAllItsFaultsAtOnce(t *testing.T) {
 		t.Errorf("one fault: %s", got)
 	}
 	// A cost in most alone is in no unit that can be said, so it isn't held against their words as well.
-	if got := said(`[` + strings.Replace(pay, `"amount":"3000"`, `"most":3000`, 1) + `]`); !strings.Contains(got, "goes in amount") || strings.Contains(got, "neither in what the owner typed") {
+	if got := said(`[` + strings.Replace(pay, `"amount":"3000"`, `"most":4000`, 1) + `]`); !strings.Contains(got, "goes in amount") || strings.Contains(got, "neither in what the owner typed") {
 		t.Errorf("a cost in most: %s", got)
 	}
 }
