@@ -8,7 +8,8 @@ permissions:
 # The test account's group: it never runs beside a proof or a sentence.
 concurrency:
   group: test-account-2
-  cancel-in-progress: false
+  # Each waiting run keeps its place, a deploy to the test server among them.
+  queue: max
 jobs:
   export-mine:
     runs-on: ubuntu-latest
