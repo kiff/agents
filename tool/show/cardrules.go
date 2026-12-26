@@ -24,7 +24,8 @@ type Purchase struct {
 	Categories []string `json:"categories"`
 }
 
-// Also is another of the taf's rules whose calls a limit counts too: one total in all, on one rule, that names the others.
+// Also names another of the taf's rules: one whose calls a limit counts too (one total in all, on one rule, that names the
+// others), or the one a tool is for (Rule.For).
 type Also struct {
 	Tool string `json:"tool"`
 	On   string `json:"on,omitempty"`
@@ -172,6 +173,8 @@ func checkCardRules(rules []Rule) error {
 			return fmt.Errorf("%s: purchase {currency, categories} goes on a checkout pay's rule (browse_pay), and on no other", at)
 		case len([]rune(r.Asked)) > MaxText:
 			return fmt.Errorf("%s: asked is the few words of the owner's this tool is for", at)
+		case r.For != nil && !another(rules, r, *r.For):
+			return fmt.Errorf("%s: for names the other rule of this notice that needs this tool, by its tool, and on where that rule has it. The owner hasn't seen this notice: show it again with that, or without for", at)
 		}
 		seen[r.Tool+"\n"+r.On] = true
 		if p := r.Purchase; p != nil {
@@ -206,9 +209,7 @@ func checkCardRules(rules []Rule) error {
 				return fmt.Errorf("%s: currency is the ISO 4217 code of the amount (EUR)", at)
 			case len(l.With) > 0 && l.Window == eachCall:
 				return fmt.Errorf("%s: with is for a total over a time that several tools share; each is one call of one tool", at)
-			case slices.ContainsFunc(l.With, func(a Also) bool {
-				return a == Also{r.Tool, r.On} || !slices.ContainsFunc(rules, func(o Rule) bool { return o.Tool == a.Tool && o.On == a.On })
-			}):
+			case slices.ContainsFunc(l.With, func(a Also) bool { return !another(rules, r, a) }):
 				return fmt.Errorf("%s: with names other rules of this notice, by their tool, and on where the rule has it", at)
 			}
 		}
@@ -225,6 +226,11 @@ func checkCardRules(rules []Rule) error {
 		return fmt.Errorf("%s: the owner gave a limit there in their own words, and nothing says whose idea the tool was. For each, copy into the rule's asked the words of theirs that the tool itself is for, and not the limit's alone. Where one sentence says both, the limit's asked is only the part that says how much, and the rule's may hold it with the rest around it. Where they asked for no such thing, suggested is true. The owner hasn't seen this notice: show it again with one of the two on each of them", strings.Join(unsaid, ", "))
 	}
 	return nil
+}
+
+// another says whether a names a rule of these other than r.
+func another(rules []Rule, r Rule, a Also) bool {
+	return a != Also{r.Tool, r.On} && slices.ContainsFunc(rules, func(o Rule) bool { return a == Also{o.Tool, o.On} })
 }
 
 // sayOfLimits says whether r's asked is made of its own limits' words and nothing else.

@@ -424,8 +424,11 @@ type shownRule struct {
 	Tool   string       `json:"tool"`
 	Over   string       `json:"over"`
 	Limits []shownLimit `json:"limits"`
-	// Suggested, as tafs cloud marks it: the tool is Coach's idea, not the person's.
+	// Suggested, as tafs cloud marks it: the tool is Coach's idea, not the person's. For is the tool it says needs it.
 	Suggested bool `json:"suggested"`
+	For       struct {
+		Tool string `json:"tool"`
+	} `json:"for"`
 }
 
 // shownLimit is one of a rule's figures. Its own over, when it says one, is

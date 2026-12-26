@@ -523,7 +523,11 @@ func writeStart(w io.Writer, c component) {
 // writeRules writes a notice's rules as they came with it: what happens past each figure, and whose idea it was.
 func writeRules(w io.Writer, rules []shownRule) {
 	for _, r := range rules {
-		fmt.Fprintf(w, "    rule %s: over %q%s\n", r.Tool, r.Over, idea(r.Suggested))
+		of := idea(r.Suggested)
+		if r.For.Tool != "" {
+			of += ", for " + r.For.Tool
+		}
+		fmt.Fprintf(w, "    rule %s: over %q%s\n", r.Tool, r.Over, of)
 		for _, l := range r.Limits {
 			most := "none"
 			if l.Limit != nil {

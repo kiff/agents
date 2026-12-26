@@ -68,12 +68,14 @@ type Rule struct {
 	Tool string `json:"tool"`
 	// On, EachCall, Wait and Purchase are a rule's in the shape KIFF writes Cards from (cardrules.go); Over, Title, Currency,
 	// DeliverTo and Ways the one before it. Asked is beside either: the owner's own words the tool is for, as they wrote them,
-	// which tafs cloud looks for in what they typed, and marks a tool whose words aren't there as the agent's idea.
+	// which tafs cloud looks for in what they typed, and marks a tool whose words aren't there as the agent's idea. For is the
+	// rule that a tool of the agent's is needed by: whether the owner reads it as needed is KIFF's to say, by what the two do.
 	On        string    `json:"on,omitempty"`
 	EachCall  string    `json:"each_call,omitempty"`
 	Wait      string    `json:"wait,omitempty"`
 	Purchase  *Purchase `json:"purchase,omitempty"`
 	Asked     string    `json:"asked,omitempty"`
+	For       *Also     `json:"for,omitempty"`
 	Over      string    `json:"over,omitempty"`
 	Limits    []Limit   `json:"limits,omitempty"`
 	Title     string    `json:"title,omitempty"`

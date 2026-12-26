@@ -16,7 +16,7 @@ import (
 	tooldrafts "github.com/kiff/agents/tool/drafts"
 )
 
-const agreed = `[{"tool":"refund_charge","each_call":"runs","asked":"Refund customers","limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"sum(amount)","most":20000,"currency":"EUR","window":"calendar_day","past":"refused","asked":"never over two hundred a day","with":[{"tool":"read_charge"}]}]},{"tool":"read_charge","each_call":"runs","suggested":true}]`
+const agreed = `[{"tool":"refund_charge","each_call":"runs","asked":"Refund customers","limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"sum(amount)","most":20000,"currency":"EUR","window":"calendar_day","past":"refused","asked":"never over two hundred a day","with":[{"tool":"read_charge"}]}]},{"tool":"read_charge","each_call":"runs","suggested":true,"for":{"tool":"refund_charge"}}]`
 
 // chat is a run whose chat shows one rules notice.
 func chat(id, rules string) context.Context {

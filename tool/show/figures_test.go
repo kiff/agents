@@ -193,3 +193,25 @@ func TestAPurchasesFigureIsTheOneItsPersonGave(t *testing.T) {
 		}
 	}
 }
+
+// A tool of the agent's says which other rule needs it, and only one that's on the notice: what names nothing would be read
+// by nobody after this tool.
+func TestARuleSaysWhichOtherItIsFor(t *testing.T) {
+	const refund = `{"tool":"refund_charge","asked":"refund them","each_call":"runs","limits":[{"of":"sum(amount)","most":2000,"currency":"EUR","window":"calendar_day","past":"asks"}]}`
+	for _, c := range []struct {
+		of    string
+		shown bool
+	}{
+		{`"for":{"tool":"refund_charge"},`, true},
+		{`"for":{"tool":"refund_charge"},"suggested":true,`, true},
+		{`"for":{"tool":"read_charge"},`, false},
+		{`"for":{"tool":"send_mail"},`, false},
+		{`"for":{"tool":"refund_charge","on":"Stripe · Shop"},`, false},
+		{`"for":{},`, false},
+	} {
+		said, ok := shownRules(t, "["+refund+`,{"tool":"read_charge",`+c.of+`"each_call":"runs"}]`)
+		if ok != c.shown || !ok && !strings.Contains(said, "rule 2 (read_charge): for names the other rule") {
+			t.Errorf("%s: shown %v, %s", c.of, ok, said)
+		}
+	}
+}
