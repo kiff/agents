@@ -224,22 +224,31 @@ func TestWhereItDeliversStandsBesideTheRules(t *testing.T) {
 	}
 }
 
-// A purchase that runs asks at every click before it unless the page tool runs beside it, and the agent hears that nowhere else:
-// its general rule is that what can't be undone asks.
-func TestAPurchaseSaysItsPageToolRunsBesideIt(t *testing.T) {
+// A purchase that runs asks at every page and click before it unless its browser's other tools run beside it, and the agent hears
+// that nowhere else: its general rule is that what can't be undone asks.
+func TestAPurchaseSaysItsBrowsersToolsRunBesideIt(t *testing.T) {
 	var s struct {
 		Properties struct {
 			Rules struct {
 				Items struct {
 					Properties struct {
-						Purchase struct{ Description string }
+						Purchase, Asked struct{ Description string }
 					}
 				}
 			}
 		}
 	}
-	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil || !strings.Contains(s.Properties.Rules.Items.Properties.Purchase.Description, "page tool (browse_act) runs too, with no limit and no kind") {
-		t.Errorf("%v %q", err, s.Properties.Rules.Items.Properties.Purchase.Description)
+	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
+		t.Fatal(err)
+	}
+	said := s.Properties.Rules.Items.Properties
+	for _, want := range []string{"every other tool of the same browser runs too: opening and reading its pages and the checkout", "page tool (browse_act) runs too, with no limit and no kind", "only where the owner chose that"} {
+		if !strings.Contains(said.Purchase.Description, want) {
+			t.Errorf("purchase doesn't say %q: %s", want, said.Purchase.Description)
+		}
+	}
+	if !strings.Contains(said.Asked.Description, "their words that they want to be asked before it, or the choice they picked") {
+		t.Errorf("asked: %s", said.Asked.Description)
 	}
 }
 
