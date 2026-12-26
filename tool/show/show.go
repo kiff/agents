@@ -109,6 +109,8 @@ type Option struct {
 	// Description says more about the option, under its label: only in a
 	// question.
 	Description string `json:"description,omitempty"`
+	// EachCall is what the option means for its question's Tools, "runs" or "asks": of such a question alone.
+	EachCall string `json:"each_call,omitempty"`
 }
 
 // Question is one of a questions card's questions: its own id, its text,
@@ -121,6 +123,22 @@ type Question struct {
 	Multi   bool     `json:"multi,omitempty"`
 	Options []Option `json:"options"`
 	Note    string   `json:"note,omitempty"`
+	// Tools are planque's names of the tools it asks about, where it asks whether they ask the owner before each call. Its
+	// options offer both ways, each by its EachCall, so a pick says which without a word of it read. The chat's record keeps
+	// them for whoever reads that pick, and no app is sent them (forApps).
+	Tools []string `json:"tools,omitempty"`
+}
+
+// forApps is qs without what only the chat's record is for.
+func forApps(qs []Question) []Question {
+	out := slices.Clone(qs)
+	for i := range out {
+		out[i].Tools, out[i].Options = nil, slices.Clone(out[i].Options)
+		for j := range out[i].Options {
+			out[i].Options[j].EachCall = ""
+		}
+	}
+	return out
 }
 
 // Taf is the taf a result hands over to: what tafs cloud starts it from
@@ -635,7 +653,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"tone":{"type":"string","enum":["info","success","warning","error"]},` +
 			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, a rule for each tool the taf has, as KIFF takes it: the draft is made from it as it stands, so write only what the owner said or agreed to, and leave out what they gave no answer for",` +
 			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"planque's name for the tool, before KIFF's suffix"},` +
-			`"each_call":{"type":"string","enum":["runs","asks"],"description":"runs: it goes ahead by itself, inside its limits if it has any, and asks past one that says asks (ask me past 100 a day is runs, with that limit). asks: every call waits for the owner, whatever its limits. A tool that only looks runs, unless the owner said in this chat that they want to be asked before it: one that reads, lists or searches, and one that opens a page or reads it, a checkout's page too. What a look hands over KIFF asks for by itself. A tool that moves money runs by itself only inside a total over a time that the owner gave (a day, a week); with none, asks. So does a tool that deletes, or can't be undone, with no count of theirs"},` +
+			`"each_call":{"type":"string","enum":["runs","asks"],"description":"runs: it goes ahead by itself, inside its limits if it has any, and asks past one that says asks (ask me past 100 a day is runs, with that limit). asks: every call waits for the owner, whatever its limits. A tool that only looks runs, unless the owner said in this chat that they want to be asked before it: one that reads, lists or searches, and one that opens a page or reads it, a checkout's page too. KIFF still asks by itself about what a look would hand over. A tool that moves money runs by itself only inside a total over a time that the owner gave (a day, a week); with none, asks. So does a tool that deletes, or can't be undone, with no count of theirs"},` +
 			`"limits":{"type":"array","minItems":1,"maxItems":` + strconv.Itoa(MaxRuleLimits) + `,"description":"only figures the owner gave or said yes to: none is needed, and a job is never held up for a number","items":{"type":"object","properties":{` +
 			`"asked":{"type":"string","maxLength":120,"description":"where the owner gave this limit, in figures or in words (never more than 200 a day; three times a week, then stop): the words they gave it in, copied exactly as they typed them in this chat. Written first, and past goes by them. They read them beside the limit before they sign. Never on a limit you proposed: with suggested it's left out"},` +
 			`"of":{"type":"string","description":"count, or sum(<the tool's own argument>) such as sum(amount); sum(total) for a checkout pay"},` +
@@ -651,7 +669,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"on":{"type":"string","description":"only where the taf has this tool on two connections and the owner said which: the connection's title, as planque lists it (Gmail · Demo Shop)"},` +
 			`"purchase":{"type":"object","description":"a checkout pay's rule only (browse_pay), and always there. each_call asks: each purchase asks, and one past a refused limit is refused. runs, only where the owner said it may buy by itself: up to a figure (window each, past asks) and inside a total they gave (past asks). The first at a new shop asks all the same. KIFF says if this account can't yet, and then each asks. Beside one that runs, every other tool of the same browser runs too: opening and reading its pages and the checkout, and its page tool (browse_act) runs too, with no limit and no kind: choosing, the cart and the delivery address go under the purchase's yes, and what else it does on a page still asks. asks there means a question at every page or click, so only where the owner chose that, with their words for it in that rule's asked","properties":{"currency":{"type":"string"},` +
 			`"categories":{"type":"array","minItems":1,"items":{"type":"string"},"description":"the kinds of shop, as the card issuer names them (stationery_stores_office_and_school_supply_stores, book_stores)"}},"required":["currency","categories"]},` +
-			`"asked":{"type":"string","description":"the owner's own words in this chat that this tool is for, copied exactly as they typed them. Beside each_call asks, their words that they want to be asked before it, or the choice they picked on a question of yours about that, and never the job's. Leave it out when they asked for no such thing: they see the tool named as your suggestion"},` +
+			`"asked":{"type":"string","description":"the owner's own words in this chat that this tool is for, copied exactly as they typed them. Beside each_call asks, their words that they want to be asked before it, and never the job's: a choice they picked on a question that names the tool counts by itself. Leave it out when they asked for no such thing: they see the tool named as your suggestion"},` +
 			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed"}},"required":["tool","each_call"]}},` +
 			`"deliver_to":{"type":"object","description":"a rules notice, for a taf that buys: where that's delivered, each field as the owner said it in this chat, never a guess. It's for this taf alone and stands over an address they keep. Leave it out where they said none: the one they keep is then used, and kiff_draft says when there's none to use",` +
 			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
@@ -661,8 +679,9 @@ func (t Tool) Spec() model.ToolSpec {
 			`"call":{"type":"string","description":"the tool the step waits on, by name: done only once that call went through"}},"required":["label","status"]}},` +
 			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"}},"required":["value","label"]}},` +
 			`"questions":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"},"multi":{"type":"boolean"},` +
-			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"}},"required":["value","label"]}},` +
-			`"note":{"type":"string"}},"required":["id","text","options"]}},` +
+			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"},` +
+			`"each_call":{"type":"string","enum":["runs","asks"],"description":"beside the question's tools: what this option means for them"}},"required":["value","label"]}},` +
+			`"note":{"type":"string"},"tools":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string"},"description":"only where it asks whether tools ask the owner before each call: planque's names for them. Each option then says each_call, and both ways are offered. A pick there is the owner's own choice for those tools, and on no other card is it one"}},"required":["id","text","options"]}},` +
 			`"grant":{"type":"string","description":"planque's grant id"},"draft":{"type":"string","description":"KIFF's agent draft id"},` +
 			`"hands_off":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"an approval's hand-off: the tafs its new taf hands its results to, each as the person names it (or its tafs id), read by the owner on this one approval"},` +
 			`"service":{"type":"string","description":"the vendor's host: its MCP server's, or its API's base"},` +
@@ -750,6 +769,7 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 			return tool.Result{Text: err.Error(), IsError: true}, nil
 		}
 	}
+	c.Questions = forApps(c.Questions)
 	b, _ := json.Marshal(c)
 	if slices.Contains(Answerable, c.Type) {
 		// The run waits here: the owner's answer is this call's result.
@@ -1053,6 +1073,9 @@ func (c Component) check() error {
 			if err := checkWaysQuestion(q); err != nil {
 				return err
 			}
+			if err := checkBothWays(q); err != nil {
+				return err
+			}
 		}
 	case "sign_in":
 		if err := text("title", c.Title, false, MaxLabel); err != nil {
@@ -1303,6 +1326,9 @@ func checkOptions(options []Option, described bool) error {
 		}
 		if o.Description != "" && !described {
 			return fmt.Errorf("a confirm's options take no description; use questions")
+		}
+		if o.EachCall != "" && !described {
+			return fmt.Errorf("a confirm's options take no each_call; use questions")
 		}
 		if err := text("an option's description", o.Description, false, MaxLabel); err != nil {
 			return err

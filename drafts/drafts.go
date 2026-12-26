@@ -35,9 +35,21 @@ type Draft struct {
 	Holds []Held `json:"holds,omitempty"`
 	// LeftOut is what the taf has today and a change's rules leave out. The model reads it, and nothing is refused by it.
 	LeftOut []LeftOut `json:"left_out,omitempty"`
+	// AsksAnyway is each tool whose rule says it runs and that KIFF asks about before every call, with KIFF's reason. The model
+	// reads it, and nothing is refused by it.
+	AsksAnyway []AsksAnyway `json:"asks_anyway,omitempty"`
 	// Missing is what KIFF still waits for on one made from rules, from its owner's own session: deliver_to among it where the
 	// taf buys and no Card of it says yet where that goes.
 	Missing []string `json:"missing,omitempty"`
+}
+
+// AsksAnyway is one of them: why KIFF asks, and the figures that would let the tool run, which are none where Needs is empty.
+type AsksAnyway struct {
+	Tool   string   `json:"tool"`
+	On     string   `json:"on,omitempty"`
+	Action string   `json:"action"`
+	Why    string   `json:"why"`
+	Needs  []string `json:"needs"`
 }
 
 // LeftOut is one of them, by KIFF's name for the tool: a figure, as a rule says one; with EachCall, that it goes ahead by itself

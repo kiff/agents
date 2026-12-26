@@ -108,7 +108,7 @@ func TestANoticesPurchaseIsAskedWhereItGoes(t *testing.T) {
 		says, not      []string
 	}{
 		"nobody said":                      {`["suggested","deliver_to"]`, "runs", false, false, []string{nobody, asks, "needn't save it"}, []string{next, kept}},
-		"nobody said, and KIFF asks":       {`["suggested","deliver_to"]`, "asks", false, false, []string{nobody, asks, "ask before every call of browse_pay"}, []string{next, kept}},
+		"nobody said, and KIFF asks":       {`["suggested","deliver_to"]`, "asks", false, false, []string{nobody, asks, "asks the owner before every call of these, though the notice says that they run:\n- browse_pay on "}, []string{next, kept}},
 		"said on the notice":               {`["suggested","deliver_to"]`, "runs", true, false, []string{next}, []string{nobody, kept}},
 		"said, with another kept":          {`["suggested","deliver_to"]`, "runs", true, true, []string{next}, []string{nobody, kept}},
 		"the one they keep":                {`["suggested","deliver_to"]`, "runs", false, true, []string{next, kept}, []string{nobody}},
