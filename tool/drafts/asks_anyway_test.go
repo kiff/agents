@@ -27,7 +27,7 @@ func kiffAsksAnyway(t *testing.T) (why, needs []string) {
 }
 
 // buysAlone is a shop's browser, and a purchase in it that goes by itself.
-const buysAlone = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"}]}`
+const buysAlone = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"}]}`
 
 func shopOf(tools ...string) lists {
 	g := tool.GrantTools{ID: "grt_cccc1", Vendor: "Browser", Title: "Browser", Status: "connected"}

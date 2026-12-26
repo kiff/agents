@@ -92,10 +92,10 @@ func TestOnlyAnAnswerableCardWaits(t *testing.T) {
 // the new taf's id for a new taf, the new version for an improvement, or why
 // neither was made. Its words say which, never the model's guess.
 func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
-	newTaf := card(t, `{"type":"result","id":"done","text":"Refunds is ready.","taf":{"agent":"refunds","name":"Refunds","draft":"drf_1","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}}}`)
+	newTaf := card(t, `{"type":"result","id":"done","text":"Refunds is ready.","taf":{"agent":"refunds","name":"Refunds","draft":"drf_1","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"}}}`)
 	improves := card(t, `{"type":"result","id":"v","text":"A new version.","taf":{"agent":"refunds","name":"Refunds","job":"refunds","improves":"taf_1","note":"asks first"}}`)
 	approved := show.WithApproved(t.Context(), func(d string) bool { return d == "drf_1" })
-	res, err := show.Tool{}.Call(approved, json.RawMessage(`{"type":"result","id":"done","text":"Refunds is ready.","taf":{"agent":"refunds","name":"Refunds","draft":"drf_1","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created","first":"all"}}}`))
+	res, err := show.Tool{}.Call(approved, json.RawMessage(`{"type":"result","id":"done","text":"Refunds is ready.","taf":{"agent":"refunds","name":"Refunds","draft":"drf_1","kickoff":"Work the refund queue.","cron":"*/30 * * * *","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"}}}`))
 	if err != nil || !res.Waits() || !strings.Contains(res.Text, "what came of the hand-over") {
 		t.Fatalf("a result: %+v, %v; want it to wait for the hand-over", res, err)
 	}
@@ -107,6 +107,7 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 		{newTaf, `{"taf_id":"taf_9"}`, "Refunds is set up"},
 		{newTaf, `{"taf_id":"taf_9","check":"the read answered with an error"}`, "Refunds is set up, but its first check couldn't read its work: the read answered with an error"},
 		{newTaf, `{"taf_id":"taf_9","look":"its app answered with data[]: amount (number)"}`, "Refunds is set up"},
+		{newTaf, `{"taf_id":"taf_9","first_run":"it's at work now"}`, "Refunds is set up"},
 		{improves, `{"version":3}`, "Version 3 of Refunds is ready to try"},
 		{improves, `{"version":3,"hours":"When it works: Every Friday at 18:00."}`, "Version 3 of Refunds is ready to try"},
 		{newTaf, `{"failed":"the name is taken"}`, "It didn't go through: the name is taken"},
@@ -131,6 +132,10 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 		{newTaf, `{"taf_id":"taf_9","check":"  "}`, "check says why"},
 		{improves, `{"version":3,"check":"x"}`, "check goes only with taf_id"},
 		{newTaf, `{"failed":"taken","look":"x"}`, "look goes only with taf_id"},
+		{newTaf, `{"failed":"taken","first_run":"x"}`, "first_run goes only with taf_id"},
+		{improves, `{"version":3,"first_run":"x"}`, "first_run goes only with taf_id"},
+		{newTaf, `{"taf_id":"taf_9","first_run":" "}`, "first_run says what"},
+		{newTaf, `{"taf_id":"taf_9","first_run":"` + strings.Repeat("x", show.MaxOwn+1) + `"}`, "first_run says what"},
 		{improves, `{"version":3,"look":"x"}`, "look goes only with taf_id"},
 		{newTaf, `{"taf_id":"taf_9","look":"  "}`, "look says what"},
 		{newTaf, `{"taf_id":"taf_9","look":"` + strings.Repeat("x", show.MaxOwn+1) + `"}`, "look says what"},

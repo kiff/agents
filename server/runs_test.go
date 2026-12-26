@@ -2642,6 +2642,120 @@ func TestTriggerAScheduleThatChecksFirst(t *testing.T) {
 	}
 }
 
+// A firing by hand with a key starts one run, however often it's asked for,
+// and announces it where its caller said. One that couldn't be handed on is
+// handed on by the same key.
+func TestATriggerWithAKeyStartsOneRun(t *testing.T) {
+	f := newRunFixture(t)
+	f.server.NotifyURLs = []string{"https://api.tafs.test/v1/agents/runs"}
+	f.putAgent("t1", "payouts")
+	for _, id := range []string{"morning", "evening"} {
+		code, body := f.do("t1", "POST", "/schedules", scheduleBody(id))
+		f.want(201, code, body, "create schedule")
+	}
+	start := map[string]any{"key": "start", "notify": map[string]any{"url": "https://api.tafs.test/v1/agents/runs", "ref": "task_0123456789abcdef"}}
+
+	f.bgFail = errors.New("throttled")
+	code, body := f.do("t1", "POST", "/schedules/morning/trigger", start)
+	f.want(500, code, body, "a run that couldn't be handed on")
+	f.bgFail = nil
+	code, body = f.do("t1", "POST", "/schedules/morning/trigger", start)
+	f.want(202, code, body, "the same key hands it on")
+	id := body["id"].(string)
+	if id != server.TriggerRunID("t1", "morning", "start") || len(f.background) != 1 || f.background[0] != "t1/"+id {
+		t.Fatalf("run %s, background %v", id, f.background)
+	}
+	stored, err := f.runs.Get(ctx, "t1", id)
+	if ref := f.runner.starts[0].Notify.Ref; ref != "task_0123456789abcdef" {
+		t.Errorf("its end is announced to %q", ref)
+	}
+	if err != nil || stored.Trigger != run.BySchedule || stored.Source != "morning" {
+		t.Fatalf("stored %+v (%v)", stored, err)
+	}
+
+	if _, err := run.Claim(ctx, f.runs, "t1", id, "i1", now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	code, body = f.do("t1", "POST", "/schedules/morning/trigger", start)
+	f.want(200, code, body, "the same key once its run goes on")
+	if body["id"] != id || len(f.background) != 1 {
+		t.Fatalf("asked for again: %v, background %v", body, f.background)
+	}
+
+	// Another schedule's, or no key: a run of its own.
+	for path, in := range map[string]any{"/schedules/evening/trigger": start, "/schedules/morning/trigger": nil} {
+		code, body = f.do("t1", "POST", path, in)
+		f.want(202, code, body, path)
+		if body["id"] == id {
+			t.Errorf("%s answered the first run", path)
+		}
+	}
+	for name, in := range map[string]any{
+		"a key too long":          map[string]any{"key": strings.Repeat("k", server.MaxEventKey+1)},
+		"a place it may not post": map[string]any{"key": "k", "notify": map[string]any{"url": "https://elsewhere.test/", "ref": "task_0123456789abcdef"}},
+		"a field it doesn't take": map[string]any{"input": "x"},
+	} {
+		code, body = f.do("t1", "POST", "/schedules/morning/trigger", in)
+		f.want(400, code, body, name)
+	}
+}
+
+// With a check, the same key reads nothing again, and what its run was handed
+// is kept under that run: one that ends having done nothing gives it back.
+func TestATriggerWithAKeyThatChecksFirst(t *testing.T) {
+	f := newRunFixture(t)
+	f.server.NotifyURLs = []string{"https://api.tafs.test/v1/agents/runs"}
+	f.putAgent("t1", "payouts")
+	sc := scheduleBody("inbox")
+	sc.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}
+	code, body := f.do("t1", "POST", "/schedules", sc)
+	f.want(201, code, body, "create schedule")
+	reads := 0
+	f.server.Schedules.Probe = func(context.Context, string, string, schedule.Check) (string, error) {
+		reads++
+		return `{"data":[{"id":"r1","created":100}]}`, nil
+	}
+	start := map[string]any{"key": "start", "notify": map[string]any{"url": "https://api.tafs.test/v1/agents/runs", "ref": "task_0123456789abcdef"}}
+	f.bgFail = errors.New("throttled")
+	code, body = f.do("t1", "POST", "/schedules/inbox/trigger", start)
+	f.want(500, code, body, "a run that couldn't be handed on")
+	f.bgFail = nil
+	code, body = f.do("t1", "POST", "/schedules/inbox/trigger", start)
+	f.want(202, code, body, "the same key hands it on")
+	id := server.TriggerRunID("t1", "inbox", "start")
+	if body["id"] != id || reads != 1 || len(f.background) != 1 {
+		t.Fatalf("got %v, %d reads, background %v", body, reads, f.background)
+	}
+	if ref := f.runner.starts[0].Notify.Ref; ref != "task_0123456789abcdef" {
+		t.Errorf("its end is announced to %q", ref)
+	}
+	got, err := f.server.Schedules.Store.Get(ctx, "t1", "inbox")
+	if err != nil || got.AppCheck.Last != "100" || got.AppCheck.Handed == nil || got.AppCheck.Handed.Run != id {
+		t.Fatalf("kept %+v (%v), want its items handed to run %s", got.AppCheck, err, id)
+	}
+}
+
+// Two of one key at the same moment: the one whose check finds nothing left
+// answers the run the other started, never "quiet".
+func TestATriggerWithAKeyAnswersTheRunStartedBesideIt(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	sc := scheduleBody("inbox")
+	sc.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}
+	code, body := f.do("t1", "POST", "/schedules", sc)
+	f.want(201, code, body, "create schedule")
+	id := server.TriggerRunID("t1", "inbox", "start")
+	f.server.Schedules.Probe = func(context.Context, string, string, schedule.Check) (string, error) {
+		_, err := f.server.Runner.Start(ctx, server.Start{Tenant: "t1", Agent: "payouts", Trigger: run.BySchedule, Source: "inbox", Input: "x", ID: id})
+		return `{"data":[]}`, err
+	}
+	code, body = f.do("t1", "POST", "/schedules/inbox/trigger", map[string]any{"key": "start"})
+	f.want(202, code, body, "beside another of its key")
+	if body["id"] != id {
+		t.Fatalf("got %v, want run %s", body, id)
+	}
+}
+
 // A schedule that checks first, fired by hand, answers what its firing was
 // kept as when no run starts: never "quiet" for a halt or a switch, and a
 // check that couldn't read says why (409 failed_check), so whoever drafted

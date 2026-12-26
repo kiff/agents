@@ -99,7 +99,7 @@ func TestAPurchaseWithNoAddressIsSaidAtTheDraft(t *testing.T) {
 // A draft made from the notice names no address to KIFF, whose /complete takes it on the owner's own session. Where KIFF waits
 // for one, the model hears which it is: the notice's own, the one they keep, or neither, and then it asks before any approval.
 func TestANoticesPurchaseIsAskedWhereItGoes(t *testing.T) {
-	const buys = `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","ways":["card_on_page"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"asks"}]}]`
+	const buys = `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","ways":["card_on_page"],"categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"asks"}]}]`
 	shop := lists{all: []tool.GrantTools{{ID: "grt_cccc1", Vendor: "Browser", Title: "Browser", Status: "connected", Names: []string{"browse_pay_cccc"}, Tools: []tool.GrantTool{{Name: "browse_pay_cccc"}}}}}
 	const nobody, asks, kept, next = "Nobody has said where", `Then show notice "rules-1" again`, "the address the owner saved", "approval {"
 	for name, c := range map[string]struct {

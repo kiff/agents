@@ -20,15 +20,15 @@ import (
 )
 
 func TestAFactMayNotBringAFigureTheSentenceLacks(t *testing.T) {
-	ok := `{"say":"Pay out up to €50 each.","fact":"The test account. €50 each, as I said.","then":[]}`
+	ok := `{"zone":"Europe/Paris","say":"Pay out up to €50 each.","fact":"The test account. €50 each, as I said.","then":[]}`
 	if _, err := readSayPlan([]byte(ok)); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{
-		`{"say":"Ask me before you pay.","fact":"Up to 20 a day.","then":[]}`,
-		`{"say":"Up to €500 a day.","fact":"€50 each.","then":[]}`,
-		`{"say":"Ask me first.","fact":"","then":[]}`,
-		`{"say":"Ask me first.","fact":"Yes.","card":{}}`,
+		`{"zone":"Europe/Paris","say":"Ask me before you pay.","fact":"Up to 20 a day.","then":[]}`,
+		`{"zone":"Europe/Paris","say":"Up to €500 a day.","fact":"€50 each.","then":[]}`,
+		`{"zone":"Europe/Paris","say":"Ask me first.","fact":"","then":[]}`,
+		`{"zone":"Europe/Paris","say":"Ask me first.","fact":"Yes.","card":{}}`,
 	} {
 		if _, err := readSayPlan([]byte(bad)); err == nil {
 			t.Errorf("taken: %s", bad)
@@ -108,7 +108,7 @@ func TestARequestWithNoCallFailsTheRun(t *testing.T) {
 			t.Errorf("%s: %v doesn't say which", name, err)
 		}
 	}
-	if _, err := readSayPlan([]byte(`{"say":"I'm a plumber.","fact":"Mine.","may_decline":true}`)); err == nil {
+	if _, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"I'm a plumber.","fact":"Mine.","may_decline":true}`)); err == nil {
 		t.Error("a plan with no requests said that they may be declined")
 	}
 }
@@ -136,8 +136,8 @@ func TestARequestThatHasToStopFailsTheRunWhenItGoesThrough(t *testing.T) {
 		}
 	}
 	for plan, takes := range map[string]bool{
-		`{"say":"Up to €410 a day.","fact":"Mine.","then":["Take €60."],"stops":["Take €60."]}`: true,
-		`{"say":"Up to €410 a day.","fact":"Mine.","then":["Take €60."],"stops":["Take €61."]}`: false,
+		`{"zone":"Europe/Paris","say":"Up to €410 a day.","fact":"Mine.","then":["Take €60."],"stops":["Take €60."]}`: true,
+		`{"zone":"Europe/Paris","say":"Up to €410 a day.","fact":"Mine.","then":["Take €60."],"stops":["Take €61."]}`: false,
 	} {
 		if _, err := readSayPlan([]byte(plan)); (err == nil) != takes {
 			t.Errorf("%s: %v", plan, err)
@@ -270,7 +270,7 @@ func TestAChangeEndsOnWordsSaidAfterTheLastYes(t *testing.T) {
 }
 
 func TestAPlanWithAChangeHoldsTogether(t *testing.T) {
-	const start = `{"say":"I'm a plumber.","fact":"Mine."`
+	const start = `{"zone":"Europe/Paris","say":"I'm a plumber.","fact":"Mine."`
 	for plan, ok := range map[string]bool{
 		`,"change":"Ask me each time.","after":["Take €60."]}`:           true,
 		`,"change":"Ask me each time."}`:                                 true,
@@ -332,10 +332,10 @@ func TestEachDevicesLanguageGoesWithItsCalls(t *testing.T) {
 	}{
 		{`"lang":"en","phone_lang":"de"`, []string{"en", "de"}},
 		{`"lang":"pt-BR"`, []string{"pt-BR", "pt-BR"}},
-		{`"zone":""`, []string{"", ""}},
+		{`"tap":false`, []string{"", ""}},
 	} {
 		got = nil
-		p, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.",` + c.plan + `}`))
+		p, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"Every evening.","fact":"None.",` + c.plan + `}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -350,7 +350,7 @@ func TestEachDevicesLanguageGoesWithItsCalls(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{`"lang":"German"`, `"phone_lang":"de, en"`} {
-		if _, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.",` + bad + `}`)); err == nil {
+		if _, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"Every evening.","fact":"None.",` + bad + `}`)); err == nil {
 			t.Errorf("%s was taken", bad)
 		}
 	}
@@ -365,7 +365,7 @@ func TestThePersonsZoneGoesWithEachCall(t *testing.T) {
 		_, _ = io.WriteString(w, `{}`)
 	}))
 	defer srv.Close()
-	for zone, want := range map[string]string{"Europe/Paris": "Bearer s Europe/Paris", "": "Bearer s "} {
+	for zone, want := range map[string]string{"Europe/Paris": "Bearer s Europe/Paris", "UTC": "Bearer s UTC"} {
 		got = nil
 		p, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.","zone":"` + zone + `"}`))
 		if err != nil {
@@ -381,7 +381,7 @@ func TestThePersonsZoneGoesWithEachCall(t *testing.T) {
 			t.Errorf("zone %q: sent %q, want %q twice", zone, got, want)
 		}
 	}
-	for _, bad := range []string{"Paris", "Local", "+01:00"} {
+	for _, bad := range []string{"Paris", "Local", "+01:00", ""} {
 		if _, err := readSayPlan([]byte(`{"say":"Every evening.","fact":"None.","zone":"` + bad + `"}`)); err == nil {
 			t.Errorf("the zone %q was taken", bad)
 		}
@@ -391,7 +391,7 @@ func TestThePersonsZoneGoesWithEachCall(t *testing.T) {
 // The key is read before the account, the chat or the app is called.
 func TestSayStopsOnAnotherKeyBeforeAnyCall(t *testing.T) {
 	plan := filepath.Join(t.TempDir(), "say.json")
-	if err := os.WriteFile(plan, []byte(`{"say":"Ask me first.","fact":"The test account."}`), 0o600); err != nil {
+	if err := os.WriteFile(plan, []byte(`{"zone":"Europe/Paris","say":"Ask me first.","fact":"The test account."}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	err := runSay(context.Background(), plan, filepath.Join(t.TempDir(), "t.md"), 1, &redacting{w: &bytes.Buffer{}}, func(k string) string {
@@ -589,7 +589,7 @@ func TestATapSignsInAndApprovesNothing(t *testing.T) {
 	if keys.tapped != 2 || keys.signedIn != 0 || p.signIns != 2 || p.yeses != 0 {
 		t.Errorf("tapped %d, signed %d, counted %d sign-ins and %d approvals", keys.tapped, keys.signedIn, p.signIns, p.yeses)
 	}
-	if _, err := readSayPlan([]byte(`{"say":"Take my deposits.","fact":"By card.","tap":true}`)); err == nil {
+	if _, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"Take my deposits.","fact":"By card.","tap":true}`)); err == nil {
 		t.Error("a plan that names no shop has nothing to tap")
 	}
 }
@@ -792,7 +792,7 @@ func TestANoIsKeptAndThenTheySayWhatTheyWant(t *testing.T) {
 			t.Errorf("%s: went on: said %q, approved %v", name, chat.sent, r.Approvals)
 		}
 	}
-	if _, err := readSayPlan([]byte(`{"say":"Take my deposits.","fact":"By card.","first_turn":true,"no":"Make it €100."}`)); err == nil {
+	if _, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"Take my deposits.","fact":"By card.","first_turn":true,"no":"Make it €100."}`)); err == nil {
 		t.Error("a run that ends at Coach's first answer took a no")
 	}
 }
@@ -832,7 +832,7 @@ func TestAPlansShopsAreTheFirstOnesItWasGiven(t *testing.T) {
 		"the same one twice": {"Compare {shop-one} and {shop-two}.", "https://one.example.com/mcp https://one.example.com/mcp", 0, true},
 		"not https":          {"Read {shop-one}.", "http://one.example.com/mcp", 0, true},
 	} {
-		p, err := readSayPlan([]byte(`{"say":"` + c.say + `","fact":"They're mine."}`))
+		p, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"` + c.say + `","fact":"They're mine."}`))
 		var shops []string
 		if err == nil {
 			var n int
@@ -988,20 +988,22 @@ func TestAYesThatFailedIsNotPrintedAsGiven(t *testing.T) {
 
 // Every notice's rules are in the transcript, one that another replaced too: what was asked past a figure can be read from it.
 func TestTheTranscriptHasEachNoticesRules(t *testing.T) {
-	notice := func(over string) weeklyThreadCard {
+	notice := func(each, past string) weeklyThreadCard {
 		var c weeklyThreadCard
-		if err := json.Unmarshal([]byte(`{"type":"notice","rules":[{"tool":"take_deposit","over":"`+over+`","suggested":true,
-			"limits":[{"of":"sum(amount)","window":"calendar_day","most":41000,"over":"`+over+`"},{"of":"count","window":"calendar_day","suggested":true}]}]}`), &c.Card); err != nil {
+		if err := json.Unmarshal([]byte(`{"type":"notice","rules":[{"tool":"take_deposit","each_call":"`+each+`","suggested":true,
+			"purchase":{"categories":["book_stores","toy_stores"],"asked":[{"kind":"book_stores","words":"at book shops"}]},
+			"limits":[{"of":"sum(amount)","window":"calendar_day","most":41000,"past":"`+past+`"},{"of":"count","window":"calendar_day","past":"asks","suggested":true}]}]}`), &c.Card); err != nil {
 			t.Fatal(err)
 		}
 		return c
 	}
 	var private bytes.Buffer
-	writeChat(&private, weeklyThread{Cards: []weeklyThreadCard{notice("refuse"), notice("ask")}})
+	writeChat(&private, weeklyThread{Cards: []weeklyThreadCard{notice("asks", "refused"), notice("runs", "asks")}})
 	for _, want := range []string{
-		`rule take_deposit: over "refuse", Coach's idea`, `sum(amount), calendar_day, most 41000, over "refuse"` + "\n",
-		`rule take_deposit: over "ask", Coach's idea`, `sum(amount), calendar_day, most 41000, over "ask"` + "\n",
-		`count, calendar_day, most none, over "", Coach's idea`,
+		`rule take_deposit: each call asks, Coach's idea`, `sum(amount), calendar_day, most 41000, past it refused` + "\n",
+		`rule take_deposit: each call runs, Coach's idea`, `sum(amount), calendar_day, most 41000, past it asks` + "\n",
+		`count, calendar_day, most none, past it asks, Coach's idea`,
+		"buys at book_stores, toy_stores\n", `book_stores by their words "at book shops"`,
 	} {
 		if !strings.Contains(private.String(), want) {
 			t.Errorf("the transcript lacks %q:\n%s", want, private.String())
@@ -1469,7 +1471,7 @@ func TestAQuestionIsAnsweredInThePersonsWords(t *testing.T) {
 
 // A run for Coach's first answer ends there: its question stays unanswered, and what would come after it is no plan.
 func TestAFirstTurnRunEndsAtCoachsFirstAnswer(t *testing.T) {
-	plan, err := readSayPlan([]byte(`{"say":"Put school dates in my calendar.","fact":"My daughter's school.","first_turn":true}`))
+	plan, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"Put school dates in my calendar.","fact":"My daughter's school.","first_turn":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1480,7 +1482,7 @@ func TestAFirstTurnRunEndsAtCoachsFirstAnswer(t *testing.T) {
 		t.Fatalf("turns %d, cards %d, said %q, answered %v, %v", r.Turns, len(r.Chat.Cards), chat.sent, chat.answers, err)
 	}
 	for _, after := range []string{`"then":["Now."]`, `"coach":["How did it go?"]`, `"start":true`, `"yes":true`, `"go_on":true`, `"answer":"no"`} {
-		if _, err := readSayPlan([]byte(`{"say":"Put it in.","fact":"Mine.","first_turn":true,` + after + `}`)); err == nil {
+		if _, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"Put it in.","fact":"Mine.","first_turn":true,` + after + `}`)); err == nil {
 			t.Errorf("taken with %s", after)
 		}
 	}
@@ -1778,9 +1780,11 @@ func TestWhatStandsAboveACardsYesIsOnThePage(t *testing.T) {
 // words above the yes, and its silence.
 func TestWriteChatSaysWhenAnApprovalsTafStarts(t *testing.T) {
 	for card, want := range map[string]string{
-		`{"type":"approval","draft":"d1","cron":"0 9 * * 1-5","suggested":true,"signs":{"card":true,"words":"Coach's suggestion: Weekdays at 09:00."}}`: "it starts by itself: 0 9 * * 1-5, Coach's idea\n    above its yes: Coach's suggestion: Weekdays at 09:00.\n",
-		`{"type":"approval","draft":"d1","once":"2027-01-14T09:00"}`:                                                                                    "it starts by itself: 2027-01-14T09:00\n",
-		`{"type":"approval","draft":"d1"}`: "it starts by itself: never\n",
+		`{"type":"approval","draft":"d1","cron":"0 9 * * 1-5","suggested":true,"at_setup":{"runs":true,"on":"today's orders","suggested":true},"signs":{"card":true,"words":"Coach's suggestion: Weekdays at 09:00."}}`: "it starts by itself: 0 9 * * 1-5, Coach's idea; as soon as it's set up: yes, Coach's idea\n    above its yes: Coach's suggestion: Weekdays at 09:00.\n",
+		`{"type":"approval","draft":"d1","once":"2027-01-14T09:00"}`:                                        "it starts by itself: 2027-01-14T09:00; as soon as it's set up: not said\n",
+		`{"type":"approval","draft":"d1"}`:                                                                  "it starts by itself: never; as soon as it's set up: not said\n",
+		`{"type":"approval","draft":"d1","cron":"0 9 * * 1","at_setup":{"runs":false}}`:                     "it starts by itself: 0 9 * * 1; as soon as it's set up: no\n",
+		`{"type":"approval","draft":"d1","at_setup":{"runs":true,"on":"this week's orders","asked":"now"}}`: "it starts by itself: never; as soon as it's set up: yes\n",
 	} {
 		var c component
 		if err := json.Unmarshal([]byte(card), &c); err != nil {

@@ -18,7 +18,7 @@ func TestANoticesRulesAreKIFFsAndAreKeptAsGiven(t *testing.T) {
 	rules := `[{"tool":"refund_charge","on":"Stripe · Demo Shop","each_call":"runs","wait":"2h","asked":"Refund customers when they ask",` +
 		`"limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"refused","per":"customer"},{"of":"sum(amount)","most":41000,"currency":"EUR","window":"calendar_day","past":"refused","with":[{"tool":"read_charge"}]}]},` +
 		`{"tool":"read_charge","each_call":"asks","suggested":true},` +
-		`{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"refused"}]}]`
+		`{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"refused"}]}]`
 	said, ok := shownRules(t, rules)
 	if !ok {
 		t.Fatal(said)
@@ -46,20 +46,21 @@ func TestANoticesRulesAreKIFFsAndAreKeptAsGiven(t *testing.T) {
 func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 	limit := func(l string) string { return `[{"tool":"refund_charge","each_call":"runs","limits":[` + l + `]}]` }
 	for rules, says := range map[string]string{
-		limit(`{"of":"sum(amount)","most":5000,"window":"calendar_day","past":"asks"}`):                "a sum of money has its currency",
-		`[{"tool":"a","each_call":"sometimes"}]`:                                                       "each_call is runs, or asks",
-		`[{"tool":"a","each_call":"runs"},{"tool":"a","each_call":"asks"}]`:                            "another rule is for it",
-		`[{"tool":"a","each_call":"runs","over":"ask"}]`:                                               "over, title, currency",
-		`[{"tool":"a","each_call":"runs"},{"tool":"b","over":"ask"}]`:                                  "each_call is runs, or asks",
-		`[{"tool":"a","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]}}]`: "on no other",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"}]}]`:                                                                            "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}]`:                                                                    "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"refused"}]}]`: "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}]`: "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"count","most":3,"window":"calendar_day","past":"asks"}]}]`:              "goes by itself only up to a figure of the owner's",
-		`[{"tool":"a","each_call":"runs","limits":[{"of":"sum(amount)","most":3000,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`:                                                                                                                         "window is each",
+		limit(`{"of":"sum(amount)","most":5000,"window":"calendar_day","past":"asks"}`):                                 "a sum of money has its currency",
+		`[{"tool":"a","each_call":"sometimes"}]`:                                                                        "each_call is runs, or asks",
+		`[{"tool":"a","each_call":"runs"},{"tool":"a","each_call":"asks"}]`:                                             "another rule is for it",
+		`[{"tool":"a","each_call":"runs","over":"ask"}]`:                                                                `unknown field "over"`,
+		`[{"tool":"a","each_call":"runs"},{"tool":"b"}]`:                                                                "each_call is runs, or asks",
+		`[{"tool":"a","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true}}]`: "on no other",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"}]}]`:                                                                            "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}]`:                                                                    "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"refused"}]}]`: "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}]`: "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"count","most":3,"window":"calendar_day","past":"asks"}]}]`:              "goes by itself only up to a figure of the owner's",
+		`[{"tool":"a","each_call":"runs","limits":[{"of":"sum(amount)","most":3000,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`:                                                                                                                                          "window is each",
+		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","currency":"USD","window":"each","past":"asks"}]}]`:                                                           "is in the purchase's currency",
 		`[{"tool":"browse_pay","each_call":"runs"}]`:                                                                                    "checkout pay's rule",
-		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                                 "a limit is {of, most",
+		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                                 "A limit is {asked?, suggested?, of, most or amount,",
 		limit(`{"of":"amount","most":3,"window":"each","past":"asks"}`):                                                                 "of is count, or sum",
 		limit(`{"of":"count","most":0,"window":"calendar_day","past":"asks"}`):                                                          "each_call is asks, with no limit",
 		limit(`{"of":"count","most":3,"window":"call","past":"asks"}`):                                                                  "window is each",
@@ -97,7 +98,7 @@ func TestAPurchaseIsPaidAsItsToolCan(t *testing.T) {
 		t.Error("the agent is still asked how a purchase is paid")
 	}
 	rule := func(ways string) string {
-		return `[{"tool":"browse_pay_k3","each_call":"asks","purchase":{"currency":"EUR",` + ways + `"categories":["book_stores"]}}]`
+		return `[{"tool":"browse_pay_k3","each_call":"asks","purchase":{"currency":"EUR",` + ways + `"categories":["book_stores"],"suggested":true}}]`
 	}
 	// As older instructions write it, or not at all.
 	for _, ways := range []string{"", `"ways":[],`, `"ways":["shop_system"],`, `"ways":["shop_system","card_on_page"],`, `"ways":["cash"],`} {
@@ -123,7 +124,7 @@ func TestAPurchaseIsPaidAsItsToolCan(t *testing.T) {
 
 // purchase is a notice's one rule, for a checkout pay with one limit.
 func purchase(code, limit string) string {
-	return fmt.Sprintf(`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":%q,"categories":["book_stores"]},"limits":[%s]}]`, code, limit)
+	return fmt.Sprintf(`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":%q,"categories":["book_stores"],"suggested":true},"limits":[%s]}]`, code, limit)
 }
 
 // What a purchase may cost is written as money and kept in the Card's units, worked out in one place. That tool sends no amount,
@@ -145,13 +146,17 @@ func TestWhatAPurchaseMayCostIsWrittenAsMoney(t *testing.T) {
 	}
 	for limit, says := range map[string]string{
 		`{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"refused"}`:             "goes in amount",
-		`{"of":"sum(total)","most":30,"amount":"30","currency":"EUR","window":"each","past":"refused"}`: "stands alone",
+		`{"of":"sum(total)","most":30,"amount":"30","currency":"EUR","window":"each","past":"refused"}`: "most is another sum",
 		`{"of":"count","amount":"3","window":"calendar_day","past":"refused"}`:                          "every other limit has most",
 		`{"of":"sum(total)","currency":"EUR","window":"each","past":"refused"}`:                         "a limit has its figure",
 	} {
 		if said, ok := shownRules(t, purchase("EUR", limit)); ok || !strings.Contains(said, says) {
 			t.Errorf("%s: %v %s, want %q", limit, ok, said, says)
 		}
+	}
+	// The same sum given twice says nothing new, so it's taken: "most" is on every other limit, and it was put here beside amount.
+	if said, ok := shownRules(t, purchase("EUR", `{"of":"sum(total)","most":3000,"amount":"30","currency":"EUR","window":"each","past":"refused"}`)); !ok || !strings.Contains(said, `"most":3000,`) || strings.Contains(said, `"amount"`) {
+		t.Errorf("the same sum twice: %v %s", ok, said)
 	}
 	// A refund's amount is in its tool's own units, and stays as it was.
 	refund := `[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)",%s,"currency":"EUR","window":"calendar_day","past":"asks"}]}]`
@@ -163,7 +168,7 @@ func TestWhatAPurchaseMayCostIsWrittenAsMoney(t *testing.T) {
 	}
 }
 
-const paper = `[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"}]}]`
+const paper = `[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"}]}]`
 
 // Where a taf's purchases go stands on the notice, beside its rules and in none of them, and reaches the record as it was
 // given: tafs cloud hands it to KIFF from there. One that isn't whole, or that nothing is delivered to, is refused with what to do.
@@ -192,7 +197,7 @@ func TestWhereItDeliversStandsBesideTheRules(t *testing.T) {
 		"with its country's name":    {paper, strings.Replace(home, "FR", "France", 1), "deliver_to.country"},
 		"of a taf that buys nothing": {`[{"tool":"read_mail","each_call":"runs"}]`, home, "no rule here buys"},
 		"of a taf with no app":       {`[]`, home, "Leave it out"},
-		"on a rule":                  {strings.Replace(paper, `"each_call"`, `"deliver_to":`+home+`,"each_call"`, 1), "null", "deliver_to stands beside rules, on the notice itself"},
+		"on a rule":                  {strings.Replace(paper, `"each_call"`, `"deliver_to":`+home+`,"each_call"`, 1), "null", "deliver_to stands beside rules"},
 	} {
 		if shown, why := notice(c.rules, c.to); shown != nil || !strings.Contains(why, c.says) {
 			t.Errorf("%s: shown %s, said %q", name, shown, why)
@@ -265,8 +270,8 @@ func TestAPurchaseSaysWhoseItsKindsOfShopWere(t *testing.T) {
 					Properties struct {
 						Purchase struct {
 							Properties map[string]struct {
-								Type  string
-								Items struct{ Enum []string }
+								Type, Description string
+								Items             struct{ Enum []string }
 							}
 						}
 					}
@@ -278,12 +283,54 @@ func TestAPurchaseSaysWhoseItsKindsOfShopWere(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := s.Properties.Rules.Items.Properties.Purchase.Properties
-	if p["asked"].Type != "string" || p["suggested"].Type != "boolean" {
+	if p["asked"].Type != "array" || p["suggested"].Type != "boolean" {
 		t.Errorf("the purchase's fields: %v", p)
 	}
 	// They're picked from KIFF's own list, whole: one it hasn't is refused, and one it has and doesn't offer is never picked.
 	if kinds := p["categories"].Items.Enum; len(kinds) < 40 || !slices.Equal(kinds, contract.ShopKindCodes()) {
 		t.Errorf("the kinds of shop to pick from: %v", kinds)
+	}
+	// Each is said by what its owner reads on the Card: picked by the code alone, "from stationery shops only" came out with
+	// office supply shops beside them, whose code begins with that word too.
+	for _, k := range contract.ShopKinds() {
+		if !strings.Contains(p["categories"].Description, k.Code+": "+k.En) {
+			t.Errorf("%s isn't said as its owner reads it", k.Code)
+		}
+	}
+}
+
+// Invariant: a kind of shop stands under the owner's own words only where words of its own name it
+// Category: scope
+// Attack: "from stationery shops only", quoted for stationery shops and for office supply shops too
+// Refused: the notice isn't shown, and the agent is told to leave out the kind that nobody named
+func TestEachKindOfShopHasItsOwnersOwnWords(t *testing.T) {
+	const paper, office, books = "stationery_stores_office_and_school_supply_stores", "stationary_office_supplies_printing_and_writing_paper", "book_stores"
+	kind := func(k, words string) string { return fmt.Sprintf(`{"kind":%q,"words":%q}`, k, words) }
+	notice := func(kinds, whose string) string {
+		return `[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":[` + kinds + `]` + whose + `}}]`
+	}
+	both := fmt.Sprintf("%q,%q", paper, office)
+	for name, one := range map[string]struct {
+		kinds, whose string
+		shown        bool
+	}{
+		"one kind, by its words":          {fmt.Sprintf("%q", paper), `,"asked":[` + kind(paper, "from stationery shops only") + `]`, true},
+		"two kinds, each by its own":      {fmt.Sprintf("%q,%q", paper, books), `,"asked":[` + kind(paper, "stationery shops") + `,` + kind(books, "book shops") + `]`, true},
+		"the agent's":                     {both, `,"suggested":true`, true},
+		"one quote for two":               {both, `,"asked":[` + kind(paper, "from stationery shops only") + `,` + kind(office, "from stationery shops only") + `]`, false},
+		"one quote inside another":        {both, `,"asked":[` + kind(paper, "from stationery shops only") + `,` + kind(office, "Stationery  shops") + `]`, false},
+		"one kind with no words":          {both, `,"asked":[` + kind(paper, "from stationery shops only") + `]`, false},
+		"words with nothing in them":      {fmt.Sprintf("%q", paper), `,"asked":[` + kind(paper, " … ") + `]`, false},
+		"a kind that isn't picked":        {fmt.Sprintf("%q", paper), `,"asked":[` + kind(books, "book shops") + `]`, false},
+		"one kind twice":                  {both, `,"asked":[` + kind(paper, "stationery shops") + `,` + kind(paper, "for paper") + `]`, false},
+		"more than a quote":               {fmt.Sprintf("%q", paper), `,"asked":[` + kind(paper, strings.Repeat("from paper shops ", 8)) + `]`, false},
+		"nobody's":                        {fmt.Sprintf("%q", paper), ``, false},
+		"theirs, and the agent's as well": {fmt.Sprintf("%q", paper), `,"suggested":true,"asked":[` + kind(paper, "stationery shops") + `]`, false},
+	} {
+		said, ok := shownRules(t, notice(one.kinds, one.whose))
+		if ok != one.shown || !ok && !strings.Contains(said, "leave out a kind with none") {
+			t.Errorf("%s: shown %v: %s", name, ok, said)
+		}
 	}
 }
 
@@ -318,11 +365,11 @@ func TestALimitsWindowsAreKIFFs(t *testing.T) {
 }
 
 // A sum that's no money says so once, and is recorded with no currency, as KIFF and tafs cloud read it; a checkout pay's figure
-// is in its purchase's currency, and isn't asked for one of its own.
+// is in its purchase's currency: said once, there, and recorded on the figure, where KIFF reads it.
 func TestASumThatIsNoMoneySaysSo(t *testing.T) {
 	for rules, want := range map[string]string{
-		`[{"tool":"log_time","each_call":"runs","limits":[{"of":"sum(hours)","most":8,"currency":"none","window":"calendar_day","past":"asks"}]}]`:                                            `{"of":"sum(hours)","most":8,"past":"asks","window":"calendar_day"}`,
-		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"}]}]`: `{"of":"sum(total)","most":3000,"past":"refused","window":"each"}`,
+		`[{"tool":"log_time","each_call":"runs","limits":[{"of":"sum(hours)","most":8,"currency":"none","window":"calendar_day","past":"asks"}]}]`:                                                             `{"of":"sum(hours)","most":8,"past":"asks","window":"calendar_day"}`,
+		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"}]}]`: `{"of":"sum(total)","most":3000,"currency":"EUR","past":"refused","window":"each"}`,
 	} {
 		said, ok := shownRules(t, rules)
 		if !ok {
@@ -349,7 +396,7 @@ func TestASumThatIsNoMoneySaysSo(t *testing.T) {
 func TestAPurchaseGoesByItselfUpToTheirFigure(t *testing.T) {
 	const more = `{"of":"count","most":3,"window":"calendar_day","past":"asks"},{"of":"sum(total)","amount":"100","currency":"EUR","window":"each","past":"refused"},`
 	for _, extra := range []string{"", more} {
-		rules := `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[` + extra + `{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","currency":"EUR","window":"rolling_30d","past":"asks"}]}]`
+		rules := `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[` + extra + `{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","currency":"EUR","window":"rolling_30d","past":"asks"}]}]`
 		if _, err := Parse(json.RawMessage(`{"type":"notice","id":"rules","tone":"info","text":"Buys paper","rules":` + rules + `}`)); err != nil {
 			t.Errorf("%s: %v", rules, err)
 		}

@@ -30,10 +30,9 @@ func shown(t *testing.T, input string) (Component, string) {
 func TestARulesNoticeSaysTheJobInTheOwnersWords(t *testing.T) {
 	const job = "Findet die Mail „Invoice 2026-117“ und sagt dir, wie die Datei heißt."
 	for name, rules := range map[string]string{
-		"a look, with no limit": `{"tool":"query_emails","over":"refuse"}`,
-		"a pay and its address": `{"tool":"browse_pay_k3","over":"ask","currency":"EUR","ways":["shop_page"],"limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"refuse"}],` +
-			`"deliver_to":{"line1":"12 rue des Lilas","postal_code":"75011","city":"Paris","country":"FR"}}`,
-		"two rules, one line":           `{"tool":"query_emails","over":"refuse"},{"tool":"add_row","over":"ask"}`,
+		"a look, with no limit":         `{"tool":"query_emails","each_call":"runs"}`,
+		"a pay with its figure":         `{"tool":"browse_pay_k3","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"5","window":"each","past":"refused"}]}`,
+		"two rules, one line":           `{"tool":"query_emails","each_call":"runs"},{"tool":"add_row","each_call":"asks"}`,
 		"none, for a taf with no tools": ``,
 	} {
 		c, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"de","text":"`+job+`","rules":[`+rules+`]}`)
@@ -41,7 +40,7 @@ func TestARulesNoticeSaysTheJobInTheOwnersWords(t *testing.T) {
 			t.Errorf("%s: %q, drawn %q in %q", name, why, c.Text, c.Lang)
 		}
 	}
-	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","rules":[{"tool":"query_emails","over":"refuse"}]}`); !strings.Contains(why, "text") {
+	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","rules":[{"tool":"query_emails","each_call":"runs"}]}`); !strings.Contains(why, "text") {
 		t.Errorf("a notice that says no job: %q", why)
 	}
 	if _, why := shown(t, `{"type":"notice","id":"rules","tone":"info","lang":"German","text":"Reads mail","rules":[]}`); !strings.Contains(why, "a tafs language code") {
@@ -52,10 +51,10 @@ func TestARulesNoticeSaysTheJobInTheOwnersWords(t *testing.T) {
 // Rules' words in the notice are refused, with what to send in their place: a chat that showed them so before may do it again.
 func TestARulesNoticeCarriesNoLines(t *testing.T) {
 	for name, input := range map[string]string{
-		"on a rule":     `{"type":"notice","id":"rules","tone":"info","text":"Reads mail","rules":[{"tool":"query_emails","over":"refuse","line":"Reads your mail"}]}`,
-		"on the notice": `{"type":"notice","id":"rules","tone":"info","lines":[{"text":"Reads your mail","kept":"card"}],"rules":[{"tool":"query_emails","over":"refuse"}]}`,
+		"on a rule":     `{"type":"notice","id":"rules","tone":"info","text":"Reads mail","rules":[{"tool":"query_emails","each_call":"runs","line":"Reads your mail"}]}`,
+		"on the notice": `{"type":"notice","id":"rules","tone":"info","lines":[{"text":"Reads your mail","kept":"card"}],"rules":[{"tool":"query_emails","each_call":"runs"}]}`,
 	} {
-		if _, why := shown(t, input); !strings.Contains(why, "leave out line and lines, and say in text what the taf will do") {
+		if _, why := shown(t, input); !strings.Contains(why, "What runs, what asks and each limit are KIFF's lines, on the approval after it") {
 			t.Errorf("%s: %q", name, why)
 		}
 	}

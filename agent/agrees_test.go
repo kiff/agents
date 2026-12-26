@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	rulesNotice  = `{"type":"notice","id":"n1","tone":"info","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","over":"ask"}]}`
-	refusedRules = `{"type":"notice","id":"n1","tone":"loud","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","over":"ask"}]}`
-	otherNotice  = `{"type":"notice","id":"n2","tone":"info","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","over":"ask"}]}`
+	rulesNotice  = `{"type":"notice","id":"n1","tone":"info","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","each_call":"asks"}]}`
+	refusedRules = `{"type":"notice","id":"n1","tone":"loud","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","each_call":"asks"}]}`
+	otherNotice  = `{"type":"notice","id":"n2","tone":"info","text":"Refunds up to 50 a call","rules":[{"tool":"refund_charge","each_call":"asks"}]}`
 	plainNotice  = `{"type":"notice","id":"n1","tone":"info","text":"Asking planque."}`
 	noToolsRules = `{"type":"notice","id":"n1","tone":"info","text":"It answers each new mail by itself.","rules":[]}`
 	agreeToN1    = `{"type":"confirm","id":"c1","text":"Agree to these rules?","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change something"}],"agrees":"n1"}`

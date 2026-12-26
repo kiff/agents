@@ -61,8 +61,8 @@ type sayPlan struct {
 	// FirstTurn ends the run at Coach's first answer, with nothing answered: for what is read there alone, such as the
 	// language it speaks, many times over.
 	FirstTurn bool `json:"first_turn"`
-	// Zone is where the person's device is, such as Europe/Paris. Without it
-	// the device names none, and tafs cloud takes the account's.
+	// Zone is where the person's device is, such as Europe/Paris. Every app tells tafs cloud its own, so every plan has one:
+	// an hour on a card of a run without it was read as a fault of the product's.
 	Zone string `json:"zone"`
 	// Lang is the language of the device the person writes on, such as de or pt-BR, and PhoneLang that of the phone they
 	// approve on, the same without it. Without either, neither device names one.
@@ -123,8 +123,8 @@ func readSayPlan(b []byte) (sayPlan, error) {
 			return p, fmt.Errorf("-say: the fact brings the figure %s, which the sentence doesn't have", n)
 		}
 	}
-	if _, err := time.LoadLocation(p.Zone); err != nil || p.Zone == "Local" {
-		return p, fmt.Errorf("-say: the zone %q isn't an IANA name, such as Europe/Paris", p.Zone)
+	if _, err := time.LoadLocation(p.Zone); err != nil || p.Zone == "Local" || p.Zone == "" {
+		return p, fmt.Errorf("-say: the plan says where the person is, by an IANA name such as Europe/Paris, and zone is %q", p.Zone)
 	}
 	for _, l := range []string{p.Lang, p.PhoneLang} {
 		if _, err := language.Parse(l); l != "" && err != nil {
@@ -509,27 +509,34 @@ func idea(suggested bool) string {
 	return ""
 }
 
-// writeStart writes what an approval says of when its taf works, silence too: a start that nobody was asked about is read here.
-func writeStart(w io.Writer, c component) {
-	if c.Type != "approval" || c.Draft == "" {
-		return
+// startOf is what an approval says of when its new taf works, silence too: a start that nobody was asked about is read there.
+// It's a time alone, and none of anybody's words, so the public log has it as well. A connection's own approval starts nothing.
+func startOf(c component) (string, bool) {
+	now := "not said"
+	if a := c.AtSetup; a != nil && a.Runs {
+		now = "yes" + idea(a.Suggested)
+	} else if a != nil {
+		now = "no"
 	}
-	fmt.Fprintf(w, "    it starts by itself: %s%s\n", cmp.Or(c.Once, c.Cron, "never"), idea(c.Suggested))
-	if c.Signs.Words != "" {
-		fmt.Fprintf(w, "    above its yes: %s\n", c.Signs.Words)
-	}
+	return "starts by itself: " + cmp.Or(c.Once, c.Cron, "never") + idea(c.Suggested) + "; as soon as it's set up: " + now, c.Type == "approval" && c.Draft != ""
 }
 
-// writeRules writes a notice's rules as they came with it: what happens past each figure, and whose idea it was.
+// writeRules writes a notice's rules as they came with it: what each call does, what happens past each figure, and whose idea each was.
 func writeRules(w io.Writer, rules []shownRule) {
 	for _, r := range rules {
-		fmt.Fprintf(w, "    rule %s: over %q%s\n", r.Tool, r.Over, idea(r.Suggested))
+		fmt.Fprintf(w, "    rule %s: each call %s%s\n", r.Tool, r.EachCall, idea(r.Suggested))
+		if r.Purchase != nil {
+			fmt.Fprintf(w, "      buys at %s%s\n", strings.Join(r.Purchase.Categories, ", "), idea(r.Purchase.Suggested))
+			for _, a := range r.Purchase.Asked {
+				fmt.Fprintf(w, "        %s by their words %q\n", a.Kind, a.Words)
+			}
+		}
 		for _, l := range r.Limits {
 			most := "none"
-			if l.Limit != nil {
-				most = strconv.FormatInt(*l.Limit, 10)
+			if l.Most != nil {
+				most = strconv.FormatInt(*l.Most, 10)
 			}
-			fmt.Fprintf(w, "      %s, %s, most %s, over %q%s\n", l.Quantity, l.Window, most, l.Over, idea(l.Suggested))
+			fmt.Fprintf(w, "      %s, %s, most %s, past it %s%s\n", l.Of, l.Window, most, l.Past, idea(l.Suggested))
 		}
 	}
 }
@@ -545,7 +552,12 @@ func writeChat(w io.Writer, th weeklyThread) {
 			fmt.Fprintf(w, "    %s: %s\n", q.Text, optionLabels(q.Options))
 		}
 		writeRules(w, c.Card.Rules)
-		writeStart(w, c.Card)
+		if start, ok := startOf(c.Card); ok {
+			fmt.Fprintf(w, "    it %s\n", start)
+			if c.Card.Signs.Words != "" {
+				fmt.Fprintf(w, "    above its yes: %s\n", c.Card.Signs.Words)
+			}
+		}
 		if c.Card.Type == "result" && len(c.Tools) > 0 {
 			fmt.Fprintf(w, "    it uses: %s\n", strings.Join(c.Tools, " · "))
 		}
@@ -912,6 +924,11 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	fmt.Fprintf(stdout, "== said: %s\n", plan.Say)
 	r, err = driveCoach(ctx, talk, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
 	fmt.Fprintf(stdout, "  setup: %d turns, US$%.2f\n", r.Turns, float64(r.Spent)/1e6)
+	for _, c := range r.Chat.Cards {
+		if start, ok := startOf(c.Card); ok {
+			fmt.Fprintf(stdout, "  a card's taf %s\n", start)
+		}
+	}
 	for _, tap := range r.Taps {
 		fmt.Fprintf(private, "tapped %q\n", tap.Words)
 	}

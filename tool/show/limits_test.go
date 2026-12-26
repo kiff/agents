@@ -3,6 +3,7 @@ package show
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -23,31 +24,26 @@ func shownRules(t *testing.T, rules string) (string, bool) {
 // all, then stop". A window no Card holds is refused.
 func TestALimitIsOverAnyWindowOfACard(t *testing.T) {
 	for _, w := range grammarWindows() {
-		if said, ok := shownRules(t, `[{"tool":"send_mail","over":"refuse","limits":[{"quantity":"count","window":"`+w+`","limit":40}]}]`); !ok {
+		if said, ok := shownRules(t, `[{"tool":"send_mail","each_call":"runs","limits":[{"of":"count","past":"refused","window":"`+w+`","most":40}]}]`); !ok {
 			t.Errorf("%s is refused: %s", w, said)
 		}
 	}
-	if _, ok := shownRules(t, `[{"tool":"send_mail","over":"refuse","limits":[{"quantity":"count","window":"calendar_month","limit":40}]}]`); ok {
+	if _, ok := shownRules(t, `[{"tool":"send_mail","each_call":"runs","limits":[{"of":"count","past":"refused","window":"calendar_month","most":40}]}]`); ok {
 		t.Error("a window no Card holds was shown")
 	}
 }
 
-// "Ask me past €50 a day, never past €200" is two figures over one day. Two that do the same past them are refused.
+// "Ask me past €50 a day, never past €200" is two figures over one day.
 func TestOneFigureMayAskAndOneRefuseOverTheSameDay(t *testing.T) {
-	day := func(limit, over string) string {
-		return `{"quantity":"sum(amount)","window":"calendar_day","limit":` + limit + over + `}`
-	}
-	if said, ok := shownRules(t, `[{"tool":"refund_charge","over":"refuse","currency":"EUR","limits":[`+day("5000", `,"over":"ask"`)+`,`+day("20000", "")+`]}]`); !ok {
+	const day = `{"of":"sum(amount)","currency":"EUR","window":"calendar_day","most":%d,"past":%q}`
+	if said, ok := shownRules(t, `[{"tool":"refund_charge","each_call":"runs","limits":[`+fmt.Sprintf(day, 5000, "asks")+`,`+fmt.Sprintf(day, 20000, "refused")+`]}]`); !ok {
 		t.Errorf("an ask beside a refusal is refused: %s", said)
-	}
-	if _, ok := shownRules(t, `[{"tool":"refund_charge","over":"refuse","currency":"EUR","limits":[`+day("5000", `,"over":"refuse"`)+`,`+day("20000", "")+`]}]`); ok {
-		t.Error("two figures that both refuse over one day were shown")
 	}
 }
 
 // What the agent proposed is marked, on a tool and on a figure, and the mark reaches tafs cloud, which names it to the owner.
 func TestWhatTheAgentProposedIsMarked(t *testing.T) {
-	said, ok := shownRules(t, `[{"tool":"send_mail","over":"ask","suggested":true,"limits":[{"quantity":"count","window":"calendar_day","limit":20,"suggested":true}]},{"tool":"add_row","over":"ask"}]`)
+	said, ok := shownRules(t, `[{"tool":"send_mail","each_call":"asks","suggested":true,"limits":[{"of":"count","window":"calendar_day","most":20,"past":"refused","suggested":true}]},{"tool":"add_row","each_call":"asks"}]`)
 	if !ok {
 		t.Fatal(said)
 	}
