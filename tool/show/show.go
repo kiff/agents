@@ -691,7 +691,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"call":{"type":"string","description":"the tool the step waits on, by name: done only once that call went through"}},"required":["label","status"]}},` +
 			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"}},"required":["value","label"]}},` +
 			`"questions":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"},"multi":{"type":"boolean"},` +
-			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"},` +
+			`"options":{"type":"array","description":"each one a whole answer. The app adds Something else… under them, the only one with a box to type in: an option that says they'll type it opens none and comes back with nothing, so where they have to type, say so in the question","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"},` +
 			`"each_call":{"type":"string","enum":["runs","asks"],"description":"beside the question's tools: what this option means for them"}},"required":["value","label"]}},` +
 			`"note":{"type":"string"},"tools":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string"},"description":"only where it asks whether tools ask the owner before each call: planque's names for them. Each option then says each_call, and both ways are offered. A pick there is the owner's own choice for those tools, and on no other card is it one"}},"required":["id","text","options"]}},` +
 			`"grant":{"type":"string","description":"planque's grant id"},"draft":{"type":"string","description":"KIFF's agent draft id"},` +
