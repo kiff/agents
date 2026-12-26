@@ -2070,7 +2070,8 @@ func TestACheckTheAppRefusedKeepsHowItAnswered(t *testing.T) {
 		t.Fatalf("VendorAnswer = %q", got)
 	}
 	for in, want := range map[string]string{
-		`Stripe refused it (it answered 404): no such charge ch_1`: "404",
+		`Stripe refused it (it answered 404): no such charge ch_1`:                                                           "404",
+		`api.shop.example refused it (403): {"error":{"message":"The provided key does not have the required permissions"}}`: "403",
 		`{"code": 429}`: "429",
 		`{"status": "Permission denied for ana@example.com"}`: "",
 		`the read failed`: "",
@@ -2095,7 +2096,7 @@ func TestACheckTheAppRefusedKeepsHowItAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused := &schedule.CheckError{Reason: schedule.ReasonReadNotMade, Vendor: schedule.VendorAnswer(text),
-		Err: errors.New("lambda: the check's read list_threads wasn't made: forwarded, the app answered 400 FAILED_PRECONDITION")}
+		Err: errors.New("lambda: the app refused the check's read list_threads, and answered 400 FAILED_PRECONDITION")}
 	f.sv.Probe = func(context.Context, string, string, schedule.Check) (string, error) { return "", refused }
 	if err := f.sv.Fire(ctx, "t1", "inbox", time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC)); err == nil {
 		t.Fatal("fire = nil, want the check's error")
