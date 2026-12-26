@@ -48,6 +48,9 @@ type sayPlan struct {
 	// Card one after the other. Without it the run plays the phone, which signs
 	// them at once.
 	Computer bool `json:"computer"`
+	// Stay keeps the person in Coach's chat after their yes, before anything else is asked: what it began is watched to its
+	// end, and held to what the card said of it (say_stay.go).
+	Stay bool `json:"stay"`
 	// Start taps Start on the finished taf's card, before anything is asked of
 	// it. A tap that's refused is made again, on the card as it then reads,
 	// until the taf starts or startWait is over: what it lacked may come.
@@ -131,7 +134,7 @@ func readSayPlan(b []byte) (sayPlan, error) {
 			return p, fmt.Errorf("-say: %q isn't a language's tag, such as de or pt-BR", l)
 		}
 	}
-	if p.FirstTurn && (len(p.Then) > 0 || len(p.Coach) > 0 || p.Start || p.Yes || p.GoOn || p.Answer != "" || p.No != "") {
+	if p.FirstTurn && (len(p.Then) > 0 || len(p.Coach) > 0 || p.Start || p.Stay || p.Yes || p.GoOn || p.Answer != "" || p.No != "") {
 		return p, errors.New("-say: a run that ends at Coach's first answer has nothing after it")
 	}
 	if p.CoachTools && p.Change == "" && len(p.Coach) == 0 {
@@ -972,6 +975,14 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		if err := tapStart(ctx, talk, r.Session, startWait, pollWait(5*time.Second), stdout); err != nil {
 			return err
 		}
+	}
+	if plan.Stay {
+		taf, err := finishedTaf(ctx, talk, r.Session, r.Taf, startWait, pollWait(stayEvery))
+		if err != nil {
+			return errors.Join(kept, err)
+		}
+		// What it began right or wrong, what follows is said all the same.
+		kept = errors.Join(kept, sayStay(ctx, talk, r.Session, len(r.Chat.Said), worksAtSetup(r.Chat.Cards), tafRuns(chat.cloud(), taf), pollWait(stayEvery), stdout, private))
 	}
 	left := int64(maxCost*1e6) - r.Spent
 	if len(plan.Then) > 0 {

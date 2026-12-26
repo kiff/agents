@@ -1,0 +1,115 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"time"
+)
+
+// A person who has said yes stays in the chat: what they approved may begin at once, and come back there by itself. With stay
+// the run does as they do. It says how often the new taf ran by itself and how each run ended, holds that to what its card said,
+// and keeps what Coach told them of it.
+const (
+	// stayMost is the longest a chat is watched after the yes, and stayQuiet how long nothing has to move before it's over.
+	stayMost, stayQuiet = 8 * time.Minute, 2 * time.Minute
+	stayEvery           = 5 * time.Second
+)
+
+// selfRun is one run that a taf's own schedule began, as tafs cloud lists them (GET /v1/tafs/{id}/runs).
+type selfRun struct {
+	Session string `json:"session"`
+	Status  string `json:"status"`
+}
+
+// ended is whether nothing more comes of it by itself.
+func (r selfRun) ended() bool {
+	return slices.Contains([]string{"COMPLETED", "ERROR", "CANCELLED"}, r.Status)
+}
+
+// tafRuns is what the taf's own schedule has begun so far.
+func tafRuns(cloud *client, taf string) func(context.Context) ([]selfRun, error) {
+	return func(ctx context.Context) ([]selfRun, error) {
+		a, err := cloud.Do(ctx, http.MethodGet, "/v1/tafs/"+url.PathEscape(taf)+"/runs", nil)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.Err(); err != nil {
+			return nil, err
+		}
+		var got struct {
+			Runs []selfRun `json:"runs"`
+		}
+		return got.Runs, json.Unmarshal([]byte(a.Raw), &got)
+	}
+}
+
+// worksAtSetup is whether the last card its person approved for a new taf said that it works as soon as it's set up.
+func worksAtSetup(cards []weeklyThreadCard) bool {
+	works := false
+	for _, c := range cards {
+		if _, ok := startOf(c.Card); ok && c.Answered {
+			works = c.Card.AtSetup != nil && c.Card.AtSetup.Runs
+		}
+	}
+	return works
+}
+
+// sayStay watches Coach's chat from the hand-over, said messages in, until nothing has moved for stayQuiet: no run at work, no
+// new one, Coach silent. Where the card said that the taf works at once, it also waits for that run. A taf that ran when its
+// card said nothing of it, didn't when the card did, ran more than once, or didn't come to its end fails the run.
+func sayStay(ctx context.Context, chat weeklyChat, session string, said int, works bool, runs func(context.Context) ([]selfRun, error), wait func(context.Context) error, log, private io.Writer) error {
+	var th weeklyThread
+	var began []selfRun
+	seen, quiet, over := "", 0, false
+	for read := 0; read <= int(stayMost/stayEvery) && !over; read++ {
+		if read > 0 {
+			if err := wait(ctx); err != nil {
+				return err
+			}
+		}
+		var err error
+		if began, err = runs(ctx); err != nil {
+			return fmt.Errorf("reading the taf's own runs: %w", err)
+		}
+		if th, err = chat.Thread(ctx, session); err != nil {
+			return fmt.Errorf("reading Coach's chat after the yes: %w", err)
+		}
+		now := fmt.Sprint(began, len(th.Said), len(th.Cards))
+		if now != seen || th.Working || slices.ContainsFunc(began, func(r selfRun) bool { return !r.ended() }) || works && len(began) == 0 {
+			seen, quiet = now, 0
+			continue
+		}
+		quiet++
+		over = quiet >= int(stayQuiet/stayEvery)
+	}
+	fmt.Fprintf(log, "  after the yes: its taf ran by itself %d time(s)", len(began))
+	for i, r := range began {
+		if i == 0 {
+			fmt.Fprint(log, ":")
+		}
+		fmt.Fprintf(log, " %s", r.Status)
+	}
+	after := th.Said[min(said, len(th.Said)):]
+	fmt.Fprintf(log, "; Coach's chat has %d more message(s)\n", len(after))
+	fmt.Fprintln(private, "after the yes, in the same chat:")
+	for _, l := range after {
+		fmt.Fprintf(private, "  %s: %s\n", l.From, l.Text)
+	}
+	switch {
+	case !over:
+		return errors.New("what the yes began was still going on, or never began, when the run stopped watching")
+	case !works && len(began) > 0:
+		return errors.New("the taf worked by itself after the yes, and its card says that it doesn't")
+	case len(began) > 1:
+		return errors.New("the taf's card says that it works once as soon as it's set up, and it ran more than once")
+	case len(began) == 1 && began[0].Status != "COMPLETED":
+		return fmt.Errorf("the taf's first run ended %s", began[0].Status)
+	}
+	return nil
+}
