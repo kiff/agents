@@ -248,7 +248,8 @@ func rulesHint(grants []tool.GrantTools, cards []contract.Card) string {
 
 // withItsYes is what a new taf's approval says beside its Cards, and what follows it. The owner's yes comes back as "approved"
 // alone, and a draft that's confirmed makes no taf by itself.
-const withItsYes = " A job with a time has it on that approval, once or cron, as its result will: the owner reads it before they sign. " +
+const withItsYes = " A job with a time has it on that approval, once or cron, as its result will, with asked, the owner's own words for it, or suggested where the time is your idea: the owner reads both before they sign. " +
+	"With no time there, it starts nothing by itself, and its result is unscheduled. " +
 	"Once it's approved, show the result with this draft: the taf isn't made before."
 
 // jobHint is what follows a draft that names the taf's connections: one approval, of the draft, agrees to its Cards and

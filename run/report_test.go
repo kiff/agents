@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -302,6 +303,100 @@ func TestARunKIFFHoldsForIsReportedEvenAtNothing(t *testing.T) {
 		}
 		if r.Status = run.Paused; run.Reported(r) {
 			t.Errorf("held %d: reported while it waits for its person", held)
+		}
+	}
+}
+
+// Removing an agent deletes its runs, and its key goes next: what they still owe is said first, once each, an open run's as far
+// as it got. Nothing is said of a run that was told, or of another agent's, and the runs go whatever KIFF answers.
+func TestARemovedAgentsRunsAreCountedFirst(t *testing.T) {
+	ctx, now := context.Background(), time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	for name, down := range map[string]bool{"taken": false, "not taken": true} {
+		t.Run(name, func(t *testing.T) {
+			k := &reports{fail: true}
+			var logged []string
+			runs := run.Reporting{Runs: memory.NewRuns(), Report: k.send, Now: func() time.Time { return now.Add(time.Hour) },
+				Log: func(msg string, err error) { logged = append(logged, msg+": "+err.Error()) }}
+			tries := 0
+			runs.Report = func(ctx context.Context, r run.Run) error { tries++; return k.send(ctx, r) }
+			add := func(agent, session string) run.Run {
+				r := run.New("t1", agent, session, run.ByOwner, "go", now)
+				if err := runs.Create(ctx, r); err != nil {
+					t.Fatal(err)
+				}
+				return moveTo(t, runs, r, now, run.Running, 0)
+			}
+			kept := moveTo(t, runs, add("refunds", "s1"), now, run.Completed, 30_000) // KIFF didn't take it: it waits
+			k.fail = false
+			told := moveTo(t, runs, add("refunds", "s2"), now, run.Completed, 20_000)
+			open := moveTo(t, runs, add("refunds", "s3"), now, run.Paused, 10_000)
+			idle := add("refunds", "s4")
+			other := moveTo(t, runs, add("other", "s5"), now, run.Paused, 5_000)
+			k.got, logged, k.fail, tries = nil, nil, down, 0
+
+			if err := runs.DeleteAgent(ctx, "t1", "refunds"); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range []run.Run{kept, told, open, idle} {
+				if _, err := runs.Get(ctx, "t1", r.ID); !errors.Is(err, run.ErrNotFound) {
+					t.Errorf("%s stays: %v", r.Session, err)
+				}
+			}
+			if _, err := runs.Get(ctx, "t1", other.ID); err != nil {
+				t.Errorf("another agent's run went too: %v", err)
+			}
+			got := map[string]run.Run{}
+			for _, r := range k.sent() {
+				got[r.ID] = r
+			}
+			if down {
+				if len(logged) != 1 || !strings.HasPrefix(logged[0], run.UsageGivenUp+": its agent is removed, 2 of 2: ") || tries != 1 {
+					t.Errorf("logged %q", logged)
+				}
+				return
+			}
+			if len(k.sent()) != 2 || got[kept.ID].Status != run.Completed || got[kept.ID].Cost != 30_000 || got[open.ID].Status != run.Cancelled ||
+				got[open.ID].Cost != 10_000 || !got[open.ID].Ended.Equal(now.Add(time.Hour)) || len(logged) != 0 {
+				t.Errorf("sent %+v, logged %q", k.sent(), logged)
+			}
+		})
+	}
+}
+
+// refusal is KIFF answering a report with a status.
+type refusal int
+
+func (r refusal) Error() string       { return "words that no log line carries" }
+func (r refusal) HTTPStatusCode() int { return int(r) }
+
+// A report that KIFF refuses for itself ends no other: the rest are still sent, and one line counts it.
+func TestAReportRefusedAtARemovalEndsNoOther(t *testing.T) {
+	ctx, now := context.Background(), time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	for status, want := range map[int]struct {
+		sent int
+		line string
+	}{http.StatusBadRequest: {2, "1 of 3"}, http.StatusTooManyRequests: {0, "3 of 3"}, http.StatusBadGateway: {0, "3 of 3"}} {
+		var logged []string
+		tries, sent := 0, 0
+		runs := run.Reporting{Runs: memory.NewRuns(), Log: func(msg string, _ error) { logged = append(logged, msg) }, Report: func(context.Context, run.Run) error {
+			if tries++; tries == 1 {
+				return refusal(status)
+			}
+			sent++
+			return nil
+		}}
+		for _, s := range []string{"s1", "s2", "s3"} {
+			r := run.New("t1", "refunds", s, run.ByOwner, "go", now)
+			if err := runs.Create(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			moveTo(t, runs, moveTo(t, runs, r, now, run.Running, 0), now, run.Paused, 10_000)
+		}
+		if err := runs.DeleteAgent(ctx, "t1", "refunds"); err != nil {
+			t.Fatal(err)
+		}
+		if sent != want.sent || !slices.Equal(logged, []string{run.UsageGivenUp + ": its agent is removed, " + want.line}) {
+			t.Errorf("%d: sent %d, logged %q", status, sent, logged)
 		}
 	}
 }
