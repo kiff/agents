@@ -15,7 +15,7 @@ import (
 // shape is checked here.
 
 // Purchase is what a checkout pay's rule says may be bought: the currency, how it's paid, in the owner's order, and the
-// kinds of shop. Where it's delivered is never here: it's the notice's own (Component.DeliverTo), or the owner's one saved address,
+// kinds of shop. How it's paid is put on by inItsWays. Where it's delivered is never here: it's the notice's own (Component.DeliverTo), or the owner's one saved address,
 // and goes to KIFF from their own session either way.
 type Purchase struct {
 	Currency   string   `json:"currency"`
@@ -102,6 +102,30 @@ func inUnits(rules []Rule) error {
 	return nil
 }
 
+// toolPays is how each of planque's pay tools pays, of KIFF's ways, and the one place that says it: a tool that learns another way
+// gets it here. Its one entry is the hosted browser's, which enters a card made for the order on the shop's page.
+var toolPays = map[string][]string{"browse_pay": {"card_on_page"}}
+
+// inItsWays puts on each purchase how it's paid. Where its tool has one way there's nothing to choose, and what the agent wrote
+// isn't read. Where it has more, the owner chooses, and a rule without their choice isn't kept.
+func inItsWays(rules []Rule) error {
+	for i, r := range rules {
+		if r.Purchase == nil {
+			continue
+		}
+		can := toolPays[checkoutPay.ReplaceAllString(foldRuleTool(r.Tool), "browse_pay")]
+		switch {
+		case len(can) == 0:
+			return fmt.Errorf("rule %d (%s): no way to pay is known for this tool, so it can't be on the taf's rules yet: show them without it, and tell the owner that the taf stops at the checkout and they pay", i+1, r.Tool)
+		case len(can) == 1:
+			r.Purchase.Ways = slices.Clone(can)
+		case len(r.Purchase.Ways) == 0 || slices.ContainsFunc(r.Purchase.Ways, func(w string) bool { return !slices.Contains(can, w) }):
+			return fmt.Errorf("rule %d (%s): how it's paid is the owner's choice, of %s: ask them which, and put it in the purchase's ways", i+1, r.Tool, strings.Join(can, ", "))
+		}
+	}
+	return nil
+}
+
 // amountsNotUnits refuses a notice whose agent wrote what a checkout pay may cost as most: nothing says which unit it was in.
 func amountsNotUnits(input json.RawMessage) error {
 	var c struct {
@@ -142,7 +166,7 @@ func checkCardRules(rules []Rule) error {
 		case r.Over != "" || r.Title != "" || r.Currency != "" || r.Ways != nil || r.DeliverTo != nil:
 			return fmt.Errorf("%s: a rule has tool, each_call and limits, and for a checkout pay purchase; over, title, currency, ways and deliver_to are no part of it. A limit has its own past and currency; deliver_to stands beside rules, on the notice itself", at)
 		case checkoutPay.MatchString(foldRuleTool(r.Tool)) != (r.Purchase != nil):
-			return fmt.Errorf("%s: purchase {currency, ways, categories} goes on a checkout pay's rule (browse_pay), and on no other", at)
+			return fmt.Errorf("%s: purchase {currency, categories} goes on a checkout pay's rule (browse_pay), and on no other", at)
 		case len([]rune(r.Asked)) > MaxText:
 			return fmt.Errorf("%s: asked is the few words of the owner's this tool is for", at)
 		}
@@ -154,8 +178,6 @@ func checkCardRules(rules []Rule) error {
 					"window each with past asks, and a total with past asks (rolling_30d is a month). With one of them missing, or a total they never want passed, each_call is asks: say in text that it asks before each purchase", at)
 			case !currencyCode.MatchString(p.Currency) || len(p.Categories) == 0:
 				return fmt.Errorf("%s: purchase has the currency (EUR) and 1 or more categories, as the card issuer names them", at)
-			case slices.ContainsFunc(p.Ways, func(w string) bool { return !slices.Contains(PayWays, w) }):
-				return fmt.Errorf("%s: ways are the ones the owner agreed to, in their order, of %s", at, strings.Join(PayWays, ", "))
 			}
 		}
 		for j, l := range r.Limits {
