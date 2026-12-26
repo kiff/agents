@@ -38,10 +38,9 @@ const (
 	MaxOptions = 4
 	MaxTools   = 20
 	// A questions card asks 1 to MaxQuestions questions at once, each with
-	// 1 to MaxQuestionOptions options (kiff/tafs#138 item 57). One option is a
-	// choice too: every app adds "Something else…" with the owner's own words
-	// under each question, so "My existing sheet" alone is answered with its
-	// link typed in.
+	// up to MaxQuestionOptions options (kiff/tafs#138 item 57). Every app adds
+	// "Something else…" under each question, for the owner's own words, so one
+	// whose answer only they can type (an address) has none.
 	MaxQuestions       = 4
 	MaxQuestionOptions = 5
 )
@@ -133,7 +132,8 @@ type Question struct {
 func forApps(qs []Question) []Question {
 	out := slices.Clone(qs)
 	for i := range out {
-		out[i].Tools, out[i].Options = nil, slices.Clone(out[i].Options)
+		// A list, also with nothing in it: an app doesn't read a question that has none.
+		out[i].Tools, out[i].Options = nil, append([]Option{}, out[i].Options...)
 		for j := range out[i].Options {
 			out[i].Options[j].EachCall = ""
 		}
@@ -644,7 +644,7 @@ func (t Tool) Spec() model.ToolSpec {
 		Description: "Show the owner a component in the chat; the app draws it. Showing an id again replaces that component in place (to advance steps). " +
 			"steps {title, steps:[{label, status: pending|active|done|failed|skipped, call?}]}, where call names the tool a step waits on, and the step is done only once that call went through; notice {tone: info|success|warning|error, title?, text}, " + rulesNoticeSpec +
 			"confirm {text, options:[{value, label}], 2 to 4}: the owner's choice comes back as their next message, \"[confirm <id>] <value>\"; " +
-			"questions {text, questions:[{id, text, options:[{value, label, description?}], 1 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: several questions the owner answers together, when none depends on another's answer. Ask only what their words leave open and the job can't be done without: what they said they give with each request is settled, and how they come to it is theirs; " +
+			"questions {text, questions:[{id, text, options:[{value, label, description?}], 0 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: what you ask the owner, one question or several, answered together, when none depends on another's answer. What only they can type, such as an address, is a question here too, with options [], and never asked for in a message. Ask only what their words leave open and the job can't be done without: what they said they give with each request is settled, and how they come to it is theirs; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
 			"[questions <id>] then a JSON object from each question's id to {value}, {values} (multi) or {own} (the owner's own words); " +
 			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will; " +
@@ -691,7 +691,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"call":{"type":"string","description":"the tool the step waits on, by name: done only once that call went through"}},"required":["label","status"]}},` +
 			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"}},"required":["value","label"]}},` +
 			`"questions":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"},"multi":{"type":"boolean"},` +
-			`"options":{"type":"array","description":"each one a whole answer. The app adds Something else… under them, the only one with a box to type in: an option that says they'll type it opens none and comes back with nothing, so where they have to type, say so in the question","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"},` +
+			`"options":{"type":"array","description":"each one a whole answer, and [] where there is none to offer. The app adds Something else… under each question, the only one with a box to type in: an option that says they'll type it opens none and comes back with nothing","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"},` +
 			`"each_call":{"type":"string","enum":["runs","asks"],"description":"beside the question's tools: what this option means for them"}},"required":["value","label"]}},` +
 			`"note":{"type":"string"},"tools":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string"},"description":"only where it asks whether tools ask the owner before each call: planque's names for them. Each option then says each_call, and both ways are offered. A pick there is the owner's own choice for those tools, and on no other card is it one"}},"required":["id","text","options"]}},` +
 			`"grant":{"type":"string","description":"planque's grant id"},"draft":{"type":"string","description":"KIFF's agent draft id"},` +
@@ -1090,8 +1090,8 @@ func (c Component) check() error {
 			if err := text("a question's note", q.Note, false, MaxLabel); err != nil {
 				return err
 			}
-			if len(q.Options) < 1 || len(q.Options) > MaxQuestionOptions {
-				return fmt.Errorf("question %s has 1 to %d options (the app adds Something else… with the owner's own words)", q.ID, MaxQuestionOptions)
+			if len(q.Options) > MaxQuestionOptions {
+				return fmt.Errorf("question %s has at most %d options (the app adds Something else… with the owner's own words)", q.ID, MaxQuestionOptions)
 			}
 			if err := checkOptions(q.Options, true); err != nil {
 				return fmt.Errorf("question %s: %w", q.ID, err)
