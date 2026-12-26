@@ -52,9 +52,9 @@ func TestEveryComponentIsShown(t *testing.T) {
 		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","hands_off":["taf_billing-1"]}`,
 		// 23 Dec: a taf as the person names it, in their words; tafs cloud finds the one it is.
 		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","hands_off":["Factures du mois","taf_billing-1"]}`,
-		// When the new taf works, as its result will say it: one date, or a time that comes back.
-		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","once":"2027-01-14T09:00"}`,
-		`{"type":"approval","id":"desk-setup","draft":"draft_11","hands_off":["taf_billing-1"],"cron":"0 9 * * 1-5"}`,
+		// When the new taf works, as its result will say it: one date, or a time that comes back. And whose idea that was.
+		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","once":"2027-01-14T09:00","asked":"on 14 January at 9"}`,
+		`{"type":"approval","id":"desk-setup","draft":"draft_11","hands_off":["taf_billing-1"],"cron":"0 9 * * 1-5","suggested":true}`,
 		`{"type":"sign_in","id":"connect-stripe","grant":"grt_AbC-1","service":"mcp.stripe.com"}`,
 		// The card's own words, in the owner's language (kiff/tafs#75).
 		`{"type":"sign_in","id":"entrar","grant":"grt_AbC-1","service":"mcp.stripe.com","title":"Inicia sesión en Stripe","text":"Se abre la página de Stripe.","yes":"Abrir","no":"Ahora no"}`,
@@ -97,6 +97,17 @@ func TestEveryComponentIsShown(t *testing.T) {
 // they answer, the service for its hand-over, and nothing for a card the run
 // goes on past (steps, notice, knob). The agent can't write it (kiff/tafs: the
 // apps and tafs cloud kept lists of their own, which drifted).
+// An approval that waited while whose idea its time was began to be asked is answered as it was shown.
+func TestAnApprovalShownBeforeItsTimeSaidWhoseIsStillAnswered(t *testing.T) {
+	c, err := show.Parse(json.RawMessage(`{"type":"approval","id":"desk-setup","draft":"draft_11","cron":"0 9 * * 1-5"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := show.Answer(c, json.RawMessage(`"approved"`)); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestACardSaysWhoItsRunWaitsOn(t *testing.T) {
 	r := call(t, `{"type":"drive","id":"d1","text":"Show where Refunds' daily limit is set"}`)
 	if r.IsError || !strings.Contains(string(r.Component), `"waits":"owner"`) {
@@ -144,6 +155,14 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"approval","id":"a","draft":"d1","once":"14 January at 9"}`:                        "the day and hour of a job for one date",
 		`{"type":"approval","id":"a","draft":"d1","cron":"every weekday at 9"}`:                     "five POSIX cron fields",
 		`{"type":"notice","id":"a","tone":"info","text":"x","once":"2027-01-14T09:00"}`:             `has no field "once"`,
+		// A time says whose idea it was, one or the other, and nothing says it of an approval with no time.
+		`{"type":"approval","id":"a","draft":"d1","once":"2027-01-14T09:00"}`:                                       "has to say whose idea that was",
+		`{"type":"approval","id":"a","draft":"d1","cron":"0 9 * * 1-5"}`:                                            "leave once and cron out",
+		`{"type":"approval","id":"a","draft":"d1","cron":"0 9 * * 1-5","asked":"  "}`:                               "has to say whose idea that was",
+		`{"type":"approval","id":"a","draft":"d1","cron":"0 9 * * 1-5","asked":"at 9","suggested":true}`:            "one or the other",
+		`{"type":"approval","id":"a","draft":"d1","asked":"at 9"}`:                                                  "an approval with no time has neither",
+		`{"type":"approval","id":"a","draft":"d1","suggested":true}`:                                                "an approval with no time has neither",
+		`{"type":"approval","id":"a","draft":"d1","cron":"0 9 * * 1-5","asked":"` + strings.Repeat("é", 121) + `"}`: "at most 120 characters",
 		// The Card's approval alone still names its grant (a setup lost a round leaving it out, 14 Nov): only a taf with no
 		// app names its draft alone, and an approval naming neither is refused.
 		`{"type":"approval","id":"a"}`:                                                                                     "the Card's alone too",

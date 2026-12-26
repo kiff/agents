@@ -1740,3 +1740,29 @@ func TestWhatStandsAboveACardsYesIsOnThePage(t *testing.T) {
 		t.Errorf("the page says %q, want %q", w.String(), want)
 	}
 }
+
+// A start that nobody was asked about is read on the private page: what the approval says of it, whose idea it was, the
+// words above the yes, and its silence.
+func TestWriteChatSaysWhenAnApprovalsTafStarts(t *testing.T) {
+	for card, want := range map[string]string{
+		`{"type":"approval","draft":"d1","cron":"0 9 * * 1-5","suggested":true,"signs":{"card":true,"words":"Coach's suggestion: Weekdays at 09:00."}}`: "it starts by itself: 0 9 * * 1-5, Coach's idea\n    above its yes: Coach's suggestion: Weekdays at 09:00.\n",
+		`{"type":"approval","draft":"d1","once":"2027-01-14T09:00"}`:                                                                                    "it starts by itself: 2027-01-14T09:00\n",
+		`{"type":"approval","draft":"d1"}`: "it starts by itself: never\n",
+	} {
+		var c component
+		if err := json.Unmarshal([]byte(card), &c); err != nil {
+			t.Fatal(err)
+		}
+		var w strings.Builder
+		writeChat(&w, weeklyThread{Cards: []weeklyThreadCard{{Card: c}}})
+		if !strings.Contains(w.String(), want) {
+			t.Errorf("%s:\n%s", card, w.String())
+		}
+	}
+	// A connection's own approval has no taf to start.
+	var w strings.Builder
+	writeChat(&w, weeklyThread{Cards: []weeklyThreadCard{{Card: component{Type: "approval", Grant: "g1"}}}})
+	if strings.Contains(w.String(), "starts by itself") {
+		t.Error(w.String())
+	}
+}
