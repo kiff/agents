@@ -175,7 +175,7 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"sign_in","id":"a","grant":"grt_1","service":"x.test","yes":"` + strings.Repeat("y", 41) + `"}`:           "yes is 41 characters",
 		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"yes":"Y"}`: `has no field "yes"`,
 		// Rules on a confirm say where they go, so one retry fixes it (Eval 19, intros: refused 3 times).
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Agree"},{"value":"n","label":"N"}],"rules":[{"tool":"t","over":"ask"}]}`: `on a notice of their own (type notice, with rules), then the approval of their Cards`,
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Agree"},{"value":"n","label":"N"}],"rules":[{"tool":"t","each_call":"asks"}]}`: `on a notice of their own (type notice, with rules), then the approval of their Cards`,
 		// An Agree that names no rules notice agrees to nothing the owner can read: every app draws it as "the rules didn't
 		// come through", so it's refused here and Coach shows the notice with its rules and a confirm that names it.
 		`{"type":"confirm","id":"a","text":"Agree?","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change"}]}`: `the approval of their Cards agrees to rules`,
@@ -407,24 +407,19 @@ func TestATafShowsOnlyItsOwnCards(t *testing.T) {
 	}
 }
 
-// A rules notice carries, beside its words, what the owner agrees to for each
-// tool (over) and its figures (limits); the confirm that agrees names it and
-// has the agree option. Both come back from Parse as shown, figures included,
-// 0 among them: tafs cloud checks the draft's Cards against them at Approve.
+// A rules notice carries, beside its words, what each call of a tool does and its figures, and they come back from Parse as
+// shown: tafs cloud checks the draft's Cards against them at Approve. A confirm shown before the approval alone agreed names it.
 func TestARulesNoticeAndItsAgreementAreShown(t *testing.T) {
 	notice := `{"type":"notice","id":"rules","tone":"info","text":"Refunds up to €5 each, €50 a day; past that, I stop.",` +
-		`"rules":[{"tool":"refund_charge","over":"refuse","limits":[{"quantity":"sum(amount)","window":"call","limit":500},` +
-		`{"quantity":"sum(amount)","window":"calendar_day","limit":9007199254740991},{"quantity":"count","window":"calendar_day","limit":0}]},` +
-		`{"tool":"send_reply","over":"ask"}]}`
+		`"rules":[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)","most":500,"currency":"EUR","past":"asks","window":"each"},` +
+		`{"of":"sum(amount)","most":9007199254740991,"currency":"EUR","past":"refused","window":"calendar_day"}]},` +
+		`{"tool":"send_reply","each_call":"asks"}]}`
 	c, err := show.Parse(json.RawMessage(notice))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Rules) != 2 || c.Rules[0].Over != "refuse" || len(c.Rules[0].Limits) != 3 || *c.Rules[0].Limits[2].Limit != 0 || c.Rules[1].Limits != nil {
-		t.Fatalf("rules: %+v", c.Rules)
-	}
 	b, _ := json.Marshal(c)
-	if !strings.Contains(string(b), `{"quantity":"count","window":"calendar_day","limit":0}`) || !strings.Contains(string(b), `{"tool":"send_reply","over":"ask"}`) {
+	if _, rules, _ := strings.Cut(notice, `"rules":`); !strings.Contains(string(b), `"rules":`+strings.TrimSuffix(rules, "}")) {
 		t.Fatalf("recorded: %s", b)
 	}
 	agree := `{"type":"confirm","id":"agree-rules","text":"Agree to these rules?","agrees":"rules","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change something"}]}`
@@ -438,72 +433,32 @@ func TestARulesNoticeAndItsAgreementAreShown(t *testing.T) {
 	}
 }
 
-// A total for each item ("one invoice per order, ever") is a figure the owner
-// agrees like the others: its per and its window as on the Card's aggregate,
-// beside the day's total on the same quantity.
-func TestARuleNamesATotalForEachItem(t *testing.T) {
-	notice := `{"type":"notice","id":"rules","tone":"info","text":"One invoice per order, ever, and 20 a day.",` +
-		`"rules":[{"tool":"create_invoice","over":"refuse","limits":[{"quantity":"count","window":"lifetime","per":"order_id","limit":1},` +
-		`{"quantity":"count","window":"calendar_day","limit":20}]}]}`
-	c, err := show.Parse(json.RawMessage(notice))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if l := c.Rules[0].Limits; len(l) != 2 || l[0].Per != "order_id" || l[0].Window != "lifetime" || l[1].Per != "" {
-		t.Fatalf("limits: %+v", l)
-	}
-	b, _ := json.Marshal(c)
-	if !strings.Contains(string(b), `"per":"order_id"`) || strings.Count(string(b), `"per"`) != 1 {
-		t.Fatalf("recorded: %s", b)
-	}
-}
-
 func TestRulesThatDoNotFitAreRefused(t *testing.T) {
 	notice := func(rules string) string {
 		return `{"type":"notice","id":"rules","tone":"info","text":"x","rules":` + rules + `}`
 	}
-	limit := func(q, w, l string) string {
-		return `{"tool":"refund_charge","over":"refuse","limits":[{"quantity":"` + q + `","window":"` + w + `"` + l + `}]}`
+	limit := func(l string) string {
+		return notice(`[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"count","past":"asks",` + l + `}]}]`)
 	}
 	many := make([]string, show.MaxRules+1)
 	for i := range many {
-		many[i] = fmt.Sprintf(`{"tool":"t%d","over":"ask"}`, i)
+		many[i] = fmt.Sprintf(`{"tool":"t%d","each_call":"asks"}`, i)
 	}
-	five := `{"tool":"refund_charge","over":"refuse","limits":[` + strings.Repeat(`{"quantity":"count","window":"call","limit":1},`, 4) + `{"quantity":"count","window":"call","limit":1}]}`
 	for in, want := range map[string]string{
-		notice(`[{"tool":"","over":"ask"}]`):                                                  "tool is required",
-		notice(`[{"tool":"` + strings.Repeat("t", 129) + `","over":"ask"}]`):                  "at most 128",
-		notice(`[{"tool":"send_reply","over":"ask"},{"tool":" Send_Reply","over":"refuse"}]`): "one rule per tool",
-		notice(`[{"tool":"send_reply","over":"maybe"}]`):                                      "over is ask or refuse",
-		notice(`[{"tool":"send_reply"}]`):                                                     "over is ask or refuse",
-		notice(`[` + strings.Join(many, ",") + `]`):                                           "at most 64 rules",
-		notice(`[` + five + `]`):                                                              "at most 4 limits",
-		notice(`[` + limit("max(amount)", "call", `,"limit":1`) + `]`):                        "count or sum(<arg>)",
-		notice(`[` + limit("sum()", "call", `,"limit":1`) + `]`):                              "count or sum(<arg>)",
-		notice(`[` + limit("count", "calendar_month", `,"limit":1`) + `]`):                    "window is call, or the Card's aggregate's",
-		notice(`[` + limit("count", "call", `,"limit":1,"per":"order_id"`) + `]`):             "the window of the Card's aggregate",
-		notice(`[` + limit("count", "lifetime", `,"limit":1,"per":"order id"`) + `]`):         "per is the argument",
-		notice(`[{"tool":"t","over":"refuse","limits":[{"quantity":"count","window":"lifetime","per":"order_id","limit":1},{"quantity":"count","window":"lifetime","per":"order_id","limit":2}]}]`): "one figure each",
-		notice(`[` + limit("count", "calendar_day", `,"limit":1,"over":"maybe"`) + `]`):                                                                                                             "over is ask or refuse, or left out",
-		notice(`[` + limit("count", "calendar_day", `,"limit":1,"over":"Ask"`) + `]`):                                                                                                               "over is ask or refuse, or left out",
-		notice(`[` + limit("count", "calendar_day", ``) + `]`):                                                                                                                                      "limit is required",
-		notice(`[` + limit("count", "calendar_day", `,"limit":-1`) + `]`):                                                                                                                           "0 or more",
-		notice(`[` + limit("count", "calendar_day", `,"limit":1.5`) + `]`):                                                                                                                          "wrong shape",
-		notice(`[` + limit("sum(amount)", "call", `,"limit":9007199254740992`) + `]`):                                                                                                               "larger than a Card takes",
-		notice(`[{"tool":"send_reply","over":"ask","limits":[]}]`):                                                                                                                                  "at least one limit",
-		notice(`[{"tool":"refund_charge","over":"refuse","limits":[{"quantity":"sum(amount)","window":"call","limit":500},{"quantity":"sum(amount)","window":"call","limit":100}]}]`):               "one figure each",
-		notice(`[{"tool":"send_reply","over":"ask","per":"day"}]`):                                                                                                                                  "unknown",
-		notice(`[{"tool":"send_reply","over":"ask","title":"` + strings.Repeat("r", 81) + `"}]`):                                                                                                    "at most 80",
-		notice(`[{"tool":"send_reply","over":"ask","title":"replies\nto customers"}]`):                                                                                                              "one line",
-		notice(`[` + limit("sum(amount)", "call", `,"limit":500`)[:len(limit("sum(amount)", "call", `,"limit":500`))-1] + `,"currency":"eur"}]`):                                                    "ISO 4217",
-		notice(`[{"tool":"send_reply","over":"ask","currency":"EUR","limits":[{"quantity":"count","window":"call","limit":1}]}]`):                                                                   "a sum(<arg>) limit",
-		notice(`[{"tool":"send_reply","over":"ask","currency":"EUR"}]`):                                                                                                                             "a sum(<arg>) limit",
-		notice(`[` + limit("count", "calendar_day", `,"limit":3,"per_label":"customer"`) + `]`):                                                                                                     "leave it out without per",
-		notice(`[` + limit("count", "lifetime", `,"limit":1,"per":"order_id","per_label":"2 orders"`) + `]`):                                                                                        "with no figure",
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"agrees":"rules"}`:                                                                   `value "agree"`,
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Y"},{"value":"n","label":"N"}],"agrees":"Rules Notice"}`:                                                        "by its id",
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"rules":[]}`:                                                                         `has no field "rules"`,
-		`{"type":"notice","id":"a","tone":"info","text":"x","agrees":"rules"}`:                                                                                                                      `has no field "agrees"`,
+		notice(`[{"tool":"","each_call":"asks"}]`):                                 "tool is planque's name",
+		notice(`[{"tool":" send_reply","each_call":"asks"}]`):                      "tool is planque's name",
+		notice(`[{"tool":"` + strings.Repeat("t", 129) + `","each_call":"asks"}]`): "at most 128",
+		notice(`[` + strings.Join(many, ",") + `]`):                                "at most 64 rules",
+		limit(`"most":1,"window":"calendar_month"`):                                "window is each",
+		limit(`"most":1,"window":"lifetime","per":"order id"`):                     "per is the argument",
+		limit(`"window":"lifetime"`):                                               "most is the limit's figure",
+		limit(`"most":-1,"window":"lifetime"`):                                     "most is the limit's figure",
+		limit(`"most":9007199254740992,"window":"lifetime"`):                       "most is the limit's figure",
+		limit(`"most":1.5,"window":"lifetime"`):                                    "a whole number above 0",
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"agrees":"rules"}`:            `value "agree"`,
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"agree","label":"Y"},{"value":"n","label":"N"}],"agrees":"Rules Notice"}`: "by its id",
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"n","label":"N"}],"rules":[]}`:                  `has no field "rules"`,
+		`{"type":"notice","id":"a","tone":"info","text":"x","agrees":"rules"}`:                                                               `has no field "agrees"`,
 	} {
 		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in, err, want)
@@ -524,7 +479,7 @@ func TestTheLargestLimitIsNotInTheSpec(t *testing.T) {
 
 // A refused limit names no figure either: Coach reads the refusal.
 func TestARefusedLimitNamesNoFigure(t *testing.T) {
-	in := `{"type":"notice","id":"rules","tone":"info","text":"x","rules":[{"tool":"refund_charge","over":"refuse","limits":[{"quantity":"sum(amount)","window":"call","limit":9007199254740992}]}]}`
+	in := `{"type":"notice","id":"rules","tone":"info","text":"x","rules":[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)","most":9007199254740992,"currency":"EUR","window":"each","past":"asks"}]}]}`
 	_, err := show.Parse(json.RawMessage(in))
 	if err == nil {
 		t.Fatal("accepted a limit past 2^53-1")
@@ -533,26 +488,6 @@ func TestARefusedLimitNamesNoFigure(t *testing.T) {
 		if strings.Contains(err.Error(), n) {
 			t.Fatalf("the refusal says %s: %v", n, err)
 		}
-	}
-}
-
-// Each limit may say what happens past it, where the owner agreed otherwise
-// than the rule's over: ask past €5 a refund, refuse past €50 a day (Eval 16).
-// A limit that doesn't say keeps the rule's; both come back as shown.
-func TestALimitSaysItsOwnOver(t *testing.T) {
-	in := `{"type":"notice","id":"refunds-rules","tone":"info","text":"A refund over €5 waits for you; at most €50 a day, then refused.",` +
-		`"rules":[{"tool":"create_refund","over":"refuse","limits":[{"quantity":"sum(amount)","window":"call","limit":500,"over":"ask"},` +
-		`{"quantity":"sum(amount)","window":"calendar_day","limit":5000}]}]}`
-	c, err := show.Parse(json.RawMessage(in))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if l := c.Rules[0].Limits; l[0].Over != "ask" || l[1].Over != "" || c.Rules[0].Over != "refuse" {
-		t.Fatalf("limits: %+v", l)
-	}
-	b, _ := json.Marshal(c)
-	if !strings.Contains(string(b), `"limit":500,"over":"ask"}`) || !strings.Contains(string(b), `"limit":5000}`) {
-		t.Fatalf("recorded: %s", b)
 	}
 }
 
@@ -615,34 +550,6 @@ func TestAQuestionThatIsOnlyTypedNeedsNoChoice(t *testing.T) {
 			t.Fatalf("%s: a choice that the question never offered was taken", name)
 		}
 	}
-}
-
-// A rule may name its tool and its currency, and a total for each item what it
-// counts, in the notice's own words: for the lines tafs cloud writes from the
-// figures. All three come back as shown, and a rule without them is as before.
-func TestARuleNamesItsToolAndCurrency(t *testing.T) {
-	in := `{"type":"notice","id":"rules","tone":"info","text":"x","rules":[` +
-		`{"tool":"create_refund","over":"refuse","title":"refunds","currency":"EUR","limits":[{"quantity":"sum(amount)","window":"calendar_day","limit":5000}]},` +
-		`{"tool":"send_reply","over":"ask","title":"replies to customers","limits":[{"quantity":"count","window":"lifetime","limit":3,"per":"customer_id","per_label":"customer"}]},` +
-		`{"tool":"list_charges","over":"ask"}]}`
-	c, err := show.Parse(json.RawMessage(in))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := c.Rules
-	if r[0].Title != "refunds" || r[0].Currency != "EUR" || r[1].Title != "replies to customers" || r[1].Limits[0].PerLabel != "customer" || r[2].Title != "" || r[2].Currency != "" {
-		t.Fatalf("rules: %+v", r)
-	}
-	b, _ := json.Marshal(c)
-	for _, want := range []string{`"title":"refunds"`, `"currency":"EUR"`, `"per_label":"customer"`} {
-		if !strings.Contains(string(b), want) {
-			t.Fatalf("recorded without %s: %s", want, b)
-		}
-	}
-	if strings.Count(string(b), `"title"`) != 2 || strings.Count(string(b), `"currency"`) != 1 {
-		t.Fatalf("a rule without them gained them: %s", b)
-	}
-
 }
 
 // A change that names an hour hands it over as a value: said in its note alone,

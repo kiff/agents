@@ -14,7 +14,7 @@ import (
 // both as they were shown, each for the browser's own tool.
 func TestAPurchaseAndItsPageToolReachKIFFAsShown(t *testing.T) {
 	const pages = `{"tool":"browse_act","each_call":"runs"}`
-	const buys = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","ways":["card_on_page"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","amount":"100","currency":"EUR","window":"rolling_7d","past":"asks"}]}`
+	const buys = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","ways":["card_on_page"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","most":30,"currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","most":100,"currency":"EUR","window":"rolling_7d","past":"asks"}]}`
 	shown, err := show.New().Call(context.Background(), json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","text":"It buys books.","rules":[`+pages+`,`+buys+`]}`))
 	if err != nil || shown.IsError {
 		t.Fatalf("shown: %v %s", err, shown.Text)
@@ -51,7 +51,7 @@ func TestAPurchaseAndItsPageToolReachKIFFAsShown(t *testing.T) {
 // The reads of a shop's pages run beside a purchase that does, and KIFF is sent each as it was shown. One that its owner asked
 // to be asked before asks, with their words on it: more careful stays theirs to choose.
 func TestAShopsReadsReachKIFFAsShown(t *testing.T) {
-	const buys = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","amount":"100","currency":"EUR","window":"rolling_7d","past":"asks"}]}`
+	const buys = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":30,"currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","most":100,"currency":"EUR","window":"rolling_7d","past":"asks"}]}`
 	const reads = `{"tool":"browse_open","each_call":"runs"},{"tool":"browse_checkout","each_call":"asks","asked":"ask me before the checkout"}`
 	shown, err := show.New().Call(context.Background(), json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","text":"It buys books.","rules":[`+reads+`,`+buys+`]}`))
 	if err != nil || shown.IsError {
@@ -84,7 +84,7 @@ func TestAShopsReadsReachKIFFAsShown(t *testing.T) {
 // chose that: by words they typed, or by a choice they picked on a question that named it and offered both ways. Any other is refused by its name, before KIFF is
 // asked, and never turned into one that runs. A purchase that asks, another connection's rules and what runs are as written.
 func TestARuleNobodyChoseDoesntStopAPurchaseThatRuns(t *testing.T) {
-	const pays = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"}]}`
+	const pays = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":30,"currency":"EUR","window":"each","past":"asks"}]}`
 	const typed = "Buy my books, up to 30 euros by yourself. Ask me before you open a page."
 	browser := func(id, title, end string) tool.GrantTools {
 		g := tool.GrantTools{ID: id, Vendor: "Browser", Title: title, Status: "connected"}

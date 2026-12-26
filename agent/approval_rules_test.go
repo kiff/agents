@@ -18,7 +18,7 @@ const (
 	approveAgain   = `{"type":"approval","id":"a2","grant":"grt_1","draft":"drf_2"}`
 	approveConnect = `{"type":"approval","id":"a1","grant":"grt_1"}`
 	approveNoApp   = `{"type":"approval","id":"a1","draft":"drf_1"}`
-	refusedOther   = `{"type":"notice","id":"n2","tone":"loud","text":"Up to 90 a call","rules":[{"tool":"take_payment","over":"ask"}]}`
+	refusedOther   = `{"type":"notice","id":"n2","tone":"loud","text":"Up to 90 a call","rules":[{"tool":"take_payment","each_call":"asks"}]}`
 )
 
 // An approval of a taf's Cards is drawn only where tafs cloud would take its

@@ -691,8 +691,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"limits":{"type":"array","minItems":1,"maxItems":` + strconv.Itoa(MaxRuleLimits) + `,"description":"only figures the owner gave or said yes to: none is needed, and a job is never held up for a number","items":{"type":"object","properties":{` +
 			`"asked":{"type":"string","maxLength":120,"description":"where the owner gave this limit, in figures or in words (never more than 200 a day; three times a week, then stop): the words they gave it in, copied exactly as they typed them in this chat. Written first, and past goes by them. They read them beside the limit before they sign. Never on a limit you proposed: with suggested it's left out"},` +
 			`"of":{"type":"string","description":"count, or sum(<the tool's own argument>) such as sum(amount); sum(total) for a checkout pay"},` +
-			`"most":{"type":"integer","minimum":1,"description":"in the argument's own units, as the call sends it: with amount_scale 2, 50.00 is 5000; with scale 0, 50. Every limit has it but what a checkout pay may cost, which has amount"},` +
-			`"amount":{"type":"string","description":"what a checkout pay may cost (sum(total)), in place of most: the amount as the owner would write it, in digits, 30 for 30 euros and 30.50 for 30 euros 50. KIFF's units are worked out from it"},` +
+			`"most":{"type":"number","exclusiveMinimum":0,"description":"the figure, on every limit. In the argument's own units, as the call sends it, and whole: with amount_scale 2, 50.00 is 5000; with scale 0, 50. What a checkout pay may cost (sum(total)) is the one that isn't in units: there it's the amount as the owner would write it, 30 for 30 euros and 30.50 for 30 euros 50"},` +
 			`"currency":{"type":"string","description":"of a sum, always: the ISO 4217 code of the tool's amount (EUR), or none for a sum that isn't money"},` +
 			`"window":{"type":"string","enum":["each","calendar_day","rolling_1h","rolling_24h","rolling_7d","lifetime","rolling_30d"],"description":"each: one call. Else a total: rolling_7d is a week (any 7 days), lifetime is in all, rolling_30d is a month (any 30 days), for a checkout pay alone"},` +
 			`"past":{"type":"string","enum":["asks","refused"],"description":"what happens to a call past it. asks: it waits for the owner, and goes if they say yes, so the figure can be passed. refused: it never goes, and nobody is asked, so the figure is never passed. Up to 50 alone, above that ask me, never more than 200 a day is two limits, one asks and one refused. A figure they gave with nothing said of what comes past it asks"},` +
@@ -776,9 +775,14 @@ func (g grantRefused) Error() string { return string(g) }
 // Call checks the component and returns it to be recorded. A component that
 // doesn't fit is an error result naming what to fix.
 func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
-	c, err := Parse(input)
+	c, f, err := parse(input)
 	if err == nil {
-		err = amountsNotUnits(input)
+		// What its person typed and tapped is known here alone.
+		ownFigures(c.Rules, tool.TypedFrom(ctx))
+		if wrote, ok := tool.WroteFrom(ctx); ok {
+			theirPurchaseFigures(c.Rules, wrote, &f)
+		}
+		err = f.err(c)
 	}
 	if err == nil {
 		err = whoseTime(c)
@@ -807,12 +811,6 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 		return tool.Result{Text: agreesNoMore, IsError: true}, nil
 	}
 	c.Waits = waitsOn(c.Type)
-	ownFigures(c.Rules, tool.TypedFrom(ctx))
-	if wrote, ok := tool.WroteFrom(ctx); ok {
-		if err := theirPurchaseFigures(c.Rules, wrote); err != nil {
-			return tool.Result{Text: err.Error(), IsError: true}, nil
-		}
-	}
 	c.Questions = forApps(c.Questions)
 	b, _ := json.Marshal(c)
 	if slices.Contains(Answerable, c.Type) {
@@ -847,12 +845,6 @@ func (c *Component) clean() {
 	for i := range c.Questions {
 		c.Questions[i].Text, c.Questions[i].Note = s(c.Questions[i].Text), s(c.Questions[i].Note)
 		cleanOptions(c.Questions[i].Options)
-	}
-	for i := range c.Rules {
-		c.Rules[i].Title = s(c.Rules[i].Title)
-		for j := range c.Rules[i].Limits {
-			c.Rules[i].Limits[j].PerLabel = s(c.Rules[i].Limits[j].PerLabel)
-		}
 	}
 	if a := c.DeliverTo; a != nil {
 		a.Name, a.Line1, a.Line2, a.PostalCode, a.City, a.Region = s(a.Name), s(a.Line1), s(a.Line2), s(a.PostalCode), s(a.City), s(a.Region)
@@ -914,97 +906,76 @@ func mustJSON(v any) string {
 // Parse checks one component against contract 1 and returns it, cleaned of
 // leaked tags: a field that held only a tag is then empty, and checked so.
 func Parse(input json.RawMessage) (Component, error) {
+	c, f, err := parse(input)
+	if err == nil {
+		err = f.err(c)
+	}
+	if err != nil {
+		return Component{}, err
+	}
+	return c, nil
+}
+
+// parse is Parse, with a rules notice's faults apart: Call adds those it alone can see, for one answer.
+func parse(input json.RawMessage) (Component, faults, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(input, &raw); err != nil {
-		return Component{}, fmt.Errorf("a component is a JSON object with type and id")
+		return Component{}, nil, fmt.Errorf("a component is a JSON object with type and id")
 	}
 	var c Component
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
-		if err := linesOfRules(input); err != nil {
-			return Component{}, err
+		err = fmt.Errorf("the component has a field of the wrong shape or an unknown one: %v", err)
+		if string(raw["type"]) == `"notice"` && raw["rules"] != nil {
+			err = fmt.Errorf("%w. %s", err, noticeShape)
 		}
-		// A money rule's currency anywhere but on its rule: said where it goes, so
-		// one retry fixes it (Setup Evals 50168392323, on a limit, and 50259639093,
-		// four rounds of the decoder's bare "unknown field currency").
-		if where := currencyMisplaced(input); where != "" {
-			return Component{}, fmt.Errorf("%s takes no currency: put \"currency\" on its rule, beside \"tool\", and keep each limit's figure in minor units", where)
-		}
-		return Component{}, fmt.Errorf("the component has a field of the wrong shape or an unknown one: %v", err)
+		return Component{}, nil, err
 	}
 	if !slices.Contains(Types, c.Type) && !slices.Contains(TafTypes, c.Type) {
-		return Component{}, fmt.Errorf("type must be one of %s", strings.Join(Types, ", "))
+		return Component{}, nil, fmt.Errorf("type must be one of %s", strings.Join(Types, ", "))
 	}
 	if !idPattern.MatchString(c.ID) {
-		return Component{}, fmt.Errorf("id must be 1 to 64 of a-z 0-9 - _")
+		return Component{}, nil, fmt.Errorf("id must be 1 to 64 of a-z 0-9 - _")
 	}
 	for k := range raw {
 		if k != "type" && k != "id" && !slices.Contains(fields[c.Type], k) {
 			// The rules go on a notice of their own, which the approval then agrees to: said
 			// here, so one retry fixes it (Eval 19, intros: a confirm with rules, refused 3 times).
 			if k == "rules" {
-				return Component{}, fmt.Errorf("a %s has no field \"rules\": show the rules on a notice of their own (type notice, with rules), then the approval of their Cards, which agrees to both", c.Type)
+				return Component{}, nil, fmt.Errorf("a %s has no field \"rules\": show the rules on a notice of their own (type notice, with rules), then the approval of their Cards, which agrees to both", c.Type)
 			}
-			return Component{}, fmt.Errorf("a %s has no field %q; it takes %s", c.Type, k, strings.Join(fields[c.Type], ", "))
+			return Component{}, nil, fmt.Errorf("a %s has no field %q; it takes %s", c.Type, k, strings.Join(fields[c.Type], ", "))
 		}
 	}
 	c.clean()
-	if err := inUnits(c.Rules); err != nil {
-		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
-	}
-	if err := c.check(); err != nil {
-		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
-	}
-	if err := inItsWays(c.Rules); err != nil {
-		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
+	var f faults
+	if c.Type == "notice" {
+		c.checkNotice(&f)
+	} else if err := c.check(); err != nil {
+		return Component{}, nil, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
 	}
 	noMoney(c.Rules)
-	return c, nil
+	return c, f, nil
 }
 
-// currencyMisplaced is where a rules notice carries a currency that only its
-// rule takes: on the notice itself, a rule's limit or a
-// rule's delivery address, or "" when none does or it's another card, which
-// has no rule to send it to. Each place is read on its
-// own, so a stray shape in one never hides a currency in another.
-func currencyMisplaced(input json.RawMessage) string {
-	var c map[string]json.RawMessage
-	_ = json.Unmarshal(input, &c)
-	// Only a rules notice has rules to send it to.
-	if _, rules := c["rules"]; string(c["type"]) != `"notice"` || !rules {
-		return ""
-	}
-	if hasCurrency(input) {
-		return "the notice"
-	}
-	var rules []json.RawMessage
-	_ = json.Unmarshal(c["rules"], &rules)
-	for _, raw := range rules {
-		var r map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &r)
-		var limits []json.RawMessage
-		_ = json.Unmarshal(r["limits"], &limits)
-		for _, l := range limits {
-			if hasCurrency(l) {
-				return "a limit"
-			}
-		}
-		if hasCurrency(r["deliver_to"]) {
-			return "a delivery address"
-		}
-	}
-	return ""
-}
+// noticeShape says how a rules notice is written, whole: a field it doesn't have may be one of several.
+const noticeShape = "A rules notice is {type, id, tone, title?, text, rules, deliver_to?, lang?}. A rule is {tool, on?, asked?, suggested?, each_call, limits?, wait?, purchase?}. " +
+	"A limit is {asked?, suggested?, of, most, currency?, window, past, per?, with?}: past and currency are each limit's own, and deliver_to stands beside rules. " +
+	"What runs, what asks and each limit are KIFF's lines, on the approval after it, so none is written here"
 
-// hasCurrency says whether raw is an object with a currency field.
-func hasCurrency(raw json.RawMessage) bool {
-	var o map[string]json.RawMessage
-	if json.Unmarshal(raw, &o) != nil {
-		return false
+// checkNotice finds all that's wrong with a notice.
+func (c *Component) checkNotice(f *faults) {
+	if !slices.Contains(tones, c.Tone) {
+		f.add("", "tone is one of "+strings.Join(tones, ", "))
 	}
-	_, ok := o["currency"]
-	return ok
+	f.addErr(text("title", c.Title, false, MaxLabel))
+	f.addErr(text("text", c.Text, true, MaxText))
+	if c.Lang != "" && !noticeLang.MatchString(c.Lang) {
+		f.add("", "lang is the language the notice is written in: a tafs language code, such as de or pt-BR")
+	}
+	checkRules(c.Rules, f)
+	checkDelivery(c.DeliverTo, c.Rules, f)
 }
 
 // MarshalJSON keeps a rules notice's empty rules: [] is a taf with no tools'
@@ -1068,20 +1039,6 @@ func (c Component) check() error {
 			return fmt.Errorf("options has at most %d choices; with none, the person answers in their own words", MaxOptions)
 		}
 		return checkOptions(c.Options, false)
-	case "notice":
-		if !slices.Contains(tones, c.Tone) {
-			return fmt.Errorf("tone is one of %s", strings.Join(tones, ", "))
-		}
-		if err := text("title", c.Title, false, MaxLabel); err != nil {
-			return err
-		}
-		if err := checkRules(c.Rules, c.Lang); err != nil {
-			return err
-		}
-		if err := checkDelivery(c.DeliverTo, c.Rules); err != nil {
-			return err
-		}
-		return text("text", c.Text, true, MaxText)
 	case "confirm":
 		if err := text("text", c.Text, true, MaxText); err != nil {
 			return err

@@ -22,10 +22,10 @@ func ownFigures(rules []Rule, typed string) {
 				// happens to be in what they typed, once the mark is taken off below.
 				l.Asked = ""
 			}
-			if !l.Suggested || l.Most == nil {
+			if !l.Suggested || l.units() == 0 {
 				continue
 			}
-			most, three := thousandths(*l.Most, l.Currency)
+			most, three := thousandths(l.units(), l.Currency)
 			if said[three] == nil {
 				said[three] = figuresIn(typed, three)
 			}
@@ -49,24 +49,22 @@ func thousandths(most int64, code string) (n int64, three bool) {
 	return most * 10, false
 }
 
-// theirPurchaseFigures refuses a notice with a figure for what a checkout pay may cost that its person never gave: it stands
+// theirPurchaseFigures finds each figure for what a checkout pay may cost that its person never gave: it stands
 // neither in what they typed nor in a choice they tapped, and the agent doesn't say that it's its own. Only numbers are
 // compared, so one they said in letters has none to hold: the agent quotes it (asked), and they read the amount on the card.
-func theirPurchaseFigures(rules []Rule, wrote string) error {
+func theirPurchaseFigures(rules []Rule, wrote string, f *faults) {
 	for i, r := range rules {
 		for j, l := range r.Limits {
-			if r.Purchase == nil || l.Of == "count" || l.Most == nil || l.Suggested || l.Asked != "" && len(figuresIn(l.Asked, false)) == 0 {
+			if r.Purchase == nil || !checkoutPay.MatchString(foldRuleTool(r.Tool)) || l.Of == "count" || l.units() == 0 || l.Suggested || l.Asked != "" && len(figuresIn(l.Asked, false)) == 0 {
 				continue
 			}
-			most, three := thousandths(*l.Most, r.Purchase.Currency)
+			most, three := thousandths(l.units(), r.Purchase.Currency)
 			if !figuresIn(wrote, three)[most] {
-				return fmt.Errorf("rule %d (%s), limit %d: amount is %s, and that number is neither in what the owner typed here nor in a choice they tapped. "+
-					"Write the figure they gave, as they gave it. If it's yours, say so with suggested; if they said it in letters, copy their words into asked. The owner hasn't seen this notice",
-					i+1, r.Tool, j+1, currency.Amount(*l.Most, r.Purchase.Currency))
+				f.add(fmt.Sprintf("limit %d of rule %d (%s)", j+1, i+1, r.Tool), fmt.Sprintf("most is %s there, and that number is neither in what the owner typed here nor in a choice they tapped. "+
+					"Write the figure they gave, as they gave it. If it's yours, say so with suggested; if they said it in letters, copy their words into asked", currency.Amount(l.units(), r.Purchase.Currency)))
 			}
 		}
 	}
-	return nil
 }
 
 // figuresIn are the numbers written in text, in thousandths, in any script's digits. A mark before one or two last digits is a
