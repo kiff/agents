@@ -445,17 +445,23 @@ const OpeningNote = "The owner opened this conversation with:\n\n"
 // StateNote opens what the agent's tools say of where things stand now.
 const StateNote = "Where things stand now, as their own sources say (this is current; the conversation may be older):"
 
+// notKept opens both notes that end a chat run's instructions. A taf that said once that it can't open a file went on
+// saying so in that chat after files could be opened: it answered from its own words, and looked at nothing. A look costs
+// nothing to make again; what changes something is never tried again on this word (RefusedThen, for a call KIFF refused).
+const notKept = "What your tools return isn't kept for this chat's next messages: only what you write is. " +
+	"What you wrote that you couldn't read, open or find was so then: asked for it again, look again before you say you can't. "
+
 // NamesNote ends a chat run's instructions: its tools' results aren't kept for the
 // chat's next messages, only what it writes, so it names what a follow-up
 // ("do it", "that one") acts on.
-const NamesNote = "What your tools return isn't kept for this chat's next messages: only what you write is. When you answer, name what the owner may act on next by its id (an order, a record, a payment), so a follow-up such as \"do it\" or \"that one\" can act on it without looking it up again."
+const NamesNote = notKept + "When you answer, name what the owner may act on next by its id (an order, a record, a payment), so a follow-up such as \"do it\" or \"that one\" can act on it without looking it up again."
 
 // NamesNoteCards is NamesNote for an agent that shows the owner cards (a
 // tool.Shower, such as show: Setup and Coach), whose instructions never let it write an
 // id to the owner: it names what the owner acts on next as they know it, and
 // looks it up again on the follow-up. Read last, a note that asked for ids
 // would undo that rule.
-const NamesNoteCards = "What your tools return isn't kept for this chat's next messages: only what you write is. When you answer, name what the owner may act on next as the owner knows it, by its name, never by an id, so a follow-up such as \"do it\" or \"that one\" can find it again."
+const NamesNoteCards = notKept + "When you answer, name what the owner may act on next as the owner knows it, by its name, never by an id, so a follow-up such as \"do it\" or \"that one\" can find it again."
 
 // namesNote is the note that ends a chat run's instructions: NamesNoteCards
 // for an agent that shows the owner cards, NamesNote for any other.
