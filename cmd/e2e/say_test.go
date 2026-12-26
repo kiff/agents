@@ -435,6 +435,39 @@ func refund(arguments ...string) testaccount.GrantTool {
 	return r
 }
 
+// step is one of an invoice's own steps, with what it leaves to the taf.
+func step(op string, fixed map[string]any, arguments ...string) testaccount.GrantTool {
+	r := payment(arguments...)
+	r.Tool, r.Fixed = op, fixed
+	return r
+}
+
+// A person's invoice, from what they say to its sending, each step apart: Stripe goes on by itself from none of them.
+func TestSayConnectsAnInvoicesOwnSteps(t *testing.T) {
+	off := map[string]any{"auto_advance": false}
+	draft := map[string]any{"auto_advance": false, "collection_method": "send_invoice"}
+	read := testaccount.GrantTool{Tool: "GetCustomers"}
+	all := []testaccount.GrantTool{read, step("PostCustomers", nil, "name", "email"), step("PostInvoices", draft, "customer", "days_until_due"),
+		step("PostInvoiceitems", map[string]any{"currency": "eur"}, "amount", "customer", "invoice", "description"),
+		step("PostInvoicesInvoiceFinalize", off, "invoice"), step("PostInvoicesInvoiceSend", nil, "invoice")}
+	if err := sayConnection(sandbox(all...)); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]testaccount.GrantTool{
+		"a draft that may go on by itself": step("PostInvoices", map[string]any{"collection_method": "send_invoice"}, "customer"),
+		"one that does":                    step("PostInvoices", map[string]any{"auto_advance": true}, "customer"),
+		"finalising that may collect":      step("PostInvoicesInvoiceFinalize", nil, "invoice"),
+		"left to the taf":                  step("PostInvoicesInvoiceFinalize", off, "invoice", "auto_advance"),
+		"a line with no amount":            step("PostInvoiceitems", map[string]any{"currency": "eur"}, "customer"),
+		"paying it":                        step("PostInvoicesInvoicePay", nil, "invoice"),
+		"voiding it":                       step("PostInvoicesInvoiceVoid", nil, "invoice"),
+	} {
+		if sayConnection(sandbox(read, bad)) == nil {
+			t.Errorf("%s was connected", name)
+		}
+	}
+}
+
 func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	read := testaccount.GrantTool{Tool: "GetDisputes"}
 	if err := sayConnection(sandbox(read, payment("amount"))); err != nil {
