@@ -52,6 +52,9 @@ func TestEveryComponentIsShown(t *testing.T) {
 		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","hands_off":["taf_billing-1"]}`,
 		// 23 Dec: a taf as the person names it, in their words; tafs cloud finds the one it is.
 		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","hands_off":["Factures du mois","taf_billing-1"]}`,
+		// When the new taf works, as its result will say it: one date, or a time that comes back.
+		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","once":"2027-01-14T09:00"}`,
+		`{"type":"approval","id":"desk-setup","draft":"draft_11","hands_off":["taf_billing-1"],"cron":"0 9 * * 1-5"}`,
 		`{"type":"sign_in","id":"connect-stripe","grant":"grt_AbC-1","service":"mcp.stripe.com"}`,
 		// The card's own words, in the owner's language (kiff/tafs#75).
 		`{"type":"sign_in","id":"entrar","grant":"grt_AbC-1","service":"mcp.stripe.com","title":"Inicia sesión en Stripe","text":"Se abre la página de Stripe.","yes":"Abrir","no":"Ahora no"}`,
@@ -135,6 +138,12 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"approval","id":"a","grant":"g1","hands_off":["   "]}`:                             "as the person names it",
 		`{"type":"approval","id":"a","grant":"g1","hands_off":["` + strings.Repeat("é", 61) + `"]}`: "as the person names it",
 		`{"type":"approval","id":"a","grant":"g1","hands_off":["t1","t1"]}`:                         "each taf once",
+		`{"type":"approval","id":"a","grant":"g1","once":"2027-01-14T09:00"}`:                       "the approval that names its draft",
+		`{"type":"approval","id":"a","grant":"g1","cron":"0 9 * * 1-5"}`:                            "the approval that names its draft",
+		`{"type":"approval","id":"a","draft":"d1","once":"2027-01-14T09:00","cron":"0 9 * * 1-5"}`:  "never both",
+		`{"type":"approval","id":"a","draft":"d1","once":"14 January at 9"}`:                        "the day and hour of a job for one date",
+		`{"type":"approval","id":"a","draft":"d1","cron":"every weekday at 9"}`:                     "five POSIX cron fields",
+		`{"type":"notice","id":"a","tone":"info","text":"x","once":"2027-01-14T09:00"}`:             `has no field "once"`,
 		// The Card's approval alone still names its grant (a setup lost a round leaving it out, 14 Nov): only a taf with no
 		// app names its draft alone, and an approval naming neither is refused.
 		`{"type":"approval","id":"a"}`:                                                                                     "the Card's alone too",
@@ -584,6 +593,20 @@ func TestARuleNamesItsToolAndCurrency(t *testing.T) {
 
 }
 
+// A change that names an hour hands it over as a value: said in its note alone,
+// the taf went on at its old one (25 December).
+func TestAnImprovementCarriesItsNewHour(t *testing.T) {
+	for _, hour := range []string{`"cron":"0 18 * * 5"`, `"once":"2026-12-26T09:00"`} {
+		c, err := show.Parse(json.RawMessage(`{"type":"result","id":"v4","taf":{"agent":"scout-k3f9","name":"Scout","improves":"taf-0123456789abcdef0123","note":"Every Friday at six.",` + hour + `},"text":"Version 4 is ready to try."}`))
+		if err != nil {
+			t.Fatalf("an improvement with %s: %v", hour, err)
+		}
+		if out, err := json.Marshal(c); err != nil || !strings.Contains(string(out), hour) {
+			t.Errorf("the hour isn't passed on with the card: %s %v", out, err)
+		}
+	}
+}
+
 // An improvement of a taf with its own job may rewrite that job's own
 // instructions in full (taf.how), which tafs keeps for the version: the card
 // carries them as sent. A new taf's are taf.instructions. A starter job's are
@@ -713,8 +736,11 @@ func TestATafForOneDateIsOnceAndByItself(t *testing.T) {
 		once(`"once":"2027-02-30T09:00"`):                                         "the day and hour of a job for one date",
 		once(`"once":"tomorrow at 9"`):                                            "the day and hour of a job for one date",
 		once(`"summary":"s"`):                                                     "taf.once for a job on one date",
-		`{"type":"result","id":"n","text":"t","tools":["c__list"],"taf":{"agent":"a","name":"A","draft":"drf_01","kickoff":"k","once":"2026-12-26T09:00"}}`: "add taf.look",
-		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","once":"2026-12-26T09:00"}}`:      "taf.once is for a new taf",
+		`{"type":"result","id":"n","text":"t","tools":["c__list"],"taf":{"agent":"a","name":"A","draft":"drf_01","kickoff":"k","once":"2026-12-26T09:00"}}`:   "add taf.look",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","once":"26 December"}}`:             "taf.once is the day and hour",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","improves":"taf-1","note":"n","cron":"Fridays at six"}}`:                          "taf.cron is when it runs",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","improves":"taf-1","note":"n","cron":"0 18 * * 5","once":"2026-12-26T09:00"}}`:    "send one of them",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","improves":"taf-1","note":"n","draft":"drf_1","repoints":2,"cron":"0 18 * * 5"}}`: "taf.repoints changes that version's connections alone",
 	} {
 		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in, err, want)

@@ -201,12 +201,13 @@ type Taf struct {
 	Timed *bool `json:"timed,omitempty"`
 	// Kickoff is what each run of a new taf is asked to do, in one or two
 	// sentences; Instructions how it works, as agreed with the owner; Cron
-	// when it runs (five POSIX fields, in the account's time zone), unless
+	// when it runs (five POSIX fields, in the person's own time), unless
 	// it is Unscheduled or for Once. A new taf's job of its own (kiff/tafs#476).
+	// On an improvement, Cron or Once is its new hour; with neither, its hours stay.
 	Kickoff      string `json:"kickoff,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
 	Cron         string `json:"cron,omitempty"`
-	// Once is the day and hour of a new taf's job for one date, as its
+	// Once is the day and hour of a job for one date, as its
 	// person's own clock says it (2026-12-26T09:00): it works then and never
 	// again, and nothing runs before. In place of Cron, with no Check. tafs
 	// cloud, which knows their place and the hour there, refuses one that has
@@ -295,7 +296,7 @@ func checkBrowse(b *Browse) error {
 		return nil
 	}
 	if !hhmm.MatchString(b.Time) {
-		return fmt.Errorf(`taf.browse.time is the first scheduled run as "HH:MM" in the account's time zone, with reason schedule`)
+		return fmt.Errorf(`taf.browse.time is the first scheduled run as "HH:MM" in the person's own time, with reason schedule`)
 	}
 	return nil
 }
@@ -490,6 +491,12 @@ var cronPattern = regexp.MustCompile(`^[0-9*/,-]+( [0-9*/,-]+){4}$`)
 // onceForm is a day and an hour with no place: the person's own clock.
 const onceForm = "2006-01-02T15:04"
 
+// onceAt says whether s is a day and an hour, written as onceForm has them.
+func onceAt(s string) bool {
+	at, err := time.Parse(onceForm, s)
+	return err == nil && at.Format(onceForm) == s
+}
+
 // hourlyCron is a timed taf's cron: its minute one number, 0 to 59, so it
 // fires at most once an hour.
 var hourlyCron = regexp.MustCompile(`^([0-9]|[1-5][0-9])( [0-9*/,-]+){4}$`)
@@ -519,9 +526,14 @@ type Component struct {
 	// it (23 Dec: Coach is no longer handed every taf's name). The owner reads it on the one approval, which approves it
 	// with the Cards.
 	HandsOff []string `json:"hands_off,omitempty"`
-	Service  string   `json:"service,omitempty"`
-	Taf      *Taf     `json:"taf,omitempty"`
-	Tools    []string `json:"tools,omitempty"`
+	// Once and Cron are when an approval's new taf works, as its result has them (Taf.Once, Taf.Cron): one or the other, and
+	// neither for a taf with no schedule. The owner reads it on the approval, in tafs cloud's words, and tafs cloud holds
+	// the result to it.
+	Once    string   `json:"once,omitempty"`
+	Cron    string   `json:"cron,omitempty"`
+	Service string   `json:"service,omitempty"`
+	Taf     *Taf     `json:"taf,omitempty"`
+	Tools   []string `json:"tools,omitempty"`
 	// The card's own words for its buttons and the line under them, in the
 	// owner's language (kiff/tafs#75). Yes is the main button, No the other,
 	// Note the line below. A card without them shows the app's words. Never
@@ -530,9 +542,9 @@ type Component struct {
 	Yes  string `json:"yes,omitempty"`
 	No   string `json:"no,omitempty"`
 	Note string `json:"note,omitempty"`
-	// TafID and Version are a dial card's (knob): the taf's tafs id and the
-	// dial version Coach drafted for it. Its words are tafs cloud's, read by
-	// the app from the taf's dial, never the agent's.
+	// TafID and Version are a change's card (knob): the taf's tafs id and the
+	// version that waits for its owner's yes, whatever it changes. Its words
+	// are tafs cloud's, read by the app from the taf's dial, never the agent's.
 	TafID   string `json:"taf_id,omitempty"`
 	Version int    `json:"version,omitempty"`
 	// DraftID is a door card's (door), with TafID: the door from another
@@ -589,7 +601,7 @@ var fields = map[string][]string{
 	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
-	"approval":  {"grant", "draft", "hands_off"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
+	"approval":  {"grant", "draft", "hands_off", "once", "cron"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
 	"sign_in":   {"grant", "service", "title", "text", "yes", "no", "note"},
 	"result":    {"taf", "text", "tools", "yes"},
 	"knob":      {"taf_id", "version"},  // no agent words: the app draws the dial's draft as tafs cloud words it
@@ -635,9 +647,9 @@ func (t Tool) Spec() model.ToolSpec {
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 1 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: several questions the owner answers together, when none depends on another's answer. Ask only what their words leave open and the job can't be done without: what they said they give with each request is settled, and how they come to it is theirs; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
 			"[questions <id>] then a JSON object from each question's id to {value}, {values} (multi) or {own} (the owner's own words); " +
-			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; " +
+			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will; " +
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
-			"knob {taf_id, version}: the dial version you drafted for a taf (taf_dial's answer), which the app draws from tafs cloud's words, with the switch to it; " +
+			"knob {taf_id, version}: a change that waits for its owner, by the version that a tafs tool's answer names for this card, which the app draws from tafs cloud's words, with the yes that installs it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
 			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, once, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times that reads no work list, once for a job on one date, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
 			"to improve a taf instead, result {taf:{agent, name, job, improves, note, notes?, draft?, summary?}, text, tools}: improves is the taf's tafs id, note what changed, notes its full new instructions from the owner (omit to keep them), " +
@@ -684,6 +696,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"note":{"type":"string"},"tools":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string"},"description":"only where it asks whether tools ask the owner before each call: planque's names for them. Each option then says each_call, and both ways are offered. A pick there is the owner's own choice for those tools, and on no other card is it one"}},"required":["id","text","options"]}},` +
 			`"grant":{"type":"string","description":"planque's grant id"},"draft":{"type":"string","description":"KIFF's agent draft id"},` +
 			`"hands_off":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"an approval's hand-off: the tafs its new taf hands its results to, each as the person names it (or its tafs id), read by the owner on this one approval"},` +
+			`"once":{"type":"string","description":"an approval of a new taf whose job is for one date only: its day and hour, the same as taf.once in its result"},` +
+			`"cron":{"type":"string","description":"an approval of a new taf on a schedule: when it runs, the same as taf.cron in its result. The owner reads it before they sign, and a result with another is refused"},` +
 			`"service":{"type":"string","description":"the vendor's host: its MCP server's, or its API's base"},` +
 			`"taf":{"type":"object","properties":{"agent":{"type":"string"},"name":{"type":"string"},` +
 			`"draft":{"type":"string","description":"the taf's KIFF draft id: confirmed by the owner for a new taf; an improvement's Card revision, confirmed at the switch"},` +
@@ -703,8 +717,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner"},` +
 			`"instructions":{"type":"string","description":"a new taf: how it works, from what was agreed with the owner, and its never rules. It starts on what the owner said they give with each request, and names nothing more to wait for. Words that only describe the work (a title, a note) it writes from the request, with what the owner asked to have written there. How much, to whom and which one it never guesses"},` +
-			`"cron":{"type":"string","description":"a new taf with a schedule: when it runs, five POSIX cron fields in the account's time zone, such as 0 9 * * 1-5"},` +
-			`"once":{"type":"string","description":"a new taf whose job is for one date only: that day and hour in the account's time zone, such as 2026-12-26T09:00, in place of cron. It works then and never again, and nothing runs before; no check, and no timed. A cron comes back"},` +
+			`"cron":{"type":"string","description":"a new taf with a schedule, or an improvement that changes when it works: when it runs, five POSIX cron fields in the person's own time, as they say it, such as 0 9 * * 1-5. An improvement that leaves it out keeps its hours, whatever its note says"},` +
+			`"once":{"type":"string","description":"a new taf, or an improvement, whose job is for one date only: that day and hour in the person's own time, as they say it, such as 2026-12-26T09:00, in place of cron. It works then and never again, and nothing runs before; no check, and no timed. A cron comes back"},` +
 			`"check":{"type":"object","description":"a new taf with a schedule (required with cron, unless timed): the read that lists its open work, checked at each firing without the AI, which runs only when there's something new",` +
 			`"properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input, e.g. only open requests"},` +
 			`"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},` +
@@ -723,7 +737,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"no":{"type":"string","description":"the other button's label (sign_in)"},` +
 			`"note":{"type":"string","description":"the line under the buttons (sign_in)"},` +
 			`"taf_id":{"type":"string","description":"the taf's tafs id (knob)"},` +
-			`"version":{"type":"integer","description":"the dial version taf_dial made (knob)"},` +
+			`"version":{"type":"integer","description":"the version whose yes is on its card, as a tafs tool's answer names it (knob)"},` +
 			`"draft_id":{"type":"string","description":"the door draft taf_door_api kept (door)"}},` +
 			`"required":["type","id"]}`),
 	}
@@ -1123,12 +1137,22 @@ func (c Component) check() error {
 				return fmt.Errorf("hands_off names each taf once")
 			}
 		}
+		switch {
+		case (c.Once != "" || c.Cron != "") && c.Draft == "":
+			return fmt.Errorf("once and cron say when a new taf works: they go on the approval that names its draft")
+		case c.Once != "" && c.Cron != "":
+			return fmt.Errorf("an approval has once, for a job on one date, or cron, for one that comes back, never both")
+		case c.Once != "" && !onceAt(c.Once):
+			return fmt.Errorf("once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the person's own time")
+		case c.Cron != "" && !cronPattern.MatchString(c.Cron):
+			return fmt.Errorf("cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\"")
+		}
 	case "knob":
 		if !refPattern.MatchString(c.TafID) {
 			return fmt.Errorf("taf_id is the taf's tafs id")
 		}
 		if c.Version < 1 {
-			return fmt.Errorf("version is the dial version taf_dial made")
+			return fmt.Errorf("version is the one whose yes is on its card, as a tafs tool's answer names it")
 		}
 	case "door":
 		if !refPattern.MatchString(c.TafID) {
@@ -1184,8 +1208,8 @@ func (c Component) check() error {
 			case c.Taf.Once != "" && (c.Taf.Cron != "" || c.Taf.Unscheduled || c.Taf.timed() || c.Taf.Check != nil):
 				return fmt.Errorf("taf.once is a job for one date by itself: leave taf.cron, taf.timed, taf.check and taf.unscheduled out, or leave taf.once out for a job that comes back")
 			case c.Taf.Once != "":
-				if at, err := time.Parse(onceForm, c.Taf.Once); err != nil || at.Format(onceForm) != c.Taf.Once {
-					return fmt.Errorf("taf.once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the account's time zone")
+				if !onceAt(c.Taf.Once) {
+					return fmt.Errorf("taf.once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the person's own time")
 				}
 			case c.Taf.timed() && c.Taf.Unscheduled:
 				return fmt.Errorf("taf.timed is for a taf on a schedule; an unscheduled one works from its chat")
@@ -1215,8 +1239,8 @@ func (c Component) check() error {
 			}
 		} else {
 			// Whose job the taf has is tafs cloud's to know, by the taf: a chat not opened from Improve was never told the word for it.
-			if c.Taf.Kickoff != "" || c.Taf.Instructions != "" || c.Taf.Cron != "" {
-				return fmt.Errorf("taf.kickoff, taf.instructions and taf.cron are for a new taf; an improvement changes its notes, and its job's own instructions as taf.how")
+			if c.Taf.Kickoff != "" || c.Taf.Instructions != "" {
+				return fmt.Errorf("taf.kickoff and taf.instructions are for a new taf; an improvement changes its notes, and its job's own instructions as taf.how")
 			}
 			if c.Taf.How != "" {
 				if err := text("taf.how", c.Taf.How, false, MaxNotes); err != nil {
@@ -1224,10 +1248,20 @@ func (c Component) check() error {
 				}
 			}
 			if c.Taf.Unscheduled {
-				return fmt.Errorf("taf.unscheduled is for a new taf: an improvement keeps its schedule")
+				return fmt.Errorf("taf.unscheduled is for a new taf: an improvement keeps its schedule, or changes it with taf.cron or taf.once")
 			}
-			if c.Taf.Once != "" {
-				return fmt.Errorf("taf.once is for a new taf: an improvement keeps its schedule, and the dial changes when it works")
+			// Its new hour, as a value: said in its note alone, the taf went on at its old one (25 December).
+			if c.Taf.Once != "" && c.Taf.Cron != "" {
+				return fmt.Errorf("a taf works once (taf.once) or comes back (taf.cron): send one of them")
+			}
+			if c.Taf.Once != "" && !onceAt(c.Taf.Once) {
+				return fmt.Errorf("taf.once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the person's own time")
+			}
+			if c.Taf.Cron != "" && !cronPattern.MatchString(c.Taf.Cron) {
+				return fmt.Errorf("taf.cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\", in the person's own time")
+			}
+			if c.Taf.Repoints != 0 && (c.Taf.Once != "" || c.Taf.Cron != "") {
+				return fmt.Errorf("taf.repoints changes that version's connections alone: a new hour is an improvement of its own")
 			}
 			if c.Taf.timed() {
 				return fmt.Errorf("taf.timed is for a new taf: an improvement keeps its schedule")

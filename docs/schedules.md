@@ -411,7 +411,7 @@ firing carries the same key, so it starts one run however often it comes.
 A taf's dial in [tafs](https://github.com/kiff/tafs) writes its When ring as
 schedules here: daily, weekdays, weekly, several times a day and every N
 minutes become `cron`; once becomes `once`; the month's last day becomes
-`monthly_last_day`, all in the account's time zone. Its If busy stop is `busy`
+`monthly_last_day`, all in the time zone tafs cloud gives the schedule. Its If busy stop is `busy`
 (`skip` or `latest`), an app check is `check`, and a follow-up the taf set
 itself shows on the dial until it fires. A dial change becomes schedules only
 when the owner makes that version live. Pausing a taf turns off every one of

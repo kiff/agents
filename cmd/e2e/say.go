@@ -983,6 +983,7 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 		return left, err
 	}
 	tafs := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: t.cfg.asPerson}
+	works := nextRun(ctx, tafs, id)
 	in, err := changeChat(ctx, plan, chat, tafs, r.Session, id)
 	if err != nil {
 		return left, fmt.Errorf("the change: %w", err)
@@ -1007,6 +1008,7 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 			var signed string
 			if signed, err = switchTo(ctx, tafs, t.sealed(), phone, id, n); err == nil {
 				fmt.Fprintf(stdout, "  switched to version %d; signed for it: %s\n", n, signed)
+				fmt.Fprintf(stdout, "  its hours: %q before the change, %q after it\n", works, nextRun(ctx, tafs, id))
 				if signed == "the install" {
 					phone.approved("the new version's install")
 				}
