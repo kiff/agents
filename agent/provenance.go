@@ -324,8 +324,10 @@ func (r records) mark(value string, said []string) string {
 
 // resultValues is the values a tool result holds, as a typed value is matched against them: each string and
 // number in it when it's JSON (a string's lines each its own: a mail's body holds an address on one line), each
-// line of it otherwise. Lines are trimmed, and empty ones dropped. Keys, true, false and null are a result's
-// shape, never a value of the person's.
+// line of it otherwise, with the values of any JSON in it (valuesIn): what the model reads of an app's answer has
+// words of ours in it, a date beside a time (dated) or what was left out of a long one (wholeRecords, capResult).
+// Lines are trimmed, and empty ones dropped. Keys, true, false and null are a result's shape, never a value of the
+// person's.
 func resultValues(text string) []string {
 	var out []string
 	lines := func(s string) {
@@ -340,6 +342,7 @@ func resultValues(text string) []string {
 	d.UseNumber()
 	if d.Decode(&doc) != nil || d.More() {
 		lines(text)
+		valuesIn(text, lines)
 		return out
 	}
 	var walk func(any)
@@ -361,6 +364,45 @@ func resultValues(text string) []string {
 	}
 	walk(doc)
 	return out
+}
+
+// valuesIn gives value each string and number written as JSON writes them in text that isn't JSON as a whole. A string
+// followed by a colon is a key and isn't one. One the text ends in is given as far as it goes.
+func valuesIn(text string, value func(string)) {
+	last := byte(0) // the last byte before this one that isn't white space
+	for i := 0; i < len(text); {
+		c, end := text[i], i+1
+		switch {
+		case c == '"':
+			for end < len(text) && text[end] != '"' {
+				if text[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			if end >= len(text) {
+				value(text[i+1:])
+				return
+			}
+			end++
+			var s string
+			if json.Unmarshal([]byte(text[i:end]), &s) != nil {
+				s = text[i+1 : end-1]
+			}
+			if !strings.HasPrefix(strings.TrimLeft(text[end:], " \t\r\n"), ":") {
+				value(s)
+			}
+		case (c == '-' || c >= '0' && c <= '9') && (last == ':' || last == ',' || last == '['):
+			for end < len(text) && strings.IndexByte("0123456789+-.eE", text[end]) >= 0 {
+				end++
+			}
+			value(text[i:end])
+		}
+		if !strings.ContainsRune(" \t\r\n", rune(c)) {
+			last = text[end-1]
+		}
+		i = end
+	}
 }
 
 // fold is s as values are matched: in Unicode's composed form (NFC), lower case, with each run of white space as
