@@ -311,3 +311,33 @@ func TestAPurchaseGoesByItselfUpToTheirFigure(t *testing.T) {
 		}
 	}
 }
+
+// A tool that only looks goes ahead unless its owner asked to be asked before it, and the agent hears that nowhere else. A page
+// is named: the agent knows that no browser tool is marked read-only, so "a tool that only looks" alone wouldn't say it.
+func TestEachCallSaysThatALookRuns(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Rules struct {
+				Items struct {
+					Properties struct {
+						EachCall struct{ Description string } `json:"each_call"`
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
+		t.Fatal(err)
+	}
+	said := s.Properties.Rules.Items.Properties.EachCall.Description
+	for _, want := range []string{
+		"A tool that only looks runs, unless the owner said in this chat that they want to be asked before it",
+		"one that opens a page or reads it, a checkout's page too",
+		"A tool that moves money runs by itself only inside a total over a time that the owner gave",
+		"So does a tool that deletes, or can't be undone, with no count of theirs",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("each_call doesn't say %q: %q", want, said)
+		}
+	}
+}
