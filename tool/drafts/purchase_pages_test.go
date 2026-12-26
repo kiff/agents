@@ -14,7 +14,7 @@ import (
 // both as they were shown, each for the browser's own tool.
 func TestAPurchaseAndItsPageToolReachKIFFAsShown(t *testing.T) {
 	const pages = `{"tool":"browse_act","each_call":"runs"}`
-	const buys = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","ways":["card_on_page"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","amount":"100","currency":"EUR","window":"rolling_7d","past":"asks"}]}`
+	const buys = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","ways":["card_on_page"],"categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","amount":"100","currency":"EUR","window":"rolling_7d","past":"asks"}]}`
 	shown, err := show.New().Call(context.Background(), json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","text":"It buys books.","rules":[`+pages+`,`+buys+`]}`))
 	if err != nil || shown.IsError {
 		t.Fatalf("shown: %v %s", err, shown.Text)
@@ -42,6 +42,10 @@ func TestAPurchaseAndItsPageToolReachKIFFAsShown(t *testing.T) {
 	_ = json.Unmarshal((*sent)[0]["actions"], &actions)
 	if len(rules) != 2 || rules[0].Tool != "browse_act" || rules[0].EachCall != "runs" || len(rules[0].Limits) != 0 || rules[1].EachCall != "runs" || len(rules[1].Limits) != 2 {
 		t.Errorf("rules: %s", (*sent)[0]["rules"])
+	}
+	// Whose idea the kinds of shop were is on the notice, and no part of what KIFF is sent.
+	if !strings.Contains(string(shown.Component), `"categories":["book_stores"],"suggested":true`) || strings.Contains(string((*sent)[0]["rules"]), "suggested") {
+		t.Errorf("shown %s\nsent %s", shown.Component, (*sent)[0]["rules"])
 	}
 	if len(actions) != 2 || actions[0].Action != "browse_act_cccc" || actions[1].Action != "browse_pay_cccc" {
 		t.Errorf("actions: %s", (*sent)[0]["actions"])
