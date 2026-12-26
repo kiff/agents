@@ -78,6 +78,9 @@ func TestEachReasonOfKIFFsHasAWayOn(t *testing.T) {
 				if fact := strings.Contains(first.Text, "ask them nothing about it"); fact != (need == "[]") {
 					t.Errorf("told as a fact: %v, needs %s: %s", fact, need, first.Text)
 				}
+				if strings.Contains(first.Text, "on no Card") {
+					t.Errorf("KIFF names no figure that's on no Card, and one is spoken of: %s", first.Text)
+				}
 				mended, _ := kiffSays(t, shopOf("browse_open", "browse_pay"), 201, fmt.Sprintf(draftOf, "asks", ""))
 				second, err := mended.Call(answers(`[{"tool":"browse_open","each_call":"asks"},`+buysAlone+`]`, first.Text), json.RawMessage(submitNotice))
 				if err != nil || second.IsError || !strings.Contains(second.Text, "approval {") {
