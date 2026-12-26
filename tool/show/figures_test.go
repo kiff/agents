@@ -99,6 +99,17 @@ func TestAToolWhoseLimitIsInTheOwnersWordsSaysWhoseIdeaItWas(t *testing.T) {
 		{``, ``, true},
 		{``, `,"suggested":true`, true},
 		{``, `,"suggested":true,"asked":"up to 20 a day"`, true},
+		// The limit's words again say how much, and not that the tool was asked for: no answer, however they're written.
+		{`"asked":"up to 20 a day",`, `,"asked":"up to 20 a day"`, false},
+		{`"asked":"Up to 20 a day!",`, `,"asked":"up to 20 a day"`, false},
+		{`"asked":"up to 20 a day",`, `,"suggested":true,"asked":"up to 20 a day"`, false},
+		{`"asked":"...",`, `,"asked":"up to 20 a day"`, false},
+		// One short sentence says both: the limit's part of it, and more around it.
+		{`"asked":"refund up to 20 euros a day",`, `,"asked":"up to 20 euros a day"`, true},
+		{`"asked":"refund up to 20 euros a day",`, `,"asked":"refund up to 20 euros a day"`, false},
+		{`"asked":"rembourse jusqu'à 20 € par jour",`, `,"asked":"jusqu'à 20 € par jour"`, true},
+		{`"asked":"一日20ユーロまで",`, `,"asked":"一日20ユーロまで"`, false},
+		{`"asked":"一日20ユーロまで返金して",`, `,"asked":"一日20ユーロまで"`, true},
 	} {
 		said, ok := shownRules(t, `[{"tool":"refund_charge",`+c.rule+`"each_call":"runs","limits":[{"of":"sum(amount)","most":2000,"currency":"EUR","window":"calendar_day","past":"asks"`+c.limit+`}]}]`)
 		if ok != c.shown || !ok && !strings.Contains(said, "whose idea the tool was") {
@@ -120,6 +131,16 @@ func TestAToolWhoseLimitIsInTheOwnersWordsSaysWhoseIdeaItWas(t *testing.T) {
 	}
 	if said, ok := shownRules(t, "["+asks+buys+"]"); !ok {
 		t.Errorf("a tool that asks beside a purchase that runs: %s", said)
+	}
+	// There, a limit's words would pass for that wish.
+	if said, ok := shownRules(t, "["+strings.Replace(asks, `"each_call"`, `"asked":"never more than 3 a day","each_call"`, 1)+buys+"]"); ok || !strings.Contains(said, "rule 1 (browse_act): ") {
+		t.Errorf("a limit's words for a tool that asks, beside a purchase that runs: shown %v, %s", ok, said)
+	}
+	// Two limits' words together are theirs still.
+	two := `[{"tool":"refund_charge","asked":"5 a day, 20 a week","each_call":"runs","limits":[{"of":"count","most":5,"window":"calendar_day","past":"refused","asked":"5 a day"},` +
+		`{"of":"count","most":20,"window":"rolling_7d","past":"refused","asked":"20 a week"}]}]`
+	if said, ok := shownRules(t, two); ok || !strings.Contains(said, "whose idea the tool was") {
+		t.Errorf("both limits' words: shown %v, %s", ok, said)
 	}
 }
 

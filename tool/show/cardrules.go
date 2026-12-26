@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kiff/agents/currency"
+	"github.com/kiff/agents/tool"
 )
 
 // The shape KIFF writes a taf's Cards from (kiff/cloud, "From rules, in place of Cards"), on a rules notice: what each call
@@ -211,15 +212,36 @@ func checkCardRules(rules []Rule) error {
 				return fmt.Errorf("%s: with names other rules of this notice, by their tool, and on where the rule has it", at)
 			}
 		}
-		// With neither, the owner reads the tool as the agent's idea, beside their own words for how much of it: a gap isn't an answer.
-		// Not one that asks beside a purchase that runs: its asked is their wish to be asked, which tool/drafts holds it to.
-		if r.Asked == "" && !r.Suggested && !(r.EachCall == CallAsks && buysAlone) &&
-			slices.ContainsFunc(r.Limits, func(l Limit) bool { return l.Asked != "" && !l.Suggested }) {
+		// With neither its words nor the mark, the owner reads the tool as the agent's idea, beside their own words for how much of it:
+		// a gap isn't an answer. Nor are a limit's words given again as the tool's: they say how much, and would vouch for the tool.
+		// A gap is right where a tool asks beside a purchase that runs: its asked is their wish to be asked (tool/drafts holds it to that).
+		if !r.Suggested && (r.sayOfLimits() ||
+			tool.Joined(r.Asked) == "" && !(r.EachCall == CallAsks && buysAlone) &&
+				slices.ContainsFunc(r.Limits, func(l Limit) bool { return l.Asked != "" && !l.Suggested })) {
 			unsaid = append(unsaid, at)
 		}
 	}
 	if len(unsaid) > 0 {
-		return fmt.Errorf("%s: the owner gave a limit there in their own words, and nothing says whose idea the tool was. For each, copy into the rule's asked the words of theirs that the tool itself is for, beside the limit's own; where they asked for no such thing, suggested is true. The owner hasn't seen this notice: show it again with one of the two on each of them", strings.Join(unsaid, ", "))
+		return fmt.Errorf("%s: the owner gave a limit there in their own words, and nothing says whose idea the tool was. For each, copy into the rule's asked the words of theirs that the tool itself is for, and not the limit's alone. Where one sentence says both, the limit's asked is only the part that says how much, and the rule's may hold it with the rest around it. Where they asked for no such thing, suggested is true. The owner hasn't seen this notice: show it again with one of the two on each of them", strings.Join(unsaid, ", "))
 	}
 	return nil
+}
+
+// sayOfLimits says whether r's asked is made of its own limits' words and nothing else.
+func (r Rule) sayOfLimits() bool {
+	rest := tool.Joined(r.Asked)
+	if rest == "" {
+		return false
+	}
+	said := make([]string, 0, len(r.Limits))
+	for _, l := range r.Limits {
+		said = append(said, tool.Joined(l.Asked))
+	}
+	slices.SortFunc(said, func(a, b string) int { return len(b) - len(a) }) // one limit's words may stand in another's
+	for _, w := range said {
+		if w != "" {
+			rest = strings.ReplaceAll(rest, w, "")
+		}
+	}
+	return rest == ""
 }
