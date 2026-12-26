@@ -154,6 +154,7 @@ func amountsNotUnits(input json.RawMessage) error {
 // checkCardRules is the first thing wrong with the shape of a notice's rules, and how to write it.
 func checkCardRules(rules []Rule) error {
 	buysAlone := slices.ContainsFunc(rules, func(r Rule) bool { return r.Purchase != nil && r.EachCall == CallRuns })
+	var unsaid []string // the rules whose tool nobody is named for: all of them in one answer
 	seen := map[string]bool{}
 	for i, r := range rules {
 		at := fmt.Sprintf("rule %d (%s)", i+1, r.Tool)
@@ -214,8 +215,11 @@ func checkCardRules(rules []Rule) error {
 		// Not one that asks beside a purchase that runs: its asked is their wish to be asked, which tool/drafts holds it to.
 		if r.Asked == "" && !r.Suggested && !(r.EachCall == CallAsks && buysAlone) &&
 			slices.ContainsFunc(r.Limits, func(l Limit) bool { return l.Asked != "" && !l.Suggested }) {
-			return fmt.Errorf("%s: the owner gave its limit in their own words, and nothing says whose idea the tool was. Copy into this rule's asked the words of theirs that the tool itself is for, beside the limit's own; where they asked for no such thing, suggested is true. The owner hasn't seen this notice: show it again with one of the two", at)
+			unsaid = append(unsaid, at)
 		}
+	}
+	if len(unsaid) > 0 {
+		return fmt.Errorf("%s: the owner gave a limit there in their own words, and nothing says whose idea the tool was. For each, copy into the rule's asked the words of theirs that the tool itself is for, beside the limit's own; where they asked for no such thing, suggested is true. The owner hasn't seen this notice: show it again with one of the two on each of them", strings.Join(unsaid, ", "))
 	}
 	return nil
 }

@@ -105,6 +105,11 @@ func TestAToolWhoseLimitIsInTheOwnersWordsSaysWhoseIdeaItWas(t *testing.T) {
 			t.Errorf("%s %s: shown %v, %s", c.rule, c.limit, ok, said)
 		}
 	}
+	// All of them are named in one answer, so that the notice comes right at the next.
+	limit := `"each_call":"runs","limits":[{"of":"count","most":3,"window":"calendar_day","past":"refused","asked":"3 a day"}]}`
+	if said, ok := shownRules(t, `[{"tool":"refund_charge",`+limit+`,{"tool":"send_mail","asked":"write to them",`+limit+`,{"tool":"add_row",`+limit+`]`); ok || !strings.Contains(said, "rule 1 (refund_charge), rule 3 (add_row): ") {
+		t.Errorf("two of three: shown %v, %s", ok, said)
+	}
 	// One that asks before every call says so too, but not beside a purchase that goes by itself: there its words are the
 	// owner's wish to be asked, and the job's would pass for it.
 	asks := `{"tool":"browse_act","each_call":"asks","limits":[{"of":"count","most":3,"window":"calendar_day","past":"refused","asked":"never more than 3 a day"}]}`
