@@ -141,6 +141,23 @@ func TestAChatsNextRunReadsWhatWasSaidNotWhatToolsReturned(t *testing.T) {
 	}
 }
 
+// What a taf said that it couldn't read is no answer to the next message: it's told, in every chat, to look again. Only
+// to look: nothing that sends, changes or pays is made again on this word.
+func TestAChatLooksAgainForWhatItCouldntRead(t *testing.T) {
+	const again = "What you wrote that you couldn't read, open or find was so then: asked for it again, look again before you say you can't."
+	f, _ := keeping(t, use("c1", "get_charge", `{"charge":"ch_1"}`), say("I can't read inside that file yet."), say("Looking."))
+	r1 := f.execute(f.start(server.Start{Input: "what's the total?"}))
+	f.clock.add(10 * time.Minute)
+	f.execute(f.start(server.Start{Session: r1.Session, Input: "what's the total?"}))
+	next := f.model.requests()[2]
+	if !strings.Contains(fmt.Sprint(next.Messages), "I can't read inside that file yet.") || !strings.Contains(next.System, again) {
+		t.Fatalf("the next message reads the old no, and isn't told to look again: %q", next.System)
+	}
+	if !strings.Contains(runner.NamesNoteCards, again) {
+		t.Fatalf("a chat with cards isn't told to look again: %q", runner.NamesNoteCards)
+	}
+}
+
 // An agent that shows the owner cards (Setup, Coach) is never told to name
 // things by an id, which its own instructions forbid: its chats end with the
 // note that names them as the owner knows them. A taf's chats keep the ids.
