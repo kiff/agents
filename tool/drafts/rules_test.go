@@ -100,34 +100,28 @@ func TestOnlyTheNewestNoticeMakesADraft(t *testing.T) {
 	}
 }
 
-// Where KIFF will ask before every call of a tool the notice says runs, the model hears it before any approval is shown, and
+// Where KIFF asks the owner before every call of a tool the notice says runs, the model hears it before any approval is shown, and
 // is told no approval: the owner reads it on the notice, and not on a card that comes back.
 func TestAToolThatWillAskIsSaidBeforeAnyApproval(t *testing.T) {
 	tl, _ := kiffSays(t, stripe, 201, strings.Replace(taken, `"refund_charge_k3f9","each_call":"runs"`, `"refund_charge_k3f9","each_call":"asks"`, 1))
 	r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
-	if err != nil || r.IsError || !strings.Contains(r.Text, "ask before every call of refund_charge") || !strings.Contains(r.Text, `Show notice "rules-1" again`) || strings.Contains(r.Text, "approval {") {
+	if err != nil || r.IsError || !strings.Contains(r.Text, "\n- refund_charge on Stripe · Demo Shop: KIFF doesn't say why.") || !strings.Contains(r.Text, `show notice "rules-1" again`) || strings.Contains(r.Text, "approval {") {
 		t.Fatalf("%+v %v", r, err)
-	}
-	// What a call does is said, and no figure is asked for: none opens a tool KIFF doesn't know, and one is the owner's to bring. A
-	// total can open one that moves money, and the draft doesn't say which kind it is: that one is proposed, once.
-	if !strings.Contains(r.Text, "Ask the owner for no figure") || !strings.Contains(r.Text, "but for one: where it moves money and you haven't proposed a total yet, propose one once, theirs to change or refuse") || strings.Contains(r.Text, "inside a total") || strings.Contains(r.Text, "a total the owner gives you") {
-		t.Errorf("a figure is held out for a tool that asks: %s", r.Text)
 	}
 	// A rule for both of two connections is told of the one that asks.
 	two := lists{all: []tool.GrantTools{
 		{ID: "grt_aaaa1", Vendor: "Gmail", Title: "Gmail · Support", Status: "connected", Names: []string{"send_email_aaaa"}, Tools: []tool.GrantTool{{Name: "send_email_aaaa"}}},
 		{ID: "grt_bbbb1", Vendor: "Gmail", Title: "Gmail · Sales", Status: "connected", Names: []string{"send_email_bbbb"}, Tools: []tool.GrantTool{{Name: "send_email_bbbb"}}}}}
 	mail, _ := kiffSays(t, two, 201, `{"id":"drf_1","agent_id":"refunds","status":"draft","claim_secret":"kiff_claim_x","holds":[{"action":"send_email_aaaa","each_call":"runs"},{"action":"send_email_bbbb","each_call":"asks"}]}`)
-	if r, err := mail.Call(chat("rules-1", `[{"tool":"send_email","each_call":"runs"}]`), json.RawMessage(submitNotice)); err != nil || !strings.Contains(r.Text, "ask before every call of send_email") {
+	if r, err := mail.Call(chat("rules-1", `[{"tool":"send_email","each_call":"runs"}]`), json.RawMessage(submitNotice)); err != nil || !strings.Contains(r.Text, "\n- send_email on Gmail · Sales: ") || strings.Contains(r.Text, "\n- send_email on Gmail · Support") {
 		t.Errorf("%+v %v", r, err)
 	}
-	// A purchase agreed to go by itself up to a figure, where KIFF says that each one asks: no approval, and told that no figure
-	// changes it. Where KIFF has it as agreed, the approval is next.
+	// A purchase agreed to go by itself up to a figure, where KIFF says that each one asks: no approval. Where KIFF has it as agreed, the approval is next.
 	shop := lists{all: []tool.GrantTools{{ID: "grt_cccc1", Vendor: "Browser", Title: "Browser", Status: "connected", Names: []string{"browse_pay_cccc"}, Tools: []tool.GrantTool{{Name: "browse_pay_cccc"}}}}}
-	for held, says := range map[string]string{"asks": "no figure changes that", "runs": "approval {"} {
+	for held, says := range map[string]string{"asks": "\n- browse_pay on Browser: ", "runs": "approval {"} {
 		buys, _ := kiffSays(t, shop, 201, `{"id":"drf_1","agent_id":"refunds","status":"draft","claim_secret":"kiff_claim_x","holds":[{"action":"browse_pay_cccc","each_call":"`+held+`"}]}`)
 		r, err := buys.Call(chat("rules-1", `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","ways":["card_on_page"],"categories":["stationery_stores_office_and_school_supply_stores"]},"limits":[{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","most":20000,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`), json.RawMessage(submitNotice))
-		if err != nil || !strings.Contains(r.Text, says) || strings.Contains(r.Text, "approval {") != (held == "runs") || strings.Contains(r.Text, "every call of browse_pay") != (held == "asks") {
+		if err != nil || !strings.Contains(r.Text, says) || strings.Contains(r.Text, "approval {") != (held == "runs") || strings.Contains(r.Text, "KIFF asks the owner before every call") != (held == "asks") {
 			t.Errorf("KIFF has it as %q: %+v %v", held, r, err)
 		}
 	}
@@ -148,7 +142,7 @@ func TestWhatAChangeLeavesOutIsSaidBeforeAnyApproval(t *testing.T) {
 	} {
 		tl, _ := kiffSays(t, stripe, 201, kiff)
 		r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
-		said, next := strings.Index(r.Text, "left_out is what this taf has today"), max(strings.Index(r.Text, "approval {"), strings.Index(r.Text, "KIFF will ask before"))
+		said, next := strings.Index(r.Text, "left_out is what this taf has today"), max(strings.Index(r.Text, "approval {"), strings.Index(r.Text, "KIFF asks the owner before"))
 		if err != nil || r.IsError || !strings.Contains(r.Text, left) || said < 0 || next < said {
 			t.Errorf("%s: %+v %v", name, r, err)
 		}

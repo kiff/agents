@@ -1,0 +1,5 @@
+{
+  "about": "Every reason KIFF gives for asking before each call of a tool that a rule lets run (asks_anyway's why), and every figure it says would let one run (needs): the Why and Needs constants of kiff/cloud's api/internal/cardrules/cardrules.go, which contract.yml reads again each night.",
+  "why": ["buys", "cant_be_undone", "lets_somebody_in", "moves_money", "no_currency", "not_known", "not_paid_alone", "refused_past"],
+  "needs": ["count", "count_alone", "each", "total"]
+}

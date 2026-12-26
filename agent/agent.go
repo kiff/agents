@@ -1152,6 +1152,7 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 	ctx = tool.WithWrote(ctx, func() string { return wroteIn(msgs) })
 	ctx = tool.WithTyped(ctx, func() string { return typedIn(msgs) })
 	ctx = tool.WithAnswered(ctx, func() string { return answeredIn(msgs) })
+	ctx = tool.WithEarlier(ctx, func(name string) []string { return earlierIn(msgs, name) })
 	// The rules notice that stands in the chat, for the draft made from it: read from the record, as an approval's is.
 	ctx = tool.WithNotice(ctx, func(ctx context.Context) (tool.Notice, error) {
 		events, err := rec.Events(ctx)

@@ -149,6 +149,23 @@ func AnsweredFrom(ctx context.Context) (words string, ok bool) {
 	return w(), true
 }
 
+type earlierKey struct{}
+
+// WithEarlier marks ctx with what each tool answered before in this chat, oldest first, by the tool's own name: read from the
+// chat's record, and never from what the model says of it. Set by the agent's loop.
+func WithEarlier(ctx context.Context, of func(name string) []string) context.Context {
+	return context.WithValue(ctx, earlierKey{}, of)
+}
+
+// EarlierFrom is what the tool of that name answered before in this chat, oldest first; none where nobody says.
+func EarlierFrom(ctx context.Context, name string) []string {
+	of, ok := ctx.Value(earlierKey{}).(func(string) []string)
+	if !ok || of == nil {
+		return nil
+	}
+	return of(name)
+}
+
 type wroteKey struct{}
 
 // Wrote is what the person wrote in this chat, as one text: their messages, and their answers to the cards they were

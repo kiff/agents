@@ -64,3 +64,19 @@ func personIn(msgs []model.Message, answered func(show.Answered) string) string 
 	}
 	return b.String()
 }
+
+// earlierIn is what the tool of that name answered in msgs, oldest first, without its refusals (tool.WithEarlier).
+func earlierIn(msgs []model.Message, name string) (out []string) {
+	calls := map[string]bool{}
+	for _, m := range msgs {
+		for _, bl := range m.Blocks {
+			switch {
+			case bl.Kind == model.ToolUse && bl.Tool == name:
+				calls[bl.CallID] = true
+			case bl.Kind == model.ToolResult && calls[bl.CallID] && !bl.IsError:
+				out = append(out, bl.Result)
+			}
+		}
+	}
+	return out
+}
