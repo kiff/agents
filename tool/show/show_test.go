@@ -198,15 +198,14 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"questions","id":"q","text":"?","questions":[]}`:                                 "1 to 4 questions",
 		`{"type":"questions","id":"q","text":"?","questions":[{"id":"q0","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]},{"id":"q1","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]},{"id":"q2","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]},{"id":"q3","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]},{"id":"q4","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`: "1 to 4 questions",
 		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]},{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                                                                                                                                                                                        "different",
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[]}]}`: "1 to 5 options",
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"},{"value":"c","label":"C"},{"value":"d","label":"D"},{"value":"e","label":"E"},{"value":"f","label":"F"}]}]}`: "1 to 5 options",
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                          "a question's text is required",
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}],"own":true}]}`:                                                                                              "unknown",
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y","description":"more"},{"value":"n","label":"N"}]}`:                                                                                                                          "no description",
-		`{"type":"questions","id":"q","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                                    "text is required",
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"cur","text":"?","options":[{"value":"usd","label":"USD"},{"value":"EUR","label":"EUR"}]}]}`:                                                                                               `question cur: option 2 value "EUR": use 1 to 64 of a-z 0-9 - _`,
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"y","label":"Again"}]}`:                                                                                                                                           `option 2 value "y": another option has it`,
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"Currency","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                  `question 1 id "Currency": use 1 to 64`,
+		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"},{"value":"c","label":"C"},{"value":"d","label":"D"},{"value":"e","label":"E"},{"value":"f","label":"F"}]}]}`:                                                                                                                                                                                                                                                      "at most 5 options",
+		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                                                                                                                                                                                                                                                                               "a question's text is required",
+		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}],"own":true}]}`:                                                                                                                                                                                                                                                                                                                                                   "unknown",
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y","description":"more"},{"value":"n","label":"N"}]}`:                                                                                                                                                                                                                                                                                                                                                                               "no description",
+		`{"type":"questions","id":"q","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                                                                                                                                                                                                                                                                                         "text is required",
+		`{"type":"questions","id":"q","text":"?","questions":[{"id":"cur","text":"?","options":[{"value":"usd","label":"USD"},{"value":"EUR","label":"EUR"}]}]}`:                                                                                                                                                                                                                                                                                                                                                    `question cur: option 2 value "EUR": use 1 to 64 of a-z 0-9 - _`,
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"y","label":"Again"}]}`:                                                                                                                                                                                                                                                                                                                                                                                                `option 2 value "y": another option has it`,
+		`{"type":"questions","id":"q","text":"?","questions":[{"id":"Currency","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                                                                                                                                                                                                                                                                       `question 1 id "Currency": use 1 to 64`,
 		`not json`: "a JSON object",
 	} {
 		r := call(t, in)
@@ -562,6 +561,40 @@ func TestAQuestionWithOneOptionIsShownTheFirstTime(t *testing.T) {
 	}
 	if err := json.Unmarshal(r.Component, &got); err != nil || len(got.Questions) != 2 || got.Questions[1].ID != "sheet" || len(got.Questions[1].Options) != 1 {
 		t.Fatalf("shown %s (%v)", r.Component, err)
+	}
+}
+
+// An address has no choice to offer: only its owner can type it. Coach had to make a choice up for such a question, and
+// wrote it in a message instead. Asked with none, it's on the card beside the others, and the app draws its own box. The
+// apps don't read a question without its list, so it's there, empty, also where the model left it out.
+func TestAQuestionThatIsOnlyTypedNeedsNoChoice(t *testing.T) {
+	for name, options := range map[string]string{"an empty list": `,"options":[]`, "null": `,"options":null`, "left out": ``} {
+		in := `{"type":"questions","id":"pens","text":"Two things before I set it up:","questions":[` +
+			`{"id":"where","text":"Where should the pens be delivered?"` + options + `},` +
+			`{"id":"which","text":"Which pens?","options":[{"value":"cheapest","label":"The cheapest that fits"},{"value":"blue","label":"Blue ballpoints"}]}]}`
+		r := call(t, in)
+		if r.IsError || r.Component == nil {
+			t.Fatalf("%s: Coach's card was refused: %s", name, r.Text)
+		}
+		var got struct {
+			Questions []struct {
+				Options json.RawMessage `json:"options"`
+			} `json:"questions"`
+		}
+		if err := json.Unmarshal(r.Component, &got); err != nil || len(got.Questions) != 2 || string(got.Questions[0].Options) != `[]` {
+			t.Fatalf("%s: shown %s (%v)", name, r.Component, err)
+		}
+		var c show.Component
+		if err := json.Unmarshal(r.Component, &c); err != nil {
+			t.Fatal(err)
+		}
+		a, err := show.Answer(c, json.RawMessage(`{"where":{"own":"1 Example Street, 10115 Berlin, Germany"},"which":{"value":"cheapest"}}`))
+		if want := "In your words: “1 Example Street, 10115 Berlin, Germany” · The cheapest that fits"; err != nil || a.Words != want {
+			t.Fatalf("%s: answered %q (%v), want %q", name, a.Words, err, want)
+		}
+		if _, err := show.Answer(c, json.RawMessage(`{"where":{"value":"typed"},"which":{"value":"cheapest"}}`)); err == nil {
+			t.Fatalf("%s: a choice that the question never offered was taken", name)
+		}
 	}
 }
 
