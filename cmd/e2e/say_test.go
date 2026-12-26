@@ -1244,6 +1244,22 @@ func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
 	}
 }
 
+// A finished taf's card names what it uses: a tool that no Card of its holds stays there by its raw name.
+func TestTheTranscriptKeepsWhatAFinishedTafUses(t *testing.T) {
+	th, err := threadOf([]byte(`{"messages":[],"components":[
+		{"session":"s","component":{"type":"result","title":"Ready","tools":["List payments","STRIPE_GET_CHARGE"]}},
+		{"session":"s","component":{"type":"approval","title":"Approve it","tools":["List payments"]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	writeChat(&out, th)
+	want := "  card result: Ready\n    it uses: List payments · STRIPE_GET_CHARGE\n  card approval: Approve it\n"
+	if out.String() != want {
+		t.Fatalf("got %q", out.String())
+	}
+}
+
 // What a question offers is part of what its person met: "how do they pay?" says little without the answers beside it.
 func TestTheTranscriptKeepsWhatACardOffers(t *testing.T) {
 	th, err := threadOf([]byte(`{"messages":[],"components":[

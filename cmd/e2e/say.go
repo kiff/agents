@@ -513,6 +513,9 @@ func writeChat(w io.Writer, th weeklyThread) {
 			fmt.Fprintf(w, "    %s: %s\n", q.Text, optionLabels(q.Options))
 		}
 		writeRules(w, c.Card.Rules)
+		if c.Card.Type == "result" && len(c.Tools) > 0 {
+			fmt.Fprintf(w, "    it uses: %s\n", strings.Join(c.Tools, " · "))
+		}
 		if c.Card.Taf != nil {
 			// What a taf's own card says above its yes: tafs cloud writes "A change to <taf>" and what's new here.
 			if n := strings.TrimSpace(c.Card.Taf.Note); n != "" {
