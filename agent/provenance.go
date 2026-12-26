@@ -21,11 +21,11 @@ import (
 //   - FromRecords: otherwise, the value matches a tool result this run has in view (records.mark): any for a
 //     fill, and for an open each but a page read with no session of the person's (recordsIn);
 //   - FromUnknown: anything else (a value the model composed, translated, shortened or joined, or one that
-//     only partly matches), and every fill's value once the results in view hold more than MaxRecords values
-//     (an open's values are then FromRecords).
+//     only partly matches).
 //
-// Only FromRequest can let KIFF take a typed value as staying on the site; the other two are data leaving, and
-// a call with no mark is read as FromUnknown. A mark is decided by where the value appears, never by what it
+// Once the results in view hold more than MaxRecords values, every value is FromRecords. Only FromRequest can let KIFF
+// take a typed value as staying on the site; the other two are data leaving, and FromRecords is the one KIFF asks about
+// at each call, whatever the Card opens. A call with no mark is read as FromUnknown. A mark is decided by where the value appears, never by what it
 // says: no word list, no per-site rule.
 const (
 	FromRequest = "request"
@@ -46,8 +46,7 @@ const QueryMark = "query:"
 const PathMark = "path:"
 
 // MaxRecords is the most distinct values (resultValues) the tool results in view may hold for a typed value to be told
-// apart from them: past it, every value a fill types is FromUnknown, and every value an open's query or path carries is
-// FromRecords (records.open), never FromRequest. It bounds the check's memory and time
+// apart from them: past it, every value is FromRecords, never FromRequest. It bounds the check's memory and time
 // in a run, and a run that has read that much asks rather than guess.
 const MaxRecords = 10_000
 
@@ -150,10 +149,9 @@ func recordShaped(v string) bool {
 // open is the mark of each value a browser open's address carries in its query, decoded as the site reads it
 // ("+" a space), by QueryMark and the parameter's name, and of each non-empty segment of its path, decoded, by
 // PathMark and the segment's index: nil when it carries none. An empty value types nothing and isn't marked,
-// and neither is a parameter's name; two values of one name carry the stricter mark (queryStrictness). A query
+// and neither is a parameter's name; two values of one name carry the stricter mark (strictness). A query
 // that doesn't decode is marked unknown under QueryMark alone, and a segment that doesn't is unknown. Past
-// MaxRecords, every value is records, the person's words too: KIFF raises an open on records, so it asks (a
-// fill's is unknown, which asks alike).
+// MaxRecords, every value is records, the person's words too, so KIFF asks (records.mark).
 func (r records) open(input json.RawMessage, said []string) map[string]string {
 	var in struct {
 		URL string `json:"url"`
@@ -166,12 +164,6 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 		return nil
 	}
 	var marks map[string]string
-	mark := func(v string) string {
-		if r.over {
-			return FromRecords
-		}
-		return r.mark(v, said)
-	}
 	n := 0
 	for seg := range strings.SplitSeq(u.EscapedPath(), "/") {
 		if seg == "" {
@@ -182,10 +174,10 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 		// A path's "+" is a plus, as the site reads it; only a query's is a space.
 		v, err := url.PathUnescape(seg)
 		if err != nil {
-			marks = stricterBy(marks, key, FromUnknown, queryStrictness)
+			marks = stricter(marks, key, FromUnknown)
 			continue
 		}
-		m := mark(v)
+		m := r.mark(v, said)
 		// A path word read on the person's page is a record only when it holds a digit or an "@" (a reference, a
 		// code, an address), and only on that page's own site: a site's own "orders" is on every signed-in page,
 		// and as records each link inside an account would ask. Anywhere else the word stays records, so a name
@@ -193,21 +185,21 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 		if m == FromRecords && !r.over && !recordShaped(v) && r.onSite(v, said, u.Hostname()) {
 			m = FromUnknown
 		}
-		marks = stricterBy(marks, key, m, queryStrictness)
+		marks = stricter(marks, key, m)
 	}
 	if u.RawQuery == "" {
 		return marks
 	}
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		marks = stricterBy(marks, QueryMark, FromUnknown, queryStrictness)
+		marks = stricter(marks, QueryMark, FromUnknown)
 	}
 	for name, values := range query {
 		for _, v := range values {
 			if v == "" {
 				continue
 			}
-			marks = stricterBy(marks, QueryMark+name, mark(v), queryStrictness)
+			marks = stricter(marks, QueryMark+name, r.mark(v, said))
 		}
 	}
 	return marks
@@ -215,24 +207,19 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 
 // stricter is marks with key's mark the stricter of the one it has and mark (strictness).
 func stricter(marks map[string]string, key, mark string) map[string]string {
-	return stricterBy(marks, key, mark, strictness)
-}
-
-// stricterBy is stricter, with the marks ordered by order.
-func stricterBy(marks map[string]string, key, mark string, order func(string) int) map[string]string {
 	if marks == nil {
 		marks = map[string]string{}
 	}
-	if have, ok := marks[key]; !ok || order(mark) > order(have) {
+	if have, ok := marks[key]; !ok || strictness(mark) > strictness(have) {
 		marks[key] = mark
 	}
 	return marks
 }
 
-// queryStrictness orders an open's marks: records is the strictest, then unknown, then request. A record's value
-// in an address is the one mark KIFF raises an open on, so two values of one name, one from a record and one
-// unknown, keep records; for a fill, where KIFF reads only request, the two ask alike (strictness).
-func queryStrictness(mark string) int {
+// strictness orders the marks: records is the strictest, then unknown, then request. A record's value is the one mark KIFF
+// asks about at each call, typed or in an address, so of two values under one key, one from a record and one unknown, the
+// record's is kept.
+func strictness(mark string) int {
 	switch mark {
 	case FromRequest:
 		return 0
@@ -240,17 +227,6 @@ func queryStrictness(mark string) int {
 		return 2
 	}
 	return 1
-}
-
-// strictness orders the marks: unknown is the strictest, then records, then request.
-func strictness(mark string) int {
-	switch mark {
-	case FromRequest:
-		return 0
-	case FromRecords:
-		return 1
-	}
-	return 2
 }
 
 // records are the tool results a run has in view, as a typed value is matched against them: each result folded
@@ -303,11 +279,14 @@ func recordsOf(seen []string) records {
 // mark is where value came from: request when it's whole in one of said; records when it's whole in a result,
 // holds one of the results' values (of minHeld runes or more), or (minInside runes or more) is inside a result,
 // the last catching a record typed in pieces over several calls; unknown otherwise. An empty value, or one
-// holding a mask's mark, is never request, and past MaxRecords every value is unknown.
+// holding a mask's mark, is never request, and past MaxRecords every value but an empty one is records.
 func (r records) mark(value string, said []string) string {
 	v := fold(value)
-	if r.over || strings.TrimSpace(v) == "" {
+	if strings.TrimSpace(v) == "" {
 		return FromUnknown
+	}
+	if r.over {
+		return FromRecords
 	}
 	masked := slices.ContainsFunc(maskMarks, func(m string) bool { return strings.Contains(value, m) })
 	if !masked && slices.ContainsFunc(said, func(s string) bool { return wholeIn(v, fold(s)) }) {

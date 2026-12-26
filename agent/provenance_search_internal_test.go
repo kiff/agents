@@ -112,8 +112,8 @@ func TestABrowserOpensQueryIsMarkedLikeATypedValue(t *testing.T) {
 	}
 }
 
-// Past MaxRecords values in view, nothing can be told apart from them. A fill's value is unknown, never request,
-// even the person's own words; an open's query or path value is records, so KIFF asks. At the cap, the person's words are
+// Past MaxRecords values in view, nothing can be told apart from them. What's typed and what an address carries is
+// records, never request, even the person's own words, so KIFF asks. At the cap, the person's words are
 // still theirs.
 func TestPastTheRecordCapNoValueIsRequest(t *testing.T) {
 	result := func(n int) string {
@@ -134,8 +134,8 @@ func TestPastTheRecordCapNoValueIsRequest(t *testing.T) {
 	}
 	past := recordsOf([]string{result(MaxRecords - 1), `"one more"`, `"and another"`})
 	for _, v := range []string{"dune", "value 3", "made up"} {
-		if got := past.mark(v, said); got != FromUnknown {
-			t.Fatalf("past the cap, a fill of %q = %s, want unknown", v, got)
+		if got := past.mark(v, said); got != FromRecords {
+			t.Fatalf("past the cap, a fill of %q = %s, want records", v, got)
 		}
 		in := json.RawMessage(fmt.Sprintf(`{"url":"https://shop.example/%s?q=%s"}`, url.PathEscape(v), url.QueryEscape(v)))
 		if got := past.open(in, said); !maps.Equal(got, map[string]string{"path:0": FromRecords, "query:q": FromRecords}) {
