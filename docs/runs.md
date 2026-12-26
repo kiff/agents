@@ -846,6 +846,12 @@ kiff/agents stops its side; KIFF refuses the agent's calls on its own.
   model turn.
 - A resume keeps the halt's time. A run created at or before it never runs, so
   a retry or a queued invocation from before the halt can't come back.
+- **A resume can name its hour** (`{"before": "<hour>"}`): the hour of the yes
+  that lifts it. Only a halt last pressed earlier is lifted, checked in the
+  write itself, so a yes told late never undoes a Halt pressed after it. Halting
+  what's halted keeps its first hour and moves its last one. `lifted` says
+  whether this call ended the halt. With no body it lifts whatever is on; a body
+  without the hour is refused.
 - An agent is halted while it or its tenant is. Resuming the tenant releases
   the agents halted only through it, those made during the halt too; an agent
   halted on its own stays halted.
