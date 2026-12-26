@@ -42,8 +42,8 @@ of its eight kinds):
   32 KB, up to 256 KB. A longer result is cut with a note to call again with a
   filter or a smaller limit. A list that an app answers has how many records
   came beside it, counted by the engine in a field of its own
-  (`"messages (counted; more: nextPageToken)": 17`), and which of the app's
-  fields says that there are more. The turn that reads a result writes all of it to
+  (`"messages (counted)": 17`); whether the app has more is in the app's own
+  fields, as they came. The turn that reads a result writes all of it to
   the cache, so a broad search paging through long answers costs more each
   turn than the thread does.
 - `keep.kept_read`, `{ "Keep": 3, "Retention": <idle>, "Max": <at most> }`

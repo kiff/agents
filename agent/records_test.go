@@ -93,34 +93,18 @@ func TestOtherLongAnswersAreCutAsBefore(t *testing.T) {
 	}
 }
 
-// Each list an app answers has its count beside it, and the app's own field that says there are more, whatever the app calls it.
-// The rest of the answer is as it came.
+// Each list an app answers has its count beside it, and the rest of the answer is as it came: what an app says of more stands
+// there in its own field, and the count says nothing of it.
 func TestAListHasItsCountBesideIt(t *testing.T) {
 	list := func(n int) string { return "[" + strings.TrimSuffix(strings.Repeat(`{"id":"m"},`, n), ",") + "]" }
 	for name, c := range map[string]struct{ text, want string }{
-		"no more":                 {`{"has_more":false,"data":` + list(17) + `}`, `{"has_more":false,"data":` + list(17) + `,"data (counted)":17}`},
-		"more, by a flag":         {`{"data":` + list(2) + `,"has_more":true}`, `{"data":` + list(2) + `,"data (counted; more: has_more)":2,"has_more":true}`},
-		"more, by a token":        {`{"data":{"messages":` + list(3) + `,"nextPageToken":"x"}}`, `{"data":{"messages":` + list(3) + `,"messages (counted; more: nextPageToken)":3,"nextPageToken":"x"}}`},
-		"more, by a link":         {`{"@odata.nextLink":"https://a.example","value":` + list(2) + `}`, `{"@odata.nextLink":"https://a.example","value":` + list(2) + `,"value (counted; more: @odata.nextLink)":2}`},
-		"more, in an object":      {`{"nodes":` + list(2) + `,"page":{"hasNextPage":true}}`, `{"nodes":` + list(2) + `,"nodes (counted; more: hasNextPage)":2,"page":{"hasNextPage":true}}`},
-		"the last page":           {`{"messages":` + list(2) + `,"nextPageToken":""}`, `{"messages":` + list(2) + `,"messages (counted)":2,"nextPageToken":""}`},
-		"two lists, one has more": {`{"a":{"rows":` + list(2) + `,"next_page":"x"},"b":{"rows":` + list(4) + `}}`, `{"a":{"rows":` + list(2) + `,"rows (counted; more: next_page)":2,"next_page":"x"},"b":{"rows":` + list(4) + `,"rows (counted)":4}}`},
-		"more, asked for after":   {`{"results":` + list(2) + `,"paging":{"next":{"after":"40"}}}`, `{"results":` + list(2) + `,"results (counted; more: next)":2,"paging":{"next":{"after":"40"}}}`},
-		"more, at an address":     {`{"next":"https://a.example/?page=2","results":` + list(2) + `}`, `{"next":"https://a.example/?page=2","results":` + list(2) + `,"results (counted; more: next)":2}`},
-		// Named like it, and saying nothing of the page: a calendar's token for a later sync comes on the last one.
-		"a later sync's token": {`{"nextSyncToken":"CPj","items":` + list(2) + `}`, `{"nextSyncToken":"CPj","items":` + list(2) + `,"items (counted)":2}`},
-		"a link to read more":  {`{"moreInfo":"https://a.example","orders":` + list(2) + `}`, `{"moreInfo":"https://a.example","orders":` + list(2) + `,"orders (counted)":2}`},
-		"a day named next":     {`{"next":"2027-01-14","visits":` + list(2) + `}`, `{"next":"2027-01-14","visits":` + list(2) + `,"visits (counted)":2}`},
-		"an invoice's next try, its lines whole": {`{"next_payment_attempt":1793892934,"lines":{"data":` + list(2) + `,"has_more":false}}`,
-			`{"next_payment_attempt":1793892934,"lines":{"data":` + list(2) + `,"data (counted)":2,"has_more":false}}`},
-		"its own no beside a yes around it": {`{"has_more":true,"lines":{"data":` + list(2) + `,"has_more":false}}`,
-			`{"has_more":true,"lines":{"data":` + list(2) + `,"data (counted)":2,"has_more":false}}`},
-		"a yes around it, and nothing of its own": {`{"has_more":true,"page":{"data":` + list(2) + `}}`,
-			`{"has_more":true,"page":{"data":` + list(2) + `,"data (counted; more: has_more)":2}}`},
-		"one record":       {`{"data":[{"id":"m","parts":` + list(5) + `}]}`, ``},
-		"no records":       {`{"tags":["a","b"],"data":[]}`, ``},
-		"a list by itself": {list(3), ``},
-		"words":            {`17 messages`, ``},
+		"a list":                 {`{"data":` + list(17) + `}`, `{"data":` + list(17) + `,"data (counted)":17}`},
+		"one with more after it": {`{"data":{"messages":` + list(3) + `,"nextPageToken":"x"}}`, `{"data":{"messages":` + list(3) + `,"messages (counted)":3,"nextPageToken":"x"}}`},
+		"two lists":              {`{"a":{"rows":` + list(2) + `},"b":{"rows":` + list(4) + `}}`, `{"a":{"rows":` + list(2) + `,"rows (counted)":2},"b":{"rows":` + list(4) + `,"rows (counted)":4}}`},
+		"one record":             {`{"data":[{"id":"m","parts":` + list(5) + `}]}`, ``},
+		"no records":             {`{"tags":["a","b"],"data":[]}`, ``},
+		"a list by itself":       {list(3), ``},
+		"words":                  {`17 messages`, ``},
 	} {
 		if c.want == "" {
 			c.want = c.text
@@ -139,7 +123,7 @@ func TestACountIsNoRecordOfThePersons(t *testing.T) {
 		t.Errorf("%q, want %q", got, want)
 	}
 	r := recordsOf([]string{countLists(text)})
-	for _, own := range []string{"counted-messages", "more-counted"} {
+	for _, own := range []string{"counted-messages", "messages (counted)"} {
 		if got := r.mark(own, nil); got != FromUnknown {
 			t.Errorf("%s is %s", own, got)
 		}
@@ -185,7 +169,7 @@ func TestOnlyAnAppsListIsCounted(t *testing.T) {
 		}
 	}
 	long := call(context.Background(), listTool{true, "GMAIL_FETCH_EMAILS", tool.Result{Text: payments(100)}}, model.Block{Tool: "list", Input: json.RawMessage(`{}`)}, 2000).Text
-	if !strings.Contains(long, `"data (counted; more: has_more)":100`) || !strings.Contains(long, "of the 100 that came") {
+	if !strings.Contains(long, `"data (counted)":100`) || !strings.Contains(long, `"has_more":`) || !strings.Contains(long, "of the 100 that came") {
 		t.Errorf("cut: %s", long)
 	}
 }
