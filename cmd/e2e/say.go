@@ -983,6 +983,7 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 		return left, err
 	}
 	tafs := &client{Base: strings.TrimRight(t.cfg.cloud, "/"), HTTP: t.hc, Auth: t.cfg.asPerson}
+	sayCoachTools(ctx, tafs, stdout)
 	works := nextRun(ctx, tafs, id)
 	in, err := changeChat(ctx, plan, chat, tafs, r.Session, id)
 	if err != nil {
