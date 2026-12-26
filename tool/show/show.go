@@ -26,6 +26,7 @@ import (
 
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/undrawn"
 )
 
 // Name is the tool's name, as the model sees it.
@@ -513,6 +514,19 @@ type AtSetup struct {
 // MaxAtSetupOn bounds what a first run works on: it ends a line of the approval that tafs cloud writes.
 const MaxAtSetupOn = 60
 
+// worksOn is on as the card draws it, without the stop that its sentence has anyway; "" where no card can say it. tafs cloud
+// reads it the same way at the yes (testdata/first-run-words.json), so what passes here is never answered back there.
+func worksOn(on string) string {
+	if strings.ContainsFunc(on, undrawn.Is) {
+		return ""
+	}
+	on = strings.TrimSpace(strings.TrimRightFunc(on, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.STerm, r) }))
+	if utf8.RuneCountInString(on) > MaxAtSetupOn {
+		return ""
+	}
+	return on
+}
+
 // checkAtSetup says what's wrong with an approval's first run, if anything.
 func checkAtSetup(c Component) error {
 	a := c.AtSetup
@@ -527,8 +541,6 @@ func checkAtSetup(c Component) error {
 		return fmt.Errorf("at_setup is {runs: false} alone where nothing runs until its hour")
 	case !a.Runs:
 		return nil
-	case strings.TrimSpace(a.On) == "" || strings.ContainsFunc(a.On, unicode.IsControl) || utf8.RuneCountInString(a.On) > MaxAtSetupOn:
-		return fmt.Errorf("at_setup.on is what that first run works on, in the owner's language, one line of at most %d characters, such as this week's orders: the owner reads it before they sign", MaxAtSetupOn)
 	case utf8.RuneCountInString(a.Asked) > maxQuote:
 		return fmt.Errorf("at_setup.asked is the part of the owner's words that asks for it now, at most %d characters", maxQuote)
 	case (tool.Joined(a.Asked) != "") == a.Suggested:
@@ -538,11 +550,14 @@ func checkAtSetup(c Component) error {
 }
 
 // startsAsApproved refuses what would start a new taf with its owner not told: an approval with an hour that doesn't say whether
-// it works before then too, and a result that says it in the approval's place. Asked as the card is shown, as whoseTime is.
+// it works before then too, a first run in words that no card can say, and a result that says it in the approval's place. Asked
+// as the card is shown, as whoseTime is.
 func startsAsApproved(c Component) error {
 	switch {
 	case c.Type == "approval" && c.Cron != "" && c.AtSetup == nil:
 		return fmt.Errorf("the approval says when the taf comes back, and has to say whether it works before that as well: at_setup {runs: true, on, asked or suggested} for once as soon as it's set up, or {runs: false} where nothing runs until its hour. Somebody who asks for this week's and then each Monday's asked for both")
+	case c.AtSetup != nil && c.AtSetup.Runs && worksOn(c.AtSetup.On) == "":
+		return fmt.Errorf("at_setup.on is what that first run works on, in the owner's language, one line of at most %d characters, such as this week's orders, with no emoji or other mark that a card can't draw: the owner reads it before they sign", MaxAtSetupOn)
 	case c.Type == "result" && c.Taf != nil && c.Taf.Check != nil && c.Taf.Check.First != "":
 		return fmt.Errorf("leave taf.check.first out: whether a new taf works on what's there already is at_setup's, on the approval its owner signed")
 	}

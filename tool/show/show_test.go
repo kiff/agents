@@ -627,6 +627,39 @@ func TestAnImprovementRewritesItsJobsOwnInstructionsAsHow(t *testing.T) {
 	}
 }
 
+// What a first run works on is read as tafs cloud reads it at the yes, by one list of cases: what this tool lets through is never
+// answered back there, and what no card can say is refused before anybody sees it. A card that waits is still answered as it was.
+func TestAFirstRunIsSaidInWordsThatACardCanDraw(t *testing.T) {
+	raw, err := os.ReadFile("testdata/first-run-words.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared struct {
+		Max   int
+		Cases []struct {
+			Name, On string
+			Drawn    *string
+		}
+	}
+	if err := json.Unmarshal(raw, &shared); err != nil {
+		t.Fatal(err)
+	}
+	if shared.Max != show.MaxAtSetupOn || len(shared.Cases) == 0 {
+		t.Fatalf("%d cases of at most %d characters, want some of at most %d", len(shared.Cases), shared.Max, show.MaxAtSetupOn)
+	}
+	for _, c := range shared.Cases {
+		on, _ := json.Marshal(c.On)
+		in := `{"type":"approval","id":"a","draft":"d1","cron":"0 9 * * 1","asked":"each Monday at 9","at_setup":{"runs":true,"on":` + string(on) + `,"asked":"this week"}}`
+		r := call(t, in)
+		if refused := r.IsError && strings.Contains(r.Text, "at_setup.on is"); refused != (c.Drawn == nil) || r.IsError != refused {
+			t.Errorf("%s: %+v, want it refused: %v", c.Name, r, c.Drawn == nil)
+		}
+		if _, err := show.Parse(json.RawMessage(in)); err != nil {
+			t.Errorf("%s: a card that waits is refused as it's answered: %v", c.Name, err)
+		}
+	}
+}
+
 // The contract with tafs cloud (testdata/tafs-result-fields.json): every taf
 // field tafs reads from a result, for a new taf, an improvement and a
 // re-point, passes show and reaches the card as sent. A field tafs reads that
