@@ -501,14 +501,27 @@ func askTaf(ctx context.Context, chat weeklyChat, ask string, patience time.Dura
 	return th, false, err
 }
 
+// idea says that something on a card was Coach's, where tafs cloud marked it so.
+func idea(suggested bool) string {
+	if suggested {
+		return ", Coach's idea"
+	}
+	return ""
+}
+
+// writeStart writes what an approval says of when its taf works, silence too: a start that nobody was asked about is read here.
+func writeStart(w io.Writer, c component) {
+	if c.Type != "approval" || c.Draft == "" {
+		return
+	}
+	fmt.Fprintf(w, "    it starts by itself: %s%s\n", cmp.Or(c.Once, c.Cron, "never"), idea(c.Suggested))
+	if c.Signs.Words != "" {
+		fmt.Fprintf(w, "    above its yes: %s\n", c.Signs.Words)
+	}
+}
+
 // writeRules writes a notice's rules as they came with it: what happens past each figure, and whose idea it was.
 func writeRules(w io.Writer, rules []shownRule) {
-	idea := func(suggested bool) string {
-		if suggested {
-			return ", Coach's idea"
-		}
-		return ""
-	}
 	for _, r := range rules {
 		fmt.Fprintf(w, "    rule %s: over %q%s\n", r.Tool, r.Over, idea(r.Suggested))
 		for _, l := range r.Limits {
@@ -532,6 +545,7 @@ func writeChat(w io.Writer, th weeklyThread) {
 			fmt.Fprintf(w, "    %s: %s\n", q.Text, optionLabels(q.Options))
 		}
 		writeRules(w, c.Card.Rules)
+		writeStart(w, c.Card)
 		if c.Card.Type == "result" && len(c.Tools) > 0 {
 			fmt.Fprintf(w, "    it uses: %s\n", strings.Join(c.Tools, " · "))
 		}
