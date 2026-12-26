@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"github.com/kiff/agents/undrawn"
 	"github.com/kiff/cloud/contract"
 	"regexp"
 	"slices"
@@ -159,21 +160,6 @@ func checkDelivery(to *Address, rules []Rule) error {
 	return checkAddress("the notice", to)
 }
 
-// undrawn are the characters no field of an address may hold: KIFF's own set (api/internal/mandate/purchase_rule.go,
-// hiddenRanges), which tafs cloud holds to as well. The joiners U+200C and U+200D aren't in it: names are written with them.
-var undrawn = [][2]rune{
-	{0x0000, 0x001F}, {0x007F, 0x009F}, {0x00AD, 0x00AD}, {0x034F, 0x034F}, {0x0600, 0x0605}, {0x061C, 0x061C},
-	{0x06DD, 0x06DD}, {0x070F, 0x070F}, {0x0890, 0x0891}, {0x08E2, 0x08E2}, {0x115F, 0x1160}, {0x17B4, 0x17B5},
-	{0x180B, 0x180F}, {0x200B, 0x200B}, {0x200E, 0x200F}, {0x2028, 0x202E}, {0x2060, 0x2064}, {0x2066, 0x206F},
-	{0x2800, 0x2800}, {0x3164, 0x3164},
-	{0xFE00, 0xFE0F}, {0xFEFF, 0xFEFF}, {0xFFA0, 0xFFA0}, {0xFFF9, 0xFFFB}, {0x110BD, 0x110BD},
-	{0x110CD, 0x110CD}, {0x13430, 0x1343F}, {0x1BCA0, 0x1BCA3}, {0x1D173, 0x1D17A}, {0xE0000, 0xE007F},
-}
-
-func drawsNothing(r rune) bool {
-	return slices.ContainsFunc(undrawn, func(u [2]rune) bool { return r >= u[0] && r <= u[1] })
-}
-
 // checkAddress: each field one line that's drawn whole and at most MaxAddressField, the four KIFF needs given, the country its
 // code.
 func checkAddress(at string, a *Address) error {
@@ -193,7 +179,7 @@ func checkAddress(at string, a *Address) error {
 		case strings.ContainsAny(f.v, "\n\r\t"):
 			return fmt.Errorf("%s: deliver_to.%s is one line", at, f.name)
 		}
-		if i := strings.IndexFunc(f.v, drawsNothing); i >= 0 {
+		if i := strings.IndexFunc(f.v, undrawn.Is); i >= 0 {
 			r, _ := utf8.DecodeRuneInString(f.v[i:])
 			return fmt.Errorf("%s: deliver_to.%s holds a character that draws nothing (%U), and nobody can approve an address with one. Give it again without it", at, f.name, r)
 		}

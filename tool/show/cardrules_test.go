@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/kiff/agents/undrawn"
 	"slices"
 	"strings"
 	"testing"
@@ -197,7 +198,7 @@ func TestWhereItDeliversStandsBesideTheRules(t *testing.T) {
 	}
 	// A character that draws nothing is refused by its field and its number, at each end of what KIFF refuses; one that a name is
 	// written with is taken.
-	for _, u := range undrawn {
+	for _, u := range undrawn.Ranges {
 		for _, r := range u {
 			if r < 0x20 {
 				continue // JSON takes them only escaped: the line break and the tab have words of their own.

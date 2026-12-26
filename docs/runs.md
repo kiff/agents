@@ -903,11 +903,14 @@ tafs cloud asks later, with ids only, and KIFF answers from its purchase case.
   and its grant's suffix).
 - **The read:** KIFF's `GET /v1/me/pays/{proposal}`, with the run's agent's own
   key (`kiff.PayReader`). The answer is passed on as KIFF gives it:
-  `{proposal, status, asked, money?, ended?}`. `status` is `sending`, `done`,
+  `{proposal, status, asked, money?, paid?, ended?}`. `status` is `sending`, `done`,
   `refused_by_tool` or `unknown`. `asked` says whether KIFF asked the owner what
   happened. A done pay's `money` is `captured`, `authorized`, or `differs`
-  (captured past what was authorized, or with no authorization). There's no
-  amount and no shop.
+  (captured past what was authorized, or with no authorization).
+- **What was paid:** beside a `money`, `paid` is `{amount, scale, currency,
+  shop}`: the sum in the currency's smallest unit, how many decimals that has,
+  and the shop's name as its order was drawn. It's passed on only whole, and
+  only as KIFF gives one; else it's dropped, and the rest stands.
 - **Why a pay bought nothing:** a `refused_by_tool` pay may carry `ended`, the
   step planque's pay task ended it at, from a fixed list of 27 step names
   (`kiff.PayEnded`: `checkout_changed`, `checkout_differs`, `card_unread`…).

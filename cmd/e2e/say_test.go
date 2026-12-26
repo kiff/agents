@@ -1709,3 +1709,18 @@ func TestTheTranscriptNamesTheDisclosuresFields(t *testing.T) {
 		t.Errorf("printed %q", w.String())
 	}
 }
+
+// What stands above a change's yes is written by tafs cloud on the taf's own card: a page without it can't say whether
+// the person was told that it's a change.
+func TestWhatStandsAboveACardsYesIsOnThePage(t *testing.T) {
+	var c component
+	if err := json.Unmarshal([]byte(`{"type":"result","title":"New version ready","taf":{"improves":"taf_1","note":"A change to Evening payments\n10 calls a day, not 20"}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	var w strings.Builder
+	writeChat(&w, weeklyThread{Cards: []weeklyThreadCard{{Card: c}}})
+	want := "  card result: New version ready\n    above its yes: A change to Evening payments\n      10 calls a day, not 20\n"
+	if w.String() != want {
+		t.Errorf("the page says %q, want %q", w.String(), want)
+	}
+}
