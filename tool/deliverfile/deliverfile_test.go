@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kiff/agents/files"
+	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/store/memory"
 	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/tool/deliverfile"
@@ -50,6 +51,19 @@ func TestADeliveryIsKeptInTheRunsChat(t *testing.T) {
 	all, _ := svc.List(ctx, "t1", files.Filter{Session: "chat-of-r1"})
 	if len(all) != 1 || all[0].Agent != "refunds" || all[0].Run != "r1" {
 		t.Errorf("kept: %+v", all)
+	}
+}
+
+// A file made in a trial says so, and one made for real doesn't.
+func TestAFileMadeInATrialIsMarked(t *testing.T) {
+	for in, want := range map[context.Context]bool{ctx: false, run.WithTrial(ctx, run.Trial{}): true} {
+		d, svc := newTool()
+		if r, err := d.Call(in, input("week")); err != nil || r.IsError {
+			t.Fatalf("%+v, %v", r, err)
+		}
+		if all, _ := svc.List(ctx, "t1", files.Filter{}); len(all) != 1 || all[0].Trial != want {
+			t.Errorf("kept %+v, want trial %v", all, want)
+		}
 	}
 }
 

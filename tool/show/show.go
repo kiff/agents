@@ -551,6 +551,8 @@ type Component struct {
 	// one is shown (agreesNoMore). Lang is the language the notice is written in.
 	Rules  []Rule `json:"rules,omitempty"`
 	Agrees string `json:"agrees,omitempty"`
+	// Starts makes a confirm a Start card (start.go): the tafs id of the taf the owner starts by tapping it.
+	Starts string `json:"starts,omitempty"`
 	Lang   string `json:"lang,omitempty"`
 	// DeliverTo is a rules notice's: where what this taf buys is delivered, as its owner said it in this chat, for this taf
 	// alone. It's beside the rules and in none of them. tafs cloud hands it to KIFF on the owner's own session, and they read
@@ -587,7 +589,7 @@ func waitsOn(t string) string {
 var fields = map[string][]string{
 	"steps":     {"title", "steps"},
 	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to"},
-	"confirm":   {"text", "options", "agrees"},
+	"confirm":   {"text", "options", "agrees", "starts"},
 	"questions": {"text", "questions"},
 	"approval":  {"grant", "draft", "hands_off"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
 	"sign_in":   {"grant", "service", "title", "text", "yes", "no", "note"},
@@ -632,6 +634,7 @@ func (t Tool) Spec() model.ToolSpec {
 		Description: "Show the owner a component in the chat; the app draws it. Showing an id again replaces that component in place (to advance steps). " +
 			"steps {title, steps:[{label, status: pending|active|done|failed|skipped, call?}]}, where call names the tool a step waits on, and the step is done only once that call went through; notice {tone: info|success|warning|error, title?, text}, " + rulesNoticeSpec +
 			"confirm {text, options:[{value, label}], 2 to 4}: the owner's choice comes back as their next message, \"[confirm <id>] <value>\"; " +
+			StartSpec +
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 1 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: several questions the owner answers together, when none depends on another's answer; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
 			"[questions <id>] then a JSON object from each question's id to {value}, {values} (multi) or {own} (the owner's own words); " +
@@ -642,7 +645,7 @@ func (t Tool) Spec() model.ToolSpec {
 			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, once, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times that reads no work list, once for a job on one date, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
 			"to improve a taf instead, result {taf:{agent, name, job, improves, note, notes?, draft?, summary?}, text, tools}: improves is the taf's tafs id, note what changed, notes its full new instructions from the owner (omit to keep them), " +
 			"and draft the KIFF draft revising its Cards, which the owner confirms only when they switch to the new version, never in this chat. " +
-			"A result waits while the taf or its version is made for the owner; what came of it is the call's result: {taf_id} (set up; with check, set up but its first check couldn't read its work: say so and what to fix, never that it's working), {version} (the new version) or {failed} (why not): then say why, and hand over again once it's fixed. " +
+			"A result waits while the taf or its version is made for the owner; what came of it is the call's result: {taf_id} (set up; with waits_for_start, set up and waiting for its person's Start: it does no real work until then; with check, set up but its first check couldn't read its work: say so and what to fix, never that it's working), {version} (the new version) or {failed} (why not): then say why, and hand over again once it's fixed. " +
 			"The app keeps no words of its own on a card: a sign_in takes title, text, yes (the button that opens the vendor's page), no (e.g. Not now) and note; a result takes yes (the button that opens the taf). " +
 			"Write them in the owner's language. An approval takes no words of yours: what it grants, and its buttons, are planque's, KIFF's and the app's. " +
 			"A component grants nothing: after an approval, check the grant's status in planque before going on.",
@@ -675,6 +678,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
 			`"country":{"type":"string","description":"its two-letter code, in capitals (FR)"}},"required":["line1","postal_code","city","country"]},` +
 			`"lang":{"type":"string","description":"a rules notice: the language its text is written in, as a tafs language code (such as de or pt-BR)"},` +
+			`"starts":{"type":"string","description":"a confirm that starts a taf: the tafs id of a taf that waits for its Start; it takes no options"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
 			`"call":{"type":"string","description":"the tool the step waits on, by name: done only once that call went through"}},"required":["label","status"]}},` +
 			`"options":{"type":"array","items":{"type":"object","properties":{"value":{"type":"string"},"label":{"type":"string"}},"required":["value","label"]}},` +
@@ -897,6 +901,9 @@ func Parse(input json.RawMessage) (Component, error) {
 		}
 	}
 	c.clean()
+	if err := c.startOptions(); err != nil {
+		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
+	}
 	if err := inUnits(c.Rules); err != nil {
 		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
 	}

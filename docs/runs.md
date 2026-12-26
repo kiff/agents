@@ -958,6 +958,9 @@ no count.
   not a number) is written with a `'` before it. The name keeps its base only,
   with no control, format or direction characters, is at most 120
   characters, and ends in its type's extension.
+- **A file made in a trial says so:** its record carries `trial: true`, and so
+  does every read of it. Nothing in that run was done for real, so whoever
+  shows the file says it's from a practice run.
 - **Limits:** 10 MB a file and 5 a run. An account keeps at most 1,000 files
   and 500 MB: past either, its oldest files go first, so a delivery is never
   refused for what other runs left.

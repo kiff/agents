@@ -17,21 +17,23 @@ import (
 // claims answers a claim by draft id, and records who asked.
 type claims struct{ asked []string }
 
-func (c *claims) Claim(_ context.Context, tenant, draft, ref string) (string, error) {
+func (c *claims) Claim(_ context.Context, tenant, draft, ref string) (string, bool, error) {
 	c.asked = append(c.asked, tenant+" "+draft+" "+ref)
 	switch draft {
 	case "drf_ok":
-		return "agt_refunds", nil
+		return "agt_refunds", false, nil
+	case "drf_new":
+		return "agt_new", true, nil
 	case "drf_wait":
-		return "", drafts.ErrNotClaimable
+		return "", false, drafts.ErrNotClaimable
 	case "drf_other":
-		return "", drafts.ErrOtherRef
+		return "", false, drafts.ErrOtherRef
 	case "drf_taken":
-		return "", drafts.ErrTaken
+		return "", false, drafts.ErrTaken
 	case "drf_old":
-		return "", drafts.ErrExpired
+		return "", false, drafts.ErrExpired
 	}
-	return "", drafts.ErrNotFound
+	return "", false, drafts.ErrNotFound
 }
 
 // Agent answers a draft's agent by id, on t1 only, as the drafts Store keeps each tenant's own.
@@ -119,6 +121,13 @@ func TestClaimRoute(t *testing.T) {
 	}
 	if c.asked[0] != "t1 drf_ok kiff/taf-1" {
 		t.Fatalf("asked %v", c.asked)
+	}
+	// Whether it waits for its person's Start is said only when it does.
+	if _, body := post("t1", "drf_ok", `{"key_ref":"kiff/taf-1"}`); strings.Contains(body, "waits_for_start") {
+		t.Fatalf("a taf that doesn't wait: %s", body)
+	}
+	if st, body := post("t1", "drf_new", `{"key_ref":"kiff/taf-2"}`); st != 200 || !strings.Contains(body, `"waits_for_start":true`) {
+		t.Fatalf("a taf that waits: %d %s", st, body)
 	}
 	// Each refusal has its own code, which the caller switches on, and words.
 	for draft, want := range map[string]struct {

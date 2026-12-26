@@ -49,7 +49,7 @@ func TestSubmit(t *testing.T) {
 		t.Fatalf("the model read %s", r.Text)
 	}
 	// What KIFF takes goes as the Card type writes it (contract.Card, the shape KIFF decodes): each Card's id and the rest.
-	if auth != "Bearer kiff_key_setup" || body != `{"agent_id":"agt_refunds","cards":[{"id":"c1","subject":"","grants":null,"aggregates":null}],"label":"Refunds"}` {
+	if auth != "Bearer kiff_key_setup" || body != `{"agent_id":"agt_refunds","cards":[{"id":"c1","subject":"","grants":null,"aggregates":null}],"label":"Refunds","waits_for_start":true}` {
 		t.Fatalf("sent %s with %q", body, auth)
 	}
 	if rec, _ := m.Get(context.Background(), "t1", "drf_1"); rec.Secret != "kiff_claim_s3cret" || rec.Label != "Refunds" || rec.Requester != nil {
@@ -103,6 +103,9 @@ func TestSubmit(t *testing.T) {
 	}
 }
 
+// alreadyWorks is KIFF's refusal of the mark on a taf at work already (kiff-cloud's starts.go errAlreadyWorks).
+const alreadyWorks = "waits_for_start is for a new taf: this one is at work already, and a draft never stops it"
+
 // kiffCards answers drafts as KIFF's draftCards does: a Card whose id the
 // draft's agent holds is revised, a new id is a new Card, and any other
 // existing id is refused (409), naming the first such Card by its place.
@@ -111,6 +114,7 @@ func kiffCards(t *testing.T, held map[string]string, sent *[]string) *httptest.S
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			AgentID string `json:"agent_id"`
+			Waits   bool   `json:"waits_for_start"`
 			Cards   []struct {
 				ID string `json:"id"`
 			} `json:"cards"`
@@ -122,6 +126,14 @@ func kiffCards(t *testing.T, held map[string]string, sent *[]string) *httptest.S
 			t.Errorf("KIFF got %s: %v", b, err)
 		}
 		revision := false
+		for _, agent := range held {
+			revision = revision || agent == in.AgentID
+		}
+		if revision && in.Waits {
+			w.WriteHeader(http.StatusConflict)
+			w.Write([]byte(`{"error":"` + alreadyWorks + `"}`))
+			return
+		}
 		for i, c := range in.Cards {
 			agent, ok := held[c.ID]
 			if ok && agent != in.AgentID {
@@ -129,9 +141,6 @@ func kiffCards(t *testing.T, held map[string]string, sent *[]string) *httptest.S
 				w.Write([]byte(`{"error":"card ` + strconv.Itoa(i) + `: a Card with this id exists, and it isn't this agent's alone and in force"}`))
 				return
 			}
-		}
-		for _, agent := range held {
-			revision = revision || agent == in.AgentID
 		}
 		w.WriteHeader(201)
 		if revision {
@@ -166,7 +175,10 @@ func TestADraftRenamesOnlyTheCardsKIFFRefused(t *testing.T) {
 	// An improvement for an agent holding "reads" that names "reads" keeps "reads": KIFF revises it.
 	r := submit("agt_refunds", `[{"id":"reads","subject":"agt_refunds","aggregates":[{"quantity":"count","limit":20,"window":"rolling_7d"}]}]`)
 	if r.IsError || !strings.HasPrefix(r.Text, `{"id":"drf_r","agent_id":"agt_refunds","status":"draft","revision":true}`+"\n") || strings.Contains(r.Text, "a new Card") ||
-		!slices.Equal(sent, []string{asSent(t, "agt_refunds", `[{"id":"reads","subject":"agt_refunds","aggregates":[{"quantity":"count","limit":20,"window":"rolling_7d"}]}]`)}) {
+		!slices.Equal(sent, []string{
+			asSent(t, "agt_refunds", `[{"id":"reads","subject":"agt_refunds","aggregates":[{"quantity":"count","limit":20,"window":"rolling_7d"}]}]`),
+			unmarked(t, "agt_refunds", `[{"id":"reads","subject":"agt_refunds","aggregates":[{"quantity":"count","limit":20,"window":"rolling_7d"}]}]`),
+		}) {
 		t.Fatalf("the revision: %+v, sent %q", r, sent)
 	}
 
@@ -174,7 +186,8 @@ func TestADraftRenamesOnlyTheCardsKIFFRefused(t *testing.T) {
 	r = submit("agt_refunds", `[{"id":"reads"},{"id":"writes"}]`)
 	if r.IsError || !slices.Equal(sent, []string{
 		asSent(t, "agt_refunds", `[{"id":"reads"},{"id":"writes"}]`),
-		asSent(t, "agt_refunds", `[{"id":"reads"},{"id":"agt_refunds-writes"}]`),
+		unmarked(t, "agt_refunds", `[{"id":"reads"},{"id":"writes"}]`),
+		unmarked(t, "agt_refunds", `[{"id":"reads"},{"id":"agt_refunds-writes"}]`),
 	}) {
 		t.Fatalf("the revision with a new Card: %+v, sent %q", r, sent)
 	}
@@ -430,11 +443,23 @@ func TestAPayCardGoesToKIFFAsWritten(t *testing.T) {
 // KIFF decodes), under the agent and the tests' label.
 func asSent(t *testing.T, agent, cards string) string {
 	t.Helper()
+	return bodyOf(t, map[string]any{"agent_id": agent, "waits_for_start": true}, cards)
+}
+
+// unmarked is the same draft sent again for a taf at work already, which never waits.
+func unmarked(t *testing.T, agent, cards string) string {
+	t.Helper()
+	return bodyOf(t, map[string]any{"agent_id": agent}, cards)
+}
+
+func bodyOf(t *testing.T, draft map[string]any, cards string) string {
+	t.Helper()
 	var cs []contract.Card
 	if err := json.Unmarshal([]byte(cards), &cs); err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(map[string]any{"agent_id": agent, "label": "Refunds", "cards": cs})
+	draft["label"], draft["cards"] = "Refunds", cs
+	b, err := json.Marshal(draft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -889,5 +914,76 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 				t.Fatalf("KIFF was sent %q, want %q", sent, c.sent)
 			}
 		})
+	}
+}
+
+// Every new taf's draft carries KIFF's mark, whatever it's made of, so none works at the signature. A taf at work already
+// has its draft sent again without it, and no other refusal takes the mark off. The model can't choose it.
+func TestANewTafsDraftWaitsForItsStart(t *testing.T) {
+	var bodies []map[string]any
+	var answer func(n int, w http.ResponseWriter)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			t.Errorf("KIFF got no JSON: %v", err)
+		}
+		bodies = append(bodies, b)
+		answer(len(bodies), w)
+	}))
+	defer srv.Close()
+	m := memory.NewDrafts()
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+	made := func(w http.ResponseWriter) {
+		w.WriteHeader(201)
+		w.Write([]byte(`{"id":"drf_1","agent_id":"agt_new","status":"draft","claim_secret":"kiff_claim_s3cret"}`))
+	}
+	refused := func(status int, words string) func(int, http.ResponseWriter) {
+		return func(n int, w http.ResponseWriter) {
+			if n > 1 {
+				made(w)
+				return
+			}
+			w.WriteHeader(status)
+			w.Write([]byte(`{"error":"` + words + `"}`))
+		}
+	}
+	for name, in := range map[string]string{
+		"with a Card":     `{"action":"submit","agent_id":"agt_new","label":"Refunds","cards":[{"id":"reads","grants":[{"action":"read_rows"}]}]}`,
+		"with no app":     `{"action":"submit","agent_id":"agt_new","label":"Mail echo","no_tools":true,"cards":[]}`,
+		"with item Cards": `{"action":"submit","agent_id":"agt_new","label":"Coffee","no_tools":true,"cards":[{"id":"items-write","grants":[{"action":"tafs_create_item"}]}]}`,
+	} {
+		call := func(a func(int, http.ResponseWriter)) tool.Result {
+			t.Helper()
+			bodies, answer = nil, a
+			r, err := tl.Call(context.Background(), json.RawMessage(in))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return r
+		}
+		if r := call(func(_ int, w http.ResponseWriter) { made(w) }); r.IsError || len(bodies) != 1 || bodies[0]["waits_for_start"] != true {
+			t.Errorf("%s: %+v, KIFF got %v", name, r, bodies)
+		}
+		if r := call(refused(409, alreadyWorks)); r.IsError || len(bodies) != 2 || bodies[1]["waits_for_start"] != nil {
+			t.Errorf("%s, at work already: %+v, KIFF got %v", name, r, bodies)
+		} else {
+			delete(bodies[0], "waits_for_start")
+			if !reflect.DeepEqual(bodies[0], bodies[1]) {
+				t.Errorf("%s, at work already: sent %v, then %v", name, bodies[0], bodies[1])
+			}
+		}
+		for _, other := range []func(int, http.ResponseWriter){
+			refused(409, "this draft replaces one whose taf waits for its Start"),
+			refused(400, alreadyWorks),
+			refused(503, "whether this taf was started could not be read; try again"),
+		} {
+			if r := call(other); !r.IsError || len(bodies) != 1 {
+				t.Errorf("%s: another refusal: %+v, KIFF got %v", name, r, bodies)
+			}
+		}
+		bodies = nil
+		if r, _ := tl.Call(context.Background(), json.RawMessage(strings.Replace(in, `"label"`, `"waits_for_start":false,"label"`, 1))); !r.IsError || len(bodies) != 0 {
+			t.Errorf("%s: the model chose the mark: %+v, KIFF got %v", name, r, bodies)
+		}
 	}
 }

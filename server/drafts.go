@@ -11,7 +11,7 @@ import (
 
 // Drafts claims the key of a taf's confirmed KIFF draft (kiff/agents#91).
 type Drafts interface {
-	Claim(ctx context.Context, tenant, draft, keyRef string) (agentID string, err error)
+	Claim(ctx context.Context, tenant, draft, keyRef string) (agentID string, waits bool, err error)
 }
 
 // DraftReader answers a submitted draft's agent without claiming it. A
@@ -74,7 +74,8 @@ func (s *Server) getDraft(ctx context.Context, c Caller, r *http.Request) (int, 
 
 // claimDraft is tafs cloud asking for a confirmed draft's key to be claimed
 // into keyRef: the key goes from KIFF to the agents' secrets, never through
-// the caller. It answers the draft's agent, the same on a retry.
+// the caller. It answers the draft's agent, and waits_for_start when it waits
+// for its person's Start, the same on a retry.
 func (s *Server) claimDraft(ctx context.Context, c Caller, r *http.Request) (int, any, error) {
 	var body struct {
 		KeyRef string `json:"key_ref"`
@@ -86,7 +87,7 @@ func (s *Server) claimDraft(ctx context.Context, c Caller, r *http.Request) (int
 	if ref == "" || len(ref) > 256 {
 		return 0, nil, bad("key_ref is the reference the taf's definition will name, 1 to 256 bytes")
 	}
-	agent, err := s.Drafts.Claim(ctx, c.Tenant, r.PathValue("draft_id"), ref)
+	agent, waits, err := s.Drafts.Claim(ctx, c.Tenant, r.PathValue("draft_id"), ref)
 	switch {
 	case errors.Is(err, drafts.ErrOtherRef):
 		return 0, nil, conflict("draft_claimed", "this draft's key was already claimed into another key_ref")
@@ -99,5 +100,9 @@ func (s *Server) claimDraft(ctx context.Context, c Caller, r *http.Request) (int
 	case err != nil:
 		return 0, nil, err
 	}
-	return http.StatusOK, map[string]string{"agent_id": agent}, nil
+	out := map[string]any{"agent_id": agent}
+	if waits {
+		out["waits_for_start"] = true
+	}
+	return http.StatusOK, out, nil
 }
