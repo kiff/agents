@@ -132,6 +132,23 @@ func TypedFrom(ctx context.Context) string {
 	return ""
 }
 
+type answeredKey struct{}
+
+// WithAnswered marks ctx with what the person typed in this chat and what they picked on a question's card: a choice about one
+// thing, that they were asked. A yes to a whole card is none, whatever stood on it. Set by the agent's loop, never by the model.
+func WithAnswered(ctx context.Context, w Wrote) context.Context {
+	return context.WithValue(ctx, answeredKey{}, w)
+}
+
+// AnsweredFrom is what WithAnswered marked ctx with; ok is false where nobody says.
+func AnsweredFrom(ctx context.Context) (words string, ok bool) {
+	w, ok := ctx.Value(answeredKey{}).(Wrote)
+	if !ok || w == nil {
+		return "", false
+	}
+	return w(), true
+}
+
 type wroteKey struct{}
 
 // Wrote is what the person wrote in this chat, as one text: their messages, and their answers to the cards they were

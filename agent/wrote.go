@@ -32,6 +32,18 @@ func typedIn(msgs []model.Message) string {
 	})
 }
 
+// answeredIn is typedIn with what they picked on a question's card (tool.WithAnswered): of the cards, only a questions card is
+// answered by question. An approval's yes, or a confirm's, is to all that stood on it.
+func answeredIn(msgs []model.Message) string {
+	return personIn(msgs, func(a show.Answered) string {
+		var qs map[string]show.QuestionAnswer
+		if json.Unmarshal(a.Answer, &qs) == nil && len(qs) > 0 {
+			return a.Words + "\n" + a.Wrote
+		}
+		return a.Wrote
+	})
+}
+
 func personIn(msgs []model.Message, answered func(show.Answered) string) string {
 	var b strings.Builder
 	cards := map[string]bool{}

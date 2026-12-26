@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,5 +84,42 @@ func TestADraftWaitsForTheNoticeOfItsOwnTurn(t *testing.T) {
 		if got != c.read {
 			t.Errorf("%s: read %q, want %q", name, got, c.read)
 		}
+	}
+}
+
+// hears says what it's told the person answered.
+type hears struct{ fakeTool }
+
+func (*hears) Call(ctx context.Context, _ json.RawMessage) (tool.Result, error) {
+	words, known := tool.AnsweredFrom(ctx)
+	if !known {
+		words = "nobody says"
+	}
+	return tool.Result{Text: words}, nil
+}
+
+// A tool hears what the person typed and picked in this chat, what they typed just now included, and no approval's yes.
+func TestAToolHearsWhatThePersonAnswered(t *testing.T) {
+	block := func(id, result string) []model.Message {
+		return []model.Message{{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: id, Tool: "show", Input: json.RawMessage(`{}`)}}},
+			{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: id, Result: result}}}}
+	}
+	history := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Buy my books"}}}}
+	history = append(history, block("q", `{"answer":{"pages":{"value":"each"}},"words":"Yes, at every page"}`)...)
+	history = append(history, block("a", `{"answer":"approved","words":"Approved"}`)...)
+	m := &script{replies: []model.Reply{sideBySide(model.Block{Kind: model.ToolUse, CallID: "h", Tool: "hears", Input: json.RawMessage(`{}`)}), say("Done.")}}
+	_, rec := start(t, session.KindRun)
+	if _, _, err := agent.Run(context.Background(), newAgent(m, &hears{fakeTool{name: "hears", access: tool.Own}}), rec, history, "Up to 30 euros", func(agent.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	last := m.reqs[len(m.reqs)-1].Messages
+	got := last[len(last)-1].Blocks[0].Result
+	for _, theirs := range []string{"Buy my books", "Yes, at every page", "Up to 30 euros"} {
+		if !strings.Contains(got, theirs) {
+			t.Errorf("it doesn't hear %q: %q", theirs, got)
+		}
+	}
+	if strings.Contains(got, "Approved") {
+		t.Errorf("it hears a yes to a whole card: %q", got)
 	}
 }
