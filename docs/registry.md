@@ -40,7 +40,10 @@ of its eight kinds):
 - `max_tool_result_bytes` bounds what one tool result puts in the model's
   context, after a result that is wholly JSON is compacted: 0 or left out is
   32 KB, up to 256 KB. A longer result is cut with a note to call again with a
-  filter or a smaller limit. The turn that reads a result writes all of it to
+  filter or a smaller limit. A list that an app answers has how many records
+  came beside it, counted by the engine in a field of its own
+  (`"messages (counted; more: nextPageToken)": 17`), and which of the app's
+  fields says that there are more. The turn that reads a result writes all of it to
   the cache, so a broad search paging through long answers costs more each
   turn than the thread does.
 - `keep.kept_read`, `{ "Keep": 3, "Retention": <idle>, "Max": <at most> }`

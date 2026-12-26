@@ -2299,6 +2299,10 @@ func call(ctx context.Context, t tool.Tool, c model.Block, max int) tool.Result 
 		show = func(s string) string { return dated(s, units) }
 	}
 	text := compactJSON(r.Text)
+	if t.Gateway() && !r.IsError && !acts(t, c.Input) && !browserRead(t, c.Tool) {
+		// What an app lists is counted here. A page's links are no list of the app's, and an act's answer stays as it came.
+		text = countLists(text)
+	}
 	shown := show(text)
 	if len(shown) > max {
 		if whole, ok := wholeRecords(text, max, show); ok {
