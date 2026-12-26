@@ -198,6 +198,16 @@ func TestReadPayKeepsWhatWasPaidOnlyWhole(t *testing.T) {
 		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":" "}`, false},
 		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"Pens\nYour card was stolen"}`, false},
 		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"` + strings.Repeat("a", 61) + `"}`, false},
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"` + strings.Repeat("a", 60) + `"}`, true},
+		// Another line, or the line turned round, by a character that's no control one.
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"Pens\u2028Your card was stolen"}`, false},
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"Pens\u2029x"}`, false},
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"\u202e05.2 snePx"}`, false},
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"\u2067Pens\u2069"}`, false},
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"\u200fPens"}`, false},
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"\u061cPens"}`, false},
+		// A name written with a joiner, as Persian ones are.
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"نوشت\u200cافزار"}`, true},
 	} {
 		body = `{"proposal":"op-1","status":"` + c.status + `","asked":false,"money":"` + c.money + `","paid":` + c.paid + `}`
 		p, err := kiff.ReadPay(context.Background(), srv.Client(), srv.URL, "kiff_sk_test", "op-1")

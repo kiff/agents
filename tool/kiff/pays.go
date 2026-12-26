@@ -10,10 +10,10 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/kiff/agents/registry"
+	"github.com/kiff/agents/undrawn"
 )
 
 // Pay is KIFF's word on one of an agent's own pay calls (GET
@@ -50,10 +50,12 @@ var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
 
 const maxShop = 60
 
-// whole reports whether p says all of a payment, as KIFF gives one.
+// whole reports whether p says all of a payment, as KIFF gives one. The shop's
+// name is the shop's own text beside a sum: one that breaks the line or turns
+// its direction could make it read as another sum or shop.
 func (p *Paid) whole() bool {
 	return p != nil && p.Amount > 0 && p.Scale >= 0 && p.Scale <= 4 && currencyCode.MatchString(p.Currency) &&
-		strings.TrimSpace(p.Shop) != "" && utf8.RuneCountInString(p.Shop) <= maxShop && !strings.ContainsFunc(p.Shop, unicode.IsControl)
+		strings.TrimSpace(p.Shop) != "" && utf8.RuneCountInString(p.Shop) <= maxShop && !strings.ContainsFunc(p.Shop, undrawn.Is)
 }
 
 // ErrNoPay is KIFF's 404: no pay call of this agent by that id.
