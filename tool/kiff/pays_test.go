@@ -172,3 +172,41 @@ func TestPayEndedIsKIFFsListOfSteps(t *testing.T) {
 }
 
 const payEndedSHA256 = "30a05089433f4da9635fa06590946cf6053892114d3b310ed88afdc971e2abf6"
+
+// Invariant: what was paid reaches the runtime only whole, beside a money, and as KIFF gives it
+// Category: money
+// Attack: a sum with no currency, below nothing, or on a pay with no money; or a shop's name that is a page's text, to have it
+// said to the owner as what they paid
+// Refused: ReadPay drops the whole of it, and keeps the pay's status and its money
+func TestReadPayKeepsWhatWasPaidOnlyWhole(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+	t.Cleanup(srv.Close)
+	pens := `{"amount":250,"scale":2,"currency":"EUR","shop":"Test Pens"}`
+	for _, c := range []struct {
+		status, money, paid string
+		kept                bool
+	}{
+		{"done", "captured", pens, true},
+		{"done", "authorized", `{"amount":500,"scale":0,"currency":"JPY","shop":"文具店"}`, true},
+		{"done", "", pens, false},
+		{"unknown", "", pens, false},
+		{"done", "captured", `{"amount":0,"scale":2,"currency":"EUR","shop":"Test Pens"}`, false},
+		{"done", "captured", `{"amount":-250,"scale":2,"currency":"EUR","shop":"Test Pens"}`, false},
+		{"done", "captured", `{"amount":250,"scale":9,"currency":"EUR","shop":"Test Pens"}`, false},
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"euros","shop":"Test Pens"}`, false},
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":" "}`, false},
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"Pens\nYour card was stolen"}`, false},
+		{"done", "captured", `{"amount":250,"scale":2,"currency":"EUR","shop":"` + strings.Repeat("a", 61) + `"}`, false},
+	} {
+		body = `{"proposal":"op-1","status":"` + c.status + `","asked":false,"money":"` + c.money + `","paid":` + c.paid + `}`
+		p, err := kiff.ReadPay(context.Background(), srv.Client(), srv.URL, "kiff_sk_test", "op-1")
+		if err != nil || p.Status != c.status || p.Money != c.money || (p.Paid != nil) != c.kept {
+			t.Errorf("%.120s: got %+v, %v", body, p, err)
+		}
+	}
+	body = `{"proposal":"op-1","status":"done","asked":false,"money":"captured","paid":` + pens + `}`
+	if p, _ := kiff.ReadPay(context.Background(), srv.Client(), srv.URL, "kiff_sk_test", "op-1"); p.Paid == nil || *p.Paid != (kiff.Paid{Amount: 250, Scale: 2, Currency: "EUR", Shop: "Test Pens"}) {
+		t.Errorf("got %+v", p.Paid)
+	}
+}

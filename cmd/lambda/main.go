@@ -460,7 +460,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		if errors.Is(err, kiff.ErrNoPay) {
 			return server.Pay{}, server.ErrNoPay
 		}
-		return server.Pay(p), err
+		return server.Pay{Proposal: p.Proposal, Status: p.Status, Asked: p.Asked, Money: p.Money, Paid: (*server.Paid)(p.Paid), Ended: p.Ended}, err
 	}
 	if keyRecords != nil {
 		f.api.Keys, f.api.KeyWriters = movingKeys, keyWriters
