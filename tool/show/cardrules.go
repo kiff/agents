@@ -209,6 +209,10 @@ func checkCardRules(rules []Rule) error {
 				return fmt.Errorf("%s: with names other rules of this notice, by their tool, and on where the rule has it", at)
 			}
 		}
+		// With neither, the owner reads the tool as the agent's idea, beside their own words for how much of it: a gap isn't an answer.
+		if r.Asked == "" && !r.Suggested && slices.ContainsFunc(r.Limits, func(l Limit) bool { return l.Asked != "" && !l.Suggested }) {
+			return fmt.Errorf("%s: the owner gave its limit in their own words, and nothing says whose idea the tool was. Copy into this rule's asked the words of theirs that the tool itself is for, beside the limit's own; where they asked for no such thing, suggested is true. The owner hasn't seen this notice: show it again with one of the two", at)
+		}
 	}
 	return nil
 }

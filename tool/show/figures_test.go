@@ -63,7 +63,7 @@ func TestAFigureIsReadInItsCurrencysUnits(t *testing.T) {
 func TestALimitGivenInWordsKeepsThem(t *testing.T) {
 	shown := func(asked string) (tool.Result, Limit) {
 		ctx := tool.WithTyped(context.Background(), func() string { return "Never more than three times a day" })
-		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Reads mails","rules":[{"tool":"list_mails","each_call":"runs","limits":[`+
+		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Reads mails","rules":[{"tool":"list_mails","each_call":"runs","asked":"read my mail","limits":[`+
 			`{"of":"count","most":3,"window":"calendar_day","past":"refused","asked":`+strconv.Quote(asked)+`}]}]}`))
 		if err != nil {
 			t.Fatal(err)
@@ -82,6 +82,28 @@ func TestALimitGivenInWordsKeepsThem(t *testing.T) {
 	}
 	if r, _ := shown(strings.Repeat("a", 121)); !r.IsError || !strings.Contains(r.Text, "at most 120 characters") {
 		t.Errorf("too many words of theirs: %v %s", r.IsError, r.Text)
+	}
+}
+
+// A limit in the owner's own words on a tool with none is a gap the owner would read as an answer, "your assistant's idea",
+// of what they had just asked for: the agent says which it was. A limit with no words, or one it proposed, asks for nothing.
+func TestAToolWhoseLimitIsInTheOwnersWordsSaysWhoseIdeaItWas(t *testing.T) {
+	for _, c := range []struct {
+		rule, limit string
+		shown       bool
+	}{
+		{``, `,"asked":"up to 20 a day"`, false},
+		{`"suggested":false,`, `,"asked":"up to 20 a day"`, false},
+		{`"asked":"refund what I tell you",`, `,"asked":"up to 20 a day"`, true},
+		{`"suggested":true,`, `,"asked":"up to 20 a day"`, true},
+		{``, ``, true},
+		{``, `,"suggested":true`, true},
+		{``, `,"suggested":true,"asked":"up to 20 a day"`, true},
+	} {
+		said, ok := shownRules(t, `[{"tool":"refund_charge",`+c.rule+`"each_call":"runs","limits":[{"of":"sum(amount)","most":2000,"currency":"EUR","window":"calendar_day","past":"asks"`+c.limit+`}]}]`)
+		if ok != c.shown || !ok && !strings.Contains(said, "whose idea the tool was") {
+			t.Errorf("%s %s: shown %v, %s", c.rule, c.limit, ok, said)
+		}
 	}
 }
 
@@ -127,6 +149,7 @@ func TestAPurchasesFigureIsTheOneItsPersonGave(t *testing.T) {
 	} {
 		ctx := tool.WithWrote(context.Background(), func() string { return c.wrote })
 		rules := purchase(c.code, `{"of":"sum(total)",`+c.limit+`,"window":"each","past":"refused"}`)
+		rules = strings.Replace(rules, `"each_call"`, `"asked":"it buys paper","each_call"`, 1)
 		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Buys paper","rules":`+rules+`}`))
 		if err != nil || r.IsError != (c.refused != "") || r.IsError && !strings.Contains(r.Text, "amount is "+c.refused) {
 			t.Errorf("%q, %s %s: %v %v %s", c.wrote, c.code, c.limit, err, r.IsError, r.Text)
