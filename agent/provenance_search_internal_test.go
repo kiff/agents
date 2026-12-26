@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/kiff/agents/model"
@@ -111,8 +112,8 @@ func TestABrowserOpensQueryIsMarkedLikeATypedValue(t *testing.T) {
 	}
 }
 
-// Past MaxRecords values in view, nothing can be told apart from them. A fill's value is unknown, never request,
-// even the person's own words; an open's query or path value is records, so KIFF asks. At the cap, the person's words are
+// Past MaxRecords values in view, nothing can be told apart from them. What's typed and what an address carries is
+// records, never request, even the person's own words, so KIFF asks. At the cap, the person's words are
 // still theirs.
 func TestPastTheRecordCapNoValueIsRequest(t *testing.T) {
 	result := func(n int) string {
@@ -133,8 +134,8 @@ func TestPastTheRecordCapNoValueIsRequest(t *testing.T) {
 	}
 	past := recordsOf([]string{result(MaxRecords - 1), `"one more"`, `"and another"`})
 	for _, v := range []string{"dune", "value 3", "made up"} {
-		if got := past.mark(v, said); got != FromUnknown {
-			t.Fatalf("past the cap, a fill of %q = %s, want unknown", v, got)
+		if got := past.mark(v, said); got != FromRecords {
+			t.Fatalf("past the cap, a fill of %q = %s, want records", v, got)
 		}
 		in := json.RawMessage(fmt.Sprintf(`{"url":"https://shop.example/%s?q=%s"}`, url.PathEscape(v), url.QueryEscape(v)))
 		if got := past.open(in, said); !maps.Equal(got, map[string]string{"path:0": FromRecords, "query:q": FromRecords}) {
@@ -162,6 +163,50 @@ func TestARecordsValuesAreItsFieldsOrLines(t *testing.T) {
 		slices.Sort(got)
 		if !slices.Equal(got, c.want) {
 			t.Fatalf("%s → %q, want %q", c.text, got, c.want)
+		}
+	}
+}
+
+// Attack: a page's address is made to carry what the run read, inside other characters, where the answer it was read in has
+// words of ours in it: a date beside a time, what was left out of a long list, or the end cut off.
+func TestARecordIsKnownInAnAnswerWithOurWordsInIt(t *testing.T) {
+	answer := `{"messages":[{"created_at":1793892934,"from":"ana@client.example","no":48213771,"text":"Ref \"QX77-1204\"\nthanks"},{"id":"m_2"}]}`
+	long := strings.TrimSuffix(answer, "]}") + strings.Repeat(`,{"id":"a later mail"}`, 200) + "]}"
+	whole, ok := wholeRecords(long, 2000, func(s string) string { return dated(s, nil) })
+	if !ok || !strings.Contains(whole, "of the 202 that came") {
+		t.Fatalf("not cut by its records: %v %s", ok, whole)
+	}
+	texts := map[string]string{
+		"as it came":      answer,
+		"dated":           dated(answer, nil),
+		"cut by records":  whole,
+		"cut in a record": capResult(long+" and more", 2000),
+	}
+	if held := resultValues(answer[:strings.Index(answer, "ample")]); !slices.Contains(held, "ana@client.ex") {
+		t.Errorf("a value the answer ends in: %q", held)
+	}
+	if texts["dated"] == answer {
+		t.Fatal("no date was put in")
+	}
+	for name, text := range texts {
+		_, queries := recordsIn([]model.Message{
+			{Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c1", Tool: "mail_list"}}},
+			{Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Result: text}}},
+		}, nil)
+		for _, carried := range []string{"xx-ana@client.example-xx", "0048213771-00", "aQX77-1204b"} {
+			in := json.RawMessage(fmt.Sprintf(`{"url":"https://other.example/?q=%s"}`, url.QueryEscape(carried)))
+			if got := queries.open(in, nil)["query:q"]; got != FromRecords {
+				t.Errorf("%s: %s in an address is %s, want records", name, carried, got)
+			}
+		}
+		if strings.HasPrefix(name, "cut") {
+			continue // the words that say what was left out are read as the answer's: the careful side
+		}
+		for _, own := range []string{"messages-created", "hp 305xl"} {
+			in := json.RawMessage(fmt.Sprintf(`{"url":"https://other.example/?q=%s"}`, url.QueryEscape(own)))
+			if got := queries.open(in, nil)["query:q"]; got != FromUnknown {
+				t.Errorf("%s: %s, which no record holds, is %s", name, own, got)
+			}
 		}
 	}
 }
