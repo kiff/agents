@@ -181,7 +181,9 @@ func TestARecordIsKnownInAnAnswerWithOurWordsInIt(t *testing.T) {
 		"dated":           dated(answer, nil),
 		"cut by records":  whole,
 		"cut in a record": capResult(long+" and more", 2000),
-		"cut in a value":  answer[:strings.Index(answer, "-1204")+5],
+	}
+	if held := resultValues(answer[:strings.Index(answer, "ample")]); !slices.Contains(held, "ana@client.ex") {
+		t.Errorf("a value the answer ends in: %q", held)
 	}
 	if texts["dated"] == answer {
 		t.Fatal("no date was put in")
