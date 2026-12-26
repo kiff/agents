@@ -57,19 +57,15 @@ build() {
 }
 
 deploy() {
-  local s sha pair fn arn
+  local s sha pair fn
   s=$(stack_suffix "$1")
-  sha=$(git rev-parse HEAD)
+  sha=$(commit_here)
   for pair in "agents$s:lambda" "agents$s-kiffalerts:kiffalerts"; do
     fn=${pair%%:*}
+    label_commit "$1" "$fn" changing
     aws lambda update-function-code --function-name "$fn" --zip-file "fileb://build/${pair##*:}.zip" >/dev/null
     aws lambda wait function-updated-v2 --function-name "$fn"
-    # The test server says which commit it runs by this tag, and a try reads it there. The tag goes with the code: a
-    # version nobody labelled would be taken for the one before.
-    if [ "$1" = test ]; then
-      arn=$(aws lambda get-function-configuration --function-name "$fn" --query FunctionArn --output text)
-      aws lambda tag-resource --resource "$arn" --tags "commit=$sha"
-    fi
+    label_commit "$1" "$fn" "$sha"
     echo "$fn runs $(git rev-parse --short HEAD)"
   done
 }

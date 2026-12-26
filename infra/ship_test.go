@@ -33,7 +33,7 @@ func shipped(t *testing.T, stack string) (calls []string, ok bool) {
 	return strings.Split(strings.TrimSpace(string(b)), "\n"), err == nil
 }
 
-// The test server's deploy touches its own two functions alone, and labels each with the commit it put there, after its code.
+// The test server's deploy touches its own two functions alone. Each reads "changing" before its code does, and the commit after.
 func TestTheTestServerSaysWhichCommitItRuns(t *testing.T) {
 	head, err := exec.Command("git", "rev-parse", "HEAD").Output()
 	if err != nil {
@@ -44,17 +44,20 @@ func TestTheTestServerSaysWhichCommitItRuns(t *testing.T) {
 		t.Fatal("the deploy failed")
 	}
 	for _, fn := range []string{"agents-test", "agents-test-kiffalerts"} {
-		code, label := -1, -1
+		before, code, label := -1, -1, -1
 		for i, c := range calls {
+			if c == "lambda tag-resource --resource arn-of-"+fn+" --tags commit=changing" {
+				before = i
+			}
 			if strings.HasPrefix(c, "lambda update-function-code --function-name "+fn+" ") {
 				code = i
 			}
-			if c == "lambda tag-resource --resource arn-of-"+fn+" --tags commit="+strings.TrimSpace(string(head)) {
+			if at := "lambda tag-resource --resource arn-of-" + fn + " --tags commit=" + strings.TrimSpace(string(head)); c == at || c == at+"-changed" {
 				label = i
 			}
 		}
-		if code < 0 || label < code {
-			t.Errorf("%s: its code is call %d and its label call %d", fn, code, label)
+		if before < 0 || code < before || label < code {
+			t.Errorf("%s: labelled as changing at call %d, its code at %d, its commit at %d", fn, before, code, label)
 		}
 	}
 	for _, c := range calls {
@@ -128,5 +131,22 @@ func TestOnlyTheTestStacksDeployLabels(t *testing.T) {
 	line := `if [ "$STACK" = test ]; then DEPLOY_MAY="$DEPLOY_MAY,\"lambda:TagResource\""; fi`
 	if n := strings.Count(string(b), "lambda:TagResource"); n != 1 || !strings.Contains(string(b), line) {
 		t.Errorf("aws.sh names lambda:TagResource %d times, or outside the test stack", n)
+	}
+}
+
+// infra/aws.sh changes the test server's code too, and labels it the same way: "changing" before, its commit after.
+func TestAwsShLabelsTheCodeItChanges(t *testing.T) {
+	b, err := os.ReadFile("aws.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, up, ok := strings.Cut(string(b), "\nfunction_up() {")
+	up, _, _ = strings.Cut(up, "\n}\n")
+	changing, code, label := strings.Index(up, `label_commit "$STACK" "$1" changing`), strings.Index(up, "update-function-code"), strings.LastIndex(up, `label_commit "$STACK" "$1" "$(commit_here)"`)
+	if !ok || changing < 0 || code < changing || label < strings.LastIndex(up, "function-updated-v2") || label < code {
+		t.Errorf("function_up labels at %d and %d, and changes the code at %d", changing, label, code)
+	}
+	if n := strings.Count(string(b), "update-function-code"); n != 1 {
+		t.Errorf("aws.sh changes code in %d places, and one is labelled", n)
 	}
 }
