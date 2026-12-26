@@ -1904,7 +1904,7 @@ func TestARunStartedByHandThatDidNothingHandsItsItemsAgain(t *testing.T) {
 		}
 		f.sv.Now = func() time.Time { return time.Date(2026, 11, 10, 9, 3, 7, 0, time.UTC) }
 		var byHand []schedule.Firing
-		outcome, err := f.sv.TriggerNow(ctx, "t1", "inbox", func(_ context.Context, fi schedule.Firing) error {
+		outcome, err := f.sv.TriggerNow(ctx, "t1", "inbox", "", func(_ context.Context, fi schedule.Firing) error {
 			byHand = append(byHand, fi)
 			return nil
 		})
