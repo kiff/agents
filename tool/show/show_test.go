@@ -92,11 +92,6 @@ func TestEveryComponentIsShown(t *testing.T) {
 	}
 }
 
-// A shown card says whether its run waits on it, and on whom, from the one
-// list where the run pauses (Answerable, ByService): the owner for the cards
-// they answer, the service for its hand-over, and nothing for a card the run
-// goes on past (steps, notice, knob). The agent can't write it (kiff/tafs: the
-// apps and tafs cloud kept lists of their own, which drifted).
 // An approval that waited while whose idea its time was began to be asked is answered as it was shown.
 func TestAnApprovalShownBeforeItsTimeSaidWhoseIsStillAnswered(t *testing.T) {
 	c, err := show.Parse(json.RawMessage(`{"type":"approval","id":"desk-setup","draft":"draft_11","cron":"0 9 * * 1-5"}`))
@@ -108,6 +103,11 @@ func TestAnApprovalShownBeforeItsTimeSaidWhoseIsStillAnswered(t *testing.T) {
 	}
 }
 
+// A shown card says whether its run waits on it, and on whom, from the one
+// list where the run pauses (Answerable, ByService): the owner for the cards
+// they answer, the service for its hand-over, and nothing for a card the run
+// goes on past (steps, notice, knob). The agent can't write it (kiff/tafs: the
+// apps and tafs cloud kept lists of their own, which drifted).
 func TestACardSaysWhoItsRunWaitsOn(t *testing.T) {
 	r := call(t, `{"type":"drive","id":"d1","text":"Show where Refunds' daily limit is set"}`)
 	if r.IsError || !strings.Contains(string(r.Component), `"waits":"owner"`) {
