@@ -78,6 +78,9 @@ func TestEachReasonOfKIFFsHasAWayOn(t *testing.T) {
 				if fact := strings.Contains(first.Text, "ask them nothing about it"); fact != (need == "[]") {
 					t.Errorf("told as a fact: %v, needs %s: %s", fact, need, first.Text)
 				}
+				if strings.Contains(first.Text, "on no Card") {
+					t.Errorf("KIFF names no figure that's on no Card, and one is spoken of: %s", first.Text)
+				}
 				mended, _ := kiffSays(t, shopOf("browse_open", "browse_pay"), 201, fmt.Sprintf(draftOf, "asks", ""))
 				second, err := mended.Call(answers(`[{"tool":"browse_open","each_call":"asks"},`+buysAlone+`]`, first.Text), json.RawMessage(submitNotice))
 				if err != nil || second.IsError || !strings.Contains(second.Text, "approval {") {
@@ -158,6 +161,7 @@ func TestAFigureNobodyGaveDoesntStopAPurchase(t *testing.T) {
 	}{
 		"the agent's own":                   {ours + buysAlone, nil, false},
 		"the owner's":                       {theirs + buysAlone, nil, true},
+		"the agent's own, of the purchase":  {strings.Replace(buysAlone, `"past":"asks"`, `"past":"asks","suggested":true`, 1), nil, true},
 		"beside a purchase that asks":       {ours + strings.Replace(buysAlone, `"runs"`, `"asks"`, 1), nil, true},
 		"KIFF needs one":                    {ours + buysAlone, []string{fmt.Sprintf(draftOf, "asks", needs)}, true},
 		"KIFF needed one, and it runs now":  {ours + buysAlone, []string{fmt.Sprintf(draftOf, "asks", needs), fmt.Sprintf(draftOf, "some", "")}, true},

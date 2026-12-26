@@ -162,7 +162,12 @@ of its eight kinds):
   its Card, tools or schedule). It waits for nothing. And `ask_owner`, the
   taf's question for the person its run acts for, when only they can give
   what it needs (a word, a choice, a missing value): its text and up to four
-  options. The run waits on it for 24 hours (`run.ReplyWait`) and goes on
+  options. Words that only describe the work (a title, a note) are no
+  such thing: the taf writes them from the request, or leaves them out where
+  the tool lets it, and says in its answer when something it was asked to
+  write there is missing. How much, to whom and which one it never guesses:
+  it asks, and an agent without `ask_owner` stops there and says what's
+  missing. The run waits on it for 24 hours (`run.ReplyWait`) and goes on
   with the answer as the person's own message, never as the call's result.
   A choice or a reply typed in its session is its answer: the call's result
   says it was answered (`agent.Replied`), never set aside as a card written
