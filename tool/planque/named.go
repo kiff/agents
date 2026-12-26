@@ -10,8 +10,6 @@ import (
 	"strings"
 	"unicode"
 
-	"golang.org/x/text/unicode/norm"
-
 	"github.com/kiff/agents/tool"
 )
 
@@ -39,14 +37,14 @@ func (t *Tool) search(ctx context.Context, q string, apps []string, cursor strin
 		had := len(apps)
 		if apps = slices.DeleteFunc(slices.Clone(apps), func(s string) bool { return strings.EqualFold(s, a.App) }); len(apps) < had {
 			// Named beside the words: what they wrote of its name goes with the words, or nothing says it any more.
-			for _, w := range slices.Backward(wordsOf(a.Title)) {
-				if wroteWord(wrote, w) && !slices.Contains(wordsOf(job), w) {
+			for _, w := range slices.Backward(tool.WordsOf(a.Title)) {
+				if wroteWord(wrote, w) && !slices.Contains(tool.WordsOf(job), w) {
 					job = w + " " + job
 				}
 			}
 		}
 	}
-	if joined(job) == joined(q) && len(apps) == before {
+	if tool.Joined(job) == tool.Joined(q) && len(apps) == before {
 		// They wrote every word of the name, each in its own place.
 		return tool.Result{Text: string(t.withSearchGuides(ctx, raw, nil))}, nil
 	}
@@ -96,13 +94,13 @@ func (t *Tool) namedByNobody(ctx context.Context, raw []byte, q string, apps []s
 	if json.Unmarshal(raw, &answer) != nil {
 		return nil, "", nil
 	}
-	said := joined(wrote)
+	said := tool.Joined(wrote)
 	for _, a := range answer.Tools {
-		if slices.Contains(out, a) || joined(a.App) == "" && joined(a.Title) == "" {
+		if slices.Contains(out, a) || tool.Joined(a.App) == "" && tool.Joined(a.Title) == "" {
 			continue
 		}
 		named := withoutName(q, a.Title, "") != q || withoutName(q, a.App, "") != q || slices.ContainsFunc(apps, func(s string) bool { return strings.EqualFold(s, a.App) })
-		if named && !holds(said, a.Title) && !holds(said, a.App) {
+		if named && !tool.Holds(said, a.Title) && !tool.Holds(said, a.App) {
 			out = append(out, a)
 		}
 	}
@@ -113,13 +111,13 @@ func (t *Tool) namedByNobody(ctx context.Context, raw []byte, q string, apps []s
 	if err != nil {
 		return nil, "", err
 	}
-	out = slices.DeleteFunc(out, func(a foundApp) bool { return have[joined(a.Title)] || have[joined(a.App)] })
+	out = slices.DeleteFunc(out, func(a foundApp) bool { return have[tool.Joined(a.Title)] || have[tool.Joined(a.App)] })
 	// The longest name first, so that "Google Calendar" goes before a "Google" would leave half of it.
 	slices.SortStableFunc(out, func(a, b foundApp) int { return cmp.Compare(len(b.Title), len(a.Title)) })
 	return out, wrote, nil
 }
 
-// connected are the apps the agent's connections are to, by name (joined). A list that can't be read is none.
+// connected are the apps the agent's connections are to, by name (tool.Joined). A list that can't be read is none.
 func (t *Tool) connected(ctx context.Context) (map[string]bool, error) {
 	raw, refused, err := t.do(ctx, http.MethodGet, "/v1/accounts/"+url.PathEscape(t.tenant)+"/asked-grants", nil)
 	if err != nil {
@@ -136,36 +134,22 @@ func (t *Tool) connected(ctx context.Context) (map[string]bool, error) {
 		return have, nil
 	}
 	for _, g := range answer.Grants {
-		if g.Status == "connected" && joined(g.Vendor) != "" {
-			have[joined(g.Vendor)] = true
+		if g.Status == "connected" && tool.Joined(g.Vendor) != "" {
+			have[tool.Joined(g.Vendor)] = true
 		}
 	}
 	return have, nil
-}
-
-// wordsOf are s's words: its runs of letters and digits, folded, so a name is found however it's written.
-func wordsOf(s string) []string {
-	return strings.FieldsFunc(strings.ToLower(norm.NFKC.String(s)), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) })
-}
-
-// joined is s's words with nothing between them: "Google Calendar" and googlecalendar are one name.
-func joined(s string) string { return strings.Join(wordsOf(s), "") }
-
-// holds says whether the joined text said has name in it. A language may write a name with no space around it, so any place counts.
-func holds(said, name string) bool {
-	n := joined(name)
-	return n != "" && strings.Contains(said, n)
 }
 
 // withoutName is q without name, wherever q has it as whole words; q as it was when it hasn't. A word of the name that the
 // person wrote themself stays (wrote): somebody who says "a file in my Drive" gets "drive upload file" looked for, and not
 // "upload file", which finds no app that holds files.
 func withoutName(q, name, wrote string) string {
-	n := wordsOf(name)
+	n := tool.WordsOf(name)
 	if len(n) == 0 {
 		return q
 	}
-	has, out := wordsOf(q), []string{}
+	has, out := tool.WordsOf(q), []string{}
 	cut := false
 	for i := 0; i < len(has); {
 		if i+len(n) <= len(has) && slices.Equal(has[i:i+len(n)], n) {
@@ -189,7 +173,7 @@ func withoutName(q, name, wrote string) string {
 // wroteWord says whether the person wrote word: as a word of theirs, or inside one of a language that puts no space
 // around it (Driveに).
 func wroteWord(wrote, word string) bool {
-	return slices.ContainsFunc(wordsOf(wrote), func(w string) bool {
+	return slices.ContainsFunc(tool.WordsOf(wrote), func(w string) bool {
 		return w == word || strings.Contains(w, word) && strings.ContainsFunc(w, func(r rune) bool { return unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) })
 	})
 }

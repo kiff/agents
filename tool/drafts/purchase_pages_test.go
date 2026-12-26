@@ -3,6 +3,7 @@ package drafts_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/kiff/agents/tool"
@@ -76,5 +77,69 @@ func TestAShopsReadsReachKIFFAsShown(t *testing.T) {
 	_ = json.Unmarshal((*sent)[0]["rules"], &rules)
 	if len(rules) != 3 || rules[0].EachCall != "runs" || rules[1].EachCall != "asks" || rules[2].EachCall != "runs" {
 		t.Errorf("rules: %s", (*sent)[0]["rules"])
+	}
+}
+
+// Beside a purchase that goes by itself, a rule that has the same browser ask before every call is kept only where its owner
+// chose that: by words they typed, or by a choice they picked on a question. Any other is refused by its name, before KIFF is
+// asked, and never turned into one that runs. A purchase that asks, another connection's rules and what runs are as written.
+func TestARuleNobodyChoseDoesntStopAPurchaseThatRuns(t *testing.T) {
+	const pays = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"}]}`
+	const typed = "Buy my books, up to 30 euros by yourself. Ask me before you open a page."
+	browser := func(id, title, end string) tool.GrantTools {
+		g := tool.GrantTools{ID: id, Vendor: "Browser", Title: title, Status: "connected"}
+		for _, n := range []string{"browse_open", "browse_read", "browse_checkout", "browse_act", "browse_pay"} {
+			g.Tools = append(g.Tools, tool.GrantTool{Tool: n, Name: n + "_" + end})
+		}
+		return g
+	}
+	one := []tool.GrantTools{browser("grt_cccc1", "Browser", "cccc")}
+	two := append(one[:1:1], browser("grt_dddd1", "Office browser", "dddd"),
+		tool.GrantTools{ID: "grt_eeee1", Vendor: "Gmail", Title: "Gmail", Status: "connected", Tools: []tool.GrantTool{{Tool: "send_mail", Name: "send_mail_eeee"}}})
+	for name, c := range map[string]struct {
+		rules, answered string
+		on              []tool.GrantTools
+		refused         []string // the tools the refusal names; none when the draft goes to KIFF
+	}{
+		"nobody chose it":                     {`{"tool":"browse_open","each_call":"asks"},{"tool":"browse_read","each_call":"asks","suggested":true},{"tool":"browse_checkout","each_call":"runs"},` + pays, typed, one, []string{"browse_open", "browse_read"}},
+		"its page tool too":                   {`{"tool":"browse_act","each_call":"asks"},` + pays, typed, one, []string{"browse_act"}},
+		"by the connection's own name for it": {`{"tool":"browse_open_cccc","each_call":"asks"},` + pays, typed, one, []string{"browse_open_cccc"}},
+		"words that aren't theirs":            {`{"tool":"browse_open","each_call":"asks","asked":"check with me at each step"},` + pays, typed, one, []string{"browse_open"}},
+		"their own words":                     {`{"tool":"browse_open","each_call":"asks","asked":"ask me before you open a page"},` + pays, typed, one, nil},
+		"a choice they picked":                {`{"tool":"browse_open","each_call":"asks","asked":"Yes, at every page"},` + pays, "Buy my books.\nYes, at every page", one, nil},
+		"one chosen, one not":                 {`{"tool":"browse_open","each_call":"asks","asked":"ask me before you open a page"},{"tool":"browse_checkout","each_call":"asks"},` + pays, typed, one, []string{"browse_checkout"}},
+		"beside a purchase that asks":         {`{"tool":"browse_open","each_call":"asks"},` + strings.Replace(pays, `"runs"`, `"asks"`, 1), typed, one, nil},
+		"another browser, and another app":    {`{"tool":"browse_open","on":"Office browser","each_call":"asks"},{"tool":"send_mail","each_call":"asks"},` + strings.Replace(pays, `"each_call"`, `"on":"Browser","each_call"`, 1), typed, two, nil},
+		"on both browsers, one of which pays": {`{"tool":"browse_open","each_call":"asks"},` + strings.Replace(pays, `"each_call"`, `"on":"Browser","each_call"`, 1), typed, two, []string{"browse_open"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tl, sent := kiffSays(t, lists{all: c.on}, 201, `{"id":"drf_1","agent_id":"refunds","status":"draft","claim_secret":"kiff_claim_x"}`)
+			ctx := tool.WithAnswered(chat("rules-1", "["+c.rules+"]"), func() string { return c.answered })
+			r, err := tl.Call(ctx, json.RawMessage(submitNotice))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(c.refused) == 0 {
+				if r.IsError || len(*sent) != 1 {
+					t.Fatalf("not sent: %s", r.Text)
+				}
+				var asked, kept []struct {
+					Tool     string `json:"tool"`
+					EachCall string `json:"each_call"`
+				}
+				_ = json.Unmarshal([]byte("["+c.rules+"]"), &asked)
+				_ = json.Unmarshal((*sent)[0]["rules"], &kept)
+				for i := range asked {
+					if len(kept) != len(asked) || kept[i] != asked[i] {
+						t.Fatalf("rules: %s", (*sent)[0]["rules"])
+					}
+				}
+				return
+			}
+			named, _, _ := strings.Cut(strings.TrimPrefix(r.Text, "Not submitted: the purchase goes by itself, and "), " of the same browser")
+			if !r.IsError || len(*sent) != 0 || named != strings.Join(c.refused, ", ") {
+				t.Fatalf("%d sent, named %q: %s", len(*sent), named, r.Text)
+			}
+		})
 	}
 }

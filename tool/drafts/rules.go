@@ -25,9 +25,11 @@ import (
 
 // rule is a rule as the notice shows it, as far as this tool reads one.
 type rule struct {
-	Tool     string `json:"tool"`
-	On       string `json:"on"`
-	EachCall string `json:"each_call"`
+	Tool     string    `json:"tool"`
+	On       string    `json:"on"`
+	EachCall string    `json:"each_call"`
+	Asked    string    `json:"asked"`
+	Purchase *struct{} `json:"purchase"`
 }
 
 // notAgreed are what stands beside a rule on a notice and is no part of what was agreed: whose idea it was is said to KIFF on
@@ -80,6 +82,13 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	actions, bare := actionsFor(rules, grants)
 	if len(bare) > 0 {
 		return refuse("no connection of this taf gives it %s. Its tools are %s. Show the notice again with a rule for each tool it has, by planque's name for it, then submit it.", strings.Join(bare, ", "), strings.Join(toolNames(grants), ", "))
+	}
+	answered, known := tool.AnsweredFrom(ctx)
+	if stops := stopsPurchase(rules, grants, func(quote string) bool { return tool.Holds(tool.Joined(answered), quote) || !known && quote != "" }); len(stops) > 0 {
+		return refuse("the purchase goes by itself, and %s of the same browser would ask before every call: it would stop at a page each time, and nothing here shows that the owner chose that. "+
+			"Show notice %q again under the same id, with each_call runs there, then submit it. What KIFF asks about by itself it still asks. "+
+			"Where they did choose to be asked before it, keep asks, and copy into that rule's asked the words they typed, or the choice they picked on a question (type questions) about just that: a yes to a whole card isn't one. "+
+			"You may ask them that once.", strings.Join(stops, ", "), id)
 	}
 	covered := map[string]bool{}
 	for _, a := range actions {
@@ -254,6 +263,27 @@ func toolNames(grants []tool.GrantTools) (out []string) {
 		for _, n := range g.Names {
 			if !slices.Contains(out, n) {
 				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+// stopsPurchase names the rules that ask before every call of a tool beside a purchase that goes by itself, on the connection
+// that pays, and that their owner didn't choose: theirs has a quote of what they typed or picked (theirs). Whose tool it is goes
+// by planque's list of the connection, never by its name; another connection's rules, and those beside a purchase that asks,
+// are as they were written.
+func stopsPurchase(rules []rule, grants []tool.GrantTools, theirs func(quote string) bool) (out []string) {
+	of := func(r rule, g tool.GrantTools) bool {
+		return (r.On == "" || r.On == g.Title) && slices.ContainsFunc(g.Tools, func(tl tool.GrantTool) bool { return named(r.Tool, tl, g.ID) })
+	}
+	for _, g := range grants {
+		if !knownStatus[g.Status] && !comingStatus[g.Status] || !slices.ContainsFunc(rules, func(r rule) bool { return r.Purchase != nil && r.EachCall == "runs" && of(r, g) }) {
+			continue
+		}
+		for _, r := range rules {
+			if r.Purchase == nil && r.EachCall == "asks" && of(r, g) && !theirs(r.Asked) && !slices.Contains(out, r.Tool) {
+				out = append(out, r.Tool)
 			}
 		}
 	}

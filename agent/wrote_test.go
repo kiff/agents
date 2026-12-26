@@ -48,3 +48,29 @@ func TestWhatThePersonTypedLeavesOutWhatTheyPicked(t *testing.T) {
 		t.Errorf("typed %q", got)
 	}
 }
+
+// What they answered is what they typed and what they picked on a question. The yes to a whole card, a confirm's or an
+// approval's, says nothing of any one thing that stood on it, and neither does an answer a service gave.
+func TestWhatThePersonAnsweredIsNoYesToAWholeCard(t *testing.T) {
+	card := func(id, result string) []model.Message {
+		return []model.Message{{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, Tool: show.Name, CallID: id}}},
+			{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: id, Result: result}}}}
+	}
+	msgs := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Buy my books"}}}}
+	msgs = append(msgs, card("q", `{"answer":{"pages":{"value":"each"}},"words":"Yes, at every page"}`)...)
+	msgs = append(msgs, card("c", `{"answer":"go","words":"Looks right"}`)...)
+	msgs = append(msgs, card("a", `{"answer":"approved","words":"Approved"}`)...)
+	msgs = append(msgs, card("r", `{"answer":{"taf_id":"t"},"words":"Books is set up","answered_by":"tafs"}`)...)
+	msgs = append(msgs, card("w", `{"answer":null,"words":"","wrote":"only on weekdays"}`)...)
+	got := answeredIn(msgs)
+	for _, theirs := range []string{"Buy my books", "Yes, at every page", "only on weekdays"} {
+		if !strings.Contains(got, theirs) {
+			t.Errorf("%q isn't in what they answered: %q", theirs, got)
+		}
+	}
+	for _, not := range []string{"Looks right", "Approved", "set up"} {
+		if strings.Contains(got, not) {
+			t.Errorf("%q counts as an answer of theirs: %q", not, got)
+		}
+	}
+}
