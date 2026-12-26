@@ -1199,7 +1199,7 @@ func TestATafWithNoAppIsNeverRequested(t *testing.T) {
 	} {
 		text, isErr := call(t, tl, in)
 		id := regexp.MustCompile(`agent_id: ("[^"]*")`).FindStringSubmatch(text)
-		if !isErr || !strings.Contains(text, "needs no connection") || !strings.Contains(text, "no_tools: true, cards: []") ||
+		if !isErr || !strings.Contains(text, "needs no connection") || !strings.Contains(text, "a rules notice with rules []") ||
 			id == nil || !regexp.MustCompile(agent).MatchString(id[1]) {
 			t.Errorf("%s: %s %v", in, text, isErr)
 		}

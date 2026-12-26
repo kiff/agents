@@ -172,7 +172,7 @@ func TestOnlyTheNewestNoticeMakesADraft(t *testing.T) {
 	if r, _ := tl.Call(old, json.RawMessage(submitNotice)); !r.IsError || !strings.Contains(r.Text, "isn't in the shape") {
 		t.Errorf("a rule in the shape before: %+v", r)
 	}
-	if r, _ := tl.Call(chat("rules-1", agreed), json.RawMessage(`{"action":"submit","agent_id":"refunds","notice":"rules-1","cards":[{"id":"mine"}]}`)); !r.IsError {
+	if r, _ := tl.Call(chat("rules-1", agreed), json.RawMessage(`{"action":"submit","agent_id":"refunds","notice":"rules-1","cards":[{"id":"mine"}]}`)); !r.IsError || !strings.Contains(r.Text, "submit takes {action: submit, agent_id, label, notice}") {
 		t.Errorf("Cards beside the notice were taken: %+v", r)
 	}
 	if len(*sent) != 0 {
@@ -239,6 +239,78 @@ func TestEveryRuleKIFFCantHoldIsSaidAtOnce(t *testing.T) {
 	r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
 	if err != nil || !r.IsError || !strings.Contains(r.Text, `"limits[0].window"`) || !strings.Contains(r.Text, `"nothing waits"`) || !strings.Contains(r.Text, `notice "rules-1" again`) {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// A tool that KIFF doesn't know is one whose connection comes first: its rule stands, and nobody is asked about it again. The
+// rules KIFF can't hold as they're agreed are for the owner still.
+func TestAToolKIFFDoesntKnowWaitsForItsConnection(t *testing.T) {
+	const unknown = `{"tool":"refund_charge","field":"tool","why":"KIFF has no such tool on this account; connect its app first"}`
+	const other = `{"tool":"read_charge","field":"wait","why":"nothing waits"}`
+	for problems, c := range map[string]struct{ says, not []string }{
+		unknown:               {[]string{"the rule stands as the owner agreed it", "so that comes first", `Then submit notice "rules-1" again as it is.`}, []string{"Agree each"}},
+		unknown + "," + other: {[]string{"the rule stands as the owner agreed it", "Agree each of the others with the owner", `notice "rules-1" again under the same id`}, []string{"as it is"}},
+		other:                 {[]string{"Agree each with the owner as KIFF can hold it"}, []string{"comes first", "as it is"}},
+	} {
+		tl, _ := kiffSays(t, stripe, 422, `{"error":"rules_not_held","message":"KIFF can't hold every rule as it was agreed","problems":[`+problems+`]}`)
+		r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
+		if err != nil || !r.IsError || !strings.Contains(r.Text, "Nothing was drafted") {
+			t.Fatalf("%+v %v", r, err)
+		}
+		for _, w := range c.says {
+			if !strings.Contains(r.Text, w) {
+				t.Errorf("%s: %q isn't said in %s", problems, w, r.Text)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(r.Text, w) {
+				t.Errorf("%s: %q is said in %s", problems, w, r.Text)
+			}
+		}
+	}
+}
+
+// KIFF takes one rule for each tool. Two for the same one, by two of its names, are told apart from a tool it doesn't know, here,
+// before KIFF is asked: the owner's agreement goes in one rule.
+func TestOneToolHasOneRule(t *testing.T) {
+	tl, sent := kiffSays(t, stripe, 201, taken)
+	r, err := tl.Call(chat("rules-1", `[{"tool":"refund_charge","each_call":"runs"},{"tool":"refund_charge_k3f9","each_call":"asks"}]`), json.RawMessage(submitNotice))
+	if err != nil || !r.IsError || !strings.Contains(r.Text, "one tool, and it has one rule") || !strings.Contains(r.Text, "refund_charge_k3f9") || len(*sent) != 0 {
+		t.Fatalf("%+v %v, KIFF got %v", r, err, *sent)
+	}
+}
+
+// A rule for a tool that no connection of the taf gives: what to do goes by planque's own state of each connection, and an
+// owner who chose a connection that can't be used hears of it before another is asked for.
+func TestARuleWithNoToolSaysWhatComesFirst(t *testing.T) {
+	const tell = "tell them it can't be used"
+	conn := func(id, status string, names ...string) tool.GrantTools {
+		return tool.GrantTools{ID: id, Vendor: "Stripe", Status: status, Names: names}
+	}
+	for name, c := range map[string]struct {
+		all       []tool.GrantTools
+		says, not []string
+	}{
+		"nothing is connected":     {nil, []string{`planque holds no connection for agent "refunds"`, "the app's connection comes first", tell}, []string{"These have no tools yet", "Its tools are"}},
+		"its connection failed":    {[]tool.GrantTools{conn("g1", "failed", "refund_charge")}, []string{"These won't connect as they are: g1 Stripe (failed)", tell}, []string{"These have no tools yet", "Its tools are"}},
+		"its sign-in is waited on": {[]tool.GrantTools{conn("g1", "pending")}, []string{"These have no tools yet: g1 Stripe", "it stands as agreed", "submit the same notice again"}, []string{tell, "Its tools are"}},
+		"another name for it":      {[]tool.GrantTools{conn("g1", "connected", "create_refund")}, []string{"Its tools are create_refund", "with planque's name for it"}, []string{tell, "These have no tools yet"}},
+	} {
+		tl, sent := kiffSays(t, lists{all: c.all}, 201, taken)
+		r, err := tl.Call(chat("rules-1", `[{"tool":"refund_charge","each_call":"runs"}]`), json.RawMessage(submitNotice))
+		if err != nil || !r.IsError || !strings.Contains(r.Text, `gives it "refund_charge"`) || len(*sent) != 0 {
+			t.Fatalf("%s: %+v %v, KIFF got %v", name, r, err, *sent)
+		}
+		for _, w := range c.says {
+			if !strings.Contains(r.Text, w) {
+				t.Errorf("%s: %q isn't said in %s", name, w, r.Text)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(r.Text, w) {
+				t.Errorf("%s: %q is said in %s", name, w, r.Text)
+			}
+		}
 	}
 }
 
@@ -319,7 +391,7 @@ func TestARuleForTwoConnectionsIsSaidToCoach(t *testing.T) {
 	}
 }
 
-// Only a draft made from a notice waits for one: Cards are drafted beside the turn's other calls, as before.
+// A submit that names its notice waits for the turn's other calls, the notice among them; one that names none is refused by itself.
 func TestADraftFromANoticeSaysItReadsOne(t *testing.T) {
 	for input, reads := range map[string]bool{`{"action":"submit","notice":"rules"}`: true, `{"action":"submit","cards":[]}`: false, `{"notice":""}`: false, `[`: false} {
 		if got := (&tooldrafts.Tool{}).ReadsNotice(json.RawMessage(input)); got != reads {

@@ -46,7 +46,7 @@ func TestEveryComponentIsShown(t *testing.T) {
 		// question (rules.ts waysQuestionOf), so the owner is asked once. Two orders, since neither side checks one.
 		`{"type":"questions","id":"ways-card","text":"How should it pay?","questions":[{"id":"ways","text":"How should it pay?","multi":true,"options":[{"value":"shop_system","label":"A"},{"value":"card_on_page","label":"B"},{"value":"chrome_ready","label":"C"},{"value":"shop_page","label":"D"}]}]}`,
 		`{"type":"questions","id":"ways-card","text":"How should it pay?","questions":[{"id":"ways","text":"How should it pay?","multi":true,"options":[{"value":"shop_page","label":"D"},{"value":"chrome_ready","label":"C"},{"value":"card_on_page","label":"B"},{"value":"shop_system","label":"A"}]}]}`,
-		// A taf with no app: its draft alone (submit with no_tools), which tafs cloud checks has no Card.
+		// A taf with no app: its draft alone (its rules notice has rules []), which tafs cloud checks has no Card.
 		`{"type":"approval","id":"store-watch","draft":"draft_10"}`,
 		// A hand-off rides in the setup's one approval: the tafs its results go to, which the owner reads there.
 		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","hands_off":["taf_billing-1"]}`,

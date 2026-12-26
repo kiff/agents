@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -65,14 +64,14 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		return refuse("the newest rules notice in this chat is %q, and the owner's yes is for that one. Submit it, or show %q again first.", n.ID, id)
 	}
 	if len(n.Rules) == 0 {
-		return t.submitNoTools(ctx, agent, label, nil) // a taf with no app: an agent with no Card
+		return t.submitNoTools(ctx, agent, label) // a taf with no app: an agent with no Card
 	}
 	rules, sent := make([]rule, len(n.Rules)), make([]json.RawMessage, len(n.Rules))
 	for i, raw := range n.Rules {
 		if err := json.Unmarshal(raw, &rules[i]); err != nil || rules[i].EachCall == "" {
 			return refuse("rule %d of notice %q isn't in the shape KIFF writes Cards from. Show the notice again with each rule as {tool, each_call, limits?}, then submit it.", i+1, id)
 		}
-		if slices.ContainsFunc(slices.Collect(maps.Values(itemCardActions)), func(own []string) bool { return slices.Contains(own, rules[i].Tool) }) {
+		if slices.Contains(ownList, rules[i].Tool) {
 			return refuse("%s is the taf's own list, which needs no Card and so no rule. Show the notice again without it (rules [] when nothing else is left), then submit it.", rules[i].Tool)
 		}
 		sent[i] = agreedPart(raw)
@@ -87,7 +86,10 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	}
 	actions, bare := actionsFor(rules, grants)
 	if len(bare) > 0 {
-		return refuse("no connection of this taf gives it %s. Its tools are %s. Show the notice again with a rule for each tool it has, by planque's name for it, then submit it.", strings.Join(bare, ", "), strings.Join(toolNames(grants), ", "))
+		return refuse("no connection of this taf gives it %s.%s", strings.Join(bare, ", "), whatGives(agent, grants))
+	}
+	if both := ruledTwice(actions); len(both) > 0 {
+		return refuse("%s: one tool, and it has one rule. Say in one rule what the owner agreed to for it, show notice %q again under the same id, then submit it.", strings.Join(both, "; "), id)
 	}
 	picks, known := tool.PickedFrom(ctx)
 	typed := tool.Joined(tool.TypedFrom(ctx))
@@ -139,7 +141,7 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		if first {
 			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + where}, nil
 		}
-		text := string(b) + onEach(rules, actions) + goesWithIt(d.LeftOut) + where + t.next(ctx, d, nil, len(connects) > 0)
+		text := string(b) + onEach(rules, actions) + goesWithIt(d.LeftOut) + where + t.next(ctx, d, len(connects) > 0)
 		if !d.Revision {
 			text += conns.left
 		}
@@ -220,6 +222,19 @@ func actionsFor(rules []rule, grants []tool.GrantTools) (out []action, bare []st
 	return out, bare
 }
 
+// ruledTwice names the rules that come to one tool by two of its names, as planque's and KIFF's: KIFF holds one rule for it.
+func ruledTwice(actions []action) []string {
+	var said []string
+	for i, a := range actions {
+		for _, b := range actions[:i] {
+			if a.Action == b.Action && a.Tool != b.Tool {
+				said = append(said, fmt.Sprintf("%q and %q", b.Tool, a.Tool))
+			}
+		}
+	}
+	return said
+}
+
 // onEach names, for Coach, each rule that says no connection and covers its tool on more than one. KIFF's lines name every one,
 // so the owner signs what they read. This is for the owner who said one, and whose notice didn't.
 func onEach(rules []rule, actions []action) string {
@@ -273,15 +288,40 @@ func grantSuffix(id string) string {
 	return "_" + four[:4]
 }
 
-func toolNames(grants []tool.GrantTools) (out []string) {
+// whatGives says what to do where a rule is for a tool that no connection gives, by planque's own states: the tools there are,
+// the connection that comes first, and the one that can't be used, which its owner is told of. Somebody said "Continue with it" of
+// an earlier connection once, and a new one was asked for without a word to them.
+func whatGives(agent string, grants []tool.GrantTools) string {
+	var names, first, over []string
 	for _, g := range grants {
-		for _, n := range g.Names {
-			if !slices.Contains(out, n) {
-				out = append(out, n)
-			}
+		is := strings.TrimSpace(g.ID + " " + g.Vendor)
+		switch {
+		case !knownStatus[g.Status] && !comingStatus[g.Status]:
+			over = append(over, is+" ("+g.Status+")")
+		case len(g.Names) == 0:
+			first = append(first, is)
+		}
+		if knownStatus[g.Status] || comingStatus[g.Status] {
+			names = append(names, g.Names...)
 		}
 	}
-	return out
+	var b strings.Builder
+	if len(first) > 0 {
+		fmt.Fprintf(&b, " These have no tools yet: %s. Where the rule is for one of them, it stands as agreed and its connection comes first: finish its sign-in and set its tools, then submit the same notice again.", strings.Join(first, ", "))
+	}
+	if len(names) > 0 {
+		fmt.Fprintf(&b, " Its tools are %s. Where the rule is for one of these, show the notice again with planque's name for it, then submit it.", strings.Join(names, ", "))
+	}
+	if len(over) > 0 {
+		fmt.Fprintf(&b, " These won't connect as they are: %s. Request the connection again, or show the notice without its rules.", strings.Join(over, ", "))
+	}
+	if len(grants) == 0 {
+		fmt.Fprintf(&b, " planque holds no connection for agent %q. The agent is the one that its grants name: submit under that id. Where nothing was asked for yet, the app's connection comes first.", agent)
+	}
+	if len(over) > 0 || len(grants) == 0 {
+		b.WriteString(" If the owner chose to go on with a connection made before, tell them it can't be used, and what you do in its place, before you do it.")
+	}
+	return b.String()
 }
 
 // stopsPurchase names the rules that ask before every call of a tool beside a purchase that goes by itself, on the connection
@@ -483,10 +523,29 @@ func kiffAsks(ctx context.Context, agent string) (asks, figured map[string]bool)
 	return asks, figured
 }
 
-// refusedRules is KIFF's refusal of a draft of rules, whole: every rule it can't hold, with what it can.
+// refusedRules is KIFF's refusal of a draft of rules, whole: every rule it can't hold, with what it can. A tool it doesn't know
+// is no fault of its rule: a tool with two is refused before (ruledTwice), so KIFF's "tool" says that its app isn't connected.
 func refusedRules(e *kiffapi.Error, notice string) string {
 	if len(e.Problems) == 0 || bytes.Equal(e.Problems, []byte("null")) {
 		return e.Error()
 	}
-	return fmt.Sprintf("%s: %s. Nothing was drafted. Agree each with the owner as KIFF can hold it, show notice %q again under the same id, then submit it.", e.Error(), e.Problems, notice)
+	var problems []struct {
+		Field string `json:"field"`
+	}
+	_ = json.Unmarshal(e.Problems, &problems)
+	unknown := 0
+	for _, p := range problems {
+		if p.Field == "tool" {
+			unknown++
+		}
+	}
+	first, agree, again := "", " Agree each with the owner as KIFF can hold it, show", "again under the same id, then submit it."
+	if unknown > 0 {
+		first = " Where field is \"tool\", the rule stands as the owner agreed it, and there's nothing to ask them about it: KIFF knows a tool only once its app is connected, so that comes first. Finish that connection, its sign-in and its tools."
+		agree = " Agree each of the others with the owner as KIFF can hold it, show"
+	}
+	if unknown > 0 && unknown == len(problems) {
+		agree, again = " Then submit", "again as it is."
+	}
+	return fmt.Sprintf("%s: %s. Nothing was drafted.%s%s notice %q %s", e.Error(), e.Problems, first, agree, notice, again)
 }

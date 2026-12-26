@@ -84,7 +84,7 @@ func (t *Tool) Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Ask planque for access to a vendor account for a taf, and follow the request. planque keeps the vendor's sign-in; you never see a token. " +
-			"A taf with no app needs no connection: never request one for it; draft it with kiff_draft submit {agent_id, label, no_tools: true, cards: []}. " +
+			"A taf with no app needs no connection: never request one for it; show a rules notice with rules [] and submit it with kiff_draft, as for any other taf. " +
 			"To look before you choose: request {server, agent} with no tools connects first. Once the owner signed in, the grant is listed, " +
 			"and catalog {grant} shows the vendor's tools (name, description, arguments, read_only) and the account the sign-in acts in; nothing is called. " +
 			"The catalog follows vendor pages and lists tools by name. If next_cursor is present, catalog {grant, cursor: next_cursor} continues the list; keep going to find tools on later pages. In a large catalog some tools are shortened (shortened: true: arguments or description left out); catalog {grant, tool} searches the pages for one in full, so ask for the ones you need. " +
@@ -721,7 +721,7 @@ const NoTafName = "request with name (a new taf) also needs taf_name, the taf's 
 // with no app needs no connection, and is drafted under agent with no Card.
 func noApp(agent string) string {
 	return fmt.Sprintf("Nothing was sent: a taf with no app needs no connection, so never request one for it. "+
-		"Draft it with kiff_draft submit {agent_id: %q, label, no_tools: true, cards: []} and show an approval with its draft alone. "+
+		"Show a rules notice with rules [], submit it with kiff_draft {agent_id: %q, label, notice}, and show an approval with its draft alone. "+
 		"A taf that calls an app requests it with one of server, api, entry or reuse.", agent)
 }
 
