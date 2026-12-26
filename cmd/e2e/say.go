@@ -850,13 +850,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		}
 		n := weeklyCleanup(r, before, stdout,
 			func(g string) error { return t.phone.Disconnect(clean, g) },
-			func(taf string) error {
-				c, err := testaccount.Sweep(clean, t.kiff, []string{taf})
-				if err == nil && c.Left() > 0 {
-					err = errors.New("it's still on the account")
-				}
-				return err
-			})
+			func(taf string) error { return takeTafAway(clean, chat.cloud(), t.sealed(), t.kiff, taf) })
 		// What still waits stays: a later run may go on with this chat. One whose tools were taken back can't be gone on with.
 		asked, ferr := forgetAsks(clean, t.phone, t.phone.Disconnect, "listed")
 		if ferr != nil {
