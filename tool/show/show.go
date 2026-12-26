@@ -662,8 +662,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"wait":{"type":"string","description":"how long a question about it waits for the owner before it's refused (2h, 72h), only where this job needs another wait than KIFF's own"},` +
 			`"on":{"type":"string","description":"only where the taf has this tool on two connections and the owner said which: the connection's title, as planque lists it (Gmail · Demo Shop)"},` +
 			`"purchase":{"type":"object","description":"a checkout pay's rule only (browse_pay), and always there. each_call asks: each purchase asks, and one past a refused limit is refused. runs, only where the owner said it may buy by itself: up to a figure (window each, past asks) and inside a total they gave (past asks). The first at a new shop asks all the same. KIFF says if this account can't yet, and then each asks. Beside one that runs, the same browser's page tool (browse_act) runs too, with no limit and no kind: choosing, the cart and the delivery address go under the purchase's yes, and what else it does on a page still asks. asks there means a question at every click, so only where the owner wants that","properties":{"currency":{"type":"string"},` +
-			`"ways":{"type":"array","items":{"type":"string","enum":["shop_system","card_on_page","chrome_ready","shop_page"]},"description":"how the owner pays: the ways they picked, in their order"},` +
-			`"categories":{"type":"array","minItems":1,"items":{"type":"string"},"description":"the kinds of shop, as the card issuer names them (stationery_stores_office_and_school_supply_stores, book_stores)"}},"required":["currency","ways","categories"]},` +
+			`"categories":{"type":"array","minItems":1,"items":{"type":"string"},"description":"the kinds of shop, as the card issuer names them (stationery_stores_office_and_school_supply_stores, book_stores)"}},"required":["currency","categories"]},` +
 			`"asked":{"type":"string","description":"the owner's own words in this chat that this tool is for, copied exactly as they typed them. Leave it out when they asked for no such thing: they see the tool named as your suggestion"},` +
 			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed"}},"required":["tool","each_call"]}},` +
 			`"deliver_to":{"type":"object","description":"a rules notice, for a taf that buys: where that's delivered, each field as the owner said it in this chat, never a guess. It's for this taf alone and stands over an address they keep. Leave it out where they said none: the one they keep is then used, and kiff_draft says when there's none to use",` +
@@ -896,6 +895,9 @@ func Parse(input json.RawMessage) (Component, error) {
 		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
 	}
 	if err := c.check(); err != nil {
+		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
+	}
+	if err := inItsWays(c.Rules); err != nil {
 		return Component{}, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
 	}
 	noMoney(c.Rules)
