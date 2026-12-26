@@ -83,12 +83,15 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	if len(bare) > 0 {
 		return refuse("no connection of this taf gives it %s. Its tools are %s. Show the notice again with a rule for each tool it has, by planque's name for it, then submit it.", strings.Join(bare, ", "), strings.Join(toolNames(grants), ", "))
 	}
-	answered, known := tool.AnsweredFrom(ctx)
-	theirs := func(quote string) bool { return tool.Holds(tool.Joined(answered), quote) || !known && quote != "" }
+	picks, known := tool.PickedFrom(ctx)
+	typed := tool.Joined(tool.TypedFrom(ctx))
+	theirs := func(r rule, tools []tool.GrantTool, grant string) bool {
+		return tool.Holds(typed, r.Asked) || pickedAsks(picks, r, tools, grant) || !known && r.Asked != ""
+	}
 	if stops := stopsPurchase(rules, grants, theirs, kiffAsks(ctx, agent)); len(stops) > 0 {
 		return refuse("the purchase goes by itself, and %s of the same browser would ask before every call: it would stop at a page each time, and nothing here shows that the owner chose that. "+
 			"Show notice %q again under the same id, with each_call runs there, then submit it. If KIFF asks before one of them all the same, its answer says so, and why. "+
-			"Where the owner did say that they want to be asked before it, keep asks, and copy into that rule's asked the words they typed, or the choice they picked on a question (type questions) about just that: a yes to a whole card isn't one.", strings.Join(stops, ", "), id)
+			"Where the owner did say that they want to be asked before it, keep asks, and copy the words they typed into that rule's asked. Only where they already said something of it and it isn't clear which they meant, ask them: a question (type questions) that names those tools and offers both ways, whose answer counts by itself. A yes to a whole card isn't one.", strings.Join(stops, ", "), id)
 	}
 	covered := map[string]bool{}
 	for _, a := range actions {
@@ -271,10 +274,10 @@ func toolNames(grants []tool.GrantTools) (out []string) {
 }
 
 // stopsPurchase names the rules that ask before every call of a tool beside a purchase that goes by itself, on the connection
-// that pays, and that their owner didn't choose: theirs has a quote of what they typed or picked (theirs). Whose tool it is goes
+// that pays, and that their owner didn't choose: theirs quotes what they typed, or was picked on a question that offered both ways (theirs). Whose tool it is goes
 // by planque's list of the connection, never by its name; another connection's rules, and those beside a purchase that asks,
 // are as they were written. So is a tool that KIFF asks about by itself (kiffs, by KIFF's name for it): that's nobody's pick.
-func stopsPurchase(rules []rule, grants []tool.GrantTools, theirs func(quote string) bool, kiffs map[string]bool) (out []string) {
+func stopsPurchase(rules []rule, grants []tool.GrantTools, theirs func(r rule, tools []tool.GrantTool, grant string) bool, kiffs map[string]bool) (out []string) {
 	of := func(r rule, g tool.GrantTools) bool {
 		return (r.On == "" || r.On == g.Title) && slices.ContainsFunc(g.Tools, func(tl tool.GrantTool) bool { return named(r.Tool, tl, g.ID) })
 	}
@@ -286,12 +289,24 @@ func stopsPurchase(rules []rule, grants []tool.GrantTools, theirs func(quote str
 			continue
 		}
 		for _, r := range rules {
-			if r.Purchase == nil && r.EachCall == "asks" && of(r, g) && picked(r, g) && !theirs(r.Asked) && !slices.Contains(out, r.Tool) {
+			if r.Purchase == nil && r.EachCall == "asks" && of(r, g) && picked(r, g) && !theirs(r, g.Tools, g.ID) && !slices.Contains(out, r.Tool) {
 				out = append(out, r.Tool)
 			}
 		}
 	}
 	return out
+}
+
+// pickedAsks says whether the owner's newest choice for r's tool, among tools, was that it asks before each call.
+func pickedAsks(picks []tool.Picked, r rule, tools []tool.GrantTool, grant string) bool {
+	for _, p := range slices.Backward(picks) {
+		if slices.ContainsFunc(tools, func(tl tool.GrantTool) bool {
+			return named(r.Tool, tl, grant) && slices.ContainsFunc(p.Tools, func(n string) bool { return named(n, tl, grant) })
+		}) {
+			return p.EachCall == "asks"
+		}
+	}
+	return false
 }
 
 // goesWithIt tells the model what a change takes with it that its rules don't mention: a figure, a tool, or that one goes ahead

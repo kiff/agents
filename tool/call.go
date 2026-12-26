@@ -132,21 +132,28 @@ func TypedFrom(ctx context.Context) string {
 	return ""
 }
 
-type answeredKey struct{}
-
-// WithAnswered marks ctx with what the person typed in this chat and what they picked on a question's card: a choice about one
-// thing, that they were asked. A yes to a whole card is none, whatever stood on it. Set by the agent's loop, never by the model.
-func WithAnswered(ctx context.Context, w Wrote) context.Context {
-	return context.WithValue(ctx, answeredKey{}, w)
+// Picked is a choice the person made on a question that offered both ways for its tools, to go by themselves and to ask before
+// each call: planque's names for them, and the way picked, "runs" or "asks".
+type Picked struct {
+	Tools    []string
+	EachCall string
 }
 
-// AnsweredFrom is what WithAnswered marked ctx with; ok is false where nobody says.
-func AnsweredFrom(ctx context.Context) (words string, ok bool) {
-	w, ok := ctx.Value(answeredKey{}).(Wrote)
-	if !ok || w == nil {
-		return "", false
+type pickedKey struct{}
+
+// WithPicked marks ctx with the choices of that kind made in this chat, oldest first. A yes to a whole card is none, nor is a
+// pick where one way alone was offered. Set by the agent's loop from the chat's record, never by the model.
+func WithPicked(ctx context.Context, p func() []Picked) context.Context {
+	return context.WithValue(ctx, pickedKey{}, p)
+}
+
+// PickedFrom is what WithPicked marked ctx with; ok is false where nobody says.
+func PickedFrom(ctx context.Context) (picked []Picked, ok bool) {
+	p, ok := ctx.Value(pickedKey{}).(func() []Picked)
+	if !ok || p == nil {
+		return nil, false
 	}
-	return w(), true
+	return p(), true
 }
 
 type earlierKey struct{}

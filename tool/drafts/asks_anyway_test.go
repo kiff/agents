@@ -39,7 +39,8 @@ func shopOf(tools ...string) lists {
 
 // answers is the chat of a run in which kiff_draft answered said, and nobody typed a word about being asked.
 func answers(rules string, said ...string) context.Context {
-	ctx := tool.WithAnswered(chat("rules-1", rules), func() string { return "Buy my books, up to 30 euros by yourself." })
+	ctx := tool.WithTyped(chat("rules-1", rules), func() string { return "Buy my books, up to 30 euros by yourself." })
+	ctx = tool.WithPicked(ctx, func() []tool.Picked { return nil })
 	return tool.WithEarlier(ctx, func(name string) []string {
 		if name != "kiff_draft" {
 			return nil
