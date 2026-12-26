@@ -64,20 +64,26 @@ func ApprovedIn(msgs []model.Message) map[string]bool {
 				if !ok || b.IsError || b.State != "" {
 					continue
 				}
-				var a struct {
-					Answer json.RawMessage `json:"answer"`
-				}
-				var said string
-				if json.Unmarshal([]byte(b.Result), &a) != nil || json.Unmarshal(a.Answer, &said) != nil {
-					continue
-				}
-				if said == "approved" || strings.HasPrefix(said, "already approved") {
+				if SaysApproved(b.Result) {
 					approved[draft] = true
 				}
 			}
 		}
 	}
 	return approved
+}
+
+// SaysApproved reports whether an approval card's result is the owner's yes, as
+// ApprovedIn reads it.
+func SaysApproved(result string) bool {
+	var a struct {
+		Answer json.RawMessage `json:"answer"`
+	}
+	var said string
+	if json.Unmarshal([]byte(result), &a) != nil || json.Unmarshal(a.Answer, &said) != nil {
+		return false
+	}
+	return said == "approved" || strings.HasPrefix(said, "already approved")
 }
 
 // approvedFirst says what's wrong with showing c now: a new taf's result

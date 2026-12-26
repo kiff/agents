@@ -44,6 +44,14 @@ and requirements.
   paused in, not the turns between, and a message must not be lost with
   them. A message written while it was paused is taken at its first
   checkpoint.
+- **After a yes:** a message written once the owner approved a draft's card
+  waits until what they approved is handed over (`agent.handsOver`). With both
+  in one turn, the agent took up the new message and never showed the result,
+  so what was approved was never made. The wait ends with the answer of the
+  next card shown after the yes, whatever it is: made, failed, or none in time.
+  A connection's own approval or sign-in is a step on the way, and doesn't end
+  it. With no card shown, the message is read once the agent has answered. It
+  goes by the cards, never by the words; stopping the run works at once.
 - **Given back when no turn read it:** a message taken right before a turn
   that fails (a model error, a lost claim) is stored not taken again when the
   run ends ERROR, so the caller sends it on.
@@ -72,6 +80,12 @@ resolves a requirement.
 | Taken at the next checkpoint: after the results, recorded, streamed; a failed checkpoint stops the run | `agent.TestAnOwnersMessageIsTakenAtTheNextCheckpoint` |
 | `More`: one that came during the answer gets a turn; none taken with no turn left | `agent.TestAMessageDuringTheAnswerGetsATurn` |
 | Through the runner, a message written during the answer gets a turn | `runner.TestAMessageWrittenDuringTheAnswerGetsATurn` |
+| After a yes, a message waits for the hand-over's answer, whatever it is; the model is given the yes alone | `runner.TestAMessageRightAfterAYesIsReadOnceItsTafIsHandedOver`, `agent.TestWhatWasApprovedIsHandedOverBeforeTheNextMessage` |
+| A no, a card with no answer or a connection's approval holds no message | `agent.TestOnlyAYesWithItsHandOverToComeHoldsTheNextMessage` |
+| Steps, a refused card or a sign-in don't end the wait; a card answered after the yes does | `agent.TestOnlyACardAnsweredAfterTheYesEndsTheWait` |
+| With no hand-over shown, it's read before the run ends | `agent.TestAMessageAfterAYesWithNoHandOverIsReadBeforeTheEnd` |
+| An earlier run's yes holds nothing, and a stop is heard at once | `agent.TestAnEarlierYesHoldsNothingAndStopIsHeard` |
+| A step that waits on the owner isn't cut short for a message still held | `agent.TestAMessageHeldForAHandOverCutsNoStepShort` |
 | A message no turn read is given back when the run fails | `runner.TestAMessageNoTurnReadIsGivenBack` |
 | One taken after the answer is read by its turn first, or given back | `runner.TestAMessageTakenAfterTheAnswerIsGivenBack` |
 | Asked to stop while it answered: the answer stands, the message isn't taken | `runner.TestACancelDuringTheAnswerTakesNoMessage` |
