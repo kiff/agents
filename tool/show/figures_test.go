@@ -63,7 +63,7 @@ func TestAFigureIsReadInItsCurrencysUnits(t *testing.T) {
 func TestALimitGivenInWordsKeepsThem(t *testing.T) {
 	shown := func(asked string) (tool.Result, Limit) {
 		ctx := tool.WithTyped(context.Background(), func() string { return "Never more than three times a day" })
-		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Reads mails","rules":[{"tool":"list_mails","each_call":"runs","limits":[`+
+		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Reads mails","rules":[{"tool":"list_mails","each_call":"runs","asked":"read my mail","limits":[`+
 			`{"of":"count","most":3,"window":"calendar_day","past":"refused","asked":`+strconv.Quote(asked)+`}]}]}`))
 		if err != nil {
 			t.Fatal(err)
@@ -82,6 +82,65 @@ func TestALimitGivenInWordsKeepsThem(t *testing.T) {
 	}
 	if r, _ := shown(strings.Repeat("a", 121)); !r.IsError || !strings.Contains(r.Text, "at most 120 characters") {
 		t.Errorf("too many words of theirs: %v %s", r.IsError, r.Text)
+	}
+}
+
+// A limit in the owner's own words on a tool with none is a gap the owner would read as an answer, "your assistant's idea",
+// of what they had just asked for: the agent says which it was. A limit with no words, or one it proposed, asks for nothing.
+func TestAToolWhoseLimitIsInTheOwnersWordsSaysWhoseIdeaItWas(t *testing.T) {
+	for _, c := range []struct {
+		rule, limit string
+		shown       bool
+	}{
+		{``, `,"asked":"up to 20 a day"`, false},
+		{`"suggested":false,`, `,"asked":"up to 20 a day"`, false},
+		{`"asked":"refund what I tell you",`, `,"asked":"up to 20 a day"`, true},
+		{`"suggested":true,`, `,"asked":"up to 20 a day"`, true},
+		{``, ``, true},
+		{``, `,"suggested":true`, true},
+		{``, `,"suggested":true,"asked":"up to 20 a day"`, true},
+		// The limit's words again say how much, and not that the tool was asked for: no answer, however they're written.
+		{`"asked":"up to 20 a day",`, `,"asked":"up to 20 a day"`, false},
+		{`"asked":"Up to 20 a day!",`, `,"asked":"up to 20 a day"`, false},
+		{`"asked":"up to 20 a day",`, `,"suggested":true,"asked":"up to 20 a day"`, false},
+		{`"asked":"...",`, `,"asked":"up to 20 a day"`, false},
+		// One short sentence says both: the limit's part of it, and more around it.
+		{`"asked":"refund up to 20 euros a day",`, `,"asked":"up to 20 euros a day"`, true},
+		{`"asked":"refund up to 20 euros a day",`, `,"asked":"refund up to 20 euros a day"`, false},
+		{`"asked":"rembourse jusqu'à 20 € par jour",`, `,"asked":"jusqu'à 20 € par jour"`, true},
+		{`"asked":"一日20ユーロまで",`, `,"asked":"一日20ユーロまで"`, false},
+		{`"asked":"一日20ユーロまで返金して",`, `,"asked":"一日20ユーロまで"`, true},
+	} {
+		said, ok := shownRules(t, `[{"tool":"refund_charge",`+c.rule+`"each_call":"runs","limits":[{"of":"sum(amount)","most":2000,"currency":"EUR","window":"calendar_day","past":"asks"`+c.limit+`}]}]`)
+		if ok != c.shown || !ok && !strings.Contains(said, "whose idea the tool was") {
+			t.Errorf("%s %s: shown %v, %s", c.rule, c.limit, ok, said)
+		}
+	}
+	// All of them are named in one answer, so that the notice comes right at the next.
+	limit := `"each_call":"runs","limits":[{"of":"count","most":3,"window":"calendar_day","past":"refused","asked":"3 a day"}]}`
+	if said, ok := shownRules(t, `[{"tool":"refund_charge",`+limit+`,{"tool":"send_mail","asked":"write to them",`+limit+`,{"tool":"add_row",`+limit+`]`); ok || !strings.Contains(said, "rule 1 (refund_charge), rule 3 (add_row): ") {
+		t.Errorf("two of three: shown %v, %s", ok, said)
+	}
+	// One that asks before every call says so too, but not beside a purchase that goes by itself: there its words are the
+	// owner's wish to be asked, and the job's would pass for it.
+	asks := `{"tool":"browse_act","each_call":"asks","limits":[{"of":"count","most":3,"window":"calendar_day","past":"refused","asked":"never more than 3 a day"}]}`
+	buys := `,{"tool":"browse_pay","asked":"buy paper","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[` +
+		`{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}`
+	if said, ok := shownRules(t, "["+asks+"]"); ok || !strings.Contains(said, "whose idea the tool was") {
+		t.Errorf("a tool that asks: shown %v, %s", ok, said)
+	}
+	if said, ok := shownRules(t, "["+asks+buys+"]"); !ok {
+		t.Errorf("a tool that asks beside a purchase that runs: %s", said)
+	}
+	// There, a limit's words would pass for that wish.
+	if said, ok := shownRules(t, "["+strings.Replace(asks, `"each_call"`, `"asked":"never more than 3 a day","each_call"`, 1)+buys+"]"); ok || !strings.Contains(said, "rule 1 (browse_act): ") {
+		t.Errorf("a limit's words for a tool that asks, beside a purchase that runs: shown %v, %s", ok, said)
+	}
+	// Two limits' words together are theirs still.
+	two := `[{"tool":"refund_charge","asked":"5 a day, 20 a week","each_call":"runs","limits":[{"of":"count","most":5,"window":"calendar_day","past":"refused","asked":"5 a day"},` +
+		`{"of":"count","most":20,"window":"rolling_7d","past":"refused","asked":"20 a week"}]}]`
+	if said, ok := shownRules(t, two); ok || !strings.Contains(said, "whose idea the tool was") {
+		t.Errorf("both limits' words: shown %v, %s", ok, said)
 	}
 }
 
@@ -127,6 +186,7 @@ func TestAPurchasesFigureIsTheOneItsPersonGave(t *testing.T) {
 	} {
 		ctx := tool.WithWrote(context.Background(), func() string { return c.wrote })
 		rules := purchase(c.code, `{"of":"sum(total)",`+c.limit+`,"window":"each","past":"refused"}`)
+		rules = strings.Replace(rules, `"each_call"`, `"asked":"it buys paper","each_call"`, 1)
 		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Buys paper","rules":`+rules+`}`))
 		if err != nil || r.IsError != (c.refused != "") || r.IsError && !strings.Contains(r.Text, "amount is "+c.refused) {
 			t.Errorf("%q, %s %s: %v %v %s", c.wrote, c.code, c.limit, err, r.IsError, r.Text)
