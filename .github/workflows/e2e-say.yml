@@ -21,7 +21,8 @@ permissions:
 # nor asks for a connection, so it can't put an ask before this run's phone.
 concurrency:
   group: test-account-2
-  cancel-in-progress: false
+  # Each waiting run keeps its place, a deploy to the test server among them.
+  queue: max
 jobs:
   say:
     if: github.ref == 'refs/heads/main'

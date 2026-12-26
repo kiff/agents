@@ -573,11 +573,16 @@ role "$DEPLOY_ROLE" "$(cat <<EOF
  "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com","token.actions.githubusercontent.com:sub":"$DEPLOY_SUB"}}}]}
 EOF
 )"
+# On the test stack it also labels them with the commit it put there, which is what a try reads.
+DEPLOY_MAY='"lambda:UpdateFunctionCode","lambda:GetFunction","lambda:GetFunctionConfiguration"'
+if [ "$STACK" = test ]; then DEPLOY_MAY="$DEPLOY_MAY,\"lambda:TagResource\""; fi
 aws iam put-role-policy --role-name "$DEPLOY_ROLE" --policy-name deploy-agents --policy-document \
-  '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["lambda:UpdateFunctionCode","lambda:GetFunction","lambda:GetFunctionConfiguration"],
+  '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":['"$DEPLOY_MAY"'],
     "Resource":["'"$ARN_FN"'","arn:aws:lambda:'"$REGION:$ACCOUNT"':function:'"$ALERTS_FN"'"]}]}'
-# The workflow reads the role from the secret AWS_DEPLOY_ROLE, never from code.
-echo "deploy role: set it as the secret AWS_DEPLOY_ROLE: aws iam get-role --role-name $DEPLOY_ROLE --query Role.Arn --output text | gh secret set AWS_DEPLOY_ROLE --repo kiff/agents" >&2
+# The workflow reads the role from a secret, never from code.
+SECRET="AWS_DEPLOY_ROLE --repo kiff/agents"
+if [ "$STACK" = test ]; then SECRET="TEST_AWS_DEPLOY_ROLE --repo kiff/agents --env test"; fi
+echo "deploy role: set it as the workflow's secret: aws iam get-role --role-name $DEPLOY_ROLE --query Role.Arn --output text | gh secret set $SECRET" >&2
 
 # --- The reports of sentences tried by hand, private (#78), test stack only --
 
