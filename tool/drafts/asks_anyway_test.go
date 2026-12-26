@@ -158,6 +158,7 @@ func TestAFigureNobodyGaveDoesntStopAPurchase(t *testing.T) {
 	}{
 		"the agent's own":                   {ours + buysAlone, nil, false},
 		"the owner's":                       {theirs + buysAlone, nil, true},
+		"the agent's own, of the purchase":  {strings.Replace(buysAlone, `"past":"asks"`, `"past":"asks","suggested":true`, 1), nil, true},
 		"beside a purchase that asks":       {ours + strings.Replace(buysAlone, `"runs"`, `"asks"`, 1), nil, true},
 		"KIFF needs one":                    {ours + buysAlone, []string{fmt.Sprintf(draftOf, "asks", needs)}, true},
 		"KIFF needed one, and it runs now":  {ours + buysAlone, []string{fmt.Sprintf(draftOf, "asks", needs), fmt.Sprintf(draftOf, "some", "")}, true},

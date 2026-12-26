@@ -132,9 +132,9 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		asks := asksInstead(rules, actions, d)
 		d.AsksAnyway = asks // whole in the chat's record, where kiffAsks reads it
 		b, _ := json.Marshal(d)
-		if len(asks) > 0 {
+		if len(asks) > 0 || len(d.OnNoCard) > 0 {
 			// Known here, before any approval is drawn: the owner reads it on the notice, and never on a card that comes back.
-			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + kiffsReason(asks, id) + where}, nil
+			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + kiffsReason(asks, d.OnNoCard, id) + where}, nil
 		}
 		if first {
 			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + where}, nil
@@ -384,10 +384,13 @@ var figures = map[string]string{
 }
 
 // kiffsReason tells the model why KIFF asks, tool by tool, and what to do of it before any approval: a figure is the owner's,
-// from what they said or asked for once, and a reason that no figure changes is a fact they read and nothing they choose.
-func kiffsReason(asks []drafts.AsksAnyway, notice string) string {
+// from what they said or asked for once, and a reason that no figure changes is a fact they read and nothing they choose. Then
+// the figures that are on no Card (offCard).
+func kiffsReason(asks []drafts.AsksAnyway, off []drafts.OnNoCard, notice string) string {
 	var b strings.Builder
-	b.WriteString("\nKIFF asks the owner before every call of these, though the notice says that they run:")
+	if len(asks) > 0 {
+		b.WriteString("\nKIFF asks the owner before every call of these, though the notice says that they run:")
+	}
 	needs, fact := false, false
 	for _, a := range asks {
 		b.WriteString("\n- " + a.Tool)
@@ -425,7 +428,33 @@ func kiffsReason(asks []drafts.AsksAnyway, notice string) string {
 	if fact {
 		b.WriteString(" Where no figure is named, that rule says each_call asks, with no asked and no suggested. It's a fact for the owner to read and no choice of theirs: say KIFF's reason in the notice's text, in their language, and ask them nothing about it.")
 	}
+	b.WriteString(offCard(off))
 	fmt.Fprintf(&b, " Then show notice %q again under the same id, with every other figure they gave as it is, and submit it again.", notice)
+	return b.String()
+}
+
+// offCard names the figures that are on no Card, and what becomes of each: it goes from the notice where its tool goes on
+// asking before every call, since there it changes nothing, and stays where the rule is mended so that the tool runs, since then
+// it counts. A figure past which KIFF refuses is on the Card either way, and is never among them.
+func offCard(off []drafts.OnNoCard) string {
+	if len(off) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\nThese figures are on no Card, since every call of their tool asks the owner whatever they say (on_no_card, where KIFF writes a purchase's amount in the currency's smallest unit):")
+	for _, o := range off {
+		b.WriteString("\n- " + o.Tool)
+		if o.On != "" {
+			b.WriteString(" on " + o.On)
+		}
+		for i, raw := range o.Limits {
+			var l struct{ Of, Window string }
+			_ = json.Unmarshal(raw, &l)
+			fmt.Fprintf(&b, "%s %s, window %s", map[bool]string{true: ":", false: ";"}[i == 0], l.Of, l.Window)
+		}
+	}
+	b.WriteString("\nA rule that says each_call asks shows none of them: take each out, and where the owner gave it, say in the notice's text, in their language, that they're asked every time, so that figure changes nothing. " +
+		"A rule that you mend as said above, so that its tool runs, keeps them: there they count.")
 	return b.String()
 }
 
