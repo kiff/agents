@@ -141,3 +141,34 @@ func TestOnlyWhatKIFFAsksPassesForNobodysPick(t *testing.T) {
 		t.Error("the reason these cases use isn't KIFF's")
 	}
 }
+
+// A page tool that runs with a figure of the agent's own stops a purchase that goes by itself just the same, past that figure.
+// It's refused by its name, but for one that KIFF said needs a figure: what its owner picked then is one, however it's marked.
+func TestAFigureNobodyGaveDoesntStopAPurchase(t *testing.T) {
+	const (
+		ours     = `{"tool":"browse_open","each_call":"runs","limits":[{"of":"calls","most":1,"window":"rolling_24h","past":"asks","suggested":true}]},`
+		theirs   = `{"tool":"browse_open","each_call":"runs","limits":[{"of":"calls","most":9,"window":"rolling_24h","past":"asks","asked":"nine pages a day"}]},`
+		needs    = `,"asks_anyway":[{"tool":"browse_open","action":"browse_open_cccc","why":"cant_be_undone","needs":["count"]}]`
+		unneeded = `,"asks_anyway":[{"tool":"browse_open","action":"browse_open_cccc","why":"not_known","needs":[]}]`
+	)
+	for name, c := range map[string]struct {
+		rules string
+		said  []string
+		ok    bool
+	}{
+		"the agent's own":                   {ours + buysAlone, nil, false},
+		"the owner's":                       {theirs + buysAlone, nil, true},
+		"beside a purchase that asks":       {ours + strings.Replace(buysAlone, `"runs"`, `"asks"`, 1), nil, true},
+		"KIFF needs one":                    {ours + buysAlone, []string{fmt.Sprintf(draftOf, "asks", needs)}, true},
+		"KIFF needed one, and it runs now":  {ours + buysAlone, []string{fmt.Sprintf(draftOf, "asks", needs), fmt.Sprintf(draftOf, "some", "")}, true},
+		"KIFF asks, and no figure helps it": {ours + buysAlone, []string{fmt.Sprintf(draftOf, "asks", unneeded)}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tl, sent := kiffSays(t, shopOf("browse_open", "browse_pay"), 201, fmt.Sprintf(draftOf, "some", ""))
+			r, err := tl.Call(answers("["+c.rules+"]", c.said...), json.RawMessage(submitNotice))
+			if err != nil || r.IsError == c.ok || (len(*sent) == 1) != c.ok || !c.ok && !strings.Contains(r.Text, "and browse_open of the same browser has a limit that the owner never gave") {
+				t.Errorf("%+v %v", r, err)
+			}
+		})
+	}
+}
