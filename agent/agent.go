@@ -2462,13 +2462,13 @@ func unshownRules(ctx context.Context, rec *session.Recording, component json.Ra
 
 // unshownWhy is what a card for an unshown notice gets back, with what show
 // said of that notice, so the next draft fixes it and shows the notice again,
-// before the card (runs 50690170254's 09 and 16). "" once it was shown.
+// before the card (runs 50690170254's 09 and 16). A notice's refusal names all its faults, so it's quoted with room for them. "" once it was shown.
 func unshownWhy(shown bool, refused string) string {
 	switch {
 	case shown:
 		return ""
 	case refused != "":
-		return UnshownRules + "; its last show was refused (" + cutText(refused, 300) + "): fix that and show the notice again, then this approval"
+		return UnshownRules + "; its last show was refused (" + cutText(refused, 2000) + "): fix that and show the notice again, then this approval"
 	}
 	return UnshownRules
 }
