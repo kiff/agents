@@ -407,7 +407,15 @@ type component struct {
 	Rules []shownRule `json:"rules"`
 	// A confirm that agrees to a rules notice: the notice's id.
 	Agrees string `json:"agrees"`
-	Lang   string `json:"lang"`
+	// When an approval's new taf works, and whether that was the agent's idea, as tafs cloud marks it. Signs has the words
+	// that every app draws above the yes.
+	Once      string `json:"once"`
+	Cron      string `json:"cron"`
+	Suggested bool   `json:"suggested"`
+	Signs     struct {
+		Words string `json:"words"`
+	} `json:"signs"`
+	Lang string `json:"lang"`
 }
 
 // shownRule is one tool's rule on a rules notice: its tool by planque's name,

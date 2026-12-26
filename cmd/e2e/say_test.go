@@ -435,6 +435,39 @@ func refund(arguments ...string) testaccount.GrantTool {
 	return r
 }
 
+// step is one of an invoice's own steps, with what it leaves to the taf.
+func step(op string, fixed map[string]any, arguments ...string) testaccount.GrantTool {
+	r := payment(arguments...)
+	r.Tool, r.Fixed = op, fixed
+	return r
+}
+
+// A person's invoice, from what they say to its sending, each step apart: Stripe goes on by itself from none of them.
+func TestSayConnectsAnInvoicesOwnSteps(t *testing.T) {
+	off := map[string]any{"auto_advance": false}
+	draft := map[string]any{"auto_advance": false, "collection_method": "send_invoice"}
+	read := testaccount.GrantTool{Tool: "GetCustomers"}
+	all := []testaccount.GrantTool{read, step("PostCustomers", nil, "name", "email"), step("PostInvoices", draft, "customer", "days_until_due"),
+		step("PostInvoiceitems", map[string]any{"currency": "eur"}, "amount", "customer", "invoice", "description"),
+		step("PostInvoicesInvoiceFinalize", off, "invoice"), step("PostInvoicesInvoiceSend", nil, "invoice")}
+	if err := sayConnection(sandbox(all...)); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]testaccount.GrantTool{
+		"a draft that may go on by itself": step("PostInvoices", map[string]any{"collection_method": "send_invoice"}, "customer"),
+		"one that does":                    step("PostInvoices", map[string]any{"auto_advance": true}, "customer"),
+		"finalising that may collect":      step("PostInvoicesInvoiceFinalize", nil, "invoice"),
+		"left to the taf":                  step("PostInvoicesInvoiceFinalize", off, "invoice", "auto_advance"),
+		"a line with no amount":            step("PostInvoiceitems", map[string]any{"currency": "eur"}, "customer"),
+		"paying it":                        step("PostInvoicesInvoicePay", nil, "invoice"),
+		"voiding it":                       step("PostInvoicesInvoiceVoid", nil, "invoice"),
+	} {
+		if sayConnection(sandbox(read, bad)) == nil {
+			t.Errorf("%s was connected", name)
+		}
+	}
+}
+
 func TestSayConnectsTheStripeSandboxAlone(t *testing.T) {
 	read := testaccount.GrantTool{Tool: "GetDisputes"}
 	if err := sayConnection(sandbox(read, payment("amount"))); err != nil {
@@ -1738,5 +1771,31 @@ func TestWhatStandsAboveACardsYesIsOnThePage(t *testing.T) {
 	want := "  card result: New version ready\n    above its yes: A change to Evening payments\n      10 calls a day, not 20\n"
 	if w.String() != want {
 		t.Errorf("the page says %q, want %q", w.String(), want)
+	}
+}
+
+// A start that nobody was asked about is read on the private page: what the approval says of it, whose idea it was, the
+// words above the yes, and its silence.
+func TestWriteChatSaysWhenAnApprovalsTafStarts(t *testing.T) {
+	for card, want := range map[string]string{
+		`{"type":"approval","draft":"d1","cron":"0 9 * * 1-5","suggested":true,"signs":{"card":true,"words":"Coach's suggestion: Weekdays at 09:00."}}`: "it starts by itself: 0 9 * * 1-5, Coach's idea\n    above its yes: Coach's suggestion: Weekdays at 09:00.\n",
+		`{"type":"approval","draft":"d1","once":"2027-01-14T09:00"}`:                                                                                    "it starts by itself: 2027-01-14T09:00\n",
+		`{"type":"approval","draft":"d1"}`: "it starts by itself: never\n",
+	} {
+		var c component
+		if err := json.Unmarshal([]byte(card), &c); err != nil {
+			t.Fatal(err)
+		}
+		var w strings.Builder
+		writeChat(&w, weeklyThread{Cards: []weeklyThreadCard{{Card: c}}})
+		if !strings.Contains(w.String(), want) {
+			t.Errorf("%s:\n%s", card, w.String())
+		}
+	}
+	// A connection's own approval has no taf to start.
+	var w strings.Builder
+	writeChat(&w, weeklyThread{Cards: []weeklyThreadCard{{Card: component{Type: "approval", Grant: "g1"}}}})
+	if strings.Contains(w.String(), "starts by itself") {
+		t.Error(w.String())
 	}
 }

@@ -485,6 +485,23 @@ const MaxNotes = 4000
 // MaxJob bounds a new taf's kickoff and its instructions, as tafs does.
 const MaxJob = 2000
 
+// whoseTime refuses an approval that says when its new taf works and not whose idea that was: the owner's, in their own
+// words, or the agent's. A label, and only tafs cloud, which has what they typed, holds the words against it. It's asked as
+// the approval is shown, and not in Parse, which reads a card again as its person answers it: one shown before this was asked
+// still takes their yes.
+func whoseTime(c Component) error {
+	timed, asked := c.Once != "" || c.Cron != "", tool.Joined(c.Asked) != ""
+	switch {
+	case !timed && (c.Asked != "" || c.Suggested):
+		return fmt.Errorf("asked and suggested say whose idea an approval's time was: they go beside once or cron, and an approval with no time has neither")
+	case len([]rune(c.Asked)) > maxQuote:
+		return fmt.Errorf("asked is the part of the owner's words that says when, at most %d characters", maxQuote)
+	case timed && asked == c.Suggested:
+		return fmt.Errorf("the approval says when the taf works, and has to say whose idea that was, one or the other: asked, the owner's own words for it, copied as they typed them in this chat; or suggested, for a time you proposed, and they read it as your suggestion before they sign. If they gave no time and you have no reason to propose one, leave once and cron out: the taf waits for their request in its chat, and its result is unscheduled")
+	}
+	return nil
+}
+
 // cronPattern is five POSIX cron fields; tafs checks how often it runs.
 var cronPattern = regexp.MustCompile(`^[0-9*/,-]+( [0-9*/,-]+){4}$`)
 
@@ -529,11 +546,16 @@ type Component struct {
 	// Once and Cron are when an approval's new taf works, as its result has them (Taf.Once, Taf.Cron): one or the other, and
 	// neither for a taf with no schedule. The owner reads it on the approval, in tafs cloud's words, and tafs cloud holds
 	// the result to it.
-	Once    string   `json:"once,omitempty"`
-	Cron    string   `json:"cron,omitempty"`
-	Service string   `json:"service,omitempty"`
-	Taf     *Taf     `json:"taf,omitempty"`
-	Tools   []string `json:"tools,omitempty"`
+	Once string `json:"once,omitempty"`
+	Cron string `json:"cron,omitempty"`
+	// Asked and Suggested say whose idea that time was, as they do on a rule (Rule.Asked): the owner's own words for it, or
+	// the agent's. tafs cloud holds the words against what the owner typed, and names the time as Coach's suggestion where
+	// they aren't there.
+	Asked     string   `json:"asked,omitempty"`
+	Suggested bool     `json:"suggested,omitempty"`
+	Service   string   `json:"service,omitempty"`
+	Taf       *Taf     `json:"taf,omitempty"`
+	Tools     []string `json:"tools,omitempty"`
 	// The card's own words for its buttons and the line under them, in the
 	// owner's language (kiff/tafs#75). Yes is the main button, No the other,
 	// Note the line below. A card without them shows the app's words. Never
@@ -601,7 +623,7 @@ var fields = map[string][]string{
 	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
-	"approval":  {"grant", "draft", "hands_off", "once", "cron"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
+	"approval":  {"grant", "draft", "hands_off", "once", "cron", "asked", "suggested"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
 	"sign_in":   {"grant", "service", "title", "text", "yes", "no", "note"},
 	"result":    {"taf", "text", "tools", "yes"},
 	"knob":      {"taf_id", "version"},  // no agent words: the app draws the dial's draft as tafs cloud words it
@@ -647,7 +669,7 @@ func (t Tool) Spec() model.ToolSpec {
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 0 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: what you ask the owner, one question or several, answered together, when none depends on another's answer. What only they can type, such as an address, is a question here too, with options [], and never asked for in a message. Ask only what their words leave open and the job can't be done without: what they said they give with each request is settled, and how they come to it is theirs; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
 			"[questions <id>] then a JSON object from each question's id to {value}, {values} (multi) or {own} (the owner's own words); " +
-			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will; " +
+			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will, and whose idea that time was, asked or suggested. One with no time tells the owner that the taf starts nothing by itself: its result is unscheduled; " +
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: a change that waits for its owner, by the version that a tafs tool's answer names for this card, which the app draws from tafs cloud's words, with the yes that installs it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
@@ -699,7 +721,9 @@ func (t Tool) Spec() model.ToolSpec {
 			`"grant":{"type":"string","description":"planque's grant id"},"draft":{"type":"string","description":"KIFF's agent draft id"},` +
 			`"hands_off":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"an approval's hand-off: the tafs its new taf hands its results to, each as the person names it (or its tafs id), read by the owner on this one approval"},` +
 			`"once":{"type":"string","description":"an approval of a new taf whose job is for one date only: its day and hour, the same as taf.once in its result"},` +
-			`"cron":{"type":"string","description":"an approval of a new taf on a schedule: when it runs, the same as taf.cron in its result. The owner reads it before they sign, and a result with another is refused"},` +
+			`"cron":{"type":"string","description":"an approval of a new taf on a schedule: when it runs, the same as taf.cron in its result. The owner reads it before they sign, and a result with another is refused, as is one with a time where the approval had none"},` +
+			`"asked":{"type":"string","maxLength":120,"description":"an approval with once or cron: the owner's own words in this chat for when it works, copied exactly as they typed them. Leave it out when they gave no time, and say suggested"},` +
+			`"suggested":{"type":"boolean","description":"an approval with once or cron: true for a time you proposed. The owner sees it named as your suggestion before they sign"},` +
 			`"service":{"type":"string","description":"the vendor's host: its MCP server's, or its API's base"},` +
 			`"taf":{"type":"object","properties":{"agent":{"type":"string"},"name":{"type":"string"},` +
 			`"draft":{"type":"string","description":"the taf's KIFF draft id: confirmed by the owner for a new taf; an improvement's Card revision, confirmed at the switch"},` +
@@ -715,7 +739,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"recipe":{"type":"string","description":"a new taf: the id of the recipe it was built from"},` +
 			`"summary":{"type":"string","description":"one short line on what the taf does, in the owner's language: its job line once it goes live"},` +
 			`"owner_lang":{"type":"string","description":"the language you are answering the owner in (a tafs language code, such as es or pt-BR): the taf speaks it to them when nobody wrote to it"},` +
-			`"unscheduled":{"type":"boolean","description":"a new taf whose tools can't find its work by themselves: no schedule, the owner hands it work in its chat"},` +
+			`"unscheduled":{"type":"boolean","description":"a new taf with no schedule, whose owner hands it work in its chat: its tools can't find its work by themselves, or its approval said no time"},` +
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner"},` +
 			`"instructions":{"type":"string","description":"a new taf: how it works, from what was agreed with the owner, and its never rules. It starts on what the owner said they give with each request, and names nothing more to wait for. Words that only describe the work (a title, a note) it writes from the request, with what the owner asked to have written there. How much, to whom and which one it never guesses"},` +
@@ -757,6 +781,9 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	c, err := Parse(input)
 	if err == nil {
 		err = amountsNotUnits(input)
+	}
+	if err == nil {
+		err = whoseTime(c)
 	}
 	if err != nil {
 		r := tool.Result{Text: err.Error(), IsError: true}
