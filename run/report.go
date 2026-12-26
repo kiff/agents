@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -71,6 +72,53 @@ func (rp Reporting) Put(ctx context.Context, prev, next Run) error {
 // report until its next look (Sweeper.Usage).
 var ErrNotTaken = errors.New("run: KIFF didn't take the usage report")
 
+// DeleteAgent is Runs.DeleteAgent, after what the agent's runs still owe KIFF is sent: a report that waits for its next try, and
+// what an open run has used so far, as a run cancelled now. The agent's key goes with it (server's removeAgent ends it after
+// this), so this is the last time any of it can be said. A removal never fails or waits for it: at the first report KIFF doesn't
+// take, that one and the rest are given up, and the log says how many.
+func (rp Reporting) DeleteAgent(ctx context.Context, tenant, agent string) error {
+	if rp.Report != nil {
+		if owed, err := rp.owed(ctx, tenant, agent); err != nil {
+			rp.log(UsageGivenUp+": its agent is removed, and its runs weren't read", err)
+		} else {
+			for i, r := range owed {
+				if err := rp.Report(ctx, r); err != nil {
+					rp.log(UsageGivenUp+": its agent is removed", fmt.Errorf("%d not sent: %w", len(owed)-i, err))
+					break
+				}
+			}
+		}
+	}
+	return rp.Runs.DeleteAgent(ctx, tenant, agent)
+}
+
+// UsageGivenUp begins every line that says a run's usage won't be counted. An alarm reads it.
+const UsageGivenUp = "run: a usage report was given up"
+
+// owed are the agent's runs whose usage KIFF hasn't been told, as they're to be told.
+func (rp Reporting) owed(ctx context.Context, tenant, agent string) ([]Run, error) {
+	runs, err := rp.Runs.List(ctx, tenant, agent, 0)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now
+	if rp.Now != nil {
+		now = rp.Now
+	}
+	var owed []Run
+	for _, r := range runs {
+		if !r.Status.Final() {
+			r.Status, r.Ended = Cancelled, now().UTC()
+		} else if r.UsageTries == 0 {
+			continue // told, or nothing to tell
+		}
+		if Reported(r) {
+			owed = append(owed, r)
+		}
+	}
+	return owed, nil
+}
+
 // Again sends r's kept report again, from the sweep. Taken, it's no longer
 // kept; not taken, it waits for its next try, or is given up past the last,
 // and Again answers ErrNotTaken.
@@ -81,7 +129,7 @@ func (rp Reporting) Again(ctx context.Context, r Run) error {
 	if err := rp.Report(ctx, r); err != nil {
 		tries := r.UsageTries + 1
 		if r.UsageTries >= len(UsageWaits) {
-			rp.log("run: a usage report was given up after its last try", err)
+			rp.log(UsageGivenUp+" after its last try", err)
 			tries = 0
 		} else {
 			rp.log("run: a usage report was not sent again; it's kept", err)
