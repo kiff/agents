@@ -288,7 +288,7 @@ func TestAPlanWithAChangeHoldsTogether(t *testing.T) {
 			t.Errorf("%s: %v", plan, err)
 		}
 	}
-	at := sayPlan{Quick: "Not {shop-one}.", Change: "Look at {shop-one}.", After: []string{"And {shop-one}?"}}.at([]string{"https://one.example"})
+	at := sayPlan{Quick: "Not {shop-one}.", Change: "Look at {shop-one}.", After: []string{"And {shop-one}?"}}.at([]string{"https://one.example"}, "")
 	if at.Quick != "Not https://one.example." {
 		t.Errorf("the second line is %q", at.Quick)
 	}
@@ -812,7 +812,7 @@ func TestAPlansShopsAreTheFirstOnesItWasGiven(t *testing.T) {
 			t.Errorf("%s: %v, %v", name, shops, err)
 			continue
 		}
-		if said := p.at(shops).Say; !c.fails && (strings.Contains(said, "{shop-") || strings.Count(said, "https://") != c.n) {
+		if said := p.at(shops, "").Say; !c.fails && (strings.Contains(said, "{shop-") || strings.Count(said, "https://") != c.n) {
 			t.Errorf("%s: said %q", name, said)
 		}
 	}
@@ -1241,6 +1241,22 @@ func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
 	// The log is public in CI: a chat is written to the private transcript alone.
 	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 4 {
 		t.Fatalf("%d uses of writeChat, %d to the private transcript", n-1, p)
+	}
+}
+
+// A finished taf's card names what it uses: a tool that no Card of its holds stays there by its raw name.
+func TestTheTranscriptKeepsWhatAFinishedTafUses(t *testing.T) {
+	th, err := threadOf([]byte(`{"messages":[],"components":[
+		{"session":"s","component":{"type":"result","title":"Ready","tools":["List payments","STRIPE_GET_CHARGE"]}},
+		{"session":"s","component":{"type":"approval","title":"Approve it","tools":["List payments"]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	writeChat(&out, th)
+	want := "  card result: Ready\n    it uses: List payments · STRIPE_GET_CHARGE\n  card approval: Approve it\n"
+	if out.String() != want {
+		t.Fatalf("got %q", out.String())
 	}
 }
 
@@ -1707,5 +1723,20 @@ func TestTheTranscriptNamesTheDisclosuresFields(t *testing.T) {
 	writeChat(&w, weeklyThread{Cards: []weeklyThreadCard{{Card: c}}})
 	if !strings.Contains(w.String(), "says an AI wrote it: refund, in charge") {
 		t.Errorf("printed %q", w.String())
+	}
+}
+
+// What stands above a change's yes is written by tafs cloud on the taf's own card: a page without it can't say whether
+// the person was told that it's a change.
+func TestWhatStandsAboveACardsYesIsOnThePage(t *testing.T) {
+	var c component
+	if err := json.Unmarshal([]byte(`{"type":"result","title":"New version ready","taf":{"improves":"taf_1","note":"A change to Evening payments\n10 calls a day, not 20"}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	var w strings.Builder
+	writeChat(&w, weeklyThread{Cards: []weeklyThreadCard{{Card: c}}})
+	want := "  card result: New version ready\n    above its yes: A change to Evening payments\n      10 calls a day, not 20\n"
+	if w.String() != want {
+		t.Errorf("the page says %q, want %q", w.String(), want)
 	}
 }

@@ -524,7 +524,7 @@ func weeklyCleanup(r weeklyResult, before map[string]bool, log io.Writer, discon
 			fmt.Fprintln(log, "  cleanup: the taf Coach handed over was on the account before this run, so it's left as it is")
 		default:
 			if err := archive(taf); err != nil {
-				fmt.Fprintf(log, "  cleanup: a taf this run made wasn't archived (%v)\n", err)
+				fmt.Fprintf(log, "  cleanup: a taf this run made wasn't taken away (%v)\n", err)
 			} else {
 				mine++
 			}

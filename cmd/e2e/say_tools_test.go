@@ -111,6 +111,26 @@ func TestCoachGetsItsToolsAsTheAppGivesThem(t *testing.T) {
 	}
 }
 
+// A change asked of a Coach without its own tools can't be made, and that isn't the change's fault: the public log says so
+// before the change is asked for, and never that they're there when they aren't.
+func TestAChangeSaysWhetherCoachHasItsTools(t *testing.T) {
+	for name, c := range map[string]struct {
+		w         *toolsWorld
+		want, not string
+	}{
+		"given":           {&toolsWorld{connected: true, cards: []string{"coach-checks"}}, "own tools: given\n", "missing"},
+		"not given":       {&toolsWorld{batch: aBatch}, `missing, tafs cloud says "to_give". Not here: tafs_state, `, "tools: given"},
+		"not offered yet": {&toolsWorld{early: 1}, "not offered yet", "tools: given"},
+		"not read":        {&toolsWorld{batch: `{`}, "couldn't be read", "tools: given"},
+	} {
+		var out bytes.Buffer
+		sayCoachTools(t.Context(), c.w.client("cloud"), &out)
+		if !strings.Contains(out.String(), c.want) || strings.Contains(out.String(), c.not) {
+			t.Errorf("%s: said %q", name, out.String())
+		}
+	}
+}
+
 func TestCoachToolsThatArentItsOwnAreNotSigned(t *testing.T) {
 	for name, w := range map[string]*toolsWorld{
 		"a tool at another address": {batch: strings.Replace(aBatch, "https://cloud.test/v1/mcp", "https://other.test/mcp", 1), draft: aCoachDraft},

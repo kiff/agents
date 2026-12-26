@@ -60,7 +60,7 @@ func TallyOf(outcome string) string {
 		return "held"
 	case outcome == OutcomeRefused, strings.HasPrefix(outcome, "held by KIFF, ") && strings.HasSuffix(outcome, ", not sent"):
 		return "refused"
-	case outcome == OutcomeFailed:
+	case outcome == OutcomeFailed, outcome == OutcomeBusy:
 		return "failed"
 	case outcome == OutcomeNotMade, outcome == OutcomeStopped, outcome == OutcomeKept, outcome == OutcomeUnsent:
 		// Never made: a kept call is counted as it's made at the run's end.

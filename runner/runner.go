@@ -977,6 +977,11 @@ func ResumedOutcome(res tool.Result) tool.Result {
 	case "unknown":
 		return notSent(restarted + ": it sent it, but the tool's response was lost, so whether it took effect is unknown. Don't repeat it; check first.")
 	}
+	if res.ConnectionRefused() {
+		res.Text = restarted + ": its connection refused it before sending anything, so it was not sent.\n\nThe connection said: " + res.Text
+		res.IsError = true
+		return res
+	}
 	res.Text = restarted + ", so it was made once, not twice. The tool answered:\n\n" + res.Text
 	return res
 }
@@ -1032,8 +1037,10 @@ func waitResult(q run.Requirement) agent.ToolResultBody {
 // should have held. Two things are said apart: the owner's decision, from
 // the answer recorded on the requirement, and the delivery, from KIFF's
 // state on the collected result. The call is said to be sent only when KIFF
-// forwarded it; with no answer recorded (no alert came), a forwarded call
-// was approved, as KIFF sends a held call only then.
+// forwarded it and its connection took it; an approved one that wasn't sent
+// used up the owner's yes, so the run says why before it asks again. With no
+// answer recorded (no alert came), a forwarded call was approved, as KIFF
+// sends a held call only then.
 func HeldOutcome(q run.Requirement, res tool.Result) tool.Result {
 	notSent := func(why string) tool.Result {
 		res.Text = why + "\n\nKIFF said: " + res.Text
@@ -1053,14 +1060,23 @@ func HeldOutcome(q run.Requirement, res tool.Result) tool.Result {
 	if approved {
 		held += ", who approved it"
 	}
+	if res.ConnectionRefused() {
+		res.Text = "KIFF held this call for the owner, who approved it, but its connection refused it before sending anything. It was not sent. " + SayWhyFirst + "\n\nThe connection said: " + res.Text
+		res.IsError = true
+		return res
+	}
 	switch res.State {
 	case tool.StateRefused:
 		if approved {
-			return notSent(held + ", but KIFF refused it when it came to send it (its Card may have changed). It was not sent.")
+			return notSent(held + ", but KIFF refused it when it came to send it (its Card may have changed). It was not sent. " + SayWhyFirst)
 		}
 		return notSent(held + ", and it was not approved (refused, or the hold expired). It was not sent. " + AskTheOwner)
 	case "failed":
-		return notSent(held + ". KIFF could not send it, so it was not sent.")
+		why := held + ". KIFF could not send it, so it was not sent."
+		if approved {
+			why += " " + SayWhyFirst
+		}
+		return notSent(why)
 	case "unknown":
 		res.Text = held + ". KIFF sent it, but the tool's response was lost: whether it took effect is unknown. Don't repeat it; check first.\n\nKIFF said: " + res.Text
 		res.IsError = true

@@ -455,16 +455,34 @@ func switching(t *testing.T, newStore func(t *testing.T) registry.Agents) {
 		if h, err := s.Halt(ctx, "t1", "refunds", at.Add(time.Hour)); err != nil || !h.On || !h.At.Equal(at) {
 			t.Fatalf("Halt again = %+v, %v; want the first halt's At kept", h, err)
 		}
+		if h, err := s.Halt(ctx, "t1", "refunds", at.Add(time.Minute)); err != nil || !h.Pressed().Equal(at.Add(time.Hour)) {
+			t.Fatalf("Halt told late = %+v, %v; want the last press kept", h, err)
+		}
+		if h, lifted, err := s.Resume(ctx, "t1", "refunds", at.Add(time.Hour)); err != nil || lifted || !h.On {
+			t.Fatalf("Resume from the hour of the last press = %+v, %v, %v; want it still halted", h, lifted, err)
+		}
+		if h, err := s.Halted(ctx, "t1", "refunds"); err != nil || !h.On || !h.At.Equal(at) || !h.Pressed().Equal(at.Add(time.Hour)) {
+			t.Fatalf("Halted = %+v, %v; want both hours as stored", h, err)
+		}
+		if h, lifted, err := s.Resume(ctx, "t1", "refunds", at.Add(time.Hour+time.Second)); err != nil || !lifted || h.On {
+			t.Fatalf("Resume from after the last press = %+v, %v, %v; want it lifted", h, lifted, err)
+		}
+		if h, lifted, err := s.Resume(ctx, "t1", "refunds", at.Add(2*time.Hour)); err != nil || lifted || h.On {
+			t.Fatalf("Resume of none = %+v, %v, %v", h, lifted, err)
+		}
+		if h, err := s.Halt(ctx, "t1", "refunds", at); err != nil || !h.On || !h.Pressed().Equal(at) {
+			t.Fatalf("Halt anew = %+v, %v; want nothing of the halt before it", h, err)
+		}
 		if h, _ := s.Halted(ctx, "t2", "refunds"); h.On {
 			t.Fatal("another tenant's agent of the same id is halted")
 		}
 		if h, _ := s.Halted(ctx, "t1", registry.Tenant); h.On {
 			t.Fatal("halting an agent halted its tenant")
 		}
-		if h, err := s.Resume(ctx, "t1", "refunds"); err != nil || h.On || !h.At.Equal(at) {
+		if h, lifted, err := s.Resume(ctx, "t1", "refunds", time.Time{}); err != nil || h.On || !lifted || !h.At.Equal(at) {
 			t.Fatalf("Resume = %+v, %v; want off, its At kept", h, err)
 		}
-		if h, err := s.Resume(ctx, "t1", "refunds"); err != nil || h.On {
+		if h, lifted, err := s.Resume(ctx, "t1", "refunds", time.Time{}); err != nil || h.On || lifted {
 			t.Fatalf("Resume again = %+v, %v; want no error", h, err)
 		}
 		later := at.Add(2 * time.Hour)
@@ -478,13 +496,13 @@ func switching(t *testing.T, newStore func(t *testing.T) registry.Agents) {
 		if h, err := registry.Halts(ctx, s, "t1", "refunds"); err != nil || !h.On || !h.At.Equal(later) {
 			t.Fatalf("Halts = %+v, %v; want halted, from the later halt", h, err)
 		}
-		if _, err := s.Resume(ctx, "t1", "refunds"); err != nil {
+		if _, _, err := s.Resume(ctx, "t1", "refunds", time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 		if h, _ := registry.Halts(ctx, s, "t1", "refunds"); !h.On {
 			t.Fatal("an agent resumed on its own runs while its tenant is halted")
 		}
-		if _, err := s.Resume(ctx, "t1", registry.Tenant); err != nil {
+		if _, _, err := s.Resume(ctx, "t1", registry.Tenant, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 		if h, _ := registry.Halts(ctx, s, "t1", "refunds"); h.On || !h.Before(later) || h.Before(later.Add(time.Second)) {

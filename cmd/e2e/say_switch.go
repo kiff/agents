@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -172,4 +173,23 @@ func switchTo(ctx context.Context, cloud, sealed *client, phone weeklyPhone, taf
 		return "", fmt.Errorf("version %d was asked for, and %d is live", n, live.Live)
 	}
 	return signed, nil
+}
+
+// nextRun is when a taf works next, in the words its person reads on their list of tafs: a changed hour is seen there, and
+// not in what Coach says of it. One that can't be read says so and stops nothing.
+func nextRun(ctx context.Context, cloud *client, taf string) string {
+	a, err := cloud.Do(ctx, http.MethodGet, "/v1/tafs", nil)
+	if err == nil {
+		err = a.Err()
+	}
+	if err != nil {
+		return "not read"
+	}
+	for _, t := range jsonList(a.Body["tafs"]) {
+		if t["id"] == taf {
+			words, _ := t["next_run_words"].(string)
+			return cmp.Or(words, "no next run")
+		}
+	}
+	return "not on the list"
 }

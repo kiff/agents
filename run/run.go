@@ -783,8 +783,9 @@ type Turn struct {
 // Tally counts a run's calls of one tool that act, by what came of each:
 // sent (it went through), held (KIFF holds it for the owner, who hasn't
 // answered), refused (KIFF, or the owner, refused it, or its hold expired:
-// not sent), failed (sent, and the vendor refused it or it failed), and
-// unknown (sent, with no word on whether it took effect).
+// not sent), failed (the vendor refused it or it failed, or its connection
+// didn't take it), and unknown (sent, with no word on whether it took
+// effect).
 type Tally struct {
 	Sent    int `json:"sent,omitempty"`
 	Held    int `json:"held,omitempty"`

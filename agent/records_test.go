@@ -1,10 +1,14 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/tool"
 )
 
 func same(s string) string { return s }
@@ -86,5 +90,86 @@ func TestOtherLongAnswersAreCutAsBefore(t *testing.T) {
 	whole := `[{"a":1},{"a":2}]`
 	if rs, _, first := longestList(json.RawMessage(whole)); len(rs) != 2 || string(first(1)) != `[{"a":1}]` {
 		t.Errorf("a list by itself: %s", first(1))
+	}
+}
+
+// Each list an app answers has its count beside it, and the rest of the answer is as it came: what an app says of more stands
+// there in its own field, and the count says nothing of it.
+func TestAListHasItsCountBesideIt(t *testing.T) {
+	list := func(n int) string { return "[" + strings.TrimSuffix(strings.Repeat(`{"id":"m"},`, n), ",") + "]" }
+	for name, c := range map[string]struct{ text, want string }{
+		"a list":                 {`{"data":` + list(17) + `}`, `{"data":` + list(17) + `,"data (counted)":17}`},
+		"one with more after it": {`{"data":{"messages":` + list(3) + `,"nextPageToken":"x"}}`, `{"data":{"messages":` + list(3) + `,"messages (counted)":3,"nextPageToken":"x"}}`},
+		"two lists":              {`{"a":{"rows":` + list(2) + `},"b":{"rows":` + list(4) + `}}`, `{"a":{"rows":` + list(2) + `,"rows (counted)":2},"b":{"rows":` + list(4) + `,"rows (counted)":4}}`},
+		"one record":             {`{"data":[{"id":"m","parts":` + list(5) + `}]}`, ``},
+		"no records":             {`{"tags":["a","b"],"data":[]}`, ``},
+		"a list by itself":       {list(3), ``},
+		"words":                  {`17 messages`, ``},
+	} {
+		if c.want == "" {
+			c.want = c.text
+		}
+		got := countLists(c.text)
+		if got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, c.want)
+		}
+	}
+}
+
+// The count is no value a run read: what the person's data is told by stays what the app answered.
+func TestACountIsNoRecordOfThePersons(t *testing.T) {
+	text := `{"messages":[{"id":"QX77-1204"},{"id":"QX77-1205"}],"nextPageToken":"zz81"}`
+	if got, want := resultValues(countLists(text)), append(resultValues(text), "2"); len(got) != len(want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+	r := recordsOf([]string{countLists(text)})
+	for _, own := range []string{"counted-messages", "messages-counted"} {
+		if got := r.mark(own, nil); got != FromUnknown {
+			t.Errorf("%s is %s", own, got)
+		}
+	}
+}
+
+type listTool struct {
+	reads  bool
+	vendor string
+	answer tool.Result
+}
+
+func (l listTool) Spec() model.ToolSpec { return model.ToolSpec{Name: "list"} }
+func (l listTool) Access() tool.Access {
+	if l.reads {
+		return tool.Read
+	}
+	return tool.Write
+}
+func (l listTool) Gateway() bool      { return l.vendor != "" }
+func (l listTool) VendorTool() string { return l.vendor }
+func (l listTool) Call(context.Context, json.RawMessage) (tool.Result, error) {
+	return l.answer, nil
+}
+
+// Only what an app was asked to list is counted: no act's answer, whose status the run keeps, no page's links, no refusal, and
+// nothing of the agent's own tools. A list that's cut says how many came all the same.
+func TestOnlyAnAppsListIsCounted(t *testing.T) {
+	answer := `{"status":"open","data":[{"id":"a"},{"id":"b"}]}`
+	for name, c := range map[string]struct {
+		tool    listTool
+		counted bool
+	}{
+		"an app's list": {listTool{true, "GMAIL_FETCH_EMAILS", tool.Result{Text: answer}}, true},
+		"an act":        {listTool{false, "STRIPE_CREATE_REFUND", tool.Result{Text: answer}}, false},
+		"a page":        {listTool{true, "browse_read", tool.Result{Text: answer}}, false},
+		"a refusal":     {listTool{true, "GMAIL_FETCH_EMAILS", tool.Result{Text: answer, IsError: true}}, false},
+		"its own tool":  {listTool{true, "", tool.Result{Text: answer}}, false},
+	} {
+		got := call(context.Background(), c.tool, model.Block{Tool: "list", Input: json.RawMessage(`{}`)}, 1000).Text
+		if strings.Contains(got, `"data (counted)":2`) != c.counted || !c.counted && got != answer {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	long := call(context.Background(), listTool{true, "GMAIL_FETCH_EMAILS", tool.Result{Text: payments(100)}}, model.Block{Tool: "list", Input: json.RawMessage(`{}`)}, 2000).Text
+	if !strings.Contains(long, `"data (counted)":100`) || !strings.Contains(long, `"has_more":`) || !strings.Contains(long, "of the 100 that came") {
+		t.Errorf("cut: %s", long)
 	}
 }

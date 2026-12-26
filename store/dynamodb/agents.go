@@ -592,72 +592,90 @@ func (a *Agents) AddTrialSummary(ctx context.Context, tenant, id string, n int, 
 	return fmt.Errorf("dynamodb: version %d of %q kept changing while its trial was recorded", n, id)
 }
 
-// Halt writes the halt only over none or over one resumed, in one
-// conditional write, so a second halt keeps the first one's At.
+// haltTries bounds how often a halt that changes meanwhile is read again.
+const haltTries = 5
+
+// Halt writes the halt over none, or over the one it read: one resumed begins
+// anew, and one that's on keeps its At and moves its Last.
 func (a *Agents) Halt(ctx context.Context, tenant, id string, at time.Time) (registry.Halt, error) {
 	if id != registry.Tenant {
 		if _, err := a.Get(ctx, tenant, id); err != nil {
 			return registry.Halt{}, err
 		}
 	}
-	h := registry.Halt{On: true, At: at.UTC()}
-	b, err := json.Marshal(h)
-	if err != nil {
-		return registry.Halt{}, err
-	}
-	item := pkey(haltPK(tenant), haltSK(id))
-	item["halt"], item["on"] = s(string(b)), &types.AttributeValueMemberBOOL{Value: true}
-	_, err = a.db.PutItem(ctx, &ddb.PutItemInput{TableName: &a.table, Item: item,
-		ConditionExpression:       aws.String("attribute_not_exists(pk) OR #on = :off"),
-		ExpressionAttributeNames:  map[string]string{"#on": "on"},
-		ExpressionAttributeValues: map[string]types.AttributeValue{":off": &types.AttributeValueMemberBOOL{Value: false}}})
-	var failed *types.ConditionalCheckFailedException
-	if !errors.As(err, &failed) {
-		return h, err
-	}
-	return a.Halted(ctx, tenant, id) // halted already: its first At stays
-}
-
-// Resume rewrites the halt, off, only over the halt it read.
-func (a *Agents) Resume(ctx context.Context, tenant, id string) (registry.Halt, error) {
-	if id != registry.Tenant {
-		if _, err := a.Get(ctx, tenant, id); err != nil {
-			return registry.Halt{}, err
-		}
-	}
-	for try := 0; try < 3; try++ {
-		out, err := a.db.GetItem(ctx, &ddb.GetItemInput{TableName: &a.table, Key: pkey(haltPK(tenant), haltSK(id)), ConsistentRead: aws.Bool(true)})
+	for try := 0; try < haltTries; try++ {
+		was, item, err := a.readHalt(ctx, tenant, id)
 		if err != nil {
 			return registry.Halt{}, err
 		}
-		h, err := decodeHalt(out.Item, id)
-		if err != nil || !h.On {
-			return h, err
+		h, changed := was.Again(at)
+		if !was.On {
+			h, changed = registry.Halt{On: true, At: at.UTC(), Last: at.UTC()}, true
 		}
-		h.On = false
-		b, err := json.Marshal(h)
-		if err != nil {
-			return registry.Halt{}, err
+		if !changed {
+			return was, nil
 		}
-		item := pkey(haltPK(tenant), haltSK(id))
-		item["halt"], item["on"] = s(string(b)), &types.AttributeValueMemberBOOL{Value: false}
-		_, err = a.db.PutItem(ctx, &ddb.PutItemInput{TableName: &a.table, Item: item,
-			ConditionExpression:       aws.String("halt = :was"),
-			ExpressionAttributeValues: map[string]types.AttributeValue{":was": out.Item["halt"]}})
-		var failed *types.ConditionalCheckFailedException
-		if !errors.As(err, &failed) {
+		if done, err := a.writeHalt(ctx, tenant, id, h, item); err != nil || done {
 			return h, err
 		}
 	}
 	return registry.Halt{}, fmt.Errorf("dynamodb: the halt of %q kept changing", id)
 }
 
-func (a *Agents) Halted(ctx context.Context, tenant, id string) (registry.Halt, error) {
+// Resume rewrites the halt, off, only over the halt it read and judged.
+func (a *Agents) Resume(ctx context.Context, tenant, id string, before time.Time) (registry.Halt, bool, error) {
+	if id != registry.Tenant {
+		if _, err := a.Get(ctx, tenant, id); err != nil {
+			return registry.Halt{}, false, err
+		}
+	}
+	for try := 0; try < haltTries; try++ {
+		h, item, err := a.readHalt(ctx, tenant, id)
+		if err != nil || !h.LiftedBy(before) {
+			return h, false, err
+		}
+		h.On = false
+		if done, err := a.writeHalt(ctx, tenant, id, h, item); err != nil || done {
+			return h, done, err
+		}
+	}
+	return registry.Halt{}, false, fmt.Errorf("dynamodb: the halt of %q kept changing", id)
+}
+
+// readHalt is the halt of id and its row, nil where there is none.
+func (a *Agents) readHalt(ctx context.Context, tenant, id string) (registry.Halt, map[string]types.AttributeValue, error) {
 	out, err := a.db.GetItem(ctx, &ddb.GetItemInput{TableName: &a.table, Key: pkey(haltPK(tenant), haltSK(id)), ConsistentRead: aws.Bool(true)})
 	if err != nil {
-		return registry.Halt{}, err
+		return registry.Halt{}, nil, err
 	}
-	return decodeHalt(out.Item, id)
+	h, err := decodeHalt(out.Item, id)
+	return h, out.Item, err
+}
+
+// writeHalt stores h over was, the row it was read from (nil: over none), and
+// says whether it did: not where another write came first.
+func (a *Agents) writeHalt(ctx context.Context, tenant, id string, h registry.Halt, was map[string]types.AttributeValue) (bool, error) {
+	b, err := json.Marshal(h)
+	if err != nil {
+		return false, err
+	}
+	item := pkey(haltPK(tenant), haltSK(id))
+	item["halt"], item["on"] = s(string(b)), &types.AttributeValueMemberBOOL{Value: h.On}
+	in := &ddb.PutItemInput{TableName: &a.table, Item: item, ConditionExpression: aws.String("attribute_not_exists(pk)")}
+	if was != nil {
+		in.ConditionExpression, in.ExpressionAttributeValues = aws.String("halt = :was"), map[string]types.AttributeValue{":was": was["halt"]}
+	}
+	_, err = a.db.PutItem(ctx, in)
+	var failed *types.ConditionalCheckFailedException
+	if errors.As(err, &failed) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (a *Agents) Halted(ctx context.Context, tenant, id string) (registry.Halt, error) {
+	h, _, err := a.readHalt(ctx, tenant, id)
+	return h, err
 }
 
 func decodeHalt(item map[string]types.AttributeValue, id string) (registry.Halt, error) {

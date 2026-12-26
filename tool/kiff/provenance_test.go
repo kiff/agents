@@ -44,7 +44,7 @@ func metaGateway(t *testing.T, busy int) (*httptest.Server, *[]map[string]json.R
 				"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "forwarded", "sent": "yes"}}}
 			if again {
 				result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "busy"}}, "isError": true, "structuredContent": busyAnswer,
-					"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "forwarded", "sent": "yes"}}}
+					"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "forwarded", "sent": "yes", "connection_refusal": "browser_busy"}}}
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": *msg.ID, "result": result})

@@ -75,8 +75,8 @@ A run KIFF holds a call of, as `Runs.Get` returns it (JSON):
   Past that, a call is still listed, without its `input`.
 - `sent`: how many of the run's calls that act may have reached the vendor:
   those in `done`, and those whose outcome isn't known (KIFF sent one and lost
-  the answer, or its result never came back). Counted from KIFF's word on each
-  call. Shown by the API, always, 0 included: 0 means nothing the run did can
+  the answer, or its result never came back), never one KIFF or its
+  connection refused before sending. Counted from KIFF's word on each call. Shown by the API, always, 0 included: 0 means nothing the run did can
   have changed anything; more than `done` lists means something may have,
   though no result said so.
 - `tally`: the run's count of its calls, by tool, from their record: `sent`,
@@ -399,9 +399,10 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
 - **The count of what a run did.** The runner counts a run's calls that act,
   by tool and by what came of each, from the same outcome each call's
   `Called` line has (`agent.TallyOf`): sent, held, refused (by KIFF or the
-  owner, or its hold expired: not sent), failed, and sent with no word on
-  whether it took effect. After the results of every turn that acted, the
-  model reads the count so far (`agent.TallyLine`): "Count so far of this
+  owner, or its hold expired: not sent), failed (a call its connection
+  refused with nothing sent, too busy to take it for one, counts here), and
+  sent with no word on whether it took effect. After the results of every
+  turn that acted, the model reads the count so far (`agent.TallyLine`): "Count so far of this
   run's calls that act, from its record: stripe_refund: 3 sent, 0 held,
   1 refused, 0 failed. Any number you give of calls sent, held, refused or
   failed is one of these, never your own total." Reads aren't counted, nor a
@@ -593,14 +594,14 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     JSON result, each line of any other, and each word of those, punctuation at its edges aside); or, of 6 runes
     or more, it's inside the result (a record typed in pieces over several calls, such as an IBAN);
   - `unknown`: anything else: a value the model composed, translated, shortened or joined, an empty one, or a
-    sealed sign-in's; and every fill's value, the person's words too, once the results in view hold more than
-    `agent.MaxRecords` (10,000) values. Past that cap, every non-empty query or path value of an open is
-    `records` instead, the person's words too, so KIFF raises the open to irreversible (cloud's `browse_open`
-    rule).
+    sealed sign-in's.
+
+  Once the results in view hold more than `agent.MaxRecords` (10,000) values, every value but an empty one is
+  `records`, the person's words too.
   
-  Two fills of one ref carry the stricter mark (`unknown`, then `records`, then `request`); two values of one
-  query parameter carry `records`, then `unknown`, then `request`, since `records` is the mark KIFF raises an open
-  on (a path's segments are one value each). A value is matched as it's written: `/recherche/hp-305xl/` against
+  Two fills of one ref, and two values of one query parameter, carry the stricter mark: `records`, then `unknown`,
+  then `request`, since `records` is the mark KIFF asks about at each call, whatever the Card opens (a path's
+  segments are one value each). A value is matched as it's written: `/recherche/hp-305xl/` against
   the person's "HP 305XL" is `unknown` (a hyphen for a space is another value), `/recherche/hp%20305xl` is
   `request`. KIFF reads a fill as staying on the site only under an exact `request`; a call with no mark is `unknown`. A
   mark is decided by where the value appears, never by what it says: no word list, no per-site rule
@@ -713,7 +714,9 @@ for _, q := range r.Requirements {
   since the model last saw KIFF hold it outside its Card:
   `KIFF held this call for the owner, who approved it. KIFF then sent it,
   once. The tool answered: …`, or that it was refused, expired or withdrawn
-  and not sent.
+  and not sent. An approved call that wasn't sent after all (its connection
+  was busy, say) used up the owner's yes: the outcome says so, and that the
+  owner hears why before the call is made again (`runner.SayWhyFirst`).
 - In a chat, a message sent while a run waits starts a run of its own. When the
   first one goes on, it reads after its results what was said there since: the
   person's words and answers and the agent's, never a call, the newest within
@@ -843,6 +846,12 @@ kiff/agents stops its side; KIFF refuses the agent's calls on its own.
   model turn.
 - A resume keeps the halt's time. A run created at or before it never runs, so
   a retry or a queued invocation from before the halt can't come back.
+- **A resume can name its hour** (`{"before": "<hour>"}`): the hour of the yes
+  that lifts it. Only a halt last pressed earlier is lifted, checked in the
+  write itself, so a yes told late never undoes a Halt pressed after it. Halting
+  what's halted keeps its first hour and moves its last one. `lifted` says
+  whether this call ended the halt. With no body it lifts whatever is on; a body
+  without the hour is refused.
 - An agent is halted while it or its tenant is. Resuming the tenant releases
   the agents halted only through it, those made during the halt too; an agent
   halted on its own stays halted.
@@ -894,11 +903,14 @@ tafs cloud asks later, with ids only, and KIFF answers from its purchase case.
   and its grant's suffix).
 - **The read:** KIFF's `GET /v1/me/pays/{proposal}`, with the run's agent's own
   key (`kiff.PayReader`). The answer is passed on as KIFF gives it:
-  `{proposal, status, asked, money?, ended?}`. `status` is `sending`, `done`,
+  `{proposal, status, asked, money?, paid?, ended?}`. `status` is `sending`, `done`,
   `refused_by_tool` or `unknown`. `asked` says whether KIFF asked the owner what
   happened. A done pay's `money` is `captured`, `authorized`, or `differs`
-  (captured past what was authorized, or with no authorization). There's no
-  amount and no shop.
+  (captured past what was authorized, or with no authorization).
+- **What was paid:** beside a `money`, `paid` is `{amount, scale, currency,
+  shop}`: the sum in the currency's smallest unit, how many decimals that has,
+  and the shop's name as its order was drawn. It's passed on only whole, and
+  only as KIFF gives one; else it's dropped, and the rest stands.
 - **Why a pay bought nothing:** a `refused_by_tool` pay may carry `ended`, the
   step planque's pay task ended it at, from a fixed list of 27 step names
   (`kiff.PayEnded`: `checkout_changed`, `checkout_differs`, `card_unread`…).

@@ -50,7 +50,7 @@ type grantLister interface {
 // undeclaredHint is what follows KIFF's refusal of a draft whose Cards name
 // an action that is none of the taf's connected tools, as planque lists them:
 // the tools' real names, and which connection still waits for the owner. KIFF
-// declares a connection's tools only once it's connected, so a Card drafted
+// knows a connection's tools only once they're set, so a Card drafted
 // before then, or naming a tool by its vendor's name (browse_act for
 // browse_act_4vxj), is refused as an action not declared, and the model
 // retried with guessed names (12 Dec: three drafts before the owner's Chrome
@@ -122,7 +122,7 @@ func undeclaredHint(grants []tool.GrantTools, cards []contract.Card) string {
 	var b strings.Builder
 	if len(early) > 0 {
 		fmt.Fprintf(&b, " %s %s on a connection that isn't connected yet: KIFF knows a connection's tools once the owner has signed in and you've set them. "+
-			"So its sign-in comes first, then its tools, and then the Cards (a browser's, once it's connected). Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.", strings.Join(early, ", "), isAre(len(early)))
+			"So its sign-in comes first, then its tools, and then the Cards. Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.", strings.Join(early, ", "), isAre(len(early)))
 	}
 	if len(ended) > 0 {
 		fmt.Fprintf(&b, " %s %s on a connection that won't connect as it is (%s): KIFF won't know its tools. "+
@@ -246,11 +246,16 @@ func rulesHint(grants []tool.GrantTools, cards []contract.Card) string {
 	return "\nIts Cards cover " + strings.Join(slices.Compact(names), ", ") + ". The rules notice has a rule for each of these that does more than read, or the owner's yes is refused."
 }
 
+// withItsYes is what a new taf's approval says beside its Cards, and what follows it. The owner's yes comes back as "approved"
+// alone, and a draft that's confirmed makes no taf by itself.
+const withItsYes = " A job with a time has it on that approval, once or cron, as its result will: the owner reads it before they sign. " +
+	"Once it's approved, show the result with this draft: the taf isn't made before."
+
 // jobHint is what follows a draft that names the taf's connections: one approval, of the draft, agrees to its Cards and
 // connects them all. One that isn't signed in yet can't be named, so its tools are on no Card of this draft either.
 func jobHint(grants []tool.GrantTools, draft string) string {
 	text := fmt.Sprintf("\nNext, below the rules notice of its Cards: approval {draft: %q}, once, with no grant. It agrees to every Card and connects the taf's apps, "+
-		"so none of them has an approval of its own. Once it's approved, show the result with this draft: the taf isn't made before.", draft)
+		"so none of them has an approval of its own.", draft) + withItsYes
 	var left []string
 	for _, g := range grants {
 		if g.ID != "" && approvableStatus[g.Status] && len(g.Connection) == 0 {
@@ -279,8 +284,6 @@ func approvalHint(grants []tool.GrantTools, draft string) string {
 		return strings.Join(out, ", ")
 	}
 	const next = "\nNext, below the rules notice of its Cards: "
-	// The owner's yes comes back as "approved" alone, and a draft that's confirmed makes no taf by itself.
-	const after = " Once it's approved, show the result with this draft: the taf isn't made before."
 	// An app with no tools yet is on no Card, so this draft's approval can't carry it: it's finished first, and the draft goes
 	// again with it, for one approval of the whole job. One the job does without leaves the draft as it is.
 	var unfinished []tool.GrantTools
@@ -299,13 +302,13 @@ func approvalHint(grants []tool.GrantTools, draft string) string {
 	}
 	switch {
 	case len(grants) == 0:
-		return next + fmt.Sprintf("approval {draft: %q}, with no grant: this taf has no app.", draft) + after
+		return next + fmt.Sprintf("approval {draft: %q}, with no grant: this taf has no app.", draft) + withItsYes
 	case len(waiting) > 1:
-		return next + fmt.Sprintf("the approvals of its keys and browsers that still wait (%s), each once: all but the last with no draft, and the last with draft %q, which carries every Card.", named(waiting), draft) + after
+		return next + fmt.Sprintf("the approvals of its keys and browsers that still wait (%s), each once: all but the last with no draft, and the last with draft %q, which carries every Card.", named(waiting), draft) + withItsYes
 	case len(waiting) == 1:
-		return next + fmt.Sprintf("approval {grant: %q, draft: %q}. That connection still waits, and its approval carries every Card.", waiting[0].ID, draft) + after
+		return next + fmt.Sprintf("approval {grant: %q, draft: %q}. That connection still waits, and its approval carries every Card.", waiting[0].ID, draft) + withItsYes
 	case len(connected) > 0:
-		return next + fmt.Sprintf("approval {grant: %q, draft: %q}, once. It covers every Card, over all the taf's connections (%s).", connected[0].ID, draft, named(connected)) + after
+		return next + fmt.Sprintf("approval {grant: %q, draft: %q}, once. It covers every Card, over all the taf's connections (%s).", connected[0].ID, draft, named(connected)) + withItsYes
 	}
 	return ""
 }

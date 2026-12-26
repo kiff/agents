@@ -309,26 +309,29 @@ func (a *Agents) Halt(_ context.Context, tenant, id string, at time.Time) (regis
 		return registry.Halt{}, registry.ErrNotFound
 	}
 	h := a.halt[k]
-	if !h.On {
-		h = registry.Halt{On: true, At: at.UTC()}
-		a.halt[k] = h
+	if h.On {
+		h, _ = h.Again(at)
+	} else {
+		h = registry.Halt{On: true, At: at.UTC(), Last: at.UTC()}
 	}
+	a.halt[k] = h
 	return h, nil
 }
 
-func (a *Agents) Resume(_ context.Context, tenant, id string) (registry.Halt, error) {
+func (a *Agents) Resume(_ context.Context, tenant, id string, before time.Time) (registry.Halt, bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	k := [2]string{tenant, id}
 	if _, ok := a.defs[k]; !ok && id != registry.Tenant {
-		return registry.Halt{}, registry.ErrNotFound
+		return registry.Halt{}, false, registry.ErrNotFound
 	}
-	h, ok := a.halt[k]
-	if ok {
-		h.On = false
-		a.halt[k] = h
+	h := a.halt[k]
+	if !h.LiftedBy(before) {
+		return h, false, nil
 	}
-	return h, nil
+	h.On = false
+	a.halt[k] = h
+	return h, true, nil
 }
 
 func (a *Agents) Halted(_ context.Context, tenant, id string) (registry.Halt, error) {

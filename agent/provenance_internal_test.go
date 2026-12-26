@@ -96,9 +96,11 @@ func TestABrowserActsMarksAreByRefAndTheStricterWins(t *testing.T) {
 		{"fill":"q3","value":"made up"},{"fill":"q3","value":"dune"},
 		{"fill":"p","sealed":"h1"},
 		{"select":"s","option":"Price"},
+		{"fill":"q4","value":"Ada Lovelace"},{"fill":"q4","value":"made up"},
+		{"fill":"q5","value":"made up"},{"fill":"q5","value":"Ada Lovelace"},
 		{"click":"go","submits":true}]}`)
 	got := recordsOf(seen).act(input, said)
-	want := map[string]string{"q": FromRequest, "n": FromRecords, "q2": FromUnknown, "q3": FromUnknown, "p": FromUnknown}
+	want := map[string]string{"q": FromRequest, "n": FromRecords, "q2": FromUnknown, "q3": FromUnknown, "q4": FromRecords, "q5": FromRecords, "p": FromUnknown}
 	if len(got) != len(want) {
 		t.Fatalf("marks %v, want %v", got, want)
 	}

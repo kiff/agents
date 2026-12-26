@@ -29,9 +29,14 @@ const sayShopTool = "list_charges"
 // the public log, and the addresses never are.
 var shopWords = []string{"{shop-one}", "{shop-two}", "{shop-three}"}
 
+// words are all that the plan has the person say, but what they stop and add in a hurry.
+func (p sayPlan) words() string {
+	return strings.Join(append(append([]string{p.Say, p.Fact}, p.Then...), append(append([]string{p.Change}, p.After...), p.Coach...)...), "\n")
+}
+
 // named is how many shops the plan's words name, which must be the first ones.
 func (p sayPlan) named() (int, error) {
-	all := strings.Join(append(append([]string{p.Say, p.Fact}, p.Then...), append(append([]string{p.Change}, p.After...), p.Coach...)...), "\n")
+	all := p.words()
 	n := 0
 	for i, w := range shopWords {
 		if !strings.Contains(all, w) {
@@ -61,8 +66,8 @@ func sayShops(given string, n int) ([]string, error) {
 }
 
 // at is the plan with the shops' addresses in the place of their words.
-func (p sayPlan) at(shops []string) sayPlan {
-	var swap []string
+func (p sayPlan) at(shops []string, payShop string) sayPlan {
+	swap := []string{payShopWord, payShop}
 	for i, s := range shops {
 		swap = append(swap, shopWords[i], s)
 	}
@@ -79,10 +84,55 @@ func (p sayPlan) at(shops []string) sayPlan {
 	return p
 }
 
-// takes refuses any connection but the Stripe sandbox's (sayConnection), and
-// one of this run's shops, signed in to, for its one look. A shop is signed in
-// to first and its tools are asked for after, so it may name none yet.
+// A plan may name one shop to buy from too: planque's stand-in shop on the test stack, a site its browser opens. A run
+// connects it and signs the job's Card, and never says yes to a purchase. A Card that lets a taf buy by itself, up to a figure,
+// would buy there without asking, on test money.
+const (
+	sayPayShopEnv = "E2E_SAY_PAY_SHOP"
+	payShopWord   = "{pay-shop}"
+)
+
+// buys is whether the plan names the shop to buy from.
+func (p sayPlan) buys() bool { return strings.Contains(p.words(), payShopWord) }
+
+// sayPayShop is that shop's address, and its host as a browser's connection names it.
+func sayPayShop(given string) (address, host string, err error) {
+	u, err := url.Parse(given)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Host != u.Hostname() {
+		return "", "", fmt.Errorf("-say: the plan names %s, and %s isn't an https address", payShopWord, sayPayShopEnv)
+	}
+	return given, u.Hostname(), nil
+}
+
+// browserTools are the tools of the browser planque runs. A yes to its connection buys nothing: the Card says when a purchase asks.
+var browserTools = []string{"browse_open", "browse_read", "browse_look", "browse_find", "browse_view", "browse_act", "browse_product",
+	"browse_product_data", "browse_checkout", "browse_pay", "browse_hand", "browse_hand_result"}
+
+// takesBrowser refuses any browser but the one planque runs, on the plan's shop alone.
+func (p *sayPhone) takesBrowser(g testaccount.Grant) error {
+	b := g.Request.Browser
+	if p.buysAt == "" || b.Driver != "" || !slices.Equal(b.Sites, []string{p.buysAt}) {
+		return errors.New("-say connects planque's own browser to the plan's shop alone: nothing was approved")
+	}
+	if len(g.Request.Tools) == 0 {
+		return errors.New("-say: the browser's connection asks for no tool")
+	}
+	for _, t := range g.Request.Tools {
+		if !slices.Contains(browserTools, t.Tool) {
+			return fmt.Errorf("-say doesn't connect a browser's %s: nothing was approved", t.Tool)
+		}
+	}
+	return nil
+}
+
+// takes refuses any connection but the Stripe sandbox's (sayConnection), one of
+// this run's shops, signed in to, for its one look, and planque's browser on the
+// shop to buy from. A shop is signed in to first and its tools are asked for
+// after, so it may name none yet.
 func (p *sayPhone) takes(g testaccount.Grant) error {
+	if g.Request.Kind == "browser" {
+		return p.takesBrowser(g)
+	}
 	if !slices.Contains(p.shops, g.Request.Server) {
 		return sayConnection(g)
 	}

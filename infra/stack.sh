@@ -108,3 +108,20 @@ stack_check() {
   done
   return 0
 }
+
+# label_commit <stack> <function> <commit>: what the test server says it runs, which whoever tries something there reads
+# first. Set to "changing" before a function's code changes and to the commit after it, so a deploy that stops in between
+# never leaves the commit before. Production's functions carry no such label, and their deploy role may set none.
+label_commit() {
+  [ "$1" = test ] || return 0
+  local arn
+  arn=$(aws lambda get-function-configuration --function-name "$2" --query FunctionArn --output text) &&
+    aws lambda tag-resource --resource "$arn" --tags "commit=$3"
+}
+
+# commit_here: the commit this tree stands on, and "-changed" after it where a tracked file isn't as committed.
+commit_here() {
+  local sha
+  sha=$(git rev-parse HEAD) || return 1
+  if git diff --quiet HEAD --; then printf '%s' "$sha"; else printf '%s-changed' "$sha"; fi
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -144,4 +145,50 @@ func wholeRecords(text string, max int, show func(string) string) (string, bool)
 	return show(string(first(fits))) + fmt.Sprintf("\n…(This is the first %d%s, of the %d that came: the other %d were too long to read with them, and fields with nothing in them are left out. "+
 		"To go on without missing any, start after the last one above, if the tool takes that; or ask again for at most %d at a time. The answer's own next page starts after all %d.)",
 		fits, in, len(records), len(records)-fits, fits, len(records)), true
+}
+
+// countLists is a JSON answer with, beside each of its lists of two records or more, how many are in it: a taf that says how
+// many it read says a number that was counted, and not one it counted in its head. It stands in the name of a field of its own,
+// since a field's name is never a value of the person's (resultValues). Whether the app has more is the app's to say, in a field
+// that the tool's own description explains, and the model's to read: no name of a field tells it here. A list that is the whole
+// answer has no place for its count and stays as it is, and so does any other text.
+func countLists(text string) string {
+	t := strings.TrimSpace(text)
+	if t == "" || t[0] != '{' || !json.Valid([]byte(t)) {
+		return text
+	}
+	counted, found := withCounts(json.RawMessage(t))
+	if !found {
+		return text
+	}
+	return string(counted)
+}
+
+// withCounts is raw, an object, with its lists counted, and whether it had one. A list inside another list's records isn't
+// counted.
+func withCounts(raw json.RawMessage) (json.RawMessage, bool) {
+	ms, ok := members(raw)
+	if !ok {
+		return raw, false
+	}
+	var out []member
+	found := false
+	for _, m := range ms {
+		var records []json.RawMessage
+		switch {
+		case len(m.value) == 0:
+		case m.value[0] == '{':
+			var in bool
+			m.value, in = withCounts(m.value)
+			found = found || in
+		case m.value[0] == '[' && json.Unmarshal(m.value, &records) == nil && len(records) > 1 && records[0][0] == '{':
+			out, found = append(out, m), true
+			var name string
+			_ = json.Unmarshal(m.key, &name)
+			key, _ := json.Marshal(name + " (counted)")
+			m = member{key, json.RawMessage(strconv.Itoa(len(records)))}
+		}
+		out = append(out, m)
+	}
+	return object(out), found
 }

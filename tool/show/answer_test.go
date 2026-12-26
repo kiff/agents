@@ -110,6 +110,7 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 		{newTaf, `{"taf_id":"taf_9","check":"no access","waits_for_start":true}`, "Refunds is set up and waits for its person's Start, but its first check couldn't read its work: no access"},
 		{newTaf, `{"taf_id":"taf_9","look":"its app answered with data[]: amount (number)"}`, "Refunds is set up"},
 		{improves, `{"version":3}`, "Version 3 of Refunds is ready to try"},
+		{improves, `{"version":3,"hours":"When it works: Every Friday at 18:00."}`, "Version 3 of Refunds is ready to try"},
 		{newTaf, `{"failed":"the name is taken"}`, "It didn't go through: the name is taken"},
 	} {
 		got, err := show.Answer(c.card, json.RawMessage(c.answer))
@@ -124,6 +125,8 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 	}{
 		{newTaf, `"done"`, `{"taf_id": "…"}`},
 		{newTaf, `{}`, "exactly one"},
+		{newTaf, `{"taf_id":"taf_9","hours":"Every Friday"}`, "hours goes only with version"},
+		{improves, `{"version":3,"hours":" "}`, "hours says when it works"},
 		{newTaf, `{"taf_id":"taf_9","failed":"x"}`, "exactly one"},
 		{newTaf, `{"taf_id":"taf_9","by":"me"}`, `{"taf_id": "…"}`},
 		{newTaf, `{"failed":"taken","check":"x"}`, "check goes only with taf_id"},

@@ -81,6 +81,22 @@ func giveCoachTools(ctx context.Context, cloud, gateway, kiff *client, tafs stri
 	return fmt.Errorf("Coach's tools were never all given: %d tools and %d Cards signed", connected, carded)
 }
 
+// sayCoachTools writes in the public log, before a change is asked for, whether Coach has its own tools. Without them it can
+// read no taf, so it changes one's hour or its instructions only by a guess, and rightly doesn't: a run that then ends with
+// nothing changed says nothing of the change.
+func sayCoachTools(ctx context.Context, cloud *client, out io.Writer) {
+	switch at, err := readCoachTools(ctx, cloud); {
+	case err != nil:
+		fmt.Fprintln(out, "  Coach's own tools: couldn't be read")
+	case at.State == "given" && !at.Early:
+		fmt.Fprintln(out, "  Coach's own tools: given")
+	case at.State == "given":
+		fmt.Fprintln(out, "  Coach's own tools: not offered yet, so it has none of them")
+	default:
+		fmt.Fprintf(out, "  Coach's own tools: missing, tafs cloud says %q. Not here: %s\n", at.State, strings.Join(coachToolNames, ", "))
+	}
+}
+
 func readCoachTools(ctx context.Context, cloud *client) (coachToolsAt, error) {
 	var out struct {
 		Tools coachToolsAt `json:"tools"`

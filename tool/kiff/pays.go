@@ -8,9 +8,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kiff/agents/registry"
+	"github.com/kiff/agents/undrawn"
 )
 
 // Pay is KIFF's word on one of an agent's own pay calls (GET
@@ -19,14 +22,40 @@ import (
 // what happened, and, once done, whether the money is captured, only
 // authorized, or differs from the payment approved (captured past what was
 // authorized, or with no authorization), and, for a pay its case ended not
-// bought, the step planque's pay task ended it at (PayEnded). It holds no
-// amount and no shop.
+// bought, the step planque's pay task ended it at (PayEnded). Paid is, beside
+// a Money, what was paid and at which shop, and only whole.
 type Pay struct {
 	Proposal string `json:"proposal"`
 	Status   string `json:"status"`
 	Asked    bool   `json:"asked"`
 	Money    string `json:"money,omitempty"`
+	Paid     *Paid  `json:"paid,omitempty"`
 	Ended    string `json:"ended,omitempty"`
+}
+
+// Paid is a pay's sum, in the currency's smallest unit with how many decimals
+// that has (250 and 2 for 2.50), by the card's own events, and the shop, by
+// the name its order was drawn with. The name came from the shop's page, and
+// KIFF gives it as a name and no more: it's shown, and nothing is decided by it.
+type Paid struct {
+	Amount   int64  `json:"amount"`
+	Scale    int    `json:"scale"`
+	Currency string `json:"currency"`
+	Shop     string `json:"shop"`
+}
+
+// currencyCode is a currency's own code, and maxShop the longest shop's name
+// KIFF gives, in characters.
+var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+
+const maxShop = 60
+
+// whole reports whether p says all of a payment, as KIFF gives one. The shop's
+// name is the shop's own text beside a sum: one that breaks the line or turns
+// its direction could make it read as another sum or shop.
+func (p *Paid) whole() bool {
+	return p != nil && p.Amount > 0 && p.Scale >= 0 && p.Scale <= 4 && currencyCode.MatchString(p.Currency) &&
+		strings.TrimSpace(p.Shop) != "" && utf8.RuneCountInString(p.Shop) <= maxShop && !strings.ContainsFunc(p.Shop, undrawn.Is)
 }
 
 // ErrNoPay is KIFF's 404: no pay call of this agent by that id.
@@ -89,6 +118,11 @@ func ReadPay(ctx context.Context, hc *http.Client, apiURL, key, proposal string)
 	// on, and the pay's status stands as KIFF gave it.
 	if p.Status != "refused_by_tool" || !PayEnded[p.Ended] {
 		p.Ended = ""
+	}
+	// What was paid stands beside a money and only whole, else it's dropped the
+	// same way: the pay went through, and nobody is told a sum KIFF didn't give.
+	if p.Money == "" || !p.Paid.whole() {
+		p.Paid = nil
 	}
 	return p, nil
 }

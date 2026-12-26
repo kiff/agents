@@ -1,13 +1,15 @@
 name: Deploy
-# Ships main to AWS once the Go workflow has passed on it and the reviewer of
-# the production environment has approved the run: the code of both
-# functions, nothing else. infra/aws.sh makes and repairs everything around
-# them; this only updates what they run.
+# Ships main to AWS once the Go workflow has passed on it: to the test server by
+# itself, and to production once the reviewer of its environment has approved
+# the run. The code of both functions, nothing else (infra/ship.sh).
+# infra/aws.sh makes and repairs everything around them; this only updates
+# what they run.
 #
 # On once infra/aws.sh has run: the repository variable AGENTS_DEPLOY=on, and
 # the secret AWS_DEPLOY_ROLE holding the role infra/aws.sh prints. That role
 # trusts only this repository's production environment, which only main may
-# use, and may only update the two functions.
+# use, and may only update the two functions. The test server's is the test
+# environment's own secret, TEST_AWS_DEPLOY_ROLE, in its own AWS account.
 on:
   workflow_run:
     workflows: [Go]
@@ -51,6 +53,51 @@ jobs:
           else
             echo "main is at $head now; its own run deploys it" >> "$GITHUB_STEP_SUMMARY"
           fi
+  test-server:
+    needs: fresh
+    if: needs.fresh.outputs.sha != ''
+    # The test environment admits main alone and has no reviewer: what's merged is on the test server without a hand.
+    environment: test
+    # The queue of the sentences said there, so its version never changes under one that runs.
+    concurrency:
+      group: test-account-2
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The commit the Go workflow passed, not whatever main is by now.
+          ref: ${{ needs.fresh.outputs.sha }}
+      - name: Still main's head
+        # Again inside the deploy queue: a newer commit may have landed while
+        # this one waited, and must not be rolled back.
+        id: fresh
+        run: infra/ship.sh newest
+      - name: KIFF already speaks this contract
+        if: steps.fresh.outputs.deploy == 'true'
+        env:
+          HEALTH: ${{ vars.KIFF_GATEWAY_HEALTH }}
+        run: infra/ship.sh contract
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.fresh.outputs.deploy == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Build
+        if: steps.fresh.outputs.deploy == 'true'
+        run: infra/ship.sh build
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        if: steps.fresh.outputs.deploy == 'true'
+        with:
+          role-to-assume: ${{ secrets.TEST_AWS_DEPLOY_ROLE }}
+          aws-region: eu-west-1
+      - name: Deploy
+        if: steps.fresh.outputs.deploy == 'true'
+        run: infra/ship.sh deploy test
   deploy:
     needs: fresh
     if: needs.fresh.outputs.sha != ''
@@ -78,54 +125,19 @@ jobs:
         # Again inside the deploy queue: a newer commit may have landed while
         # this one waited, and must not be rolled back.
         id: fresh
-        run: |
-          head=$(git ls-remote origin refs/heads/main | cut -f1)
-          if [ "$head" = "$(git rev-parse HEAD)" ]; then
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "main is at $head now; its own run deploys it" >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: infra/ship.sh newest
       - name: KIFF already speaks this contract
-        # The draft tool sends Cards by the contract go.mod pins (kiff/cloud's contract module). KIFF's live gateway says
-        # which commit it runs (KIFF-Commit on its health answer); a pin KIFF in production hasn't reached yet would send
-        # a Card shape it hasn't learned, so the deploy stops until it has. "At or after" is ancestry, not a date. An
-        # answer that can't be read stops it too: unknown is not a pass. With KIFF_GATEWAY_HEALTH unset (a repository
-        # variable, the gateway's health URL), the check is skipped and the summary says so.
         if: steps.fresh.outputs.deploy == 'true'
         env:
           HEALTH: ${{ vars.KIFF_GATEWAY_HEALTH }}
-        run: |
-          set -euo pipefail
-          pin=$(grep -E '^\s*github\.com/kiff/cloud/contract\s' go.mod | awk '{print $2}' | grep -oE '[0-9a-f]{12}$' || true)
-          if [ -z "$pin" ]; then
-            echo "::error::go.mod pins no contract commit"; exit 1
-          fi
-          if [ -z "${HEALTH:-}" ]; then
-            echo "- contract: KIFF_GATEWAY_HEALTH isn't set, so KIFF's live commit wasn't checked against the pin $pin" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          live=$(curl -fsS --retry 3 -D - -o /dev/null "$HEALTH" | tr -d '\r' | awk -F': ' 'tolower($1)=="kiff-commit"{print $2}' | grep -oE '^[0-9a-f]{7,40}$' || true)
-          if [ -z "$live" ]; then
-            echo "::error::KIFF's gateway health answer carries no commit: the deploy stops"; exit 1
-          fi
-          status=$(curl -fsS --retry 3 "https://api.github.com/repos/kiff/cloud/compare/$pin...$live" | jq -r '.status // empty' || true)
-          case "$status" in
-            identical|ahead) echo "- contract: KIFF runs $live, at or after the pin $pin" >> "$GITHUB_STEP_SUMMARY" ;;
-            behind|diverged) echo "::error::KIFF runs $live, which hasn't reached the contract pin $pin ($status): the deploy stops until KIFF's deploy is live"; exit 1 ;;
-            *) echo "::error::couldn't compare KIFF's live $live with the pin $pin: the deploy stops"; exit 1 ;;
-          esac
+        run: infra/ship.sh contract
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.fresh.outputs.deploy == 'true'
         with:
           go-version-file: go.mod
       - name: Build
         if: steps.fresh.outputs.deploy == 'true'
-        run: |
-          for cmd in lambda kiffalerts; do
-            mkdir -p "build/$cmd"
-            GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -tags lambda.norpc -ldflags=-s -o "build/$cmd/bootstrap" "./cmd/$cmd"
-            (cd "build/$cmd" && zip -q -X "../$cmd.zip" bootstrap)
-          done
+        run: infra/ship.sh build
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         if: steps.fresh.outputs.deploy == 'true'
         with:
@@ -133,10 +145,4 @@ jobs:
           aws-region: eu-west-1
       - name: Deploy
         if: steps.fresh.outputs.deploy == 'true'
-        run: |
-          for pair in agents:lambda agents-kiffalerts:kiffalerts; do
-            fn=${pair%%:*}; zip=${pair##*:}
-            aws lambda update-function-code --function-name "$fn" --zip-file "fileb://build/$zip.zip" >/dev/null
-            aws lambda wait function-updated-v2 --function-name "$fn"
-            echo "$fn runs $(git rev-parse --short HEAD)"
-          done
+        run: infra/ship.sh deploy production

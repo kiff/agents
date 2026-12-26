@@ -492,7 +492,10 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 	}
 	if res.IsError {
 		m.paused = pausedOf(res.Structured)
-		m.busy = busyOf(res.Structured)
+		// Only where KIFF names the connection's refusal: a vendor writes its own answer as it likes.
+		if str(m.ConnectionRefusal) == codeBrowserBusy {
+			m.busy = busyOf(res.Structured)
+		}
 	}
 	if len(images) > 0 {
 		// The record keeps the text alone: said, so a run resumed from it knows an image was
@@ -984,6 +987,9 @@ func waitFits(ctx context.Context, d time.Duration) bool {
 // busyCallRoom is the time a call needs after a wait for its answer to count.
 var busyCallRoom = 5 * time.Second
 
+// codeBrowserBusy is planque's code for a call its browser was too busy with another to take.
+const codeBrowserBusy = "browser_busy"
+
 // busyOf is the seconds to wait that a connection's refusal says when it was
 // busy with another call and sent nothing (planque's browser_busy, sent:
 // false, retry_after), or 0.
@@ -994,7 +1000,7 @@ func busyOf(structured json.RawMessage) int {
 		Sent       *bool  `json:"sent"`
 		RetryAfter int    `json:"retry_after"`
 	}
-	if json.Unmarshal(structured, &sc) != nil || sc.RefusedBy != "connection" || sc.Code != "browser_busy" || sc.Sent == nil || *sc.Sent || sc.RetryAfter < 1 {
+	if json.Unmarshal(structured, &sc) != nil || sc.RefusedBy != "connection" || sc.Code != codeBrowserBusy || sc.Sent == nil || *sc.Sent || sc.RetryAfter < 1 {
 		return 0
 	}
 	return sc.RetryAfter

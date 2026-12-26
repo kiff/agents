@@ -344,10 +344,38 @@ var ErrTrialOpen = errors.New("registry: this agent has an open trial")
 // Halt is an agent's halt, or its tenant's: while On,
 // no run of it starts or goes on. At is when the latest halt began, and is
 // kept after a resume: a run created before it never runs, so nothing from
-// before a halt comes back once it is resumed.
+// before a halt comes back once it is resumed. Last is when it was last
+// pressed: later than At where it was halted again while on, and zero on a
+// row from before it was kept (Pressed).
 type Halt struct {
-	On bool      `json:"on"`
-	At time.Time `json:"at,omitzero"`
+	On   bool      `json:"on"`
+	At   time.Time `json:"at,omitzero"`
+	Last time.Time `json:"last,omitzero"`
+}
+
+// Pressed is when the halt was last pressed: a yes to resume given before it
+// is not to this halt.
+func (h Halt) Pressed() time.Time {
+	if h.Last.After(h.At) {
+		return h.Last
+	}
+	return h.At
+}
+
+// Again is the halt pressed once more at at, its At kept, and whether that
+// changes it: a press told late moves nothing back.
+func (h Halt) Again(at time.Time) (Halt, bool) {
+	if !at.After(h.Pressed()) {
+		return h, false
+	}
+	h.Last = at.UTC()
+	return h, true
+}
+
+// LiftedBy says whether a resume that names before lifts the halt: only one
+// pressed earlier. A resume that names no hour lifts whatever is on.
+func (h Halt) LiftedBy(before time.Time) bool {
+	return h.On && (before.IsZero() || h.Pressed().Before(before))
 }
 
 // Over is what holds for an agent given its own halt and its tenant's: it is
@@ -713,13 +741,14 @@ type Agents interface {
 
 	// Halt halts the agent id, or the tenant itself for Tenant, from at, and
 	// returns the halt as stored. Halting what is halted already keeps the
-	// first halt's At. ErrNotFound for an agent not stored. Delete removes
+	// first halt's At and moves its Last. ErrNotFound for an agent not stored. Delete removes
 	// an agent's halt; the tenant's stays.
 	Halt(ctx context.Context, tenant, id string, at time.Time) (Halt, error)
 	// Resume ends the halt of id (or of the tenant, for Tenant), keeping its
-	// At, and returns it as stored. Resuming what isn't halted is not an
-	// error.
-	Resume(ctx context.Context, tenant, id string) (Halt, error)
+	// At, and returns it as stored, with whether this call lifted it. With a
+	// before, only a halt last pressed earlier is lifted, checked in the write
+	// itself. Resuming what isn't halted, or was pressed since, is not an error.
+	Resume(ctx context.Context, tenant, id string, before time.Time) (h Halt, lifted bool, err error)
 	// Halted returns the halt of id (or of the tenant, for Tenant): the zero
 	// Halt if it was never halted.
 	Halted(ctx context.Context, tenant, id string) (Halt, error)

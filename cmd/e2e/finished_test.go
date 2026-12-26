@@ -164,13 +164,13 @@ func TestTheFinishedGrantsOneOffRunsAloneAsThePhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, must := range []string{"workflow_dispatch:", "group: test-account-2", "cancel-in-progress: false", "E2E_KIFF_SESSION", "E2E_PHONE_KEY",
+	for _, must := range []string{"workflow_dispatch:", "group: test-account-2", "queue: max", "E2E_KIFF_SESSION", "E2E_PHONE_KEY",
 		"go run ./cmd/e2e -finished-grants"} {
 		if !strings.Contains(s, must) {
 			t.Fatalf("e2e-finished-grants.yml lacks %q", must)
 		}
 	}
-	for _, never := range []string{"schedule:", "ANTHROPIC_API_KEY", "inputs:"} {
+	for _, never := range []string{"schedule:", "cancel-in-progress: true", "ANTHROPIC_API_KEY", "inputs:"} {
 		if strings.Contains(s, never) {
 			t.Fatalf("e2e-finished-grants.yml has %q", never)
 		}

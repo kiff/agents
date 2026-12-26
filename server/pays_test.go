@@ -49,6 +49,14 @@ func TestPaysReadsOnlyTheRunsOwnPay(t *testing.T) {
 	if len(asked) != 1 || asked[0] != "t1/payouts/op-pay" {
 		t.Fatalf("KIFF asked %v", asked)
 	}
+	// What was paid goes on as KIFF gave it.
+	answer = server.Pay{Proposal: "op-pay", Status: "done", Money: "captured", Paid: &server.Paid{Amount: 250, Scale: 2, Currency: "EUR", Shop: "Test Pens"}}
+	code, body = f.do("t1", "GET", path("payouts", rn.ID, "op-pay"), nil)
+	f.want(200, code, body, "the run's pay, with its sum")
+	if paid, _ := body["paid"].(map[string]any); paid["amount"] != 250.0 || paid["scale"] != 2.0 || paid["currency"] != "EUR" || paid["shop"] != "Test Pens" {
+		t.Fatalf("got %v", body)
+	}
+	asked = asked[:1]
 	// A pay that bought nothing says the step it ended at, as KIFF's read gave it.
 	answer = server.Pay{Proposal: "op-pay", Status: "refused_by_tool", Ended: "checkout_changed"}
 	code, body = f.do("t1", "GET", path("payouts", rn.ID, "op-pay"), nil)

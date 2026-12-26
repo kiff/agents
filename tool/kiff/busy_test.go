@@ -15,8 +15,15 @@ import (
 )
 
 // busyGateway answers browse_open busy (planque's browser_busy, nothing sent) the first busyLeft times, then with
-// the page, and notes each call's operation.
+// the page, and notes each call's operation. As KIFF's gateway does, it names the code of a connection's refusal that
+// sent nothing in its own part of the answer (connection_refusal).
 func busyGateway(t *testing.T, busyLeft int, structured map[string]any) (*httptest.Server, *[]string) {
+	t.Helper()
+	return busyAt(t, busyLeft, structured, false)
+}
+
+// busyAt is busyGateway; unnamed, KIFF names no refusal of the connection's: the answer is the vendor's own words.
+func busyAt(t *testing.T, busyLeft int, structured map[string]any, unnamed bool) (*httptest.Server, *[]string) {
 	t.Helper()
 	var mu sync.Mutex
 	var ops []string
@@ -47,9 +54,13 @@ func busyGateway(t *testing.T, busyLeft int, structured map[string]any) (*httpte
 			busyLeft--
 			mu.Unlock()
 			if busy {
+				call := map[string]any{"state": "forwarded", "sent": "yes"}
+				if structured["refused_by"] == "connection" && structured["sent"] == false && !unnamed {
+					call["connection_refusal"] = structured["code"]
+				}
 				result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "Refused by planque: this account's browser is busy with another call; try again in about 1 seconds. Nothing was sent."}},
 					"isError": true, "structuredContent": structured,
-					"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "forwarded", "sent": "yes"}}}
+					"_meta": map[string]any{"dev.kiff/call": call}}
 			} else {
 				result = map[string]any{"content": []any{map[string]any{"type": "text", "text": `{"title":"TVs"}`}},
 					"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "forwarded", "sent": "yes"}}}
@@ -100,7 +111,7 @@ func TestABusyConnectionIsWaitedForAndCalledOnceMore(t *testing.T) {
 
 	srv, ops = busyGateway(t, 5, busyAnswer)
 	out = busyCall(t, srv, `{"url":"https://shop.example/"}`)
-	if !out.IsError || out.State != tool.StateBusy || len(*ops) != 2 {
+	if !out.IsError || out.State != tool.StateBusy || out.MaySend() || len(*ops) != 2 {
 		t.Fatalf("busy twice: %+v, %d calls", out, len(*ops))
 	}
 }
@@ -124,8 +135,13 @@ func TestOnlyABusyAnswerThatSentNothingIsWaitedFor(t *testing.T) {
 			t.Errorf("%s: %+v, %d calls", name, out, len(*ops))
 		}
 	}
+	// A vendor's own server can write those words: with no refusal named by KIFF the call was sent, and is made once.
+	srv, ops := busyAt(t, 5, busyAnswer, true)
+	if out := busyCall(t, srv, `{"url":"https://shop.example/"}`); !out.IsError || out.State == tool.StateBusy || !out.MaySend() || len(*ops) != 1 {
+		t.Errorf("a vendor's own words: %+v, %d calls", out, len(*ops))
+	}
 	long := map[string]any{"refused_by": "connection", "code": "browser_busy", "sent": false, "retry_after": kiff.MaxBusyWait + 1}
-	srv, ops := busyGateway(t, 5, long)
+	srv, ops = busyGateway(t, 5, long)
 	if out := busyCall(t, srv, `{"url":"https://shop.example/"}`); out.State != tool.StateBusy || len(*ops) != 1 {
 		t.Errorf("a wait past the most: %+v, %d calls", out, len(*ops))
 	}

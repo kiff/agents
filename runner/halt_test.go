@@ -66,7 +66,7 @@ func TestNothingRunsWhileTheAgentIsHalted(t *testing.T) {
 	}
 
 	// Resumed, new runs start; what came before a halt still never does.
-	if _, err := f.agents.Resume(ctx, "t1", "rae"); err != nil {
+	if _, _, err := f.agents.Resume(ctx, "t1", "rae", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.add(time.Second)
@@ -75,7 +75,7 @@ func TestNothingRunsWhileTheAgentIsHalted(t *testing.T) {
 	if _, err := f.agents.Halt(ctx, "t1", "rae", f.clock.now()); err != nil { // halted again: before is from before it
 		t.Fatal(err)
 	}
-	if _, err := f.agents.Resume(ctx, "t1", "rae"); err != nil {
+	if _, _, err := f.agents.Resume(ctx, "t1", "rae", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.add(time.Second)
@@ -100,13 +100,13 @@ func TestATenantsHaltHaltsItsAgents(t *testing.T) {
 	if _, err := f.r.Start(ctx, start); !errors.Is(err, registry.ErrHalted) {
 		t.Fatalf("a run started while its tenant is halted: %v", err)
 	}
-	if _, err := f.agents.Resume(ctx, "t1", "rae"); err != nil {
+	if _, _, err := f.agents.Resume(ctx, "t1", "rae", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.r.Start(ctx, start); !errors.Is(err, registry.ErrHalted) {
 		t.Fatalf("an agent resumed on its own ran while its tenant is halted: %v", err)
 	}
-	if _, err := f.agents.Resume(ctx, "t1", registry.Tenant); err != nil {
+	if _, _, err := f.agents.Resume(ctx, "t1", registry.Tenant, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.add(time.Second)

@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -21,10 +23,12 @@ import (
 //
 //	GET  /agents/{id}/halt      the agent's halt, its tenant's over it
 //	POST /agents/{id}/halt      halt the agent; its active runs are cancelled
-//	POST /agents/{id}/resume    resume it (it stays halted while its tenant is)
+//	POST /agents/{id}/resume    resume it (it stays halted while its tenant is);
+//	                            with {"before": hour}, only a halt last pressed earlier
 //	GET  /halt                  the tenant's own halt
 //	POST /halt                  halt every agent of the tenant, and any made meanwhile
-//	POST /resume                resume the tenant (an agent halted on its own stays so)
+//	POST /resume                resume the tenant (an agent halted on its own stays so),
+//	                            with the same before
 
 // haltView is a halt as the API shows it.
 type haltView struct {
@@ -34,6 +38,14 @@ type haltView struct {
 	Own    bool       `json:"own"`
 	Tenant bool       `json:"tenant"`
 	At     *time.Time `json:"halted_at,omitempty"`
+	// OwnLast and TenantLast are when each of the two was last pressed, apart
+	// as they are: a resume's before is held against one of them.
+	OwnLast    *time.Time `json:"own_last_halted_at,omitempty"`
+	TenantLast *time.Time `json:"tenant_last_halted_at,omitempty"`
+	// Lifted, on a resume: this call ended the halt it names. False where it
+	// wasn't on, or was pressed at the hour named or later. Halted may still
+	// be true beside it, by the other of the two.
+	Lifted *bool `json:"lifted,omitempty"`
 	// Stopped is how many runs this halt cancelled; Unstopped, those it
 	// couldn't (they stop once claimed, as the runner refuses them).
 	Stopped   int `json:"stopped"`
@@ -43,11 +55,16 @@ type haltView struct {
 func viewHalt(agent string, own, tenant registry.Halt) haltView {
 	h := own.Over(tenant)
 	v := haltView{Agent: agent, Halted: h.On, Own: own.On, Tenant: tenant.On}
-	if !h.At.IsZero() {
-		at := h.At
-		v.At = &at
-	}
+	v.At, v.OwnLast, v.TenantLast = hour(h.At), hour(own.Pressed()), hour(tenant.Pressed())
 	return v
+}
+
+// hour is t, or nil for none.
+func hour(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
 
 func (s *Server) halts(ctx context.Context, tenant, agent string) (own, all registry.Halt, err error) {
@@ -113,14 +130,42 @@ func (s *Server) halt(ctx context.Context, c Caller, r *http.Request) (int, any,
 
 func (s *Server) resume(ctx context.Context, c Caller, r *http.Request) (int, any, error) {
 	id := r.PathValue("id")
-	if _, err := s.Agents.Resume(ctx, c.Tenant, id); err != nil {
+	before, err := resumeBefore(r)
+	if err != nil {
+		return 0, nil, err
+	}
+	_, lifted, err := s.Agents.Resume(ctx, c.Tenant, id, before)
+	if err != nil {
 		return 0, nil, err
 	}
 	own, all, err := s.halts(ctx, c.Tenant, id)
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, viewHalt(id, own, all), nil
+	v := viewHalt(id, own, all)
+	v.Lifted = &lifted
+	return http.StatusOK, v, nil
+}
+
+// resumeBefore is the hour a resume names: zero with no body, which lifts
+// whatever is on. A body that names none is refused, so an hour lost on the
+// way never lifts a halt.
+func resumeBefore(r *http.Request) (time.Time, error) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil || len(bytes.TrimSpace(body)) == 0 {
+		return time.Time{}, err
+	}
+	var in struct {
+		Before time.Time `json:"before"`
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if err := decode(r, &in); err != nil {
+		return time.Time{}, err
+	}
+	if in.Before.IsZero() {
+		return time.Time{}, bad("before is the hour of the yes to resume; with none, send no body")
+	}
+	return in.Before, nil
 }
 
 // stopAll cancels every active run of the agent, as a cancel does: pending

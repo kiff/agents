@@ -183,3 +183,25 @@ func TestImproveOpensAChatThatIsReadAsItStands(t *testing.T) {
 		t.Fatalf("Improve: %q in %q, then %q, %v", said, s, inner.sent, err)
 	}
 }
+
+// A taf's next run is read as its person has it on their list, and one that wasn't read never passes for a taf with no hours.
+func TestTheNextRunIsWhatItsPersonReads(t *testing.T) {
+	for name, c := range map[string]struct {
+		status       int
+		answer, want string
+	}{
+		"it has one":      {200, `{"tafs":[{"id":"taf-0","next_run_words":"Next run Mon 08:00"},{"id":"taf-1","next_run_words":"Next run Tue 07:00"}]}`, "Next run Tue 07:00"},
+		"it has none":     {200, `{"tafs":[{"id":"taf-1"}]}`, "no next run"},
+		"not on the list": {200, `{"tafs":[{"id":"taf-0","next_run_words":"Next run Mon 08:00"}]}`, "not on the list"},
+		"not read":        {503, `{"error":"try again"}`, "not read"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(c.status)
+			_, _ = io.WriteString(w, c.answer)
+		}))
+		if got := nextRun(context.Background(), &client{Base: srv.URL, HTTP: srv.Client()}, "taf-1"); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+		srv.Close()
+	}
+}

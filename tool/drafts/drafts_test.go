@@ -563,7 +563,7 @@ func (l lists) AgentHolds(context.Context, string) (bool, error) { return true, 
 // 12 Dec, the owner's live Chrome session: the setup agent drafted three times
 // before the Chrome connection was approved, once naming the vendor's bare
 // browse_act, and KIFF refused each as an action not declared, with nothing to
-// say why. KIFF declares a connection's tools only once it's connected. Its
+// say why. KIFF knows a connection's tools only once they're set. Its
 // refusal now says which actions are on a connection still waiting for the
 // owner, and the taf's tools by their real names, from planque's grant states,
 // never KIFF's words. A refusal whose Cards name only connected tools, a
@@ -595,7 +595,7 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 	// And it says the model makes up no total: KIFF counts a Card that only reads, and a total KIFF still finds
 	// missing is the owner's, to propose for them to change or to ask for (21 Dec, bench 01: Coach read "a mandate with no aggregate bounds nothing" as a
 	// figure to ask the person for, on a reads Card).
-	if !strings.Contains(r.Text, "then the Cards (a browser's, once it's connected). Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. "+
+	if !strings.Contains(r.Text, "then the Cards. Don't make up a total of your own: KIFF adds its own count to a Card that only reads or makes plain changes. "+
 		"If KIFF then says a Card bounds nothing, its total is the owner's: propose one in your own words for them to change, or have every call ask them.") {
 		t.Errorf("waiting, no total: %q", r.Text)
 	}
@@ -714,8 +714,8 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 			t.Fatalf("%s: %+v %v", name, r, err)
 		}
 		text := r.Text
-		// The yes alone makes no taf: Coach hears what does.
-		if c.want != "" && !strings.HasSuffix(text, "Once it's approved, show the result with this draft: the taf isn't made before.") {
+		// The yes alone makes no taf: Coach hears what does, and that the person reads the job's time before it.
+		if c.want != "" && !strings.HasSuffix(text, "A job with a time has it on that approval, once or cron, as its result will: the owner reads it before they sign. Once it's approved, show the result with this draft: the taf isn't made before.") {
 			t.Errorf("%s: what comes after the yes: %s", name, text)
 		}
 		if c.want == "" && strings.Contains(text, "approval") || !strings.Contains(text, c.want) || !strings.Contains(text, `"id":"drf_1"`) {
@@ -802,7 +802,7 @@ func TestADoorOnlyTafsAnswerNamesItsDraftAlone(t *testing.T) {
 	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	tl.CheckGrants(noApp{})
 	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[]}`))
-	if err != nil || r.IsError || !strings.Contains(r.Text, `approval {draft: "drf_3"}, with no grant: this taf has no app. Once it's approved, show the result with this draft`) {
+	if err != nil || r.IsError || !strings.Contains(r.Text, `approval {draft: "drf_3"}, with no grant: this taf has no app. A job with a time has it on that approval`) {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
@@ -857,6 +857,10 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 	}{
 		"two apps signed in": {all: both, cards: cards, sent: []string{"[" + mail + "," + sheet + "]"},
 			want: `approval {draft: "drf_1"}, once, with no grant. It agrees to every Card and connects the taf's apps`, never: "each once"},
+		"a job with a time says it before the yes": {all: both, cards: cards, sent: []string{"[" + mail + "," + sheet + "]"},
+			want: "none of them has an approval of its own. A job with a time has it on that approval, once or cron, as its result will"},
+		"a change to a taf at work says no time": {all: both, cards: cards, atWork: true, sent: []string{"[" + mail + "," + sheet + "]", ""}, revision: true,
+			want: "This draft revises Cards the taf works under now", never: "A job with a time"},
 		"two apps signed in, the rules' tools named": {all: both, cards: cards, sent: []string{"[" + mail + "," + sheet + "]"},
 			want: "Its Cards cover add_rows, read_mail. The rules notice has a rule for each of these that does more than read, or the owner's yes is refused.\nNext, below the rules notice"},
 		"one connected already, one waits": {all: []tool.GrantTools{{ID: "g1", Vendor: "Outlook", Status: "connected", Names: []string{"read_mail"}}, both[1]}, cards: cards,

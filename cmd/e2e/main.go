@@ -110,6 +110,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"what was signed goes to -transcript, the outcomes to the log, and it grades neither. -max-cost bounds it")
 	disconnect := fs.String("disconnect", "", "only this: disconnect the test account's one grant whose id starts with this (grt_ and at least 4 more), as the owner's phone "+
 		"(disconnect.go), a one-off for a grant an earlier run left. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
+	finishedTafs := fs.Int("finished-tafs", 0, "only this, on the test stack: remove up to this many tafs that KIFF has archived and tafs cloud still lists, as the owner's phone "+
+		"(taf_gone.go). Needs PROOF_KIFF_SESSION, PROOF_PHONE_KEY and E2E_APPROVAL_KEY")
 	finishedGrants := fs.Bool("finished-grants", false, "only this: delete the test account's finished grants (disconnected or failed) with their own records, as the owner's phone "+
 		"(finished.go), counted before and after; planque keeps one that still holds a secret. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	archive := fs.String("archive", "", "only this: archive the test account's one taf whose id starts with this (agt_ and at least 4 more), as the owner's phone "+
@@ -138,6 +140,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	account := fs.String("account", "", "-signin: the test's own account's id (by default the account E2E_KIFF_SESSION is on)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *finishedTafs > 0 {
+		return runFinishedTafs(ctx, env, *finishedTafs, stdout)
 	}
 	if *sayFile != "" {
 		return runSay(ctx, *sayFile, *transcript, *maxCost, stdout, env)

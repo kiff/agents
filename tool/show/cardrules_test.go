@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/kiff/agents/undrawn"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ func TestANoticesRulesAreKIFFsAndAreKeptAsGiven(t *testing.T) {
 	rules := `[{"tool":"refund_charge","on":"Stripe · Demo Shop","each_call":"runs","wait":"2h","asked":"Refund customers when they ask",` +
 		`"limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"refused","per":"customer"},{"of":"sum(amount)","most":41000,"currency":"EUR","window":"calendar_day","past":"refused","with":[{"tool":"read_charge"}]}]},` +
 		`{"tool":"read_charge","each_call":"asks","suggested":true},` +
-		`{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["card_on_page","shop_system"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"refused"}]}]`
+		`{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"refused"}]}]`
 	said, ok := shownRules(t, rules)
 	if !ok {
 		t.Fatal(said)
@@ -29,6 +30,8 @@ func TestANoticesRulesAreKIFFsAndAreKeptAsGiven(t *testing.T) {
 	price := want.([]any)[2].(map[string]any)["limits"].([]any)[0].(map[string]any)
 	delete(price, "amount")
 	price["most"] = 3000
+	// How it's paid is the tool's, and nobody writes it.
+	want.([]any)[2].(map[string]any)["purchase"].(map[string]any)["ways"] = []string{"card_on_page"}
 	a, _ := json.Marshal(got.Rules)
 	b, _ := json.Marshal(want)
 	if string(a) != string(b) {
@@ -54,7 +57,6 @@ func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"count","most":3,"window":"calendar_day","past":"asks"}]}]`:              "goes by itself only up to a figure of the owner's",
 		`[{"tool":"a","each_call":"runs","limits":[{"of":"sum(amount)","most":3000,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`:                                                                                                                         "window is each",
 		`[{"tool":"browse_pay","each_call":"runs"}]`:                                                                                    "checkout pay's rule",
-		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["cash"],"categories":["x"]}}]`:                   "ways are the ones",
 		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                                 "a limit is {of, most",
 		limit(`{"of":"amount","most":3,"window":"each","past":"asks"}`):                                                                 "of is count, or sum",
 		limit(`{"of":"count","most":0,"window":"calendar_day","past":"asks"}`):                                                          "each_call is asks, with no limit",
@@ -86,9 +88,40 @@ func TestTheNoticeSaysHowARuleIsWritten(t *testing.T) {
 	}
 }
 
+// How a purchase is paid comes from what the pay tool can do. An agent that was given a choice wrote a way no tool has,
+// and every purchase under that Card would have been refused.
+func TestAPurchaseIsPaidAsItsToolCan(t *testing.T) {
+	if s := string(New().Spec().InputSchema); strings.Contains(s, `"ways"`) || !strings.Contains(s, `"required":["currency","categories"]`) {
+		t.Error("the agent is still asked how a purchase is paid")
+	}
+	rule := func(ways string) string {
+		return `[{"tool":"browse_pay_k3","each_call":"asks","purchase":{"currency":"EUR",` + ways + `"categories":["book_stores"]}}]`
+	}
+	// As older instructions write it, or not at all.
+	for _, ways := range []string{"", `"ways":[],`, `"ways":["shop_system"],`, `"ways":["shop_system","card_on_page"],`, `"ways":["cash"],`} {
+		if said, ok := shownRules(t, rule(ways)); !ok || !strings.Contains(said, `"ways":["card_on_page"]`) {
+			t.Errorf("%q: %v %s", ways, ok, said)
+		}
+	}
+	was := toolPays["browse_pay"]
+	defer func() { toolPays["browse_pay"] = was }()
+	// The day a tool can pay in two ways, the owner says which: nothing is picked for them.
+	toolPays["browse_pay"] = []string{"card_on_page", "chrome_ready"}
+	for ways, says := range map[string]string{"": "ask them which", `"ways":["shop_system"],`: "ask them which", `"ways":["chrome_ready"],`: ""} {
+		if said, ok := shownRules(t, rule(ways)); ok != (says == "") || !strings.Contains(said, says) || ok && !strings.Contains(said, `"ways":["chrome_ready"]`) {
+			t.Errorf("two ways, %q: %v %s", ways, ok, said)
+		}
+	}
+	// A tool that nobody has said a way of: no rule is kept, and the answer says why.
+	delete(toolPays, "browse_pay")
+	if said, ok := shownRules(t, rule(`"ways":["card_on_page"],`)); ok || !strings.Contains(said, "no way to pay is known") {
+		t.Errorf("no way known: %v %s", ok, said)
+	}
+}
+
 // purchase is a notice's one rule, for a checkout pay with one limit.
 func purchase(code, limit string) string {
-	return fmt.Sprintf(`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":%q,"ways":["card_on_page"],"categories":["book_stores"]},"limits":[%s]}]`, code, limit)
+	return fmt.Sprintf(`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":%q,"categories":["book_stores"]},"limits":[%s]}]`, code, limit)
 }
 
 // What a purchase may cost is written as money and kept in the Card's units, worked out in one place. That tool sends no amount,
@@ -128,7 +161,7 @@ func TestWhatAPurchaseMayCostIsWrittenAsMoney(t *testing.T) {
 	}
 }
 
-const paper = `[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["card_on_page"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"}]}]`
+const paper = `[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"}]}]`
 
 // Where a taf's purchases go stands on the notice, beside its rules and in none of them, and reaches the record as it was
 // given: tafs cloud hands it to KIFF from there. One that isn't whole, or that nothing is delivered to, is refused with what to do.
@@ -165,7 +198,7 @@ func TestWhereItDeliversStandsBesideTheRules(t *testing.T) {
 	}
 	// A character that draws nothing is refused by its field and its number, at each end of what KIFF refuses; one that a name is
 	// written with is taken.
-	for _, u := range undrawn {
+	for _, u := range undrawn.Ranges {
 		for _, r := range u {
 			if r < 0x20 {
 				continue // JSON takes them only escaped: the line break and the tab have words of their own.
@@ -189,6 +222,34 @@ func TestWhereItDeliversStandsBesideTheRules(t *testing.T) {
 	}
 	if err := json.Unmarshal(New().Spec().InputSchema, &spec); err != nil || spec.Properties["deliver_to"] == nil || strings.Contains(string(spec.Properties["rules"]), "deliver_to") {
 		t.Errorf("the schema: %v", err)
+	}
+}
+
+// A purchase that runs asks at every page and click before it unless its browser's other tools run beside it, and the agent hears
+// that nowhere else: its general rule is that what can't be undone asks.
+func TestAPurchaseSaysItsBrowsersToolsRunBesideIt(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Rules struct {
+				Items struct {
+					Properties struct {
+						Purchase, Asked struct{ Description string }
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
+		t.Fatal(err)
+	}
+	said := s.Properties.Rules.Items.Properties
+	for _, want := range []string{"every other tool of the same browser runs too: opening and reading its pages and the checkout", "page tool (browse_act) runs too, with no limit and no kind", "only where the owner chose that"} {
+		if !strings.Contains(said.Purchase.Description, want) {
+			t.Errorf("purchase doesn't say %q: %s", want, said.Purchase.Description)
+		}
+	}
+	if !strings.Contains(said.Asked.Description, "Beside a purchase that runs, for another tool of the same browser that asks, it's their words that they want to be asked before it, and never the job's: a choice they picked on a question that names the tool counts by itself") {
+		t.Errorf("asked: %s", said.Asked.Description)
 	}
 }
 
@@ -226,8 +287,8 @@ func TestALimitsWindowsAreKIFFs(t *testing.T) {
 // is in its purchase's currency, and isn't asked for one of its own.
 func TestASumThatIsNoMoneySaysSo(t *testing.T) {
 	for rules, want := range map[string]string{
-		`[{"tool":"log_time","each_call":"runs","limits":[{"of":"sum(hours)","most":8,"currency":"none","window":"calendar_day","past":"asks"}]}]`:                                                                 `{"of":"sum(hours)","most":8,"past":"asks","window":"calendar_day"}`,
-		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","ways":["shop_page"],"categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"}]}]`: `{"of":"sum(total)","most":3000,"past":"refused","window":"each"}`,
+		`[{"tool":"log_time","each_call":"runs","limits":[{"of":"sum(hours)","most":8,"currency":"none","window":"calendar_day","past":"asks"}]}]`:                                            `{"of":"sum(hours)","most":8,"past":"asks","window":"calendar_day"}`,
+		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"}]}]`: `{"of":"sum(total)","most":3000,"past":"refused","window":"each"}`,
 	} {
 		said, ok := shownRules(t, rules)
 		if !ok {
@@ -257,6 +318,36 @@ func TestAPurchaseGoesByItselfUpToTheirFigure(t *testing.T) {
 		rules := `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[` + extra + `{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","currency":"EUR","window":"rolling_30d","past":"asks"}]}]`
 		if _, err := Parse(json.RawMessage(`{"type":"notice","id":"rules","tone":"info","text":"Buys paper","rules":` + rules + `}`)); err != nil {
 			t.Errorf("%s: %v", rules, err)
+		}
+	}
+}
+
+// A tool that only looks goes ahead unless its owner asked to be asked before it, and the agent hears that nowhere else. A page
+// is named: the agent knows that no browser tool is marked read-only, so "a tool that only looks" alone wouldn't say it.
+func TestEachCallSaysThatALookRuns(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Rules struct {
+				Items struct {
+					Properties struct {
+						EachCall struct{ Description string } `json:"each_call"`
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
+		t.Fatal(err)
+	}
+	said := s.Properties.Rules.Items.Properties.EachCall.Description
+	for _, want := range []string{
+		"A tool that only looks runs, unless the owner said in this chat that they want to be asked before it",
+		"one that opens a page or reads it, a checkout's page too",
+		"A tool that moves money runs by itself only inside a total over a time that the owner gave",
+		"So does a tool that deletes, or can't be undone, with no count of theirs",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("each_call doesn't say %q: %q", want, said)
 		}
 	}
 }

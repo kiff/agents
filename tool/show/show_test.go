@@ -52,6 +52,9 @@ func TestEveryComponentIsShown(t *testing.T) {
 		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","hands_off":["taf_billing-1"]}`,
 		// 23 Dec: a taf as the person names it, in their words; tafs cloud finds the one it is.
 		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","hands_off":["Factures du mois","taf_billing-1"]}`,
+		// When the new taf works, as its result will say it: one date, or a time that comes back.
+		`{"type":"approval","id":"desk-setup","grant":"grt_AbC-1","draft":"draft_11","once":"2027-01-14T09:00"}`,
+		`{"type":"approval","id":"desk-setup","draft":"draft_11","hands_off":["taf_billing-1"],"cron":"0 9 * * 1-5"}`,
 		`{"type":"sign_in","id":"connect-stripe","grant":"grt_AbC-1","service":"mcp.stripe.com"}`,
 		// The card's own words, in the owner's language (kiff/tafs#75).
 		`{"type":"sign_in","id":"entrar","grant":"grt_AbC-1","service":"mcp.stripe.com","title":"Inicia sesión en Stripe","text":"Se abre la página de Stripe.","yes":"Abrir","no":"Ahora no"}`,
@@ -135,6 +138,12 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"approval","id":"a","grant":"g1","hands_off":["   "]}`:                             "as the person names it",
 		`{"type":"approval","id":"a","grant":"g1","hands_off":["` + strings.Repeat("é", 61) + `"]}`: "as the person names it",
 		`{"type":"approval","id":"a","grant":"g1","hands_off":["t1","t1"]}`:                         "each taf once",
+		`{"type":"approval","id":"a","grant":"g1","once":"2027-01-14T09:00"}`:                       "the approval that names its draft",
+		`{"type":"approval","id":"a","grant":"g1","cron":"0 9 * * 1-5"}`:                            "the approval that names its draft",
+		`{"type":"approval","id":"a","draft":"d1","once":"2027-01-14T09:00","cron":"0 9 * * 1-5"}`:  "never both",
+		`{"type":"approval","id":"a","draft":"d1","once":"14 January at 9"}`:                        "the day and hour of a job for one date",
+		`{"type":"approval","id":"a","draft":"d1","cron":"every weekday at 9"}`:                     "five POSIX cron fields",
+		`{"type":"notice","id":"a","tone":"info","text":"x","once":"2027-01-14T09:00"}`:             `has no field "once"`,
 		// The Card's approval alone still names its grant (a setup lost a round leaving it out, 14 Nov): only a taf with no
 		// app names its draft alone, and an approval naming neither is refused.
 		`{"type":"approval","id":"a"}`:                                                                                     "the Card's alone too",
@@ -189,15 +198,14 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"questions","id":"q","text":"?","questions":[]}`:                                 "1 to 4 questions",
 		`{"type":"questions","id":"q","text":"?","questions":[{"id":"q0","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]},{"id":"q1","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]},{"id":"q2","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]},{"id":"q3","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]},{"id":"q4","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`: "1 to 4 questions",
 		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]},{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                                                                                                                                                                                        "different",
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[]}]}`: "1 to 5 options",
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"},{"value":"c","label":"C"},{"value":"d","label":"D"},{"value":"e","label":"E"},{"value":"f","label":"F"}]}]}`: "1 to 5 options",
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                          "a question's text is required",
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}],"own":true}]}`:                                                                                              "unknown",
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y","description":"more"},{"value":"n","label":"N"}]}`:                                                                                                                          "no description",
-		`{"type":"questions","id":"q","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                                    "text is required",
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"cur","text":"?","options":[{"value":"usd","label":"USD"},{"value":"EUR","label":"EUR"}]}]}`:                                                                                               `question cur: option 2 value "EUR": use 1 to 64 of a-z 0-9 - _`,
-		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"y","label":"Again"}]}`:                                                                                                                                           `option 2 value "y": another option has it`,
-		`{"type":"questions","id":"q","text":"?","questions":[{"id":"Currency","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                  `question 1 id "Currency": use 1 to 64`,
+		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"},{"value":"c","label":"C"},{"value":"d","label":"D"},{"value":"e","label":"E"},{"value":"f","label":"F"}]}]}`:                                                                                                                                                                                                                                                      "at most 5 options",
+		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                                                                                                                                                                                                                                                                               "a question's text is required",
+		`{"type":"questions","id":"q","text":"?","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}],"own":true}]}`:                                                                                                                                                                                                                                                                                                                                                   "unknown",
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y","description":"more"},{"value":"n","label":"N"}]}`:                                                                                                                                                                                                                                                                                                                                                                               "no description",
+		`{"type":"questions","id":"q","questions":[{"id":"x","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                                                                                                                                                                                                                                                                                         "text is required",
+		`{"type":"questions","id":"q","text":"?","questions":[{"id":"cur","text":"?","options":[{"value":"usd","label":"USD"},{"value":"EUR","label":"EUR"}]}]}`:                                                                                                                                                                                                                                                                                                                                                    `question cur: option 2 value "EUR": use 1 to 64 of a-z 0-9 - _`,
+		`{"type":"confirm","id":"a","text":"?","options":[{"value":"y","label":"Y"},{"value":"y","label":"Again"}]}`:                                                                                                                                                                                                                                                                                                                                                                                                `option 2 value "y": another option has it`,
+		`{"type":"questions","id":"q","text":"?","questions":[{"id":"Currency","text":"?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}`:                                                                                                                                                                                                                                                                                                                                                       `question 1 id "Currency": use 1 to 64`,
 		`not json`: "a JSON object",
 	} {
 		r := call(t, in)
@@ -556,6 +564,40 @@ func TestAQuestionWithOneOptionIsShownTheFirstTime(t *testing.T) {
 	}
 }
 
+// An address has no choice to offer: only its owner can type it. Coach had to make a choice up for such a question, and
+// wrote it in a message instead. Asked with none, it's on the card beside the others, and the app draws its own box. The
+// apps don't read a question without its list, so it's there, empty, also where the model left it out.
+func TestAQuestionThatIsOnlyTypedNeedsNoChoice(t *testing.T) {
+	for name, options := range map[string]string{"an empty list": `,"options":[]`, "null": `,"options":null`, "left out": ``} {
+		in := `{"type":"questions","id":"pens","text":"Two things before I set it up:","questions":[` +
+			`{"id":"where","text":"Where should the pens be delivered?"` + options + `},` +
+			`{"id":"which","text":"Which pens?","options":[{"value":"cheapest","label":"The cheapest that fits"},{"value":"blue","label":"Blue ballpoints"}]}]}`
+		r := call(t, in)
+		if r.IsError || r.Component == nil {
+			t.Fatalf("%s: Coach's card was refused: %s", name, r.Text)
+		}
+		var got struct {
+			Questions []struct {
+				Options json.RawMessage `json:"options"`
+			} `json:"questions"`
+		}
+		if err := json.Unmarshal(r.Component, &got); err != nil || len(got.Questions) != 2 || string(got.Questions[0].Options) != `[]` {
+			t.Fatalf("%s: shown %s (%v)", name, r.Component, err)
+		}
+		var c show.Component
+		if err := json.Unmarshal(r.Component, &c); err != nil {
+			t.Fatal(err)
+		}
+		a, err := show.Answer(c, json.RawMessage(`{"where":{"own":"1 Example Street, 10115 Berlin, Germany"},"which":{"value":"cheapest"}}`))
+		if want := "In your words: “1 Example Street, 10115 Berlin, Germany” · The cheapest that fits"; err != nil || a.Words != want {
+			t.Fatalf("%s: answered %q (%v), want %q", name, a.Words, err, want)
+		}
+		if _, err := show.Answer(c, json.RawMessage(`{"where":{"value":"typed"},"which":{"value":"cheapest"}}`)); err == nil {
+			t.Fatalf("%s: a choice that the question never offered was taken", name)
+		}
+	}
+}
+
 // A rule may name its tool and its currency, and a total for each item what it
 // counts, in the notice's own words: for the lines tafs cloud writes from the
 // figures. All three come back as shown, and a rule without them is as before.
@@ -582,6 +624,20 @@ func TestARuleNamesItsToolAndCurrency(t *testing.T) {
 		t.Fatalf("a rule without them gained them: %s", b)
 	}
 
+}
+
+// A change that names an hour hands it over as a value: said in its note alone,
+// the taf went on at its old one (25 December).
+func TestAnImprovementCarriesItsNewHour(t *testing.T) {
+	for _, hour := range []string{`"cron":"0 18 * * 5"`, `"once":"2026-12-26T09:00"`} {
+		c, err := show.Parse(json.RawMessage(`{"type":"result","id":"v4","taf":{"agent":"scout-k3f9","name":"Scout","improves":"taf-0123456789abcdef0123","note":"Every Friday at six.",` + hour + `},"text":"Version 4 is ready to try."}`))
+		if err != nil {
+			t.Fatalf("an improvement with %s: %v", hour, err)
+		}
+		if out, err := json.Marshal(c); err != nil || !strings.Contains(string(out), hour) {
+			t.Errorf("the hour isn't passed on with the card: %s %v", out, err)
+		}
+	}
 }
 
 // An improvement of a taf with its own job may rewrite that job's own
@@ -685,6 +741,47 @@ func TestATimedTafKeepsItsCronWithNoCheck(t *testing.T) {
 		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in, err, want)
 		}
+	}
+}
+
+// A job for one date is once, and no cron: every cron comes back, so "on 26
+// December at 9" worked again each year.
+func TestATafForOneDateIsOnceAndByItself(t *testing.T) {
+	once := func(extra string) string {
+		return `{"type":"result","id":"n","text":"t","taf":{"agent":"greeting","name":"Greeting","draft":"drf_01","kickoff":"Write the greeting.",` + extra + `}}`
+	}
+	c, err := show.Parse(json.RawMessage(once(`"once":"2026-12-26T09:00"`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// tafs cloud reads it off the card as Coach wrote it: no place, and no cron beside it.
+	if got := fieldJSON(t, c.Taf); !strings.Contains(got, `"once":"2026-12-26T09:00"`) || strings.Contains(got, `"cron"`) {
+		t.Errorf("the card carries %s", got)
+	}
+	for in, want := range map[string]string{
+		once(`"once":"2026-12-26T09:00","cron":"0 9 26 12 *"`):                    "one date by itself",
+		once(`"once":"2026-12-26T09:00","unscheduled":true`):                      "one date by itself",
+		once(`"once":"2026-12-26T09:00","timed":true`):                            "one date by itself",
+		once(`"once":"2026-12-26T09:00","check":{"tool":"t","cursor":"created"}`): "one date by itself",
+		once(`"once":"2026-12-26"`):                                               "the day and hour of a job for one date",
+		once(`"once":"2026-12-26T9:00"`):                                          "the day and hour of a job for one date",
+		once(`"once":"2026-12-26T09:00:00Z"`):                                     "the day and hour of a job for one date",
+		once(`"once":"2027-02-30T09:00"`):                                         "the day and hour of a job for one date",
+		once(`"once":"tomorrow at 9"`):                                            "the day and hour of a job for one date",
+		once(`"summary":"s"`):                                                     "taf.once for a job on one date",
+		`{"type":"result","id":"n","text":"t","tools":["c__list"],"taf":{"agent":"a","name":"A","draft":"drf_01","kickoff":"k","once":"2026-12-26T09:00"}}`:   "add taf.look",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","job":"refunds","improves":"taf-1","note":"n","once":"26 December"}}`:             "taf.once is the day and hour",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","improves":"taf-1","note":"n","cron":"Fridays at six"}}`:                          "taf.cron is when it runs",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","improves":"taf-1","note":"n","cron":"0 18 * * 5","once":"2026-12-26T09:00"}}`:    "send one of them",
+		`{"type":"result","id":"v","text":"t","taf":{"agent":"r","name":"R","improves":"taf-1","note":"n","draft":"drf_1","repoints":2,"cron":"0 18 * * 5"}}`: "taf.repoints changes that version's connections alone",
+	} {
+		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", in, err, want)
+		}
+	}
+	// The tool itself says it, where Coach writes a card.
+	if s := string(show.New().Spec().InputSchema); !strings.Contains(s, `"once":{"type":"string"`) {
+		t.Error("the schema doesn't name once")
 	}
 }
 
