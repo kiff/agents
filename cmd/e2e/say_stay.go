@@ -18,7 +18,8 @@ import (
 const (
 	// stayMost is the longest a chat is watched after the yes, and stayQuiet how long nothing has to move before it's over.
 	stayMost, stayQuiet = 8 * time.Minute, 2 * time.Minute
-	stayEvery           = 5 * time.Second
+	// stayEvery is short, since a word that came with the run's end, between two reads, isn't counted as one that came after.
+	stayEvery = 2 * time.Second
 )
 
 // selfRun is one run that a taf's own schedule began, as tafs cloud lists them (GET /v1/tafs/{id}/runs).
@@ -62,11 +63,13 @@ func worksAtSetup(cards []weeklyThreadCard) bool {
 
 // sayStay watches Coach's chat from the hand-over, said messages in, until nothing has moved for stayQuiet: no run at work, no
 // new one, Coach silent. Where the card said that the taf works at once, it also waits for that run. A taf that ran when its
-// card said nothing of it, didn't when the card did, ran more than once, or didn't come to its end fails the run.
+// card said nothing of it, didn't when the card did, ran more than once, didn't come to its end, or ended with no word from
+// Coach after it fails the run.
 func sayStay(ctx context.Context, chat weeklyChat, session string, said int, works bool, runs func(context.Context) ([]selfRun, error), wait func(context.Context) error, log, private io.Writer) error {
 	var th weeklyThread
 	var began []selfRun
 	seen, quiet, over := "", 0, false
+	atEnd := -1 // how many messages the chat had as its first run was seen to have ended
 	for read := 0; read <= int(stayMost/stayEvery) && !over; read++ {
 		if read > 0 {
 			if err := wait(ctx); err != nil {
@@ -79,6 +82,9 @@ func sayStay(ctx context.Context, chat weeklyChat, session string, said int, wor
 		}
 		if th, err = chat.Thread(ctx, session); err != nil {
 			return fmt.Errorf("reading Coach's chat after the yes: %w", err)
+		}
+		if atEnd < 0 && len(began) > 0 && began[0].ended() {
+			atEnd = len(th.Said)
 		}
 		now := fmt.Sprint(began, len(th.Said), len(th.Cards))
 		if now != seen || th.Working || slices.ContainsFunc(began, func(r selfRun) bool { return !r.ended() }) || works && len(began) == 0 {
@@ -101,6 +107,11 @@ func sayStay(ctx context.Context, chat weeklyChat, session string, said int, wor
 	for _, l := range after {
 		fmt.Fprintf(private, "  %s: %s\n", l.From, l.Text)
 	}
+	if over {
+		fmt.Fprintf(private, "  (then nothing moved for %s, and the run stopped looking)\n", stayQuiet)
+	} else {
+		fmt.Fprintf(private, "  (the run stopped looking after %s, with something still going on)\n", stayMost)
+	}
 	switch {
 	case !over:
 		return errors.New("what the yes began was still going on, or never began, when the run stopped watching")
@@ -110,6 +121,8 @@ func sayStay(ctx context.Context, chat weeklyChat, session string, said int, wor
 		return errors.New("the taf's card says that it works once as soon as it's set up, and it ran more than once")
 	case len(began) == 1 && began[0].Status != "COMPLETED":
 		return fmt.Errorf("the taf's first run ended %s", began[0].Status)
+	case len(began) == 1 && !slices.ContainsFunc(th.Said[min(atEnd, len(th.Said)):], func(l weeklyLine) bool { return l.From != "owner" }):
+		return errors.New("the taf's first run ended, and Coach's chat had no word of it")
 	}
 	return nil
 }
