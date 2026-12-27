@@ -703,7 +703,7 @@ func (s *Server) cancelPaused(ctx context.Context, rn run.Run) (run.Run, error) 
 		return run.Run{}, conflict("paused_run", "a paused run can't be cancelled here: nothing withdraws the calls KIFF holds")
 	}
 	for _, q := range rn.Requirements {
-		if q.Exception == "" {
+		if q.Exception == "" && q.Answered.IsZero() {
 			return run.Run{}, conflict("paused_run", "a paused run can't be cancelled: KIFF holds a call it gave no ID to withdraw it by")
 		}
 	}
@@ -714,6 +714,9 @@ func (s *Server) cancelPaused(ctx context.Context, rn run.Run) (run.Run, error) 
 		}
 	}
 	for _, q := range rn.Requirements {
+		if q.Exception == "" {
+			continue // a card, answered already: KIFF holds nothing for it
+		}
 		status, err := s.Withdraw(ctx, rn, q.Exception)
 		if err != nil {
 			return run.Run{}, fmt.Errorf("withdrawing held call %s: %w", q.CallID, err)

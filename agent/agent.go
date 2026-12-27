@@ -70,7 +70,7 @@ type Agent struct {
 	DeferVendor bool
 
 	// Restarted says the run's input is on its record already, from a first
-	// start that stopped before any turn acted: a restart (Continue on an
+	// start that stopped before any turn acted or paused: a restart (Continue on an
 	// empty paused turn) then records it no second time. The runner sets it
 	// from the session's events.
 	Restarted bool

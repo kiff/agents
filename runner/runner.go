@@ -855,7 +855,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	held = append(held, resumed...)
 	a.Tools = notAgain(a.Tools, x.notAgain) // once nothing is collected through them any more
 	// A run restarted from its start (the sweep's resume with no acting
-	// turn) has its input on the record from its first start, unless that
+	// turn, and no pause before it) has its input on the record from its first start, unless that
 	// start stopped before it got to recording it.
 	a.Restarted = slices.ContainsFunc(events, func(e session.Event) bool { return e.Run == r.ID && e.Kind == session.OwnerMessage })
 	history, _ := p.history()

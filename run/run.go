@@ -393,8 +393,8 @@ type Run struct {
 	// RUNNING, and for a run that hasn't acted yet, or not since it went on
 	// from a pause: Paused is its last safe step then.
 	Acting *Turn `json:"acting,omitempty"`
-	// Resumes counts the times the sweep carried the run on from its acting
-	// turn after its invocation stopped (MaxResumes).
+	// Resumes counts the times the sweep carried the run on from its last
+	// safe step after its invocation stopped (MaxResumes).
 	Resumes int `json:"resumes,omitempty"`
 	// NoteTries counts the notes about the run's latest pause or end that
 	// Notify didn't take (no 2xx); NoteRetry is when the sweep sends it again

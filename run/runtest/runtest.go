@@ -44,6 +44,7 @@ func Run(t *testing.T, newRuns func(t *testing.T, now func() time.Time) run.Runs
 		{"ABigPausedTurnIsKept", aBigPausedTurnIsKept},
 		{"AnActingTurnIsKeptBesideThePausedOne", anActingTurnIsKeptBesideThePausedOne},
 		{"ACrashedRunIsCarriedOnFromItsActingTurn", aCrashedRunIsCarriedOnFromItsActingTurn},
+		{"ARunThatWentOnFromAPauseIsCarriedOnFromIt", aRunThatWentOnFromAPauseIsCarriedOnFromIt},
 		{"SweepMarksWhatIsDue", sweepMarksWhatIsDue},
 		{"SweepLeavesWhatMovedOn", sweepLeavesWhatMovedOn},
 		{"SweepContinuesAResolvedPausedRun", sweepContinuesAResolvedPausedRun},
@@ -568,6 +569,38 @@ func aCrashedRunIsCarriedOnFromItsActingTurn(t *testing.T, s run.Runs, c *clock)
 	}
 	if got := get(t, s, plain); got.Status != run.Error {
 		t.Fatalf("without Hold: %+v", got)
+	}
+}
+
+// A RUNNING run that went on from a pause, and whose lease ran out before it
+// acted again, is stored PAUSED on that pause as it was: its turn, what each
+// call came to, and that its record has it. One that never paused starts over.
+func aRunThatWentOnFromAPauseIsCarriedOnFromIt(t *testing.T, s run.Runs, c *clock) {
+	turn := &run.Turn{Reply: model.Message{Role: model.Assistant, Blocks: []model.Block{
+		{Kind: model.ToolUse, CallID: "c1", Tool: "refund", Input: json.RawMessage(`{"payment":"pi_1"}`)},
+	}}, Recorded: true}
+	answered := []run.Requirement{{CallID: "c1", Tool: "refund", Input: json.RawMessage(`{"payment":"pi_1"}`), Exception: "exc_1", Answer: "denied", Answered: c.now().UTC()}}
+	refused := []run.Call{{Tool: "refund", Input: json.RawMessage(`{"payment":"pi_1"}`)}}
+	sw := run.Sweeper{Runs: s, Ended: func(context.Context, run.Run) error { return nil },
+		Hold:     func(context.Context, run.Run) error { return nil },
+		Continue: func(context.Context, string, string) error { return nil }}
+	went := claimed(t, s, c)
+	went, err := run.Change(ctx, s, went, c.now(), func(n *run.Run) error {
+		n.Paused, n.Requirements, n.NotAgain = turn, answered, refused
+		return nil
+	})
+	check(t, err)
+	fresh := claimed(t, s, c)
+	c.add(20 * time.Minute)
+	if n, err := sw.Sweep(ctx, c.now(), 10); err != nil || n != 2 {
+		t.Fatalf("sweep: %d, %v", n, err)
+	}
+	got := get(t, s, went)
+	if !got.Retrying() || !reflect.DeepEqual(got.Paused, turn) || !reflect.DeepEqual(got.Requirements, answered) || !reflect.DeepEqual(got.NotAgain, refused) {
+		t.Fatalf("carried on as %+v", got)
+	}
+	if got := get(t, s, fresh); !got.Retrying() || !reflect.DeepEqual(got.Paused, &run.Turn{}) || len(got.Requirements) != 0 {
+		t.Fatalf("one that never paused: %+v", got)
 	}
 }
 
