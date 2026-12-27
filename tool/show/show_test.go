@@ -95,11 +95,6 @@ func TestEveryComponentIsShown(t *testing.T) {
 	}
 }
 
-// A shown card says whether its run waits on it, and on whom, from the one
-// list where the run pauses (Answerable, ByService): the owner for the cards
-// they answer, the service for its hand-over, and nothing for a card the run
-// goes on past (steps, notice, knob). The agent can't write it (kiff/tafs: the
-// apps and tafs cloud kept lists of their own, which drifted).
 // A result that waits since before its approval said whether it works at once is answered as it was shown.
 func TestAResultShownWithItsFirstCheckIsStillAnswered(t *testing.T) {
 	c, err := show.Parse(json.RawMessage(`{"type":"result","id":"done","taf":{"agent":"refunds","name":"Refunds","draft":"drf_01","kickoff":"Work the refund queue.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","cursor":"created","first":"new"}},"text":"done"}`))
@@ -123,6 +118,11 @@ func TestAnApprovalShownBeforeItsTimeSaidWhoseIsStillAnswered(t *testing.T) {
 	}
 }
 
+// A shown card says whether its run waits on it, and on whom, from the one
+// list where the run pauses (Answerable, ByService): the owner for the cards
+// they answer, the service for its hand-over, and nothing for a card the run
+// goes on past (steps, notice, knob). The agent can't write it (kiff/tafs: the
+// apps and tafs cloud kept lists of their own, which drifted).
 func TestACardSaysWhoItsRunWaitsOn(t *testing.T) {
 	r := call(t, `{"type":"drive","id":"d1","text":"Show where Refunds' daily limit is set"}`)
 	if r.IsError || !strings.Contains(string(r.Component), `"waits":"owner"`) {
@@ -623,6 +623,39 @@ func TestAnImprovementRewritesItsJobsOwnInstructionsAsHow(t *testing.T) {
 	} {
 		if _, err := show.Parse(json.RawMessage(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in[:min(len(in), 80)], err, want)
+		}
+	}
+}
+
+// What a first run works on is read as tafs cloud reads it at the yes, by one list of cases: what this tool lets through is never
+// answered back there, and what no card can say is refused before anybody sees it. A card that waits is still answered as it was.
+func TestAFirstRunIsSaidInWordsThatACardCanDraw(t *testing.T) {
+	raw, err := os.ReadFile("testdata/first-run-words.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared struct {
+		Max   int
+		Cases []struct {
+			Name, On string
+			Drawn    *string
+		}
+	}
+	if err := json.Unmarshal(raw, &shared); err != nil {
+		t.Fatal(err)
+	}
+	if shared.Max != show.MaxAtSetupOn || len(shared.Cases) == 0 {
+		t.Fatalf("%d cases of at most %d characters, want some of at most %d", len(shared.Cases), shared.Max, show.MaxAtSetupOn)
+	}
+	for _, c := range shared.Cases {
+		on, _ := json.Marshal(c.On)
+		in := `{"type":"approval","id":"a","draft":"d1","cron":"0 9 * * 1","asked":"each Monday at 9","at_setup":{"runs":true,"on":` + string(on) + `,"asked":"this week"}}`
+		r := call(t, in)
+		if refused := r.IsError && strings.Contains(r.Text, "at_setup.on is"); refused != (c.Drawn == nil) || r.IsError != refused {
+			t.Errorf("%s: %+v, want it refused: %v", c.Name, r, c.Drawn == nil)
+		}
+		if _, err := show.Parse(json.RawMessage(in)); err != nil {
+			t.Errorf("%s: a card that waits is refused as it's answered: %v", c.Name, err)
 		}
 	}
 }

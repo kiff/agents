@@ -635,19 +635,32 @@ func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c sch
 		return "", &schedule.CheckError{Reason: schedule.ReasonNotLooked, Err: fmt.Errorf("lambda: the check's read %s wasn't made: the taf waits for its person's Start", c.Tool)}
 	}
 	if res.IsError || (res.State != "" && res.State != tool.StateForwarded) {
-		vendor := ""
-		app := res.IsError && (res.State == "" || res.State == tool.StateForwarded)
-		if app {
-			vendor = schedule.VendorAnswer(res.Text)
+		no := &schedule.CheckError{Reason: schedule.ReasonReadNotMade, App: res.IsError && (res.State == "" || res.State == tool.StateForwarded)}
+		if no.App {
+			no.Vendor = schedule.VendorAnswer(res.Text)
 		}
-		msg := res.State
-		if vendor != "" {
-			msg += ", the app answered " + vendor
-		}
-		return "", &schedule.CheckError{Reason: schedule.ReasonReadNotMade, Vendor: vendor, App: app,
-			Err: fmt.Errorf("lambda: the check's read %s wasn't made: %s", c.Tool, msg)}
+		no.Err = fmt.Errorf("lambda: %s", readStopped(c.Tool, res.State, no))
+		return "", no
 	}
 	return res.Text, nil
+}
+
+// readStopped is why a check has no answer to its read, in words for whoever tells the taf's person: the message goes to Coach
+// as it is, so it never names a state of ours. A read wasn't made only where KIFF or the connection kept it back.
+func readStopped(read, state string, no *schedule.CheckError) string {
+	switch {
+	case no.App && no.Vendor != "":
+		return fmt.Sprintf("the app refused the check's read %s: it answered %s", read, no.Vendor)
+	case no.App:
+		return fmt.Sprintf("the app refused the check's read %s, and gave no reason", read)
+	case state == tool.StateHeld:
+		return fmt.Sprintf("the check's read %s wasn't made: KIFF asks the taf's person first, and a check waits for nobody", read)
+	case state == tool.StateRefused:
+		return fmt.Sprintf("the check's read %s wasn't made: KIFF refused it", read)
+	case state == tool.StateFailed, state == tool.StateBusy:
+		return fmt.Sprintf("the check's read %s wasn't made: it couldn't be sent", read)
+	}
+	return fmt.Sprintf("the check's read %s gave no answer in time", read)
 }
 
 // checkTool is the agent's read named name, as a check makes it: from the tools its gateway lists

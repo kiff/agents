@@ -49,7 +49,8 @@ var shopKinds, shopKindWords = func() (string, string) {
 	return string(b), strings.Join(words, "; ")
 }()
 
-// Also is another of the taf's rules whose calls a limit counts too: one total in all, on one rule, that names the others.
+// Also names another of the taf's rules: one whose calls a limit counts too (one total in all, on one rule, that names the
+// others), or the one a tool is for (Rule.For).
 type Also struct {
 	Tool string `json:"tool"`
 	On   string `json:"on,omitempty"`
@@ -194,6 +195,9 @@ func checkRules(rules []Rule, f *faults) {
 		if len([]rune(r.Asked)) > MaxText {
 			f.add(at, "asked is the few words of the owner's this tool is for")
 		}
+		if r.For != nil && !another(rules, *r, *r.For) {
+			f.add(at, "for names the other rule of this notice that needs this tool, by its tool, and on where that rule has it: put that there, or leave for out")
+		}
 		buys, code := checkoutPay.MatchString(foldRuleTool(r.Tool)), ""
 		if buys != (r.Purchase != nil) {
 			f.add(at, "purchase {currency, categories} goes on a checkout pay's rule (browse_pay), and on no other")
@@ -262,11 +266,14 @@ func (l *Limit) check(at string, r Rule, rules []Rule, buys bool, code string, f
 	if len(l.With) > 0 && l.Window == eachCall {
 		f.add(at, "with is for a total over a time that several tools share; each is one call of one tool")
 	}
-	if slices.ContainsFunc(l.With, func(a Also) bool {
-		return a == Also{r.Tool, r.On} || !slices.ContainsFunc(rules, func(o Rule) bool { return o.Tool == a.Tool && o.On == a.On })
-	}) {
+	if slices.ContainsFunc(l.With, func(a Also) bool { return !another(rules, r, a) }) {
 		f.add(at, "with names other rules of this notice, by their tool, and on where the rule has it")
 	}
+}
+
+// another says whether a names a rule of these other than r.
+func another(rules []Rule, r Rule, a Also) bool {
+	return a != Also{r.Tool, r.On} && slices.ContainsFunc(rules, func(o Rule) bool { return a == Also{o.Tool, o.On} })
 }
 
 // sayOfLimits says whether r's asked is made of its own limits' words and nothing else.

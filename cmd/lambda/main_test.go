@@ -406,7 +406,7 @@ func TestProbeOfATafWithFilesReadsAsBefore(t *testing.T) {
 }
 
 // A read KIFF's gateway sent comes back "forwarded": the check reads it like
-// one with no state. A held, refused or failed read, or an error, isn't made.
+// one with no state. A held, refused or failed read isn't made, and an error is the app's.
 func TestProbeTakesAForwardedRead(t *testing.T) {
 	agents := memory.NewAgents()
 	_ = agents.Put(ctx, registrytest.Definition("t1", "disputes"))
@@ -420,18 +420,28 @@ func TestProbeTakesAForwardedRead(t *testing.T) {
 	if got, err := probe(ctx, b, "t1", "disputes", check); err != nil || got != list.res.Text {
 		t.Fatalf("a forwarded read: %q, %v", got, err)
 	}
-	for _, res := range []tool.Result{
-		{Text: "held", State: tool.StateHeld},
-		{Text: "refused", State: tool.StateRefused},
-		{Text: "failed", State: tool.StateFailed},
-		{Text: "not sent yet", State: "deciding"},
-		{Text: "the vendor said no", IsError: true, State: tool.StateForwarded},
+	// What stopped each is said in words, since Coach reads the message and tells the taf's person: no state's own name, and
+	// "wasn't made" only of a read that never went.
+	for _, c := range []struct {
+		res    tool.Result
+		vendor string
+		says   string
+	}{
+		{tool.Result{State: tool.StateHeld}, "", "the check's read list_disputes wasn't made: KIFF asks the taf's person first, and a check waits for nobody"},
+		{tool.Result{State: tool.StateRefused}, "", "the check's read list_disputes wasn't made: KIFF refused it"},
+		{tool.Result{State: tool.StateFailed, IsError: true}, "", "the check's read list_disputes wasn't made: it couldn't be sent"},
+		{tool.Result{State: tool.StateBusy, IsError: true}, "", "the check's read list_disputes wasn't made: it couldn't be sent"},
+		{tool.Result{State: "deciding"}, "", "the check's read list_disputes gave no answer in time"},
+		{tool.Result{Text: "the vendor said no", IsError: true, State: tool.StateForwarded}, "", "the app refused the check's read list_disputes, and gave no reason"},
+		{tool.Result{Text: "api.shop.example refused it (403): {}", IsError: true, State: tool.StateForwarded}, "403", "the app refused the check's read list_disputes: it answered 403"},
+		{tool.Result{Text: "api.shop.example refused it (401): {}", IsError: true}, "401", "the app refused the check's read list_disputes: it answered 401"},
 	} {
-		list.res = &res
+		list.res = &c.res
 		_, err := probe(ctx, b, "t1", "disputes", check)
 		var ce *schedule.CheckError
-		if !errors.As(err, &ce) || ce.Reason != schedule.ReasonReadNotMade || ce.App != res.IsError {
-			t.Fatalf("%+v: %v", res, err)
+		app := strings.HasPrefix(c.says, "the app")
+		if !errors.As(err, &ce) || ce.Reason != schedule.ReasonReadNotMade || ce.App != app || ce.Vendor != c.vendor || err.Error() != "lambda: "+c.says {
+			t.Fatalf("%+v: %+v, %v", c.res, ce, err)
 		}
 	}
 	// Decided and not made, since the taf waits for its person's Start: how the app answers isn't known.

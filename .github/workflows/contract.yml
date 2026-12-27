@@ -48,6 +48,21 @@ jobs:
             echo "::error::the answers differ from kiff/tafs' contracts/card-answers.json: one side hasn't followed"
             exit 1
           fi
+      - name: What a first run works on is read as tafs cloud reads it
+        # tool/show/testdata/first-run-words.json is kiff/tafs runtime/test/fixtures/first-run-words.json: which words a card
+        # can say, and how it draws them. show_test.go holds at_setup.on to it, and tafs' tests hold the yes to it.
+        run: |
+          set -euo pipefail
+          url=https://raw.githubusercontent.com/kiff/tafs/main/runtime/test/fixtures/first-run-words.json
+          code=$(curl -sL --retry 6 --max-time 20 -o tafs-first-run.json -w '%{http_code}' "$url" || echo 000)
+          if [ "$code" != 200 ]; then
+            echo "::error::couldn't read kiff/tafs' runtime/test/fixtures/first-run-words.json (HTTP $code)"
+            exit 1
+          fi
+          if ! cmp tool/show/testdata/first-run-words.json tafs-first-run.json; then
+            echo "::error::the first run's words differ from kiff/tafs' runtime/test/fixtures/first-run-words.json: one side hasn't followed"
+            exit 1
+          fi
       - name: KIFF's reasons to ask are the ones Coach has words for
         # tool/drafts/testdata/kiff-asks-anyway.json is every why and need that KIFF's asks_anyway has, from the constants of
         # kiff/cloud's cardrules.go. A test holds tool/drafts to words for each; a reason that's new there fails here.

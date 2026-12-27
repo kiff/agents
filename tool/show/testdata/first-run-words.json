@@ -1,0 +1,126 @@
+{
+  "about": "What a new taf's first run works on (at_setup.on), as the card draws it, or null where no card can say it. kiff/tafs keeps this file as runtime/test/fixtures/first-run-words.json and kiff/agents as tool/show/testdata/first-run-words.json, byte for byte the same.",
+  "max": 60,
+  "cases": [
+    {
+      "name": "plain",
+      "on": "this week's orders",
+      "drawn": "this week's orders"
+    },
+    {
+      "name": "a closing stop is the sentence's",
+      "on": "the mail already waiting.",
+      "drawn": "the mail already waiting"
+    },
+    {
+      "name": "several closing stops",
+      "on": "which ones are open?!",
+      "drawn": "which ones are open"
+    },
+    {
+      "name": "a closing stop in another script",
+      "on": "\u4eca\u9031\u306e\u652f\u6255\u3044\u3002",
+      "drawn": "\u4eca\u9031\u306e\u652f\u6255\u3044"
+    },
+    {
+      "name": "room around it",
+      "on": "  this week's orders ",
+      "drawn": "this week's orders"
+    },
+    {
+      "name": "a name written with a joiner",
+      "on": "\u0646\u0627\u0645\u0647\u200c\u0647\u0627",
+      "drawn": "\u0646\u0627\u0645\u0647\u200c\u0647\u0627"
+    },
+    {
+      "name": "an emoji that needs no selector",
+      "on": "orders \ud83d\udce6",
+      "drawn": "orders \ud83d\udce6"
+    },
+    {
+      "name": "sixty characters",
+      "on": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+      "drawn": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+    },
+    {
+      "name": "sixty characters, each of two code units",
+      "on": "\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6",
+      "drawn": "\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6\ud83d\udce6"
+    },
+    {
+      "name": "sixty characters and a stop",
+      "on": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.",
+      "drawn": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name": "sixty characters and room around them",
+      "on": " xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx ",
+      "drawn": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name": "one more than sixty",
+      "on": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+      "drawn": null
+    },
+    {
+      "name": "one more than sixty, with the stop before the last",
+      "on": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.x",
+      "drawn": null
+    },
+    {
+      "name": "nothing",
+      "on": "",
+      "drawn": null
+    },
+    {
+      "name": "only room",
+      "on": "  ",
+      "drawn": null
+    },
+    {
+      "name": "only a stop",
+      "on": " .",
+      "drawn": null
+    },
+    {
+      "name": "two lines",
+      "on": "orders\nand mail",
+      "drawn": null
+    },
+    {
+      "name": "a line's end after it",
+      "on": "orders\n",
+      "drawn": null
+    },
+    {
+      "name": "a line's break in the middle",
+      "on": "orders\u2028and mail",
+      "drawn": null
+    },
+    {
+      "name": "a letter that turns the line's direction",
+      "on": "a\u202eb",
+      "drawn": null
+    },
+    {
+      "name": "a mark that draws nothing",
+      "on": "a\u200bb",
+      "drawn": null
+    },
+    {
+      "name": "a mark that draws nothing before it",
+      "on": "\ufefforders",
+      "drawn": null
+    },
+    {
+      "name": "a heart that needs a selector",
+      "on": "this week's thank-you mails \u2764\ufe0f",
+      "drawn": null
+    },
+    {
+      "name": "a control with no line",
+      "on": "orders\u0085",
+      "drawn": null
+    }
+  ]
+}

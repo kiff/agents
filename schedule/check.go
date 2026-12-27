@@ -212,8 +212,9 @@ type CheckError struct {
 func (e *CheckError) Error() string { return e.Err.Error() }
 func (e *CheckError) Unwrap() error { return e.Err }
 
-// vendorStatus is an app's HTTP status in a refused call's text: "answered 400", or a JSON "code": 400.
-var vendorStatus = regexp.MustCompile(`(?:answered|"code"\s*:)\s*([1-5][0-9]{2})\b`)
+// vendorStatus is an app's HTTP status in a refused call's text: planque's "answered 400" and, of a call on its owner's own
+// key, "refused it (400)", or a JSON "code": 400.
+var vendorStatus = regexp.MustCompile(`(?:answered |refused it \(|"code"\s*:\s*)([1-5][0-9]{2})\b`)
 
 // vendorCode is an app's status code in it ("status": "FAILED_PRECONDITION"), kept only when it is one of
 // canonicalCodes: a word in capitals elsewhere in the answer can be an order's status or a name.

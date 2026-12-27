@@ -26,6 +26,7 @@ import (
 
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/undrawn"
 )
 
 // Name is the tool's name, as the model sees it.
@@ -513,6 +514,19 @@ type AtSetup struct {
 // MaxAtSetupOn bounds what a first run works on: it ends a line of the approval that tafs cloud writes.
 const MaxAtSetupOn = 60
 
+// worksOn is on as the card draws it, without the stop that its sentence has anyway; "" where no card can say it. tafs cloud
+// reads it the same way at the yes (testdata/first-run-words.json), so what passes here is never answered back there.
+func worksOn(on string) string {
+	if strings.ContainsFunc(on, undrawn.Is) {
+		return ""
+	}
+	on = strings.TrimSpace(strings.TrimRightFunc(on, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.STerm, r) }))
+	if utf8.RuneCountInString(on) > MaxAtSetupOn {
+		return ""
+	}
+	return on
+}
+
 // checkAtSetup says what's wrong with an approval's first run, if anything.
 func checkAtSetup(c Component) error {
 	a := c.AtSetup
@@ -527,8 +541,6 @@ func checkAtSetup(c Component) error {
 		return fmt.Errorf("at_setup is {runs: false} alone where nothing runs until its hour")
 	case !a.Runs:
 		return nil
-	case strings.TrimSpace(a.On) == "" || strings.ContainsFunc(a.On, unicode.IsControl) || utf8.RuneCountInString(a.On) > MaxAtSetupOn:
-		return fmt.Errorf("at_setup.on is what that first run works on, in the owner's language, one line of at most %d characters, such as this week's orders: the owner reads it before they sign", MaxAtSetupOn)
 	case utf8.RuneCountInString(a.Asked) > maxQuote:
 		return fmt.Errorf("at_setup.asked is the part of the owner's words that asks for it now, at most %d characters", maxQuote)
 	case (tool.Joined(a.Asked) != "") == a.Suggested:
@@ -538,11 +550,14 @@ func checkAtSetup(c Component) error {
 }
 
 // startsAsApproved refuses what would start a new taf with its owner not told: an approval with an hour that doesn't say whether
-// it works before then too, and a result that says it in the approval's place. Asked as the card is shown, as whoseTime is.
+// it works before then too, a first run in words that no card can say, and a result that says it in the approval's place. Asked
+// as the card is shown, as whoseTime is.
 func startsAsApproved(c Component) error {
 	switch {
 	case c.Type == "approval" && c.Cron != "" && c.AtSetup == nil:
 		return fmt.Errorf("the approval says when the taf comes back, and has to say whether it works before that as well: at_setup {runs: true, on, asked or suggested} for once as soon as it's set up, or {runs: false} where nothing runs until its hour. Somebody who asks for this week's and then each Monday's asked for both")
+	case c.AtSetup != nil && c.AtSetup.Runs && worksOn(c.AtSetup.On) == "":
+		return fmt.Errorf("at_setup.on is what that first run works on, in the owner's language, one line of at most %d characters, such as this week's orders, with no emoji or other mark that a card can't draw: the owner reads it before they sign", MaxAtSetupOn)
 	case c.Type == "result" && c.Taf != nil && c.Taf.Check != nil && c.Taf.Check.First != "":
 		return fmt.Errorf("leave taf.check.first out: whether a new taf works on what's there already is at_setup's, on the approval its owner signed")
 	}
@@ -755,7 +770,8 @@ func (t Tool) Spec() model.ToolSpec {
 			`"categories":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"string","enum":` + shopKinds + `},"description":"the kinds of shop it may buy at. Where the owner named the kinds, those and no other. Where they named none (any pens you find), every kind here that sells the thing they asked for, the general ones among them, since a shop of a kind that isn't here is refused at the end of the purchase: with suggested. Never every kind there is, and never one that doesn't sell it. Pick by what the owner reads for each, and not by its code: ` + shopKindWords + `"},` +
 			`"asked":{"type":"array","maxItems":20,"items":{"type":"object","additionalProperties":false,"properties":{"kind":{"type":"string","enum":` + shopKinds + `},"words":{"type":"string"}},"required":["kind","words"]},"description":"where the owner named the kinds of shop, each kind in categories with the words of theirs that name it, copied exactly as they typed them in this chat. They read the two side by side. Words that name one kind name no other: a kind they didn't name is left out of categories"},` +
 			`"suggested":{"type":"boolean","description":"true where the owner named no kind of shop and you picked them: they see them named as your suggestion. Always one of asked and suggested"}},"required":["currency","categories"]},` +
-			`"asked":{"type":"string","description":"the owner's own words in this chat that this tool is for, copied exactly as they typed them: a limit's own asked is only the part that says how much, and not whose idea the tool was. Beside a purchase that runs, for another tool of the same browser that asks, it's their words that they want to be asked before it, and never the job's: a choice they picked on a question that names the tool counts by itself. Leave it out when they asked for no such thing: they see the tool named as your suggestion"},` +
+			`"asked":{"type":"string","description":"the owner's own words in this chat that this tool is for, copied exactly as they typed them: a limit's own asked is only the part that says how much, and not whose idea the tool was. Beside a purchase that runs, for another tool of the same browser that asks, it's their words that they want to be asked before it, and never the job's: a choice they picked on a question that names the tool counts by itself. Every tool that does a thing they asked for has it, one that writes, sends or pays as much as one that looks. Leave it out only where no words of theirs name what it does: they see the tool named as your suggestion"},` +
+			`"for":{"type":"object","description":"a tool they didn't ask for that only looks, where another tool they did ask for can't do its work without it: that other rule, by its tool. The owner then reads it as needed for what they asked, and not as your suggestion. Never on a tool that writes, sends or pays, nor on a look that only helps. They may still have it taken off: then leave it out, and say in the notice's text what the taf can't do without it","properties":{"tool":{"type":"string"},"on":{"type":"string"}},"required":["tool"]},` +
 			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed"}},"required":["tool","each_call"]}},` +
 			`"deliver_to":{"type":"object","description":"a rules notice, for a taf that buys: where that's delivered, each field as the owner said it in this chat, never a guess. It's for this taf alone and stands over an address they keep. Leave it out where they said none: the one they keep is then used, and kiff_draft says when there's none to use",` +
 			`"properties":{"name":{"type":"string"},"line1":{"type":"string"},"line2":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"region":{"type":"string"},` +
