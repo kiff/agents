@@ -129,8 +129,16 @@ func (p *sayPhone) takesBrowser(g testaccount.Grant) error {
 // takes refuses any connection but the Stripe sandbox's (sayConnection), one of
 // this run's shops, signed in to, for its one look, and planque's browser on the
 // shop to buy from. A shop is signed in to first and its tools are asked for
-// after, so it may name none yet.
+// after, so it may name none yet. What a refused one said to its person is kept: a run that ends there has nothing else to read.
 func (p *sayPhone) takes(g testaccount.Grant) error {
+	err := p.onlyOurs(g)
+	if err != nil && g.Text != "" && !slices.Contains(p.refused, g.Text) {
+		p.refused = append(p.refused, g.Text)
+	}
+	return err
+}
+
+func (p *sayPhone) onlyOurs(g testaccount.Grant) error {
 	if g.Request.Kind == "browser" {
 		return p.takesBrowser(g)
 	}
