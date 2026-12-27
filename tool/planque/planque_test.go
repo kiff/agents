@@ -860,6 +860,7 @@ func TestWhoAloneGetsAMessageIsFixedOnTheConnection(t *testing.T) {
 		"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at an address they typed or picked in this chat",
 		"a grant's account_name isn't one: it says how they sign in, and their mail may arrive elsewhere",
 		"ask it once among the job's other questions",
+		"as that option's description, in their language: \"tafs can't tell whether mail sent to this address reaches you.",
 		"every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments",
 		"nothing then goes to anybody else, and the approval says so where it can.",
 		"An owner who didn't say that isn't asked about it.",
