@@ -17,12 +17,12 @@ import (
 // stack, each copy on a host of its own: a person signs in to it, and it
 // agrees on its own, so a job with two or three apps signed in to is tried
 // with nobody's account. They hold made-up charges, and a taf may only list
-// them.
+// them, or, where the plan says so, leave one message there (say_kept.go).
 
 // sayShopsEnv holds the shops' addresses, a space between them.
 const sayShopsEnv = "E2E_SAY_SHOPS"
 
-// sayShopTool is the one tool of a shop a run connects: a look.
+// sayShopTool is the look a run connects a shop for.
 const sayShopTool = "list_charges"
 
 // shopWords stand for the shops' addresses in a plan, in order: the plan is in
@@ -149,7 +149,7 @@ func (p *sayPhone) onlyOurs(g testaccount.Grant) error {
 		return errors.New("-say: a shop is signed in to, never given a key: nothing was approved")
 	}
 	for _, t := range g.Request.Tools {
-		if t.Tool != sayShopTool {
+		if t.Tool != sayShopTool && !(p.messages && t.Tool == sayShopMessage) {
 			return fmt.Errorf("-say doesn't connect a shop's %s: nothing was approved", t.Tool)
 		}
 	}
