@@ -78,7 +78,7 @@ func (k *sayKept) read(ctx context.Context) ([]sayMessage, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("what the shop kept couldn't be read: it answered %d", resp.StatusCode)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Calls == nil {
 		return nil, errors.New("what the shop kept couldn't be read: its answer isn't a list")
 	}
 	msgs := []sayMessage{}
