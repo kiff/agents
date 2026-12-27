@@ -39,8 +39,9 @@ type weeklyThread struct {
 	Refused int
 	// Said are the chat's messages in order, as the app shows them.
 	Said []weeklyLine
-	// IDs are those messages' ids, in the same order.
-	IDs []string
+	// IDs are those messages' ids, and At when each was written, in the same order: tafs cloud's one form of a time, so two
+	// compare as they are.
+	IDs, At []string
 	// Behind says that this read comes before something the run waits for (keptChat): the person's last message, or, in a
 	// change's chat, a word of Coach's said after the last yes.
 	Behind bool

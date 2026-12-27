@@ -155,13 +155,11 @@ func threadOf(raw []byte) (weeklyThread, error) {
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return weeklyThread{}, fmt.Errorf("tafs cloud's thread: %w", err)
 	}
-	// at is when each of Said was written, in tafs cloud's one form of a time.
-	var at []string
 	th := weeklyThread{Working: w.Working != nil, Spent: w.Usage.Cost}
 	for _, m := range w.Messages {
 		if strings.TrimSpace(m.Text) != "" {
 			th.Said, th.IDs = append(th.Said, weeklyLine{m.From, m.Text}), append(th.IDs, m.ID)
-			at = append(at, m.At)
+			th.At = append(th.At, m.At)
 		}
 		if len(m.Refused) > 0 && string(m.Refused) != "null" {
 			th.Refused++
@@ -178,7 +176,7 @@ func threadOf(raw []byte) (weeklyThread, error) {
 	for _, s := range w.Components {
 		var c weeklyThreadCard
 		c.Session, c.Run, c.Seq = s.Session, s.Run, s.Seq
-		c.After = above(at, s.At)
+		c.After = above(th.At, s.At)
 		if err := json.Unmarshal(s.Component, &c.Card); err != nil {
 			continue
 		}
@@ -210,10 +208,10 @@ func threadOf(raw []byte) (weeklyThread, error) {
 	return th, nil
 }
 
-// above is how many of a chat's messages were written before a card, or in the same moment: Coach says its line, then shows it.
-func above(messages []string, card string) int {
+// above is how many of a chat's messages were written before a moment, or in it: Coach says its line, then shows its card.
+func above(messages []string, at string) int {
 	n := 0
-	for n < len(messages) && messages[n] <= card {
+	for n < len(messages) && messages[n] <= at {
 		n++
 	}
 	return n
