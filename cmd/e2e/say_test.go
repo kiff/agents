@@ -202,10 +202,10 @@ func TestAChangeEndsOnceItsCardIsApproved(t *testing.T) {
 	approval := card("approval", "a1")
 	approval.Card.Draft = "dr1"
 	done := weeklyThread{Said: []weeklyLine{{"taf", "Your deposits taf asks you past €100 a day now."}}, IDs: []string{"r2.1"}}
-	plan := sayPlan{Say: "Take my deposits.", Fact: "It's mine.", No: "Make it €90.", Change: "Ask me past €100 a day, not €135."}
+	plan := sayPlan{Say: "Take my deposits.", Fact: "It's mine.", No: "Make it €90.", Change: "Ask me past €100 a day, not €135.", ChangeFact: "Both shops."}
 	f := plan.changing(func([]weeklyTool) bool { return true }, 6)
-	if f.Ask != plan.Change || f.No != "" || !f.Changes {
-		t.Fatalf("the change is said as %q, with the no %q", f.Ask, f.No)
+	if f.Ask != plan.Change || f.Fact != plan.ChangeFact || f.No != "" || !f.Changes {
+		t.Fatalf("the change is said as %q, answered with %q, with the no %q", f.Ask, f.Fact, f.No)
 	}
 	for name, c := range map[string]struct {
 		threads []weeklyThread
@@ -241,7 +241,7 @@ func TestAChangeEndsOnWordsSaidAfterTheLastYes(t *testing.T) {
 	with := func(th weeklyThread, cards ...weeklyThreadCard) weeklyThread { th.Cards = cards; return th }
 	working := with(said("r1.1"), answered(first))
 	working.Working = true
-	f := sayPlan{Fact: "It's mine.", Change: "Ask me past €100 a day."}.changing(func([]weeklyTool) bool { return true }, 6)
+	f := sayPlan{Fact: "It's mine.", Change: "Ask me past €100 a day.", ChangeFact: "Both shops."}.changing(func([]weeklyTool) bool { return true }, 6)
 	for name, c := range map[string]struct {
 		threads []weeklyThread
 		yeses   int
@@ -272,27 +272,31 @@ func TestAChangeEndsOnWordsSaidAfterTheLastYes(t *testing.T) {
 func TestAPlanWithAChangeHoldsTogether(t *testing.T) {
 	const start = `{"zone":"Europe/Paris","say":"I'm a plumber.","fact":"Mine."`
 	for plan, ok := range map[string]bool{
-		`,"change":"Ask me each time.","after":["Take €60."]}`:           true,
-		`,"change":"Ask me each time."}`:                                 true,
-		`,"after":["Take €60."]}`:                                        false,
-		`,"change":"Ask me each time.","first_turn":true}`:               false,
-		`,"change":"Ask me each time.","go_on":true}`:                    false,
-		`,"change":"Ask me each time.","change_in":"setup"}`:             true,
-		`,"change":"Ask me each time.","change_in":"door"}`:              false,
-		`,"change_in":"improve"}`:                                        false,
-		`,"change":"Now another.","another":true}`:                       true,
-		`,"another":true}`:                                               false,
-		`,"change":"Now another.","another":true,"change_in":"improve"}`: false,
+		`,"change":"Ask me each time.","change_fact":"Yes.","coach_tools":false,"after":["Take €60."]}`: true,
+		`,"change":"Ask me each time.","change_fact":"Yes.","coach_tools":false}`:                       true,
+		`,"change":"Ask me each time.","coach_tools":false}`:                                            false,
+		`,"change_fact":"Yes."}`: false,
+		`,"change":"Up to 50.","change_fact":"50, by yourself.","coach_tools":false}`: true,
+		`,"change":"Up to 50.","change_fact":"No, 60.","coach_tools":false}`:          false,
+		`,"after":["Take €60."]}`: false,
+		`,"change":"Ask me each time.","change_fact":"Yes.","coach_tools":false,"first_turn":true}`:   false,
+		`,"change":"Ask me each time.","change_fact":"Yes.","coach_tools":false,"go_on":true}`:        false,
+		`,"change":"Ask me each time.","change_fact":"Yes.","coach_tools":false,"change_in":"setup"}`: true,
+		`,"change":"Ask me each time.","change_fact":"Yes.","coach_tools":false,"change_in":"door"}`:  false,
+		`,"change_in":"improve"}`: false,
+		`,"change":"Now another.","change_fact":"Yes.","coach_tools":false,"another":true}`: true,
+		`,"another":true}`: false,
+		`,"change":"Now another.","change_fact":"Yes.","coach_tools":false,"another":true,"change_in":"improve"}`: false,
 	} {
 		if _, err := readSayPlan([]byte(start + plan)); (err == nil) != ok {
 			t.Errorf("%s: %v", plan, err)
 		}
 	}
-	at := sayPlan{Quick: "Not {shop-one}.", Change: "Look at {shop-one}.", After: []string{"And {shop-one}?"}}.at([]string{"https://one.example"}, "")
+	at := sayPlan{Quick: "Not {shop-one}.", Change: "Look at {shop-one}.", ChangeFact: "Mine is {shop-one}.", After: []string{"And {shop-one}?"}}.at([]string{"https://one.example"}, "")
 	if at.Quick != "Not https://one.example." {
 		t.Errorf("the second line is %q", at.Quick)
 	}
-	if at.Change != "Look at https://one.example." || at.After[0] != "And https://one.example?" {
+	if at.Change != "Look at https://one.example." || at.ChangeFact != "Mine is https://one.example." || at.After[0] != "And https://one.example?" {
 		t.Errorf("the shops' addresses don't stand in the change: %+v", at)
 	}
 }
@@ -1278,6 +1282,27 @@ func TestTheTranscriptKeepsWhatWasSaid(t *testing.T) {
 	// The log is public in CI: a chat is written to the private transcript alone.
 	if n, p := strings.Count(string(b), "writeChat("), strings.Count(string(b), "writeChat(private, "); n != p+1 || p != 4 {
 		t.Fatalf("%d uses of writeChat, %d to the private transcript", n-1, p)
+	}
+}
+
+// What was said above a card and what was said below it read otherwise, so the page has them as they stood: a line of the same
+// moment is above its card.
+func TestTheTranscriptHasEachCardWhereItStood(t *testing.T) {
+	th, err := threadOf([]byte(`{"messages":[
+		{"id":"r1.in","at":"2026-12-27T02:00:00.000Z","from":"owner","text":"Every weekday at 8, list them."},
+		{"id":"r1.2","at":"2026-12-27T02:00:05.000Z","from":"taf","text":"  "},
+		{"id":"r1.3","at":"2026-12-27T02:00:09.000Z","from":"taf","text":"Here it is."},
+		{"id":"r2.1","at":"2026-12-27T02:01:00.000Z","from":"taf","text":"I can't set the hour."}],
+		"components":[{"at":"2026-12-27T02:00:09.000Z","session":"s","run":"r1","seq":4,"component":{"type":"approval","title":"List them"}},
+		{"at":"2026-12-27T02:01:30.000Z","session":"s","run":"r2","seq":2,"component":{"type":"result","title":"Ready"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	writeChat(&out, th)
+	want := "  owner: Every weekday at 8, list them.\n  taf: Here it is.\n  card approval: List them\n  taf: I can't set the hour.\n  card result: Ready\n"
+	if out.String() != want {
+		t.Fatalf("got %q", out.String())
 	}
 }
 

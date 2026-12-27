@@ -31,7 +31,7 @@ var shopWords = []string{"{shop-one}", "{shop-two}", "{shop-three}"}
 
 // words are all that the plan has the person say, but what they stop and add in a hurry.
 func (p sayPlan) words() string {
-	return strings.Join(append(append([]string{p.Say, p.Fact}, p.Then...), append(append([]string{p.Change}, p.After...), p.Coach...)...), "\n")
+	return strings.Join(append(append([]string{p.Say, p.Fact}, p.Then...), append(append([]string{p.Change, p.ChangeFact}, p.After...), p.Coach...)...), "\n")
 }
 
 // named is how many shops the plan's words name, which must be the first ones.
@@ -80,6 +80,7 @@ func (p sayPlan) at(shops []string, payShop string) sayPlan {
 		return out
 	}
 	p.Say, p.Fact, p.Then, p.Coach = r.Replace(p.Say), r.Replace(p.Fact), each(p.Then), each(p.Coach)
+	p.ChangeFact = r.Replace(p.ChangeFact)
 	p.Change, p.After, p.Stops, p.Quick = r.Replace(p.Change), each(p.After), each(p.Stops), r.Replace(p.Quick)
 	return p
 }
