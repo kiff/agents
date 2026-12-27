@@ -761,7 +761,11 @@ func sayCoach(ctx context.Context, cloud *client, phone kiffDoer, out *redacting
 
 // coachPages says which versions of Coach's pages the account's Coach reads, and refuses one that isn't the version
 // tafs cloud holds: Coach's definition names them, a deploy leaves it as it was, and a chat on an old page says nothing
+<<<<<<< HEAD
 // of the new one. An answer with no page in it is refused too: Coach always has some.
+=======
+// of the new one. A tafs cloud that doesn't say them yet is told, and holds nothing up.
+>>>>>>> origin/main
 func coachPages(ctx context.Context, cloud *client, w io.Writer) error {
 	a, err := cloud.Do(ctx, http.MethodGet, "/v1/setup?pages=1", nil)
 	if err != nil {
@@ -783,7 +787,12 @@ func coachPages(ctx context.Context, cloud *client, w io.Writer) error {
 		return fmt.Errorf("Coach's pages: %w", err)
 	}
 	if len(at.Setup.Pages) == 0 {
+<<<<<<< HEAD
 		return errors.New("-say: tafs cloud names no page that Coach reads, so nothing was said to it")
+=======
+		fmt.Fprintln(w, "  Coach's pages: not known, tafs cloud doesn't say them")
+		return nil
+>>>>>>> origin/main
 	}
 	var reads, old []string
 	for _, p := range at.Setup.Pages {

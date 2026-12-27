@@ -1270,8 +1270,12 @@ func TestATryIsMadeOnTheNewestPages(t *testing.T) {
 			says: "Coach's pages: the-tafs@9 a-browser-taf@38\n", refused: "a-browser-taf@38, and tafs cloud has 41"},
 		{name: "one that tafs cloud has no more", answer: `{"setup":{"id":"c","pages":[{"name":"gone","version":"2"}]}}`,
 			says: "Coach's pages: gone@2\n", refused: "gone@2, and tafs cloud has none"},
+<<<<<<< HEAD
 		{name: "none named", answer: `{"setup":{"id":"c"}}`, refused: "names no page"},
 		{name: "none at all", answer: `{"setup":{"id":"c","pages":[]}}`, refused: "names no page"},
+=======
+		{name: "a tafs cloud that doesn't say them", answer: `{"setup":{"id":"c"}}`, says: "Coach's pages: not known"},
+>>>>>>> origin/main
 		{name: "unread", status: http.StatusServiceUnavailable, answer: `{"error":"try again"}`, refused: "Coach's pages"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
