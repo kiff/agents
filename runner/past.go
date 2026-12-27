@@ -565,7 +565,7 @@ func (p past) preface(ctx context.Context, tools []tool.Tool, today string) []mo
 }
 
 // today is a run's date line, and the agent's own hours after it: one line, so a run that goes on after a wait reads the
-// hours as they are then, and never the ones it began with beside them.
+// hours as they are then under SinceNote, with the date, and never the ones it began with under GoneNote.
 func (rn *Runner) today(ctx context.Context, r run.Run) string {
 	now := rn.now()
 	line := Today(now, r.Zone)

@@ -568,7 +568,7 @@ func TestAScheduledRunKnowsItsPersonsClock(t *testing.T) {
 }
 
 // A taf's hours are its schedules', told at every run, whoever started it: one asked "when do you work?" in its chat says the
-// hour that stands now. Moved while a run waits, the run goes on with the new one, and is told the old one nowhere.
+// hour that stands now. Moved while a run waits, the run goes on told the new one as what stands now. What it was first sent stays as it was.
 func TestARunIsToldItsAgentsHoursAsTheyAreNow(t *testing.T) {
 	f := newFixture(t, say("Mondays at nine."))
 	hours := "Your own timetable: nine."
