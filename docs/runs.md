@@ -1082,8 +1082,8 @@ What its person refused is kept as soon as the answers are read
 
 A RUNNING run that never paused, and whose lease ran out before any turn
 acted (a model turn, a look-up), sent nothing: its last safe step is its
-start. The sweep stores it PAUSED on an empty turn, with the same restarts (`run.ResumeWaits`,
-`run.MaxResumes`), and continuing restarts it from its input, what the
+start. The sweep stores it PAUSED on an empty turn, with the same restarts
+(`run.ResumeWaits`, `run.MaxResumes`), and continuing restarts it from its input, what the
 owner wrote meanwhile included, its cost and turns counted on from the
 run's (`agent.Continue`, the restart branch). Its input is recorded only
 if its first start never got to recording it. Past 3 restarts, the run
