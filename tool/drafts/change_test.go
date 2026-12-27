@@ -9,6 +9,7 @@ import (
 
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/show"
 )
 
 // A change of the refunds taf: one figure of its owner's moves, its look goes. KIFF's answer to it says what stays.
@@ -130,5 +131,34 @@ func TestAChangeIsOfItsOwnTaf(t *testing.T) {
 		if r, _ := tl.Call(changed(moved, rules), json.RawMessage(submitNotice)); r.IsError || len(*sent) != 1 || (*sent)[0]["change"] == nil {
 			t.Errorf("%s: %+v %v", name, r, *sent)
 		}
+	}
+}
+
+// What the owner is shown is what the draft is made from, through both tools: KIFF's list stands on the notice with what stays marked,
+// and the draft names the change and the rules it was read over, as the notice has them.
+func TestAChangeGoesFromItsNoticeToItsDraft(t *testing.T) {
+	tl, sent := kiffSays(t, stripe, 200, `{"rules":`+stands+`,"from":"before","stays":[{"each_call":true,"limits":[]}]}`)
+	shown, err := show.New().Asking(tl).Call(tool.WithTyped(context.Background(), func() string { return "never over a hundred a day, 100 euros" }),
+		json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","text":"Refunds, up to a figure a day.","change":`+strings.NewReplacer(`"most":10000`, `"amount":"100"`).Replace(moved)+`}`))
+	if err != nil || shown.IsError {
+		t.Fatalf("%+v %v", shown, err)
+	}
+	var card struct {
+		Rules  []json.RawMessage `json:"rules"`
+		Change json.RawMessage   `json:"change"`
+	}
+	if err := json.Unmarshal(shown.Component, &card); err != nil || len(card.Rules) != 1 || !strings.Contains(string(card.Rules[0]), `"stays":true`) {
+		t.Fatalf("the notice: %s %v", shown.Component, err)
+	}
+	next, again := kiffSays(t, stripe, 201, revised)
+	ctx := tool.WithNotice(context.Background(), func(context.Context) (tool.Notice, error) {
+		return tool.Notice{ID: "rules-1", Rules: card.Rules, Change: card.Change}, nil
+	})
+	if r, err := next.Call(ctx, json.RawMessage(submitNotice)); err != nil || r.IsError {
+		t.Fatalf("%+v %v", r, err)
+	}
+	asked, drafted := string((*sent)[0]["change"]), string((*again)[0]["change"])
+	if !strings.Contains(asked, `"most":10000`) || strings.Replace(drafted, `"from":"before",`, "", 1) != asked || drafted == asked {
+		t.Errorf("KIFF was asked for %s and then for %s", asked, drafted)
 	}
 }
