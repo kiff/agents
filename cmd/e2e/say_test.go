@@ -964,13 +964,37 @@ func TestAKeyIsGivenOnlyToTheConnectionTheCardShowed(t *testing.T) {
 		phone := &sayPhone{weeklyPhone: plain, keys: keys}
 		_, err := phone.ApproveConnect(context.Background(), "g", json.RawMessage(c.body))
 		var told bytes.Buffer
-		writeOnApps(&told, phone.onApps)
+		writeOnApps(&told, yesToAnApp, phone.onApps)
 		if said := strings.Contains(told.String(), "    This is test money."); said == c.fails {
 			t.Errorf("%s: the transcript of what they said yes to: %q", c.name, told.String())
 		}
 		if (err != nil) != c.fails || keys.given != c.given || plain.approved != c.approved {
 			t.Errorf("%s: given %d, approved %d, %v", c.name, keys.given, plain.approved, err)
 		}
+	}
+}
+
+// A run that stops at a connection it approves for nobody keeps what that one said, once, and as no yes: it's all there is to read.
+func TestAConnectionThisRunRefusesIsKeptInItsWords(t *testing.T) {
+	mail := testaccount.Grant{Text: "Sends a message through Outlook.\nThe taf sets only body and subject."}
+	mail.Request.Kind = "connector"
+	p := &sayPhone{weeklyPhone: &plainPhone{}, keys: &fakeKeys{grant: mail}}
+	if _, _, err := p.Grant(context.Background(), "g"); err == nil {
+		t.Fatal("a mailbox was taken for the run's own")
+	}
+	if _, err := p.ApproveConnect(context.Background(), "g", json.RawMessage(`{}`)); err == nil {
+		t.Fatal("a mailbox was approved")
+	}
+	var page strings.Builder
+	writeOnApps(&page, yesToAnApp, p.onApps)
+	writeOnApps(&page, notApproved, p.refused)
+	if want := "  a connection asked for, and never approved by this run:\n    Sends a message through Outlook.\n    The taf sets only body and subject.\n"; page.String() != want {
+		t.Errorf("the page has %q, want %q", page.String(), want)
+	}
+	ours := sandbox(payment("amount"))
+	ours.Text = "Stripe, in test mode."
+	if err := p.takes(ours); err != nil || len(p.refused) != 1 {
+		t.Errorf("the run's own connection: %v, kept as refused: %q", err, p.refused)
 	}
 }
 

@@ -859,6 +859,7 @@ func TestWhoAloneGetsAMessageIsFixedOnTheConnection(t *testing.T) {
 	for _, want := range []string{
 		"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at that address",
 		"every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments",
+		"nothing then goes to anybody else, and the approval says so where it can.",
 		"An owner who didn't say that isn't asked about it.",
 		"A limit on what a write touches or who it reaches (one sheet, one column, one folder, one address) is fixed only on a path you read",
 	} {

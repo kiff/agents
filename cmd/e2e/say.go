@@ -329,6 +329,8 @@ type sayPhone struct {
 	tools  []weeklyTool
 	// onApps is what each connection said to its person as they gave it their yes, in order.
 	onApps []string
+	// refused is what each connection said that this run approves for nobody (takes).
+	refused []string
 	// onCard is the connection of the card in hand, where it has one.
 	onCard testaccount.Grant
 	// there are the connections the account had when the run started, ended ones included.
@@ -410,6 +412,9 @@ func (p *sayPhone) ApproveConnect(ctx context.Context, grant string, body json.R
 	return "connected", nil
 }
 
+// What the private page says above a connection's words.
+const yesToAnApp, notApproved = "their yes to an app was on", "a connection asked for, and never approved by this run"
+
 // gave keeps the words of a connection whose yes went through.
 func (p *sayPhone) gave(g testaccount.Grant) {
 	if g.Text != "" && !slices.Contains(p.onApps, g.Text) {
@@ -417,10 +422,10 @@ func (p *sayPhone) gave(g testaccount.Grant) {
 	}
 }
 
-// writeOnApps prints them.
-func writeOnApps(w io.Writer, texts []string) {
+// writeOnApps prints them, under what became of them.
+func writeOnApps(w io.Writer, what string, texts []string) {
 	for _, t := range texts {
-		fmt.Fprintf(w, "  their yes to an app was on:\n    %s\n", strings.ReplaceAll(strings.TrimSpace(t), "\n", "\n    "))
+		fmt.Fprintf(w, "  %s:\n    %s\n", what, strings.ReplaceAll(strings.TrimSpace(t), "\n", "\n    "))
 	}
 }
 
@@ -955,7 +960,8 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	fmt.Fprintln(private, "the chat with Coach:")
 	writeChat(private, r.Chat)
 	fmt.Fprintf(private, "tools: %s\n", strings.Join(toolNames(phone.tools), ", "))
-	writeOnApps(private, phone.onApps)
+	writeOnApps(private, yesToAnApp, phone.onApps)
+	writeOnApps(private, notApproved, phone.refused)
 	if r.Late > 0 {
 		fmt.Fprintf(stdout, "  a card's button came late: the chat was read %d more time(s) for it\n", r.Late)
 	}
@@ -1093,7 +1099,8 @@ func sayChange(ctx context.Context, t *test, plan sayPlan, r *weeklyResult, chat
 		c.Turns, float64(c.Spent)/1e6, len(c.Approvals), len(phone.signed)-signed, len(c.TurnedDown))
 	writeTook(stdout, "the person, for the change", phone.took().since(took))
 	writeChat(private, c.Chat)
-	writeOnApps(private, phone.onApps[onApps:])
+	writeOnApps(private, yesToAnApp, phone.onApps[onApps:])
+	writeOnApps(private, notApproved, phone.refused)
 	for _, why := range c.TurnedDown {
 		fmt.Fprintf(private, "a card failed at the tap: %s\n", why)
 	}

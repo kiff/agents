@@ -122,7 +122,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"So with amount_argument, unit_lookup's argument and every fixed_arguments and arguments path: each is copied from what you read, never named from memory. " +
 			"Read before you fix: before a fixed_arguments or arguments path goes in a request, read that operation's fields (catalog {grant, tool} in full, or the vendor's describing tool); never leave out a limit the owner agreed because you didn't read them. " +
 			"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at that address, and every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments: " +
-			"nothing then goes to anybody else, and the approval says so. An owner who didn't say that isn't asked about it. " +
+			"nothing then goes to anybody else, and the approval says so where it can. An owner who didn't say that isn't asked about it. " +
 			"A limit on what a write touches or who it reaches (one sheet, one column, one folder, one address) is fixed only on a path you read; one you can't fix is said in the rules notice as \"in its instructions\", never as kept by the connection or the Card. " +
 			"unit_lookup {tool, argument, path} names, for a tool that moves money, the read that says its unit: " +
 			"the read's name (not its vendor tool), its argument that takes the same id, and where the unit is in its answer; KIFF refuses a call in another unit than the Card's. " +

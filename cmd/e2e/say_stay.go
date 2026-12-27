@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -18,14 +19,15 @@ import (
 const (
 	// stayMost is the longest a chat is watched after the yes, and stayQuiet how long nothing has to move before it's over.
 	stayMost, stayQuiet = 8 * time.Minute, 2 * time.Minute
-	// stayEvery is short, since a word that came with the run's end, between two reads, isn't counted as one that came after.
-	stayEvery = 2 * time.Second
+	stayEvery           = 2 * time.Second
 )
 
 // selfRun is one run that a taf's own schedule began, as tafs cloud lists them (GET /v1/tafs/{id}/runs).
 type selfRun struct {
 	Session string `json:"session"`
 	Status  string `json:"status"`
+	// Answered is when the taf wrote the last of its answer, by its own chat: the run's end, which the list doesn't say.
+	Answered string `json:"-"`
 }
 
 // ended is whether nothing more comes of it by itself.
@@ -33,20 +35,55 @@ func (r selfRun) ended() bool {
 	return slices.Contains([]string{"COMPLETED", "ERROR", "CANCELLED"}, r.Status)
 }
 
-// tafRuns is what the taf's own schedule has begun so far.
+// tafRuns is what the taf's own schedule has begun so far, each that came to its end with when it answered.
 func tafRuns(cloud *client, taf string) func(context.Context) ([]selfRun, error) {
-	return func(ctx context.Context) ([]selfRun, error) {
-		a, err := cloud.Do(ctx, http.MethodGet, "/v1/tafs/"+url.PathEscape(taf)+"/runs", nil)
+	read := func(ctx context.Context, path string) ([]byte, error) {
+		a, err := cloud.Do(ctx, http.MethodGet, "/v1/tafs/"+url.PathEscape(taf)+path, nil)
 		if err != nil {
 			return nil, err
 		}
-		if err := a.Err(); err != nil {
+		return []byte(a.Raw), a.Err()
+	}
+	answered := map[string]string{} // by the run's session, so that a run's end is read once
+	return func(ctx context.Context) ([]selfRun, error) {
+		raw, err := read(ctx, "/runs")
+		if err != nil {
 			return nil, err
 		}
 		var got struct {
 			Runs []selfRun `json:"runs"`
 		}
-		return got.Runs, json.Unmarshal([]byte(a.Raw), &got)
+		if err := json.Unmarshal(raw, &got); err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(got.Runs, func(r selfRun) bool { return r.Status == "COMPLETED" && answered[r.Session] == "" }) {
+			// The whole chat: a job's run is in it, and has no chat of its own to ask for.
+			if raw, err = read(ctx, "/conversation"); err != nil {
+				return nil, err
+			}
+			var chat struct {
+				Messages []struct {
+					Session string `json:"session"`
+					At      string `json:"at"`
+					From    string `json:"from"`
+					Text    string `json:"text"`
+				} `json:"messages"`
+			}
+			if err := json.Unmarshal(raw, &chat); err != nil {
+				return nil, fmt.Errorf("the taf's chat: %w", err)
+			}
+			for _, m := range chat.Messages {
+				if m.From != "owner" && strings.TrimSpace(m.Text) != "" {
+					answered[m.Session] = m.At
+				}
+			}
+		}
+		for i, r := range got.Runs {
+			if r.Status == "COMPLETED" {
+				got.Runs[i].Answered = answered[r.Session]
+			}
+		}
+		return got.Runs, nil
 	}
 }
 
@@ -64,12 +101,11 @@ func worksAtSetup(cards []weeklyThreadCard) bool {
 // sayStay watches Coach's chat from the hand-over, said messages in, until nothing has moved for stayQuiet: no run at work, no
 // new one, Coach silent. Where the card said that the taf works at once, it also waits for that run. A taf that ran when its
 // card said nothing of it, didn't when the card did, ran more than once, didn't come to its end, or ended with no word from
-// Coach after it fails the run.
+// Coach after it fails the run. What came after is told by the two times: a quick run's word may stand there at the first look.
 func sayStay(ctx context.Context, chat weeklyChat, session string, said int, works bool, runs func(context.Context) ([]selfRun, error), wait func(context.Context) error, log, private io.Writer) error {
 	var th weeklyThread
 	var began []selfRun
 	seen, quiet, over := "", 0, false
-	atEnd := -1 // how many messages the chat had as its first run was seen to have ended
 	for read := 0; read <= int(stayMost/stayEvery) && !over; read++ {
 		if read > 0 {
 			if err := wait(ctx); err != nil {
@@ -82,9 +118,6 @@ func sayStay(ctx context.Context, chat weeklyChat, session string, said int, wor
 		}
 		if th, err = chat.Thread(ctx, session); err != nil {
 			return fmt.Errorf("reading Coach's chat after the yes: %w", err)
-		}
-		if atEnd < 0 && len(began) > 0 && began[0].ended() {
-			atEnd = len(th.Said)
 		}
 		now := fmt.Sprint(began, len(th.Said), len(th.Cards))
 		if now != seen || th.Working || slices.ContainsFunc(began, func(r selfRun) bool { return !r.ended() }) || works && len(began) == 0 {
@@ -101,7 +134,12 @@ func sayStay(ctx context.Context, chat weeklyChat, session string, said int, wor
 		}
 		fmt.Fprintf(log, " %s", r.Status)
 	}
-	after := th.Said[min(said, len(th.Said)):]
+	// since is the first message written after the first run's end, and what's shown begins there or at the hand-over.
+	since := len(th.Said)
+	if len(began) > 0 && began[0].Answered != "" {
+		since = above(th.At, began[0].Answered)
+	}
+	after := th.Said[min(said, since):]
 	fmt.Fprintf(log, "; Coach's chat has %d more message(s)\n", len(after))
 	fmt.Fprintln(private, "after the yes, in the same chat:")
 	for _, l := range after {
@@ -121,7 +159,9 @@ func sayStay(ctx context.Context, chat weeklyChat, session string, said int, wor
 		return errors.New("the taf's card says that it works once as soon as it's set up, and it ran more than once")
 	case len(began) == 1 && began[0].Status != "COMPLETED":
 		return fmt.Errorf("the taf's first run ended %s", began[0].Status)
-	case len(began) == 1 && !slices.ContainsFunc(th.Said[min(atEnd, len(th.Said)):], func(l weeklyLine) bool { return l.From != "owner" }):
+	case len(began) == 1 && began[0].Answered == "":
+		return errors.New("the taf's first run ended, and its own chat has no answer of it")
+	case len(began) == 1 && !slices.ContainsFunc(th.Said[since:], func(l weeklyLine) bool { return l.From != "owner" }):
 		return errors.New("the taf's first run ended, and Coach's chat had no word of it")
 	}
 	return nil
