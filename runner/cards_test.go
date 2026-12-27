@@ -192,7 +192,7 @@ func TestAMessageRightAfterAYesIsReadOnceItsTafIsHandedOver(t *testing.T) {
 		"made": `{"taf_id":"taf_1"}`, "refused": `{"failed":"Stripe didn't answer."}`, "no answer": "",
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, use("s1", "show", approval), say("It's on the card."), use("s2", "show", result), say("Setting it up."), say("Now, your invoices."))
+			f := newFixture(t, use("s1", "show", approval), say("It's on the card."), use("s2", "show", result), say("Now, your invoices."))
 			f.extra = append(f.extra, show.New())
 			r := f.start(server.Start{Input: "Take notes of my meetings."})
 			got, err := f.r.Execute(ctx, "t1", r.ID, nil)
@@ -228,7 +228,7 @@ func TestAMessageRightAfterAYesIsReadOnceItsTafIsHandedOver(t *testing.T) {
 			} else {
 				answers(show.Component{Type: "result", ID: "result-1", Taf: &show.Taf{Agent: "notes", Draft: "drf_7"}}, answer)
 			}
-			if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed || !slices.Equal(got.Taken(), []string{next}) || got.Turns != 5 {
+			if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed || !slices.Equal(got.Taken(), []string{next}) || got.Turns != 4 {
 				t.Fatalf("after the hand-over: %s in %d turns, taken %q, %v; want the message read with its answer", got.Status, got.Turns, got.Taken(), err)
 			}
 		})

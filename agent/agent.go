@@ -1506,7 +1506,7 @@ func (a Agent) steer(ctx context.Context, rec *session.Recording, msgs *[]model.
 // pause stops the run in turn, whose calls returned results: a requirement
 // for each held one, the others' results kept with the turn. If the caps
 // allow, the agent first gets one turn to say what it waits for, offered its
-// tools but forbidden to call them.
+// tools but forbidden to call them: none where a service answers all of it.
 func (a Agent) pause(ctx context.Context, rec *session.Recording, msgs []model.Message, out Outcome, turn run.Turn, results []ToolResultBody, count string, specs []model.ToolSpec, emit func(Event)) (Outcome, []model.Message, error) {
 	turn.Results = nil
 	turn.Before = before(msgs, a.history)
@@ -1519,7 +1519,12 @@ func (a Agent) pause(ctx context.Context, rec *session.Recording, msgs []model.M
 		blocks = append(blocks, model.Block{Kind: model.Text, Text: count})
 	}
 	msgs = append(msgs, model.Message{Role: model.User, Blocks: blocks})
-	if a.capped(out) != "" {
+	// A card that a service answers has nobody to tell: its answer comes by itself, and a turn here would hold it up and
+	// leave a line in the chat that says it waits.
+	toTell := slices.ContainsFunc(out.Requirements, func(q run.Requirement) bool {
+		return !q.Card() || !slices.Contains(show.ByService, cardType(q.Input))
+	})
+	if !toTell || a.capped(out) != "" {
 		return out, msgs, nil
 	}
 	// The turn that says what it waits for is told so; the results the run
@@ -1584,7 +1589,7 @@ func (a Agent) waitsOn(turn *run.Turn, results []ToolResultBody, out *Outcome) (
 					if isLoopCard(r.Component) {
 						input = r.Component
 					}
-					wait, reply := run.CardWait, isReply(r.Component)
+					wait, reply := run.CardWait, cardType(r.Component) == show.AskOwner
 					if reply {
 						wait = run.ReplyWait
 					}

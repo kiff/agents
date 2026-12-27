@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -106,7 +107,7 @@ func TestWhatWasApprovedIsHandedOverBeforeTheNextMessage(t *testing.T) {
 			m := &script{replies: []model.Reply{
 				use("c1", "show", approvalCard), say("Waiting for your yes."),
 				use("c2", "show", stepsCard),
-				use("c3", "show", resultCard), say("Setting it up."),
+				use("c3", "show", resultCard),
 				say("Set up, and which Thursday one?"),
 			}}
 			said := &writes{}
@@ -114,17 +115,58 @@ func TestWhatWasApprovedIsHandedOverBeforeTheNextMessage(t *testing.T) {
 			stored, s := paused(t, store, rec, a)
 			said.waiting = []string{"and my two Thursday ones?"}
 			out, stored := answers(t, store, rec, a, stored, s, `{"answer":"approved","words":"Approved"}`)
-			if out.Stop != agent.Paused || len(m.reqs) != 5 || len(said.waiting) != 1 {
+			if out.Stop != agent.Paused || len(m.reqs) != 4 || len(said.waiting) != 1 {
 				t.Fatalf("after the yes: %+v, %d turns, waiting %v; want the hand-over shown and the message where it was", out, len(m.reqs), said.waiting)
 			}
-			for n := 2; n < 5; n++ {
+			for n := 2; n < 4; n++ {
 				if read(m, n, "and my two Thursday ones?") {
 					t.Fatalf("turn %d read the next message before the hand-over", n+1)
 				}
 			}
 			out, _ = answers(t, store, rec, a, stored, s, ended)
-			if out.Stop != agent.Answered || !read(m, 5, "and my two Thursday ones?") || len(said.waiting) != 0 {
+			if out.Stop != agent.Answered || !read(m, 4, "and my two Thursday ones?") || len(said.waiting) != 0 {
 				t.Fatalf("after the hand-over: %+v, still waiting %v; want the message read at once", out, said.waiting)
+			}
+		})
+	}
+}
+
+// A card that a service answers is told to nobody: no turn of the model goes to what the run waits for, and no line says it.
+// One that the owner answers beside it is told, as always.
+func TestAWaitThatAServiceEndsIsToldToNobody(t *testing.T) {
+	yes := []model.Message{
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Set it up."}}},
+		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c1", Tool: "show", Input: []byte(approvalCard)}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Result: `{"answer":"approved","words":"Approved"}`}}},
+	}
+	const question = `{"type":"confirm","id":"when","text":"Mondays?","options":[{"value":"y","label":"Yes"},{"value":"n","label":"No"}]}`
+	for name, c := range map[string]struct {
+		cards []string
+		says  string
+	}{
+		"the hand-over alone":        {[]string{resultCard}, ""},
+		"a question of the owner's":  {[]string{question}, "I'm waiting for you."},
+		"the two of them, in a turn": {[]string{resultCard, question}, "I'm waiting for you."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var shown model.Reply
+			for i, card := range c.cards {
+				u := use(fmt.Sprintf("s%d", i), "show", card)
+				u.Blocks = append(shown.Blocks, u.Blocks...)
+				shown = u
+			}
+			m := &script{replies: []model.Reply{shown, say("I'm waiting for you.")}}
+			_, r := start(t, session.KindChat)
+			out, _, err := agent.Run(member(), newAgent(m, show.New()), r, yes, "Go on.", nil)
+			if err != nil || out.Stop != agent.Paused || len(out.Requirements) != len(c.cards) {
+				t.Fatalf("%+v, %v; want it to wait for each card", out, err)
+			}
+			turns := 1
+			if c.says != "" {
+				turns = 2
+			}
+			if out.Text != c.says || len(m.reqs) != turns {
+				t.Errorf("said %q in %d turns; want %q in %d", out.Text, len(m.reqs), c.says, turns)
 			}
 		})
 	}
