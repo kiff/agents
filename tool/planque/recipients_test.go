@@ -57,6 +57,7 @@ func TestAnAddressIsThePersonsOnlyInTheirOwnWords(t *testing.T) {
 		"typed":                             {"mail it to ana@home.example, please", "", me, []string{"ana@home.example"}},
 		"typed at the end":                  {"Send it to ana@home.example.", "", me, []string{"ana@home.example"}},
 		"typed in other capitals":           {"to Ana@Home.example", "", me, []string{"ana@home.example"}},
+		"fixed in other capitals":           {"to ana@home.example", "", `{"to":"Ana@Home.example"}`, []string{"Ana@Home.example"}},
 		"quoted, and between stars":         {"to 'ana@home.example' or *ana@home.example*", "", me, []string{"ana@home.example"}},
 		"in Japanese, with no spaces":       {"宛先はana@home.exampleです。", "", me, []string{"ana@home.example"}},
 		"in Korean, with its ending":        {"ana@home.example으로 보내 주세요", "", me, []string{"ana@home.example"}},
