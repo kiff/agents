@@ -83,6 +83,7 @@
   "tools[].unit_lookup.tool"
  ],
  "POST /v1/accounts/{tenant}/grants/{id}/tools": [
+  "person_wrote",
   "profile",
   "profile.fields",
   "profile.v",
