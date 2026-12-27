@@ -441,8 +441,6 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	access := kiff.Accessor(agents, keys, runHTTP(withdrawTimeout), f.kiffAPI, nil)
 	f.api.Access = access
 	rn.Access = access
-	// What a taf's Card still lets it do, for Coach, whose new version of it changed what it's told and not its Card.
-	f.api.CardsOf = kiff.CardReader(agents, keys, runHTTP(withdrawTimeout))
 	// What a run's requester may do now, for a service about to act for them.
 	f.api.AccessNow = kiff.FreshAccessor(agents, keys, runHTTP(withdrawTimeout), f.kiffAPI)
 	// A member's run grant, the person KIFF signed it for: taken

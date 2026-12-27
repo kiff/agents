@@ -1590,7 +1590,6 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 	answered.AnsweredBy = body.AnsweredBy
 	if shown.Type == "result" {
 		answered.Plan = s.planLeft(ctx, c.Tenant, rn)
-		answered.Card = s.cardLeft(ctx, c.Tenant, rn, show.ToldAlone(shown, answered))
 	}
 	result, _ := json.Marshal(answered)
 	next, err := run.AnswerCard(ctx, s.Runs, c.Tenant, rn.ID, card.CallID, result, s.now())
@@ -1607,22 +1606,6 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.goOn(w, r, c, next, body.Background)
-}
-
-// cardLeft is what the Card of taf, an agent in KIFF, still lets it do, for rn, which changed its instructions alone; "" for no
-// taf. One that couldn't be read is said so: the result is answered all the same.
-func (s *Server) cardLeft(ctx context.Context, tenant string, rn run.Run, taf string) string {
-	if taf == "" || s.CardsOf == nil {
-		return ""
-	}
-	says, err := s.CardsOf(ctx, tenant, rn.Agent, taf)
-	if err != nil {
-		if s.Log != nil {
-			s.Log.WarnContext(ctx, "a changed taf's Card not read", "run", rn.ID, logsafe.Attr(err))
-		}
-		says = ""
-	}
-	return show.StillAllows(taf, says)
 }
 
 // planLeft says which steps of the plan shown last in rn's chat aren't finished (show.Unfinished). A chat that can't be read

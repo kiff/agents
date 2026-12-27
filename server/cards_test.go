@@ -1,9 +1,7 @@
 package server_test
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -221,56 +219,6 @@ func TestAResultsAnswerSaysWhichStepsOfThePlanAreOpen(t *testing.T) {
 		if err := json.Unmarshal(got.Requirements[1].Result, &said); err != nil || said.Plan != c.want || said.Words != "Refunds is set up" {
 			t.Errorf("%s: %s", c.name, got.Requirements[1].Result)
 		}
-	}
-}
-
-// A version that changes what a taf is told and not its Card is answered with what the Card still lets the taf do, in KIFF's
-// words, asked for by the taf's own agent: instructions guide a taf, and its Card alone stops it. A Card that couldn't be read
-// is said so, and never as one that lets nothing through; the version is answered all the same.
-func TestAVersionToldAloneIsAnsweredWithWhatItsCardStillAllows(t *testing.T) {
-	const says = "Agent agt_refunds's Cards.\n- GetCharges: runs."
-	result := func(rest string) string {
-		return `{"type":"result","id":"done","taf":{"agent":"agt_refunds","name":"Refunds","improves":"taf_9","note":"It no longer looks charges up"` + rest + `},"text":"Ready to try."}`
-	}
-	const told, made = `,"notes":"Refund only the charge I name."`, `{"version":13}`
-	for _, c := range []struct {
-		name, card, answer string
-		says               string
-		err                error
-		asked              bool
-		want               string
-	}{
-		{"instructions alone", result(told), made, says, nil, true, says},
-		{"its job's own instructions", result(`,"how":"Refund the charge named."`), made, says, nil, true, says},
-		{"its Card not read", result(told), made, "", errors.New("no answer"), true, "couldn't be read"},
-		{"its Card revised too", result(told + `,"draft":"drf_7"`), made, says, nil, false, ""},
-		{"an hour alone", result(`,"cron":"0 9 * * 1-5"`), made, says, nil, false, ""},
-		{"no version made", result(told), `{"failed":"KIFF didn't answer"}`, says, nil, false, ""},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newRunFixture(t)
-			f.putAgent("t1", "payouts")
-			asked := false
-			f.server.CardsOf = func(_ context.Context, tenant, agent, other string) (string, error) {
-				asked = tenant == "t1" && agent == "payouts" && other == "agt_refunds"
-				return c.says, c.err
-			}
-			r := f.waitingOnCard()
-			got, _ := f.runs.Get(ctx, "t1", r.ID)
-			if _, err := run.Change(ctx, f.runs, got, now, func(n *run.Run) error {
-				n.Requirements = append(n.Requirements, run.Requirement{CallID: "s2", Tool: "show", Input: json.RawMessage(c.card), Kind: run.KindCard, Expires: now.Add(run.CardWait)})
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			code, body := f.do("t1", "POST", "/agents/payouts/runs/"+r.ID+"/cards/done/answer", map[string]any{"answer": json.RawMessage(c.answer), "answered_by": "tafs cloud", "background": true})
-			f.want(202, code, body, c.name)
-			got, _ = f.runs.Get(ctx, "t1", r.ID)
-			var said show.Answered
-			if err := json.Unmarshal(got.Requirements[1].Result, &said); err != nil || asked != c.asked || !strings.Contains(said.Card, c.want) || (said.Card == "") != (c.want == "") {
-				t.Errorf("asked %v, said %q, %v; want %v and %q", asked, said.Card, err, c.asked, c.want)
-			}
-		})
 	}
 }
 

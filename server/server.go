@@ -120,9 +120,6 @@ type Server struct {
 	// AccessNow is Access asked afresh, nothing kept: GET a run's requester
 	// access answers from it. Nil: that route says KIFF wasn't asked.
 	AccessNow run.AccessFunc
-	// CardsOf is what the Cards of another agent of the account let it do now, in KIFF's words, asked with agent's own key
-	// (Coach's: KIFF answers no other). Nil: a new version's answer says nothing of them.
-	CardsOf func(ctx context.Context, tenant, agent, other string) (string, error)
 	// ResolveGrant asks the account who a run grant was signed for, for
 	// this agent: the person's KIFF subject. A grant KIFF doesn't vouch
 	// for is an error. Nil: grants aren't taken.
