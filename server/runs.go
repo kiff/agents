@@ -1570,12 +1570,8 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 	}
 	// The owner never answers in a service's place, nor a service in theirs:
 	// what the run and the Record say about who answered stays true.
-	if byService := slices.Contains(show.ByService, shown.Type); byService != service {
-		if byService {
-			s.fail(w, r, bad("a %s is answered by the service that hands the owner over (answered_by), not by the person", shown.Type))
-		} else {
-			s.fail(w, r, bad("a %s is answered by the person whose run it is (requester), not by a service", shown.Type))
-		}
+	if err := show.TakesFrom(shown, body.Answer, service); err != nil {
+		s.fail(w, r, bad("%s", err.Error()))
 		return
 	}
 	// A taf's question is answered from the chat it waits in, by the person
@@ -1591,7 +1587,7 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answered.AnsweredBy = body.AnsweredBy
-	if shown.Type == "result" {
+	if service {
 		answered.Plan = s.planLeft(ctx, c.Tenant, rn)
 	}
 	result, _ := json.Marshal(answered)

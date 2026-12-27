@@ -33,6 +33,10 @@ func heldTools(ctx context.Context, draft string) (names []string, known bool) {
 // the ones they do. A tool has more than one name, and planque gives one that's taken another: a name the taf doesn't have
 // finds no title for the card its owner reads, and no tool for its first look, which then says that the taf wasn't tried.
 func namesItsOwn(ctx context.Context, c Component) error {
+	said := c.Type
+	if c.Type == "approval" && c.Taf != nil {
+		c = c.whole()
+	}
 	if c.Type != "result" || c.Taf == nil || c.Taf.Improves != "" || c.Taf.Draft == "" {
 		return nil
 	}
@@ -57,8 +61,8 @@ func namesItsOwn(ctx context.Context, c Component) error {
 		return nil
 	}
 	if len(held) == 0 {
-		return fmt.Errorf("result %s names %s, and draft %s has no Card, so this taf has no tool: leave tools, taf.look and taf.check out", c.ID, strings.Join(not, ", "), c.Taf.Draft)
+		return fmt.Errorf("%s %s names %s, and draft %s has no Card, so this taf has no tool: leave tools, taf.look and taf.check out", said, c.ID, strings.Join(not, ", "), c.Taf.Draft)
 	}
-	return fmt.Errorf("result %s names %s, which the Cards of draft %s don't hold. The taf's tools, as KIFF names them, are %s. "+
-		"Show the result again with those names, in tools and in taf.look or taf.check", c.ID, strings.Join(not, ", "), c.Taf.Draft, strings.Join(held, ", "))
+	return fmt.Errorf("%s %s names %s, which the Cards of draft %s don't hold. The taf's tools, as KIFF names them, are %s. "+
+		"Show it again with those names, in tools and in taf.look or taf.check", said, c.ID, strings.Join(not, ", "), c.Taf.Draft, strings.Join(held, ", "))
 }
