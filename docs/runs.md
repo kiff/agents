@@ -373,6 +373,9 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   `run.SweptReason`) and its trigger, and nothing about the account, the taf
   or its input. Nothing else ends those runs, so this line is what the
   stuck-run alarm counts.
+- **A run taken up again is logged too.** Each one the sweep carries on gets
+  one Info line, `run restarted`, with the step it goes on from (`acting`,
+  `pause` or `start`), which restart it is and its trigger, and nothing more.
 - **Never twice.** Each gateway call goes with a `kiff_operation_id` of the
   run's own: a hash of the run and the model's call, or of the run and the
   model's own id when it names one (`run.OperationOf`). Before a turn's

@@ -46,6 +46,7 @@ func (g *mailbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ID     *int64 `json:"id"`
 		Method string `json:"method"`
 		Params struct {
+			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
 		} `json:"params"`
 	}
@@ -67,7 +68,7 @@ func (g *mailbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}}
 	case "tools/call":
 		g.mu.Lock()
-		call := string(msg.Params.Arguments)
+		call := msg.Params.Name + string(msg.Params.Arguments)
 		g.came = append(g.came, call)
 		meets, was := "", g.ended[call]
 		if was == nil && len(g.meets) > 0 {
@@ -309,7 +310,7 @@ func (g *mailbox) asked(to string) int {
 	defer g.mu.Unlock()
 	calls := map[string]bool{}
 	for _, c := range g.came {
-		if strings.Contains(c, `"`+to+`"`) {
+		if strings.HasPrefix(c, "move_mails") && strings.Contains(c, `"`+to+`"`) {
 			calls[c] = true
 		}
 	}
@@ -322,6 +323,7 @@ func TestWhatWasRefusedIsntSentAgainByARestart(t *testing.T) {
 	archive := `{"to":"Archive"}`
 	both := use("c3", "move_mails", archive)
 	both.Blocks = append(both.Blocks, use("c4", "move_mails", `{"to":"Done"}`).Blocks...)
+	both.Blocks = append(both.Blocks, use("c5", "list_mails", archive).Blocks...) // another tool, with the same words
 	for _, c := range []struct {
 		what    string
 		meets   []string // once Archive is held and refused
@@ -331,7 +333,7 @@ func TestWhatWasRefusedIsntSentAgainByARestart(t *testing.T) {
 		{"in the turn that asks for it again", []string{"stop"}, []model.Reply{both, say("Moved.")}, "c3"},
 		{"in that turn, after another pause", []string{"hold", "", "stop"}, []model.Reply{use("c2", "move_mails", `{"to":"Later"}`), say("Waiting."), both, say("Moved.")}, "c3"},
 		{"before it acts again", []string{"stop"}, []model.Reply{use("c2", "list_mails", `{}`), use("c3", "move_mails", archive), say("Moved.")}, "c3"},
-		{"once it has acted again", []string{"", "stop"}, []model.Reply{use("c2", "move_mails", `{"to":"Done"}`), use("c5", "list_mails", `{}`), use("c3", "move_mails", archive), say("Moved.")}, "c3"},
+		{"once it has acted again", []string{"", "stop"}, []model.Reply{use("c2", "move_mails", `{"to":"Done"}`), use("c4", "list_mails", `{}`), use("c3", "move_mails", archive), say("Moved.")}, "c3"},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			f := newFixture(t, append([]model.Reply{use("c1", "move_mails", archive), say("Waiting.")}, c.replies...)...)
@@ -348,6 +350,13 @@ func TestWhatWasRefusedIsntSentAgainByARestart(t *testing.T) {
 			g.restarts(t, f, fresh, r.ID)
 			if got := f.readOf(r.ID, c.again); got != runner.NotAgain {
 				t.Errorf("asked for once more, it read %q", got)
+			}
+			if len(c.replies[len(c.replies)-2].Blocks) > 1 {
+				for _, other := range []string{"c4", "c5"} {
+					if got := f.readOf(r.ID, other); got != "moved 2" {
+						t.Errorf("%s, which nobody refused, read %q", other, got)
+					}
+				}
 			}
 			// Its first try, and the one that collected what its person said.
 			if n := g.asked("Archive"); asked != 1 || n != 2 {

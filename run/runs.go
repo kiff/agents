@@ -683,8 +683,11 @@ type Sweeper struct {
 	Usage func(ctx context.Context, r Run) error
 	// Log gets one Warn line, "run swept", for each run the sweep ends ERROR,
 	// with its reason's code (SweptReason) and its trigger: nothing else ends
-	// those runs, so this line is how a stuck run is seen and alarmed on. No
-	// tenant, taf or input goes in it. Nil: nothing is logged.
+	// those runs, so this line is how a stuck run is seen and alarmed on. One
+	// Info line, "run restarted", is for each it carries on (resume), with
+	// the step it goes on from ("acting", "pause" or "start"), which restart
+	// it is and its trigger. No tenant, taf or input goes in either. Nil:
+	// nothing is logged.
 	Log *slog.Logger
 }
 
@@ -927,13 +930,16 @@ func (sw Sweeper) resume(ctx context.Context, r Run, now time.Time) (bool, error
 	if err := sw.Hold(ctx, r); err != nil {
 		return false, err // still due: the next sweep tries again
 	}
-	_, err := Change(ctx, sw.Runs, r, now, func(n *Run) error {
+	from := "pause"
+	r, err := Change(ctx, sw.Runs, r, now, func(n *Run) error {
 		n.Status, n.Retries, n.Retry = Paused, 0, now.UTC().Add(ResumeWaits[n.Resumes])
 		n.Resumes++
 		switch {
 		case n.Acting != nil:
+			from = "acting"
 			n.Paused, n.Requirements = resumeOf(*n.Acting, now)
 		case n.Paused == nil:
+			from = "start"
 			n.Paused, n.Requirements = &Turn{}, nil
 		}
 		return nil
@@ -943,6 +949,9 @@ func (sw Sweeper) resume(ctx context.Context, r Run, now time.Time) (bool, error
 		return false, nil // it moved on meanwhile
 	case err != nil:
 		return false, err
+	}
+	if sw.Log != nil {
+		sw.Log.Info("run restarted", "from", from, "restart", r.Resumes, "trigger", string(r.Trigger))
 	}
 	return true, nil
 }
