@@ -266,3 +266,19 @@ func TestARunRefusedOnceGoesOnAfterARestart(t *testing.T) {
 		t.Fatalf("read %q", got)
 	}
 }
+
+// An outcome that comes after its tool was taken off the taf is still read: as it came, since nobody is left to say what it holds.
+func TestAnOutcomeIsReadOnceItsToolIsGone(t *testing.T) {
+	f := newFixture(t, use("c1", "move_mails", `{}`), say("Moving."), say("Moved."))
+	(&mailbox{meets: []string{"later"}}).connected(f)
+	r := f.start(server.Start{Input: "tidy up"})
+	f.goes(r.ID)
+	if _, err := run.AnswerWait(ctx, f.runs, "t1", r.ID, "c1", json.RawMessage(`{"moved":2}`), f.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Builder.Connect = func(context.Context, string, string, string, string) ([]tool.Tool, error) { return nil, nil }
+	f.goes(r.ID)
+	if got := f.readOf(r.ID, "c1"); got != `{"moved":2}` {
+		t.Fatalf("read %q", got)
+	}
+}
