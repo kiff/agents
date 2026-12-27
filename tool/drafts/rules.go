@@ -74,18 +74,15 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		if err := json.Unmarshal(raw, &rules[i]); err != nil || rules[i].EachCall == "" {
 			return refuse("rule %d of notice %q isn't in the shape KIFF writes Cards from. Show the notice again with each rule as {tool, each_call, limits?}, then submit it.", i+1, id)
 		}
-		if slices.ContainsFunc(slices.Collect(maps.Values(itemCardActions)), func(own []string) bool { return slices.Contains(own, rules[i].Tool) }) {
+		// One that stays was signed on a Card when such a list had one.
+		if !rules[i].Stays && slices.ContainsFunc(slices.Collect(maps.Values(itemCardActions)), func(own []string) bool { return slices.Contains(own, rules[i].Tool) }) {
 			return refuse("%s is the taf's own list, which needs no Card and so no rule. Show the notice again without it (rules [] when nothing else is left), then submit it.", rules[i].Tool)
 		}
 		sent[i] = agreedPart(raw)
 	}
-	l, ok := t.granted.(grantLister)
-	if !ok {
-		return refuse("planque can't say which tools this taf has.")
-	}
-	grants, err := l.AgentGrantTools(ctx, agent)
-	if err != nil {
-		return refuse("the taf's connections couldn't be read from planque. Submit it again in a moment.")
+	grants, no := t.grantsOf(ctx, agent)
+	if no != "" {
+		return refuse("%s", no)
 	}
 	actions, bare := actionsFor(rules, grants)
 	if len(bare) > 0 && n.Change == nil { // a rule that stays may be for an app that isn't connected now
@@ -112,14 +109,14 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	}
 	ask, conns := map[string]any{"agent_id": agent, "rules": sent, "actions": actions}, waiting{}
 	if n.Change != nil {
-		of, change, no := t.changing(ctx, n.Change)
-		if no != "" {
-			return refuse("%s", no)
+		c, err := readChange(n.Change)
+		if err != nil {
+			return tool.Result{}, err
 		}
-		if of != agent {
-			return refuse("notice %q is a change to agent %q, and this submits for %q.", id, of, agent)
+		if c.Agent != agent {
+			return refuse("notice %q is a change to agent %q, and this submits for %q.", id, c.Agent, agent)
 		}
-		ask = change
+		ask = c.ask(grants)
 	} else if conns = t.connections(ctx, agent, covered); len(conns.named) > 0 {
 		ask["connections"] = conns.named
 	}

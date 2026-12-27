@@ -32,7 +32,7 @@ func changed(change, rules string) context.Context {
 // with the rules it was read over.
 func TestKIFFIsAskedForTheChangeAlone(t *testing.T) {
 	const put = `[{"limits":[{"currency":"EUR","most":10000,"of":"sum(amount)","past":"refused","window":"calendar_day"}],"tool":"refund_charge"}]`
-	const actions = `[{"tool":"read_charge","on":"Stripe · Demo Shop","action":"read_charge_k3f9"},{"tool":"refund_charge","on":"Stripe · Demo Shop","action":"refund_charge_k3f9"}]`
+	const actions = `[{"tool":"refund_charge","on":"Stripe · Demo Shop","action":"refund_charge_k3f9"},{"tool":"read_charge","on":"Stripe · Demo Shop","action":"read_charge_k3f9"}]`
 	held := func(t *testing.T, sent map[string]json.RawMessage, from string) {
 		t.Helper()
 		var c struct {
@@ -126,7 +126,8 @@ func TestAChangeIsOfItsOwnTaf(t *testing.T) {
 	if r, _ := tl.Call(changed(strings.Replace(moved, `"refunds"`, `"deposits"`, 1), stands), json.RawMessage(submitNotice)); !r.IsError || len(*sent) != 0 {
 		t.Errorf("submitted for another taf: %+v", r)
 	}
-	for name, rules := range map[string]string{"none left": `[]`, "an app that's gone": `[{"tool":"add_row_9zzz","each_call":"runs","stays":true}]`} {
+	for name, rules := range map[string]string{"none left": `[]`, "an app that's gone": `[{"tool":"add_row_9zzz","each_call":"runs","stays":true}]`,
+		"its own list on an older Card": `[{"tool":"tafs_create_item","each_call":"runs","stays":true}]`} {
 		tl, sent := kiffSays(t, stripe, 201, revised)
 		if r, _ := tl.Call(changed(moved, rules), json.RawMessage(submitNotice)); r.IsError || len(*sent) != 1 || (*sent)[0]["change"] == nil {
 			t.Errorf("%s: %+v %v", name, r, *sent)
