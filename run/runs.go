@@ -913,14 +913,16 @@ func (sw Sweeper) redispatch(ctx context.Context, r Run, now time.Time) (bool, e
 }
 
 // resume carries on a RUNNING run whose invocation stopped: its recording
-// held, it is stored PAUSED on its acting turn (resumeOf), already
-// resolved, with its next look (Retry) ResumeWaits away. Its note says
-// it's retrying, and when. The sweep then continues it as any resolved
-// paused run, and continuing repeats the turn's calls that have no result
-// by their operation IDs. A run that stopped before any turn acted (a
-// model turn, a look-up) sent nothing: its last safe step is its start,
-// and it is stored PAUSED on an empty turn, which agent.Continue restarts
-// from the run's input, its cost counted on with the run's.
+// held, it is stored PAUSED on its last safe step, already resolved, with
+// its next look (Retry) ResumeWaits away. Its note says it's retrying, and
+// when. The sweep then continues it as any resolved paused run. That step is:
+//   - its acting turn (resumeOf): continuing repeats the turn's calls that
+//     have no result by their operation IDs;
+//   - with none since it went on from a pause, that pause: its answers are
+//     still on the run, and KIFF gives each held call's outcome again;
+//   - with neither, its start: nothing was sent, and it is stored on an
+//     empty turn, which agent.Continue restarts from the run's input, its
+//     cost counted on with the run's.
 func (sw Sweeper) resume(ctx context.Context, r Run, now time.Time) (bool, error) {
 	if err := sw.Hold(ctx, r); err != nil {
 		return false, err // still due: the next sweep tries again
@@ -928,11 +930,12 @@ func (sw Sweeper) resume(ctx context.Context, r Run, now time.Time) (bool, error
 	_, err := Change(ctx, sw.Runs, r, now, func(n *Run) error {
 		n.Status, n.Retries, n.Retry = Paused, 0, now.UTC().Add(ResumeWaits[n.Resumes])
 		n.Resumes++
-		if n.Acting == nil {
+		switch {
+		case n.Acting != nil:
+			n.Paused, n.Requirements = resumeOf(*n.Acting, now)
+		case n.Paused == nil:
 			n.Paused, n.Requirements = &Turn{}, nil
-			return nil
 		}
-		n.Paused, n.Requirements = resumeOf(*n.Acting, now)
 		return nil
 	})
 	switch {
@@ -983,17 +986,10 @@ func (r Run) WorkAt(now time.Time) Work {
 }
 
 // Retrying reports whether r is a crashed run waiting for its next restart:
-// paused on its acting turn by the sweep, not by a hold or a card.
+// paused by the sweep, which sets its next look, and not by a hold or a card
+// that still waits, which has none.
 func (r Run) Retrying() bool {
-	if r.Status != Paused || r.Resumes == 0 {
-		return false
-	}
-	for _, q := range r.Requirements {
-		if !q.Resume() {
-			return false
-		}
-	}
-	return true
+	return r.Status == Paused && r.Resumes > 0 && !r.Retry.IsZero()
 }
 
 // resumeOf is the paused turn and requirements a crashed run carries on

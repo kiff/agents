@@ -920,6 +920,8 @@ func splitCards(reqs []run.Requirement) (holds, cards, resumes []run.Requirement
 // operation ID: KIFF gives back its first outcome if it went out, and makes it
 // once if it didn't. Any other call is told it was cut off. With stop set (a
 // halted agent, or a member who may no longer use it), nothing is repeated.
+// Nor is a call the owner refused earlier in the run (Run.NotAgain): the run
+// hadn't sent it, so KIFF would take it as a new one.
 func (rn *Runner) resumed(ctx context.Context, a agent.Agent, r run.Run, resumes []run.Requirement, stop bool) ([]agent.ToolResultBody, error) {
 	gateway := map[string]bool{}
 	for _, t := range a.Tools {
@@ -929,6 +931,8 @@ func (rn *Runner) resumed(ctx context.Context, a agent.Agent, r run.Run, resumes
 	var ask []run.Requirement
 	for _, q := range resumes {
 		switch {
+		case refusedBefore(r.NotAgain, q.Tool, q.Input):
+			out = append(out, agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: NotAgain, IsError: true}})
 		case !gateway[q.Tool]:
 			out = append(out, agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: CutOff, IsError: true}})
 		case stop:
@@ -1224,7 +1228,9 @@ type execution struct {
 	// (stop), so the caller sends them on.
 	unread []int
 	// notAgain are the run's calls the owner didn't approve, this pause's
-	// included: stored on the run when it stops, so they hold for all of it.
+	// included: stored with whatever the run next saves (save), so a step
+	// that takes the place of the pause they were answered in keeps them,
+	// and they hold for all of it.
 	// lapsedNextRun: the lapsed question waited until its schedule's next
 	// run (run.Requirement.UntilNextRun), so the stop says so.
 	lapsedNextRun bool
@@ -1434,7 +1440,8 @@ func (x *execution) save(ctx context.Context, change func(*run.Run) error) (run.
 		return r, run.ErrLeaseLost
 	}
 	// The first skill the run took up rides on whatever this save stores,
-	// once: a run that took one up ends with it whichever way it stops.
+	// once: a run that took one up ends with it whichever way it stops. So do
+	// the calls the owner didn't approve.
 	first := x.tookFirst()
 	return run.Save(ctx, x.rn.Runs, r, x.rn.now(), func(n *run.Run) error {
 		if err := change(n); err != nil {
@@ -1442,6 +1449,9 @@ func (x *execution) save(ctx context.Context, change func(*run.Run) error) (run.
 		}
 		if n.FirstSkill == "" {
 			n.FirstSkill = first
+		}
+		if x.notAgain != nil {
+			n.NotAgain = x.notAgain
 		}
 		return nil
 	})
@@ -1554,9 +1564,6 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 			if t := out.Count(); t != nil {
 				n.Tally = t // counted on from the run's start, so it replaces
 			}
-			if x.notAgain != nil {
-				n.NotAgain = x.notAgain
-			}
 			return nil
 		})
 		if err == nil {
@@ -1580,9 +1587,6 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 		n.Refused, n.Declined = n.Refused+out.Refused, n.Declined+out.Declined
 		if t := out.Count(); t != nil {
 			n.Tally = t // counted on from the run's start, so it replaces
-		}
-		if x.notAgain != nil {
-			n.NotAgain = x.notAgain
 		}
 		switch {
 		case runErr != nil:

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,10 +23,13 @@ import (
 // mailbox is KIFF's gateway with a look and an act. meets is what its calls meet, one after the other: "hold" holds one for its
 // person, "no" says that they refused it, "stop" takes it and never comes back, "lost" says that its answer was lost, "later" says
 // that its outcome comes as an event, and anything else, or a call past the last, gets answer. A call repeated by its operation ID
-// is one more: KIFF answers it once its person said yes, or for a run that was restarted.
+// is one more: KIFF answers it once its person said yes, or for a run that was restarted, and gives the same outcome once it has
+// one (ended). came is each call as it came: its input, with that ID, which makes it one call however often it comes.
 type mailbox struct {
 	mu     sync.Mutex
 	meets  []string
+	came   []string
+	ended  map[string]any
 	answer map[string]any
 	inFlow chan struct{}
 	gone   chan struct{}
@@ -39,6 +43,9 @@ func (g *mailbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var msg struct {
 		ID     *int64 `json:"id"`
 		Method string `json:"method"`
+		Params struct {
+			Arguments json.RawMessage `json:"arguments"`
+		} `json:"params"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&msg)
 	if msg.ID == nil {
@@ -58,31 +65,43 @@ func (g *mailbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}}
 	case "tools/call":
 		g.mu.Lock()
-		meets := ""
-		if len(g.meets) > 0 {
+		call := string(msg.Params.Arguments)
+		g.came = append(g.came, call)
+		meets, was := "", g.ended[call]
+		if was == nil && len(g.meets) > 0 {
 			meets, g.meets = g.meets[0], g.meets[1:]
 		}
 		g.mu.Unlock()
-		switch meets {
-		case "hold":
+		switch {
+		case was != nil:
+			result = was
+		case meets == "hold":
 			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "Held."}}, "isError": true,
 				"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "held", "operation_id": "op-1", "exception_id": "exc_1", "sent": "no", "retry": "same_call"}}}
-		case "no":
+		case meets == "no":
 			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "The owner refused it."}}, "isError": true,
 				"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "refused", "sent": "no", "retry": "new_call"}}}
-		case "lost":
+		case meets == "lost":
 			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "Its response was lost."}}, "isError": true,
 				"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "unknown", "invocation": "tc-1", "retry": "none"}}}
-		case "later":
+		case meets == "later":
 			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": `{"id":"mv_1"}`}},
 				"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "forwarded", "sent": "yes", "retry": "none",
 					"wait": map[string]any{"grant": "grt_mail", "event": "MAILS_MOVED", "key": "mv_1", "timeout_s": 900, "words": "It says when they moved."}}}}
-		case "stop":
-			close(g.inFlow)
+		case meets == "stop":
+			g.inFlow <- struct{}{}
 			<-g.gone
 			return
 		default:
 			result = g.answer
+		}
+		if meets == "" || meets == "no" {
+			g.mu.Lock()
+			if g.ended == nil {
+				g.ended = map[string]any{}
+			}
+			g.ended[call] = result
+			g.mu.Unlock()
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -253,8 +272,7 @@ func TestAnAnswerReadsTheSameWhateverWayItComes(t *testing.T) {
 func TestARunRefusedOnceGoesOnAfterARestart(t *testing.T) {
 	f := newFixture(t, use("c1", "move_mails", `{"to":"Archive"}`), say("Waiting."),
 		use("c2", "move_mails", `{"to":"Later"}`), say("Waiting."), use("c3", "move_mails", `{"to":"Done"}`), say("Moved."))
-	g := &mailbox{meets: []string{"hold", "no", "hold", "", "stop"}, answer: map[string]any{"content": []any{map[string]any{"type": "text", "text": "moved 2"}},
-		"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "forwarded", "retry": "none"}}}}
+	g := &mailbox{meets: []string{"hold", "no", "hold", "", "stop"}, answer: moved}
 	fresh := g.connected(f)
 	r := f.start(server.Start{Input: "tidy up"})
 	for range 2 { // the first is refused, and the second approved
@@ -280,5 +298,103 @@ func TestAnOutcomeIsReadOnceItsToolIsGone(t *testing.T) {
 	f.goes(r.ID)
 	if got := f.readOf(r.ID, "c1"); got != `{"moved":2}` {
 		t.Fatalf("read %q", got)
+	}
+}
+
+// asked is how many calls with to in their input came to KIFF, one that comes again by its operation ID counted once.
+func (g *mailbox) asked(to string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	calls := map[string]bool{}
+	for _, c := range g.came {
+		if strings.Contains(c, `"`+to+`"`) {
+			calls[c] = true
+		}
+	}
+	return len(calls)
+}
+
+// What a run's person refused is never sent again in that run, wherever the run is cut off after it: KIFF would take it as a
+// new call, and ask them once more, or send it where a Card has come to allow it since.
+func TestWhatWasRefusedIsntSentAgainByARestart(t *testing.T) {
+	archive := `{"to":"Archive"}`
+	both := use("c3", "move_mails", archive)
+	both.Blocks = append(both.Blocks, use("c4", "move_mails", `{"to":"Done"}`).Blocks...)
+	for _, c := range []struct {
+		what    string
+		meets   []string // once Archive is held and refused
+		replies []model.Reply
+		again   string // the call that asks for Archive once more
+	}{
+		{"in the turn that asks for it again", []string{"stop"}, []model.Reply{both, say("Moved.")}, "c3"},
+		{"in that turn, after another pause", []string{"hold", "", "stop"}, []model.Reply{use("c2", "move_mails", `{"to":"Later"}`), say("Waiting."), both, say("Moved.")}, "c3"},
+		{"before it acts again", []string{"stop"}, []model.Reply{use("c2", "list_mails", `{}`), use("c3", "move_mails", archive), say("Moved.")}, "c3"},
+		{"once it has acted again", []string{"", "stop"}, []model.Reply{use("c2", "move_mails", `{"to":"Done"}`), use("c5", "list_mails", `{}`), use("c3", "move_mails", archive), say("Moved.")}, "c3"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			f := newFixture(t, append([]model.Reply{use("c1", "move_mails", archive), say("Waiting.")}, c.replies...)...)
+			g := &mailbox{meets: append([]string{"hold", "no"}, c.meets...), answer: moved}
+			fresh := g.connected(f)
+			r := f.start(server.Start{Input: "tidy up"})
+			f.goes(r.ID)
+			f.answer(r)
+			asked := g.asked("Archive")
+			if slices.Contains(c.meets, "hold") {
+				f.goes(r.ID)
+				f.answer(r)
+			}
+			g.restarts(t, f, fresh, r.ID)
+			if got := f.readOf(r.ID, c.again); got != runner.NotAgain {
+				t.Errorf("asked for once more, it read %q", got)
+			}
+			// Its first try, and the one that collected what its person said.
+			if n := g.asked("Archive"); asked != 1 || n != 2 {
+				t.Errorf("KIFF was asked for it %d times, and %d before the answer: want 2 and 1", n, asked)
+			}
+			if got := f.get(r.ID).NotAgain; len(got) != 1 {
+				t.Errorf("kept as refused: %+v", got)
+			}
+		})
+	}
+}
+
+// moved is an app's answer to a call that acts.
+var moved = map[string]any{"content": []any{map[string]any{"type": "text", "text": "moved 2"}},
+	"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "forwarded", "retry": "none"}}}
+
+// A run that is cut off once its person has answered it, and before it acts again, goes on from their answer, however often it's
+// cut off there: it still knows what it did before it asked, and what they said, so it does neither again.
+func TestARunCutOffAfterAnAnswerGoesOnFromIt(t *testing.T) {
+	look := use("c3", "list_mails", `{}`)
+	f := newFixture(t, use("c1", "move_mails", `{"to":"Done"}`), use("c2", "move_mails", `{"to":"Later"}`), say("Waiting."), look, look, say("Moved."))
+	g := &mailbox{meets: []string{"", "hold", "", "stop", "stop"}, answer: moved}
+	fresh := g.connected(f)
+	r := f.start(server.Start{Input: "tidy up"})
+	f.goes(r.ID)
+	f.answer(r)
+	sw := sweeper(f, fresh)
+	go func() { _, _ = f.r.Execute(ctx, "t1", r.ID, nil) }()
+	for n := range 2 {
+		<-g.inFlow
+		f.clock.add(runner.MaxRun + run.LeaseGrace + time.Second)
+		if _, err := sw.Sweep(ctx, f.clock.now(), 10); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.get(r.ID); !got.Retrying() || got.Resumes != n+1 || !got.Retry.Equal(f.clock.now().Add(run.ResumeWaits[n])) {
+			t.Fatalf("cut off %d times: %+v", n+1, got)
+		}
+		f.clock.add(run.ResumeWaits[n] + time.Second)
+		if n == 0 {
+			go func() { _, _ = sw.Sweep(ctx, f.clock.now(), 10) }()
+		}
+	}
+	if _, err := sw.Sweep(ctx, f.clock.now(), 10); err != nil {
+		t.Fatal(err)
+	}
+	if first, yes := f.readOf(r.ID, "c1"), f.readOf(r.ID, "c2"); first != "moved 2" || yes != "moved 2" {
+		t.Errorf("read of its first call %q, and of the one its person approved %q", first, yes)
+	}
+	if done, later := g.asked("Done"), g.asked("Later"); done != 1 || later != 2 { // held, then collected
+		t.Errorf("KIFF was asked for the first %d times and for the second %d", done, later)
 	}
 }

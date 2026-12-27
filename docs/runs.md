@@ -1069,8 +1069,15 @@ the lease lost stops the invocation, since the sweep may have carried the
 run on. Until the sweep reaches it, a stopped run says so (`run.WorkAt`:
 retrying, `run.Stopped`), never "working".
 
+A RUNNING run that went on from a pause, and whose lease ran out before a
+turn acted since, is stored PAUSED on that pause again, with the same restarts:
+its answers are still on the run, KIFF gives each held call's outcome again
+without sending it twice, and what the run did before the pause stays in what
+it reads. What its person refused is stored with each safe step
+(`Run.NotAgain`), so a restart never sends it.
+
 A RUNNING run whose lease ran out before any turn acted (a model turn, a
-look-up) sent nothing: its last safe step is its start. The sweep stores
+look-up), and that never paused, sent nothing: its last safe step is its start. The sweep stores
 it PAUSED on an empty turn, with the same restarts (`run.ResumeWaits`,
 `run.MaxResumes`), and continuing restarts it from its input, what the
 owner wrote meanwhile included, its cost and turns counted on from the

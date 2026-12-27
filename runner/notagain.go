@@ -32,30 +32,27 @@ func unapproved(before []run.Call, reqs []run.Requirement, held []agent.ToolResu
 				no = no || (h.CallID == q.CallID && h.Result.State == tool.StateRefused)
 			}
 		}
-		if no {
+		if no && !refusedBefore(out, q.Tool, q.Input) { // a pause its run was restarted on is read again
 			out = append(out, run.Call{Tool: q.Tool, Input: q.Input})
 		}
 	}
 	return out
 }
 
+// refusedBefore reports whether the same call, tool and input, is among the
+// run's calls the owner didn't approve.
+func refusedBefore(calls []run.Call, name string, input json.RawMessage) bool {
+	return slices.ContainsFunc(calls, func(c run.Call) bool { return c.Tool == name && sameJSON(c.Input, input) })
+}
+
 // notAgain wraps the run's tools so a call the owner didn't approve isn't
 // made again in the same run: the identical call answers NotAgain without
 // reaching KIFF. Any other call goes as before.
 func notAgain(tools []tool.Tool, calls []run.Call) []tool.Tool {
-	if len(calls) == 0 {
-		return tools
-	}
-	refused := map[string][]json.RawMessage{}
-	for _, c := range calls {
-		refused[c.Tool] = append(refused[c.Tool], c.Input)
-	}
-	out := make([]tool.Tool, len(tools))
-	for i, t := range tools {
-		if inputs := refused[t.Spec().Name]; len(inputs) > 0 {
-			out[i] = onceRefused{Tool: t, inputs: inputs}
-		} else {
-			out[i] = t
+	out := slices.Clone(tools)
+	for i, t := range out {
+		if slices.ContainsFunc(calls, func(c run.Call) bool { return c.Tool == t.Spec().Name }) {
+			out[i] = onceRefused{Tool: t, calls: calls}
 		}
 	}
 	return out
@@ -63,14 +60,12 @@ func notAgain(tools []tool.Tool, calls []run.Call) []tool.Tool {
 
 type onceRefused struct {
 	tool.Tool
-	inputs []json.RawMessage
+	calls []run.Call
 }
 
 func (t onceRefused) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
-	for _, in := range t.inputs {
-		if sameJSON(in, input) {
-			return tool.Result{Text: NotAgain, IsError: true}, nil
-		}
+	if refusedBefore(t.calls, t.Spec().Name, input) {
+		return tool.Result{Text: NotAgain, IsError: true}, nil
 	}
 	return t.Tool.Call(ctx, input)
 }

@@ -390,7 +390,8 @@ type Run struct {
 	// last safe step. A run whose invocation crashed carries on from it: its
 	// calls repeated by their operation IDs, which KIFF answers with their
 	// first outcome, so nothing is done twice. Nil once the run leaves
-	// RUNNING, and for a run that hasn't acted yet.
+	// RUNNING, and for a run that hasn't acted yet, or not since it went on
+	// from a pause: Paused is its last safe step then.
 	Acting *Turn `json:"acting,omitempty"`
 	// Resumes counts the times the sweep carried the run on from its acting
 	// turn after its invocation stopped (MaxResumes).
