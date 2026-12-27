@@ -1,0 +1,164 @@
+package show_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/show"
+)
+
+// kiffKeeps is KIFF as a change meets it: it answers with says, or refuses with no, and keeps what it was asked.
+type kiffKeeps struct {
+	says     show.Standing
+	no       error
+	asked    []show.Change
+	delivers bool
+}
+
+func (k *kiffKeeps) Preview(_ context.Context, c show.Change, delivers bool) (show.Standing, error) {
+	k.asked, k.delivers = append(k.asked, c), delivers
+	return k.says, k.no
+}
+
+// The plumber's rules once his day's figure that asks is 100 and not 135: the ceiling and the look stay as he signed them.
+func plumber() *kiffKeeps {
+	return &kiffKeeps{says: show.Standing{Digest: "before", Rules: []json.RawMessage{
+		json.RawMessage(`{"tool":"charge_card","each_call":"runs","limits":[
+			{"of":"sum(amount)","most":10000,"currency":"EUR","window":"calendar_day","past":"asks"},
+			{"of":"sum(amount)","most":41000,"currency":"EUR","window":"calendar_day","past":"refused"}]}`),
+		json.RawMessage(`{"tool":"find_charge","each_call":"runs"}`),
+	}, Stays: []show.Stays{{EachCall: true, Limits: []int{1}}, {EachCall: true}}}}
+}
+
+const askPast100 = `{"type":"notice","id":"rules-1","tone":"info","text":"Asks you past 100 euros a day.","change":{"agent":"agt_plumber",
+	"put":[{"tool":"charge_card","limits":[{"asked":"ask me past 100 euros","of":"sum(amount)","amount":"100","currency":"EUR","window":"calendar_day","past":"asks"}]}]}}`
+
+type drawn struct {
+	Rules []struct {
+		Tool      string `json:"tool"`
+		Asked     string `json:"asked"`
+		Suggested bool   `json:"suggested"`
+		Stays     bool   `json:"stays"`
+		Limits    []struct {
+			Most      int64  `json:"most"`
+			Asked     string `json:"asked"`
+			Suggested bool   `json:"suggested"`
+			Stays     bool   `json:"stays"`
+		} `json:"limits"`
+	} `json:"rules"`
+	Change show.Change `json:"change"`
+}
+
+func change(t *testing.T, ctx context.Context, k show.Previewer, input string) (tool.Result, drawn) {
+	t.Helper()
+	r, err := show.New().Asking(k).Call(ctx, json.RawMessage(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d drawn
+	if len(r.Component) > 0 {
+		if err := json.Unmarshal(r.Component, &d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r, d
+}
+
+func TestAChangeIsShownAsKIFFSaysTheRulesWouldStand(t *testing.T) {
+	k := plumber()
+	r, d := change(t, tool.WithGave(t.Context(), func() string { return "ask me past 100 euros, not 135" }), k, askPast100)
+	if r.IsError || len(d.Rules) != 2 {
+		t.Fatalf("the change wasn't shown whole: %+v", r)
+	}
+	if got := k.asked[0]; len(got.Put) != 1 || len(got.Put[0].Limits) != 1 || *got.Put[0].Limits[0].Most != 10000 || got.Put[0].EachCall != "" || got.From != "" || k.delivers {
+		t.Errorf("KIFF was asked for more than what was said: %+v", got)
+	}
+	charge, look := d.Rules[0], d.Rules[1]
+	if !charge.Stays || !look.Stays || charge.Limits[0].Stays || !charge.Limits[1].Stays {
+		t.Errorf("the notice doesn't say what stays as KIFF does: %+v", d.Rules)
+	}
+	if charge.Limits[0].Asked != "ask me past 100 euros" || charge.Limits[1].Asked != "" || charge.Limits[1].Most != 41000 {
+		t.Errorf("the words stand beside another limit than the one they changed: %+v", charge.Limits)
+	}
+	if d.Change.From != "before" || d.Change.Agent != "agt_plumber" || len(d.Change.Put) != 1 {
+		t.Errorf("the notice doesn't keep the change for its draft: %+v", d.Change)
+	}
+}
+
+// Whose idea a rule was is said of what the change put alone, and that a rule stays is KIFF's word and never the agent's.
+func TestWhatStaysIsNeverCalledTheAgentsIdea(t *testing.T) {
+	put := func(limit string) string {
+		return strings.Replace(askPast100, `{"asked":"ask me past 100 euros",`, `{`+limit, 1)
+	}
+	k := plumber()
+	r, d := change(t, t.Context(), k, put(`"suggested":true,"stays":true,`))
+	if r.IsError || !d.Rules[0].Limits[0].Suggested || d.Rules[0].Limits[0].Stays || d.Rules[0].Suggested || d.Rules[1].Suggested || d.Rules[0].Limits[1].Suggested {
+		t.Errorf("a figure of the agent's own isn't told from what stays: %+v %+v", r, d.Rules)
+	}
+	k.says.Stays[0].Limits = []int{0, 1} // the figure was that one already
+	if _, d := change(t, t.Context(), k, put(`"suggested":true,`)); d.Rules[0].Limits[0].Suggested || !d.Rules[0].Limits[0].Stays {
+		t.Errorf("a limit that its owner signed reads as the agent's idea: %+v", d.Rules[0].Limits)
+	}
+}
+
+func TestAWholeToolAndOneThatGoes(t *testing.T) {
+	k := plumber()
+	k.says.Rules = append(k.says.Rules[:1], json.RawMessage(`{"tool":"add_row","each_call":"runs"}`))
+	k.says.Stays[1] = show.Stays{}
+	r, d := change(t, t.Context(), k, `{"type":"notice","id":"rules-1","tone":"info","text":"Writes to your sheet.","change":{"agent":"agt_plumber",
+		"put":[{"tool":"add_row","asked":"write to the sheet too","each_call":"runs"}],
+		"away":[{"tool":"find_charge"},{"tool":"charge_card","limit":{"of":"count","window":"calendar_day","past":"refused"}}]}}`)
+	if r.IsError || d.Rules[1].Asked != "write to the sheet too" || d.Rules[1].Stays {
+		t.Errorf("a new tool isn't its person's: %+v %+v", r, d.Rules)
+	}
+	if a := k.asked[0].Away; len(a) != 2 || a[0].Limit != nil || a[1].Limit == nil || a[1].Limit.Of != "count" {
+		t.Errorf("what goes isn't what was said: %+v", a)
+	}
+}
+
+// Each of these is refused with nothing drawn, and KIFF isn't asked where the fault is in how the change is written.
+func TestAChangeThatCantBeShown(t *testing.T) {
+	refused := func(name, input, want string, k *kiffKeeps, asked int) {
+		t.Run(name, func(t *testing.T) {
+			r, _ := change(t, tool.WithGave(t.Context(), func() string { return "ask me past 100 euros" }), k, input)
+			if !r.IsError || len(r.Component) > 0 || !strings.Contains(r.Text, want) {
+				t.Errorf("not refused for %q: %+v", want, r)
+			}
+			if len(k.asked) != asked {
+				t.Errorf("KIFF was asked %d times", len(k.asked))
+			}
+		})
+	}
+	refused("KIFF's own refusal", askPast100, "two limits fit", &kiffKeeps{no: show.Refused("two limits fit")}, 1)
+	refused("a figure nobody gave", strings.Replace(askPast100, `"amount":"100"`, `"amount":"1000"`, 1), "neither in what the owner typed", plumber(), 0)
+	refused("rules beside a change", strings.Replace(askPast100, `"change"`, `"rules":[],"change"`, 1), "never both", plumber(), 0)
+	refused("no taf", strings.Replace(askPast100, "agt_plumber", "", 1), "names the taf by its agent", plumber(), 0)
+	refused("a limit half named", `{"type":"notice","id":"rules-1","tone":"info","text":"x","change":{"agent":"agt_plumber","away":[{"tool":"charge_card","limit":{"of":"count","window":"","past":""}}]}}`, "a limit is named by", plumber(), 0)
+	refused("an address where nothing buys", strings.Replace(askPast100, `"change"`, `"deliver_to":{"line1":"1 Rue de Test","postal_code":"75001","city":"Paris","country":"FR"},"change"`, 1), "no rule here buys", plumber(), 1)
+}
+
+// What of KIFF's answer can't be read is nobody's notice: the owner would read rules that lack a part.
+func TestAnAnswerThatCantBeReadIsNoNotice(t *testing.T) {
+	for name, spoil := range map[string]func(*show.Standing){
+		"a field it doesn't know": func(s *show.Standing) {
+			s.Rules[1] = json.RawMessage(`{"tool":"find_charge","each_call":"runs","until":"May"}`)
+		},
+		"no word of what stays":      func(s *show.Standing) { s.Stays = nil },
+		"a limit that isn't there":   func(s *show.Standing) { s.Stays[1].Limits = []int{0} },
+		"no digest of what was read": func(s *show.Standing) { s.Digest = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := plumber()
+			spoil(&k.says)
+			if r, err := show.New().Asking(k).Call(t.Context(), json.RawMessage(askPast100)); err == nil || len(r.Component) > 0 {
+				t.Errorf("shown all the same: %+v", r)
+			}
+		})
+	}
+	if r, _ := change(t, t.Context(), nil, askPast100); !r.IsError {
+		t.Error("a change was shown with nobody to ask how the rules would stand")
+	}
+}

@@ -651,6 +651,9 @@ type Component struct {
 	Rules  []Rule `json:"rules,omitempty"`
 	Agrees string `json:"agrees,omitempty"`
 	Lang   string `json:"lang,omitempty"`
+	// Change is a rules notice's for a taf that has Cards: what the owner asked to change there, in place of rules. The rules as
+	// they'd stand are then KIFF's (Previewer), and the owner sees those.
+	Change *Change `json:"change,omitempty"`
 	// DeliverTo is a rules notice's: where what this taf buys is delivered, as its owner said it in this chat, for this taf
 	// alone. It's beside the rules and in none of them. tafs cloud hands it to KIFF on the owner's own session, and they read
 	// it whole on the approval; with none here, the one address they keep is it.
@@ -685,7 +688,7 @@ func waitsOn(t string) string {
 // fields lists the fields each type may carry, besides type and id.
 var fields = map[string][]string{
 	"steps":     {"title", "steps"},
-	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to"},
+	"notice":    {"tone", "title", "text", "rules", "change", "lang", "deliver_to"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
 	"approval":  {"grant", "draft", "hands_off", "once", "cron", "asked", "suggested", "at_setup"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
@@ -700,12 +703,16 @@ var fields = map[string][]string{
 
 // Tool shows components: those of types, or Types when it names none.
 type Tool struct {
-	types []string
+	types    []string
+	previews Previewer
 }
 
 // New returns the show tool, for types alone when given (a taf's
 // ask_coach); with none, for Types, as Coach has it.
 func New(types ...string) Tool { return Tool{types: types} }
+
+// Asking is t with p to ask how a change would stand: without one no change can be shown.
+func (t Tool) Asking(p Previewer) Tool { t.previews = p; return t }
 
 // allowed are the types t shows.
 func (t Tool) allowed() []string {
@@ -851,9 +858,10 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	c, f, err := parse(input)
 	if err == nil {
 		// What its person typed and tapped is known here alone.
-		ownFigures(c.Rules, tool.TypedFrom(ctx), tool.ChoseFrom(ctx))
+		wrote := c.wrote()
+		ownFigures(wrote, tool.TypedFrom(ctx), tool.ChoseFrom(ctx))
 		if gave, ok := tool.GaveFrom(ctx); ok {
-			theirFigures(c.Rules, gave, &f)
+			theirFigures(wrote, gave, &f)
 		}
 		err = f.err(c)
 	}
@@ -882,6 +890,11 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	}
 	if c.Agrees != "" {
 		return tool.Result{Text: agreesNoMore, IsError: true}, nil
+	}
+	if c.Change != nil {
+		if says, err := t.standing(ctx, &c); err != nil || says != "" {
+			return tool.Result{Text: says, IsError: says != ""}, err
+		}
 	}
 	c.Waits = waitsOn(c.Type)
 	c.Questions = forApps(c.Questions)
@@ -1029,7 +1042,7 @@ func parse(input json.RawMessage) (Component, faults, error) {
 	} else if err := c.check(); err != nil {
 		return Component{}, nil, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
 	}
-	noMoney(c.Rules)
+	noMoney(c.wrote())
 	return c, f, nil
 }
 
@@ -1048,8 +1061,15 @@ func (c *Component) checkNotice(f *faults) {
 	if c.Lang != "" && !noticeLang.MatchString(c.Lang) {
 		f.add("", "lang is the language the notice is written in: a tafs language code, such as de or pt-BR")
 	}
-	checkRules(c.Rules, f)
-	checkDelivery(c.DeliverTo, c.Rules, f)
+	if c.Change == nil {
+		checkRules(c.Rules, false, f)
+		checkDelivery(c.DeliverTo, c.Rules, f)
+		return
+	}
+	if c.Rules != nil {
+		f.add("", "a notice has rules, for a new taf, or change, for one that has rules already, and never both")
+	}
+	c.Change.check(f)
 }
 
 // MarshalJSON keeps a rules notice's empty rules: [] is a taf with no tools'

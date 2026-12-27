@@ -44,6 +44,8 @@ type Rule struct {
 	For       *Also     `json:"for,omitempty"`
 	Limits    []Limit   `json:"limits,omitempty"`
 	Suggested bool      `json:"suggested,omitempty"`
+	// Stays is KIFF's word, on a change's notice, that the rule but for its limits is as its owner signed it before.
+	Stays bool `json:"stays,omitempty"`
 }
 
 // PayWays are the ways a purchase may be paid, as KIFF's Card names them
@@ -166,6 +168,8 @@ type Limit struct {
 	Asked string `json:"asked,omitempty"`
 	// Suggested marks a figure the agent proposed (Rule.Suggested marks the tool).
 	Suggested bool `json:"suggested,omitempty"`
+	// Stays is Rule.Stays of this limit.
+	Stays bool `json:"stays,omitempty"`
 }
 
 var (

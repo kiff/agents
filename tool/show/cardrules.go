@@ -172,9 +172,12 @@ func (p *Purchase) whoseKinds(at string, f *faults) {
 	}
 }
 
+const forAnother = "for names the other rule of this notice that needs this tool, by its tool, and on where that rule has it: put that there, or leave for out"
+
 // checkRules finds all that's wrong with the shape of a notice's rules, one for each tool, and how to write it. An empty list is
-// the rules of a taf with no tools. Each sum of money comes out in units, and each purchase with how it's paid.
-func checkRules(rules []Rule, f *faults) {
+// the rules of a taf with no tools. Each sum of money comes out in units, and each purchase with how it's paid. With change they're
+// what a change puts on rules in force: a field that isn't there stays as it is, and a rule that's named may be one of those.
+func checkRules(rules []Rule, change bool, f *faults) {
 	if len(rules) > MaxRules {
 		f.add("", fmt.Sprintf("rules has at most %d rules, one per tool", MaxRules))
 	}
@@ -190,19 +193,19 @@ func checkRules(rules []Rule, f *faults) {
 			f.add(at, "another rule is for it; one rule for each tool, or one for each connection with on")
 		}
 		seen[Also{r.Tool, r.On}] = true
-		if r.EachCall != CallRuns && r.EachCall != CallAsks {
+		if r.EachCall != CallRuns && r.EachCall != CallAsks && !(change && r.EachCall == "") {
 			f.add(at, "each_call is runs, or asks for a call that asks the owner every time")
 		}
 		if len([]rune(r.Asked)) > MaxText {
 			f.add(at, "asked is the few words of the owner's this tool is for")
 		}
-		if r.For != nil && !another(rules, *r, *r.For) {
-			f.add(at, "for names the other rule of this notice that needs this tool, by its tool, and on where that rule has it: put that there, or leave for out")
+		if r.For != nil && !change && !another(rules, *r, *r.For) {
+			f.add(at, forAnother)
 		}
 		buys, code := checkoutPay.MatchString(foldRuleTool(r.Tool)), ""
-		if buys != (r.Purchase != nil) {
+		if buys != (r.Purchase != nil) && !(buys && change) {
 			f.add(at, "purchase {currency, categories} goes on a checkout pay's rule (browse_pay), and on no other")
-		} else if buys {
+		} else if r.Purchase != nil {
 			code = r.Purchase.Currency
 			if !currencyCode.MatchString(code) || len(r.Purchase.Categories) == 0 {
 				f.add(at, "purchase has the currency (EUR) and 1 or more categories, as the card issuer names them")
@@ -210,17 +213,17 @@ func checkRules(rules []Rule, f *faults) {
 			r.Purchase.whoseKinds(at, f)
 			r.inItsWays(at, f)
 		}
-		if buys && r.EachCall == CallRuns && !buysUpTo(r.Limits) {
+		if buys && r.EachCall == CallRuns && !change && !buysUpTo(r.Limits) {
 			f.add(at, "a purchase goes by itself only up to a figure of the owner's and inside a total of theirs over a time, and asks past either: "+
 				"window each with past asks, and a total with past asks (rolling_30d is a month). With one of them missing, or a total they never want passed, each_call is asks: say in text that it asks before each purchase")
 		}
 		for j := range r.Limits {
-			r.Limits[j].check(fmt.Sprintf("limit %d of rule %d (%s)", j+1, i+1, r.Tool), *r, rules, buys, code, f)
+			r.Limits[j].check(fmt.Sprintf("limit %d of rule %d (%s)", j+1, i+1, r.Tool), *r, rules, change, buys, code, f)
 		}
 		// With neither its words nor the mark, the owner reads the tool as the agent's idea, beside their own words for how much of it:
 		// a gap isn't an answer. Nor are a limit's words given again as the tool's: they say how much, and would vouch for the tool.
 		// A gap is right where a tool asks beside a purchase that runs: its asked is their wish to be asked (tool/drafts holds it to that).
-		if !r.Suggested && (r.sayOfLimits() ||
+		if !r.Suggested && !(change && r.EachCall == "") && (r.sayOfLimits() ||
 			tool.Joined(r.Asked) == "" && !(r.EachCall == CallAsks && buysAlone) &&
 				slices.ContainsFunc(r.Limits, func(l Limit) bool { return l.Asked != "" && !l.Suggested })) {
 			f.add(at, "the owner gave a limit there in their own words, and nothing says whose idea the tool was. Copy into the rule's asked the words of theirs that the tool itself is for, and not the limit's alone. Where one sentence says both, the limit's asked is only the part that says how much, and the rule's may hold it with the rest around it. Where they asked for no such thing, suggested is true")
@@ -229,13 +232,13 @@ func checkRules(rules []Rule, f *faults) {
 }
 
 // check finds all that's wrong with one limit of r, where buys says that r is a checkout pay's and code is its currency.
-func (l *Limit) check(at string, r Rule, rules []Rule, buys bool, code string, f *faults) {
-	counts := l.Of == "count"
+func (l *Limit) check(at string, r Rule, rules []Rule, change, buys bool, code string, f *faults) {
+	counts, priced := l.Of == "count", r.Purchase != nil // a purchase says its currency once, for all of its sums
 	if !counts && !sumPattern.MatchString(l.Of) {
 		f.add(at, "of is count, or sum(<the tool's argument>)")
 	}
 	switch {
-	case buys && !counts:
+	case priced && !counts:
 		l.inUnits(at, code, f)
 	case !counts && l.Currency != noCurrency:
 		l.inUnits(at, l.Currency, f)
@@ -245,7 +248,7 @@ func (l *Limit) check(at string, r Rule, rules []Rule, buys bool, code string, f
 		f.add(at, noFigure)
 	}
 	switch {
-	case !counts && l.Currency == "" && !buys:
+	case !counts && l.Currency == "" && !priced:
 		f.add(at, "a sum of money has its currency, the one the tool's amount is in (EUR); a sum of anything else, currency none")
 	case l.Currency != "" && l.Currency != noCurrency && !currencyCode.MatchString(l.Currency):
 		f.add(at, "currency is the ISO 4217 code of the amount (EUR)")
@@ -269,7 +272,7 @@ func (l *Limit) check(at string, r Rule, rules []Rule, buys bool, code string, f
 	if len(l.With) > 0 && l.Window == eachCall {
 		f.add(at, "with is for a total over a time that several tools share; each is one call of one tool")
 	}
-	if slices.ContainsFunc(l.With, func(a Also) bool { return !another(rules, r, a) }) {
+	if !change && slices.ContainsFunc(l.With, func(a Also) bool { return !another(rules, r, a) }) {
 		f.add(at, "with names other rules of this notice, by their tool, and on where the rule has it")
 	}
 }
