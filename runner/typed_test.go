@@ -222,6 +222,37 @@ func TestAnOpenedMessageHasOnlyTheirPartWhereverItsRead(t *testing.T) {
 	}
 }
 
+// The sums on a taf's Cards are its person's where they asked for the change, in a chat that follows too, and nobody's where a
+// service or another agent sent a message that opens as one.
+func TestACardsSumsAreTheirsOnlyInTheirOwnMessage(t *testing.T) {
+	const opened = "[improve taf t_1]\nIts Cards, one a line.\n" +
+		`- {"id":"cap_1","aggregates":[{"quantity":"sum(amount)","limit":13500,"unit":"EUR","scale":2,"window":"calendar_day"}]}` + "\n\nThe owner says: make it more"
+	coach := run.Requester{Kind: run.ByAgent, ID: "coach"}
+	for what, c := range map[string]struct {
+		chat run.Requester // whose chat it is
+		sent server.Start
+		want bool
+	}{
+		"their own":       {ana, server.Start{Requester: ana}, true},
+		"a service's":     {ana, server.Start{NoTools: true}, false},
+		"another agent's": {coach, server.Start{Requester: coach}, false},
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := newFixture(t)
+			h := &hearsTyped{gatewayTool: &gatewayTool{name: "hears"}, gave: "not asked"}
+			f.extra = append(f.extra, h)
+			f.model.add(say("I will."), say("Good."), use("h", "hears", `{}`), say("Done."))
+			first := f.execute(f.start(server.Start{Input: "Hello", Requester: c.chat}))
+			c.sent.Session, c.sent.Input = first.Session, opened
+			f.execute(f.start(c.sent))
+			f.goes(f.start(server.Start{Input: "Go on.", Requester: c.chat, Follows: first.Session}).ID)
+			if h.gave == "not asked" || strings.Contains(h.gave, "135.00 EUR") != c.want {
+				t.Errorf("the figures of theirs are %q", h.gave)
+			}
+		})
+	}
+}
+
 // What the person says in the chat that a run follows, while that run waits, is theirs once it goes on.
 func TestWhatTheySayInTheFollowedChatWhileARunWaitsIsTheirs(t *testing.T) {
 	f := newFixture(t)
