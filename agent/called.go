@@ -592,7 +592,7 @@ func unrecorded(ctx context.Context, rec *session.Recording, r run.Run) ([]ToolR
 	}
 	for _, e := range events {
 		var b ToolResultBody
-		if e.Run == r.ID && e.Kind == session.ToolResult && json.Unmarshal(e.Body, &b) == nil {
+		if e.Kind == session.ToolResult && json.Unmarshal(e.Body, &b) == nil {
 			out = slices.DeleteFunc(out, func(o ToolResultBody) bool { return o.CallID == b.CallID })
 		}
 	}

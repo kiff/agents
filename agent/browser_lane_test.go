@@ -185,6 +185,28 @@ func TestARunOpensAtMostItsPageBudgetOnASite(t *testing.T) {
 	}
 }
 
+// The pages that one turn opens count for the next of the same turn: the first takes the last place, and the second is left out.
+func TestATurnsOwnPagesCountInItsBudget(t *testing.T) {
+	quickPages(t)
+	log := &laneLog{}
+	open := &laneTool{name: "browse_open_4vxj", log: log, result: tool.Result{Text: "page"}}
+	page := func(i int) model.Block {
+		return browse(fmt.Sprintf("o%d", i), "browse_open_4vxj", fmt.Sprintf("https://shop.example/p/%d", i))
+	}
+	var replies []model.Reply
+	for i := range agent.MaxOpensPerSite - 1 {
+		replies = append(replies, model.Reply{Blocks: []model.Block{page(i)}, Stop: model.CallTools, Usage: model.Usage{InputTokens: 1000, OutputTokens: 100}})
+	}
+	m := &script{replies: append(replies, sideBySide(page(98), page(99)), say("Done."))}
+	_, rec := start(t, session.KindRun)
+	if _, _, err := agent.Run(context.Background(), newAgent(m, open), rec, nil, "Find the cheapest.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if log.calls != agent.MaxOpensPerSite || log.order[len(log.order)-1] != "https://shop.example/p/98" {
+		t.Fatalf("%d pages were opened, want %d, the last one %q", log.calls, agent.MaxOpensPerSite, log.order[len(log.order)-1])
+	}
+}
+
 // Pages on one site go at a person's pace: two opens there in one turn are at least PageGap apart; a busy answer
 // opened nothing, so it neither counts nor starts the gap.
 func TestASitesPagesGoAtAPersonsPace(t *testing.T) {

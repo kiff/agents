@@ -742,6 +742,7 @@ func TestWhatATurnSetsAsideStaysAside(t *testing.T) {
 		{"one that the record says already", []model.Reply{turn(call("c1", "list_mails"), call("c2", "label_mails")), turn(call("c3", "label_mails")), turn(call("c3", "label_mails"))},
 			nil, at("c3", 1), false, []string{"c1", "c3"}, "c2", agent.OneAtATime},
 		{"a delete, before the others of its turn", []model.Reply{turn(call("c1", "label_mails"), call("c2", "remove_mails"))}, nil, at("c1", 1), true, []string{"c1", "c2"}, "c2", agent.KeptText},
+		{"a delete that went, its answer lost", []model.Reply{turn(call("c1", "label_mails"), call("c2", "remove_mails"))}, []string{"", "stop"}, at("c1", 99), true, []string{"c1", "c2"}, "", ""},
 		{"a delete, once the others went", []model.Reply{turn(call("c1", "label_mails"), call("c2", "remove_mails"))}, nil, at("c1", 2), true, []string{"c1", "c2"}, "", ""},
 	} {
 		t.Run(c.what, func(t *testing.T) {
