@@ -508,7 +508,8 @@ func aCrashedRunIsCarriedOnFromItsActingTurn(t *testing.T, s run.Runs, c *clock)
 	acting := &run.Turn{Reply: model.Message{Role: model.Assistant, Blocks: []model.Block{
 		{Kind: model.ToolUse, CallID: "c1", Tool: "refund", Input: json.RawMessage(`{"payment":"pi_1"}`)},
 		{Kind: model.ToolUse, CallID: "c2", Tool: "note", Input: json.RawMessage(`{}`)},
-	}}, Results: []model.Block{{Kind: model.ToolResult, CallID: "c2", Result: "noted"}}}
+	}}, Inputs: map[string]json.RawMessage{"c1": json.RawMessage(`{"payment":"pi_1","note":"By an AI agent."}`)},
+		Results: []model.Block{{Kind: model.ToolResult, CallID: "c2", Result: "noted"}}}
 	crashed := func(resumes int) run.Run {
 		r := claimed(t, s, c)
 		r, err := run.Change(ctx, s, r, c.now(), func(n *run.Run) error { n.Acting, n.Resumes = acting, resumes; return nil })
@@ -530,6 +531,9 @@ func aCrashedRunIsCarriedOnFromItsActingTurn(t *testing.T, s run.Runs, c *clock)
 	}
 	if len(got.Requirements) != 1 || got.Requirements[0].CallID != "c1" || !got.Requirements[0].Resume() || !got.Requirements[0].Resolved(c.now()) {
 		t.Fatalf("waits for %+v, want c1 to repeat", got.Requirements)
+	}
+	if in := string(got.Requirements[0].Input); in != string(acting.Inputs["c1"]) {
+		t.Fatalf("c1 is to repeat as %s, want it as it went", in)
 	}
 	// Restarted only once its wait is over.
 	if !got.Retrying() || !got.Retry.Equal(c.now().Add(run.ResumeWaits[0])) || len(held) != 1 || held[0] != r.ID || len(continued) != 0 {
@@ -885,6 +889,7 @@ func aFinishedRunKeepsNoTurn(t *testing.T, s run.Runs, c *clock) {
 func anEditInPlaceIsStored(t *testing.T, s run.Runs, c *clock) {
 	r := claimed(t, s, c)
 	turn := &run.Turn{Reply: model.Message{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c1", Input: json.RawMessage(`{"a":1}`)}}},
+		Inputs:  map[string]json.RawMessage{"c1": json.RawMessage(`{"a":1}`)},
 		Results: []model.Block{{Kind: model.ToolResult, CallID: "c0", Result: "before"}}}
 	held := []run.Requirement{{CallID: "c1", Tool: "stripe_refund", Input: json.RawMessage(`{"a":1}`), Operation: "op_1", Expires: c.now().Add(time.Hour)}}
 	r, err := run.Save(ctx, s, r, c.now(), func(n *run.Run) error { n.Status, n.Paused, n.Requirements = run.Paused, turn, held; return nil })
@@ -893,17 +898,18 @@ func anEditInPlaceIsStored(t *testing.T, s run.Runs, c *clock) {
 	next, err := run.Change(ctx, s, r, c.now(), func(n *run.Run) error {
 		n.Paused.Results[0].Result = "after"
 		n.Paused.Reply.Blocks[0].Input[5] = '2'
+		n.Paused.Inputs["c1"][5] = '2'
 		n.Requirements[0].Input[5] = '2'
 		return nil
 	})
 	check(t, err)
-	if r.Paused.Results[0].Result != "before" || string(r.Paused.Reply.Blocks[0].Input) != `{"a":1}` || string(r.Requirements[0].Input) != `{"a":1}` {
+	if r.Paused.Results[0].Result != "before" || string(r.Paused.Reply.Blocks[0].Input) != `{"a":1}` || string(r.Paused.Inputs["c1"]) != `{"a":1}` || string(r.Requirements[0].Input) != `{"a":1}` {
 		t.Fatalf("the change reached the run it started from: %+v", r)
 	}
 	got := get(t, s, next)
-	if got.Version != r.Version+1 || got.Paused.Results[0].Result != "after" || string(got.Paused.Reply.Blocks[0].Input) != `{"a":2}` || string(got.Requirements[0].Input) != `{"a":2}` {
-		t.Fatalf("stored: version %d, result %q, call input %s, requirement input %s",
-			got.Version, got.Paused.Results[0].Result, got.Paused.Reply.Blocks[0].Input, got.Requirements[0].Input)
+	if got.Version != r.Version+1 || got.Paused.Results[0].Result != "after" || string(got.Paused.Reply.Blocks[0].Input) != `{"a":2}` || string(got.Paused.Inputs["c1"]) != `{"a":2}` || string(got.Requirements[0].Input) != `{"a":2}` {
+		t.Fatalf("stored: version %d, result %q, call input %s, gone out as %s, requirement input %s",
+			got.Version, got.Paused.Results[0].Result, got.Paused.Reply.Blocks[0].Input, got.Paused.Inputs["c1"], got.Requirements[0].Input)
 	}
 }
 

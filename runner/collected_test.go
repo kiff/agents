@@ -15,6 +15,7 @@ import (
 
 	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/registry/registrytest"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/runner"
 	"github.com/kiff/agents/server"
@@ -626,6 +627,78 @@ func TestACutOffRunOfAHaltedAgentDoesntSayNotSent(t *testing.T) {
 			}
 			if !unknown {
 				t.Error("the record doesn't say that it's unknown whether the payment went")
+			}
+		})
+	}
+}
+
+// A message goes with the line that an AI wrote it, and each time its run sends it on, after its person's yes or a restart, it's that
+// same message, line and all: KIFF refuses another under its operation ID. The model reads its own words again.
+func TestAMessageIsSentOnAsItWent(t *testing.T) {
+	const line, wrote = "Written by an AI agent for Maria Lopez.", `{"to":"Ana","text":"The parts are in."}`
+	stored := func(results int) func(run.Run) bool {
+		return func(r run.Run) bool { return r.Acting != nil && len(r.Acting.Results) == results }
+	}
+	for _, c := range []struct {
+		what   string
+		meets  []string
+		answer string // what its person says, once it's held
+		at     func(run.Run) bool
+		after  bool
+		came   int
+	}{
+		{"on its person's yes", []string{"hold"}, "approved", nil, false, 2},
+		{"cut off before it goes", nil, "", stored(0), true, 1},
+		{"cut off between its answer and the keeping of it", nil, "", stored(1), false, 2},
+		{"asked for again after a no", []string{"hold", "no"}, "refused", nil, false, 2},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			f := newFixture(t, use("c1", "move_mails", wrote), say("Waiting."), use("c2", "move_mails", wrote), say("Done."))
+			if c.answer != "refused" {
+				f = newFixture(t, use("c1", "move_mails", wrote), say("Waiting."), say("Done."))
+			}
+			g := &mailbox{answer: moved, meets: c.meets}
+			fresh := g.connected(f)
+			def := registrytest.Definition("t1", "rae")
+			def.Disclose = &agent.Disclosure{Line: line, In: []agent.DisclosureIn{{Tool: "move_mails", Fields: []string{"text"}}}}
+			if err := f.agents.Put(ctx, def); err != nil {
+				t.Fatal(err)
+			}
+			r := f.start(server.Start{Input: "Tell Ana that the parts are in."})
+			if c.at == nil {
+				f.goes(r.ID)
+				if _, err := run.Change(ctx, f.runs, f.get(r.ID), f.clock.now(), func(n *run.Run) error {
+					n.Requirements[0].Answered, n.Requirements[0].Answer = f.clock.now(), c.answer
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				f.goes(r.ID)
+			} else {
+				f.r.Runs = &cutting{Runs: f.runs, at: c.at, after: c.after, inFlow: g.inFlow, gone: g.gone}
+				g.restarts(t, f, fresh, r.ID)
+			}
+			if got := f.get(r.ID); got.Status != run.Completed {
+				t.Fatalf("it ended as %+v", got)
+			}
+			if len(g.came) != c.came {
+				t.Errorf("KIFF was sent it %d times, want %d: %q", len(g.came), c.came, g.came)
+			}
+			for _, came := range g.came {
+				var in struct {
+					To, Text string
+				}
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(came, "move_mails")), &in); err != nil || in.To != "Ana" || in.Text != line+"\n\nThe parts are in." {
+					t.Errorf("KIFF was sent %s, %v", came, err)
+				}
+			}
+			reqs := f.model.requests()
+			for _, m := range reqs[len(reqs)-1].Messages {
+				for _, b := range m.Blocks {
+					if b.Kind == model.ToolUse && string(b.Input) != wrote {
+						t.Errorf("the model reads its own call as %s", b.Input)
+					}
+				}
 			}
 		})
 	}

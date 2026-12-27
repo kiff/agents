@@ -779,10 +779,24 @@ type Turn struct {
 	// the turn, so a run that pauses, or carries on after a crash, still
 	// makes or holds them when it ends. Empty for a run that kept none.
 	Kept []model.Block `json:"kept,omitempty"`
+	// Inputs is what each of Reply's calls goes out with, by its ID, where
+	// that isn't what the model wrote: with the line that an AI wrote it
+	// (agent.Disclosure). The model reads its own words again, and a call
+	// that is repeated, after its person's yes or a crash, is the one that
+	// went: KIFF refuses another under its operation ID.
+	Inputs map[string]json.RawMessage `json:"inputs,omitempty"`
 	// Recorded says that what this turn's calls came to is on the run's record
 	// already: the run went on from it once, and one that is restarted from it
 	// records none of it a second time.
 	Recorded bool `json:"recorded,omitempty"`
+}
+
+// InputOf is what call, one of t's Reply, goes out with (Inputs).
+func (t Turn) InputOf(call model.Block) json.RawMessage {
+	if in, ok := t.Inputs[call.CallID]; ok {
+		return in
+	}
+	return call.Input
 }
 
 // Tally counts a run's calls of one tool that act, by what came of each:
