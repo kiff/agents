@@ -223,7 +223,7 @@ func TestConnectFirstThenCatalogThenTools(t *testing.T) {
 	if isErr || !strings.Contains(text, `"account":"acct_1"`) || strings.Contains(text, "digest") {
 		t.Fatalf("tools: %s", text)
 	}
-	if seen[2] != `POST /v1/accounts/tnt_1/grants/grt_1/tools {"person_wrote":[],"tools":[{"tool":"stripe_api_write","name":"stripe_refund","title":"Refund a payment"}]}` {
+	if seen[2] != `POST /v1/accounts/tnt_1/grants/grt_1/tools {"gave_address":false,"person_wrote":[],"tools":[{"tool":"stripe_api_write","name":"stripe_refund","title":"Refund a payment"}]}` {
 		t.Fatalf("tools sent: %s", seen[2])
 	}
 	for _, in := range []string{`{"action":"tools","grant":"grt_1"}`, `{"action":"tools","grant":"grt_1","tools":[]}`, `{"action":"catalog","grant":"../x"}`} {

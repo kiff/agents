@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -88,5 +89,62 @@ func TestAnAddressIsThePersonsOnlyInTheirOwnWords(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Invariant: planque hears that the person gave an address, and never which; the agent hears which, and only where it left it open
+// Category: truth
+// Attack: the person names one address, and their taf is set up to write to anyone with nobody told
+// Refused: planque's refusal comes back with the address the person gave, and the reason goes where the agent gives one
+func TestWhoAMailReachesIsSaidWhereThePersonGaveAnAddress(t *testing.T) {
+	const words = "outlook_send_email may write to anyone. Fix to, or say why in open_to"
+	for name, c := range map[string]struct {
+		typed, chose, open string
+		gave               bool
+		named              string
+	}{
+		"nothing given":              {"mail it to me", "", "", false, ""},
+		"typed":                      {"Mail it to Ana@Home.example.", "", "", true, "ana@home.example"},
+		"in Japanese, with no space": {"宛先はana@home.exampleです。", "", "", true, "ana@home.example"},
+		"picked":                     {"mail it", "ana@home.example", "", true, "ana@home.example"},
+		"two, one of them twice":     {"to ana@home.example and bo@home.example, ana@home.example first", "", "", true, "ana@home.example, bo@home.example"},
+		"a part of a longer one":     {"to jürgen@home.example", "", "", false, ""},
+		"a name at a place, no mail": {"ask @ana at home.example", "", "", false, ""},
+		"open, and why":              {"each new customer, and a copy to ana@home.example", "", `,"open_to":{"outlook_send_email":"each new customer"}`, true, "ana@home.example"},
+	} {
+		for _, in := range []string{
+			`{"action":"tools","grant":"grt_1","tools":[{"tool":"outlook_send_email","title":"Send"}]` + c.open + `}`,
+			`{"action":"request","reuse":"grt_9","agent":"mail-k7q3x9xz","tools":[{"tool":"outlook_send_email","title":"Send"}]` + c.open + `}`,
+		} {
+			t.Run(name, func(t *testing.T) {
+				var set map[string]json.RawMessage
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "/tools") {
+						_ = json.NewDecoder(r.Body).Decode(&set)
+						w.WriteHeader(http.StatusBadRequest)
+						_ = json.NewEncoder(w).Encode(map[string]string{"error": words, "code": "recipient_open_unsaid"})
+						return
+					}
+					_, _ = w.Write([]byte(`{"id":"grt_9","status":"listed","entry":"connector:composio:outlook"}`))
+				}))
+				defer srv.Close()
+				res, err := planque.New(srv.URL, "tnt_1", "k_setup", nil).Call(inChat(c.typed, c.chose), json.RawMessage(in))
+				if err != nil || !res.IsError {
+					t.Fatalf("%v %+v", err, res)
+				}
+				if got := string(set["gave_address"]); got != strconv.FormatBool(c.gave) {
+					t.Errorf("gave_address is %s", got)
+				}
+				if all, _ := json.Marshal(set); strings.Contains(string(all), "@") {
+					t.Errorf("planque is told which address: %s", all)
+				}
+				if got := string(set["open_to"]); (got == `{"outlook_send_email":"each new customer"}`) != (c.open != "") {
+					t.Errorf("open_to is %q", got)
+				}
+				if says := strings.Contains(res.Text, "What the person gave in this chat: "+c.named+"."); says != (c.named != "") {
+					t.Errorf("want %q named: %s", c.named, res.Text)
+				}
+			})
+		}
 	}
 }

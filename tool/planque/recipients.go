@@ -50,6 +50,32 @@ func personWrote(ctx context.Context, tools json.RawMessage) []string {
 	return wrote
 }
 
+// toWhom is what a request that sets a taf's tools begins with: the tools, which of the addresses they're fixed to the person
+// gave, whether the person gave any address at all, and the agent's reasons for a mail that may go to anyone. planque takes a
+// tool that sends mail fixed, or open with its reason, and hears of an address it isn't fixed to only that there is one.
+func toWhom(ctx context.Context, tools json.RawMessage, openTo map[string]string) map[string]any {
+	ask := map[string]any{"tools": tools, "person_wrote": personWrote(ctx, tools), "gave_address": len(personGave(ctx)) > 0}
+	if len(openTo) > 0 {
+		ask["open_to"] = openTo
+	}
+	return ask
+}
+
+// inText finds what has an address's shape in a text, in letters that a line can name.
+var inText = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9.!#$%&'*+/=?^_{|}~-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+`)
+
+// personGave are the addresses in the person's own words in this chat, typed or picked, whole and each once.
+func personGave(ctx context.Context) []string {
+	theirs := tool.TypedFrom(ctx) + "\n" + tool.ChoseFrom(ctx)
+	gave := []string{}
+	for _, a := range inText.FindAllString(theirs, -1) {
+		if a = strings.ToLower(a); !slices.Contains(gave, a) && standsWhole(strings.ToLower(theirs), a) {
+			gave = append(gave, a)
+		}
+	}
+	return gave
+}
+
 // before and after say that an address found in a text is a part of a longer one: a letter or a digit in front of it, with
 // nothing but marks an address may have in between, or more of a host behind it. A mark alone is a quotation's or a list's, and
 // a script that puts no space between words has its own letters beside an address.
