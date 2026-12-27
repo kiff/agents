@@ -542,7 +542,7 @@ func (a Agent) asked(input string) []model.Block {
 	if input != "" {
 		b := model.Block{Kind: model.Text, Text: Unforged(input)}
 		if !a.Service {
-			b.Wrote = b.Text
+			b.Theirs = Said(b.Text)
 		}
 		asked = append(asked, b)
 	}
@@ -555,14 +555,14 @@ func (a Agent) asked(input string) []model.Block {
 // theirs is what the person wrote, after a note of the runner's.
 func theirs(note, text string) model.Block {
 	text = Unforged(text)
-	return model.Block{Kind: model.Text, Text: note + text, Wrote: text}
+	return model.Block{Kind: model.Text, Text: note + text, Theirs: Said(text)}
 }
 
 // steered is a message that came while the run went: the person's words, unless a service sent it, as it does another agent's answer.
 func steered(s run.Steering) model.Block {
 	b := theirs(SteerNote, s.Text)
 	if s.Requester.Kind != run.ByMember {
-		b.Wrote = ""
+		b.Theirs = model.Theirs{}
 	}
 	return b
 }

@@ -17,13 +17,13 @@ import (
 // cards show drew, in the card's words for a choice and in their own where they wrote. What the model wrote, a card's
 // choices they didn't take included, is none of it.
 func wroteIn(msgs []model.Message) string {
-	return personIn(msgs, func(a show.Answered) string { return a.Words + "\n" + a.Wrote })
+	return personIn(msgs, func(t model.Theirs) string { return t.Wrote + "\n" + t.Gave })
 }
 
 // typedIn is wroteIn without the choices they picked, whose words are the model's: their messages, and what they wrote on a
 // card themselves (tool.WithTyped).
 func typedIn(msgs []model.Message) string {
-	return personIn(msgs, func(a show.Answered) string { return a.Wrote + "\n" + ownIn(a.Answer) })
+	return personIn(msgs, func(t model.Theirs) string { return t.Wrote })
 }
 
 // ownIn are the person's own words in a card's answer: what they wrote on a question in place of a choice.
@@ -41,13 +41,14 @@ func ownIn(answer json.RawMessage) string {
 	return strings.Join(own, "\n")
 }
 
-// AnsweredOwn are the person's own words in an answer the chat's record keeps (AnsweredBody): a later message of the chat reads
-// them there, since the card's own call is gone by then. What they wrote instead of answering is a message of its own.
-func AnsweredOwn(b AnsweredBody) string {
+// AnsweredTheirs is what of an answer is the person's own. The chat's record keeps the answer (AnsweredBody), and a later
+// message of the chat reads it there, since the card's own call is gone by then. What they wrote instead of answering is a
+// message of its own.
+func AnsweredTheirs(b AnsweredBody) model.Theirs {
 	if b.AnsweredBy != "" {
-		return ""
+		return model.Theirs{}
 	}
-	return Unforged(ownIn(b.Answer))
+	return model.Theirs{Wrote: Unforged(ownIn(b.Answer)), Chose: Unforged(b.Chose), Gave: Unforged(b.Words)}
 }
 
 // pickedIn are the choices the person made in msgs between a tool that goes by itself and one that asks (tool.WithPicked): on
@@ -64,35 +65,40 @@ func pickedIn(msgs []model.Message) (out []tool.Picked) {
 
 // eachPick is each option the person picked in msgs, one of a question or several, with its question as it was sent.
 func eachPick(msgs []model.Message, of func(show.Question, show.Option)) {
-	asked := map[string][]show.Question{}
+	cards := map[string]json.RawMessage{}
 	for _, m := range msgs {
 		for _, bl := range m.Blocks {
 			switch {
 			case bl.Kind == model.ToolUse && bl.Tool == show.Name:
-				var c struct {
-					Questions []show.Question `json:"questions"`
-				}
-				if json.Unmarshal(bl.Input, &c) == nil {
-					asked[bl.CallID] = c.Questions
-				}
+				cards[bl.CallID] = bl.Input
 			case bl.Kind == model.ToolResult && !bl.IsError:
 				var a show.Answered
-				var picks map[string]show.QuestionAnswer
-				if json.Unmarshal([]byte(bl.Result), &a) != nil || a.AnsweredBy != "" || json.Unmarshal(a.Answer, &picks) != nil {
-					continue
+				if json.Unmarshal([]byte(bl.Result), &a) == nil && a.AnsweredBy == "" {
+					picks(cards[bl.CallID], a.Answer, of)
 				}
-				for _, q := range asked[bl.CallID] {
-					p := picks[q.ID]
-					values := p.Values
-					if p.Value != nil {
-						values = append(values, *p.Value)
-					}
-					for _, v := range values {
-						if o := slices.IndexFunc(q.Options, func(o show.Option) bool { return o.Value == v }); o >= 0 {
-							of(q, q.Options[o])
-						}
-					}
-				}
+			}
+		}
+	}
+}
+
+// picks is each option that answer picked on card's questions, as the card had it.
+func picks(card, answer json.RawMessage, of func(show.Question, show.Option)) {
+	var c struct {
+		Questions []show.Question `json:"questions"`
+	}
+	var picked map[string]show.QuestionAnswer
+	if json.Unmarshal(card, &c) != nil || json.Unmarshal(answer, &picked) != nil {
+		return
+	}
+	for _, q := range c.Questions {
+		p := picked[q.ID]
+		values := p.Values
+		if p.Value != nil {
+			values = append(values, *p.Value)
+		}
+		for _, v := range values {
+			if o := slices.IndexFunc(q.Options, func(o show.Option) bool { return o.Value == v }); o >= 0 {
+				of(q, q.Options[o])
 			}
 		}
 	}
@@ -106,8 +112,21 @@ const knock = "[door knock "
 
 // openings are how each message begins that tafs cloud wrote something into (kiff/tafs, ownerWords). Both repositories keep the
 // same list, with what's its person's part of each (testdata/message-openings.json).
-var openings = []string{knock, "[improve taf ", "[tafs coach lines]", "[did this happen ", "[tafs connections]", "[ran out]",
+var openings = []string{knock, change, "[tafs coach lines]", "[did this happen ", "[tafs connections]", "[ran out]",
 	"[tafs language]", "[tafs time zone]", "[tafs usage]", "[tafs start]", "[tafs page read]"}
+
+// change opens a message about a change to a taf, which has that taf's Cards before its person's words.
+const change = "[improve taf "
+
+// Said is what of a message is its person's own, taken as the message comes in: a block that holds several is then theirs
+// alone, wherever in it one of tafs cloud's openings stands.
+func Said(text string) model.Theirs {
+	t := model.Theirs{Wrote: ownPart(text)}
+	if strings.HasPrefix(text, change) {
+		t.Gave = signedOn(text)
+	}
+	return t
+}
 
 // ownPart is what its person wrote of a message, as the chat shows it to them: all of it, or their part where tafs cloud opened it,
 // and nothing where that has none. The rest is no word of theirs: figures in a Card's units, or a stranger's message.
@@ -127,12 +146,24 @@ func ownPart(text string) string {
 }
 
 // gaveIn is every text in msgs that a figure of the person's may stand in (tool.WithGave).
-func gaveIn(msgs []model.Message) string {
-	return personIn(msgs, func(a show.Answered) string { return a.Words + "\n" + a.Wrote }) + signedIn(msgs)
+func gaveIn(msgs []model.Message) string { return wroteIn(msgs) + signedIn(msgs) }
+
+// signedOn are the sums on the Cards that a change to a taf opens with, as a person writes them.
+func signedOn(text string) string {
+	var b strings.Builder
+	before, _, _ := strings.Cut(text, ownerSays)
+	for line := range strings.Lines(before) {
+		if card, ok := strings.CutPrefix(line, `- {"id":`); ok {
+			for _, a := range currency.Sums([]byte(`{"id":` + card)) {
+				b.WriteString(a + "\n")
+			}
+		}
+	}
+	return b.String()
 }
 
-// signedIn are the figures of what the taf's person signed, as a person writes them: on the Cards that a change to a taf opens
-// with, in KIFF's own words for a Card it was asked for (kiff_card), and in what KIFF says that a change leaves out.
+// signedIn are the figures of what the taf's person signed, in KIFF's own words for a Card it was asked for (kiff_card), and in
+// what KIFF says that a change leaves out.
 func signedIn(msgs []model.Message) string {
 	var b strings.Builder
 	calls := map[string]string{}
@@ -141,15 +172,6 @@ func signedIn(msgs []model.Message) string {
 			switch {
 			case bl.Kind == model.ToolUse:
 				calls[bl.CallID] = bl.Tool
-			case bl.Kind == model.Text && m.Role == model.User && strings.HasPrefix(bl.Text, "[improve taf "):
-				before, _, _ := strings.Cut(bl.Text, ownerSays)
-				for line := range strings.Lines(before) {
-					if card, ok := strings.CutPrefix(line, `- {"id":`); ok {
-						for _, a := range currency.Sums([]byte(`{"id":` + card)) {
-							b.WriteString(a + "\n")
-						}
-					}
-				}
 			case bl.Kind == model.ToolResult && !bl.IsError && strings.HasSuffix(calls[bl.CallID], "kiff_card"):
 				for line := range strings.Lines(bl.Result) {
 					if _, said, ok := strings.Cut(line, ", as its owner signed it: "); ok && strings.HasPrefix(line, "Card ") {
@@ -172,11 +194,16 @@ func signedIn(msgs []model.Message) string {
 	return b.String()
 }
 
-// choseIn are the words of each way the person picked in msgs on a question that offered more than one (tool.WithChose): the
-// option's as it was sent, by the value they picked. A confirm puts one thing to them, so a yes to it is no such pick.
+// choseIn are the words of each way the person picked in msgs on a question that offered more than one (tool.WithChose).
 func choseIn(msgs []model.Message) string {
+	return personIn(msgs, func(t model.Theirs) string { return t.Chose })
+}
+
+// choseOf are the words of what answer picked on card, where a question offered more than one way: the option's as it was
+// sent, by the value they picked. A confirm puts one thing to them, so a yes to it is no such pick.
+func choseOf(card, answer json.RawMessage) string {
 	var b strings.Builder
-	eachPick(msgs, func(q show.Question, o show.Option) {
+	picks(card, answer, func(q show.Question, o show.Option) {
 		if len(q.Options) > 1 {
 			b.WriteString(o.Label + "\n" + o.Description + "\n")
 		}
@@ -184,21 +211,25 @@ func choseIn(msgs []model.Message) string {
 	return b.String()
 }
 
-func personIn(msgs []model.Message, answered func(show.Answered) string) string {
+// personIn is what of says of all that's the person's in msgs: of each block that whoever made it marked, and of each answer
+// to a card of this run.
+func personIn(msgs []model.Message, of func(model.Theirs) string) string {
 	var b strings.Builder
-	cards := map[string]bool{}
+	cards := map[string]json.RawMessage{}
 	for _, m := range msgs {
 		for _, bl := range m.Blocks {
-			switch {
-			case bl.Kind == model.Text && bl.Wrote != "":
-				b.WriteString(ownPart(bl.Wrote) + "\n")
+			theirs := bl.Theirs
+			switch card, shown := cards[bl.CallID]; {
 			case bl.Kind == model.ToolUse && bl.Tool == show.Name:
-				cards[bl.CallID] = true
-			case bl.Kind == model.ToolResult && cards[bl.CallID] && !bl.IsError:
+				cards[bl.CallID] = bl.Input
+			case bl.Kind == model.ToolResult && shown && !bl.IsError:
 				var a show.Answered
-				if json.Unmarshal([]byte(bl.Result), &a) == nil && a.AnsweredBy == "" {
-					b.WriteString(answered(a) + "\n")
+				if json.Unmarshal([]byte(bl.Result), &a) == nil {
+					theirs = AnsweredTheirs(AnsweredBody{Answer: a.Answer, Words: a.Words, Chose: choseOf(card, a.Answer), AnsweredBy: a.AnsweredBy})
 				}
+			}
+			if said := of(theirs); strings.TrimSpace(said) != "" {
+				b.WriteString(said + "\n")
 			}
 		}
 	}

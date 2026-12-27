@@ -665,7 +665,7 @@ func TestAPausedRunContinues(t *testing.T) {
 		t.Fatalf("outcome = %+v", out)
 	}
 	want := []model.Message{
-		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Work the refund queue.", Wrote: "Work the refund queue."}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Work the refund queue.", Theirs: model.Theirs{Wrote: "Work the refund queue."}}}},
 		{Role: model.Assistant, Blocks: both().Blocks},
 		{Role: model.User, Blocks: []model.Block{
 			{Kind: model.ToolResult, CallID: "c1", Result: `{"amount":90000}`},

@@ -56,8 +56,8 @@ type past struct {
 	// opening is the owner's first message in the session, when the run it
 	// is in isn't in msgs.
 	opening string
-	// openingWrote is opening, where its person wrote it (agent.TextBody.Service).
-	openingWrote string
+	// openingTheirs is its person's part of opening, none where a service wrote it (agent.TextBody.Service).
+	openingTheirs model.Theirs
 	// shown is the session's components, oldest first, for the Staters.
 	shown []json.RawMessage
 	// last is how many of msgs are the last run's: what this run's history
@@ -248,7 +248,7 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 			var body agent.TextBody
 			if e.Kind == session.OwnerMessage && json.Unmarshal(e.Body, &body) == nil && body.Text != "" {
 				if p.opening = body.Text; !body.Service {
-					p.openingWrote = body.Text
+					p.openingTheirs = agent.Said(body.Text)
 				}
 				break
 			}
@@ -257,7 +257,7 @@ func (rn *Runner) past(ctx context.Context, sess session.Session, events []sessi
 	if p.opening == "" && p.summary != nil {
 		// The first run's own events are gone. A person's chat opens with their message: a service's turn only goes on in one.
 		if p.opening = p.summary.Opening; current.Requester.Kind == run.ByMember {
-			p.openingWrote = p.opening
+			p.openingTheirs = agent.Said(p.opening)
 		}
 	}
 	if sess.Kind == session.KindChat && current.Paused != nil {
@@ -370,22 +370,22 @@ func carriedTurns(msgs []model.Message, limit int, last time.Time) model.Block {
 	return turnsBlock(fmt.Sprintf(CarriedNote, last.UTC().Format(time.RFC3339)), newestTurns(msgs, limit))
 }
 
-// turn is what was said in one turn of a chat, as another run reads it, and which of it the person wrote.
-type turn struct{ text, wrote string }
+// turn is what was said in one turn of a chat, as another run reads it, and what of it is the person's.
+type turn struct {
+	text   string
+	theirs model.Theirs
+}
 
 // turnsBlock is turns after note, as one block; empty when there are none.
 func turnsBlock(note string, turns []turn) model.Block {
 	if len(turns) == 0 {
 		return model.Block{}
 	}
-	texts, wrote := []string{note}, []string{}
+	texts, theirs := []string{note}, []model.Theirs{}
 	for _, t := range turns {
-		texts = append(texts, t.text)
-		if t.wrote != "" {
-			wrote = append(wrote, t.wrote)
-		}
+		texts, theirs = append(texts, t.text), append(theirs, t.theirs)
 	}
-	return model.Block{Kind: model.Text, Text: strings.Join(texts, "\n\n"), Wrote: strings.Join(wrote, "\n\n")}
+	return model.Block{Kind: model.Text, Text: strings.Join(texts, "\n\n"), Theirs: model.Together(theirs)}
 }
 
 // newestTurns is msgs' words, each turn on its own line ("Them:" for the
@@ -395,13 +395,11 @@ func turnsBlock(note string, turns []turn) model.Block {
 func newestTurns(msgs []model.Message, limit int) []turn {
 	var turns []turn
 	for _, m := range msgs {
-		var words, wrote []string
+		var words []string
+		var theirs []model.Theirs
 		for _, b := range m.Blocks {
 			if b.Kind == model.Text && strings.TrimSpace(b.Text) != "" {
-				words = append(words, strings.TrimSpace(b.Text))
-				if b.Wrote != "" {
-					wrote = append(wrote, b.Wrote)
-				}
+				words, theirs = append(words, strings.TrimSpace(b.Text)), append(theirs, b.Theirs)
 			}
 		}
 		if len(words) == 0 {
@@ -411,7 +409,7 @@ func newestTurns(msgs []model.Message, limit int) []turn {
 		if m.Role == model.User {
 			who = "Them: "
 		}
-		turns = append(turns, turn{who + strings.Join(words, "\n"), strings.Join(wrote, "\n")})
+		turns = append(turns, turn{who + strings.Join(words, "\n"), model.Together(theirs)})
 	}
 	var kept []turn
 	size := 0
@@ -511,7 +509,7 @@ func (p past) lead() []model.Block {
 		b = append(b, model.Block{Kind: model.Text, Text: DroppedNote})
 	}
 	if p.opening != "" && len(b) > 0 {
-		b = append(b, model.Block{Kind: model.Text, Text: OpeningNote + p.opening, Wrote: p.openingWrote})
+		b = append(b, model.Block{Kind: model.Text, Text: OpeningNote + p.opening, Theirs: p.openingTheirs})
 	}
 	return b
 }
@@ -618,12 +616,11 @@ func since(first, now []model.Block) []model.Block {
 		return m
 	}
 	sent, fresh := texts(first), texts(now)
-	var changed, gone, wrote []string
+	var changed, gone []string
+	var theirs []model.Theirs
 	for _, b := range now {
 		if b.Kind == model.Text && !sent[b.Text] {
-			if changed = append(changed, b.Text); b.Wrote != "" {
-				wrote = append(wrote, b.Wrote)
-			}
+			changed, theirs = append(changed, b.Text), append(theirs, b.Theirs)
 		}
 	}
 	for _, b := range first {
@@ -641,7 +638,7 @@ func since(first, now []model.Block) []model.Block {
 	if len(gone) > 0 {
 		text += "\n\n" + GoneNote + "\n\n" + strings.Join(gone, "\n\n")
 	}
-	return []model.Block{{Kind: model.Text, Text: text, Wrote: strings.Join(wrote, "\n")}}
+	return []model.Block{{Kind: model.Text, Text: text, Theirs: model.Together(theirs)}}
 }
 
 // Today is a run's date line, in UTC, as the dates beside a vendor's times

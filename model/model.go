@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -65,15 +66,38 @@ const (
 // Markdown, and what Word and Excel files hold, extracted when attached.
 const FileText = "text/plain"
 
+// Theirs is what of a block is the chat's person's own, set by whoever makes the block and only for theirs: a page they had
+// open, a summary of the agent's, a note of the runner's and what a service says stand in the same messages and have none.
+// It's what a tool that asks whose word something is reads (agent.typedIn). Kept with the run's messages, never sent to a
+// provider.
+type Theirs struct {
+	// Wrote is what they typed.
+	Wrote string `json:"wrote,omitempty"`
+	// Chose is the words of what they picked among several choices, which the agent wrote.
+	Chose string `json:"chose,omitempty"`
+	// Gave is what else a figure of theirs may stand in: the words of what they answered, and the sums they signed.
+	Gave string `json:"gave,omitempty"`
+}
+
+// Together is several blocks' in one.
+func Together(all []Theirs) Theirs {
+	join := func(of func(Theirs) string) string {
+		var parts []string
+		for _, t := range all {
+			if s := of(t); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	return Theirs{Wrote: join(func(t Theirs) string { return t.Wrote }), Chose: join(func(t Theirs) string { return t.Chose }), Gave: join(func(t Theirs) string { return t.Gave })}
+}
+
 // Block is one part of a message.
 type Block struct {
 	Kind BlockKind `json:"kind"`
 	Text string    `json:"text,omitempty"`
-	// Wrote is the words of this block that the chat's person wrote themselves, set by whoever makes the block and only for
-	// theirs: a page they had open, a summary of the agent's, a note of the runner's and what a service says stand in the
-	// same messages and have none. It's what a tool that asks whose word something is reads (agent.typedIn). Kept with the
-	// run's messages, never sent to a provider.
-	Wrote   string          `json:"wrote,omitempty"`
+	Theirs
 	CallID  string          `json:"call_id,omitempty"`
 	Tool    string          `json:"tool,omitempty"`
 	Input   json.RawMessage `json:"input,omitempty"`
