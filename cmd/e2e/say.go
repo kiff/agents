@@ -748,6 +748,47 @@ func sayCoach(ctx context.Context, cloud *client, phone kiffDoer, out *redacting
 	return id, true, nil
 }
 
+// coachPages says which versions of Coach's pages the account's Coach reads, and refuses one that isn't the version
+// tafs cloud holds: Coach's definition names them, a deploy leaves it as it was, and a chat on an old page says nothing
+// of the new one. A tafs cloud that doesn't say them yet is told, and holds nothing up.
+func coachPages(ctx context.Context, cloud *client, w io.Writer) error {
+	a, err := cloud.Do(ctx, http.MethodGet, "/v1/setup?pages=1", nil)
+	if err != nil {
+		return fmt.Errorf("Coach's pages: %w", err)
+	}
+	if err := a.Err(); err != nil {
+		return fmt.Errorf("Coach's pages: %w", err)
+	}
+	var at struct {
+		Setup struct {
+			Pages []struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+				Here    string `json:"here"`
+			} `json:"pages"`
+		} `json:"setup"`
+	}
+	if err := json.Unmarshal([]byte(a.Raw), &at); err != nil {
+		return fmt.Errorf("Coach's pages: %w", err)
+	}
+	if len(at.Setup.Pages) == 0 {
+		fmt.Fprintln(w, "  Coach's pages: not known, tafs cloud doesn't say them")
+		return nil
+	}
+	var reads, old []string
+	for _, p := range at.Setup.Pages {
+		reads = append(reads, p.Name+"@"+p.Version)
+		if p.Version != p.Here {
+			old = append(old, fmt.Sprintf("%s@%s, and tafs cloud has %s", p.Name, p.Version, cmp.Or(p.Here, "none")))
+		}
+	}
+	fmt.Fprintf(w, "  Coach's pages: %s\n", strings.Join(reads, " "))
+	if len(old) > 0 {
+		return fmt.Errorf("-say: Coach reads old pages, so nothing was said to it: %s", strings.Join(old, "; "))
+	}
+	return nil
+}
+
 // sayAccount is the test account's phone (testaccount.Phone).
 type sayAccount interface {
 	sayKeys
@@ -915,6 +956,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	if started {
 		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
+	}
+	if err := coachPages(ctx, chat.cloud(), stdout); err != nil {
+		return err
 	}
 	if !plan.GoOn {
 		if err := setCoachAside(ctx, chat.cloud(), stdout); err != nil {
