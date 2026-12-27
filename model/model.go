@@ -67,8 +67,13 @@ const FileText = "text/plain"
 
 // Block is one part of a message.
 type Block struct {
-	Kind    BlockKind       `json:"kind"`
-	Text    string          `json:"text,omitempty"`
+	Kind BlockKind `json:"kind"`
+	Text string    `json:"text,omitempty"`
+	// Wrote is the words of this block that the chat's person wrote themselves, set by whoever makes the block and only for
+	// theirs: a page they had open, a summary of the agent's, a note of the runner's and what a service says stand in the
+	// same messages and have none. It's what a tool that asks whose word something is reads (agent.typedIn). Kept with the
+	// run's messages, never sent to a provider.
+	Wrote   string          `json:"wrote,omitempty"`
 	CallID  string          `json:"call_id,omitempty"`
 	Tool    string          `json:"tool,omitempty"`
 	Input   json.RawMessage `json:"input,omitempty"`

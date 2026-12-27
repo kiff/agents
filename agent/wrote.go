@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -24,18 +25,31 @@ func asSent(text string) string { return text }
 // typedIn is wroteIn without the choices they picked, whose words are the model's: their messages, and what they wrote on a
 // card themselves (tool.WithTyped).
 func typedIn(msgs []model.Message) string {
-	return personIn(msgs, ownPart, func(a show.Answered) string {
-		own := a.Wrote
-		var qs map[string]show.QuestionAnswer
-		if json.Unmarshal(a.Answer, &qs) == nil {
-			for _, q := range qs {
-				if q.Own != nil {
-					own += "\n" + *q.Own
-				}
-			}
+	return personIn(msgs, ownPart, func(a show.Answered) string { return a.Wrote + "\n" + ownIn(a.Answer) })
+}
+
+// ownIn are the person's own words in a card's answer: what they wrote on a question in place of a choice.
+func ownIn(answer json.RawMessage) string {
+	var qs map[string]show.QuestionAnswer
+	if json.Unmarshal(answer, &qs) != nil {
+		return ""
+	}
+	var own []string
+	for _, id := range slices.Sorted(maps.Keys(qs)) {
+		if o := qs[id].Own; o != nil {
+			own = append(own, *o)
 		}
-		return own
-	})
+	}
+	return strings.Join(own, "\n")
+}
+
+// AnsweredOwn are the person's own words in an answer the chat's record keeps (AnsweredBody): a later message of the chat reads
+// them there, since the card's own call is gone by then. What they wrote instead of answering is a message of its own.
+func AnsweredOwn(b AnsweredBody) string {
+	if b.AnsweredBy != "" {
+		return ""
+	}
+	return Unforged(ownIn(b.Answer))
 }
 
 // pickedIn are the choices the person made in msgs between a tool that goes by itself and one that asks (tool.WithPicked): on
@@ -162,8 +176,8 @@ func personIn(msgs []model.Message, own func(string) string, answered func(show.
 	for _, m := range msgs {
 		for _, bl := range m.Blocks {
 			switch {
-			case bl.Kind == model.Text && m.Role == model.User:
-				b.WriteString(own(bl.Text) + "\n")
+			case bl.Kind == model.Text && bl.Wrote != "":
+				b.WriteString(own(bl.Wrote) + "\n")
 			case bl.Kind == model.ToolUse && bl.Tool == show.Name:
 				cards[bl.CallID] = true
 			case bl.Kind == model.ToolResult && cards[bl.CallID] && !bl.IsError:

@@ -215,8 +215,8 @@ func TestAMessageRightAfterAYesIsReadOnceItsTafIsHandedOver(t *testing.T) {
 			if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, next, "", "", run.Requester{}, f.clock.now()); err != nil {
 				t.Fatal(err)
 			}
-			if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Paused || !slices.Equal(got.Untaken(), []string{next}) {
-				t.Fatalf("after the yes: %s, untaken %q, %v; want the result shown and the message where it was", got.Status, got.Untaken(), err)
+			if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Paused || !slices.Equal(written(got.Untaken()), []string{next}) {
+				t.Fatalf("after the yes: %s, untaken %q, %v; want the result shown and the message where it was", got.Status, written(got.Untaken()), err)
 			}
 			for _, req := range f.model.requests() {
 				if h := strings.Join(texts(req.Messages), "\n"); strings.Contains(h, next) {
@@ -228,8 +228,8 @@ func TestAMessageRightAfterAYesIsReadOnceItsTafIsHandedOver(t *testing.T) {
 			} else {
 				answers(show.Component{Type: "result", ID: "result-1", Taf: &show.Taf{Agent: "notes", Draft: "drf_7"}}, answer)
 			}
-			if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed || !slices.Equal(got.Taken(), []string{next}) || got.Turns != 4 {
-				t.Fatalf("after the hand-over: %s in %d turns, taken %q, %v; want the message read with its answer", got.Status, got.Turns, got.Taken(), err)
+			if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed || !slices.Equal(written(got.Taken()), []string{next}) || got.Turns != 4 {
+				t.Fatalf("after the hand-over: %s in %d turns, taken %q, %v; want the message read with its answer", got.Status, got.Turns, written(got.Taken()), err)
 			}
 		})
 	}

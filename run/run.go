@@ -730,17 +730,17 @@ type Steering struct {
 	Key string `json:"key,omitempty"`
 }
 
-// Taken is the text of each message the run has taken, in order.
-func (r Run) Taken() []string { return r.steering(true) }
+// Taken is each message the run has taken, in order.
+func (r Run) Taken() []Steering { return r.steering(true) }
 
-// Untaken is the text of each message the run hasn't taken (yet), in order.
-func (r Run) Untaken() []string { return r.steering(false) }
+// Untaken is each message the run hasn't taken (yet), in order.
+func (r Run) Untaken() []Steering { return r.steering(false) }
 
-func (r Run) steering(taken bool) []string {
-	var out []string
+func (r Run) steering(taken bool) []Steering {
+	var out []Steering
 	for _, s := range r.Steering {
 		if s.Taken == taken {
-			out = append(out, s.Text)
+			out = append(out, s)
 		}
 	}
 	return out

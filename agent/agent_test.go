@@ -665,7 +665,7 @@ func TestAPausedRunContinues(t *testing.T) {
 		t.Fatalf("outcome = %+v", out)
 	}
 	want := []model.Message{
-		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Work the refund queue."}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Work the refund queue.", Wrote: "Work the refund queue."}}},
 		{Role: model.Assistant, Blocks: both().Blocks},
 		{Role: model.User, Blocks: []model.Block{
 			{Kind: model.ToolResult, CallID: "c1", Result: `{"amount":90000}`},
@@ -1679,8 +1679,8 @@ func TestAnOwnersMessageIsTakenAtTheNextCheckpoint(t *testing.T) {
 		before:   func() { waiting = []string{"only the €20 one"} },
 	}
 	a := newAgent(m, lookup)
-	a.Steer = func(context.Context) ([]string, error) {
-		took := waiting
+	a.Steer = func(context.Context) ([]run.Steering, error) {
+		took := written(waiting...)
 		waiting = nil
 		return took, nil
 	}
@@ -1721,7 +1721,7 @@ func TestAnOwnersMessageIsTakenAtTheNextCheckpoint(t *testing.T) {
 	}
 
 	// A checkpoint that fails stops the run, as Cancel's does.
-	a.Steer = func(context.Context) ([]string, error) { return nil, errors.New("the claim is gone") }
+	a.Steer = func(context.Context) ([]run.Steering, error) { return nil, errors.New("the claim is gone") }
 	_, rec = start(t, session.KindChat)
 	if _, _, err := agent.Run(context.Background(), a, rec, nil, "again", nil); err == nil {
 		t.Fatal("a failed steer checkpoint didn't stop the run")
@@ -1736,8 +1736,8 @@ func TestAMessageDuringTheAnswerGetsATurn(t *testing.T) {
 	m := &script{replies: []model.Reply{say("Refunded."), say("It was €20.")}}
 	a := newAgent(m)
 	var waiting []string
-	a.Steer = func(context.Context) ([]string, error) {
-		took := waiting
+	a.Steer = func(context.Context) ([]run.Steering, error) {
+		took := written(waiting...)
 		waiting = nil
 		return took, nil
 	}
@@ -1763,7 +1763,7 @@ func TestAMessageDuringTheAnswerGetsATurn(t *testing.T) {
 
 	a.MaxTurns = 2
 	asked := false
-	a.Steer = func(context.Context) ([]string, error) { asked = true; return []string{"one more"}, nil }
+	a.Steer = func(context.Context) ([]run.Steering, error) { asked = true; return written("one more"), nil }
 	if same, _, err = agent.More(context.Background(), a, rec, msgs, out, nil); err != nil || same.Turns != 2 || asked {
 		t.Fatalf("at the turn cap: %+v, %v, asked %v, want the answer as it was, nothing taken", same, err, asked)
 	}
@@ -2753,4 +2753,13 @@ func TestAnEarlierRunsKIFFRefusalIsTriedOnceMore(t *testing.T) {
 			t.Fatalf("%s: line %q", oc, line)
 		}
 	}
+}
+
+// written is what a person wrote while the run went.
+func written(texts ...string) []run.Steering {
+	var out []run.Steering
+	for _, t := range texts {
+		out = append(out, run.Steering{Text: t, Requester: run.Requester{Kind: run.ByMember, ID: "ana"}})
+	}
+	return out
 }

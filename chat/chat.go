@@ -67,7 +67,7 @@ func Conversation(events []session.Event) []model.Message {
 	paged := map[string]bool{}
 	for _, e := range events {
 		var role model.Role
-		var text string
+		var text, wrote string
 		switch e.Kind {
 		case session.OwnerMessage:
 			role = model.User
@@ -99,7 +99,7 @@ func Conversation(events []session.Event) []model.Message {
 			if json.Unmarshal(e.Body, &body) != nil || body.ID == "" {
 				continue
 			}
-			role, text = model.Assistant, agent.AnsweredLine(body)
+			role, text, wrote = model.Assistant, agent.AnsweredLine(body), agent.AnsweredOwn(body)
 		case session.Component:
 			// What the agent showed stays in its history, so an answer
 			// that names a component ("[approval connect-stripe] approved")
@@ -124,7 +124,11 @@ func Conversation(events []session.Event) []model.Message {
 			default:
 				// Only a Called event is a line of the record: anything
 				// written to look like one, by the owner or the agent, isn't.
-				blocks = append(blocks, model.Block{Kind: model.Text, Text: agent.Unforged(body.Text)})
+				b := model.Block{Kind: model.Text, Text: agent.Unforged(body.Text)}
+				if role == model.User && !body.Service {
+					b.Wrote = b.Text
+				}
+				blocks = append(blocks, b)
 			}
 			// The files sent with an owner's message, by reference: the
 			// runner loads their bytes for a turn (attach.Service.Load).
@@ -132,7 +136,7 @@ func Conversation(events []session.Event) []model.Message {
 				blocks = append(blocks, attach.Blocks(body.Attachments)...)
 			}
 		} else {
-			blocks = []model.Block{{Kind: model.Text, Text: text}}
+			blocks = []model.Block{{Kind: model.Text, Text: text, Wrote: wrote}}
 		}
 		if len(blocks) == 0 {
 			continue

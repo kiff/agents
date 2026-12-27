@@ -15,7 +15,7 @@ import (
 // didn't take.
 func TestWhatThePersonWroteIsTheirsAlone(t *testing.T) {
 	msgs := []model.Message{
-		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Read the school's mail."}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Read the school's mail.", Wrote: "Read the school's mail."}}},
 		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.Text, Text: "I'll use Gmail."},
 			{Kind: model.ToolUse, Tool: show.Name, CallID: "q", Input: json.RawMessage(`{"type":"questions","questions":[{"options":[{"label":"Yahoo"},{"label":"Outlook"}]}]}`)},
 			{Kind: model.ToolUse, Tool: "planque", CallID: "p", Input: json.RawMessage(`{}`)}}},
@@ -40,7 +40,7 @@ func TestWhatThePersonWroteIsTheirsAlone(t *testing.T) {
 // What they typed leaves out what they picked: an option's words are the agent's. Their own words on a question are theirs.
 func TestWhatThePersonTypedLeavesOutWhatTheyPicked(t *testing.T) {
 	msgs := []model.Message{
-		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Take deposits"}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Take deposits", Wrote: "Take deposits"}}},
 		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, Tool: show.Name, CallID: "q"}, {Kind: model.ToolUse, Tool: show.Name, CallID: "c"}}},
 		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "q", Result: `{"answer":{"day":{"value":"a"},"all":{"own":"410 in all"}},"words":"100 a day · 410 in all"}`},
 			{Kind: model.ToolResult, CallID: "c", Result: `{"answer":null,"words":"","wrote":"make it 90"}`}}},
@@ -114,7 +114,7 @@ func TestWhereAFigureOfTheirsMayStand(t *testing.T) {
 		return []model.Message{{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, Tool: name, CallID: id, Input: json.RawMessage(input)}}},
 			{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: id, Result: result}}}}
 	}
-	msgs := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: opens}}}}
+	msgs := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: opens, Wrote: opens}}}}
 	for _, m := range [][]model.Message{
 		call(show.Name, "q", `{"type":"questions","questions":[{"id":"most","options":[{"value":"a","label":"410 a day"},{"value":"b","label":"999 a day"}]}]}`, `{"answer":{"most":{"value":"a"}},"words":"410 a day"}`),
 		call("gateway__kiff_card", "k", `{}`, "You act as agent x.\n- take_deposit: 555.00 EUR used today\nCard Deposits, as its owner signed it: Charge a deposit: €1,250.00 in any 7 days, then it asks you.\nThese numbers are as of now"),
