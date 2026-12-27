@@ -900,7 +900,7 @@ func (e *endsRecording) Call(ctx context.Context, in json.RawMessage) (tool.Resu
 
 // A tool batch whose results never came back (they couldn't be recorded)
 // still counts each call that acts as sent: the call went out. A batch of
-// reads counts nothing.
+// reads counts nothing, and neither does an act that was set aside.
 func TestAFailedToolBatchCountsItsActsAsSent(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -920,6 +920,16 @@ func TestAFailedToolBatchCountsItsActsAsSent(t *testing.T) {
 		if out.Sent != c.sent {
 			t.Fatalf("%s: sent %d, want %d", c.name, out.Sent, c.sent)
 		}
+	}
+
+	_, r := start(t, session.KindRun)
+	look := &endsRecording{fakeTool: fakeTool{name: "stripe_find", access: tool.Read, gateway: true, result: tool.Result{Text: "ch_1"}}, rec: r}
+	refund := &fakeTool{name: "stripe_refund", access: tool.Write, gateway: true, result: tool.Result{Text: "refunded re_1"}}
+	turn := use("c1", "stripe_find", `{}`)
+	turn.Blocks = append(turn.Blocks, use("c2", "stripe_refund", `{"charge":"ch_1"}`).Blocks...)
+	out, _, err := agent.Run(context.Background(), newAgent(&script{replies: []model.Reply{turn}}, look, refund), r, nil, "Refund ch_1.", nil)
+	if err == nil || look.calls != 1 || refund.calls != 0 || out.Sent != 0 {
+		t.Fatalf("an act set aside beside a look: %v, %d looks, %d refunds, %d counted as sent", err, look.calls, refund.calls, out.Sent)
 	}
 }
 

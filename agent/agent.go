@@ -1364,9 +1364,9 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 		done := append(slices.Clip(run.DoneFrom(ctx)), out.Done...)
 		results, err := a.callTools(run.WithDone(ctx, done), rec, byName, calls, marks, stops, aside, last, store, emit)
 		if err != nil {
-			// Their results never came back: each call that acts may have gone out.
-			for _, c := range calls {
-				if acts(byName[c.Tool], c.Input) {
+			// Their results never came back: each call that acts may have gone out, but for one set aside.
+			for i, c := range calls {
+				if aside[i] == nil && acts(byName[c.Tool], c.Input) {
 					out.Sent++
 				}
 			}
