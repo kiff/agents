@@ -406,8 +406,9 @@ func TestAPurchaseGoesByItselfUpToTheirFigure(t *testing.T) {
 }
 
 // A tool that only looks goes ahead unless its owner asked to be asked before it, and the agent hears that nowhere else. A page
-// is named: the agent knows that no browser tool is marked read-only, so "a tool that only looks" alone wouldn't say it.
-func TestEachCallSaysThatALookRuns(t *testing.T) {
+// is named: the agent knows that no browser tool is marked read-only, so "a tool that only looks" alone wouldn't say it. A change
+// that moves no money and deletes nothing is said as well: with no word of it, an agent asked before each of them, by itself.
+func TestEachCallSaysWhatRunsByItself(t *testing.T) {
 	var s struct {
 		Properties struct {
 			Rules struct {
@@ -426,6 +427,8 @@ func TestEachCallSaysThatALookRuns(t *testing.T) {
 	for _, want := range []string{
 		"A tool that only looks runs, unless the owner said in this chat that they want to be asked before it",
 		"one that opens a page or reads it, a checkout's page too",
+		"Any other change that the job needs runs too, unless they said the same of it",
+		"What waits all the same, KIFF says once you submit",
 		"A tool that moves money runs by itself only inside a total over a time that the owner gave",
 		"So does a tool that deletes, or can't be undone, with no count of theirs",
 	} {
