@@ -839,9 +839,12 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	// Kept on the run across its pauses, so a later pause doesn't forget it.
 	if !x.halted && !x.noAccess && !x.lapsed {
 		x.notAgain = unapproved(r.NotAgain, holds, held)
-		a.Tools = notAgain(a.Tools, x.notAgain)
 	}
 	for _, q := range cards {
+		if q.Event() {
+			held = append(held, waitResult(a, q))
+			continue
+		}
 		held = append(held, CardResult(q))
 	}
 	resumed, err := rn.resumed(ctx, a, r, resumes, x.halted || x.noAccess || x.lapsed)
@@ -849,6 +852,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		return x.repause(ctx, recording, r, fmt.Errorf("collecting its crashed turn's calls: %w", err))
 	}
 	held = append(held, resumed...)
+	a.Tools = notAgain(a.Tools, x.notAgain) // once nothing is collected through them any more
 	// A run restarted from its start (the sweep's resume with no acting
 	// turn) has its input on the record from its first start, unless that
 	// start stopped before it got to recording it.
@@ -996,13 +1000,8 @@ const NoAnswer = "The owner didn't answer this card: that's neither a yes nor a 
 
 // CardResult is a card's answer as the show call's result: what the owner
 // chose, as recorded on the run (run.AnswerCard), with what it means
-// (show.WithMeans), or NoAnswer. For an event's requirement, it is the
-// event's payload as the call's result, or TimedOut when the wait ran out
-// with no event.
+// (show.WithMeans), or NoAnswer.
 func CardResult(q run.Requirement) agent.ToolResultBody {
-	if q.Event() {
-		return waitResult(q)
-	}
 	if q.Answered.IsZero() || len(q.Result) == 0 {
 		return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: NoAnswer}}
 	}
@@ -1020,10 +1019,11 @@ func CardResult(q run.Requirement) agent.ToolResultBody {
 }
 
 // waitResult is an event's requirement as the call's result: the event's
-// payload, said to be the outcome that came later; or, with no event by
+// payload, read as any answer of its tool (agent.Read) and said to be the
+// outcome that came later; or, with no event by
 // the deadline, a timed-out result that says so and names the wait, in
 // JSON the model can act on, never an error.
-func waitResult(q run.Requirement) agent.ToolResultBody {
+func waitResult(a agent.Agent, q run.Requirement) agent.ToolResultBody {
 	event := ""
 	if q.Wait != nil {
 		event = q.Wait.Event
@@ -1032,7 +1032,9 @@ func waitResult(q run.Requirement) agent.ToolResultBody {
 		body, _ := json.Marshal(map[string]any{"timed_out": true, "event": event})
 		return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: "The outcome of this call didn't come in time: no " + event + " event arrived before the wait ran out. Don't assume it happened or didn't; check with a read if one exists, or tell the owner.\n" + string(body)}}
 	}
-	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: "The outcome of this call came later, as the " + event + " event:\n" + string(q.Result)}}
+	came := a.Read(q.Tool, q.Input, tool.Result{Text: string(q.Result)})
+	came.Text = "The outcome of this call came later, as the " + event + " event:\n" + came.Text
+	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: came}
 }
 
 // HeldOutcome is a collected held call's result, opening with what happened
