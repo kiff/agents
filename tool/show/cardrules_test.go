@@ -16,8 +16,8 @@ import (
 // field: the draft is made from that record, and tafs cloud makes their digest from it.
 func TestANoticesRulesAreKIFFsAndAreKeptAsGiven(t *testing.T) {
 	rules := `[{"tool":"refund_charge","on":"Stripe · Demo Shop","each_call":"runs","wait":"2h","asked":"Refund customers when they ask",` +
-		`"limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"refused","per":"customer"},{"of":"sum(amount)","most":41000,"currency":"EUR","window":"calendar_day","past":"refused","with":[{"tool":"read_charge"}]}]},` +
-		`{"tool":"read_charge","each_call":"asks","suggested":true},` +
+		`"limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"refused","per":"customer"},{"of":"count","most":1,"window":"lifetime","past":"refused","per":"order"},{"of":"sum(amount)","most":41000,"currency":"EUR","window":"calendar_day","past":"refused","with":[{"tool":"read_charge"}]}]},` +
+		`{"tool":"read_charge","each_call":"asks","for":{"tool":"refund_charge","on":"Stripe · Demo Shop"},"suggested":true},` +
 		`{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"refused"}]}]`
 	said, ok := shownRules(t, rules)
 	if !ok {
@@ -59,6 +59,8 @@ func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"count","most":3,"window":"calendar_day","past":"asks"}]}]`:              "goes by itself only up to a figure of the owner's",
 		`[{"tool":"a","each_call":"runs","limits":[{"of":"sum(amount)","most":3000,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`:                                                                                                                                          "window is each",
 		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","currency":"USD","window":"each","past":"asks"}]}]`:                                                           "is in the purchase's currency",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true}}]`:                                                                                                                                                       "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"}]}]`:                                                                         "goes by itself only up to a figure of the owner's",
 		`[{"tool":"browse_pay","each_call":"runs"}]`:                                                                                    "checkout pay's rule",
 		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                                 "A limit is {asked?, suggested?, of, most or amount,",
 		limit(`{"of":"amount","most":3,"window":"each","past":"asks"}`):                                                                 "of is count, or sum",

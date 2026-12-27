@@ -429,8 +429,11 @@ type shownRule struct {
 	EachCall string       `json:"each_call"`
 	Limits   []shownLimit `json:"limits"`
 	Purchase *shownBuys   `json:"purchase"`
-	// Suggested, as tafs cloud marks it: the tool is Coach's idea, not the person's.
+	// Suggested, as tafs cloud marks it: the tool is Coach's idea, not the person's. For is the tool it says needs it.
 	Suggested bool `json:"suggested"`
+	For       struct {
+		Tool string `json:"tool"`
+	} `json:"for"`
 }
 
 // shownBuys is where a rule buys: the kinds of shop, and for each the words of the person's that name it, or that they were

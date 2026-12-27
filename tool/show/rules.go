@@ -31,7 +31,9 @@ const (
 // (send_reply, not send_reply_k3f9), since the rules are agreed before the tools are declared.
 //
 // Asked is the owner's own words the tool is for, as they wrote them, which tafs cloud looks for in what they typed; it marks a
-// tool whose words aren't there as the agent's idea. Suggested says that it is one. It's a label only: nothing is refused for it.
+// tool whose words aren't there as the agent's idea. Suggested says that it is one. For is the rule
+// that a tool of the agent's is needed by: whether the owner reads it as needed is KIFF's to say, by what the two do. They're
+// labels only: nothing is refused for them.
 type Rule struct {
 	Tool      string    `json:"tool"`
 	On        string    `json:"on,omitempty"`
@@ -39,6 +41,7 @@ type Rule struct {
 	Wait      string    `json:"wait,omitempty"`
 	Purchase  *Purchase `json:"purchase,omitempty"`
 	Asked     string    `json:"asked,omitempty"`
+	For       *Also     `json:"for,omitempty"`
 	Limits    []Limit   `json:"limits,omitempty"`
 	Suggested bool      `json:"suggested,omitempty"`
 }

@@ -38,9 +38,9 @@ type limit struct {
 	Suggested bool `json:"suggested"`
 }
 
-// notAgreed are what stands beside a rule on a notice and is no part of what was agreed: whose idea it was is said to KIFF on
-// the owner's own session, and never by the agent (tafs cloud, from what they typed).
-var notAgreed = []string{"asked", "suggested"}
+// notAgreed are what stands beside a rule on a notice and is no part of what was agreed: whose idea it was, and what it's for,
+// is said to KIFF on the owner's own session, and never by the agent (tafs cloud, from what they typed).
+var notAgreed = []string{"asked", "for", "suggested"}
 
 // ReadsNotice is whether this call drafts from the chat's rules notice (tool.NoticeReader).
 func (t *Tool) ReadsNotice(input json.RawMessage) bool {
