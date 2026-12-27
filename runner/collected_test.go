@@ -847,12 +847,13 @@ func TestWhatATurnSetsAsideStaysAside(t *testing.T) {
 				t.Fatalf("it ended as %+v", got)
 			}
 			var came []string
-			sent := map[string]bool{}
+			sent, times := map[string]bool{}, map[string]int{}
 			for _, x := range g.came {
 				var in struct{ To string }
 				if err := json.Unmarshal([]byte(x[strings.Index(x, "{"):]), &in); err != nil {
 					t.Fatal(err)
 				}
+				times[in.To]++
 				if !sent[x] {
 					came = append(came, in.To)
 				}
@@ -860,6 +861,14 @@ func TestWhatATurnSetsAsideStaysAside(t *testing.T) {
 			}
 			if !slices.Equal(came, c.came) {
 				t.Errorf("KIFF was sent %q, want %q", came, c.came)
+			}
+			// What was set aside goes once at the run's end, or not at all: no repeat of it is right.
+			want := 0
+			if slices.Contains(c.came, c.aside) {
+				want = 1
+			}
+			if c.aside != "" && times[c.aside] != want {
+				t.Errorf("KIFF was sent %s %d times, want %d: %q", c.aside, times[c.aside], want, g.came)
 			}
 			reads := map[string]string{}
 			reqs := f.model.requests()
