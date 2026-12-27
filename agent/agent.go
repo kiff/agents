@@ -70,7 +70,7 @@ type Agent struct {
 	DeferVendor bool
 
 	// Restarted says the run's input is on its record already, from a first
-	// start that stopped before any turn acted: a restart (Continue on an
+	// start that stopped before any turn acted or paused: a restart (Continue on an
 	// empty paused turn) then records it no second time. The runner sets it
 	// from the session's events.
 	Restarted bool
@@ -189,6 +189,9 @@ type Agent struct {
 	// region are where the run's turns run (Outcome.Source and Region),
 	// stored with the turn: a run carried on from it stays there.
 	Checkpoint func(ctx context.Context, turn run.Turn, source, region string) error
+	// Recorded, when set, stores that what the paused turn's calls came to is
+	// on the run's record (Turn.Recorded), once Continue has recorded it.
+	Recorded func(ctx context.Context) error
 
 	// Now is the clock a card's wait is counted from (run.CardWait); nil is
 	// the system clock.
@@ -626,42 +629,22 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	if emit == nil {
 		emit = func(Event) {}
 	}
+	// A run cut off after this, and before it acted again, goes on from the
+	// same pause: what its calls came to is on its record from the first time.
+	if !r.Paused.Recorded {
+		if err := a.recordHeld(rec, r, held); err != nil {
+			return base, history, err
+		}
+		// Said only once the record has it. A passing failure here leaves the
+		// pause as it was, which a crash still goes on from: at worst it's
+		// recorded twice.
+		if a.Recorded != nil && rec.Flush(ctx) == nil {
+			if err := a.Recorded(ctx); errors.Is(err, run.ErrLeaseLost) {
+				return base, history, fmt.Errorf("agent: storing that the answers are recorded: %w", err)
+			}
+		}
+	}
 	for _, h := range held {
-		if err := rec.Record(session.ToolResult, h); err != nil {
-			return base, history, err
-		}
-		if err := recordRef(rec, h.Result); err != nil {
-			return base, history, err
-		}
-		q, ok := requirement(r, h.CallID)
-		// Its result came only now: traced as every other call's is (recordTrace), since the trace written when it was
-		// held kept only the hold. A card's answer isn't: it's the person's own choice or words, never a tool's result,
-		// and its trace keeps the card as it was shown.
-		if !ok || !q.Card() {
-			if err := recordTrace(rec, a.Trace, a.tool(h.Tool), pausedCall(r, h.CallID, h.Tool), h.Result); err != nil {
-				return base, history, err
-			}
-		}
-		switch {
-		case ok && q.Card():
-			if err := recordAnswered(rec, q); err != nil {
-				return base, history, err
-			}
-		case ok && q.Event():
-			// A sent call whose outcome came later (or didn't): the call
-			// was done when it was sent; the record says what came of it.
-			oc := OutcomeCame
-			if q.Answered.IsZero() {
-				oc = OutcomeNotCame
-			}
-			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, q.Input, oc, ""); err != nil {
-				return base, history, err
-			}
-		default:
-			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, requirementInput(r, h.CallID), outcome(h, requirementAnswer(r, h.CallID)), reasonOf(h)); err != nil {
-				return base, history, err
-			}
-		}
 		emit(Event{Kind: CallResult, CallID: h.CallID, Tool: h.Tool, Result: &h.Result})
 	}
 	// What the owner wrote while the run went, before it paused, follows its
@@ -789,6 +772,49 @@ func loopAnswers(r run.Run, held []ToolResultBody) ([]ToolResultBody, bool) {
 		stop = true
 	}
 	return out, stop
+}
+
+// recordHeld records what each call the paused run r waited for came to: its
+// result, its trace, and its line on the record, or a card's answer.
+func (a Agent) recordHeld(rec *session.Recording, r run.Run, held []ToolResultBody) error {
+	for _, h := range held {
+		if err := rec.Record(session.ToolResult, h); err != nil {
+			return err
+		}
+		if err := recordRef(rec, h.Result); err != nil {
+			return err
+		}
+		q, ok := requirement(r, h.CallID)
+		// Its result came only now: traced as every other call's is (recordTrace), since the trace written when it was
+		// held kept only the hold. A card's answer isn't: it's the person's own choice or words, never a tool's result,
+		// and its trace keeps the card as it was shown.
+		if !ok || !q.Card() {
+			if err := recordTrace(rec, a.Trace, a.tool(h.Tool), pausedCall(r, h.CallID, h.Tool), h.Result); err != nil {
+				return err
+			}
+		}
+		switch {
+		case ok && q.Card():
+			if err := recordAnswered(rec, q); err != nil {
+				return err
+			}
+		case ok && q.Event():
+			// A sent call whose outcome came later (or didn't): the call
+			// was done when it was sent; the record says what came of it.
+			oc := OutcomeCame
+			if q.Answered.IsZero() {
+				oc = OutcomeNotCame
+			}
+			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, q.Input, oc, ""); err != nil {
+				return err
+			}
+		default:
+			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, requirementInput(r, h.CallID), outcome(h, requirementAnswer(r, h.CallID)), reasonOf(h)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // refusals counts the held calls of r whose outcome is in: those the owner
@@ -1007,12 +1033,13 @@ func requirementAnswer(r run.Run, id string) string {
 	return ""
 }
 
-// pausedCall is the call id as the paused turn made it, for its trace: its input as the model wrote it, else the
+// pausedCall is the call id as the paused turn made it, for its trace: its input as it went out, else the
 // held call's input as KIFF's requirement names it.
 func pausedCall(r run.Run, id, name string) model.Block {
 	if r.Paused != nil {
 		for _, b := range r.Paused.Reply.Blocks {
 			if b.Kind == model.ToolUse && b.CallID == id {
+				b.Input = r.Paused.InputOf(b)
 				return b
 			}
 		}
@@ -1256,9 +1283,12 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 			return out, msgs, nil
 		}
 
+		wrote := calls
+		calls, marks := a.asSent(byName, calls, msgs)
+		turn := run.Turn{Reply: msgs[len(msgs)-1], Inputs: inputsOf(wrote, calls)}
 		var acting *run.Turn
 		if a.Checkpoint != nil && slices.ContainsFunc(calls, func(c model.Block) bool { return acts(byName[c.Tool], c.Input) }) {
-			acting = &run.Turn{Reply: msgs[len(msgs)-1], Before: before(msgs, a.history), Preface: slices.Clone(a.Preface), Tally: out.tally, Kept: slices.Clone(out.kept)}
+			acting = &run.Turn{Reply: turn.Reply, Inputs: turn.Inputs, Before: before(msgs, a.history), Preface: slices.Clone(a.Preface), Tally: out.tally, Kept: slices.Clone(out.kept)}
 			if err := a.Checkpoint(ctx, *acting, out.Source, out.Region); err != nil {
 				return out, msgs, fmt.Errorf("agent: storing the turn before it acts: %w", err)
 			}
@@ -1266,7 +1296,7 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 		// The tools see what the run has done so far: stored before this went, and since.
 		done := append(slices.Clip(run.DoneFrom(ctx)), out.Done...)
 		stops.missed = missed(out.tally)
-		results, err := a.callTools(run.WithDone(ctx, done), rec, byName, calls, msgs, stops, emit)
+		results, err := a.callTools(run.WithDone(ctx, done), rec, byName, calls, marks, stops, emit)
 		if err != nil {
 			// Their results never came back: each call that acts may have gone out.
 			for _, c := range calls {
@@ -1350,7 +1380,8 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 			waited[i] = session.ToolTiming{Tool: r.Tool, MS: r.took.Milliseconds(), ResultBytes: len(r.Text), Batch: r.batch, IsError: r.IsError, NotMade: r.NotMade, InputHash: session.InputHash(calls[i].Input)}
 		}
 		if held {
-			return a.pause(ctx, rec, msgs, out, run.Turn{Reply: msgs[len(msgs)-1], Tally: out.tally, Kept: slices.Clone(out.kept)}, results, count, specs, emit)
+			turn.Tally, turn.Kept = out.tally, slices.Clone(out.kept)
+			return a.pause(ctx, rec, msgs, out, turn, results, count, specs, emit)
 		}
 		if acting != nil {
 			// A passing failure here leaves the turn stored as it was before it
@@ -1567,49 +1598,33 @@ func (a Agent) waitsOn(turn *run.Turn, results []ToolResultBody, out *Outcome) (
 			turn.Results = append(turn.Results, blocks[i])
 			continue
 		}
-		if r.State == tool.StateWaiting && r.Wait != nil {
+		q := run.Requirement{CallID: r.CallID, Tool: r.Tool}
+		for _, b := range turn.Reply.Blocks {
+			if b.Kind == model.ToolUse && b.CallID == r.CallID {
+				q.Input = turn.InputOf(b) // as it went: what's collected is that call
+			}
+		}
+		switch {
+		case r.State == tool.StateWaiting && r.Wait != nil:
 			// A call whose outcome comes later: the event answers it
 			// through the API, within the connection's timeout.
-			for _, b := range turn.Reply.Blocks {
-				if b.Kind == model.ToolUse && b.CallID == r.CallID {
-					out.Requirements = append(out.Requirements, run.Requirement{CallID: r.CallID, Tool: r.Tool, Input: b.Input,
-						Kind: run.KindEvent, Expires: a.clock().Add(run.WaitFor(r.Wait.TimeoutS)).UTC(),
-						Wait: &run.Wait{Grant: r.Wait.Grant, Event: r.Wait.Event, Key: r.Wait.Key, Words: r.Wait.Words}})
-				}
-			}
+			q.Kind, q.Expires = run.KindEvent, a.clock().Add(run.WaitFor(r.Wait.TimeoutS)).UTC()
+			q.Wait = &run.Wait{Grant: r.Wait.Grant, Event: r.Wait.Event, Key: r.Wait.Key, Words: r.Wait.Words}
 			waits = true
-			continue
-		}
-		if r.State == tool.StateAwaiting {
+		case r.State == tool.StateAwaiting:
 			// A card: the owner answers it through the API, and it stops
 			// waiting after CardWait; a taf's question after ReplyWait, and
 			// then the run stops (run.Requirement.Lapsed).
-			for _, b := range turn.Reply.Blocks {
-				if b.Kind == model.ToolUse && b.CallID == r.CallID {
-					// A loop card stands in for a read: the card is what waits.
-					input := b.Input
-					if isLoopCard(r.Component) {
-						input = r.Component
-					}
-					wait, reply := run.CardWait, cardType(r.Component) == show.AskOwner
-					if reply {
-						wait = run.ReplyWait
-					}
-					out.Requirements = append(out.Requirements, run.Requirement{CallID: r.CallID, Tool: r.Tool, Input: input,
-						Kind: run.KindCard, Expires: a.clock().Add(wait).UTC(), Reply: reply})
-				}
+			if isLoopCard(r.Component) {
+				q.Input = r.Component // it stands in for a read: the card is what waits
 			}
+			wait := run.CardWait
+			if q.Reply = cardType(r.Component) == show.AskOwner; q.Reply {
+				wait = run.ReplyWait
+			}
+			q.Kind, q.Expires = run.KindCard, a.clock().Add(wait).UTC()
 			cards = true
-			continue
-		}
-		var input json.RawMessage
-		for _, b := range turn.Reply.Blocks {
-			if b.Kind == model.ToolUse && b.CallID == r.CallID {
-				input = b.Input
-			}
-		}
-		q := run.Requirement{CallID: r.CallID, Tool: r.Tool, Input: input}
-		if r.Hold != nil {
+		case r.Hold != nil:
 			q.Operation, q.Exception, q.Expires = r.Hold.Operation, r.Hold.Exception, r.Hold.Expires.UTC()
 		}
 		out.Requirements = append(out.Requirements, q)
@@ -2001,15 +2016,15 @@ func (a Agent) shown(text string, emit func(Event)) {
 	}
 }
 
-// callTools records the calls in order, runs them in parallel, and records
-// their results in the order of the calls.
-func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map[string]tool.Tool, calls []model.Block, msgs []model.Message, stops *stop, emit func(Event)) ([]ToolResultBody, error) {
+// asSent is the calls as they go out, and each one's mark of where its values
+// came from (tool.WithProvenance). calls stay as the model wrote them.
+func (a Agent) asSent(byName map[string]tool.Tool, calls []model.Block, msgs []model.Message) ([]model.Block, []map[string]string) {
 	// The disclosure goes in before anything sees the call: its record, KIFF, a
-	// hold's stored input, and so a retry, all carry the same input. So does
-	// a browser act's mark of where each typed value came from, and a browser
-	// open's of each value its address's query and path carry: the runtime's, from
-	// the run's own record, never the model's (a provenance argument it wrote
-	// is taken out first).
+	// hold's stored input, the turn a crashed run carries on from, and so a
+	// retry, all carry the same input. So does a browser act's mark of where
+	// each typed value came from, and a browser open's of each value its
+	// address's query and path carry: the runtime's, from the run's own record,
+	// never the model's (a provenance argument it wrote is taken out first).
 	calls = slices.Clone(calls)
 	marks := make([]map[string]string, len(calls))
 	var said []string
@@ -2039,6 +2054,27 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			marks[i] = queries.open(calls[i].Input, said)
 		}
 	}
+	return calls, marks
+}
+
+// inputsOf is what the calls sent go out with, by their ID, where that isn't
+// what the model wrote (run.Turn.Inputs).
+func inputsOf(wrote, sent []model.Block) map[string]json.RawMessage {
+	var out map[string]json.RawMessage
+	for i, c := range sent {
+		if !bytes.Equal(c.Input, wrote[i].Input) {
+			if out == nil {
+				out = map[string]json.RawMessage{}
+			}
+			out[c.CallID] = c.Input
+		}
+	}
+	return out
+}
+
+// callTools records the calls in order, runs them in parallel, and records
+// their results in the order of the calls.
+func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map[string]tool.Tool, calls []model.Block, marks []map[string]string, stops *stop, emit func(Event)) ([]ToolResultBody, error) {
 	for i, c := range calls {
 		server := ""
 		t, ok := byName[c.Tool]

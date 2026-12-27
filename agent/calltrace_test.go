@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -373,6 +374,7 @@ func TestAHeldCallIsTracedWhenItsRunGoesOn(t *testing.T) {
 	}
 	m := &script{replies: []model.Reply{both(), say("Waiting for you."), say("Refunded ch_big.")}}
 	a := newAgent(m, lookupTool(), heldRefund())
+	a.Disclose = &agent.Disclosure{Line: "Written by an AI agent for Maria Lopez.", In: []agent.DisclosureIn{{Tool: "stripe_refund", Fields: []string{"note"}}}}
 	stored, s := paused(t, store, rec, a)
 	ctx := context.Background()
 	r, err := rec.Resume(ctx, s, stored.ID)
@@ -403,12 +405,12 @@ func TestAHeldCallIsTracedWhenItsRunGoesOn(t *testing.T) {
 		t.Fatalf("traces: %+v", traces)
 	}
 	// The held refund, as an unnamed vendor tool's trace is: its field names and its result's size. First its hold,
-	// then, once approved, what it came to.
+	// then, once approved, what it came to. Both say it as it went, with the line that an AI wrote it.
 	held, done := traces[1], traces[2]
 	if held.CallID != "c2" || !held.IsError || held.ResultBytes != len("Held for the owner.") {
 		t.Errorf("the hold's trace: %+v", held)
 	}
-	if done.CallID != "c2" || done.Tool != "stripe_refund" || len(done.Fields) != 1 || done.Fields[0] != "charge" || done.Input != nil ||
+	if done.CallID != "c2" || done.Tool != "stripe_refund" || !slices.Equal(done.Fields, []string{"charge", "note"}) || !slices.Equal(done.Fields, held.Fields) || done.Input != nil ||
 		done.ResultBytes != len("refunded re_1") || done.IsError {
 		t.Errorf("the held call's result's trace: %+v", done)
 	}

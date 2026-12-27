@@ -390,10 +390,11 @@ type Run struct {
 	// last safe step. A run whose invocation crashed carries on from it: its
 	// calls repeated by their operation IDs, which KIFF answers with their
 	// first outcome, so nothing is done twice. Nil once the run leaves
-	// RUNNING, and for a run that hasn't acted yet.
+	// RUNNING, and for a run that hasn't acted yet, or not since it went on
+	// from a pause: Paused is its last safe step then.
 	Acting *Turn `json:"acting,omitempty"`
-	// Resumes counts the times the sweep carried the run on from its acting
-	// turn after its invocation stopped (MaxResumes).
+	// Resumes counts the times the sweep carried the run on from its last
+	// safe step after its invocation stopped (MaxResumes).
 	Resumes int `json:"resumes,omitempty"`
 	// NoteTries counts the notes about the run's latest pause or end that
 	// Notify didn't take (no 2xx); NoteRetry is when the sweep sends it again
@@ -778,6 +779,24 @@ type Turn struct {
 	// the turn, so a run that pauses, or carries on after a crash, still
 	// makes or holds them when it ends. Empty for a run that kept none.
 	Kept []model.Block `json:"kept,omitempty"`
+	// Inputs is what each of Reply's calls goes out with, by its ID, where
+	// that isn't what the model wrote: with the line that an AI wrote it
+	// (agent.Disclosure). The model reads its own words again, and a call
+	// that is repeated, after its person's yes or a crash, is the one that
+	// went: KIFF refuses another under its operation ID.
+	Inputs map[string]json.RawMessage `json:"inputs,omitempty"`
+	// Recorded says that what this turn's calls came to is on the run's record
+	// already: the run went on from it once, and one that is restarted from it
+	// records none of it a second time.
+	Recorded bool `json:"recorded,omitempty"`
+}
+
+// InputOf is what call, one of t's Reply, goes out with (Inputs).
+func (t Turn) InputOf(call model.Block) json.RawMessage {
+	if in, ok := t.Inputs[call.CallID]; ok {
+		return in
+	}
+	return call.Input
 }
 
 // Tally counts a run's calls of one tool that act, by what came of each:

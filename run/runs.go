@@ -413,7 +413,13 @@ func (t *Turn) clone() *Turn {
 	}
 	// Its count too: a copy without it started a continued run's count from
 	// nothing, so after a pause the model read only what came after it.
-	c := Turn{Reply: model.Message{Role: t.Reply.Role, Blocks: cloneBlocks(t.Reply.Blocks)}, Results: cloneBlocks(t.Results), Preface: cloneBlocks(t.Preface), Tally: maps.Clone(t.Tally), Kept: cloneBlocks(t.Kept)}
+	c := Turn{Reply: model.Message{Role: t.Reply.Role, Blocks: cloneBlocks(t.Reply.Blocks)}, Results: cloneBlocks(t.Results), Preface: cloneBlocks(t.Preface), Tally: maps.Clone(t.Tally), Kept: cloneBlocks(t.Kept), Recorded: t.Recorded}
+	for id, in := range t.Inputs {
+		if c.Inputs == nil {
+			c.Inputs = make(map[string]json.RawMessage, len(t.Inputs))
+		}
+		c.Inputs[id] = slices.Clone(in)
+	}
 	for _, m := range t.Before {
 		c.Before = append(c.Before, model.Message{Role: m.Role, Blocks: cloneBlocks(m.Blocks)})
 	}
@@ -683,8 +689,11 @@ type Sweeper struct {
 	Usage func(ctx context.Context, r Run) error
 	// Log gets one Warn line, "run swept", for each run the sweep ends ERROR,
 	// with its reason's code (SweptReason) and its trigger: nothing else ends
-	// those runs, so this line is how a stuck run is seen and alarmed on. No
-	// tenant, taf or input goes in it. Nil: nothing is logged.
+	// those runs, so this line is how a stuck run is seen and alarmed on. One
+	// Info line, "run restarted", is for each it carries on (resume), with
+	// the step it goes on from ("acting", "pause" or "start"), which restart
+	// it is and its trigger. No tenant, taf or input goes in either. Nil:
+	// nothing is logged.
 	Log *slog.Logger
 }
 
@@ -913,26 +922,32 @@ func (sw Sweeper) redispatch(ctx context.Context, r Run, now time.Time) (bool, e
 }
 
 // resume carries on a RUNNING run whose invocation stopped: its recording
-// held, it is stored PAUSED on its acting turn (resumeOf), already
-// resolved, with its next look (Retry) ResumeWaits away. Its note says
-// it's retrying, and when. The sweep then continues it as any resolved
-// paused run, and continuing repeats the turn's calls that have no result
-// by their operation IDs. A run that stopped before any turn acted (a
-// model turn, a look-up) sent nothing: its last safe step is its start,
-// and it is stored PAUSED on an empty turn, which agent.Continue restarts
-// from the run's input, its cost counted on with the run's.
+// held, it is stored PAUSED on its last safe step, already resolved, with
+// its next look (Retry) ResumeWaits away. Its note says it's retrying, and
+// when. The sweep then continues it as any resolved paused run. That step is:
+//   - its acting turn (resumeOf): continuing repeats the turn's calls that
+//     have no result by their operation IDs;
+//   - with none since it went on from a pause, that pause: its answers are
+//     still on the run, and KIFF gives each held call's outcome again;
+//   - with neither, its start: nothing was sent, and it is stored on an
+//     empty turn, which agent.Continue restarts from the run's input, its
+//     cost counted on with the run's.
 func (sw Sweeper) resume(ctx context.Context, r Run, now time.Time) (bool, error) {
 	if err := sw.Hold(ctx, r); err != nil {
 		return false, err // still due: the next sweep tries again
 	}
-	_, err := Change(ctx, sw.Runs, r, now, func(n *Run) error {
+	from := "pause"
+	r, err := Change(ctx, sw.Runs, r, now, func(n *Run) error {
 		n.Status, n.Retries, n.Retry = Paused, 0, now.UTC().Add(ResumeWaits[n.Resumes])
 		n.Resumes++
-		if n.Acting == nil {
+		switch {
+		case n.Acting != nil:
+			from = "acting"
+			n.Paused, n.Requirements = resumeOf(*n.Acting, now)
+		case n.Paused == nil:
+			from = "start"
 			n.Paused, n.Requirements = &Turn{}, nil
-			return nil
 		}
-		n.Paused, n.Requirements = resumeOf(*n.Acting, now)
 		return nil
 	})
 	switch {
@@ -940,6 +955,9 @@ func (sw Sweeper) resume(ctx context.Context, r Run, now time.Time) (bool, error
 		return false, nil // it moved on meanwhile
 	case err != nil:
 		return false, err
+	}
+	if sw.Log != nil {
+		sw.Log.Info("run restarted", "from", from, "restart", r.Resumes, "trigger", string(r.Trigger))
 	}
 	return true, nil
 }
@@ -983,17 +1001,10 @@ func (r Run) WorkAt(now time.Time) Work {
 }
 
 // Retrying reports whether r is a crashed run waiting for its next restart:
-// paused on its acting turn by the sweep, not by a hold or a card.
+// paused by the sweep, which sets its next look, and not by a hold or a card
+// that still waits, which has none.
 func (r Run) Retrying() bool {
-	if r.Status != Paused || r.Resumes == 0 {
-		return false
-	}
-	for _, q := range r.Requirements {
-		if !q.Resume() {
-			return false
-		}
-	}
-	return true
+	return r.Status == Paused && r.Resumes > 0 && !r.Retry.IsZero()
 }
 
 // resumeOf is the paused turn and requirements a crashed run carries on
@@ -1007,7 +1018,7 @@ func resumeOf(t Turn, now time.Time) (*Turn, []Requirement) {
 	var reqs []Requirement
 	for _, b := range t.Reply.Blocks {
 		if b.Kind == model.ToolUse && !have[b.CallID] {
-			reqs = append(reqs, Requirement{CallID: b.CallID, Tool: b.Tool, Input: b.Input, Kind: KindResume, Expires: now.UTC()})
+			reqs = append(reqs, Requirement{CallID: b.CallID, Tool: b.Tool, Input: t.InputOf(b), Kind: KindResume, Expires: now.UTC()})
 		}
 	}
 	return &t, reqs

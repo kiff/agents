@@ -819,6 +819,21 @@ func TestCancelARunPausedOnCardsEndsIt(t *testing.T) {
 	if got, _ := f.runs.Get(ctx, "t1", mixed.ID); got.Cancel || !got.Requirements[0].Expires.Equal(now.Add(run.CardWait)) {
 		t.Fatalf("a refused cancel changed the run: %+v", got)
 	}
+
+	// A card that's answered, on a run that waits for its restart: KIFF holds nothing for it, and it's cancelled.
+	w := &withdrawals{}
+	f.server.Withdraw = w.withdraw
+	f.restart()
+	f.background = nil
+	answered := onCards()
+	if _, err := run.AnswerCard(ctx, f.runs, "t1", answered.ID, "card-1", json.RawMessage(`{"answer":"yes"}`), now); err != nil {
+		t.Fatal(err)
+	}
+	code, body = f.do("t1", "POST", "/agents/payouts/runs/"+answered.ID+"/cancel", nil)
+	f.want(200, code, body, "cancel a run whose card is answered")
+	if got, _ := f.runs.Get(ctx, "t1", answered.ID); !got.Cancel || len(w.asked) != 0 || !slices.Equal(f.background, []string{"t1/" + answered.ID}) {
+		t.Fatalf("stored %+v, withdrew %v, handed on %v", got, w.asked, f.background)
+	}
 }
 
 // A paused run is not cancelled, and nothing is recorded, when KIFF can't be

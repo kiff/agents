@@ -484,3 +484,14 @@ func TestSteerSaidKeepsAMembersWordsOnAMembersRunOnly(t *testing.T) {
 		t.Fatalf("ended, the run keeps its words as masked: %q, %v", ended.Said, err)
 	}
 }
+
+// A run that was restarted, went on and waits for its person isn't retrying: only the sweep sets its next look.
+func TestARestartedRunThatWaitsForItsPersonIsntRetrying(t *testing.T) {
+	r := run.Run{Status: run.Paused, Resumes: 1, Requirements: []run.Requirement{{CallID: "c1", Exception: "exc_1"}}}
+	if r.Retrying() {
+		t.Error("it reads as retrying, and it waits for a yes")
+	}
+	if r.Retry = time.Unix(1, 0); !r.Retrying() {
+		t.Error("the sweep's next look is set, and it doesn't read as retrying")
+	}
+}
