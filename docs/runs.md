@@ -560,6 +560,20 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     `TestAPausedRunReadsThePageAgainAndEndsWithoutIt`, `TestOnlyAPersonsOwnMessageCarriesWhatTheyHadOpen`,
     `TestAPageTurnsAnswerIsReadAsDataByLaterTurns`, `TestASummaryKeepsAPageTurnsAnswerAsData`.
 
+- **What counts as the person's own words** (`model.Block.wrote`). A tool that asks whose word something is, such as a
+  figure for a limit or the address a mail may go to, reads what the person wrote in this chat, and nothing that stands
+  beside it. Whoever makes a message marks the person's part of it, so what isn't marked is nobody's word:
+  - **Theirs:** the input of a run they asked for, what they write while it goes or instead of answering a card, their own
+    answer on a question, and all of these in the chat's earlier runs, in the chat it follows, and in its first message once
+    a summary stands for the rest.
+  - **Not theirs:** the page they have open, what a tool returned, the agent's own words and its summary, the runner's
+    notes, and whatever a run or a message says that no member of the account asked for: a service's turn, another agent's
+    task or answer, a door's sender. The record of such a message says so (`service: true` on its event).
+  - Kept with the run's messages and never sent to a provider. A message recorded before `service` was kept counts as its
+    person's, as it did; a run paused before `wrote` was kept has no words of theirs from its first notes, so what they said there
+    is asked for again.
+  - Tests: `TestOnlyWhatThePersonTypedIsTheirWord`, `TestAKeptAnswerHasItsPersonsOwnWords`.
+
 - **Where what it buys is delivered** (`deliver_to`). tafs cloud sends, with a member's own chat message to the agent that
   drafts, the one address the person keeps for what they buy (`POST /agents/{id}/runs` with `deliver_to`, in the shape of a
   Card's: `run.Run.DeliverTo`). `kiff_draft` writes it on each purchase drafted with no address; one the person named for this
