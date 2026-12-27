@@ -51,6 +51,28 @@ func TestARefusedRequestComesBackAsItWasSent(t *testing.T) {
 	}
 }
 
+// A managed app's sign-in used again takes its tools in a second request: refused there, they come back the same.
+func TestARefusedReuseComesBackAsItWasSent(t *testing.T) {
+	const tools = `[{"tool":"GMAIL_LIST","title":"Look at the mails","read_only":true}]`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"id":"grt_1","entry":"connector:composio:gmail"}`))
+		case strings.HasSuffix(r.URL.Path, "/tools"):
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"GMAIL_LIST: no such tool","code":"tool_unknown"}`))
+		default:
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"grt_2","agent":"mails-k7q3x9xz"}`))
+		}
+	}))
+	defer srv.Close()
+	text, isErr := call(t, planque.New(srv.URL, "tnt_1", "k_setup", nil), `{"action":"request","reuse":"grt_1","agent":"mails-k7q3x9xz","tools":`+tools+`}`)
+	if !isErr || !strings.Contains(text, "no such tool") || !strings.Contains(text, tools) {
+		t.Errorf("the refusal reads %q", text)
+	}
+}
+
 // planque is told which chat a guide is for only where the chat gets it whole.
 func TestAGuidesChatIsSaidWhereItsHandedOver(t *testing.T) {
 	tl, asked := refusing(t, http.StatusNotFound)
@@ -60,5 +82,45 @@ func TestAGuidesChatIsSaidWhereItsHandedOver(t *testing.T) {
 	call(t, tl, `{"action":"guide","entry":"stripe"}`)
 	if got := strings.Join(*asked, " "); got != "/v1/accounts/tnt_1/catalog/stripe/guide?session=sess_bench_1 /v1/accounts/tnt_1/catalog/stripe/guide" {
 		t.Errorf("asked %s", got)
+	}
+
+	// A search may leave a guide out for want of room, so it names no chat. A connection brings its app's guide whole.
+	for ask, want := range map[string]string{
+		`{"action":"search","q":"email"}`:                                                  "",
+		`{"action":"request","entry":"connector:composio:gmail","agent":"mails-k7q3x9xz"}`: "session=sess_bench_1",
+	} {
+		said, read := "", false
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/guide"):
+				said, read = r.URL.RawQuery, true
+				_, _ = w.Write([]byte(`{"entry":"connector:composio:gmail","app":"gmail","guide":"Keep the thread id."}`))
+			case strings.HasSuffix(r.URL.Path, "/grants"):
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"grant":{"id":"grt_1"}}`))
+			default:
+				_, _ = w.Write([]byte(`{"tools":[{"entry":"connector:composio:gmail","slug":"GMAIL_LIST"}]}`))
+			}
+		}))
+		_, err := planque.New(srv.URL, "tnt_1", "k_setup", nil).Call(run.WithRef(context.Background(), run.Ref{Session: "sess_bench_1"}), json.RawMessage(ask))
+		srv.Close()
+		if err != nil || !read || said != want {
+			t.Errorf("%s: read %v, said %q, %v; want %q", ask, read, said, err, want)
+		}
+	}
+}
+
+// The mark that planque asks for beside an app's guide has its field in the tool: with none, it was sent beside the request,
+// and dropped in silence.
+func TestTheGuidesMarkHasItsField(t *testing.T) {
+	var in struct {
+		Properties struct {
+			API struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"api"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec().InputSchema, &in); err != nil || in.Properties.API.Properties["guide"] == nil {
+		t.Errorf("api has no guide: %v", err)
 	}
 }
