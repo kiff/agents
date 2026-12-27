@@ -61,6 +61,35 @@ type Answered struct {
 	// Plan, on a result, is which steps of the plan the owner still sees aren't finished (Unfinished), so the run's closing
 	// message doesn't stand beside a plan that says otherwise.
 	Plan string `json:"plan,omitempty"`
+	// Card, on a result that changed what a taf is told and not its Card, is what that Card still lets it do (StillAllows).
+	Card string `json:"card,omitempty"`
+}
+
+// maxCard bounds KIFF's words for a Card in an answer.
+const maxCard = 6000
+
+// ToldAlone is the agent in KIFF of the taf whose new version, by its result's answer a, changes what the taf is told and
+// leaves its Card as it is; "" for any other card and any other answer.
+func ToldAlone(c Component, a Answered) string {
+	var o Outcome
+	if c.Type != "result" || c.Taf == nil || c.Taf.Improves == "" || c.Taf.Draft != "" || c.Taf.Notes == "" && c.Taf.How == "" ||
+		json.Unmarshal(a.Answer, &o) != nil || o.Version == 0 {
+		return ""
+	}
+	return c.Taf.Agent
+}
+
+// StillAllows is what the run hears of agent's Card after a version that changed its instructions alone: KIFF's own words for
+// it, or, where says is empty, that it wasn't read and how to.
+func StillAllows(agent, says string) string {
+	if says == "" {
+		return "this version leaves the taf's Card as it is, and it couldn't be read just now: kiff_card {agent: \"" + agent + "\"} says what it still lets the taf do, whatever its instructions say."
+	}
+	if r := []rune(says); len(r) > maxCard {
+		says = string(r[:maxCard]) + "… (cut: kiff_card says the rest)"
+	}
+	return "this version leaves the taf's Card as it is, and whatever its instructions say, the Card still lets it do all of this. " +
+		"If they asked it to stop any of it, it hasn't stopped: submit its rules without that, and show the result again with the draft.\n" + says
 }
 
 // Unfinished says which steps of the plan in component, a steps card as it was shown, are pending or active still, with

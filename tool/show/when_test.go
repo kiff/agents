@@ -33,3 +33,17 @@ func TestTheJobsWordsSayNothingOfWhen(t *testing.T) {
 		}
 	}
 }
+
+// Instructions guide a taf, and only its Card stops it: said to whoever writes a version, where it says what a version takes, and
+// where its answer's card is said.
+func TestAVersionSaysThatOnlyTheCardStopsATaf(t *testing.T) {
+	for _, says := range []string{
+		"Instructions guide a taf, and only its Card stops it: where they want it to stop doing something that its Card lets it do, that goes off its Card with this same version",
+		"Less is always theirs to have, with nothing to ask them",
+		"with card, what its Card still lets it do",
+	} {
+		if got := New().Spec().Description; !strings.Contains(got, says) {
+			t.Errorf("a version doesn't say %q", says)
+		}
+	}
+}
