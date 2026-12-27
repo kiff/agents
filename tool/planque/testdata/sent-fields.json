@@ -6,7 +6,8 @@
   "api.auth.name",
   "api.base",
   "api.url",
-  "q"
+  "q",
+  "session"
  ],
  "POST /v1/accounts/{tenant}/catalog/browser@1/grants": [
   "agent",
@@ -48,6 +49,7 @@
   "api.auth.in",
   "api.auth.name",
   "api.base",
+  "api.guide",
   "api.url",
   "kind",
   "new_sign_in",

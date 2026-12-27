@@ -125,6 +125,9 @@ type weeklyResult struct {
 	Late int
 	// Told is what the person's answer to a suggestion met, when they had one.
 	Told sayTold
+	// Again is how often Coach's turn ended with nothing to answer after the person had said what they had to say, so that
+	// they said it once more. Somebody who isn't a script may stop there.
+	Again int
 	// SaidNo is whether the person declined a card, and the no was kept.
 	SaidNo bool
 	// Improves is whether what Coach handed over is the next version of a taf at work.
@@ -170,6 +173,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 	// Answered, and still open while another card of the same turn waits: its answer is on its way, as the app says.
 	answered := func(c weeklyThreadCard) bool { return c.Card.Type != "result" && given[c.showing()] }
 	toldFact := false // whether the person has said their one fact, in words
+	saidFact := false // whether they have given it on a card
 	declined := ""    // the showing of the card they said no to, until they've said what they want instead
 	for r.Turns = 1; r.Turns <= f.MaxTurn; r.Turns++ {
 		th, late, err := signable(ctx, chat, session, answered, wait)
@@ -279,6 +283,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				if err := chat.Answer(ctx, c.Card.ID, raw, session); err != nil {
 					return r, err
 				}
+				saidFact = true
 			case "confirm":
 				// A Start is tapStart's, when the plan asks for it: never a choice among others.
 				if startOption(c.Card) != "" || inWords[c.Card.ID] || !f.Answer.taps(c.Card, th, session) {
@@ -287,7 +292,7 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				// A yes or no that agrees to no rules is a question: its yes isn't the script's to give, and its no
 				// would say what the person never said. They answer it in their own words.
 				if f.InWords && c.Card.Agrees == "" && slices.ContainsFunc(c.Card.Options, agreeing) {
-					inWords[c.Card.ID] = true
+					inWords[c.Card.ID], saidFact = true, true
 					if err := chat.Send(ctx, session, f.Answer.ahead(f.Fact)); err != nil {
 						return r, err
 					}
@@ -351,6 +356,9 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 		if !acted {
 			if f.Changes && toldFact {
 				return r, errAskedAgain
+			}
+			if toldFact || saidFact {
+				r.Again++
 			}
 			toldFact = true
 			// Coach asked in words: the owner gives the one fact, never a yes.

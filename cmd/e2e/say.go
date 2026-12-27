@@ -495,6 +495,15 @@ type sayCall struct {
 	At              time.Time
 }
 
+// saidOnce fails a run in which the person had to say the same thing again for Coach to go on.
+func saidOnce(w io.Writer, again int) error {
+	if again == 0 {
+		return nil
+	}
+	fmt.Fprintf(w, "  SAID AGAIN: %d time(s) Coach ended with nothing to answer, and the person said the same once more\n", again)
+	return errors.New("the person had to say it again before anything stood")
+}
+
 // sayCalls are the taf's own calls since from, oldest first.
 func sayCalls(a activity, taf string, from time.Time) []sayCall {
 	var out []sayCall
@@ -989,7 +998,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		return err
 	}
 	// The requests are made all the same: what the taf does is worth seeing either way.
-	kept := plan.Answer.check(stdout, private, r.Told, r.Chat, cards)
+	kept := errors.Join(plan.Answer.check(stdout, private, r.Told, r.Chat, cards), saidOnce(stdout, r.Again))
 	if plan.Start {
 		if err := tapStart(ctx, talk, r.Session, startWait, pollWait(5*time.Second), stdout); err != nil {
 			return err
