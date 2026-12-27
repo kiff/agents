@@ -85,6 +85,11 @@ func TestASignedDraftIsReadAsServed(t *testing.T) {
 	if !strings.Contains(out.String(), "refund: up to €320 each; more asks you first") {
 		t.Fatalf("the signed Card's own words aren't in it:\n%s", out.String())
 	}
+	// The lines its person reads are printed too: whose idea a tool was, and what it's needed for, stand there and on no Card.
+	draft["category_lines"] = []any{map[string]any{"words": "Needed for what you asked: Find payments"}}
+	if err := writeSigned(&out, draft); err != nil || !strings.Contains(out.String(), "read on the card:\n    Needed for what you asked: Find payments\n") {
+		t.Fatalf("why a look is on the card isn't said (%v):\n%s", err, out.String())
+	}
 	if got := signedFigures(jsonList(draft["cards"]), nil); len(got) != 2 {
 		t.Fatalf("figures %v, want the refund's and the day's", got)
 	}

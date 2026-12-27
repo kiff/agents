@@ -1336,6 +1336,11 @@ func writeSigned(w io.Writer, draft map[string]any) error {
 		return err
 	}
 	fmt.Fprintf(w, "  signed:\n    %s\n", b)
+	// A Card has the terms, and these are the lines its person reads of them: whose idea each tool was, and what it's needed for.
+	fmt.Fprintln(w, "  read on the card:")
+	for _, l := range jsonList(draft["category_lines"]) {
+		fmt.Fprintf(w, "    %v\n", l["words"])
+	}
 	return nil
 }
 
