@@ -622,7 +622,7 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	for i, h := range held {
 		held[i] = a.keepFiles(ctx, h, &budget)
 	}
-	results, err := merge(r, held)
+	results, err := a.merge(r, held)
 	if err != nil {
 		return base, history, err
 	}
@@ -954,7 +954,7 @@ func (a Agent) outcomesIn(msgs []model.Message) map[string]string {
 
 // merge is the paused turn's results with held's, in the order of the
 // calls, if held answers exactly the run's requirements.
-func merge(r run.Run, held []ToolResultBody) ([]model.Block, error) {
+func (a Agent) merge(r run.Run, held []ToolResultBody) ([]model.Block, error) {
 	want := map[string]string{} // the tool of each call the run waits for
 	for _, q := range r.Requirements {
 		want[q.CallID] = q.Tool
@@ -975,7 +975,12 @@ func merge(r run.Run, held []ToolResultBody) ([]model.Block, error) {
 			return nil, fmt.Errorf("%w: %q called %s, not %s", ErrResults, h.CallID, tool, h.Tool)
 		}
 		delete(want, h.CallID)
-		byCall[h.CallID] = resultBlock(h)
+		if q, _ := requirement(r, h.CallID); q.Event() {
+			// What the app itself said later, which may be that a message arrived.
+			byCall[h.CallID] = resultBlock(h)
+			continue
+		}
+		byCall[h.CallID] = a.told(h)
 	}
 	for id := range want {
 		return nil, fmt.Errorf("%w: no result for %q", ErrResults, id)
@@ -1095,6 +1100,22 @@ func (a Agent) keepFiles(ctx context.Context, r ToolResultBody, budget *int64) T
 	}
 	r.Files = nil
 	return r
+}
+
+// TookIt follows an app's good answer to a call that writes to somebody outside. An app answers that it took a message, and no
+// answer to a send says more: one that went to a mailbox nobody reads, or was turned away a minute later, is answered the same.
+const TookIt = "[tafs] The app took this call. If it sends somebody a message, this answer doesn't say whether that arrived: say that it " +
+	"was sent, where it was, and never that it arrived or is in somebody's inbox, until something read it there."
+
+// told is what the model reads of r, a call's result, with TookIt after it where the call writes outside and went through. Which
+// tools do is what the disclosure names, those that write a draft among them: no tool has a row for it here. It's put to the
+// model's words alone, so what the run keeps of an app's answer (doneOf) is the answer.
+func (a Agent) told(r ToolResultBody) model.Block {
+	b := resultBlock(r)
+	if t := a.tool(r.Tool); t != nil && t.Gateway() && wentThrough(r) && r.MaySend() && a.Disclose.entry(r.Tool, vendorOf(t)) != nil {
+		b.Result = strings.TrimSpace(b.Result + "\n\n" + TookIt)
+	}
+	return b
 }
 
 func resultBlock(r ToolResultBody) model.Block {
@@ -1381,7 +1402,7 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 			count = a.tallyLine(out.tally.with(waiting))
 		}
 		for i, r := range results {
-			blocks[i] = resultBlock(r)
+			blocks[i] = a.told(r)
 			held = held || r.Waits()
 			if acts(byName[r.Tool], calls[i].Input) && wentThrough(r) {
 				out.Done = append(out.Done, doneOf(r, calls[i].Input))
@@ -1614,7 +1635,7 @@ func (a Agent) pause(ctx context.Context, rec *session.Recording, msgs []model.M
 func (a Agent) waitsOn(turn *run.Turn, results []ToolResultBody, out *Outcome) (blocks []model.Block, cards, waits bool) {
 	blocks = make([]model.Block, len(results))
 	for i, r := range results {
-		blocks[i] = resultBlock(r)
+		blocks[i] = a.told(r)
 		if !r.Waits() {
 			turn.Results = append(turn.Results, blocks[i])
 			continue

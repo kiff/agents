@@ -706,6 +706,96 @@ func TestAMessageIsSentOnAsItWent(t *testing.T) {
 	}
 }
 
+// An app's good answer to a call that writes to somebody outside says that the app took it, whatever way the answer comes, and
+// the taf is told that it says no more. What wasn't sent, a call that writes to nobody, and what the app itself says later have
+// no such words, and the status that the run keeps is the app's.
+func TestASendIsToldAsTakenAndNotAsArrived(t *testing.T) {
+	const wrote = `{"to":"Ana","text":"The parts are in."}`
+	sent := map[string]any{"content": []any{map[string]any{"type": "text", "text": `{"id":"m1","status":"queued"}`}}}
+	for _, c := range []struct {
+		what, tool string
+		meets      []string
+		answer     string // what its person says, or the app's event, once the run waits
+		cut        bool
+		told       bool
+		status     string // what the run keeps of what it did
+	}{
+		{what: "answered at once", tool: "move_mails", told: true, status: "queued"},
+		{what: "after its person's yes", tool: "move_mails", meets: []string{"hold"}, answer: "approved", told: true},
+		{what: "by a run that was restarted", tool: "move_mails", cut: true, told: true},
+		{what: "the app's own word later", tool: "move_mails", meets: []string{"later"}, answer: "event"},
+		{what: "no word came later", tool: "move_mails", meets: []string{"later"}, answer: "none"},
+		{what: "its person's no", tool: "move_mails", meets: []string{"hold", "no"}, answer: "refused"},
+		{what: "KIFF's no", tool: "move_mails", meets: []string{"no"}},
+		{what: "its answer was lost", tool: "move_mails", meets: []string{"lost"}},
+		{what: "one that writes to nobody", tool: "label_mails", status: "queued"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			f := newFixture(t, use("c1", c.tool, wrote), say("Waiting."), say("Done."))
+			if c.answer == "" {
+				f = newFixture(t, use("c1", c.tool, wrote), say("Done."))
+			}
+			g := &mailbox{answer: sent, meets: c.meets}
+			fresh := g.connected(f)
+			def := registrytest.Definition("t1", "rae")
+			def.Disclose = &agent.Disclosure{Line: "Written by an AI agent.", In: []agent.DisclosureIn{{Tool: "move_mails", Fields: []string{"text"}}}}
+			if err := f.agents.Put(ctx, def); err != nil {
+				t.Fatal(err)
+			}
+			r := f.start(server.Start{Input: "Tell Ana that the parts are in."})
+			if c.cut {
+				f.r.Runs = &cutting{Runs: f.runs, at: func(r run.Run) bool { return r.Acting != nil && len(r.Acting.Results) == 1 }, inFlow: g.inFlow, gone: g.gone}
+				g.restarts(t, f, fresh, r.ID)
+			} else {
+				f.goes(r.ID)
+			}
+			switch c.answer {
+			case "":
+			case "event":
+				if _, err := run.AnswerWait(ctx, f.runs, "t1", r.ID, "c1", json.RawMessage(`{"id":"m1","arrived":true}`), f.clock.now()); err != nil {
+					t.Fatal(err)
+				}
+				f.goes(r.ID)
+			case "none":
+				f.clock.add(16 * time.Minute)
+				f.goes(r.ID)
+			default:
+				if _, err := run.Change(ctx, f.runs, f.get(r.ID), f.clock.now(), func(n *run.Run) error {
+					n.Requirements[0].Answered, n.Requirements[0].Answer = f.clock.now(), c.answer
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				f.goes(r.ID)
+			}
+			got := f.get(r.ID)
+			if got.Status != run.Completed {
+				t.Fatalf("it ended as %+v", got)
+			}
+			times, results := 0, 0
+			for _, q := range f.model.requests() {
+				for _, m := range q.Messages {
+					for _, b := range m.Blocks {
+						if b.Kind == model.ToolResult && b.CallID == "c1" {
+							results++
+							times = strings.Count(b.Result, agent.TookIt)
+							if c.answer != "" && results == 1 && times != 0 {
+								t.Errorf("told while it waited: %s", b.Result)
+							}
+						}
+					}
+				}
+			}
+			if want := map[bool]int{true: 1}[c.told]; results == 0 || times != want {
+				t.Errorf("told %d times in what the run reads last, want %d", times, want)
+			}
+			if c.status != "" && (len(got.Done) != 1 || got.Done[0].Status != c.status) {
+				t.Errorf("the run keeps %+v, want the app's %q", got.Done, c.status)
+			}
+		})
+	}
+}
+
 // What a turn sets aside stays aside when its run is cut off and restarted: the turn is stored with what each such call got back,
 // so nothing of it reaches KIFF that wasn't going to, a call kept for the run's end goes there once, and the record says each once.
 func TestWhatATurnSetsAsideStaysAside(t *testing.T) {
