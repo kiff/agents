@@ -1227,6 +1227,7 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 	// always pauses the run, so its answer is in msgs before the loop starts.
 	approved := show.ApprovedIn(msgs)
 	ctx = show.WithApproved(ctx, func(draft string) bool { return approved[draft] })
+	ctx = show.WithDrawn(ctx, show.DrawnIn(msgs))
 	// What the person wrote, for a tool that checks whose word an app's name is. Read as it stands at the call: a message
 	// taken while the run went is in msgs, which is written only between batches.
 	ctx = tool.WithWrote(ctx, func() string { return wroteIn(msgs) })

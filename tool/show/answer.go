@@ -18,7 +18,8 @@ import (
 var Answerable = []string{"confirm", "questions", "approval", "sign_in", "result", "drive", AskOwner}
 
 // ByService are the types a service answers in the owner's place, naming
-// itself (Answered.AnsweredBy); the owner answers the others.
+// itself (Answered.AnsweredBy); the owner answers the others. An approval that
+// holds its taf takes either (TakesFrom).
 var ByService = []string{"result"}
 
 // Outcome is a result's answer: what came of handing the owner over. Exactly
@@ -56,7 +57,7 @@ type Answered struct {
 	Words  string          `json:"words"`
 	Wrote  string          `json:"wrote,omitempty"`
 	// AnsweredBy names the service that answered in the owner's place (a
-	// result, ByService); empty when the owner answered.
+	// result, or an approval that holds its taf: TakesFrom); empty when the owner answered.
 	AnsweredBy string `json:"answered_by,omitempty"`
 	// Plan, on a result, is which steps of the plan the owner still sees aren't finished (Unfinished), so the run's closing
 	// message doesn't stand beside a plan that says otherwise.
@@ -99,7 +100,7 @@ type QuestionAnswer struct {
 //   - approval: "approved", "declined", "already approved: <why>" (nothing
 //     was signed now: the connection and its Card were approved before, with
 //     their own signature), or "failed: <why>" (the phone's approval didn't
-//     go through);
+//     go through); one that holds its taf also takes a new taf's Outcome, from the service that made it (TakesFrom);
 //   - sign_in: "signed in", "not now", or "failed: <why>";
 //   - result: an Outcome, {"taf_id": …, "check"?: "<why its first check couldn't read>", "look"?: "<what its first look's answer holds>",
 //     "first_run"?: "<what became of the run its owner approved for as soon as it was set up>"} | {"version": n} |
@@ -117,6 +118,10 @@ func Answer(c Component, answer json.RawMessage) (Answered, error) {
 		return answerAskOwner(c, answer)
 	case "result":
 		return answerResult(c, answer)
+	case "approval":
+		if c.Taf != nil && TakesFrom(c, answer, true) == nil {
+			return answerResult(c, answer)
+		}
 	}
 	var s string
 	if err := json.Unmarshal(answer, &s); err != nil {
