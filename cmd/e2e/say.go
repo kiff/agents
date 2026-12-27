@@ -503,6 +503,17 @@ func (c sayCall) ended() string {
 	return c.Outcome + ", " + c.Kind
 }
 
+// asked counts the question cards that the person met in the chat, whether an approval card came after them or not.
+func asked(th weeklyThread, session string) int {
+	n := 0
+	for _, c := range th.Cards {
+		if c.Session == session && c.Card.Type == "questions" {
+			n++
+		}
+	}
+	return n
+}
+
 // saidOnce fails a run in which the person had to say the same thing again for Coach to go on.
 func saidOnce(w io.Writer, again int) error {
 	if again == 0 {
@@ -748,6 +759,47 @@ func sayCoach(ctx context.Context, cloud *client, phone kiffDoer, out *redacting
 	return id, true, nil
 }
 
+// coachPages says which versions of Coach's pages the account's Coach reads, and refuses one that isn't the version
+// tafs cloud holds: Coach's definition names them, a deploy leaves it as it was, and a chat on an old page says nothing
+// of the new one. A tafs cloud that doesn't say them yet is told, and holds nothing up.
+func coachPages(ctx context.Context, cloud *client, w io.Writer) error {
+	a, err := cloud.Do(ctx, http.MethodGet, "/v1/setup?pages=1", nil)
+	if err != nil {
+		return fmt.Errorf("Coach's pages: %w", err)
+	}
+	if err := a.Err(); err != nil {
+		return fmt.Errorf("Coach's pages: %w", err)
+	}
+	var at struct {
+		Setup struct {
+			Pages []struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+				Here    string `json:"here"`
+			} `json:"pages"`
+		} `json:"setup"`
+	}
+	if err := json.Unmarshal([]byte(a.Raw), &at); err != nil {
+		return fmt.Errorf("Coach's pages: %w", err)
+	}
+	if len(at.Setup.Pages) == 0 {
+		fmt.Fprintln(w, "  Coach's pages: not known, tafs cloud doesn't say them")
+		return nil
+	}
+	var reads, old []string
+	for _, p := range at.Setup.Pages {
+		reads = append(reads, p.Name+"@"+p.Version)
+		if p.Version != p.Here {
+			old = append(old, fmt.Sprintf("%s@%s, and tafs cloud has %s", p.Name, p.Version, cmp.Or(p.Here, "none")))
+		}
+	}
+	fmt.Fprintf(w, "  Coach's pages: %s\n", strings.Join(reads, " "))
+	if len(old) > 0 {
+		return fmt.Errorf("-say: Coach reads old pages, so nothing was said to it: %s", strings.Join(old, "; "))
+	}
+	return nil
+}
+
 // sayAccount is the test account's phone (testaccount.Phone).
 type sayAccount interface {
 	sayKeys
@@ -916,6 +968,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if started {
 		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
 	}
+	if err := coachPages(ctx, chat.cloud(), stdout); err != nil {
+		return err
+	}
 	if !plan.GoOn {
 		if err := setCoachAside(ctx, chat.cloud(), stdout); err != nil {
 			return err
@@ -966,6 +1021,8 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	fmt.Fprintf(stdout, "== said: %s\n", plan.Say)
 	r, err = driveCoach(ctx, talk, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
 	fmt.Fprintf(stdout, "  setup: %d turns, US$%.2f\n", r.Turns, float64(r.Spent)/1e6)
+	fmt.Fprintf(stdout, "  asked: %d question card(s)\n", asked(r.Chat, r.Session))
+	again := saidOnce(stdout, r.Again)
 	for _, c := range r.Chat.Cards {
 		if start, ok := startOf(c.Card); ok {
 			fmt.Fprintf(stdout, "  a card's taf %s\n", start)
@@ -1003,10 +1060,10 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		writeYeses(stdout, phone, onCard, now)
 	}
 	if err != nil {
-		return err
+		return errors.Join(err, again)
 	}
 	// The requests are made all the same: what the taf does is worth seeing either way.
-	kept := errors.Join(plan.Answer.check(stdout, private, r.Told, r.Chat, cards), saidOnce(stdout, r.Again))
+	kept := errors.Join(plan.Answer.check(stdout, private, r.Told, r.Chat, cards), again)
 	if plan.Start {
 		if err := tapStart(ctx, talk, r.Session, startWait, pollWait(5*time.Second), stdout); err != nil {
 			return err

@@ -632,7 +632,11 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	// A run cut off after this, and before it acted again, goes on from the
 	// same pause: what its calls came to is on its record from the first time.
 	if !r.Paused.Recorded {
-		if err := a.recordHeld(rec, r, held); err != nil {
+		aside, err := unrecorded(ctx, rec, r)
+		if err != nil {
+			return base, history, err
+		}
+		if err := a.recordHeld(rec, r, append(aside, held...)); err != nil {
 			return base, history, err
 		}
 		// Said only once the record has it. A passing failure here leaves the
@@ -809,7 +813,7 @@ func (a Agent) recordHeld(rec *session.Recording, r run.Run, held []ToolResultBo
 				return err
 			}
 		default:
-			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, requirementInput(r, h.CallID), outcome(h, requirementAnswer(r, h.CallID)), reasonOf(h)); err != nil {
+			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, pausedCall(r, h.CallID, h.Tool).Input, outcome(h, requirementAnswer(r, h.CallID)), reasonOf(h)); err != nil {
 				return err
 			}
 		}
@@ -1286,17 +1290,34 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 		wrote := calls
 		calls, marks := a.asSent(byName, calls, msgs)
 		turn := run.Turn{Reply: msgs[len(msgs)-1], Inputs: inputsOf(wrote, calls)}
+		stops.missed = missed(out.tally)
+		aside, last := a.setAside(ctx, byName, calls, stops)
 		var acting *run.Turn
+		store := func([]*ToolResultBody) error { return nil }
 		if a.Checkpoint != nil && slices.ContainsFunc(calls, func(c model.Block) bool { return acts(byName[c.Tool], c.Input) }) {
-			acting = &run.Turn{Reply: turn.Reply, Inputs: turn.Inputs, Before: before(msgs, a.history), Preface: slices.Clone(a.Preface), Tally: out.tally, Kept: slices.Clone(out.kept)}
-			if err := a.Checkpoint(ctx, *acting, out.Source, out.Region); err != nil {
-				return out, msgs, fmt.Errorf("agent: storing the turn before it acts: %w", err)
+			acting = &run.Turn{Reply: turn.Reply, Inputs: turn.Inputs, Before: before(msgs, a.history), Preface: slices.Clone(a.Preface), Tally: out.tally}
+			store = func(aside []*ToolResultBody) error {
+				acting.Results, acting.Kept = nil, slices.Clone(out.kept)
+				for _, r := range aside {
+					if r != nil {
+						acting.Results = append(acting.Results, resultBlock(*r))
+						if r.kept != nil {
+							acting.Kept = append(acting.Kept, *r.kept)
+						}
+					}
+				}
+				if err := a.Checkpoint(ctx, *acting, out.Source, out.Region); err != nil {
+					return fmt.Errorf("agent: storing the turn before it acts: %w", err)
+				}
+				return nil
+			}
+			if err := store(aside); err != nil {
+				return out, msgs, err
 			}
 		}
 		// The tools see what the run has done so far: stored before this went, and since.
 		done := append(slices.Clip(run.DoneFrom(ctx)), out.Done...)
-		stops.missed = missed(out.tally)
-		results, err := a.callTools(run.WithDone(ctx, done), rec, byName, calls, marks, stops, emit)
+		results, err := a.callTools(run.WithDone(ctx, done), rec, byName, calls, marks, stops, aside, last, store, emit)
 		if err != nil {
 			// Their results never came back: each call that acts may have gone out.
 			for _, c := range calls {
@@ -2072,9 +2093,66 @@ func inputsOf(wrote, sent []model.Block) map[string]json.RawMessage {
 	return out
 }
 
+// setAside is what each call that doesn't go now gets back in place of its
+// result, nil for one that goes: an act beside a read, one a stop holds, one
+// the run's end is to make (stopped). last are the calls that go once the
+// turn's others have, if none of those missed: kept, until they do. The turn is
+// stored with them, so a restart makes only the calls it was going to make.
+func (a Agent) setAside(ctx context.Context, byName map[string]tool.Tool, calls []model.Block, stops *stop) (aside []*ToolResultBody, last []int) {
+	// An act goes in no turn with a read: what it acts on was read in an
+	// earlier turn, not beside it. Acts side by side go together, and the
+	// agent's own calls (its notes, the chat's components) don't count.
+	reads := slices.ContainsFunc(calls, func(c model.Block) bool {
+		t := byName[c.Tool]
+		return t == nil || (t.Access() != tool.Own && !acts(t, c.Input))
+	})
+	// In a run nobody watches, a call that takes something out goes after the
+	// others of its turn, so it's kept when one of them misses (keeps).
+	alone := a.KeepSends && !attended(ctx) && len(calls) > 1
+	aside = make([]*ToolResultBody, len(calls))
+	for i, c := range calls {
+		t := byName[c.Tool]
+		if reads && acts(t, c.Input) {
+			aside[i] = notMade(c, OneAtATime)
+			continue
+		}
+		if aside[i] = a.stopped(ctx, t, c, stops); aside[i] == nil && alone && takesOut(t, c.Input) {
+			aside[i], last = keptBack(c), append(last, i)
+		}
+	}
+	return aside, last
+}
+
+// stopped is what a call gets back that a stop holds or the run's end is to
+// make, nil for one that goes as things stand.
+func (a Agent) stopped(ctx context.Context, t tool.Tool, c model.Block, stops *stop) *ToolResultBody {
+	// After a refused call, the run doesn't work around it: unmade, with words to stop on.
+	if why := stops.check(t, c.Tool, c.Input); why != "" {
+		return notMade(c, why)
+	}
+	// A call that can't be undone waits for the run's end (keeps).
+	if a.keeps(ctx, t, c.Tool, c.Input, stops.missed) {
+		return keptBack(c)
+	}
+	return nil
+}
+
+// notMade is the result of a call that wasn't made, with why.
+func notMade(c model.Block, why string) *ToolResultBody {
+	return &ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: why, IsError: true}, NotMade: true}
+}
+
+// keptBack is the result of a call the run's end is to make.
+func keptBack(c model.Block) *ToolResultBody {
+	return &ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: KeptText}, NotMade: true, Kept: true, kept: &c}
+}
+
 // callTools records the calls in order, runs them in parallel, and records
-// their results in the order of the calls.
-func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map[string]tool.Tool, calls []model.Block, marks []map[string]string, stops *stop, emit func(Event)) ([]ToolResultBody, error) {
+// their results in the order of the calls. aside and last are setAside's, and
+// store stores the turn with what's still set aside, before each of last goes;
+// with no stops, the run's end makes its kept calls (settle), and none is set
+// aside.
+func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map[string]tool.Tool, calls []model.Block, marks []map[string]string, stops *stop, aside []*ToolResultBody, last []int, store func([]*ToolResultBody) error, emit func(Event)) ([]ToolResultBody, error) {
 	for i, c := range calls {
 		server := ""
 		t, ok := byName[c.Tool]
@@ -2092,36 +2170,16 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 		emit(Event{Kind: CallStart, CallID: c.CallID, Tool: c.Tool, Input: c.Input, Class: tool.ClassOf(t)})
 	}
 	results := make([]ToolResultBody, len(calls))
-	// An act goes in no turn with a read: what it acts on was read in an
-	// earlier turn, not beside it. Acts side by side go together, and the
-	// agent's own calls (its notes, the chat's components) don't count.
-	reads := false
-	for _, c := range calls {
-		t := byName[c.Tool]
-		if t == nil || (t.Access() != tool.Own && !acts(t, c.Input)) {
-			reads = true
-		}
-	}
 	runOne := func(ctx context.Context, i int, c model.Block) {
 		began := time.Now()
-		if reads && acts(byName[c.Tool], c.Input) {
-			results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: OneAtATime, IsError: true}, NotMade: true}
-			results[i].batch = len(calls)
-			return
-		}
-		// The run's end makes its kept calls (settle): no stop applies,
-		// since a stop is what holds them, and none is kept again.
 		if stops != nil {
-			// After a refused call, the run doesn't work around it: unmade, with words to stop on.
-			if why := stops.check(byName[c.Tool], c.Tool, c.Input); why != "" {
-				results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: why, IsError: true}, NotMade: true}
-				results[i].batch = len(calls)
-				return
+			unmade := aside[i]
+			if unmade == nil {
+				// The pages opened in this turn count too.
+				unmade = a.stopped(ctx, byName[c.Tool], c, stops)
 			}
-			// A call that can't be undone waits for the run's end (keeps).
-			if a.keeps(ctx, byName[c.Tool], c.Tool, c.Input, stops.missed) {
-				kept := c
-				results[i] = ToolResultBody{CallID: c.CallID, Tool: c.Tool, Result: tool.Result{Text: KeptText}, NotMade: true, Kept: true, kept: &kept}
+			if unmade != nil {
+				results[i] = *unmade
 				results[i].batch = len(calls)
 				return
 			}
@@ -2150,17 +2208,12 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 	lanes := map[string][]int{}
 	// A draft from the chat's rules notice reads it once the turn's cards are there.
 	var after []int
-	// In a run nobody watches, a call that takes something out goes after the
-	// others of its turn, so it's kept when one of them misses (keeps).
-	var last []int
-	alone := stops != nil && a.KeepSends && !attended(ctx)
 	for i, c := range calls {
 		if readsNotice(byName[c.Tool], c.Input) {
 			after = append(after, i)
 			continue
 		}
-		if alone && len(calls) > 1 && takesOut(byName[c.Tool], c.Input) {
-			last = append(last, i)
+		if slices.Contains(last, i) {
 			continue
 		}
 		if lane := BrowserLane(c.Tool); lane != "" {
@@ -2203,6 +2256,11 @@ func (a Agent) callTools(ctx context.Context, rec *session.Recording, byName map
 			}
 		}
 		for _, i := range last {
+			if aside[i] = a.stopped(ctx, byName[calls[i].Tool], calls[i], stops); aside[i] == nil {
+				if err := store(aside); err != nil {
+					return nil, err
+				}
+			}
 			runOne(ctx, i, calls[i])
 			if a.missedOne(byName[calls[i].Tool], calls[i], results[i]) {
 				stops.missed = true

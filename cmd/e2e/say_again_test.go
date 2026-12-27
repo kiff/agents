@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -33,5 +34,27 @@ func TestARunWhereThePersonSaysItAgainFails(t *testing.T) {
 		if err := saidOnce(&out, r.Again); (err != nil) != (c.again > 0) || strings.Contains(out.String(), "SAID AGAIN") != (c.again > 0) {
 			t.Errorf("%s: %v, printed %q", name, err, out.String())
 		}
+	}
+}
+
+// Somebody who has no more to say than their one fact says it when they're asked, and once more. Then the run is over, with how
+// often they were asked: one of eight turns said the same thing six times more, and its page read as if Coach had gone round.
+func TestNobodySaysItAThirdTime(t *testing.T) {
+	said := card("questions", "q1")
+	said.Answered = true
+	other := card("questions", "q0")
+	other.Session = "another"
+	after := func() weeklyThread {
+		return weeklyThread{Said: []weeklyLine{{"taf", "A shop's address is the one thing missing."}}, Cards: []weeklyThreadCard{other, said}}
+	}
+	chat := &fakeChat{threads: []weeklyThread{{Cards: []weeklyThreadCard{card("questions", "q1")}}, after(), after(), after(), after()}}
+	f := sayFamily("")
+	f.InWords, f.MaxTurn = true, 8
+	r, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, f, "t1", noWait)
+	if !errors.Is(err, errNothingStood) || r.Again != 1 || len(chat.sent) != 1 || r.Turns != 3 {
+		t.Errorf("%v after %d turns, said again %d times, wrote %q", err, r.Turns, r.Again, chat.sent)
+	}
+	if n := asked(r.Chat, r.Session); n != 1 {
+		t.Errorf("counted %d question cards of one", n)
 	}
 }

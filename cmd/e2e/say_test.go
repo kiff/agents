@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1254,6 +1255,49 @@ func TestCoachIsStartedAsTheAppStartsIt(t *testing.T) {
 		if c.started && d.claimed != `{"claim_secret":"claim-secret-1","draft_id":"drf_1"}` {
 			t.Errorf("%s: tafs cloud was sent %s", c.name, d.claimed)
 		}
+	}
+}
+
+// A try says which of Coach's pages answered, and says nothing to a Coach that reads an old one.
+func TestATryIsMadeOnTheNewestPages(t *testing.T) {
+	const talks, taf = `{"name":"the-tafs","version":"9","here":"9"}`, `{"name":"a-browser-taf","version":"38","here":"41"}`
+	for _, c := range []struct {
+		name, answer, says, refused string
+		status                      int
+	}{
+		{name: "all as tafs cloud has them", answer: `{"setup":{"id":"c","pages":[` + talks + `]}}`, says: "Coach's pages: the-tafs@9\n"},
+		{name: "one behind", answer: `{"setup":{"id":"c","pages":[` + talks + `,` + taf + `]}}`,
+			says: "Coach's pages: the-tafs@9 a-browser-taf@38\n", refused: "a-browser-taf@38, and tafs cloud has 41"},
+		{name: "one that tafs cloud has no more", answer: `{"setup":{"id":"c","pages":[{"name":"gone","version":"2"}]}}`,
+			says: "Coach's pages: gone@2\n", refused: "gone@2, and tafs cloud has none"},
+		{name: "a tafs cloud that doesn't say them", answer: `{"setup":{"id":"c"}}`, says: "Coach's pages: not known"},
+		{name: "unread", status: http.StatusServiceUnavailable, answer: `{"error":"try again"}`, refused: "Coach's pages"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.RequestURI() != "/v1/setup?pages=1" {
+				t.Errorf("%s: asked %s %s", c.name, r.Method, r.URL.RequestURI())
+			}
+			w.WriteHeader(cmp.Or(c.status, http.StatusOK))
+			fmt.Fprint(w, c.answer)
+		}))
+		var log strings.Builder
+		err := coachPages(context.Background(), &client{Base: srv.URL, HTTP: srv.Client(), Auth: bearerAuth("s")}, &log)
+		srv.Close()
+		if !strings.Contains(log.String(), c.says) {
+			t.Errorf("%s: said %q", c.name, log.String())
+		}
+		if (err != nil) != (c.refused != "") || err != nil && !strings.Contains(err.Error(), c.refused) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	b, err := os.ReadFile("say.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := string(b)[strings.Index(string(b), "func sayRun("):]
+	coach, pages, said := strings.Index(run, "sayCoach(ctx, "), strings.Index(run, "coachPages(ctx, "), strings.Index(run, "setCoachAside(ctx, ")
+	if coach < 0 || coach > pages || pages > said {
+		t.Fatalf("Coach at %d, its pages at %d, its chats set aside at %d", coach, pages, said)
 	}
 }
 
