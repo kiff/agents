@@ -119,7 +119,7 @@ func Answer(c Component, answer json.RawMessage) (Answered, error) {
 	case "result":
 		return answerResult(c, answer)
 	case "approval":
-		if c.Taf != nil && TakesFrom(c, answer, true) == nil {
+		if c.Taf != nil && isOutcome(answer) {
 			return answerResult(c, answer)
 		}
 	}

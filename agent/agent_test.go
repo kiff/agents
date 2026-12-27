@@ -2705,6 +2705,37 @@ func TestANewTafsResultFollowsItsApprovedCard(t *testing.T) {
 	}
 }
 
+// The loop gives show the approvals that stand in this session, its history included: a second card over the same draft, for
+// another taf, goes back to the model before its owner sees it, and the one with a draft of its own is shown and waits.
+func TestASecondCardOverOneDraftGoesBack(t *testing.T) {
+	approval := func(id, draft, kickoff string) string {
+		return `{"type":"approval","id":"` + id + `","draft":"` + draft + `","taf":{"name":"Notes","kickoff":"` + kickoff + `"}}`
+	}
+	history := []model.Message{
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Set it up."}}},
+		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c0", Tool: "show", Input: json.RawMessage(approval("a1", "drf_7", "List each action item."))}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c0", Result: `{"answer":"declined","words":"Declined"}`}}},
+		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.Text, Text: "What should change?"}}},
+	}
+	m := &script{replies: []model.Reply{
+		use("c1", "show", approval("a2", "drf_7", "List each open question.")),
+		use("c2", "show", approval("a2", "drf_8", "List each open question.")),
+		say("It's on the card."),
+	}}
+	_, r := start(t, session.KindChat)
+	out, _, err := agent.Run(member(), newAgent(m, show.New()), r, history, "The open questions, not the action items.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := m.reqs[1].Messages[len(m.reqs[1].Messages)-1].Blocks[0]
+	if !got.IsError || !strings.Contains(got.Result, "draft drf_7 stands on approval a1 already") {
+		t.Fatalf("a second card over the same draft: %+v; want it refused", got)
+	}
+	if out.Stop != agent.Paused || len(out.Requirements) != 1 || !strings.Contains(string(out.Requirements[0].Input), "drf_8") {
+		t.Fatalf("a card with a draft of its own: stop %s, requirements %+v; want it shown, waiting", out.Stop, out.Requirements)
+	}
+}
+
 // A run's result, as the result tool kept it, is recorded as its own event,
 // kept like the agent's messages after the run ends, and streamed. A result
 // from any other tool is not.

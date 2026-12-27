@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/kiff/agents/model"
 )
@@ -45,15 +46,20 @@ func (c Component) checkWhole() error {
 	return nil
 }
 
-// Drawn is the approval that stands in a session for a new taf's draft.
+// Drawn is the approvals that stand in a session, each by its new taf's draft. The calls of one turn run beside each other.
 type Drawn struct {
+	mu  sync.Mutex
+	all map[string]drawn
+}
+
+type drawn struct {
 	card Component
 	made bool // answered with the taf it made
 }
 
 // DrawnIn is the first approval that msgs shows for each draft, but for one that was refused as it was shown.
-func DrawnIn(msgs []model.Message) map[string]Drawn {
-	calls, drawn := map[string]Component{}, map[string]Drawn{}
+func DrawnIn(msgs []model.Message) *Drawn {
+	calls, all := map[string]Component{}, map[string]drawn{}
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
 			switch b.Kind {
@@ -69,16 +75,16 @@ func DrawnIn(msgs []model.Message) map[string]Drawn {
 				if !ok || b.IsError {
 					continue
 				}
-				d, stood := drawn[c.Draft]
+				d, stood := all[c.Draft]
 				if !stood {
 					d.card = c
 				}
 				d.made = d.made || c.Taf != nil && saysMade(b.Result)
-				drawn[c.Draft] = d
+				all[c.Draft] = d
 			}
 		}
 	}
-	return drawn
+	return &Drawn{all: all}
 }
 
 // saysMade reports whether a card's result says that its taf was made.
@@ -91,27 +97,49 @@ func saysMade(result string) bool {
 
 type drawnKey struct{}
 
-// WithDrawn marks ctx with the approvals that stand in the session, by draft. Set by the agent's loop, never by the model.
-func WithDrawn(ctx context.Context, d map[string]Drawn) context.Context {
+// WithDrawn marks ctx with the approvals that stand in the session. Set by the agent's loop, never by the model.
+func WithDrawn(ctx context.Context, d *Drawn) context.Context {
 	return context.WithValue(ctx, drawnKey{}, d)
 }
 
-// oneTafADraft refuses a card that would leave its owner's yes with two answers: an approval whose draft stands on another card
-// already with something else to make, since a yes names the draft and not the card, and a result for a taf that its approval made.
-func oneTafADraft(ctx context.Context, c Component) error {
-	all, _ := ctx.Value(drawnKey{}).(map[string]Drawn)
-	switch {
-	case c.Type == "result" && c.Taf != nil && c.Taf.Improves == "" && all[c.Taf.Draft].made:
-		return fmt.Errorf("draft %s's taf is set up already, by its approval %s: it needs no result", c.Taf.Draft, all[c.Taf.Draft].card.ID)
-	case c.Type != "approval" || c.Draft == "":
+func drawnFrom(ctx context.Context) *Drawn {
+	if d, ok := ctx.Value(drawnKey{}).(*Drawn); ok && d != nil {
+		return d
+	}
+	return &Drawn{all: map[string]drawn{}}
+}
+
+// madeAlready refuses a result for a new taf that its approval made.
+func (d *Drawn) madeAlready(c Component) error {
+	if c.Type != "result" || c.Taf == nil || c.Taf.Improves != "" {
 		return nil
 	}
-	d, ok := all[c.Draft]
-	if !ok || c.Taf == nil && d.card.Taf == nil || c.makes() == d.card.makes() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if a := d.all[c.Taf.Draft]; a.made {
+		return fmt.Errorf("draft %s's taf is set up already, by its approval %s: it needs no result", c.Taf.Draft, a.card.ID)
+	}
+	return nil
+}
+
+// stand puts an approval in the session for its draft, as the last thing before it's shown. It refuses one whose draft stands on
+// another card already with something else to make: a yes names the draft and not the card, so it would have two answers.
+func (d *Drawn) stand(c Component) error {
+	if c.Type != "approval" || c.Draft == "" {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	a, ok := d.all[c.Draft]
+	if !ok {
+		d.all[c.Draft] = drawn{card: c}
+		return nil
+	}
+	if c.Taf == nil && a.card.Taf == nil || c.makes() == a.card.makes() {
 		return nil
 	}
 	return fmt.Errorf("draft %s stands on approval %s already, with another taf or another hour, and a yes to it makes that one. "+
-		"What changed takes a draft of its own: submit it again, and show the approval with the new draft", c.Draft, d.card.ID)
+		"What changed takes a draft of its own: submit it again, and show the approval with the new draft", c.Draft, a.card.ID)
 }
 
 // makes is all that a yes to an approval sets up, to hold one card against another.
@@ -126,7 +154,7 @@ func (c Component) makes() string {
 // answers in a service's place, nor a service in theirs. An approval that holds its taf takes either: the owner's own word, as
 // any approval, or, from the service that made the taf, what came of it.
 func TakesFrom(c Component, answer json.RawMessage, service bool) error {
-	outcome := strings.HasPrefix(strings.TrimSpace(string(answer)), "{")
+	outcome := isOutcome(answer)
 	switch {
 	case c.Type == "approval" && c.Taf != nil && service == outcome:
 		return nil
@@ -138,4 +166,9 @@ func TakesFrom(c Component, answer json.RawMessage, service bool) error {
 		return fmt.Errorf("a %s is answered by the person whose run it is (requester), not by a service", c.Type)
 	}
 	return nil
+}
+
+// isOutcome reports whether answer is an object, as an Outcome is, and not the words of a person's answer.
+func isOutcome(answer json.RawMessage) bool {
+	return strings.HasPrefix(strings.TrimSpace(string(answer)), "{")
 }
