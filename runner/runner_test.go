@@ -2132,7 +2132,7 @@ func TestTheOwnerSteersARunThatGoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != run.Completed || !slices.Equal(got.Taken(), []string{"only the €20 one"}) || len(got.Untaken()) != 0 {
+	if got.Status != run.Completed || !slices.Equal(written(got.Taken()), []string{"only the €20 one"}) || len(got.Untaken()) != 0 {
 		t.Fatalf("ended %+v", got)
 	}
 	reqs := f.model.requests()
@@ -2184,7 +2184,7 @@ func TestACallReadsOnlyItsOwnRunsUntakenMessage(t *testing.T) {
 	if !after {
 		t.Fatal("this run's own untaken message wasn't seen")
 	}
-	if !slices.Equal(got.Taken(), []string{"only the €20 one"}) || len(got.Untaken()) != 0 {
+	if !slices.Equal(written(got.Taken()), []string{"only the €20 one"}) || len(got.Untaken()) != 0 {
 		t.Fatalf("the read took the message, or the checkpoint didn't: %+v", got)
 	}
 }
@@ -2204,7 +2204,7 @@ func TestACallDoesntCountAMessageItsRunAlreadyTook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(got.Taken(), []string{"only the €20 one"}) {
+	if !slices.Equal(written(got.Taken()), []string{"only the €20 one"}) {
 		t.Fatalf("the checkpoint didn't take the message before the call: %+v", got)
 	}
 	if read {
@@ -2271,7 +2271,7 @@ func TestAPausedRunTakesWhatTheOwnerWroteWhenItContinues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != run.Completed || !slices.Equal(got.Taken(), []string{"note it for next time"}) {
+	if got.Status != run.Completed || !slices.Equal(written(got.Taken()), []string{"note it for next time"}) {
 		t.Fatalf("ended %+v", got)
 	}
 	reqs := f.model.requests()
@@ -2298,7 +2298,7 @@ func TestAMessageWrittenDuringTheAnswerGetsATurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != run.Completed || got.Output != "It was €20." || got.Turns != 2 || !slices.Equal(got.Taken(), []string{"how much was it?"}) {
+	if got.Status != run.Completed || got.Output != "It was €20." || got.Turns != 2 || !slices.Equal(written(got.Taken()), []string{"how much was it?"}) {
 		t.Fatalf("ended %+v", got)
 	}
 }
@@ -2317,7 +2317,7 @@ func TestAMessageNoTurnReadIsGivenBack(t *testing.T) {
 	if err == nil || got.Status != run.Error {
 		t.Fatalf("ended %+v, %v, want an error", got, err)
 	}
-	if !slices.Equal(got.Untaken(), []string{"only the €20 one"}) {
+	if !slices.Equal(written(got.Untaken()), []string{"only the €20 one"}) {
 		t.Fatalf("steering %+v, want the message given back", got.Steering)
 	}
 }
@@ -2338,7 +2338,7 @@ func TestAMessageTakenAfterTheAnswerIsGivenBack(t *testing.T) {
 	if err == nil || got.Status != run.Error {
 		t.Fatalf("ended %+v, %v, want an error", got, err)
 	}
-	if !slices.Equal(got.Untaken(), []string{"only the €20 one"}) {
+	if !slices.Equal(written(got.Untaken()), []string{"only the €20 one"}) {
 		t.Fatalf("steering %+v, want the message given back", got.Steering)
 	}
 }
@@ -2363,7 +2363,7 @@ func TestACancelDuringTheAnswerTakesNoMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Output != "Done." || got.Turns != 1 || !slices.Equal(got.Untaken(), []string{"and the other one"}) {
+	if got.Output != "Done." || got.Turns != 1 || !slices.Equal(written(got.Untaken()), []string{"and the other one"}) {
 		t.Fatalf("ended %+v", got)
 	}
 }
@@ -2787,4 +2787,13 @@ func TestARefusedBotPostLeavesTheNextOneDisclosed(t *testing.T) {
 			t.Fatalf("a post went without the line first, once: %s", in)
 		}
 	}
+}
+
+// written is what each of steering's messages says.
+func written(steering []run.Steering) []string {
+	var out []string
+	for _, s := range steering {
+		out = append(out, s.Text)
+	}
+	return out
 }

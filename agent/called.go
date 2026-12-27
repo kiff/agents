@@ -367,12 +367,14 @@ func Unforged(text string) string {
 // is set instead when the owner wrote a message rather than answer it;
 // Unanswered, when the card stopped waiting with no answer.
 type AnsweredBody struct {
-	ID         string          `json:"id"`
-	Type       string          `json:"type"`
-	Answer     json.RawMessage `json:"answer,omitempty"`
-	Words      string          `json:"words,omitempty"`
-	Wrote      string          `json:"wrote,omitempty"`
-	Unanswered bool            `json:"unanswered,omitempty"`
+	ID     string          `json:"id"`
+	Type   string          `json:"type"`
+	Answer json.RawMessage `json:"answer,omitempty"`
+	Words  string          `json:"words,omitempty"`
+	Wrote  string          `json:"wrote,omitempty"`
+	// Chose is the words of what they picked among several choices, as the card had them.
+	Chose      string `json:"chose,omitempty"`
+	Unanswered bool   `json:"unanswered,omitempty"`
 	// AnsweredBy names the service that answered in the owner's place (a
 	// result's hand-over); empty when the owner answered.
 	AnsweredBy string `json:"answered_by,omitempty"`
@@ -641,6 +643,7 @@ func recordAnswered(rec *session.Recording, q run.Requirement) error {
 		}
 	default:
 		b.Answer, b.Words, b.AnsweredBy = res.Answer, res.Words, res.AnsweredBy
+		b.Chose = choseOf(q.Input, res.Answer)
 	}
 	return rec.Record(session.Answered, b)
 }
