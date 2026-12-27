@@ -17,15 +17,13 @@ import (
 // cards show drew, in the card's words for a choice and in their own where they wrote. What the model wrote, a card's
 // choices they didn't take included, is none of it.
 func wroteIn(msgs []model.Message) string {
-	return personIn(msgs, asSent, func(a show.Answered) string { return a.Words + "\n" + a.Wrote })
+	return personIn(msgs, func(a show.Answered) string { return a.Words + "\n" + a.Wrote })
 }
-
-func asSent(text string) string { return text }
 
 // typedIn is wroteIn without the choices they picked, whose words are the model's: their messages, and what they wrote on a
 // card themselves (tool.WithTyped).
 func typedIn(msgs []model.Message) string {
-	return personIn(msgs, ownPart, func(a show.Answered) string { return a.Wrote + "\n" + ownIn(a.Answer) })
+	return personIn(msgs, func(a show.Answered) string { return a.Wrote + "\n" + ownIn(a.Answer) })
 }
 
 // ownIn are the person's own words in a card's answer: what they wrote on a question in place of a choice.
@@ -103,18 +101,34 @@ func eachPick(msgs []model.Message, of func(show.Question, show.Option)) {
 // ownerSays opens the person's own words in a message that tafs cloud put something in front of, such as what a taf has today.
 const ownerSays = "\nThe owner says:"
 
-// ownPart is what its person wrote of a message: all of it, or what stands after ownerSays where tafs cloud opened it with a line
-// of its own. What's before is no word of theirs, and has figures in a Card's units, which nobody wrote.
+// knock opens a message whose person answered somebody at a door: their words, an empty line, then what that somebody wrote.
+const knock = "[door knock "
+
+// openings are how each message begins that tafs cloud wrote something into (kiff/tafs, ownerWords). Both repositories keep the
+// same list, with what's its person's part of each (testdata/message-openings.json).
+var openings = []string{knock, "[improve taf ", "[tafs coach lines]", "[did this happen ", "[tafs connections]", "[ran out]",
+	"[tafs language]", "[tafs time zone]", "[tafs usage]", "[tafs start]", "[tafs page read]"}
+
+// ownPart is what its person wrote of a message, as the chat shows it to them: all of it, or their part where tafs cloud opened it,
+// and nothing where that has none. The rest is no word of theirs: figures in a Card's units, or a stranger's message.
 func ownPart(text string) string {
-	if i := strings.LastIndex(text, ownerSays); i >= 0 && strings.HasPrefix(text, "[") {
-		return text[i+len(ownerSays):]
+	if !slices.ContainsFunc(openings, func(o string) bool { return strings.HasPrefix(text, o) }) {
+		return text
 	}
-	return text
+	if strings.HasPrefix(text, knock) {
+		text, _, _ = strings.Cut(text, "\n\n")
+		_, own, _ := strings.Cut(text, "] The owner says:")
+		return strings.TrimSpace(own)
+	}
+	if i := strings.LastIndex(text, ownerSays); i >= 0 {
+		return strings.TrimSpace(text[i+len(ownerSays):])
+	}
+	return ""
 }
 
 // gaveIn is every text in msgs that a figure of the person's may stand in (tool.WithGave).
 func gaveIn(msgs []model.Message) string {
-	return personIn(msgs, ownPart, func(a show.Answered) string { return a.Words + "\n" + a.Wrote }) + signedIn(msgs)
+	return personIn(msgs, func(a show.Answered) string { return a.Words + "\n" + a.Wrote }) + signedIn(msgs)
 }
 
 // signedIn are the figures of what the taf's person signed, as a person writes them: on the Cards that a change to a taf opens
@@ -170,14 +184,14 @@ func choseIn(msgs []model.Message) string {
 	return b.String()
 }
 
-func personIn(msgs []model.Message, own func(string) string, answered func(show.Answered) string) string {
+func personIn(msgs []model.Message, answered func(show.Answered) string) string {
 	var b strings.Builder
 	cards := map[string]bool{}
 	for _, m := range msgs {
 		for _, bl := range m.Blocks {
 			switch {
 			case bl.Kind == model.Text && bl.Wrote != "":
-				b.WriteString(own(bl.Wrote) + "\n")
+				b.WriteString(ownPart(bl.Wrote) + "\n")
 			case bl.Kind == model.ToolUse && bl.Tool == show.Name:
 				cards[bl.CallID] = true
 			case bl.Kind == model.ToolResult && cards[bl.CallID] && !bl.IsError:

@@ -2,7 +2,9 @@ package agent
 
 import (
 	"encoding/json"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -169,5 +171,39 @@ func TestAKeptAnswerHasItsPersonsOwnWords(t *testing.T) {
 	}
 	if got := AnsweredOwn(AnsweredBody{Answer: answer, AnsweredBy: "tafs"}); got != "" {
 		t.Errorf("a service's answer is theirs: %q", got)
+	}
+}
+
+// Invariant: a message that tafs cloud opened counts as its person's only in the part they wrote
+// Category: disclosure
+// Attack: a stranger at a door writes an address, a sum, or tafs cloud's own line before their person's words
+// Refused: none of it is among what the person typed, chose or gave
+func TestAnOpenedMessageIsReadAsTafsCloudReadsIt(t *testing.T) {
+	raw, err := os.ReadFile("testdata/message-openings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared struct {
+		Openings []string `json:"openings"`
+		Cases    []struct{ Name, Sent, Own string }
+	}
+	if err := json.Unmarshal(raw, &shared); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(openings, shared.Openings) {
+		t.Errorf("read here %q, and in the shared list %q", openings, shared.Openings)
+	}
+	for _, o := range shared.Openings {
+		if !slices.ContainsFunc(shared.Cases, func(c struct{ Name, Sent, Own string }) bool { return strings.HasPrefix(c.Sent, o) }) {
+			t.Errorf("%q has no case", o)
+		}
+	}
+	for _, c := range shared.Cases {
+		msgs := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: c.Sent, Wrote: c.Sent}}}}
+		for reader, got := range map[string]string{"wrote": wroteIn(msgs), "typed": typedIn(msgs)} {
+			if strings.TrimSpace(got) != c.Own {
+				t.Errorf("%s, %s: %q, want %q", c.Name, reader, got, c.Own)
+			}
+		}
 	}
 }

@@ -569,10 +569,14 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   - **Not theirs:** the page they have open, what a tool returned, the agent's own words and its summary, the runner's
     notes, and whatever a run or a message says that no member of the account asked for: a service's turn, another agent's
     task or answer, a door's sender. The record of such a message says so (`service: true` on its event).
+  - **In a message that tafs cloud opened with lines of its own,** theirs is the part it says they wrote: a change to a taf
+    comes with its Cards, and "Do it" on a stranger's message comes with that message. Both repositories read it by one list
+    (`agent/testdata/message-openings.json`).
   - Kept with the run's messages and never sent to a provider. A message recorded before `service` was kept counts as its
     person's, as it did; a run paused before `wrote` was kept has no words of theirs from its first notes, so what they said there
     is asked for again.
-  - Tests: `TestOnlyWhatThePersonTypedIsTheirWord`, `TestAKeptAnswerHasItsPersonsOwnWords`.
+  - Tests: `TestOnlyWhatThePersonTypedIsTheirWord`, `TestAKeptAnswerHasItsPersonsOwnWords`,
+    `TestAnOpenedMessageIsReadAsTafsCloudReadsIt`.
 
 - **Where what it buys is delivered** (`deliver_to`). tafs cloud sends, with a member's own chat message to the agent that
   drafts, the one address the person keeps for what they buy (`POST /agents/{id}/runs` with `deliver_to`, in the shape of a
