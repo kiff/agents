@@ -1114,6 +1114,14 @@ once by KIFF's reconcile (`Runner.Settle`). Past 3 restarts, the run ends ERROR
 with `run.NeedsYou`. Its note, `GET …/runs/{run}` and the runs list
 (`?state=retrying|needs_you`) say where it stands (`run.Work`).
 
+Such a restart sends only what its turn was going to send. An act beside a
+look, a call held back after a refusal or its site's last page, and a message
+kept for the run's end are set aside before the turn is stored
+(`Agent.setAside`), and stored with what each got back. So the restart leaves
+them, the message goes once at the run's end, and the record says of each once
+that it wasn't made. A call that takes something out waits for those beside it,
+and stands as kept until it goes: the turn is stored again right before.
+
 ## Requests sent more than once
 
 `POST /agents/{id}/runs` with `dedup_key` (a door message's id) and `source`
