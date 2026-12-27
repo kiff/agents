@@ -52,11 +52,15 @@ func personWrote(ctx context.Context, tools json.RawMessage) []string {
 
 // toWhom is what a request that sets a taf's tools begins with: the tools, which of the addresses they're fixed to the person
 // gave, whether the person gave any address at all, and the agent's reasons for a mail that may go to anyone. planque takes a
-// tool that sends mail fixed, or open with its reason, and hears of an address it isn't fixed to only that there is one.
-func toWhom(ctx context.Context, tools json.RawMessage, openTo map[string]string) map[string]any {
+// tool that sends mail fixed, or open with its reason, and hears of an address it isn't fixed to only that there is one. theirs is
+// the address the agent read as the person's own: planque takes it only where it's one of those they gave.
+func toWhom(ctx context.Context, tools json.RawMessage, openTo map[string]string, theirs string) map[string]any {
 	ask := map[string]any{"tools": tools, "person_wrote": personWrote(ctx, tools), "gave_address": len(personGave(ctx)) > 0}
 	if len(openTo) > 0 {
 		ask["open_to"] = openTo
+	}
+	if theirs != "" {
+		ask["theirs"] = theirs
 	}
 	return ask
 }
