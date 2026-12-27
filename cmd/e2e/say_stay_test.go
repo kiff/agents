@@ -102,11 +102,12 @@ func TestARunsEndIsWhenItsTafAnswered(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/tafs/taf-1/runs":
 			_, _ = fmt.Fprintf(w, `{"runs":[{"session":"s 9","status":%q}]}`, status)
-		case "/v1/tafs/taf-1/conversation/s 9":
+		case "/v1/tafs/taf-1/conversation":
 			reads++
-			_, _ = w.Write([]byte(`{"messages":[{"from":"owner","text":"Your hour.","at":"2026-12-21T09:00:01.000Z"},{"from":"taf","text":"I look.","at":"2026-12-21T09:00:02.000Z"},
-				{"from":"taf","text":"Three came in.","at":"2026-12-21T09:00:04.000Z"},{"from":"owner","text":"Thanks.","at":"2026-12-21T09:00:08.000Z"}]}`))
-		default:
+			_, _ = w.Write([]byte(`{"messages":[{"session":"s 9","from":"owner","text":"Your hour.","at":"2026-12-21T09:00:01.000Z"},{"session":"s 9","from":"taf","text":"I look.","at":"2026-12-21T09:00:02.000Z"},
+				{"session":"s 9","from":"taf","text":"Three came in.","at":"2026-12-21T09:00:04.000Z"},{"session":"s 9","from":"owner","text":"Thanks.","at":"2026-12-21T09:00:08.000Z"},
+				{"session":"s 10","from":"taf","text":"Hello.","at":"2026-12-21T09:00:09.000Z"}]}`))
+		default: // a job's run asked for as a chat of its own is among them: "no such chat"
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))

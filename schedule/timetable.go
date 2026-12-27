@@ -25,6 +25,9 @@ func Timetable(all []Schedule, agent string, now time.Time) string {
 			continue
 		}
 		at := next.In(loc).Format("Monday 2 January 2006, 15:04") + " (" + loc.String() + ")"
+		if s.AppCheck != nil {
+			at += ", where your work is looked for first and you start only for what's new"
+		}
 		switch s.KindOf() {
 		case KindOnce:
 			on = append(on, "once, on "+at)
