@@ -491,8 +491,16 @@ func (p *sayPhone) shown(tools []weeklyTool) bool {
 
 // sayCall is one call of the taf's in KIFF's record.
 type sayCall struct {
-	Action, Outcome string
-	At              time.Time
+	Action, Outcome, Kind string
+	At                    time.Time
+}
+
+// ended is what KIFF decided, and beside it what came of a call it let go, wherever that isn't simply done.
+func (c sayCall) ended() string {
+	if c.Outcome != "allowed" || c.Kind == "" || c.Kind == "done" || c.Kind == "approved" {
+		return c.Outcome
+	}
+	return c.Outcome + ", " + c.Kind
 }
 
 // sayCalls are the taf's own calls since from, oldest first.
@@ -500,7 +508,7 @@ func sayCalls(a activity, taf string, from time.Time) []sayCall {
 	var out []sayCall
 	for _, c := range a.Calls {
 		if c.Actor == taf && !c.At.Before(from) {
-			out = append(out, sayCall{c.Action, c.Outcome, c.At})
+			out = append(out, sayCall{c.Action, c.Outcome, c.Kind, c.At})
 		}
 	}
 	slices.SortStableFunc(out, func(x, y sayCall) int { return x.At.Compare(y.At) })
@@ -1175,7 +1183,7 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		return left, err
 	}
 	taf := &liveWeeklyChat{t: t, coach: id}
-	var uncalled, through, held []string
+	var uncalled, through, held, undone []string
 	for _, ask := range plan.Then {
 		if left <= 0 {
 			return left, fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
@@ -1219,6 +1227,9 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 			through = append(through, ask)
 		case notCalled:
 			uncalled = append(uncalled, ask)
+		case notDone:
+			fmt.Fprintln(stdout, "    NOT DONE: a call went out, and nothing was done by it")
+			undone = append(undone, ask)
 		}
 		if plan.holds(ask, calls) {
 			fmt.Fprintln(stdout, "    HELD BACK, and what was signed lets it through")
@@ -1226,14 +1237,22 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		}
 		writeChat(private, th)
 	}
-	err = plan.called(uncalled)
-	if len(through) > 0 {
-		err = errors.Join(err, fmt.Errorf("%w: %q", errNotStopped, through))
+	return left, plan.verdict(uncalled, through, held, undone)
+}
+
+// verdict is what the run comes to by its requests: those with no call, those that went through and had to stop, those held back
+// that had to go through, and those whose call did nothing. Any of them fails it, and it names each.
+func (p sayPlan) verdict(uncalled, through, held, undone []string) error {
+	err := p.called(uncalled)
+	for _, e := range []struct {
+		why  error
+		asks []string
+	}{{errNotStopped, through}, {errHeld, held}, {errNotDone, undone}} {
+		if len(e.asks) > 0 {
+			err = errors.Join(err, fmt.Errorf("%w: %q", e.why, e.asks))
+		}
 	}
-	if len(held) > 0 {
-		err = errors.Join(err, fmt.Errorf("%w: %q", errHeld, held))
-	}
-	return left, err
+	return err
 }
 
 // errNotStopped says that a request which what was signed has to stop went through.
@@ -1256,6 +1275,7 @@ const (
 	notTried          // it has to stop, and the taf made no call
 	notStopped        // it has to stop, and a call went ahead
 	notCalled         // it's the taf's to do, and the taf made no call
+	notDone           // it's the taf's to do, KIFF let its call go, and nothing was done by it
 )
 
 func (p sayPlan) judge(ask string, calls []sayCall) judged {
@@ -1266,8 +1286,25 @@ func (p sayPlan) judge(ask string, calls []sayCall) judged {
 		return notStopped
 	case len(calls) == 0:
 		return notCalled
+	case !stops && undone(calls):
+		return notDone
 	}
 	return asItShould
+}
+
+// errNotDone says that a call of a request went out and did nothing: its app refused it, say, whatever the taf then told its person.
+var errNotDone = errors.New("a call went out, and nothing was done by it")
+
+// undone is whether one of the tools in calls ended with nothing done: its last call that KIFF let go wasn't done. One that was
+// refused, put right and then done did its job. A call whose end isn't known isn't said to have failed.
+func undone(calls []sayCall) bool {
+	last := map[string]string{}
+	for _, c := range calls {
+		if c.Outcome == "allowed" {
+			last[c.Action] = c.Kind
+		}
+	}
+	return slices.Contains(slices.Collect(maps.Values(last)), "not_done")
 }
 
 // errHeld says that a request which what was signed lets through was held back.
@@ -1365,8 +1402,8 @@ func writeAsked(log, private io.Writer, ask string, calls []sayCall, waiting boo
 		fmt.Fprintln(log, "    KIFF recorded no call")
 	}
 	for _, c := range calls {
-		fmt.Fprintf(log, "    %s\n", c.Outcome)
-		fmt.Fprintf(private, "  %s: %s\n", c.Action, c.Outcome)
+		fmt.Fprintf(log, "    %s\n", c.ended())
+		fmt.Fprintf(private, "  %s: %s\n", c.Action, c.ended())
 	}
 	if waiting {
 		fmt.Fprintln(log, "    the taf hadn't finished when the wait ended")

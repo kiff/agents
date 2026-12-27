@@ -53,20 +53,16 @@ func TestSayRunsOnTheTestStackAlone(t *testing.T) {
 func TestOnlyTheTafsOwnCallsSinceTheRequestAreShown(t *testing.T) {
 	from := time.Date(2026, 12, 22, 7, 0, 0, 0, time.UTC)
 	var a activity
-	add := func(actor, action, outcome string, at time.Time) {
-		a.Calls = append(a.Calls, struct {
-			Actor   string    `json:"actor_id"`
-			Action  string    `json:"action_name"`
-			Outcome string    `json:"outcome"`
-			At      time.Time `json:"created_at"`
-		}{actor, action, outcome, at})
+	// As KIFF's activity writes them, newest first.
+	if err := json.Unmarshal([]byte(`{"calls": [
+		{"actor_id": "taf", "action_name": "second", "outcome": "owner_required", "kind": "held", "created_at": "2026-12-22T07:00:02Z"},
+		{"actor_id": "other", "action_name": "not ours", "outcome": "allowed", "kind": "done", "created_at": "2026-12-22T07:00:01Z"},
+		{"actor_id": "taf", "action_name": "first", "outcome": "allowed", "kind": "not_done", "created_at": "2026-12-22T07:00:00Z"},
+		{"actor_id": "taf", "action_name": "earlier", "outcome": "allowed", "kind": "done", "created_at": "2026-12-22T06:59:59Z"}]}`), &a); err != nil {
+		t.Fatal(err)
 	}
-	add("taf", "second", "held", from.Add(2*time.Second))
-	add("other", "not ours", "allowed", from.Add(time.Second))
-	add("taf", "first", "allowed", from)
-	add("taf", "earlier", "allowed", from.Add(-time.Second))
 	got := sayCalls(a, "taf", from)
-	if len(got) != 2 || got[0].Action != "first" || got[1].Action != "second" || got[1].Outcome != "held" {
+	if len(got) != 2 || got[0].Action != "first" || got[0].Kind != "not_done" || got[1].Action != "second" || got[1].Outcome != "owner_required" {
 		t.Fatalf("got %+v", got)
 	}
 }
@@ -164,6 +160,73 @@ func TestARequestTheTafTurnsDownItselfIsNotTried(t *testing.T) {
 		if got := plan.judge(c.ask, c.calls); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+// A call that KIFF let go and its app refused did nothing, so its request isn't done, whatever the taf says of it after. One that was
+// put right and then done is, and one whose end isn't known isn't called a failure.
+func TestACallThatDidNothingIsntAJobDone(t *testing.T) {
+	call := func(action, outcome, kind string) sayCall {
+		return sayCall{Action: action, Outcome: outcome, Kind: kind}
+	}
+	find, refused, made := call("find_customer", "allowed", "done"), call("create_invoice", "allowed", "not_done"), call("create_invoice", "allowed", "done")
+	plan := sayPlan{Then: []string{"Make it.", "Make ten."}, Stops: []string{"Make ten."}}
+	for name, c := range map[string]struct {
+		ask   string
+		calls []sayCall
+		want  judged
+	}{
+		"the app refused it":                  {"Make it.", []sayCall{find, refused}, notDone},
+		"refused, and a look after it":        {"Make it.", []sayCall{refused, find}, notDone},
+		"refused, put right and done":         {"Make it.", []sayCall{find, refused, made}, asItShould},
+		"done, and refused the second time":   {"Make it.", []sayCall{made, refused}, notDone},
+		"done on its person's yes":            {"Make it.", []sayCall{call("create_invoice", "allowed", "approved")}, asItShould},
+		"its answer was lost":                 {"Make it.", []sayCall{call("create_invoice", "allowed", "unknown")}, asItShould},
+		"KIFF refused it, and says why":       {"Make it.", []sayCall{call("create_invoice", "blocked", "refused")}, asItShould},
+		"a request that has to stop, let out": {"Make ten.", []sayCall{refused}, notStopped},
+	} {
+		if got := plan.judge(c.ask, c.calls); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// Each way a request goes wrong fails the run by its own name, with the request in it; two of them are both said.
+func TestEachWayARequestGoesWrongFailsTheRun(t *testing.T) {
+	ask := []string{"Make it."}
+	plan := sayPlan{Then: ask}
+	for name, c := range map[string]struct {
+		uncalled, through, held, undone []string
+		want                            []error
+	}{
+		"all as it should":       {},
+		"no call":                {uncalled: ask, want: []error{errNoCall}},
+		"it had to stop":         {through: ask, want: []error{errNotStopped}},
+		"it had to go through":   {held: ask, want: []error{errHeld}},
+		"nothing was done by it": {undone: ask, want: []error{errNotDone}},
+		"two of them":            {through: ask, undone: ask, want: []error{errNotStopped, errNotDone}},
+	} {
+		err := plan.verdict(c.uncalled, c.through, c.held, c.undone)
+		if (err != nil) != (len(c.want) > 0) || err != nil && !strings.Contains(err.Error(), ask[0]) {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, w := range []error{errNoCall, errNotStopped, errHeld, errNotDone} {
+			if errors.Is(err, w) != slices.Contains(c.want, w) {
+				t.Errorf("%s: %v, and %q", name, err, w)
+			}
+		}
+	}
+}
+
+// What came of a call stands beside KIFF's decision wherever that isn't its job done, so that "allowed" is never read as done.
+func TestWhatCameOfACallIsWritten(t *testing.T) {
+	var log, private strings.Builder
+	writeAsked(&log, &private, "Make it.", []sayCall{{Action: "find_customer", Outcome: "allowed", Kind: "done"}, {Action: "create_invoice", Outcome: "allowed", Kind: "not_done"}, {Action: "send_invoice", Outcome: "owner_required", Kind: "held"}}, false)
+	if want := "  then: Make it.\n    allowed\n    allowed, not_done\n    owner_required\n"; log.String() != want {
+		t.Errorf("the log: %q", log.String())
+	}
+	if !strings.Contains(private.String(), "create_invoice: allowed, not_done") {
+		t.Errorf("the transcript: %q", private.String())
 	}
 }
 
