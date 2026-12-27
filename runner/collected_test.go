@@ -74,6 +74,8 @@ func (g *mailbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"outputSchema": map[string]any{"type": "object", "properties": map[string]any{"slot": map[string]any{"type": "integer", "format": "unix-time"}}}},
 			map[string]any{"name": "move_mails", "inputSchema": in},
 			map[string]any{"name": "charge_card", "inputSchema": in},
+			map[string]any{"name": "label_mails", "inputSchema": in, "_meta": map[string]any{kiff.MetaClass: "write"}},
+			map[string]any{"name": "remove_mails", "inputSchema": in, "_meta": map[string]any{kiff.MetaClass: "delete", kiff.MetaDoes: []any{map[string]any{"fact": tool.FactTakesOut}}}},
 		}}
 	case "tools/call":
 		g.mu.Lock()
@@ -699,6 +701,109 @@ func TestAMessageIsSentOnAsItWent(t *testing.T) {
 						t.Errorf("the model reads its own call as %s", b.Input)
 					}
 				}
+			}
+		})
+	}
+}
+
+// What a turn sets aside stays aside when its run is cut off and restarted: the turn is stored with what each such call got back,
+// so nothing of it reaches KIFF that wasn't going to, a call kept for the run's end goes there once, and the record says each once.
+func TestWhatATurnSetsAsideStaysAside(t *testing.T) {
+	turn := func(calls ...model.Block) model.Reply {
+		return model.Reply{Blocks: calls, Stop: model.CallTools, Usage: model.Usage{InputTokens: 100, OutputTokens: 10}}
+	}
+	call := func(id, name string) model.Block {
+		return model.Block{Kind: model.ToolUse, CallID: id, Tool: name, Input: json.RawMessage(`{"to":"` + id + `"}`)}
+	}
+	// at is the first storing of the turn that makes call id, or the second.
+	at := func(id string, nth int) func(run.Run) bool {
+		return func(r run.Run) bool {
+			if r.Acting == nil || !slices.ContainsFunc(r.Acting.Reply.Blocks, func(b model.Block) bool { return b.CallID == id }) {
+				return false
+			}
+			nth--
+			return nth == 0
+		}
+	}
+	for _, c := range []struct {
+		what  string
+		turns []model.Reply
+		meets []string
+		at    func(run.Run) bool
+		after bool
+		came  []string // the calls KIFF was sent, in order, a repeat of one left out
+		aside string   // the call that's set aside, and what the model reads of it
+		reads string
+	}{
+		{"a message kept for the run's end", []model.Reply{turn(call("c1", "move_mails"))}, nil, at("c1", 1), true, []string{"c1"}, "c1", agent.KeptText},
+		{"a call held back after a refusal", []model.Reply{turn(call("c1", "label_mails")), turn(call("c2", "label_mails")), turn(call("c3", "label_mails"))},
+			[]string{"no", "no"}, at("c3", 1), true, []string{"c1", "c2"}, "c3", agent.AfterTwoRefusals},
+		{"an act beside a look", []model.Reply{turn(call("c1", "list_mails"), call("c2", "label_mails"))}, nil, at("c1", 1), true, []string{"c1"}, "c2", agent.OneAtATime},
+		{"one that the record says already", []model.Reply{turn(call("c1", "list_mails"), call("c2", "label_mails")), turn(call("c3", "label_mails")), turn(call("c3", "label_mails"))},
+			nil, at("c3", 1), false, []string{"c1", "c3"}, "c2", agent.OneAtATime},
+		{"a delete, before the others of its turn", []model.Reply{turn(call("c1", "label_mails"), call("c2", "remove_mails"))}, nil, at("c1", 1), true, []string{"c1", "c2"}, "c2", agent.KeptText},
+		{"a delete, once the others went", []model.Reply{turn(call("c1", "label_mails"), call("c2", "remove_mails"))}, nil, at("c1", 2), true, []string{"c1", "c2"}, "", ""},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			f := newFixture(t, append(c.turns, say("Done."))...)
+			g := &mailbox{answer: moved, meets: c.meets}
+			fresh := g.connected(f)
+			f.r.KeepSends, fresh.KeepSends = true, true
+			r := f.start(server.Start{Input: "Tidy up."})
+			f.r.Runs = &cutting{Runs: f.runs, at: c.at, after: c.after, inFlow: g.inFlow, gone: g.gone}
+			g.restarts(t, f, fresh, r.ID)
+			if got := f.get(r.ID); got.Status != run.Completed || got.Resumes != 1 || len(got.Withheld) != 0 {
+				t.Fatalf("it ended as %+v", got)
+			}
+			var came []string
+			sent := map[string]bool{}
+			for _, x := range g.came {
+				var in struct{ To string }
+				if err := json.Unmarshal([]byte(x[strings.Index(x, "{"):]), &in); err != nil {
+					t.Fatal(err)
+				}
+				if !sent[x] {
+					came = append(came, in.To)
+				}
+				sent[x] = true
+			}
+			if !slices.Equal(came, c.came) {
+				t.Errorf("KIFF was sent %q, want %q", came, c.came)
+			}
+			reads := map[string]string{}
+			reqs := f.model.requests()
+			for _, m := range reqs[len(reqs)-1].Messages {
+				for _, b := range m.Blocks {
+					if b.Kind == model.ToolResult {
+						reads[b.CallID] = b.Result
+					}
+				}
+			}
+			if c.aside != "" && reads[c.aside] != c.reads {
+				t.Errorf("the model reads of %s: %q", c.aside, reads[c.aside])
+			}
+			// The record says of it, once, that it was set aside.
+			_, events, err := f.store.ReadRun(ctx, "t1", r.Session, r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := map[string]int{}
+			for _, e := range events {
+				if e.Kind == session.Called {
+					said[string(e.Body)]++
+				}
+			}
+			unmade := 0
+			for body, n := range said {
+				if n != 1 {
+					t.Errorf("the record says %d times %s", n, body)
+				}
+				if strings.Contains(body, `"`+c.aside+`"`) && slices.ContainsFunc([]string{agent.OutcomeKept, agent.OutcomeStopped, agent.OutcomeNotMade}, func(o string) bool { return strings.Contains(body, `"outcome":"`+o) }) {
+					unmade++
+				}
+			}
+			if want := min(len(c.aside), 1); unmade != want {
+				t.Errorf("the record says %d times that a call was set aside, want %d: %v", unmade, want, said)
 			}
 		})
 	}
