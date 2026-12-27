@@ -814,6 +814,11 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	// agent, nor for a member who may no longer use it (#221).
 	switch {
 	case len(holds) == 0:
+	case r.Resumes > 0 && (x.halted || x.noAccess):
+		// The run was cut off before: it may have collected them already, so
+		// nobody says they weren't sent. A question that lapsed had lapsed
+		// then too, so there nothing was.
+		held = notCollected(holds, ResumeNotCollected)
 	case x.halted:
 		held = notCollected(holds, NotCollected)
 	case x.noAccess:
@@ -969,7 +974,8 @@ func (rn *Runner) resumed(ctx context.Context, a agent.Agent, r run.Run, resumes
 // stopped before its result was kept.
 const CutOff = "The run stopped before this call's result was kept, and it was restarted. Whether the call took effect is unknown: make it again only if it's still needed and safe to repeat."
 
-// ResumeNotCollected is the result of a crashed turn's call when the agent was
+// ResumeNotCollected is the result of a call that was out when its run was cut
+// off, a crashed turn's or one its person had answered, when the agent was
 // halted, or the member may no longer use it, before the call was checked.
 const ResumeNotCollected = "The run stopped while this call was out, and it wasn't checked before the agent stopped: whether it went out is unknown. Don't repeat it; check first."
 

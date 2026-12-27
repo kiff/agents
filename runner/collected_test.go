@@ -579,3 +579,54 @@ func TestAPaymentIsMadeOnceWhereverItsRunIsCutOff(t *testing.T) {
 		})
 	}
 }
+
+// A run that was cut off once its approved payment had gone, and that may collect nothing at its restart, never records that it
+// wasn't sent.
+func TestACutOffRunOfAHaltedAgentDoesntSayNotSent(t *testing.T) {
+	recorded := func(r run.Run) bool { return r.Status == run.Running && r.Paused != nil && r.Paused.Recorded }
+	for _, c := range []struct {
+		what string
+		stop func(*fixture, grants)
+	}{
+		{"its agent is halted", func(f *fixture, _ grants) {
+			if _, err := f.agents.Halt(ctx, "t1", "rae", f.clock.now()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"its person lost the agent", func(_ *fixture, g grants) { g["ana"] = false }},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			f, g, may := newFixture(t), &mailbox{answer: moved, meets: []string{"hold"}}, grants{"ana": true}
+			fresh := g.connected(f)
+			f.r.Access, fresh.Access = may.access, may.access
+			p := &payer{}
+			f.r.Builder.Model, fresh.Builder.Model = p, p
+			r := f.start(server.Start{Input: "Pay Ana 120 euros.", Requester: ana})
+			f.goes(r.ID)
+			f.answer(r)
+			f.r.Runs = &cutting{Runs: f.runs, at: recorded, inFlow: g.inFlow, gone: g.gone}
+			go func() { _, _ = f.r.Execute(ctx, "t1", r.ID, nil) }()
+			<-g.inFlow
+			if g.made("charge_card") != 1 {
+				t.Fatal("the payment hadn't gone")
+			}
+			c.stop(f, may)
+			f.clock.add(runner.MaxRun + run.LeaseGrace + time.Second)
+			restart(t, f, sweeper(f, fresh), r.ID, run.ResumeWaits[0])
+			_, events, err := f.store.ReadRun(ctx, "t1", r.Session, r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unknown := false
+			for _, e := range events {
+				if strings.Contains(string(e.Body), "It was not sent") {
+					t.Errorf("the record says of a payment that went: %s", e.Body)
+				}
+				unknown = unknown || strings.Contains(string(e.Body), "whether it went out is unknown")
+			}
+			if !unknown {
+				t.Error("the record doesn't say that it's unknown whether the payment went")
+			}
+		})
+	}
+}
