@@ -292,6 +292,9 @@ func TestAPlanWithAChangeHoldsTogether(t *testing.T) {
 			t.Errorf("%s: %v", plan, err)
 		}
 	}
+	if n, err := (sayPlan{Say: "Read {shop-one}.", Change: "Now another.", ChangeFact: "Mine is {shop-two}."}).named(); n != 2 || err != nil {
+		t.Errorf("a shop named in what's answered about the change: %d shops, %v", n, err)
+	}
 	at := sayPlan{Quick: "Not {shop-one}.", Change: "Look at {shop-one}.", ChangeFact: "Mine is {shop-one}.", After: []string{"And {shop-one}?"}}.at([]string{"https://one.example"}, "")
 	if at.Quick != "Not https://one.example." {
 		t.Errorf("the second line is %q", at.Quick)
