@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/kiff/agents/drafts"
 )
 
 // Change is what a notice puts on the Cards of a taf that has some, and what it takes off them. It holds what its owner asked for
@@ -40,31 +42,13 @@ type LimitName struct {
 
 func (l Limit) name() LimitName { return LimitName{l.Of, l.Window, l.Past, l.Per} }
 
-// Standing is KIFF's answer to a change: every rule as it would stand, in KIFF's own words, and which of them it leaves as they are.
-type Standing struct {
-	Rules  []json.RawMessage
-	Digest string // of the rules in force that it was read over
-	Stays  []Stays
-}
-
-// Stays says of one rule, at its place in Standing.Rules, what the change leaves as it is: the rule but for its limits, and each
-// limit by its place.
-type Stays struct {
-	EachCall bool  `json:"each_call"`
-	Limits   []int `json:"limits"`
-}
-
-// Previewer asks KIFF how a taf's rules would stand with a change, and signs nothing. A refusal is a Refused, for the agent to read.
+// Previewer asks KIFF how a taf's rules would stand with a notice's change, and signs nothing. A change that can't be made as it was
+// said is a drafts.Refused, for the agent to read.
 type Previewer interface {
-	Preview(ctx context.Context, c Change, delivers bool) (Standing, error)
+	Preview(ctx context.Context, change json.RawMessage, delivers bool) (drafts.Preview, error)
 }
 
-// Refused is a change that can't be made as it was said, in words for the agent.
-type Refused string
-
-func (r Refused) Error() string { return string(r) }
-
-// checkChange finds all that's wrong with the shape of a change. What it names is held against the rules in force by KIFF alone.
+// check finds all that's wrong with the shape of a change. What it names is held against the rules in force by KIFF alone.
 func (c *Change) check(f *faults) {
 	if strings.TrimSpace(c.Agent) == "" {
 		f.add("", "change names the taf by its agent, as its page or its list has it")
@@ -83,8 +67,8 @@ func (c *Change) check(f *faults) {
 
 // stand puts on the notice the rules as KIFF says that they'd stand, each marked where the change leaves it as it is. Whose idea a
 // rule or a limit was is said of what the change put, and of nothing that its owner signed before.
-func (c *Component) stand(s Standing, f *faults) error {
-	if len(s.Stays) != len(s.Rules) || s.Digest == "" {
+func (c *Component) stand(s drafts.Preview, f *faults) error {
+	if len(s.Stays) != len(s.Rules) || s.From == "" {
 		return errors.New("show: KIFF's answer to a change doesn't say what stays")
 	}
 	rules := make([]Rule, len(s.Rules))
@@ -110,7 +94,7 @@ func (c *Component) stand(s Standing, f *faults) error {
 			}
 		}
 	}
-	c.Rules, c.Change.From = rules, s.Digest
+	c.Rules, c.Change.From = rules, s.From
 	for i, r := range rules {
 		if at := fmt.Sprintf("rule %d (%s)", i+1, r.Tool); r.For != nil && !another(rules, r, *r.For) {
 			f.add(at, forAnother)
@@ -158,8 +142,9 @@ func (t Tool) standing(ctx context.Context, c *Component) (says string, err erro
 		return "a change to a taf's rules can't be shown here", nil
 	}
 	c.Change.From = ""
-	s, err := t.previews.Preview(ctx, *c.Change, c.DeliverTo != nil)
-	if no := Refused(""); errors.As(err, &no) {
+	change, _ := json.Marshal(c.Change)
+	s, err := t.previews.Preview(ctx, change, c.DeliverTo != nil)
+	if no := drafts.Refused(""); errors.As(err, &no) {
 		return string(no), nil
 	}
 	if err != nil {

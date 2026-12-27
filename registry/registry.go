@@ -920,9 +920,6 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 	if b.Own != nil {
 		tools = append(tools, b.Own(tenant, id, d.Version)...)
 	}
-	if d.Show {
-		tools = append(tools, show.New(d.ShowTypes...))
-	}
 	if d.FollowUps {
 		if b.FollowUp == nil {
 			return agent.Agent{}, d, ErrNoFollowUps
@@ -942,6 +939,13 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 		}
 		draftTool = b.Drafts(tenant, key)
 		tools = append(tools, draftTool)
+	}
+	if d.Show {
+		s := show.New(d.ShowTypes...)
+		if p, ok := draftTool.(show.Previewer); ok {
+			s = s.Asking(p) // a change to a taf's rules is shown as KIFF says they'd stand
+		}
+		tools = append(tools, s)
 	}
 	if d.Planque != "" {
 		pt := b.Planque(d.Planque, d.Gateway, tenant, key)

@@ -6,31 +6,36 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/tool/show"
 )
 
 // kiffKeeps is KIFF as a change meets it: it answers with says, or refuses with no, and keeps what it was asked.
 type kiffKeeps struct {
-	says     show.Standing
+	says     drafts.Preview
 	no       error
 	asked    []show.Change
 	delivers bool
 }
 
-func (k *kiffKeeps) Preview(_ context.Context, c show.Change, delivers bool) (show.Standing, error) {
+func (k *kiffKeeps) Preview(_ context.Context, change json.RawMessage, delivers bool) (drafts.Preview, error) {
+	var c show.Change
+	if err := json.Unmarshal(change, &c); err != nil {
+		return drafts.Preview{}, err
+	}
 	k.asked, k.delivers = append(k.asked, c), delivers
 	return k.says, k.no
 }
 
 // The plumber's rules once his day's figure that asks is 100 and not 135: the ceiling and the look stay as he signed them.
 func plumber() *kiffKeeps {
-	return &kiffKeeps{says: show.Standing{Digest: "before", Rules: []json.RawMessage{
+	return &kiffKeeps{says: drafts.Preview{From: "before", Rules: []json.RawMessage{
 		json.RawMessage(`{"tool":"charge_card","each_call":"runs","limits":[
 			{"of":"sum(amount)","most":10000,"currency":"EUR","window":"calendar_day","past":"asks"},
 			{"of":"sum(amount)","most":41000,"currency":"EUR","window":"calendar_day","past":"refused"}]}`),
 		json.RawMessage(`{"tool":"find_charge","each_call":"runs"}`),
-	}, Stays: []show.Stays{{EachCall: true, Limits: []int{1}}, {EachCall: true}}}}
+	}, Stays: []drafts.Stays{{EachCall: true, Limits: []int{1}}, {EachCall: true}}}}
 }
 
 const askPast100 = `{"type":"notice","id":"rules-1","tone":"info","text":"Asks you past 100 euros a day.","change":{"agent":"agt_plumber",
@@ -107,7 +112,7 @@ func TestWhatStaysIsNeverCalledTheAgentsIdea(t *testing.T) {
 func TestAWholeToolAndOneThatGoes(t *testing.T) {
 	k := plumber()
 	k.says.Rules = append(k.says.Rules[:1], json.RawMessage(`{"tool":"add_row","each_call":"runs"}`))
-	k.says.Stays[1] = show.Stays{}
+	k.says.Stays[1] = drafts.Stays{}
 	r, d := change(t, t.Context(), k, `{"type":"notice","id":"rules-1","tone":"info","text":"Writes to your sheet.","change":{"agent":"agt_plumber",
 		"put":[{"tool":"add_row","asked":"write to the sheet too","each_call":"runs"}],
 		"away":[{"tool":"find_charge"},{"tool":"charge_card","limit":{"of":"count","window":"calendar_day","past":"refused"}}]}}`)
@@ -132,7 +137,7 @@ func TestAChangeThatCantBeShown(t *testing.T) {
 			}
 		})
 	}
-	refused("KIFF's own refusal", askPast100, "two limits fit", &kiffKeeps{no: show.Refused("two limits fit")}, 1)
+	refused("KIFF's own refusal", askPast100, "two limits fit", &kiffKeeps{no: drafts.Refused("two limits fit")}, 1)
 	refused("a figure nobody gave", strings.Replace(askPast100, `"amount":"100"`, `"amount":"1000"`, 1), "neither in what the owner typed", plumber(), 0)
 	refused("rules beside a change", strings.Replace(askPast100, `"change"`, `"rules":[],"change"`, 1), "never both", plumber(), 0)
 	refused("no taf", strings.Replace(askPast100, "agt_plumber", "", 1), "names the taf by its agent", plumber(), 0)
@@ -142,13 +147,13 @@ func TestAChangeThatCantBeShown(t *testing.T) {
 
 // What of KIFF's answer can't be read is nobody's notice: the owner would read rules that lack a part.
 func TestAnAnswerThatCantBeReadIsNoNotice(t *testing.T) {
-	for name, spoil := range map[string]func(*show.Standing){
-		"a field it doesn't know": func(s *show.Standing) {
+	for name, spoil := range map[string]func(*drafts.Preview){
+		"a field it doesn't know": func(s *drafts.Preview) {
 			s.Rules[1] = json.RawMessage(`{"tool":"find_charge","each_call":"runs","until":"May"}`)
 		},
-		"no word of what stays":      func(s *show.Standing) { s.Stays = nil },
-		"a limit that isn't there":   func(s *show.Standing) { s.Stays[1].Limits = []int{0} },
-		"no digest of what was read": func(s *show.Standing) { s.Digest = "" },
+		"no word of what stays":      func(s *drafts.Preview) { s.Stays = nil },
+		"a limit that isn't there":   func(s *drafts.Preview) { s.Stays[1].Limits = []int{0} },
+		"no digest of what was read": func(s *drafts.Preview) { s.From = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			k := plumber()

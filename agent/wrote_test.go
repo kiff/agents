@@ -104,7 +104,7 @@ func TestWhatAToolAnsweredBeforeIsItsOwn(t *testing.T) {
 }
 
 // A figure of the person's stands in what they typed, in the choice they tapped, or on a Card they signed: the ones a change to a taf
-// opens with, KIFF's own words for a Card, and what a change leaves out. Each is read as a person writes it. A Card's own units,
+// opens with, and KIFF's own words for a Card. Each is read as a person writes it. A Card's own units,
 // what a tool answers of anything else, and an amount already spent are no figure of theirs.
 func TestWhereAFigureOfTheirsMayStand(t *testing.T) {
 	const opens = "[improve taf taf-1]\nIts instructions from the owner: refund up to 700 euros.\nIts Cards as KIFF holds them, one a line.\n" +
@@ -118,13 +118,12 @@ func TestWhereAFigureOfTheirsMayStand(t *testing.T) {
 	for _, m := range [][]model.Message{
 		call(show.Name, "q", `{"type":"questions","questions":[{"id":"most","options":[{"value":"a","label":"410 a day"},{"value":"b","label":"999 a day"}]}]}`, `{"answer":{"most":{"value":"a"}},"words":"410 a day"}`),
 		call("gateway__kiff_card", "k", `{}`, "You act as agent x.\n- take_deposit: 555.00 EUR used today\nCard Deposits, as its owner signed it: Charge a deposit: €1,250.00 in any 7 days, then it asks you.\nThese numbers are as of now"),
-		call("kiff_draft", "d", `{}`, `{"id":"drf_1","left_out":[{"action":"refund_charge","limit":{"amount":"80.50","currency":"EUR","of":"sum(amount)"}}]}`+"\nleft_out is what this taf has today: 444"),
 		call("stripe__list", "s", `{}`, `{"left_out":[{"limit":{"amount":"333"}}]}`),
 	} {
 		msgs = append(msgs, m...)
 	}
 	got := gaveIn(msgs)
-	for _, theirs := range []string{"make it 200 a day", "410 a day", "90.00 EUR", "135.00 EUR", "€1,250.00", "80.50"} {
+	for _, theirs := range []string{"make it 200 a day", "410 a day", "90.00 EUR", "135.00 EUR", "€1,250.00"} {
 		if !strings.Contains(got, theirs) {
 			t.Errorf("%q isn't among them: %q", theirs, got)
 		}

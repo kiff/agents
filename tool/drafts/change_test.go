@@ -1,0 +1,134 @@
+package drafts_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/kiff/agents/drafts"
+	"github.com/kiff/agents/tool"
+)
+
+// A change of the refunds taf: one figure of its owner's moves, its look goes. KIFF's answer to it says what stays.
+const (
+	moved = `{"agent":"refunds","put":[{"tool":"refund_charge","limits":[{"of":"sum(amount)","most":10000,"currency":"EUR","window":"calendar_day","past":"refused","asked":"never over a hundred a day"}]}],
+		"away":[{"tool":"read_charge"},{"tool":"refund_charge","limit":{"of":"count","window":"calendar_day","past":"asks"}}]}`
+	stands  = `[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)","most":10000,"currency":"EUR","window":"calendar_day","past":"refused"}]}]`
+	revised = `{"id":"drf_2","agent_id":"refunds","status":"draft","revision":true,"holds":[{"action":"refund_charge_k3f9","each_call":"runs","limits":[]}]}`
+)
+
+func changed(change, rules string) context.Context {
+	return tool.WithNotice(context.Background(), func(context.Context) (tool.Notice, error) {
+		n := tool.Notice{ID: "rules-1", Change: json.RawMessage(change)}
+		_ = json.Unmarshal([]byte(rules), &n.Rules)
+		return n, nil
+	})
+}
+
+// KIFF is asked for what was said and nothing more, with each of the taf's tools by both names: before the notice, and for its draft
+// with the rules it was read over.
+func TestKIFFIsAskedForTheChangeAlone(t *testing.T) {
+	const put = `[{"limits":[{"currency":"EUR","most":10000,"of":"sum(amount)","past":"refused","window":"calendar_day"}],"tool":"refund_charge"}]`
+	const actions = `[{"tool":"read_charge","on":"Stripe · Demo Shop","action":"read_charge_k3f9"},{"tool":"refund_charge","on":"Stripe · Demo Shop","action":"refund_charge_k3f9"}]`
+	held := func(t *testing.T, sent map[string]json.RawMessage, from string) {
+		t.Helper()
+		var c struct {
+			From string          `json:"from"`
+			Put  json.RawMessage `json:"put"`
+			Away json.RawMessage `json:"away"`
+		}
+		if err := json.Unmarshal(sent["change"], &c); err != nil {
+			t.Fatal(err)
+		}
+		if string(c.Put) != put || !strings.Contains(string(c.Away), `{"tool":"read_charge"}`) || !strings.Contains(string(c.Away), `"of":"count"`) || c.From != from {
+			t.Errorf("KIFF was asked for %s", sent["change"])
+		}
+		if string(sent["actions"]) != actions || string(sent["agent_id"]) != `"refunds"` || sent["rules"] != nil || sent["connections"] != nil {
+			t.Errorf("beside it stand %v", sent)
+		}
+	}
+	tl, sent := kiffSays(t, stripe, 200, `{"rules":`+stands+`,"from":"before","stays":[{"each_call":true,"limits":[]}],"lines":[]}`)
+	p, err := tl.Preview(context.Background(), json.RawMessage(moved), true)
+	if err != nil || p.From != "before" || len(p.Rules) != 1 || !p.Stays[0].EachCall {
+		t.Fatalf("%+v %v", p, err)
+	}
+	held(t, (*sent)[0], "")
+	if string((*sent)[0]["delivers"]) != "true" {
+		t.Error("KIFF isn't told that an address was given")
+	}
+
+	tl, sent = kiffSays(t, stripe, 201, revised)
+	r, err := tl.Call(changed(strings.Replace(moved, `"agent":"refunds"`, `"agent":"refunds","from":"before"`, 1), stands), json.RawMessage(submitNotice))
+	if err != nil || r.IsError {
+		t.Fatalf("%+v %v", r, err)
+	}
+	held(t, (*sent)[0], "before")
+}
+
+// Whole rules for a taf that has some would put back what nobody mentioned, so they're never a change. KIFF says that it has some
+// by its answer, or by refusing its new app a place on them.
+func TestWholeRulesAreNoChange(t *testing.T) {
+	for name, says := range map[string]struct {
+		status int
+		body   string
+	}{
+		"its draft revises Cards": {201, revised},
+		"it can't connect an app": {400, `{"error":"connections_new_taf_only","message":"only a new taf's draft connects its apps"}`},
+	} {
+		tl, _ := kiffSays(t, stripe, says.status, says.body)
+		if r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice)); err != nil || !r.IsError || !strings.Contains(r.Text, "change {agent, put, away} in place of rules") {
+			t.Errorf("%s: %+v %v", name, r, err)
+		}
+	}
+}
+
+// A refusal of KIFF's comes back whole, with nothing shown; a fault of its own server is no word on the change.
+func TestAChangeThatKIFFRefuses(t *testing.T) {
+	const two = `{"error":"rules_not_held","message":"KIFF can't make this change as it was said","problems":[{"code":"two_fit","tool":"refund_charge","can":["on Stripe · Demo Shop"]},{"code":"not_there","tool":"add_row"}]}`
+	for name, says := range map[string]struct {
+		status int
+		body   string
+		want   []string
+	}{
+		"each thing at once": {422, two, []string{"two_fit", "not_there", "add_row"}},
+		"nothing changes":    {409, `{"error":"nothing_to_sign","message":"These rules are in force already"}`, []string{"in force already", "no approval to show"}},
+	} {
+		tl, _ := kiffSays(t, stripe, says.status, says.body)
+		_, err := tl.Preview(context.Background(), json.RawMessage(moved), false)
+		no := drafts.Refused("")
+		if !errors.As(err, &no) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, w := range says.want {
+			if !strings.Contains(string(no), w) {
+				t.Errorf("%s: %q isn't said: %s", name, w, no)
+			}
+		}
+	}
+	tl, _ := kiffSays(t, stripe, 503, `{"error":"busy"}`)
+	if _, err := tl.Preview(context.Background(), json.RawMessage(moved), false); err == nil || errors.As(err, new(drafts.Refused)) {
+		t.Errorf("KIFF's own fault reads as a word on the change: %v", err)
+	}
+	// The rules moved between the notice and its draft: it's shown again, and nothing is signed.
+	tl, _ = kiffSays(t, stripe, 409, `{"error":"rules_moved","message":"these rules aren't in force any more"}`)
+	if r, err := tl.Call(changed(moved, stands), json.RawMessage(submitNotice)); err != nil || !r.IsError || !strings.Contains(r.Text, `with the same change`) {
+		t.Errorf("%+v %v", r, err)
+	}
+}
+
+// A change is submitted for the taf it's of. One that takes the last rule away is no taf with no app, and a rule that stays may be for
+// an app that isn't connected now.
+func TestAChangeIsOfItsOwnTaf(t *testing.T) {
+	tl, sent := kiffSays(t, stripe, 201, revised)
+	if r, _ := tl.Call(changed(strings.Replace(moved, `"refunds"`, `"deposits"`, 1), stands), json.RawMessage(submitNotice)); !r.IsError || len(*sent) != 0 {
+		t.Errorf("submitted for another taf: %+v", r)
+	}
+	for name, rules := range map[string]string{"none left": `[]`, "an app that's gone": `[{"tool":"add_row_9zzz","each_call":"runs","stays":true}]`} {
+		tl, sent := kiffSays(t, stripe, 201, revised)
+		if r, _ := tl.Call(changed(moved, rules), json.RawMessage(submitNotice)); r.IsError || len(*sent) != 1 || (*sent)[0]["change"] == nil {
+			t.Errorf("%s: %+v %v", name, r, *sent)
+		}
+	}
+}

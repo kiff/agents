@@ -83,11 +83,12 @@ func SteeringWaitsFrom(ctx context.Context) SteeringWaits {
 
 type noticeKey struct{}
 
-// Notice is the rules notice that stands in this chat: its id, each of its rules as it was shown, and whether it says where
-// what the taf buys is delivered. The address itself is handed to no tool.
+// Notice is the rules notice that stands in this chat: its id, each of its rules as it was shown, the change those come from where
+// the taf has Cards, and whether it says where what the taf buys is delivered. The address itself is handed to no tool.
 type Notice struct {
 	ID       string
 	Rules    []json.RawMessage
+	Change   json.RawMessage
 	Delivers bool
 }
 

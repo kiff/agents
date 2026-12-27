@@ -8,7 +8,6 @@ import (
 	"github.com/kiff/agents/currency"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/tool"
-	"github.com/kiff/agents/tool/drafts"
 	"github.com/kiff/agents/tool/show"
 )
 
@@ -104,7 +103,7 @@ func gaveIn(msgs []model.Message) string {
 }
 
 // signedIn are the figures of what the taf's person signed, as a person writes them: on the Cards that a change to a taf opens
-// with, in KIFF's own words for a Card it was asked for (kiff_card), and in what KIFF says that a change leaves out.
+// with, and in KIFF's own words for a Card it was asked for (kiff_card).
 func signedIn(msgs []model.Message) string {
 	var b strings.Builder
 	calls := map[string]string{}
@@ -127,16 +126,6 @@ func signedIn(msgs []model.Message) string {
 					if _, said, ok := strings.Cut(line, ", as its owner signed it: "); ok && strings.HasPrefix(line, "Card ") {
 						b.WriteString(said)
 					}
-				}
-			case bl.Kind == model.ToolResult && !bl.IsError && calls[bl.CallID] == drafts.Name:
-				var d struct {
-					LeftOut []struct {
-						Limit struct{ Amount string } `json:"limit"`
-					} `json:"left_out"`
-				}
-				_ = json.NewDecoder(strings.NewReader(bl.Result)).Decode(&d)
-				for _, l := range d.LeftOut {
-					b.WriteString(l.Limit.Amount + "\n")
 				}
 			}
 		}
