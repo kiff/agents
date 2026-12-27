@@ -134,18 +134,22 @@ func TestAWholeApprovalIsAnsweredByItsOwnerOrWithWhatCameOfIt(t *testing.T) {
 		service bool
 		words   string // "": refused
 	}{
-		"its owner's yes":            {whole, `"approved"`, false, "Approved"},
-		"its owner's no":             {whole, `"declined"`, false, "Declined"},
-		"its owner's phone failed":   {whole, `"failed: no signal"`, false, "Approve · it didn't go through: no signal"},
-		"made":                       {whole, `{"taf_id":"taf_9"}`, true, "Cleaning is set up"},
-		"not made":                   {whole, ` {"failed":"no plan"}`, true, "It didn't go through: no plan"},
-		"a version":                  {whole, `{"version":2}`, true, ""},
-		"a service says yes":         {whole, `"approved"`, true, ""},
-		"a service says no":          {whole, `"declined"`, true, ""},
-		"its owner says it's made":   {whole, `{"taf_id":"taf_9"}`, false, ""},
-		"no taf on it, a service":    {plain, `{"taf_id":"taf_9"}`, true, ""},
-		"no taf on it, its owner":    {plain, `"approved"`, false, "Approved"},
-		"no taf on it, made, theirs": {plain, `{"taf_id":"taf_9"}`, false, ""},
+		"its owner's yes":             {whole, `"approved"`, false, "Approved"},
+		"its owner's no":              {whole, `"declined"`, false, "Declined"},
+		"its owner's phone failed":    {whole, `"failed: no signal"`, false, "Approve · it didn't go through: no signal"},
+		"made":                        {whole, `{"taf_id":"taf_9"}`, true, "Cleaning is set up"},
+		"not made":                    {whole, ` {"failed":"no plan"}`, true, "It didn't go through: no plan"},
+		"made on a colleague's yes":   {whole, `{"taf_id":"taf_9","by_colleague":true}`, true, "Cleaning is set up, on a colleague's yes"},
+		"not made, a colleague's":     {whole, `{"failed":"no plan","by_colleague":true}`, true, "It didn't go through, on a colleague's yes: no plan"},
+		"a colleague's, and no end":   {whole, `{"by_colleague":true}`, true, ""},
+		"its owner names a colleague": {whole, `{"taf_id":"taf_9","by_colleague":true}`, false, ""},
+		"a version":                   {whole, `{"version":2}`, true, ""},
+		"a service says yes":          {whole, `"approved"`, true, ""},
+		"a service says no":           {whole, `"declined"`, true, ""},
+		"its owner says it's made":    {whole, `{"taf_id":"taf_9"}`, false, ""},
+		"no taf on it, a service":     {plain, `{"taf_id":"taf_9"}`, true, ""},
+		"no taf on it, its owner":     {plain, `"approved"`, false, "Approved"},
+		"no taf on it, made, theirs":  {plain, `{"taf_id":"taf_9"}`, false, ""},
 	} {
 		answer := json.RawMessage(c.answer)
 		err := show.TakesFrom(c.card, answer, c.service)
@@ -156,5 +160,10 @@ func TestAWholeApprovalIsAnsweredByItsOwnerOrWithWhatCameOfIt(t *testing.T) {
 		if (err != nil) != (c.words == "") || a.Words != c.words {
 			t.Errorf("%s: %+v, %v; want %q", name, a, err, c.words)
 		}
+	}
+	// A result of its own follows its owner's own yes in the chat, so there it says nothing of a colleague.
+	result := show.Component{Type: "result", Taf: whole.Taf}
+	if _, err := show.Answer(result, json.RawMessage(`{"taf_id":"taf_9","by_colleague":true}`)); err == nil {
+		t.Error("a result with no approval's yes behind it was said to be on a colleague's")
 	}
 }
