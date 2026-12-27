@@ -1080,6 +1080,16 @@ it reads. What the answers came to is on its record once (`Turn.Recorded`).
 What its person refused is kept as soon as the answers are read
 (`Run.NotAgain`), and a restart sends no such call.
 
+A call that is sent on, after its person's yes or by a restart, is the one that
+went, byte for byte: the turn keeps what each call goes out with where that
+isn't what the model wrote (`Turn.Inputs`), such as a message with the line that
+an AI wrote it. KIFF refuses any other under its operation ID. The model reads
+its own words again.
+
+A run that was cut off and may collect nothing at its restart (its agent was
+halted, or its person lost it) says of each held call that nobody knows whether
+it went (`runner.ResumeNotCollected`), never that it wasn't sent.
+
 A RUNNING run that never paused, and whose lease ran out before any turn
 acted (a model turn, a look-up), sent nothing: its last safe step is its
 start. The sweep stores it PAUSED on an empty turn, with the same restarts
