@@ -121,8 +121,10 @@ func (t *Tool) Spec() model.ToolSpec {
 			"copy that name, never the thing's (a sheet, a ticket, a payment) when the argument is called otherwise; planque refuses any name the tool doesn't take. " +
 			"So with amount_argument, unit_lookup's argument and every fixed_arguments and arguments path: each is copied from what you read, never named from memory. " +
 			"Read before you fix: before a fixed_arguments or arguments path goes in a request, read that operation's fields (catalog {grant, tool} in full, or the vendor's describing tool); never leave out a limit the owner agreed because you didn't read them. " +
-			"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at that address, and every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments: " +
+			"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at an address they typed or picked in this chat, and every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments: " +
 			"nothing then goes to anybody else, and the approval says so where it can. An owner who didn't say that isn't asked about it. " +
+			"To \"me\" is an address too, and a grant's account_name isn't one: it says how they sign in, and their mail may arrive elsewhere. Its mailbox is one that theirs is known to receive on. " +
+			"With none, and no address in what they wrote, ask it once among the job's other questions, \"Which address should it go to?\", with an account_name that's an address written out as one of the choices. So for an address you write into the taf's instructions. " +
 			"A limit on what a write touches or who it reaches (one sheet, one column, one folder, one address) is fixed only on a path you read; one you can't fix is said in the rules notice as \"in its instructions\", never as kept by the connection or the Card. " +
 			"unit_lookup {tool, argument, path} names, for a tool that moves money, the read that says its unit: " +
 			"the read's name (not its vendor tool), its argument that takes the same id, and where the unit is in its answer; KIFF refuses a call in another unit than the Card's. " +
@@ -644,7 +646,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			if msg := untitled(in.Tools); msg != "" {
 				return tool.Result{Text: msg, IsError: true}, nil
 			}
-			ask := map[string]any{"tools": in.Tools}
+			ask := map[string]any{"tools": in.Tools, "person_wrote": personWrote(ctx, in.Tools)}
 			if len(in.Profile) > 0 && string(in.Profile) != "null" {
 				if in.Profile[0] != '{' {
 					return tool.Result{Text: "profile is an object, kiff.profile.v1", IsError: true}, nil
@@ -905,13 +907,17 @@ var twoLetters = map[rune]string{'ß': "ss", 'æ': "ae", 'œ': "oe"}
 // where it stands, nothing more. Agent is set on a request: the taf's KIFF
 // agent id, with its random part.
 type grantView struct {
-	ID      string   `json:"id"`
-	Agent   string   `json:"agent,omitempty"`
-	Status  string   `json:"status"`
-	Text    string   `json:"text,omitempty"`
-	Account string   `json:"account,omitempty"`
-	Tools   []string `json:"tools,omitempty"`
-	Reason  string   `json:"reason,omitempty"`
+	ID      string `json:"id"`
+	Agent   string `json:"agent,omitempty"`
+	Status  string `json:"status"`
+	Text    string `json:"text,omitempty"`
+	Account string `json:"account,omitempty"`
+	// AccountName is what a managed app calls the account: the name somebody signs in with. Mailbox is an address that their
+	// mailbox there is known to receive on, and planque says it only where it knows.
+	AccountName string   `json:"account_name,omitempty"`
+	Mailbox     string   `json:"mailbox,omitempty"`
+	Tools       []string `json:"tools,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
 	// OnDemand: the app's sign-in was set up on an owner's pick, not by an
 	// operator (kiff/planque#87): the taf's writes and money ask the owner by
 	// default. Custody says who holds the sign-in: provider or planque.
@@ -1144,7 +1150,7 @@ func (t *Tool) reuseManaged(ctx context.Context, reuse, agent, name string, tool
 	if json.Unmarshal([]byte(res.Text), &g) != nil || g.ID == "" {
 		return res, nil
 	}
-	set := map[string]any{"tools": tools}
+	set := map[string]any{"tools": tools, "person_wrote": personWrote(ctx, tools)}
 	if len(prof) > 0 && prof[0] == '{' {
 		set["profile"] = prof
 	}

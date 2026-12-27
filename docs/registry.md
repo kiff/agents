@@ -159,6 +159,11 @@ of its eight kinds):
     sent.
   - What the call sends, its record and a hold's stored input carry the line;
     the model's own turn goes back to it as it wrote it.
+  - **What the model is told after such a call** (`agent.TookIt`): that the app took it, and that this doesn't say whether
+    a message arrived, so the agent says "sent" and never "it's in your inbox" until something read it there. It's added
+    to the model's words alone, after the answer, for each named tool and whichever way the answer came: at once, after
+    a yes, or by a run that was started again. The run's record keeps the app's answer as it was, and an app's own later
+    word on the message is told without it. Test: `TestASendIsToldAsTakenAndNotAsArrived`.
 - `show_types` (optional, with `show`): the cards the agent shows instead
   of Coach's set, from a taf's own: `ask_coach`, a line and an Ask Coach
   button that opens Coach on the taf with the owner's request written in.
