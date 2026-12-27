@@ -299,6 +299,11 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		}
 		claims = &drafts.Service{Store: store, Keys: claimKeys,
 			KIFF: runDrafts(kiffAPI), Log: log}
+		// The apps that a new taf's approval names are connected by the taf's own key as it's claimed: only with one
+		// planque configured, so the address is never a choice.
+		if len(planques) == 1 {
+			claims.Planque = planque.DraftConnector(runHTTP(connectTimeout), planques[0])
+		}
 	}
 	warm := runSessions()
 	// A step paused in the owner's Chrome waits for the person, reading its run
@@ -652,6 +657,9 @@ const withdrawTimeout = 15 * time.Second
 
 // signInTimeout bounds a firing's sign-in check at planque: past it, the firing runs as if none were set.
 const signInTimeout = 25 * time.Second
+
+// connectTimeout bounds planque's connecting of a draft's apps, each asked of its own server: past it, the caller asks again.
+const connectTimeout = 20 * time.Second
 
 // usageTimeout bounds one usage report to KIFF: a run's end doesn't wait
 // longer on it, and one not taken in time is sent again by the sweep.
