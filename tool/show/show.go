@@ -192,9 +192,9 @@ type Taf struct {
 	Withdraws []int `json:"withdraws,omitempty"`
 	// Recipe is the recipe a new taf was built from, by its id.
 	Recipe string `json:"recipe,omitempty"`
-	// Unscheduled says a new taf's tools can't find its work by themselves,
-	// so it gets no schedule: the owner hands it work in its chat
-	// (kiff/tafs#138). An improvement keeps the taf's schedule.
+	// Unscheduled says that no hour and no check starts a new taf: its owner's
+	// yes does, where the approval's at_setup says so, and what they write in
+	// its chat (kiff/tafs#138). An improvement keeps the taf's schedule.
 	Unscheduled bool `json:"unscheduled,omitempty"`
 	// Timed says a new taf's job runs at set times on its own (a reminder,
 	// a summary of what it reads) and has no work list to check: its Cron
@@ -497,7 +497,7 @@ func whoseTime(c Component) error {
 	case len([]rune(c.Asked)) > maxQuote:
 		return fmt.Errorf("asked is the part of the owner's words that says when, at most %d characters", maxQuote)
 	case timed && asked == c.Suggested:
-		return fmt.Errorf("the approval says when the taf works, and has to say whose idea that was, one or the other: asked, the owner's own words for it, copied as they typed them in this chat; or suggested, for a time you proposed, and they read it as your suggestion before they sign. If they gave no time and you have no reason to propose one, leave once and cron out: the taf waits for their request in its chat, and its result is unscheduled")
+		return fmt.Errorf("the approval says when the taf works, and has to say whose idea that was, one or the other: asked, the owner's own words for it, copied as they typed them in this chat; or suggested, for a time you proposed, and they read it as your suggestion before they sign. If they gave no time and you have no reason to propose one, leave once and cron out, and its result is unscheduled: it starts at their yes where at_setup says so, and else when they write to it")
 	}
 	return nil
 }
@@ -809,7 +809,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"recipe":{"type":"string","description":"a new taf: the id of the recipe it was built from"},` +
 			`"summary":{"type":"string","description":"one short line on what the taf does, in the owner's language: its job line once it goes live"},` +
 			`"owner_lang":{"type":"string","description":"the language you are answering the owner in (a tafs language code, such as es or pt-BR): the taf speaks it to them when nobody wrote to it"},` +
-			`"unscheduled":{"type":"boolean","description":"a new taf with no schedule, whose owner hands it work in its chat: its tools can't find its work by themselves, or its approval said no time"},` +
+			`"unscheduled":{"type":"boolean","description":"a new taf that no hour starts: its approval said no time, or its tools can't find its work by themselves. One whose approval says that it works at setup starts there, and nothing you write of it says that it waits for a request; any other starts when its owner writes to it"},` +
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner"},` +
 			`"instructions":{"type":"string","description":"a new taf: how it works, from what was agreed with the owner, and its never rules. It starts on what the owner said they give with each request, and names nothing more to wait for. Words that only describe the work (a title, a note) it writes from the request, with what the owner asked to have written there. How much, to whom and which one it never guesses"},` +

@@ -29,6 +29,10 @@ func TestTheChatIsWatchedAfterTheYes(t *testing.T) {
 	}{
 		"it works once, and the chat says so": {true, [][]selfRun{nil, run("RUNNING"), run("COMPLETED")}, []weeklyThread{was, was, was, working, told},
 			"ran by itself 1 time(s): COMPLETED; Coach's chat has 1 more message(s)", ""},
+		"it works once, and nobody is told": {true, [][]selfRun{nil, run("RUNNING"), run("COMPLETED")}, []weeklyThread{was},
+			"ran by itself 1 time(s): COMPLETED; Coach's chat has 0 more message(s)", "had no word of it"},
+		"what Coach said came before its end": {true, [][]selfRun{nil, run("RUNNING"), run("RUNNING"), run("COMPLETED")}, []weeklyThread{was, was, told},
+			"ran by itself 1 time(s): COMPLETED; Coach's chat has 1 more message(s)", "had no word of it"},
 		"it waits for its hour":                {false, [][]selfRun{nil}, []weeklyThread{was}, "ran by itself 0 time(s); Coach's chat has 0 more", ""},
 		"it works, and its card says it won't": {false, [][]selfRun{nil, nil, run("COMPLETED")}, []weeklyThread{was, was, told}, "1 time(s): COMPLETED; Coach's chat has 1 more", "its card says that it doesn't"},
 		"it never works, and its card says so": {true, [][]selfRun{nil}, []weeklyThread{was}, "ran by itself 0 time(s)", "never began"},
@@ -55,6 +59,10 @@ func TestTheChatIsWatchedAfterTheYes(t *testing.T) {
 		}
 		if last := c.chat[len(c.chat)-1]; len(last.Said) > 2 != strings.Contains(private.String(), "taf: Three payments") || strings.Contains(private.String(), "Set up.") {
 			t.Errorf("%s: what came after the yes is kept as %q", name, private.String())
+		}
+		over := c.wrong != "still going on" && c.wrong != "never began"
+		if strings.Contains(private.String(), "nothing moved for 2m0s") != over {
+			t.Errorf("%s: when it stopped looking is kept as %q", name, private.String())
 		}
 		if quiet := int(stayQuiet / stayEvery); reads < quiet || reads > int(stayMost/stayEvery)+1 {
 			t.Errorf("%s: read %d times, want at least %d with nothing moving", name, reads, quiet)

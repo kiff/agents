@@ -86,6 +86,9 @@ type sayPlan struct {
 	Change   string   `json:"change"`
 	ChangeIn string   `json:"change_in"`
 	After    []string `json:"after"`
+	// ChangeFact is what the person says when Coach asks about the change: Fact answers the first job's question, and to this
+	// one it would be no answer at all.
+	ChangeFact string `json:"change_fact"`
 	// Another says that the change makes another taf beside the one at work, which stays as it is. After then goes to that one.
 	Another bool `json:"another"`
 	// Quick is what the person writes right after Say, QuickAfter seconds later (two without it), with a photo when
@@ -93,9 +96,10 @@ type sayPlan struct {
 	Quick      string `json:"quick"`
 	QuickAfter int    `json:"quick_after"`
 	QuickPhoto bool   `json:"quick_photo"`
-	// CoachTools gives Coach its own tools once the taf is ready, when the apps offer it (say_tools.go). Without it, Coach has
-	// none, as for a person who hasn't given them.
-	CoachTools bool `json:"coach_tools"`
+	// CoachTools says whether the job needs Coach's own tools: a change of what a taf that's there is told, or of its hour. They
+	// can't be given on the test stack, where KIFF refuses them to its address, so a plan that needs them is refused before
+	// anything is paid. Each change says it, since no program can tell from a sentence what Coach will need.
+	CoachTools *bool `json:"coach_tools"`
 }
 
 // chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
@@ -137,8 +141,8 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	if p.FirstTurn && (len(p.Then) > 0 || len(p.Coach) > 0 || p.Start || p.Stay || p.Yes || p.GoOn || p.Answer != "" || p.No != "") {
 		return p, errors.New("-say: a run that ends at Coach's first answer has nothing after it")
 	}
-	if p.CoachTools && p.Change == "" && len(p.Coach) == 0 {
-		return p, errors.New("-say: coach_tools are for what Coach is told or asked after the set-up, and nothing is")
+	if p.CoachTools != nil && *p.CoachTools {
+		return p, errors.New("-say: this needs Coach's own tools, and they can't be given on the test stack: say it by hand, on an account whose Coach has them")
 	}
 	if err := p.quickOK(); err != nil {
 		return p, err
@@ -156,6 +160,17 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if len(p.After) > 0 && p.Change == "" {
 		return p, errors.New("-say: after is what's asked once the taf has changed, and nothing changes it")
+	}
+	if (p.Change == "") != (strings.TrimSpace(p.ChangeFact) == "") {
+		return p, errors.New("-say: change_fact is what the person says when Coach asks about the change, and each goes with the other")
+	}
+	for _, n := range figures(p.ChangeFact) {
+		if !slices.Contains(figures(p.Change), n) {
+			return p, fmt.Errorf("-say: change_fact brings the figure %s, which the change doesn't have", n)
+		}
+	}
+	if p.Change != "" && p.CoachTools == nil {
+		return p, errors.New("-say: a change says coach_tools: true where Coach would have to read or change what a taf that's there is told, or its hour, and else false")
 	}
 	if p.Another && (p.Change == "" || p.ChangeIn != inNewChat) {
 		return p, errors.New("-say: another taf is asked for by a change, in a new chat")
@@ -548,12 +563,16 @@ func writeRules(w io.Writer, rules []shownRule) {
 	}
 }
 
-// writeChat writes a chat as the person saw it: what each said, then the cards.
+// writeChat writes a chat as the person saw it, each card below the lines that stood above it.
 func writeChat(w io.Writer, th weeklyThread) {
-	for _, l := range th.Said {
-		fmt.Fprintf(w, "  %s: %s\n", l.From, l.Text)
+	said := 0
+	lines := func(to int) {
+		for ; said < min(to, len(th.Said)); said++ {
+			fmt.Fprintf(w, "  %s: %s\n", th.Said[said].From, th.Said[said].Text)
+		}
 	}
 	for _, c := range th.Cards {
+		lines(c.After)
 		fmt.Fprintf(w, "  card %s: %s\n", c.Card.Type, strings.Join(slices.DeleteFunc([]string{c.Card.Title, c.Card.Text, c.Card.Note}, func(s string) bool { return s == "" }), " | "))
 		for _, q := range c.Card.Questions {
 			fmt.Fprintf(w, "    %s: %s\n", q.Text, optionLabels(q.Options))
@@ -581,6 +600,7 @@ func writeChat(w io.Writer, th weeklyThread) {
 			fmt.Fprintf(w, "    to choose from: %s\n", optionLabels(c.Card.Options))
 		}
 	}
+	lines(len(th.Said))
 }
 
 // optionLabels are the answers a card offers, as its person reads them.
@@ -879,10 +899,6 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return err
 		}
 	}
-	// A run that was cut off may have left them.
-	if err := takeCoachTools(ctx, t.kiff, stdout); err != nil {
-		return err
-	}
 	var talk weeklyChat = chat
 	if plan.GoOn {
 		if talk, err = goOn(ctx, chat, chat.cloud(), chat.coach, plan.Say); err != nil {
@@ -916,9 +932,6 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			fmt.Fprintf(stdout, "  cleanup: what Coach asked for and nobody gave wasn't taken away (%v)\n", ferr)
 		}
 		fmt.Fprintf(stdout, "  cleanup: %d taken away\n", n+asked)
-		if plan.CoachTools {
-			retErr = errors.Join(retErr, takeCoachTools(clean, t.kiff, stdout))
-		}
 		after, _, aerr := testaccount.PhoneAccess(clean, t.kiff)
 		left, gerr := t.phone.Grants(clean)
 		if err := errors.Join(aerr, gerr); err != nil {
@@ -993,14 +1006,6 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			return errors.Join(kept, err)
 		}
 	}
-	if plan.CoachTools {
-		if _, err := finishedTaf(ctx, talk, r.Session, r.Taf, startWait, pollWait(5*time.Second)); err != nil {
-			return errors.Join(kept, err)
-		}
-		if err := giveCoachTools(ctx, chat.cloud(), owner.Gateway, t.kiff, t.cfg.cloud, pollWait(5*time.Second), stdout); err != nil {
-			return errors.Join(kept, err)
-		}
-	}
 	if plan.Change != "" {
 		cloud := &liveWeeklyCloud{t: t, coach: chat.coach}
 		if left, err = sayChange(ctx, t, plan, &r, chat, cloud, phone, left, stdout, private); errors.Is(err, errNoCall) {
@@ -1037,7 +1042,7 @@ func signedCards(ctx context.Context, t *test, drafts []string, private io.Write
 // changing is the plan's change as a chat with Coach: the person says it, and approves what comes of it.
 func (p sayPlan) changing(job weeklyJob, maxCost float64) weeklyFamily {
 	f := p.chat(job, maxCost)
-	f.Ask, f.No, f.Answer, f.Changes = p.Change, "", "", true
+	f.Ask, f.Fact, f.No, f.Answer, f.Changes = p.Change, p.ChangeFact, "", "", true
 	return f
 }
 
@@ -1336,6 +1341,11 @@ func writeSigned(w io.Writer, draft map[string]any) error {
 		return err
 	}
 	fmt.Fprintf(w, "  signed:\n    %s\n", b)
+	// A Card has the terms, and these are the lines its person reads of them: whose idea each tool was, and what it's needed for.
+	fmt.Fprintln(w, "  read on the card:")
+	for _, l := range jsonList(draft["category_lines"]) {
+		fmt.Fprintf(w, "    %v\n", l["words"])
+	}
 	return nil
 }
 

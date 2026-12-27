@@ -33,7 +33,7 @@ func handedBack(t *testing.T, id, improves string) weeklyThreadCard {
 }
 
 func aChange() weeklyFamily {
-	return sayPlan{Fact: "It's mine.", Change: "Ask me past €100 a day."}.changing(func([]weeklyTool) bool { return true }, 6)
+	return sayPlan{Fact: "It's mine.", Change: "Ask me past €100 a day.", ChangeFact: "Both shops."}.changing(func([]weeklyTool) bool { return true }, 6)
 }
 
 // A change is signed at the switch, so its hand-over ends the chat with no approval in it. A new taf handed over for a change
@@ -55,7 +55,7 @@ func TestTheFactIsGivenOnceToAChange(t *testing.T) {
 		{Said: []weeklyLine{{"taf", "I couldn't hand it over."}}},
 	}}
 	chat.threads[1].Said = append([]weeklyLine{}, chat.threads[1].Said...)
-	if _, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, aChange(), "t1", noWait); !errors.Is(err, errAskedAgain) || !slices.Equal(chat.sent, []string{"It's mine."}) {
+	if _, err := driveCoach(context.Background(), chat, &fakeTafsCloud{}, &fakeWeeklyPhone{}, aChange(), "t1", noWait); !errors.Is(err, errAskedAgain) || !slices.Equal(chat.sent, []string{"Both shops."}) {
 		t.Fatalf("said %q, %v", chat.sent, err)
 	}
 }

@@ -53,8 +53,10 @@ type weeklyLine struct{ From, Text string }
 type weeklyThreadCard struct {
 	Session string
 	// Run and Seq are where in the chat's record Coach showed it.
-	Run   string
-	Seq   int64
+	Run string
+	Seq int64
+	// After is how many of the chat's messages stand above it.
+	After int
 	Card  component
 	Tools []string
 	Signs *bool

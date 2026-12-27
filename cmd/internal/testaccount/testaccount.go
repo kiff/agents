@@ -24,8 +24,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/kiff/agents/tool/kiff"
 )
 
 // client is a JSON client for one service, with a way to authenticate each
@@ -649,20 +647,6 @@ func KIFFPhone(base, token, tenant string, key, approval *ecdsa.PrivateKey, hc *
 			signRequest(req, body, tenant, approval)
 		case SignedPath(req.Method, req.URL.Path):
 			signRequest(req, body, tenant, key)
-		}
-	}}
-}
-
-// GatewayBatchPath connects the tools a person gives at once, at KIFF's gateway: the one call the phone makes there.
-const GatewayBatchPath = "/v1/connections/batch"
-
-// GatewayPhone is KIFF's gateway as a phone that holds an approval key calls it. Only the batch is signed, by that key:
-// it lets an agent reach the tools in it.
-func GatewayPhone(token, tenant string, approval *ecdsa.PrivateKey, hc *http.Client) *Client {
-	return &Client{Base: strings.TrimSuffix(kiff.URL, "/mcp"), HTTP: hc, Refuse: keyRefusal, Auth: func(req *http.Request, body []byte) {
-		req.Header.Set("Authorization", "Bearer "+token)
-		if req.Method == http.MethodPost && req.URL.Path == GatewayBatchPath {
-			signRequest(req, body, tenant, approval)
 		}
 	}}
 }
