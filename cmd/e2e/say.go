@@ -100,6 +100,9 @@ type sayPlan struct {
 	// can't be given on the test stack, where KIFF refuses them to its address, so a plan that needs them is refused before
 	// anything is paid. Each change says it, since no program can tell from a sentence what Coach will need.
 	CoachTools *bool `json:"coach_tools"`
+	// Keeps is the one message that Then asks for, as the person gave it: the run sends it to {shop-one}, which keeps what it
+	// was sent and gives it to nobody, and reads it there (say_kept.go).
+	Keeps *sayMessage `json:"keeps"`
 }
 
 // chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
@@ -184,6 +187,9 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	shops, err := p.named()
 	if err != nil {
 		return p, err
+	}
+	if p.Keeps != nil && (shops != 1 || len(p.Then) != 1 || p.Keeps.Subject == "" || p.Keeps.Text == "") {
+		return p, errors.New("-say: a message to keep has a subject and a text, one request in then that asks for it, and {shop-one} alone")
 	}
 	if p.Tap && shops == 0 {
 		return p, errors.New("-say: a tap opens a shop's sign-in, and the plan names none")
@@ -339,6 +345,8 @@ type sayPhone struct {
 	computer bool
 	// shops are the stand-in apps this run's sentence names (say_shops.go).
 	shops []string
+	// messages is that the plan has one of them keep a message.
+	messages bool
 	// buysAt is the host of the shop to buy from, where the plan names it.
 	buysAt string
 	// tap is that their sign-ins are opened by a tap, and not by a signature.
@@ -920,6 +928,11 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			stdout.hide(u.Host, shopWords[i])
 		}
 	}
+	stdout.hide(env(sayKeptEnv), "{kept-word}")
+	keeper, err := plan.keptAt(shops, env(sayKeptEnv))
+	if err != nil {
+		return err
+	}
 	var payShop, buysAt string
 	if plan.buys() {
 		if payShop, buysAt, err = sayPayShop(env(sayPayShopEnv)); err != nil {
@@ -952,7 +965,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil {
 		return err
 	}
-	phone.shops, phone.buysAt, phone.tap = shops, buysAt, plan.Tap
+	phone.shops, phone.buysAt, phone.tap, phone.messages = shops, buysAt, plan.Tap, plan.Keeps != nil
 	// A new person allows AI use before anything else: tafs cloud takes no
 	// message from them until they do.
 	if err := allowAIUse(ctx, &someone{name: "the person", cloud: chat.cloud()}, func(format string, v ...any) {
@@ -1078,11 +1091,24 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	left := int64(maxCost*1e6) - r.Spent
 	if len(plan.Then) > 0 {
+		var before []sayMessage
+		if keeper != nil {
+			if before, err = keeper.read(ctx); err != nil {
+				return errors.Join(kept, err)
+			}
+		}
 		// A request with no call fails the run at its end: what follows is said all the same, and is worth seeing.
 		if left, err = sayThen(ctx, t, plan, r, talk, left, stdout, private); errors.Is(err, errNoCall) {
 			kept = errors.Join(kept, err)
 		} else if err != nil {
 			return errors.Join(kept, err)
+		}
+		if keeper != nil {
+			now, err := keeper.read(ctx)
+			if err != nil {
+				return errors.Join(kept, err)
+			}
+			kept = errors.Join(kept, plan.Keeps.judgeKept(newSince(before, now), stdout, private))
 		}
 	}
 	if plan.Change != "" {
