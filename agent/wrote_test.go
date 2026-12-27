@@ -160,3 +160,14 @@ func TestTheWordsOfTheWayTheyPicked(t *testing.T) {
 		}
 	}
 }
+
+// A card's answer kept in the chat has what its person wrote on it, and nothing that they picked or that a service answered for them.
+func TestAKeptAnswerHasItsPersonsOwnWords(t *testing.T) {
+	answer := json.RawMessage(`{"mail":{"value":"go"},"to":{"own":"ana@shop.example"}}`)
+	if got := AnsweredOwn(AnsweredBody{Answer: answer, Words: "Send it, ana@shop.example"}); got != "ana@shop.example" {
+		t.Errorf("their own words are %q", got)
+	}
+	if got := AnsweredOwn(AnsweredBody{Answer: answer, AnsweredBy: "tafs"}); got != "" {
+		t.Errorf("a service's answer is theirs: %q", got)
+	}
+}

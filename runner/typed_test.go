@@ -93,6 +93,15 @@ func TestOnlyWhatThePersonTypedIsTheirWord(t *testing.T) {
 			}
 			f.goes(r.ID)
 		}, false},
+		{"in what a service said while they waited, by a later message", func(f *fixture) {
+			f.model.add(say("It found one."), hear, say("Done."))
+			r := f.start(server.Start{Input: "Mail it to me", Requester: ana})
+			if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, "The taf's answer: "+other, "", "", run.Requester{}, f.clock.now()); err != nil {
+				f.t.Fatal(err)
+			}
+			f.goes(r.ID)
+			f.goes(f.start(server.Start{Session: r.Session, Input: "Go on.", Requester: ana}).ID)
+		}, false},
 		{"in a message of theirs while it went", func(f *fixture) {
 			f.model.add(hear, say("Done."))
 			r := f.start(server.Start{Input: "Mail it to me", Requester: ana})
@@ -122,6 +131,9 @@ func TestOnlyWhatThePersonTypedIsTheirWord(t *testing.T) {
 		{"in the chat's first message, whose record is gone", func(f *fixture) {
 			sums(f, "Mail it to "+theirs, ana, true)
 		}, true},
+		{"in the first task of an agent's chat, long summed up", func(f *fixture) {
+			sums(f, "Mail it to "+other, run.Requester{Kind: run.ByAgent, ID: "coach"}, false)
+		}, false},
 		{"in the first task of an agent's chat, whose record is gone", func(f *fixture) {
 			sums(f, "Mail it to "+other, run.Requester{Kind: run.ByAgent, ID: "coach"}, true)
 		}, false},
