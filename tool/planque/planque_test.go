@@ -852,6 +852,22 @@ func TestToolsCarryAManagedAppsProfile(t *testing.T) {
 	}
 }
 
+// Who alone gets a message is held by the connection, where its owner said so,
+// and is asked of nobody who didn't.
+func TestWhoAloneGetsAMessageIsFixedOnTheConnection(t *testing.T) {
+	desc := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec().Description
+	for _, want := range []string{
+		"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at that address",
+		"every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments",
+		"An owner who didn't say that isn't asked about it.",
+		"A limit on what a write touches or who it reaches (one sheet, one column, one folder, one address) is fixed only on a path you read",
+	} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("the tool doesn't say %q", want)
+		}
+	}
+}
+
 // The description says how each grant reaches its vendor, and to read the
 // account's connections before proposing an app for a vendor it already
 // connects, so a new taf is offered the same kind first.
