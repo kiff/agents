@@ -16,7 +16,7 @@
       "browse": {"way": "cloud", "reason": "schedule", "time": "09:30"},
       "keep_both": ["otto"],
       "sources": [{"kind": "sheet", "name": "Finds", "id": "Sh33t1d"}],
-      "disclose": [{"tool": "browse_read_aaa1", "fields": ["url"]}],
+      "disclose": [{"tool": "browse_read_aaa1", "fields": ["url"], "fallback": ["title"]}],
       "writes_for": "Example Co", "owner_lang": "es"}},
   "repoint": {"type": "result", "id": "rp", "text": "Version 4 now uses the new sign-in.",
     "taf": {"agent": "scout-aaa1", "name": "Scout", "job": "custom", "improves": "taf-0123456789abcdef0123", "draft": "drf_03",

@@ -117,8 +117,9 @@ of its eight kinds):
   and for whom, whatever the model wrote (Eval 42193895936; AI Act Art.
   50(1)).
   - **It goes first, in each part:** at the top of each of `fields` (dotted
-    paths, a list's with `[]`, such as `content[].value`: each of its items) the call carries as text, or as the first field when the call
-    carries its parent and none of them. That last only when
+    paths, a list's with `[]`, such as `content[].value`: each of its items) the call carries words in. One sent empty beside words stays empty, so the line
+    never stands in for a mail's subject and what a card shows is what goes; with every one of them empty it goes in one.
+    A call that carries none of them gets it as the first field the tool takes, when it carries that one's parent. That last only when
     the tool's own input schema has that field or takes words elsewhere: a
     payment that takes an amount alone carries no line, and a field a tool
     doesn't take is refused by KIFF. `fallback` (dotted paths, such as a

@@ -462,3 +462,39 @@ func TestTheLineIsFirstInEachTextOfAList(t *testing.T) {
 		}
 	}
 }
+
+// By hand in production a mail's approval showed the line alone as its subject, where its person had asked for another:
+// the taf had sent the subject empty, and the line stood in for it. What the card shows is what goes, so a field that's
+// sent empty stays so, one that isn't sent isn't made beside words, and one the connection keeps to itself is never made.
+func TestTheLineNeverStandsInForASubject(t *testing.T) {
+	const (
+		open  = `{"type":"object","properties":{"subject":{"type":"string"},"body":{"type":"string"}},"additionalProperties":false}`
+		fixed = `{"type":"object","properties":{"body":{"type":"string"}},"required":["body"],"additionalProperties":false}`
+		said  = `"body":"` + line + `\n\nThis check arrived."`
+	)
+	for _, order := range [][]string{{"body", "subject"}, {"subject", "body"}} {
+		d := &Disclosure{Line: line, In: []DisclosureIn{{Tool: "send_mail", Fields: order}}}
+		for name, c := range map[string]struct{ schema, in, want string }{
+			"sent empty":                {open, `{"body":"This check arrived.","subject":""}`, `{` + said + `,"subject":""}`},
+			"sent as spaces":            {open, `{"body":"This check arrived.","subject":"  "}`, `{` + said + `,"subject":""}`},
+			"sent as the line alone":    {open, `{"body":"This check arrived.","subject":"` + line + `"}`, `{` + said + `,"subject":""}`},
+			"left out":                  {open, `{"body":"This check arrived."}`, `{` + said + `}`},
+			"fixed, and left out":       {fixed, `{"body":"This check arrived."}`, `{` + said + `}`},
+			"fixed, and sent empty":     {fixed, `{"body":"This check arrived.","subject":""}`, `{` + said + `,"subject":""}`},
+			"fixed, with nothing to it": {fixed, `{}`, `{"body":"` + line + `"}`},
+			"with no other words":       {open, `{"body":"","subject":"Second mail check"}`, `{"body":"","subject":"` + line + `\n\nSecond mail check"}`},
+		} {
+			got := string(d.First("send_mail", "", json.RawMessage(c.schema), json.RawMessage(c.in)))
+			if got != c.want {
+				t.Errorf("%v, %s:\n got %s\nwant %s", order, name, got, c.want)
+			}
+			if twice := string(d.First("send_mail", "", json.RawMessage(c.schema), json.RawMessage(got))); twice != got {
+				t.Errorf("%v, %s: a second pass changed it: %s", order, name, twice)
+			}
+		}
+		// Every one of them sent empty: the line is said once, and never left out.
+		if got := string(d.First("send_mail", "", json.RawMessage(open), json.RawMessage(`{"body":"","subject":""}`))); strings.Count(got, line) != 1 {
+			t.Errorf("%v, all empty: %s", order, got)
+		}
+	}
+}
