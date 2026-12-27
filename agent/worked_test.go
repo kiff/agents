@@ -62,7 +62,7 @@ func TestATotalWorkedOutIsNoLimitItsPersonGave(t *testing.T) {
 		m := &script{replies: []model.Reply{
 			use("c1", workout.Name, twoInvoices),
 			use("c2", "show", `{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Takes deposits","rules":[{"tool":"take_deposit","each_call":"runs","limits":[`+
-				`{"of":"sum(amount)","most":60500,"currency":"JPY","window":"calendar_day","past":"asks","suggested":true}]}]}`),
+				`{"of":"sum(amount)","amount":"60500","currency":"JPY","window":"calendar_day","past":"asks","suggested":true}]}]}`),
 			say("Shown."),
 		}}
 		store, r := start(t, session.KindChat)
@@ -88,5 +88,51 @@ func TestATotalWorkedOutIsNoLimitItsPersonGave(t *testing.T) {
 		if shown != 1 {
 			t.Fatalf("%q: %d cards shown", typed, shown)
 		}
+	}
+}
+
+// Invariant: a sum of money reaches the rules a person reads as they said it, whichever way the agent wrote it
+// Category: money
+// Attack: "135 euros" is written as 135 of the currency's smallest unit, or in cents where money is asked for; a figure of the agent's is unmarked
+// Refused: neither is shown, and the agent is told how it's written; as it was said, it's 13500 units, from the message to the card
+func TestASumGoesFromTheSentenceToTheCard(t *testing.T) {
+	const sentence = "Take the deposits. Ask me past 135 euros in a day."
+	card := func(t *testing.T, history []model.Message, says, limit string) (body, told string) {
+		t.Helper()
+		m := &script{replies: []model.Reply{
+			use("c1", "show", `{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Takes deposits","rules":[{"tool":"take_deposit","asked":"Take the deposits","each_call":"runs","limits":[`+limit+`]}]}`),
+			say("Shown."),
+		}}
+		store, r := start(t, session.KindChat)
+		if _, _, err := agent.Run(context.Background(), newAgent(m, show.New()), r, history, says, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.End(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		_, events, err := store.Read(context.Background(), "t1", r.Session().ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range events {
+			if e.Kind == session.Component {
+				body = string(e.Body)
+			}
+			told += string(e.Body)
+		}
+		return body, told
+	}
+	for amount, says := range map[string]string{`"amount":"135"`: "", `"amount":"1.35"`: "amount is 1.35 EUR", `"amount":"13500"`: "amount is 13500.00 EUR", `"most":135`: "goes in amount", `"most":13500`: "goes in amount"} {
+		body, told := card(t, nil, sentence, `{"of":"sum(amount)",`+amount+`,"currency":"EUR","window":"calendar_day","past":"asks","asked":"past 135 euros in a day"}`)
+		if (body != "") != (says == "") || says == "" && !strings.Contains(body, `"most":13500,"currency":"EUR"`) || !strings.Contains(told, says) {
+			t.Errorf("%s: shown %q", amount, body)
+		}
+	}
+	// A way they picked among the agent's is theirs in the same chat, and the figure on it isn't the agent's idea.
+	history := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Take the deposits."}}},
+		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, Tool: show.Name, CallID: "q", Input: json.RawMessage(`{"type":"questions","id":"q","text":"How much?","questions":[{"id":"day","text":"A day?","options":[{"value":"a","label":"100 euros a day"},{"value":"b","label":"Ask me each time"}]}]}`)}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "q", Tool: show.Name, Result: `{"answer":{"day":{"value":"a"}},"words":"100 euros a day"}`}}}}
+	if body, told := card(t, history, "Go on.", `{"of":"sum(amount)","amount":"100","currency":"EUR","window":"calendar_day","past":"asks","suggested":true}`); body == "" || strings.Contains(body, `"suggested":true`) {
+		t.Errorf("a way they picked: %q %s", body, told)
 	}
 }

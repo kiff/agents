@@ -16,7 +16,7 @@ import (
 // field: the draft is made from that record, and tafs cloud makes their digest from it.
 func TestANoticesRulesAreKIFFsAndAreKeptAsGiven(t *testing.T) {
 	rules := `[{"tool":"refund_charge","on":"Stripe · Demo Shop","each_call":"runs","wait":"2h","asked":"Refund customers when they ask",` +
-		`"limits":[{"of":"sum(amount)","most":5000,"currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"refused","per":"customer"},{"of":"count","most":1,"window":"lifetime","past":"refused","per":"order"},{"of":"sum(amount)","most":41000,"currency":"EUR","window":"calendar_day","past":"refused","with":[{"tool":"read_charge"}]}]},` +
+		`"limits":[{"of":"sum(amount)","amount":"50","currency":"EUR","window":"each","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"refused","per":"customer"},{"of":"count","most":1,"window":"lifetime","past":"refused","per":"order"},{"of":"sum(amount)","amount":"410","currency":"EUR","window":"calendar_day","past":"refused","with":[{"tool":"read_charge"}]}]},` +
 		`{"tool":"read_charge","each_call":"asks","for":{"tool":"refund_charge","on":"Stripe · Demo Shop"},"suggested":true},` +
 		`{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"refused"}]}]`
 	said, ok := shownRules(t, rules)
@@ -28,10 +28,12 @@ func TestANoticesRulesAreKIFFsAndAreKeptAsGiven(t *testing.T) {
 	if json.Unmarshal([]byte(said), &got) != nil || json.Unmarshal([]byte(rules), &want) != nil {
 		t.Fatalf("unread: %s", said)
 	}
-	// A purchase's figure is written as money, and kept in the Card's units.
-	price := want.([]any)[2].(map[string]any)["limits"].([]any)[0].(map[string]any)
-	delete(price, "amount")
-	price["most"] = 3000
+	// A sum is written as money, and kept in the Card's units.
+	for _, at := range []struct{ rule, limit, most int }{{0, 0, 5000}, {0, 3, 41000}, {2, 0, 3000}} {
+		sum := want.([]any)[at.rule].(map[string]any)["limits"].([]any)[at.limit].(map[string]any)
+		delete(sum, "amount")
+		sum["most"] = at.most
+	}
 	// How it's paid is the tool's, and nobody writes it.
 	want.([]any)[2].(map[string]any)["purchase"].(map[string]any)["ways"] = []string{"card_on_page"}
 	a, _ := json.Marshal(got.Rules)
@@ -57,7 +59,7 @@ func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"refused"}]}]`: "goes by itself only up to a figure of the owner's",
 		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}]`: "goes by itself only up to a figure of the owner's",
 		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"count","most":3,"window":"calendar_day","past":"asks"}]}]`:              "goes by itself only up to a figure of the owner's",
-		`[{"tool":"a","each_call":"runs","limits":[{"of":"sum(amount)","most":3000,"currency":"EUR","window":"rolling_30d","past":"asks"}]}]`:                                                                                                                                          "window is each",
+		`[{"tool":"a","each_call":"runs","limits":[{"of":"sum(amount)","amount":"30","currency":"EUR","window":"rolling_30d","past":"asks"}]}]`:                                                                                                                                        "window is each",
 		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","currency":"USD","window":"each","past":"asks"}]}]`:                                                           "is in the purchase's currency",
 		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true}}]`:                                                                                                                                                       "goes by itself only up to a figure of the owner's",
 		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"}]}]`:                                                                         "goes by itself only up to a figure of the owner's",
@@ -149,7 +151,7 @@ func TestWhatAPurchaseMayCostIsWrittenAsMoney(t *testing.T) {
 	for limit, says := range map[string]string{
 		`{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"refused"}`:             "goes in amount",
 		`{"of":"sum(total)","most":30,"amount":"30","currency":"EUR","window":"each","past":"refused"}`: "most is another sum",
-		`{"of":"count","amount":"3","window":"calendar_day","past":"refused"}`:                          "every other limit has most",
+		`{"of":"count","amount":"3","window":"calendar_day","past":"refused"}`:                          "a count, and a sum with currency none, have most",
 		`{"of":"sum(total)","currency":"EUR","window":"each","past":"refused"}`:                         "a limit has its figure",
 	} {
 		if said, ok := shownRules(t, purchase("EUR", limit)); ok || !strings.Contains(said, says) {
@@ -160,13 +162,37 @@ func TestWhatAPurchaseMayCostIsWrittenAsMoney(t *testing.T) {
 	if said, ok := shownRules(t, purchase("EUR", `{"of":"sum(total)","most":3000,"amount":"30","currency":"EUR","window":"each","past":"refused"}`)); !ok || !strings.Contains(said, `"most":3000,`) || strings.Contains(said, `"amount"`) {
 		t.Errorf("the same sum twice: %v %s", ok, said)
 	}
-	// A refund's amount is in its tool's own units, and stays as it was.
-	refund := `[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)",%s,"currency":"EUR","window":"calendar_day","past":"asks"}]}]`
-	if said, ok := shownRules(t, fmt.Sprintf(refund, `"most":2000`)); !ok || !strings.Contains(said, `"most":2000`) {
-		t.Errorf("a refund: %v %s", ok, said)
+}
+
+// Every sum of money is written so, whatever moves it, and by one tool or over several: "ask me past 135 euros" was written as 135 in
+// cents, and drawn as €1.35. A count and a sum of something else have no currency to say their units, and stay as they were.
+func TestEverySumOfMoneyIsWrittenAsMoney(t *testing.T) {
+	rule := `[{"tool":"take_deposit","each_call":"runs","limits":[{"of":"sum(amount)",%s,"window":"calendar_day","past":"asks"}]},{"tool":"refund_charge","each_call":"runs"}]`
+	for limit, says := range map[string]string{
+		`"amount":"135","currency":"EUR"`:                                   `"most":13500,"currency":"EUR"`,
+		`"amount":"135.50","currency":"EUR"`:                                `"most":13550,"currency":"EUR"`,
+		`"amount":"5000","currency":"JPY"`:                                  `"most":5000,"currency":"JPY"`,
+		`"amount":"30","currency":"KWD"`:                                    `"most":30000,"currency":"KWD"`,
+		`"amount":"410","currency":"EUR","with":[{"tool":"refund_charge"}]`: `"most":41000,"currency":"EUR"`,
+		`"most":8,"currency":"none"`:                                        `"most":8`, // hours
+	} {
+		if said, ok := shownRules(t, fmt.Sprintf(rule, limit)); !ok || !strings.Contains(said, says) || strings.Contains(said, `"amount"`) {
+			t.Errorf("%s, want %s: %v %s", limit, says, ok, said)
+		}
 	}
-	if said, ok := shownRules(t, fmt.Sprintf(refund, `"amount":"20"`)); ok {
-		t.Errorf("a refund written as money was taken: %s", said)
+	for limit, says := range map[string]string{
+		`"most":13500,"currency":"EUR"`:              "a sum of money goes in amount",
+		`"most":135,"currency":"EUR"`:                "a sum of money goes in amount",
+		`"most":135,"amount":"135","currency":"EUR"`: "most is another sum",
+		`"amount":"135.505","currency":"EUR"`:        "no more decimals than EUR has",
+		`"amount":"50.5","currency":"JPY"`:           "no more decimals than JPY has",
+		`"amount":"135"`:                             "a sum of money has its currency",
+		`"amount":"8","currency":"none"`:             "a sum with currency none, have most",
+		`"currency":"EUR"`:                           "a limit has its figure",
+	} {
+		if said, ok := shownRules(t, fmt.Sprintf(rule, limit)); ok || !strings.Contains(said, says) {
+			t.Errorf("%s: shown %v %s, want %q", limit, ok, said, says)
+		}
 	}
 }
 

@@ -149,12 +149,12 @@ func (a *Address) check(f *faults) {
 	}
 }
 
-// Limit is one figure the owner agreed for a tool: Of (count, or sum(<arg>)) over Window, at most Most, in the tool's own units, and what happens to a call Past it. Per is the argument that each item is counted by, for a total of its own ("one invoice per
+// Limit is one figure the owner agreed for a tool: Of (count, or sum(<arg>)) over Window, at most Most, in the tool's own units (a currency's smallest, for money), and what happens to a call Past it. Per is the argument that each item is counted by, for a total of its own ("one invoice per
 // order, ever"). With names the other tools that one total counts.
 type Limit struct {
 	Of   string `json:"of,omitempty"`
 	Most *int64 `json:"most,omitempty"`
-	// Amount is Most as a person writes it, for what a checkout pay may cost: the agent gives it, and it's never kept (inUnits).
+	// Amount is Most of a sum of money, as a person writes it: the agent gives it, and it's never kept (inUnits).
 	Amount   string `json:"amount,omitempty"`
 	Currency string `json:"currency,omitempty"`
 	Past     string `json:"past,omitempty"`

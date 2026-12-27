@@ -7,29 +7,34 @@ import (
 	"unicode"
 
 	"github.com/kiff/agents/currency"
+	"github.com/kiff/agents/tool"
 )
 
-// ownFigures takes the agent's mark off each limit whose figure the owner typed themselves: read back as the agent's
-// suggestion, a figure of theirs would be a line that isn't true. Only the figure is compared, in its currency's units;
-// no word of theirs is read. A figure they picked from the agent's options stays marked.
-func ownFigures(rules []Rule, typed string) {
+// ownFigures takes the agent's mark off each limit whose figure is its person's: they typed it, or it's from the way they picked
+// where the agent offered more than one (chose, tool.ChoseFrom), by its number or by the words that asked quotes from it, since a
+// way may say "once a week". Read back as the agent's suggestion, a figure of theirs would be a line that isn't true. No word is
+// read for what it means. A figure that was put to them alone, and that they said yes to, stays marked.
+func ownFigures(rules []Rule, typed, chose string) {
+	theirs := typed + "\n" + chose
 	said := map[bool]map[int64]bool{} // by whether a figure may have three places
 	for _, r := range rules {
 		for j := range r.Limits {
 			l := &r.Limits[j]
-			if l.Suggested {
-				// The agent's own idea is from no words of theirs. Left on, they'd stand beside its figure wherever the same number
-				// happens to be in what they typed, once the mark is taken off below.
-				l.Asked = ""
+			if !l.Suggested {
+				continue
 			}
-			if !l.Suggested || l.Most == nil {
+			picked := tool.Holds(tool.Joined(chose), l.Asked)
+			// The agent's own idea is from no words of theirs. Left on, they'd stand beside its figure wherever the same number
+			// happens to be in what they typed, once the mark is taken off below.
+			l.Asked = ""
+			if l.Most == nil {
 				continue
 			}
 			most, three := thousandths(*l.Most, l.Currency)
 			if said[three] == nil {
-				said[three] = figuresIn(typed, three)
+				said[three] = figuresIn(theirs, three)
 			}
-			if said[three][most] {
+			if picked || said[three][most] {
 				l.Suggested = false
 			}
 		}
@@ -49,19 +54,21 @@ func thousandths(most int64, code string) (n int64, three bool) {
 	return most * 10, false
 }
 
-// theirPurchaseFigures finds each figure for what a checkout pay may cost that its person never gave: it stands
-// neither in what they typed nor in a choice they tapped, and the agent doesn't say that it's its own. Only numbers are
-// compared, so one they said in letters has none to hold: the agent quotes it (asked), and they read the amount on the card.
-func theirPurchaseFigures(rules []Rule, wrote string, f *faults) {
+// theirFigures finds each sum of money that its person never gave: it stands neither in what they typed, nor in a choice they tapped,
+// nor on a Card they signed (tool.GaveFrom), and the agent doesn't say that it's its own. A hundredth of what they said, or a hundred
+// times it, is so refused before anybody reads a card. Only numbers are compared, so one they said in letters has none to hold: the
+// agent quotes those words of theirs (asked), and they read the amount on the card beside them.
+func theirFigures(rules []Rule, gave string, f *faults) {
+	said := tool.Joined(gave)
 	for i, r := range rules {
 		for j, l := range r.Limits {
-			if r.Purchase == nil || !checkoutPay.MatchString(foldRuleTool(r.Tool)) || l.Of == "count" || l.Most == nil || l.Suggested || l.Asked != "" && len(figuresIn(l.Asked, false)) == 0 {
+			if l.Of == "count" || l.Currency == "" || l.Currency == noCurrency || l.Most == nil || l.Suggested || len(figuresIn(l.Asked, false)) == 0 && tool.Holds(said, l.Asked) {
 				continue
 			}
-			most, three := thousandths(*l.Most, r.Purchase.Currency)
-			if !figuresIn(wrote, three)[most] {
-				f.add(fmt.Sprintf("limit %d of rule %d (%s)", j+1, i+1, r.Tool), fmt.Sprintf("amount is %s, and that number is neither in what the owner typed here nor in a choice they tapped. "+
-					"Write the figure they gave, as they gave it. If it's yours, say so with suggested; if they said it in letters, copy their words into asked", currency.Amount(*l.Most, r.Purchase.Currency)))
+			most, three := thousandths(*l.Most, l.Currency)
+			if !figuresIn(gave, three)[most] {
+				f.add(fmt.Sprintf("limit %d of rule %d (%s)", j+1, i+1, r.Tool), fmt.Sprintf("amount is %s, and that number is neither in what the owner typed here, nor in a choice they tapped, nor on what the taf has today. "+
+					"Write the figure they gave, as they gave it. If it's yours, say so with suggested; if they said it in letters, copy their words into asked", currency.Amount(*l.Most, l.Currency)))
 			}
 		}
 	}
