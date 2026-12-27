@@ -3,6 +3,8 @@ package show_test
 import (
 	"encoding/json"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kiff/agents/model"
@@ -100,6 +102,25 @@ func TestOneDraftMakesOneTaf(t *testing.T) {
 		if c.not != "" && (!r.IsError || r.Component != nil || !strings.Contains(r.Text, c.not)) {
 			t.Errorf("%s: %+v; want a refusal that says %q", name, r, c.not)
 		}
+	}
+}
+
+// Two calls of one turn run beside each other: one card stands, whichever came first.
+func TestOneDraftStandsOnOneCardInOneTurn(t *testing.T) {
+	ctx := show.WithDrawn(t.Context(), show.DrawnIn(nil))
+	var shown atomic.Int32
+	var wg sync.WaitGroup
+	for _, name := range []string{"Cleaning", "Kitchen", "Stairs", "Windows"} {
+		wg.Go(func() {
+			r, err := show.New().Call(ctx, json.RawMessage(wholeCard("a1", nine+strings.Replace(cleaning, "Cleaning", name, 1))))
+			if err == nil && r.Waits() {
+				shown.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if shown.Load() != 1 {
+		t.Fatalf("%d cards shown over one draft; want one", shown.Load())
 	}
 }
 

@@ -883,8 +883,8 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	if !slices.Contains(t.allowed(), c.Type) {
 		return tool.Result{Text: "type must be one of " + strings.Join(t.allowed(), ", "), IsError: true}, nil
 	}
-	// A new taf's result only once the owner approved its draft (approved.go), and one taf for each draft (whole.go).
-	if err := cmp.Or(oneTafADraft(ctx, c), approvedFirst(c, approvedFrom(ctx))); err != nil {
+	// A new taf's result only once the owner approved its draft (approved.go), and none for one that its approval made (whole.go).
+	if err := cmp.Or(drawnFrom(ctx).madeAlready(c), approvedFirst(c, approvedFrom(ctx))); err != nil {
 		return tool.Result{Text: err.Error(), IsError: true}, nil
 	}
 	if err := namesItsOwn(ctx, c); err != nil {
@@ -895,6 +895,9 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	}
 	if c.Agrees != "" {
 		return tool.Result{Text: agreesNoMore, IsError: true}, nil
+	}
+	if err := drawnFrom(ctx).stand(c); err != nil {
+		return tool.Result{Text: err.Error(), IsError: true}, nil
 	}
 	c.Waits = waitsOn(c.Type)
 	c.Questions = forApps(c.Questions)
