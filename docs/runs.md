@@ -580,7 +580,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     person's, as it did; a run paused before these marks were kept has none of theirs from its first notes, and an answer kept before
     `chose` was doesn't say what they picked, so either is asked for again.
   - Tests: `TestOnlyWhatThePersonTypedIsTheirWord`, `TestAKeptAnswerHasItsPersonsOwnWords`,
-    `TestAnOpenedMessageIsReadAsTafsCloudReadsIt`, `TestAFollowedChatHasOnlyTheirPartOfEachMessage`,
+    `TestAnOpenedMessageIsReadAsTafsCloudReadsIt`, `TestAnOpenedMessageHasOnlyTheirPartWhereverItsRead`,
     `TestWhatTheyPickedIsTheirsAtTheNextMessage`.
 
 - **Where what it buys is delivered** (`deliver_to`). tafs cloud sends, with a member's own chat message to the agent that
