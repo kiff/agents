@@ -136,6 +136,8 @@ func TestAToolThatWillAskIsSaidBeforeAnyApproval(t *testing.T) {
 // nothing is said where it leaves nothing out.
 func TestWhatAChangeLeavesOutIsSaidBeforeAnyApproval(t *testing.T) {
 	const left = `"left_out":[{"action":"refund_charge_k3f9","limit":{"of":"sum(amount)","most":10000,"currency":"EUR","window":"each","past":"asks"},"beside":["deposit_k3f9"]},{"action":"read_charge_k3f9","each_call":"runs"},{"action":"list_mails_a1b2"}]`
+	// The figure is read back as a rule writes one, so that it goes back into a notice as it's read.
+	read := strings.Replace(left, `{"of":"sum(amount)","most":10000,"currency":"EUR","window":"each","past":"asks"}`, `{"amount":"100.00","currency":"EUR","of":"sum(amount)","past":"asks","window":"each"}`, 1)
 	for name, kiff := range map[string]string{
 		"as agreed":              strings.Replace(taken, `"holds"`, left+`,"holds"`, 1),
 		"with one that will ask": strings.Replace(strings.Replace(taken, `"holds"`, left+`,"holds"`, 1), `"refund_charge_k3f9","each_call":"runs"`, `"refund_charge_k3f9","each_call":"asks"`, 1),
@@ -143,7 +145,7 @@ func TestWhatAChangeLeavesOutIsSaidBeforeAnyApproval(t *testing.T) {
 		tl, _ := kiffSays(t, stripe, 201, kiff)
 		r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
 		said, next := strings.Index(r.Text, "left_out is what this taf has today"), max(strings.Index(r.Text, "approval {"), strings.Index(r.Text, "KIFF asks the owner before"))
-		if err != nil || r.IsError || !strings.Contains(r.Text, left) || said < 0 || next < said {
+		if err != nil || r.IsError || !strings.Contains(r.Text, read) || said < 0 || next < said {
 			t.Errorf("%s: %+v %v", name, r, err)
 		}
 	}

@@ -35,8 +35,8 @@ func TestALimitIsOverAnyWindowOfACard(t *testing.T) {
 
 // "Ask me past €50 a day, never past €200" is two figures over one day.
 func TestOneFigureMayAskAndOneRefuseOverTheSameDay(t *testing.T) {
-	const day = `{"of":"sum(amount)","currency":"EUR","window":"calendar_day","most":%d,"past":%q}`
-	if said, ok := shownRules(t, `[{"tool":"refund_charge","each_call":"runs","limits":[`+fmt.Sprintf(day, 5000, "asks")+`,`+fmt.Sprintf(day, 20000, "refused")+`]}]`); !ok {
+	const day = `{"of":"sum(amount)","currency":"EUR","window":"calendar_day","amount":%q,"past":%q}`
+	if said, ok := shownRules(t, `[{"tool":"refund_charge","each_call":"runs","limits":[`+fmt.Sprintf(day, "50", "asks")+`,`+fmt.Sprintf(day, "200", "refused")+`]}]`); !ok {
 		t.Errorf("an ask beside a refusal is refused: %s", said)
 	}
 }

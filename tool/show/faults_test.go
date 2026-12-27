@@ -14,7 +14,7 @@ import (
 func TestANoticeIsToldAllItsFaultsAtOnce(t *testing.T) {
 	said := func(rules string) string {
 		t.Helper()
-		ctx := tool.WithWrote(context.Background(), func() string { return "it buys paper, up to 30 euros by itself; add each order to my sheet" })
+		ctx := tool.WithGave(context.Background(), func() string { return "it buys paper, up to 30 euros by itself; add each order to my sheet" })
 		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Buys paper","rules":`+rules+`}`))
 		if err != nil || !r.IsError || r.Component != nil {
 			t.Fatalf("shown: %v %s", err, r.Component)

@@ -5,8 +5,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kiff/agents/currency"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/drafts"
 	"github.com/kiff/agents/tool/show"
 )
 
@@ -14,13 +16,15 @@ import (
 // cards show drew, in the card's words for a choice and in their own where they wrote. What the model wrote, a card's
 // choices they didn't take included, is none of it.
 func wroteIn(msgs []model.Message) string {
-	return personIn(msgs, func(a show.Answered) string { return a.Words + "\n" + a.Wrote })
+	return personIn(msgs, asSent, func(a show.Answered) string { return a.Words + "\n" + a.Wrote })
 }
+
+func asSent(text string) string { return text }
 
 // typedIn is wroteIn without the choices they picked, whose words are the model's: their messages, and what they wrote on a
 // card themselves (tool.WithTyped).
 func typedIn(msgs []model.Message) string {
-	return personIn(msgs, func(a show.Answered) string {
+	return personIn(msgs, ownPart, func(a show.Answered) string {
 		own := a.Wrote
 		var qs map[string]show.QuestionAnswer
 		if json.Unmarshal(a.Answer, &qs) == nil {
@@ -38,6 +42,16 @@ func typedIn(msgs []model.Message) string {
 // a question that named its tools and offered both. What an option means is read from the card as it was sent, by the value
 // they picked, and never from its words.
 func pickedIn(msgs []model.Message) (out []tool.Picked) {
+	eachPick(msgs, func(q show.Question, o show.Option) {
+		if q.BothWays() && !q.Multi {
+			out = append(out, tool.Picked{Tools: q.Tools, EachCall: o.EachCall})
+		}
+	})
+	return out
+}
+
+// eachPick is each option the person picked in msgs, one of a question or several, with its question as it was sent.
+func eachPick(msgs []model.Message, of func(show.Question, show.Option)) {
 	asked := map[string][]show.Question{}
 	for _, m := range msgs {
 		for _, bl := range m.Blocks {
@@ -56,26 +70,100 @@ func pickedIn(msgs []model.Message) (out []tool.Picked) {
 					continue
 				}
 				for _, q := range asked[bl.CallID] {
-					if p := picks[q.ID]; p.Value != nil {
-						if o := slices.IndexFunc(q.Options, func(o show.Option) bool { return o.Value == *p.Value }); o >= 0 && q.BothWays() {
-							out = append(out, tool.Picked{Tools: q.Tools, EachCall: q.Options[o].EachCall})
+					p := picks[q.ID]
+					values := p.Values
+					if p.Value != nil {
+						values = append(values, *p.Value)
+					}
+					for _, v := range values {
+						if o := slices.IndexFunc(q.Options, func(o show.Option) bool { return o.Value == v }); o >= 0 {
+							of(q, q.Options[o])
 						}
 					}
 				}
 			}
 		}
 	}
-	return out
 }
 
-func personIn(msgs []model.Message, answered func(show.Answered) string) string {
+// ownerSays opens the person's own words in a message that tafs cloud put something in front of, such as what a taf has today.
+const ownerSays = "\nThe owner says:"
+
+// ownPart is what its person wrote of a message: all of it, or what stands after ownerSays where tafs cloud opened it with a line
+// of its own. What's before is no word of theirs, and has figures in a Card's units, which nobody wrote.
+func ownPart(text string) string {
+	if i := strings.LastIndex(text, ownerSays); i >= 0 && strings.HasPrefix(text, "[") {
+		return text[i+len(ownerSays):]
+	}
+	return text
+}
+
+// gaveIn is every text in msgs that a figure of the person's may stand in (tool.WithGave).
+func gaveIn(msgs []model.Message) string {
+	return personIn(msgs, ownPart, func(a show.Answered) string { return a.Words + "\n" + a.Wrote }) + signedIn(msgs)
+}
+
+// signedIn are the figures of what the taf's person signed, as a person writes them: on the Cards that a change to a taf opens
+// with, in KIFF's own words for a Card it was asked for (kiff_card), and in what KIFF says that a change leaves out.
+func signedIn(msgs []model.Message) string {
+	var b strings.Builder
+	calls := map[string]string{}
+	for _, m := range msgs {
+		for _, bl := range m.Blocks {
+			switch {
+			case bl.Kind == model.ToolUse:
+				calls[bl.CallID] = bl.Tool
+			case bl.Kind == model.Text && m.Role == model.User && strings.HasPrefix(bl.Text, "[improve taf "):
+				before, _, _ := strings.Cut(bl.Text, ownerSays)
+				for line := range strings.Lines(before) {
+					if card, ok := strings.CutPrefix(line, `- {"id":`); ok {
+						for _, a := range currency.Sums([]byte(`{"id":` + card)) {
+							b.WriteString(a + "\n")
+						}
+					}
+				}
+			case bl.Kind == model.ToolResult && !bl.IsError && strings.HasSuffix(calls[bl.CallID], "kiff_card"):
+				for line := range strings.Lines(bl.Result) {
+					if _, said, ok := strings.Cut(line, ", as its owner signed it: "); ok && strings.HasPrefix(line, "Card ") {
+						b.WriteString(said)
+					}
+				}
+			case bl.Kind == model.ToolResult && !bl.IsError && calls[bl.CallID] == drafts.Name:
+				var d struct {
+					LeftOut []struct {
+						Limit struct{ Amount string } `json:"limit"`
+					} `json:"left_out"`
+				}
+				_ = json.NewDecoder(strings.NewReader(bl.Result)).Decode(&d)
+				for _, l := range d.LeftOut {
+					b.WriteString(l.Limit.Amount + "\n")
+				}
+			}
+		}
+	}
+	return b.String()
+}
+
+// choseIn are the words of each way the person picked in msgs on a question that offered more than one (tool.WithChose): the
+// option's as it was sent, by the value they picked. A confirm puts one thing to them, so a yes to it is no such pick.
+func choseIn(msgs []model.Message) string {
+	var b strings.Builder
+	eachPick(msgs, func(q show.Question, o show.Option) {
+		if len(q.Options) > 1 {
+			b.WriteString(o.Label + "\n" + o.Description + "\n")
+		}
+	})
+	return b.String()
+}
+
+func personIn(msgs []model.Message, own func(string) string, answered func(show.Answered) string) string {
 	var b strings.Builder
 	cards := map[string]bool{}
 	for _, m := range msgs {
 		for _, bl := range m.Blocks {
 			switch {
 			case bl.Kind == model.Text && m.Role == model.User:
-				b.WriteString(bl.Text + "\n")
+				b.WriteString(own(bl.Text) + "\n")
 			case bl.Kind == model.ToolUse && bl.Tool == show.Name:
 				cards[bl.CallID] = true
 			case bl.Kind == model.ToolResult && cards[bl.CallID] && !bl.IsError:

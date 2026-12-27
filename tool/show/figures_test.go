@@ -25,7 +25,7 @@ func TestAFigureItsOwnerTypedIsntTheAgentsSuggestion(t *testing.T) {
 	} {
 		ctx := tool.WithTyped(context.Background(), func() string { return typed })
 		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Takes deposits","rules":[{"tool":"take_deposit","each_call":"runs","limits":[`+
-			`{"of":"sum(amount)","most":10000,"currency":"EUR","window":"calendar_day","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"asks","suggested":true}]}]}`))
+			`{"of":"sum(amount)","amount":"100","currency":"EUR","window":"calendar_day","past":"asks","suggested":true},{"of":"count","most":3,"window":"rolling_7d","past":"asks","suggested":true}]}]}`))
 		if err != nil || r.IsError {
 			t.Fatalf("%q: %v %s", typed, err, r.Text)
 		}
@@ -52,7 +52,7 @@ func TestAFigureIsReadInItsCurrencysUnits(t *testing.T) {
 		{"99.500 a day", "KWD", 99500, true}, {"1,000 a day", "KWD", 1000000, true}, {"99.500", "EUR", 9950, false}, {"99.500", "EUR", 9950000, true},
 	} {
 		rules := []Rule{{Limits: []Limit{{Of: "sum(amount)", Most: &c.most, Currency: c.currency, Suggested: true}}}}
-		if ownFigures(rules, c.typed); rules[0].Limits[0].Suggested == c.own {
+		if ownFigures(rules, c.typed, ""); rules[0].Limits[0].Suggested == c.own {
 			t.Errorf("%q for %d %s: theirs %v", c.typed, c.most, c.currency, !c.own)
 		}
 	}
@@ -111,7 +111,7 @@ func TestAToolWhoseLimitIsInTheOwnersWordsSaysWhoseIdeaItWas(t *testing.T) {
 		{`"asked":"一日20ユーロまで",`, `,"asked":"一日20ユーロまで"`, false},
 		{`"asked":"一日20ユーロまで返金して",`, `,"asked":"一日20ユーロまで"`, true},
 	} {
-		said, ok := shownRules(t, `[{"tool":"refund_charge",`+c.rule+`"each_call":"runs","limits":[{"of":"sum(amount)","most":2000,"currency":"EUR","window":"calendar_day","past":"asks"`+c.limit+`}]}]`)
+		said, ok := shownRules(t, `[{"tool":"refund_charge",`+c.rule+`"each_call":"runs","limits":[{"of":"sum(amount)","amount":"20","currency":"EUR","window":"calendar_day","past":"asks"`+c.limit+`}]}]`)
 		if ok != c.shown || !ok && !strings.Contains(said, "whose idea the tool was") {
 			t.Errorf("%s %s: shown %v, %s", c.rule, c.limit, ok, said)
 		}
@@ -162,10 +162,11 @@ func TestAProposedLimitKeepsNoWordsOfTheOwners(t *testing.T) {
 	}
 }
 
-// A purchase's figure is the one its person gave, in what they typed or in the choice they tapped, or the agent says that it's
-// its own. A hundredth or a hundredfold of it is shown to nobody.
-func TestAPurchasesFigureIsTheOneItsPersonGave(t *testing.T) {
+// A sum of money is the one its person gave, in what they typed, in the choice they tapped or on a Card they signed, or the agent says
+// that it's its own. A hundredth or a hundredfold of it is shown to nobody, whatever tool moves the money.
+func TestASumIsTheOneItsPersonGave(t *testing.T) {
 	const said, chose = "it buys paper, up to 30 euros by itself, and above that it asks me", "100 EUR a week"
+	const plumber = "Ask me past 135 euros in a day, and never more than 410 euros a day."
 	for _, c := range []struct {
 		wrote, code, limit string
 		refused            string // the amount it names; "" where it's shown
@@ -183,13 +184,59 @@ func TestAPurchasesFigureIsTheOneItsPersonGave(t *testing.T) {
 		{"up to 30 dinars", "KWD", `"amount":"0.03"`, "0.030 KWD"},
 		{"up to thirty euros", "EUR", `"amount":"30","asked":"up to thirty euros"`, ""}, // no number to hold; the card says €30
 		{said, "EUR", `"amount":"3000","asked":"up to 30 euros by itself"`, "3000.00 EUR"},
+		{"up to thirty euros", "EUR", `"amount":"30","asked":"as much as it takes"`, "30.00 EUR"}, // words nobody wrote
+		{plumber, "EUR", `"amount":"135"`, ""},
+		{plumber, "EUR", `"amount":"1.35"`, "1.35 EUR"},
+		{plumber, "EUR", `"amount":"13500"`, "13500.00 EUR"},
+		{"50 a day", "JPY", `"amount":"5000"`, "5000 JPY"},
 	} {
-		ctx := tool.WithWrote(context.Background(), func() string { return c.wrote })
-		rules := purchase(c.code, `{"of":"sum(total)",`+c.limit+`,"window":"each","past":"refused"}`)
-		rules = strings.Replace(rules, `"each_call"`, `"asked":"it buys paper","each_call"`, 1)
-		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Buys paper","rules":`+rules+`}`))
-		if err != nil || r.IsError != (c.refused != "") || r.IsError && !strings.Contains(r.Text, "amount is "+c.refused) {
-			t.Errorf("%q, %s %s: %v %v %s", c.wrote, c.code, c.limit, err, r.IsError, r.Text)
+		ctx := tool.WithGave(context.Background(), func() string { return c.wrote })
+		pays := strings.Replace(purchase(c.code, `{"of":"sum(total)",`+c.limit+`,"window":"each","past":"refused"}`), `"each_call"`, `"asked":"it buys paper","each_call"`, 1)
+		takes := `[{"tool":"take_deposit","asked":"it buys paper","each_call":"runs","limits":[{"of":"sum(amount)",` + c.limit + `,"currency":"` + c.code + `","window":"calendar_day","past":"refused"}]}]`
+		for _, rules := range []string{pays, takes} {
+			r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"What it may do","text":"Buys paper","rules":`+rules+`}`))
+			if err != nil || r.IsError != (c.refused != "") || r.IsError && !strings.Contains(r.Text, "amount is "+c.refused) {
+				t.Errorf("%q, %s: %v %v %s", c.wrote, rules, err, r.IsError, r.Text)
+			}
+		}
+	}
+}
+
+// A count and a sum of something that's no money are held to no text: the agent marks its own, and the person reads the rest.
+func TestAFigureThatIsNoMoneyIsLeftAsItWas(t *testing.T) {
+	ctx := tool.WithGave(context.Background(), func() string { return "never more than three times" })
+	for _, limit := range []string{`{"of":"count","most":7,"window":"calendar_day","past":"asks"}`, `{"of":"sum(hours)","most":7,"currency":"none","window":"calendar_day","past":"asks"}`} {
+		if r, err := (Tool{}).Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"t","text":"x","rules":[{"tool":"book_time","each_call":"runs","limits":[`+limit+`]}]}`)); err != nil || r.IsError {
+			t.Errorf("%s: %v %s", limit, err, r.Text)
+		}
+	}
+}
+
+// A figure on the way its person picked, where the agent offered more than one, is theirs: by its number, or by the words that the
+// limit quotes from it. One that the agent put to them alone stays its suggestion, and so does another figure.
+func TestAFigureOnTheWayTheyPickedIsTheirs(t *testing.T) {
+	const once = "Send it by itself, once a week at most"
+	for _, c := range []struct {
+		chose, limit string
+		stays        bool
+	}{
+		{once, `"of":"count","most":1,"window":"rolling_7d","asked":"once a week at most"`, false},
+		{once, `"of":"count","most":1,"window":"rolling_7d"`, true},
+		{once, `"of":"count","most":1,"window":"rolling_7d","asked":"twice a day"`, true},
+		{"Up to 20 a day", `"of":"count","most":20,"window":"calendar_day"`, false},
+		{"Up to 20 a day", `"of":"count","most":30,"window":"calendar_day"`, true},
+		{"€100 a day", `"of":"sum(amount)","amount":"100","currency":"EUR","window":"calendar_day"`, false},
+		{"", `"of":"count","most":20,"window":"calendar_day"`, true},
+	} {
+		ctx := tool.WithChose(context.Background(), func() string { return c.chose })
+		r, err := Tool{}.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","title":"t","text":"x","rules":[{"tool":"send_mail","each_call":"runs","limits":[{`+c.limit+`,"past":"asks","suggested":true}]}]}`))
+		if err != nil || r.IsError {
+			t.Fatalf("%s: %v %s", c.limit, err, r.Text)
+		}
+		var got Component
+		_ = json.Unmarshal(r.Component, &got)
+		if l := got.Rules[0].Limits[0]; l.Suggested != c.stays || l.Asked != "" {
+			t.Errorf("%q, %s: %+v, want the agent's %v", c.chose, c.limit, l, c.stays)
 		}
 	}
 }
@@ -197,7 +244,7 @@ func TestAPurchasesFigureIsTheOneItsPersonGave(t *testing.T) {
 // A tool of the agent's says which other rule needs it, and only one that's on the notice: what names nothing would be read
 // by nobody after this tool.
 func TestARuleSaysWhichOtherItIsFor(t *testing.T) {
-	const refund = `{"tool":"refund_charge","asked":"refund them","each_call":"runs","limits":[{"of":"sum(amount)","most":2000,"currency":"EUR","window":"calendar_day","past":"asks"}]}`
+	const refund = `{"tool":"refund_charge","asked":"refund them","each_call":"runs","limits":[{"of":"sum(amount)","amount":"20","currency":"EUR","window":"calendar_day","past":"asks"}]}`
 	for _, c := range []struct {
 		of    string
 		shown bool
