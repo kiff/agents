@@ -91,7 +91,7 @@ func TestSubmit(t *testing.T) {
 		t.Fatalf("an invalid requester was kept: %+v", rec.Requester)
 	}
 	refuse = true
-	r, err = tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_x","cards":[{}]}`))
+	r, err = tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_x","label":"X","cards":[{}]}`))
 	if err != nil || !r.IsError || !strings.Contains(r.Text, "at least one grant") {
 		t.Fatalf("refused: %+v %v", r, err)
 	}
@@ -100,6 +100,50 @@ func TestSubmit(t *testing.T) {
 		if r, _ := tl.Call(context.Background(), json.RawMessage(in)); !r.IsError {
 			t.Errorf("%s was accepted", in)
 		}
+	}
+}
+
+// A draft always names its taf, since the card its owner approves is headed by that name: one without it never reaches
+// KIFF, whichever way the draft is written, and what else is missing is said in the same answer.
+func TestADraftNamesItsTaf(t *testing.T) {
+	sent := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent++
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	m := memory.NewDrafts()
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
+	const agent, name, notice = "agent_id, ", "label, ", "notice, "
+	for in, lacks := range map[string][]string{
+		`{"action":"submit","agent_id":"refunds","notice":"rules-1"}`:                                {name},
+		`{"action":"submit","agent_id":"refunds","label":" \n","notice":"rules-1"}`:                  {name},
+		`{"action":"submit","agent_id":"refunds","cards":[{"id":"c","grants":[{"action":"look"}]}]}`: {name},
+		`{"action":"submit","agent_id":"refunds","no_tools":true,"cards":[]}`:                        {name},
+		`{"action":"submit","notice":"rules-1"}`:                                                     {agent, name},
+		`{"action":"submit"}`:                                                                        {agent, name, notice},
+		`{"action":"submit","agent_id":"refunds","label":"Refunds"}`:                                 {notice},
+		`{"action":"submit","label":"Refunds","cards":[{"id":"c","grants":[{"action":"look"}]}]}`:    {agent},
+	} {
+		r, err := tl.Call(context.Background(), json.RawMessage(in))
+		if err != nil || !r.IsError {
+			t.Errorf("%s: %+v %v", in, r, err)
+			continue
+		}
+		for _, f := range []string{agent, name, notice} {
+			if want := slices.Contains(lacks, f); strings.Contains(r.Text, f) != want {
+				t.Errorf("%s: %q says %q: %t, want %t", in, r.Text, f, !want, want)
+			}
+		}
+	}
+	if sent != 0 {
+		t.Errorf("KIFF was sent %d drafts", sent)
+	}
+	var schema struct {
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal(tl.Spec().InputSchema, &schema); err != nil || !slices.Contains(schema.Required, "label") {
+		t.Errorf("the tool asks for %v, %v", schema.Required, err)
 	}
 }
 

@@ -342,9 +342,9 @@ func (t *Tool) Spec() model.ToolSpec {
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"action":{"type":"string","enum":["submit"]},` +
 			`"agent_id":{"type":"string","description":"the taf's KIFF agent id"},` +
-			`"label":{"type":"string","description":"the taf's name, at most 100 characters"},` +
+			`"label":{"type":"string","description":"the taf's name as its owner reads it, at the head of the card they approve; at most 100 characters"},` +
 			`"notice":{"type":"string","description":"the id of the newest rules notice in this chat"}},` +
-			`"required":["action","agent_id","notice"]}`),
+			`"required":["action","agent_id","label","notice"]}`),
 	}
 }
 
@@ -497,14 +497,25 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	if err := dec.Decode(&in); err != nil || in.Action != "submit" {
 		return tool.Result{Text: "the input must be {action: submit, agent_id, label, notice}", IsError: true}, nil
 	}
+	written := len(in.Cards) > 0 && in.Cards[0] == '['
+	var lacks []string
+	if in.AgentID == "" {
+		lacks = append(lacks, "agent_id, the taf's KIFF agent id")
+	}
+	if strings.TrimSpace(in.Label) == "" { // the card on its owner's phone is headed by it
+		lacks = append(lacks, "label, the taf's name as its owner reads it")
+	}
+	if in.Notice == "" && !written {
+		lacks = append(lacks, "notice, the id of the rules notice the owner was shown")
+	}
+	if len(lacks) > 0 {
+		return tool.Result{Text: "Not submitted: submit needs " + strings.Join(lacks, "; and "), IsError: true}, nil
+	}
 	if in.Notice != "" {
-		if in.AgentID == "" || in.NoTools || len(in.Cards) > 0 && string(in.Cards) != "[]" && string(in.Cards) != "null" {
+		if in.NoTools || len(in.Cards) > 0 && string(in.Cards) != "[]" && string(in.Cards) != "null" {
 			return tool.Result{Text: "submit {agent_id, label, notice} makes the draft from the notice's rules: no cards and no no_tools with it", IsError: true}, nil
 		}
 		return t.fromNotice(ctx, in.AgentID, in.Label, in.Notice)
-	}
-	if in.AgentID == "" || len(in.Cards) == 0 || in.Cards[0] != '[' {
-		return tool.Result{Text: "submit needs agent_id and notice, the id of the rules notice the owner was shown", IsError: true}, nil
 	}
 	cards, why := cardsOf(in.Cards)
 	if why != "" {
