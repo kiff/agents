@@ -87,6 +87,12 @@ Turning off each guard fails its test: the allowlist, the URL check, the agent's
    - creates the key's secret where the registry reads it, never replacing one;
    - drops the key from the record, and answers `{"agent_id"}`.
 
+   With `"connect": true` in the body, the apps that the draft's one approval names are connected too. Once the key is stored, kiff/agents asks planque (`POST /v1/accounts/{tenant}/drafts/{draft}/connect`) with that very key, and answers `{"agent_id", "connect", "connections"?}`:
+   - `connect` is `answered`, with each app in `connections` as `{grant, app, status}` (`connected`; `changed`, which only a new approval opens; `failed`, ask again); `none`, no approval there names an app; `refused`, the approval doesn't check or is too old to connect by; or `unread`, nobody could say: ask again;
+   - planque reads the approval from KIFF and checks who signed it, so the key only says which account and agent asks;
+   - the claim stands whatever comes of it, and the same request asks again. One approval connects an app once: an app its person has removed since isn't connected again;
+   - only a claim does this. No tool is offered for it, so a taf's model can't ask for its own apps.
+
    A claim that stopped anywhere after the mint (before storing the key, or after storing it but before recording itself) is finished by its retry, without a second claim.
 4. **Store:** tafs cloud stores the taf's definition with that `key_ref`.
 5. **List (`GET /drafts?claimed=false`):** tafs cloud asks, with its verified tenant call, for the tenant's drafts no taf has claimed, so Home can show a taf whose Card was approved before its definition was stored (kiff/tafs#1652). Each comes as `{draft_id, agent_id, name, requester}`, never a secret or key: `name` is the draft's label and `requester` who the setup's run was for, both kept at submit from the run (the runner's mark, never the model's input). Claimed drafts, mismatches, records with no agent and records past their time aren't listed. A record written before the label and requester were kept is listed without them: tafs cloud then names it as Coach did and shows no Discard, since it can't tell whose it is. The label is kept trimmed and at most 100 characters. Only `claimed=false` is served (400 otherwise). A store that can't list (the secrets one) answers 404, which tafs cloud reads as none.
@@ -97,7 +103,9 @@ Turning off each guard fails its test: the allowlist, the URL check, the agent's
 - `drafts`: `TestUnclaimedListsTheDraftsNoTafHasClaimed`, `TestSubmitKeepsTheSecretFromTheModel`, `TestClaim`, `TestClaimNeverReplacesAnotherKey`, `TestARetryFinishesAnInterruptedClaim`, `TestARetryFinishesAfterTheKeyWasMinted`, `TestAKeyForAnotherAgentIsNotStored`, `TestAMismatchedKeyIsKeptForRevoking`, `TestKIFFFailingAfterTheClaimIsNotAMismatch`, `TestKIFFFailingOnAHeldRefIsNotTaken`;
 - `drafts/kiffapi`: `TestClaim`;
 - `tool/drafts`: `TestSubmit`;
-- `server`: `TestClaimRoute`, `TestNoClaimRouteWithoutDrafts`;
+- `drafts`, the apps: `TestTheClaimedKeyConnectsItsOwnDraft`, `TestAPlanqueThatCouldntBeReadIsUnread`;
+- `tool/planque`, the apps: `TestADraftsAppsAreAskedForWithTheTafsOwnKey`, `TestAPlanqueThatDoesntAnswerIsUnread`, `TestOnlyAClaimConnectsADraftsApps`;
+- `server`: `TestClaimRoute`, `TestAClaimConnectsItsAppsWhereAsked`, `TestNoClaimRouteWithoutDrafts`;
 - `registry/secretsmanager`: `TestDraftRecords`, `TestKeysAreCreatedNeverReplaced`, `TestARefBeingDeletedIsTaken` (a removed taf's key, scheduled for deletion, is taken: 409, not 500);
 - `registry`: `TestDraftsIsOptIn`.
 
