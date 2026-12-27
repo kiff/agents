@@ -162,6 +162,23 @@ func TestEveryRuleKIFFCantHoldIsSaidAtOnce(t *testing.T) {
 	}
 }
 
+// Rules that a taf works under already leave nothing to sign, and that's no end: the job's words or hours change with no draft,
+// and another job is a taf of its own. Another refusal by the same status says neither.
+func TestRulesInForceAlreadySayTheWayOn(t *testing.T) {
+	for code, onward := range map[string]bool{"nothing_to_sign": true, "card_not_a_rule": false} {
+		tl, _ := kiffSays(t, stripe, 409, `{"error":"`+code+`","message":"these rules are the ones already in force"}`)
+		r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
+		if err != nil || !r.IsError || !strings.HasPrefix(r.Text, "KIFF answered 409: these rules are the ones already in force") {
+			t.Fatalf("%s: %+v %v", code, r, err)
+		}
+		for _, say := range []string{"for agent refunds", "no approval to show", "improves and no draft", "reuse, name and taf_name"} {
+			if strings.Contains(r.Text, say) != onward {
+				t.Errorf("%s: %q said is %v: %s", code, say, !onward, r.Text)
+			}
+		}
+	}
+}
+
 // A rule is paired with the taf's own tool by any of its names, on the connection it says; one that's for no tool is named,
 // with the tools there are, and KIFF is asked nothing.
 func TestARuleIsForTheTafsOwnTool(t *testing.T) {
