@@ -123,7 +123,7 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 			connects = nil // a change to a taf at work: its new app has an approval of its own
 			continue
 		case errors.As(err, &ke):
-			return tool.Result{Text: refusedRules(ke, id) + map[bool]string{true: conns.bare}[ke.Status == http.StatusBadRequest && len(connects) > 0], IsError: true}, nil
+			return tool.Result{Text: refusedRules(ke, agent, id) + map[bool]string{true: conns.bare}[ke.Status == http.StatusBadRequest && len(connects) > 0], IsError: true}, nil
 		case err != nil:
 			return tool.Result{}, err
 		}
@@ -490,8 +490,17 @@ func kiffAsks(ctx context.Context, agent string) (asks, figured map[string]bool)
 	return asks, figured
 }
 
-// refusedRules is KIFF's refusal of a draft of rules, whole: every rule it can't hold, with what it can.
-func refusedRules(e *kiffapi.Error, notice string) string {
+// nothingToSign is KIFF's code for a draft whose rules its agent works under already.
+const nothingToSign = "nothing_to_sign"
+
+// refusedRules is KIFF's refusal of a draft of rules, whole: every rule it can't hold, with what it can, or that they're in force
+// already, with the two ways on.
+func refusedRules(e *kiffapi.Error, agent, notice string) string {
+	if e.Code == nothingToSign {
+		return fmt.Sprintf("%s for agent %s, so nothing was drafted, and there's no approval to show or to wait for. "+
+			"To change what that taf does or when, show its result with improves and no draft. "+
+			"For another taf beside it, ask planque for that taf's own connection first (request with reuse, name and taf_name), then submit for the agent it answers.", e.Error(), agent)
+	}
 	if len(e.Problems) == 0 || bytes.Equal(e.Problems, []byte("null")) {
 		return e.Error()
 	}
