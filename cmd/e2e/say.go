@@ -595,7 +595,11 @@ func writeChat(w io.Writer, th weeklyThread) {
 	}
 	for _, c := range th.Cards {
 		lines(c.After)
-		fmt.Fprintf(w, "  card %s: %s\n", c.Card.Type, strings.Join(slices.DeleteFunc([]string{c.Card.Title, c.Card.Text, c.Card.Note}, func(s string) bool { return s == "" }), " | "))
+		head := "card " + c.Card.Type
+		if own := slices.DeleteFunc([]string{c.Card.Title, c.Card.Text, c.Card.Note}, func(s string) bool { return s == "" }); len(own) > 0 {
+			head += ": " + strings.Join(own, " | ") // an approval has no words of its own: what it signs is KIFF's, below
+		}
+		fmt.Fprintf(w, "  %s\n", head)
 		for _, q := range c.Card.Questions {
 			fmt.Fprintf(w, "    %s: %s\n", q.Text, optionLabels(q.Options))
 		}
