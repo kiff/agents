@@ -711,6 +711,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	x.said = saidOf(r)
 	a.Said = func() []string { return slices.Clone(x.said) }
 	a.Checkpoint = x.checkpoint
+	a.Recorded = x.recorded
 	a.Now = rn.now // a card waits run.CardWait from the runner's clock
 	a.Attachments = r.Attachments
 	a.Aside = r.Aside
@@ -1519,6 +1520,16 @@ func (x *execution) checkpoint(ctx context.Context, turn run.Turn, source, regio
 	_, err := x.save(ctx, func(n *run.Run) error {
 		n.Acting = &turn
 		ranOn(n, source, region)
+		return nil
+	})
+	return err
+}
+
+// recorded stores that the answers the run went on with are on its record
+// (Turn.Recorded), and with them the calls the owner didn't approve (save).
+func (x *execution) recorded(ctx context.Context) error {
+	_, err := x.save(ctx, func(n *run.Run) error {
+		n.Paused.Recorded = true
 		return nil
 	})
 	return err

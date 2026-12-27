@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/runner"
 	"github.com/kiff/agents/server"
+	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/tool/kiff"
 )
@@ -396,5 +398,19 @@ func TestARunCutOffAfterAnAnswerGoesOnFromIt(t *testing.T) {
 	}
 	if done, later := g.asked("Done"), g.asked("Later"); done != 1 || later != 2 { // held, then collected
 		t.Errorf("KIFF was asked for the first %d times and for the second %d", done, later)
+	}
+	// Its record says each once: held, then done.
+	_, events, err := f.store.ReadRun(ctx, "t1", r.Session, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var called []string
+	for _, e := range events {
+		if e.Kind == session.Called && strings.Contains(string(e.Body), `"Later"`) {
+			called = append(called, string(e.Body))
+		}
+	}
+	if len(called) != 2 || !strings.Contains(called[1], `"`+agent.OutcomeDone+`"`) {
+		t.Errorf("the record says of it %q", called)
 	}
 }

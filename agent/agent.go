@@ -189,6 +189,9 @@ type Agent struct {
 	// region are where the run's turns run (Outcome.Source and Region),
 	// stored with the turn: a run carried on from it stays there.
 	Checkpoint func(ctx context.Context, turn run.Turn, source, region string) error
+	// Recorded, when set, stores that what the paused turn's calls came to is
+	// on the run's record (Turn.Recorded), once Continue has recorded it.
+	Recorded func(ctx context.Context) error
 
 	// Now is the clock a card's wait is counted from (run.CardWait); nil is
 	// the system clock.
@@ -626,42 +629,22 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	if emit == nil {
 		emit = func(Event) {}
 	}
+	// A run cut off after this, and before it acted again, goes on from the
+	// same pause: what its calls came to is on its record from the first time.
+	if !r.Paused.Recorded {
+		if err := a.recordHeld(rec, r, held); err != nil {
+			return base, history, err
+		}
+		// Said only once the record has it. A passing failure here leaves the
+		// pause as it was, which a crash still goes on from: at worst it's
+		// recorded twice.
+		if a.Recorded != nil && rec.Flush(ctx) == nil {
+			if err := a.Recorded(ctx); errors.Is(err, run.ErrLeaseLost) {
+				return base, history, fmt.Errorf("agent: storing that the answers are recorded: %w", err)
+			}
+		}
+	}
 	for _, h := range held {
-		if err := rec.Record(session.ToolResult, h); err != nil {
-			return base, history, err
-		}
-		if err := recordRef(rec, h.Result); err != nil {
-			return base, history, err
-		}
-		q, ok := requirement(r, h.CallID)
-		// Its result came only now: traced as every other call's is (recordTrace), since the trace written when it was
-		// held kept only the hold. A card's answer isn't: it's the person's own choice or words, never a tool's result,
-		// and its trace keeps the card as it was shown.
-		if !ok || !q.Card() {
-			if err := recordTrace(rec, a.Trace, a.tool(h.Tool), pausedCall(r, h.CallID, h.Tool), h.Result); err != nil {
-				return base, history, err
-			}
-		}
-		switch {
-		case ok && q.Card():
-			if err := recordAnswered(rec, q); err != nil {
-				return base, history, err
-			}
-		case ok && q.Event():
-			// A sent call whose outcome came later (or didn't): the call
-			// was done when it was sent; the record says what came of it.
-			oc := OutcomeCame
-			if q.Answered.IsZero() {
-				oc = OutcomeNotCame
-			}
-			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, q.Input, oc, ""); err != nil {
-				return base, history, err
-			}
-		default:
-			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, requirementInput(r, h.CallID), outcome(h, requirementAnswer(r, h.CallID)), reasonOf(h)); err != nil {
-				return base, history, err
-			}
-		}
 		emit(Event{Kind: CallResult, CallID: h.CallID, Tool: h.Tool, Result: &h.Result})
 	}
 	// What the owner wrote while the run went, before it paused, follows its
@@ -789,6 +772,49 @@ func loopAnswers(r run.Run, held []ToolResultBody) ([]ToolResultBody, bool) {
 		stop = true
 	}
 	return out, stop
+}
+
+// recordHeld records what each call the paused run r waited for came to: its
+// result, its trace, and its line on the record, or a card's answer.
+func (a Agent) recordHeld(rec *session.Recording, r run.Run, held []ToolResultBody) error {
+	for _, h := range held {
+		if err := rec.Record(session.ToolResult, h); err != nil {
+			return err
+		}
+		if err := recordRef(rec, h.Result); err != nil {
+			return err
+		}
+		q, ok := requirement(r, h.CallID)
+		// Its result came only now: traced as every other call's is (recordTrace), since the trace written when it was
+		// held kept only the hold. A card's answer isn't: it's the person's own choice or words, never a tool's result,
+		// and its trace keeps the card as it was shown.
+		if !ok || !q.Card() {
+			if err := recordTrace(rec, a.Trace, a.tool(h.Tool), pausedCall(r, h.CallID, h.Tool), h.Result); err != nil {
+				return err
+			}
+		}
+		switch {
+		case ok && q.Card():
+			if err := recordAnswered(rec, q); err != nil {
+				return err
+			}
+		case ok && q.Event():
+			// A sent call whose outcome came later (or didn't): the call
+			// was done when it was sent; the record says what came of it.
+			oc := OutcomeCame
+			if q.Answered.IsZero() {
+				oc = OutcomeNotCame
+			}
+			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, q.Input, oc, ""); err != nil {
+				return err
+			}
+		default:
+			if err := recordCalled(rec, a.tool(h.Tool), h.Tool, requirementInput(r, h.CallID), outcome(h, requirementAnswer(r, h.CallID)), reasonOf(h)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // refusals counts the held calls of r whose outcome is in: those the owner
