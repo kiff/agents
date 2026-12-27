@@ -349,6 +349,10 @@ func checkSources(ss []Source) error {
 type Disclose struct {
 	Tool   string   `json:"tool"`
 	Fields []string `json:"fields"`
+	// Fallback is where it goes only when a call carries none of Fields: a
+	// mail's subject (agent.DisclosureIn). Named there and not in Fields, a
+	// subject reaches its reader as its person approved it.
+	Fallback []string `json:"fallback,omitempty"`
 	// Credit false leaves "Built with tafs." out of the tool's calls, which
 	// carry the disclosure alone: evidence or a filing, for a bank or a
 	// card network. Left out, a message to people carries both (the owner's
@@ -372,7 +376,15 @@ func checkDisclose(ds []Disclose) error {
 		if len(d.Fields) == 0 || len(d.Fields) > MaxDisclose.Fields {
 			return fmt.Errorf("each of taf.disclose has 1 to %d fields", MaxDisclose.Fields)
 		}
-		for _, f := range d.Fields {
+		if len(d.Fallback) > MaxDisclose.Fields {
+			return fmt.Errorf("each of taf.disclose has at most %d in fallback", MaxDisclose.Fields)
+		}
+		for _, f := range d.Fallback {
+			if slices.Contains(d.Fields, f) {
+				return fmt.Errorf("taf.disclose has %q in fields and in fallback: a subject or a title goes in fallback alone, the text its reader reads in fields", f)
+			}
+		}
+		for _, f := range slices.Concat(d.Fields, d.Fallback) {
 			if f == "" || len(f) > MaxDisclose.Length || slices.Contains(strings.Split(f, "."), "") {
 				return fmt.Errorf("a field of taf.disclose is a dotted path, such as body or evidence.uncategorized_text, not %q", f)
 			}
@@ -823,8 +835,9 @@ func (t Tool) Spec() model.ToolSpec {
 			`"properties":{"tool":{"type":"string","description":"the read, one of tools"},"arguments":{"type":"object","description":"its input, as small as answers it"},"none":{"type":"boolean","description":"true, alone, when none of its tools reads"}}},` +
 			`"sources":{"type":"array","description":"a new taf: each form, sheet, folder or board its job names, with the id its connection gives it, found by name in the connection's list or asked of the owner; never a placeholder for the id",` +
 			`"items":{"type":"object","properties":{"kind":{"type":"string","enum":["form","sheet","folder","board"]},"name":{"type":"string","description":"as the owner knows it"},"id":{"type":"string","description":"as its connection returns it"}},"required":["kind","name","id"]}},` +
-			`"disclose":{"type":"array","description":"each of the taf's tools that writes to someone outside the company (an email, a reply, evidence), by its name in KIFF, with the dotted path of the text its reader reads, in each form it is sent (a body, and its html): each such call then starts it with its AI disclosure. A subject or a title only where the tool takes no other text; an improvement's adds to the taf's",` +
+			`"disclose":{"type":"array","description":"each of the taf's tools that writes to someone outside the company (an email, a reply, evidence), by its name in KIFF, with the dotted path of the text its reader reads, in each form it is sent (a body, and its html): each such call then starts it with its AI disclosure; an improvement's adds to the taf's",` +
 			`"items":{"type":"object","properties":{"tool":{"type":"string"},"fields":{"type":"array","items":{"type":"string"}},` +
+			`"fallback":{"type":"array","items":{"type":"string"},"description":"its subject or its title, when it has a text in fields too: left as written, and given the line only when a call has none of fields"},` +
 			`"credit":{"type":"boolean","description":"false for evidence or a filing, to a bank or a card network: the disclosure alone, without \"Built with tafs.\"; leave it out for messages to people"}},"required":["tool","fields"]}},` +
 			`"writes_for":{"type":"string","description":"who the taf's messages come from, as the owner answered (the account's company unless they said otherwise): its disclosure names it"}},` +
 			`"required":["agent","name"]},` +

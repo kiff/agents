@@ -324,10 +324,19 @@ func TestAResultNamesWhereItsDisclosureGoes(t *testing.T) {
 	if ok.IsError || !strings.Contains(string(ok.Component), `"disclose":[{"tool":"send_message_k3f9","fields":["text"]}]`) {
 		t.Fatalf("a result with its disclosure: %+v", ok)
 	}
+	// A mail's subject is named apart from its body: it takes the line only when a call has no body.
+	mail := call(t, `{"type":"result","id":"done","taf":{"agent":"invoices","name":"Invoices","draft":"drf_01","kickoff":"Remind each customer.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"},`+
+		`"disclose":[{"tool":"send_mail_k3f9","fields":["body.content"],"fallback":["subject"]}]},"text":"Invoices is ready."}`)
+	if mail.IsError || !strings.Contains(string(mail.Component), `"disclose":[{"tool":"send_mail_k3f9","fields":["body.content"],"fallback":["subject"]}]`) {
+		t.Fatalf("a result with its subject named apart: %+v", mail)
+	}
 	for name, taf := range map[string]string{
 		"a tool with no name":               `"disclose":[{"tool":"","fields":["text"]}]`,
 		"no field":                          `"disclose":[{"tool":"send","fields":[]}]`,
 		"a path with a gap":                 `"disclose":[{"tool":"send","fields":["a..b"]}]`,
+		"a subject in both":                 `"disclose":[{"tool":"send","fields":["body","subject"],"fallback":["subject"]}]`,
+		"a fallback with a gap":             `"disclose":[{"tool":"send","fields":["body"],"fallback":["a..b"]}]`,
+		"too many in fallback":              `"disclose":[{"tool":"send","fields":["body"],"fallback":["a","b","c","d","e","f"]}]`,
 		"an improvement's, without a field": `"improves":"taf-1","job":"refunds","note":"n","disclose":[{"tool":"send","fields":[]}]`,
 	} {
 		in := `{"type":"result","id":"done","taf":{"agent":"invoices","name":"Invoices","draft":"drf_01","kickoff":"Remind.","cron":"0 9 * * 1-5","check":{"tool":"helpdesk_list_open","items":"data","cursor":"created"},` + taf + `},"text":"t"}`
