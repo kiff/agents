@@ -410,7 +410,7 @@ var whys = map[string]string{
 	"moves_money":      "it moves money",
 	"no_currency":      "it moves money, and says no amount in a currency that KIFF knows",
 	"cant_be_undone":   "what it does can't be undone",
-	"buys":             "a purchase goes by itself only up to a figure for each, inside a total over a time, past both of which it asks",
+	"buys":             "a purchase goes by itself only inside a total over a time, past which it asks",
 	"not_paid_alone":   "KIFF pays no purchase on this account that the owner didn't approve",
 	"refused_past":     "a purchase goes by itself only where every figure of it asks past it, and one here refuses. If the owner said that they want to be asked past that figure, write past asks there, and it may run",
 }

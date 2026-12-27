@@ -82,21 +82,21 @@ func noMoney(rules []Rule) {
 	}
 }
 
-// buysUpTo says whether limits let a purchase go by itself: up to a figure for one, inside totals over a time, asking past each.
-// Whether KIFF pays such a purchase on this account is KIFF's to say, and it's told on the draft.
-func buysUpTo(limits []Limit) bool {
-	each, total := false, false
+// buysInside says whether limits let a purchase go by itself: inside a total of money over a time, asking past every total and count.
+// The total is enough, with no figure for one purchase; one that's there stands beside it, whatever comes past it. Whether KIFF pays
+// such a purchase on this account is KIFF's to say, and it's told on the draft.
+func buysInside(limits []Limit) bool {
+	total := false
 	for _, l := range limits {
-		switch {
-		case l.Window == eachCall:
-			each = each || l.Past == pastAsks && l.Of != "count"
-		case l.Past != pastAsks:
-			return false
-		default:
-			total = total || l.Of != "count"
+		if l.Window == eachCall {
+			continue
 		}
+		if l.Past != pastAsks {
+			return false
+		}
+		total = total || l.Of != "count"
 	}
-	return each && total
+	return total
 }
 
 // inUnits turns a sum of money, as its person writes it, into the Card's units by its currency, exactly. The agent was to work them out
@@ -210,9 +210,9 @@ func checkRules(rules []Rule, f *faults) {
 			r.Purchase.whoseKinds(at, f)
 			r.inItsWays(at, f)
 		}
-		if buys && r.EachCall == CallRuns && !buysUpTo(r.Limits) {
-			f.add(at, "a purchase goes by itself only up to a figure of the owner's and inside a total of theirs over a time, and asks past either: "+
-				"window each with past asks, and a total with past asks (rolling_30d is a month). With one of them missing, or a total they never want passed, each_call is asks: say in text that it asks before each purchase")
+		if buys && r.EachCall == CallRuns && !buysInside(r.Limits) {
+			f.add(at, "a purchase goes by itself only inside a total of the owner's over a time, and asks past it: sum(total) with past asks (rolling_30d is a month). "+
+				"With no such total, or a total or a count they never want passed, each_call is asks: say in text that it asks before each purchase")
 		}
 		for j := range r.Limits {
 			r.Limits[j].check(fmt.Sprintf("limit %d of rule %d (%s)", j+1, i+1, r.Tool), *r, rules, buys, code, f)

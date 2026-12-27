@@ -54,15 +54,14 @@ func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 		`[{"tool":"a","each_call":"runs","over":"ask"}]`:                                                                `unknown field "over"`,
 		`[{"tool":"a","each_call":"runs"},{"tool":"b"}]`:                                                                "each_call is runs, or asks",
 		`[{"tool":"a","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true}}]`: "on no other",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"}]}]`:                                                                            "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}]`:                                                                    "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"refused"}]}]`: "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}]`: "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"count","most":3,"window":"calendar_day","past":"asks"}]}]`:              "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"}]}]`:                                                                            "goes by itself only inside a total of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"refused"}]}]`: "goes by itself only inside a total of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"asks"},{"of":"count","most":3,"window":"calendar_day","past":"asks"}]}]`:              "goes by itself only inside a total of the owner's",
 		`[{"tool":"a","each_call":"runs","limits":[{"of":"sum(amount)","amount":"30","currency":"EUR","window":"rolling_30d","past":"asks"}]}]`:                                                                                                                                        "window is each",
 		`[{"tool":"browse_pay","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","currency":"USD","window":"each","past":"asks"}]}]`:                                                           "is in the purchase's currency",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true}}]`:                                                                                                                                                       "goes by itself only up to a figure of the owner's",
-		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"}]}]`:                                                                         "goes by itself only up to a figure of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"count","most":3,"window":"calendar_day","past":"refused"},{"of":"sum(total)","amount":"200","window":"rolling_30d","past":"asks"}]}]`:   "goes by itself only inside a total of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true}}]`:                                                                                                                                                       "goes by itself only inside a total of the owner's",
+		`[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[{"of":"sum(total)","amount":"30","window":"each","past":"refused"}]}]`:                                                                         "goes by itself only inside a total of the owner's",
 		`[{"tool":"browse_pay","each_call":"runs"}]`:                                                                                    "checkout pay's rule",
 		limit(`{"quantity":"count","limit":3,"window":"calendar_day"}`):                                                                 "A limit is {asked?, suggested?, of, most or amount,",
 		limit(`{"of":"amount","most":3,"window":"each","past":"asks"}`):                                                                 "of is count, or sum",
@@ -415,18 +414,29 @@ func TestASumThatIsNoMoneySaysSo(t *testing.T) {
 	}
 }
 
-// Invariant: a purchase the owner lets go by itself is shown as they said it: up to their figure, inside their total for a month,
-// asking past either, and never over a ceiling of theirs
+// Invariant: a purchase the owner lets go by itself is shown as they said it: inside their total for a month, asking past it, with
+// or without a figure of theirs for one purchase, and never over a ceiling of theirs
 // Category: money
 // Attack: the notice refuses what the owner said, and they're told that it isn't there; or it takes a rule KIFF then holds as one
 // that asks each time
 // Refused: only what lacks a part (TestARuleOutOfShapeIsRefusedWithHowToWriteIt)
-func TestAPurchaseGoesByItselfUpToTheirFigure(t *testing.T) {
-	const more = `{"of":"count","most":3,"window":"calendar_day","past":"asks"},{"of":"sum(total)","amount":"100","currency":"EUR","window":"each","past":"refused"},`
-	for _, extra := range []string{"", more} {
-		rules := `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[` + extra + `{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"},{"of":"sum(total)","amount":"200","currency":"EUR","window":"rolling_30d","past":"asks"}]}]`
+func TestAPurchaseGoesByItselfInsideTheirTotal(t *testing.T) {
+	const (
+		total = `{"of":"sum(total)","amount":"200","currency":"EUR","window":"rolling_30d","past":"asks"}`
+		alone = `{"of":"sum(total)","amount":"30","currency":"EUR","window":"each","past":"asks"},`
+		never = `{"of":"sum(total)","amount":"100","currency":"EUR","window":"each","past":"refused"},`
+		count = `{"of":"count","most":3,"window":"calendar_day","past":"asks"},`
+	)
+	for name, limits := range map[string]string{
+		"a total alone":                         total,
+		"a total and a count":                   count + total,
+		"never past a figure for one, no other": never + total,
+		"asked past a figure for one":           alone + total,
+		"every kind of figure":                  count + never + alone + total,
+	} {
+		rules := `[{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true},"limits":[` + limits + `]}]`
 		if _, err := Parse(json.RawMessage(`{"type":"notice","id":"rules","tone":"info","text":"Buys paper","rules":` + rules + `}`)); err != nil {
-			t.Errorf("%s: %v", rules, err)
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
