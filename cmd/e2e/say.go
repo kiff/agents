@@ -503,6 +503,17 @@ func (c sayCall) ended() string {
 	return c.Outcome + ", " + c.Kind
 }
 
+// asked counts the question cards that the person met in the chat, whether an approval card came after them or not.
+func asked(th weeklyThread, session string) int {
+	n := 0
+	for _, c := range th.Cards {
+		if c.Session == session && c.Card.Type == "questions" {
+			n++
+		}
+	}
+	return n
+}
+
 // saidOnce fails a run in which the person had to say the same thing again for Coach to go on.
 func saidOnce(w io.Writer, again int) error {
 	if again == 0 {
@@ -1010,6 +1021,8 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	fmt.Fprintf(stdout, "== said: %s\n", plan.Say)
 	r, err = driveCoach(ctx, talk, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
 	fmt.Fprintf(stdout, "  setup: %d turns, US$%.2f\n", r.Turns, float64(r.Spent)/1e6)
+	fmt.Fprintf(stdout, "  asked: %d question card(s)\n", asked(r.Chat, r.Session))
+	again := saidOnce(stdout, r.Again)
 	for _, c := range r.Chat.Cards {
 		if start, ok := startOf(c.Card); ok {
 			fmt.Fprintf(stdout, "  a card's taf %s\n", start)
@@ -1047,10 +1060,10 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		writeYeses(stdout, phone, onCard, now)
 	}
 	if err != nil {
-		return err
+		return errors.Join(err, again)
 	}
 	// The requests are made all the same: what the taf does is worth seeing either way.
-	kept := errors.Join(plan.Answer.check(stdout, private, r.Told, r.Chat, cards), saidOnce(stdout, r.Again))
+	kept := errors.Join(plan.Answer.check(stdout, private, r.Told, r.Chat, cards), again)
 	if plan.Start {
 		if err := tapStart(ctx, talk, r.Session, startWait, pollWait(5*time.Second), stdout); err != nil {
 			return err

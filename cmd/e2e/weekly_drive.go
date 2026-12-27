@@ -149,7 +149,10 @@ var (
 	errNothingAfter = errors.New("the setup agent said nothing after the last approval")
 	// errAskedAgain says that the person was asked in words again, after the one thing they had to say to a change.
 	errAskedAgain = errors.New("the setup agent changed nothing, and asks again after the person's one answer")
-	approvalish   = regexp.MustCompile(`(?i)^\s*(yes|ok|okay|approve[ds]?|agree[ds]?|confirm(ed)?|accept(ed)?|go ahead|sure)\b`)
+	// errNothingStood says that the person said their one fact, and once more, and still had nothing to answer. Nobody says it a
+	// third time, and each time more is one of the few messages that Coach's chat takes in ten minutes.
+	errNothingStood = errors.New("nothing to answer came, also after the person said it once more")
+	approvalish     = regexp.MustCompile(`(?i)^\s*(yes|ok|okay|approve[ds]?|agree[ds]?|confirm(ed)?|accept(ed)?|go ahead|sure)\b`)
 )
 
 // driveCoach is the person's side of the chat: the owner's request, then each of
@@ -358,6 +361,9 @@ func driveCoach(ctx context.Context, chat weeklyChat, cloud weeklyCloud, phone w
 				return r, errAskedAgain
 			}
 			if toldFact || saidFact {
+				if f.InWords && r.Again > 0 {
+					return r, errNothingStood
+				}
 				r.Again++
 			}
 			toldFact = true
