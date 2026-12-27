@@ -99,9 +99,10 @@ func buysUpTo(limits []Limit) bool {
 	return each && total
 }
 
-// inUnits turns what a checkout pay may cost, as its person writes it, into the Card's units, exactly. That tool sends no amount,
-// so nothing tells what a bare number is in: "up to 30 euros" was once written as 30, and drawn as €0.30. So amount is what's
-// read, and most beside it passes only where it's the same sum. From here on a rule holds units alone, as KIFF takes it.
+// inUnits turns a sum of money, as its person writes it, into the Card's units by its currency, exactly. The agent was to work them out
+// itself, and twice wrote a figure as it was said: 30 euros was drawn as €0.30, and 135 as €1.35. So amount is what's read, and most
+// beside it passes only where it's the same sum. From here on a rule holds units alone, as KIFF takes it: planque connects no money
+// tool whose amount is in other units than its currency's own.
 func (l *Limit) inUnits(at, code string, f *faults) {
 	n, ok := currency.Units(l.Amount, code)
 	most := l.Most
@@ -110,24 +111,24 @@ func (l *Limit) inUnits(at, code string, f *faults) {
 	case l.Amount == "" && most == nil:
 		f.add(at, noFigure)
 	case l.Amount == "":
-		f.add(at, "what a checkout pay may cost goes in amount, as its person would write it, and most is left out there: 30 for 30 euros, 30.50 for 30 euros 50")
+		f.add(at, "a sum of money goes in amount, as its person would write it, and most is left out there: 30 for 30 euros, 30.50 for 30 euros 50")
 	case !currencyCode.MatchString(code):
-		// Said of the purchase: no amount is read before its currency is.
+		// Said of the currency: no amount is read before it is.
 	case !ok:
 		f.add(at, fmt.Sprintf("amount is written in digits, with a point before any decimals and none before thousands, and no more decimals than %s has: 30, or 1200.50 of a currency with cents", code))
 	case n <= 0 || n > MaxRuleLimit:
 		f.add(at, noFigure)
 	case most != nil && *most != n:
-		f.add(at, fmt.Sprintf("amount is %s and most is another sum: write what the purchase may cost in amount alone, and leave most out", currency.Amount(n, code)))
+		f.add(at, fmt.Sprintf("amount is %s and most is another sum: write the sum in amount alone, and leave most out", currency.Amount(n, code)))
 	case l.Currency != "" && l.Currency != code:
 		f.add(at, "what a purchase may cost is in the purchase's currency: leave currency out of its limits")
 	default:
-		l.Most, l.Amount, l.Currency = &n, "", code // the purchase says it once, and KIFF reads it on each figure
+		l.Most, l.Amount, l.Currency = &n, "", code // on a purchase it's said once, and KIFF reads it on each figure
 	}
 }
 
 // noFigure is said of a limit with no figure, or with one that no Card takes. It names no number: the agent copied one once.
-const noFigure = "a limit has its figure: most, above 0, in the tool's own units, or, for what a checkout pay may cost, amount, as a person writes it. For a tool that asks every time, each_call is asks, with no limit"
+const noFigure = "a limit has its figure: amount for a sum of money, as a person writes it; most, a whole number above 0, for a count and for a sum that isn't money. For a tool that asks every time, each_call is asks, with no limit"
 
 // toolPays is how each of planque's pay tools pays, of KIFF's ways, and the one place that says it: a tool that learns another way
 // gets it here. Its one entry is the hosted browser's, which enters a card made for the order on the shop's page.
@@ -172,7 +173,7 @@ func (p *Purchase) whoseKinds(at string, f *faults) {
 }
 
 // checkRules finds all that's wrong with the shape of a notice's rules, one for each tool, and how to write it. An empty list is
-// the rules of a taf with no tools. What a purchase may cost comes out in units, and each purchase with how it's paid.
+// the rules of a taf with no tools. Each sum of money comes out in units, and each purchase with how it's paid.
 func checkRules(rules []Rule, f *faults) {
 	if len(rules) > MaxRules {
 		f.add("", fmt.Sprintf("rules has at most %d rules, one per tool", MaxRules))
@@ -236,8 +237,10 @@ func (l *Limit) check(at string, r Rule, rules []Rule, buys bool, code string, f
 	switch {
 	case buys && !counts:
 		l.inUnits(at, code, f)
+	case !counts && l.Currency != noCurrency:
+		l.inUnits(at, l.Currency, f)
 	case l.Amount != "":
-		f.add(at, "amount is what a checkout pay may cost, of sum(total); every other limit has most, in the tool's own units")
+		f.add(at, "amount is for a sum of money; a count, and a sum with currency none, have most")
 	case l.Most == nil || *l.Most <= 0 || *l.Most > MaxRuleLimit:
 		f.add(at, noFigure)
 	}

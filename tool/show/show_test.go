@@ -441,15 +441,16 @@ func TestATafShowsOnlyItsOwnCards(t *testing.T) {
 // shown: tafs cloud checks the draft's Cards against them at Approve. A confirm shown before the approval alone agreed names it.
 func TestARulesNoticeAndItsAgreementAreShown(t *testing.T) {
 	notice := `{"type":"notice","id":"rules","tone":"info","text":"Refunds up to €5 each, €50 a day; past that, I stop.",` +
-		`"rules":[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)","most":500,"currency":"EUR","past":"asks","window":"each"},` +
-		`{"of":"sum(amount)","most":9007199254740991,"currency":"EUR","past":"refused","window":"calendar_day"}]},` +
+		`"rules":[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)","amount":"5","currency":"EUR","past":"asks","window":"each"},` +
+		`{"of":"sum(amount)","amount":"90071992547409.91","currency":"EUR","past":"refused","window":"calendar_day"}]},` +
 		`{"tool":"send_reply","each_call":"asks"}]}`
 	c, err := show.Parse(json.RawMessage(notice))
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(c)
-	if _, rules, _ := strings.Cut(notice, `"rules":`); !strings.Contains(string(b), `"rules":`+strings.TrimSuffix(rules, "}")) {
+	kept := strings.NewReplacer(`"amount":"5"`, `"most":500`, `"amount":"90071992547409.91"`, `"most":9007199254740991`).Replace(notice)
+	if _, rules, _ := strings.Cut(kept, `"rules":`); !strings.Contains(string(b), `"rules":`+strings.TrimSuffix(rules, "}")) {
 		t.Fatalf("recorded: %s", b)
 	}
 	agree := `{"type":"confirm","id":"agree-rules","text":"Agree to these rules?","agrees":"rules","options":[{"value":"agree","label":"Agree"},{"value":"change","label":"Change something"}]}`
@@ -509,7 +510,7 @@ func TestTheLargestLimitIsNotInTheSpec(t *testing.T) {
 
 // A refused limit names no figure either: Coach reads the refusal.
 func TestARefusedLimitNamesNoFigure(t *testing.T) {
-	in := `{"type":"notice","id":"rules","tone":"info","text":"x","rules":[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)","most":9007199254740992,"currency":"EUR","window":"each","past":"asks"}]}]}`
+	in := `{"type":"notice","id":"rules","tone":"info","text":"x","rules":[{"tool":"refund_charge","each_call":"runs","limits":[{"of":"sum(amount)","amount":"90071992547409.92","currency":"EUR","window":"each","past":"asks"}]}]}`
 	_, err := show.Parse(json.RawMessage(in))
 	if err == nil {
 		t.Fatal("accepted a limit past 2^53-1")

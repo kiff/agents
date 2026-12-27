@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kiff/agents/currency"
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/drafts/kiffapi"
 	"github.com/kiff/agents/run"
@@ -131,7 +132,7 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		d.Missing = nil // tafs cloud's to give: the model hears of the address alone, in words
 		asks := asksInstead(rules, actions, d)
 		d.AsksAnyway = asks // whole in the chat's record, where kiffAsks reads it
-		b, _ := json.Marshal(d)
+		b, _ := json.Marshal(asWritten(d))
 		if len(asks) > 0 || len(d.OnNoCard) > 0 {
 			// Known here, before any approval is drawn: the owner reads it on the notice, and never on a card that comes back.
 			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + kiffsReason(asks, d.OnNoCard, id) + where}, nil
@@ -145,6 +146,38 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		}
 		return tool.Result{Text: text}, nil
 	}
+}
+
+// asWritten is d with each sum of money that KIFF says back in a rule's words written as a rule writes one: amount, as a person
+// would, in place of the currency's smallest unit. The agent puts such a figure back into a notice as it reads it.
+func asWritten(d drafts.Draft) drafts.Draft {
+	d.LeftOut = slices.Clone(d.LeftOut)
+	for i := range d.LeftOut {
+		d.LeftOut[i].Limit = inMoney(d.LeftOut[i].Limit)
+	}
+	d.OnNoCard = slices.Clone(d.OnNoCard)
+	for i := range d.OnNoCard {
+		limits := make([]json.RawMessage, len(d.OnNoCard[i].Limits))
+		for j, l := range d.OnNoCard[i].Limits {
+			limits[j] = inMoney(l)
+		}
+		d.OnNoCard[i].Limits = limits
+	}
+	return d
+}
+
+func inMoney(limit json.RawMessage) json.RawMessage {
+	var l map[string]json.RawMessage
+	var most int64
+	var code string
+	if json.Unmarshal(limit, &l) != nil || json.Unmarshal(l["most"], &most) != nil || json.Unmarshal(l["currency"], &code) != nil || code == "" {
+		return limit
+	}
+	n, _, _ := strings.Cut(currency.Amount(most, code), " ")
+	l["amount"], _ = json.Marshal(n)
+	delete(l, "most")
+	out, _ := json.Marshal(l)
+	return out
 }
 
 // deliveredOn says what comes of the address a notice's purchases need, and whether the model still has to ask for it: only
@@ -448,7 +481,7 @@ func offCard(off []drafts.OnNoCard) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\nThese figures are on no Card, since every call of their tool asks the owner whatever they say (on_no_card, where KIFF writes a purchase's amount in the currency's smallest unit):")
+	b.WriteString("\nThese figures are on no Card, since every call of their tool asks the owner whatever they say (on_no_card):")
 	for _, o := range off {
 		b.WriteString("\n- " + o.Tool)
 		if o.On != "" {

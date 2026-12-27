@@ -102,3 +102,61 @@ func TestWhatAToolAnsweredBeforeIsItsOwn(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// A figure of the person's stands in what they typed, in the choice they tapped, or on a Card they signed: the ones a change to a taf
+// opens with, KIFF's own words for a Card, and what a change leaves out. Each is read as a person writes it. A Card's own units,
+// what a tool answers of anything else, and an amount already spent are no figure of theirs.
+func TestWhereAFigureOfTheirsMayStand(t *testing.T) {
+	const opens = "[improve taf taf-1]\nIts instructions from the owner: refund up to 700 euros.\nIts Cards as KIFF holds them, one a line.\n" +
+		`- {"id":"card-1","grants":[{"action":"take_deposit","per_action_max":[{"quantity":"sum(amount)","max":9000,"unit":"EUR","scale":2}]}],"aggregates":[{"quantity":"sum(amount)","limit":13500,"unit":"EUR","scale":2,"window":"calendar_day"},{"quantity":"count","limit":77,"window":"calendar_day"}]}` +
+		"\n- 2026-12-26 Charge a deposit: 666 done\n\nThe owner says: make it 200 a day"
+	call := func(name, id, input, result string) []model.Message {
+		return []model.Message{{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, Tool: name, CallID: id, Input: json.RawMessage(input)}}},
+			{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: id, Result: result}}}}
+	}
+	msgs := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: opens}}}}
+	for _, m := range [][]model.Message{
+		call(show.Name, "q", `{"type":"questions","questions":[{"id":"most","options":[{"value":"a","label":"410 a day"},{"value":"b","label":"999 a day"}]}]}`, `{"answer":{"most":{"value":"a"}},"words":"410 a day"}`),
+		call("gateway__kiff_card", "k", `{}`, "You act as agent x.\n- take_deposit: 555.00 EUR used today\nCard Deposits, as its owner signed it: Charge a deposit: €1,250.00 in any 7 days, then it asks you.\nThese numbers are as of now"),
+		call("kiff_draft", "d", `{}`, `{"id":"drf_1","left_out":[{"action":"refund_charge","limit":{"amount":"80.50","currency":"EUR","of":"sum(amount)"}}]}`+"\nleft_out is what this taf has today: 444"),
+		call("stripe__list", "s", `{}`, `{"left_out":[{"limit":{"amount":"333"}}]}`),
+	} {
+		msgs = append(msgs, m...)
+	}
+	got := gaveIn(msgs)
+	for _, theirs := range []string{"make it 200 a day", "410 a day", "90.00 EUR", "135.00 EUR", "€1,250.00", "80.50"} {
+		if !strings.Contains(got, theirs) {
+			t.Errorf("%q isn't among them: %q", theirs, got)
+		}
+	}
+	for _, not := range []string{"700", "13500", "9000", "77", "666", "999", "555", "444", "333"} {
+		if strings.Contains(got, not) {
+			t.Errorf("%s counts as theirs: %q", not, got)
+		}
+	}
+	if typed := typedIn(msgs); strings.TrimSpace(typed) != "make it 200 a day" {
+		t.Errorf("typed %q", typed)
+	}
+	// Somebody whose own message begins with a bracket and says so has written all that stands there.
+	if own := ownPart("[today] up to 30 euros"); own != "[today] up to 30 euros" {
+		t.Errorf("their own bracket: %q", own)
+	}
+}
+
+// The way they picked is theirs where more than one was offered, its words as they were sent; a confirm offers none.
+func TestTheWordsOfTheWayTheyPicked(t *testing.T) {
+	const two = `{"type":"questions","questions":[{"id":"mail","multi":true,"options":[{"value":"go","label":"Send it by itself","description":"once a week at most"},{"value":"ask","label":"Ask me each time"}]}]}`
+	for name, c := range map[string]struct{ card, answer, want string }{
+		"one of two":    {two, `{"answer":{"mail":{"value":"go"}},"words":"x"}`, "Send it by itself once a week at most"},
+		"several":       {two, `{"answer":{"mail":{"values":["go","ask"]}},"words":"x"}`, "Send it by itself once a week at most Ask me each time"},
+		"their own":     {two, `{"answer":{"mail":{"own":"twice"}},"words":"twice"}`, ""},
+		"one way alone": {`{"type":"questions","questions":[{"id":"mail","options":[{"value":"go","label":"20 a day"}]}]}`, `{"answer":{"mail":{"value":"go"}},"words":"20 a day"}`, ""},
+		"yes to a card": {`{"type":"confirm","options":[{"value":"yes","label":"Yes, 20 a day"},{"value":"no","label":"No"}]}`, `{"answer":"yes","words":"Yes, 20 a day"}`, ""},
+	} {
+		msgs := []model.Message{{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, Tool: show.Name, CallID: "q", Input: json.RawMessage(c.card)}}},
+			{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "q", Result: c.answer}}}}
+		if got := strings.Join(strings.Fields(choseIn(msgs)), " "); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}

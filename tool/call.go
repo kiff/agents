@@ -193,3 +193,36 @@ func WroteFrom(ctx context.Context) (words string, ok bool) {
 	}
 	return w(), true
 }
+
+type (
+	gaveKey  struct{}
+	choseKey struct{}
+)
+
+// WithGave marks ctx with every text that a figure of the person's may stand in, as they'd write it: what they typed, the choices
+// they tapped, and what the Cards they signed hold. Set by the agent's loop from the chat's own record, never by the model.
+func WithGave(ctx context.Context, w Wrote) context.Context {
+	return context.WithValue(ctx, gaveKey{}, w)
+}
+
+// GaveFrom is that text; ok is false where nobody says.
+func GaveFrom(ctx context.Context) (text string, ok bool) {
+	if w, ok := ctx.Value(gaveKey{}).(Wrote); ok && w != nil {
+		return w(), true
+	}
+	return "", false
+}
+
+// WithChose marks ctx with the words of each way the person picked on a question that offered more than one. Set by the agent's
+// loop, never by the model.
+func WithChose(ctx context.Context, w Wrote) context.Context {
+	return context.WithValue(ctx, choseKey{}, w)
+}
+
+// ChoseFrom is those words, or "" where nobody says.
+func ChoseFrom(ctx context.Context) string {
+	if w, ok := ctx.Value(choseKey{}).(Wrote); ok && w != nil {
+		return w()
+	}
+	return ""
+}
