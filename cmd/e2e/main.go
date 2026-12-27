@@ -479,10 +479,12 @@ type question struct {
 // as much as the e2e reads.
 type activity struct {
 	Calls []struct {
-		Actor   string    `json:"actor_id"`
-		Action  string    `json:"action_name"`
-		Outcome string    `json:"outcome"`
-		At      time.Time `json:"created_at"`
+		Actor   string `json:"actor_id"`
+		Action  string `json:"action_name"`
+		Outcome string `json:"outcome"`
+		// Kind is what came of the call, in KIFF's own code: done, approved, not_done, sending, unknown, held or refused.
+		Kind string    `json:"kind"`
+		At   time.Time `json:"created_at"`
 	} `json:"calls"`
 }
 
