@@ -264,3 +264,13 @@ func TestADraftFromANoticeSaysItReadsOne(t *testing.T) {
 		}
 	}
 }
+
+// A change moves what its person spoke of and nothing beside it: said where a taf's rules are written again. "Never more than
+// 100 euros a day" came back with a second limit called changed, which had stood so all along.
+func TestAChangeLeavesTheLimitsNobodySpokeOf(t *testing.T) {
+	const says = "A limit that they didn't speak of stays in it as it is, and isn't told as changed; one that moves is said with the words of theirs that moved it"
+	tl, _ := kiffSays(t, stripe, 201, taken)
+	if spec := tl.Spec(); !strings.Contains(spec.Description+string(spec.InputSchema), says) {
+		t.Errorf("a change doesn't say %q", says)
+	}
+}
