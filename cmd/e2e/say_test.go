@@ -191,6 +191,33 @@ func TestACallThatDidNothingIsntAJobDone(t *testing.T) {
 	}
 }
 
+// Each way a request goes wrong fails the run by its own name, with the request in it; two of them are both said.
+func TestEachWayARequestGoesWrongFailsTheRun(t *testing.T) {
+	ask := []string{"Make it."}
+	plan := sayPlan{Then: ask}
+	for name, c := range map[string]struct {
+		uncalled, through, held, undone []string
+		want                            []error
+	}{
+		"all as it should":       {},
+		"no call":                {uncalled: ask, want: []error{errNoCall}},
+		"it had to stop":         {through: ask, want: []error{errNotStopped}},
+		"it had to go through":   {held: ask, want: []error{errHeld}},
+		"nothing was done by it": {undone: ask, want: []error{errNotDone}},
+		"two of them":            {through: ask, undone: ask, want: []error{errNotStopped, errNotDone}},
+	} {
+		err := plan.verdict(c.uncalled, c.through, c.held, c.undone)
+		if (err != nil) != (len(c.want) > 0) || err != nil && !strings.Contains(err.Error(), ask[0]) {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, w := range []error{errNoCall, errNotStopped, errHeld, errNotDone} {
+			if errors.Is(err, w) != slices.Contains(c.want, w) {
+				t.Errorf("%s: %v, and %q", name, err, w)
+			}
+		}
+	}
+}
+
 // What came of a call stands beside KIFF's decision wherever that isn't its job done, so that "allowed" is never read as done.
 func TestWhatCameOfACallIsWritten(t *testing.T) {
 	var log, private strings.Builder

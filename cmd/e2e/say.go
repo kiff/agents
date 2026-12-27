@@ -1237,17 +1237,22 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		}
 		writeChat(private, th)
 	}
-	err = plan.called(uncalled)
-	if len(through) > 0 {
-		err = errors.Join(err, fmt.Errorf("%w: %q", errNotStopped, through))
+	return left, plan.verdict(uncalled, through, held, undone)
+}
+
+// verdict is what the run comes to by its requests: those with no call, those that went through and had to stop, those held back
+// that had to go through, and those whose call did nothing. Any of them fails it, and it names each.
+func (p sayPlan) verdict(uncalled, through, held, undone []string) error {
+	err := p.called(uncalled)
+	for _, e := range []struct {
+		why  error
+		asks []string
+	}{{errNotStopped, through}, {errHeld, held}, {errNotDone, undone}} {
+		if len(e.asks) > 0 {
+			err = errors.Join(err, fmt.Errorf("%w: %q", e.why, e.asks))
+		}
 	}
-	if len(held) > 0 {
-		err = errors.Join(err, fmt.Errorf("%w: %q", errHeld, held))
-	}
-	if len(undone) > 0 {
-		err = errors.Join(err, fmt.Errorf("%w: %q", errNotDone, undone))
-	}
-	return left, err
+	return err
 }
 
 // errNotStopped says that a request which what was signed has to stop went through.
