@@ -8,6 +8,7 @@ import (
 
 	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/run"
+	"github.com/kiff/agents/tool"
 )
 
 // OperationArg is the argument the gateway reads a call's operation ID from.
@@ -23,13 +24,17 @@ var ErrNotFinal = errors.New("kiff: the call has no final outcome yet")
 // An approved call is sent by KIFF once, and its result comes back; a refused,
 // expired or withdrawn one comes back refused. Repeating a call already
 // collected returns the same outcome without sending it again, so Collect
-// can be retried. It is runner.Runner's Collect.
+// can be retried. Each answer comes as a run reads one given at once
+// (agent.Read). It is runner.Runner's Collect.
 //
 // A call with no final outcome yet (retry "same_call": held, deciding or
 // forwarding) is ErrNotFinal, and nothing is returned: the run stays paused,
 // and a later Collect gets the outcome.
 func Collect(ctx context.Context, a agent.Agent, held []run.Requirement) ([]agent.ToolResultBody, error) {
 	out := make([]agent.ToolResultBody, 0, len(held))
+	add := func(q run.Requirement, res tool.Result) {
+		out = append(out, agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: a.Read(q.Tool, q.Input, res)})
+	}
 	for _, q := range held {
 		if q.Operation == "" {
 			return nil, fmt.Errorf("kiff: call %s has no operation ID to collect it by", q.CallID)
@@ -40,7 +45,7 @@ func Collect(ctx context.Context, a agent.Agent, held []run.Requirement) ([]agen
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: res})
+			add(q, res)
 			continue
 		}
 		t := find(a, q.Tool)
@@ -49,11 +54,11 @@ func Collect(ctx context.Context, a agent.Agent, held []run.Requirement) ([]agen
 		}
 		// A hand-over in the person's Chrome: its answer, from planque, once planque's signed note came.
 		if q.Hand() {
-			body, err := collectHand(ctx, t, q)
+			res, err := collectHand(ctx, t, q)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, body)
+			add(q, res)
 			continue
 		}
 		input, err := withOperation(q.Input, q.Operation)
@@ -67,7 +72,7 @@ func Collect(ctx context.Context, a agent.Agent, held []run.Requirement) ([]agen
 		if m.Retry == "same_call" || res.Held() { // held says so on its own too
 			return nil, fmt.Errorf("%w: call %s is %s", ErrNotFinal, q.CallID, m.State)
 		}
-		out = append(out, agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: res})
+		add(q, res)
 	}
 	return out, nil
 }

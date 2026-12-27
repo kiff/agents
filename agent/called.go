@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -534,7 +536,7 @@ func (a Agent) recordNote(r run.Run, held []ToolResultBody) string {
 				continue
 			}
 			if _, ok := byCall[b.CallID]; !ok {
-				byCall[b.CallID] = ToolResultBody{CallID: b.CallID, Result: tool.Result{Text: b.Result, IsError: b.IsError}, NotMade: b.IsError && (b.Result == OneAtATime || stoppedText(b.Result))}
+				byCall[b.CallID] = keptResult(b)
 			}
 		}
 	}
@@ -561,6 +563,40 @@ func (a Agent) recordNote(r run.Run, held []ToolResultBody) string {
 		return EventNote + "\n" + strings.Join(lines, "\n")
 	}
 	return RecordNote + "\n" + strings.Join(lines, "\n")
+}
+
+// keptResult is a call's result as the run's messages keep it: one that was set
+// aside (Agent.setAside) is told by its own words.
+func keptResult(b model.Block) ToolResultBody {
+	kept := !b.IsError && b.Result == KeptText
+	aside := b.IsError && (b.Result == OneAtATime || b.Result == AfterPageBudget || stoppedText(b.Result))
+	return ToolResultBody{CallID: b.CallID, Result: tool.Result{Text: b.Result, IsError: b.IsError}, NotMade: kept || aside, Kept: kept}
+}
+
+// unrecorded is what the paused turn's calls that were set aside got back,
+// where the run was cut off before its record had it.
+func unrecorded(ctx context.Context, rec *session.Recording, r run.Run) ([]ToolResultBody, error) {
+	var out []ToolResultBody
+	for _, b := range r.Paused.Results {
+		if res := keptResult(b); res.NotMade {
+			res.Tool = pausedCall(r, b.CallID, "").Tool
+			out = append(out, res)
+		}
+	}
+	if r.Resumes == 0 || len(out) == 0 {
+		return nil, nil
+	}
+	events, err := rec.Events(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range events {
+		var b ToolResultBody
+		if e.Kind == session.ToolResult && json.Unmarshal(e.Body, &b) == nil {
+			out = slices.DeleteFunc(out, func(o ToolResultBody) bool { return o.CallID == b.CallID })
+		}
+	}
+	return out, nil
 }
 
 // eventsOnly is whether everything a run's latest pause waited on was an app's

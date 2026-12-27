@@ -183,7 +183,8 @@ func (a Agent) makeKept(ctx context.Context, rec *session.Recording, msgs []mode
 			cctx = run.WithHold(ctx)
 		}
 		done := append(slices.Clip(run.DoneFrom(ctx)), out.Done...)
-		rs, err := a.callTools(run.WithDone(cctx, done), rec, byName, []model.Block{c}, msgs, nil, emit)
+		sent, marks := a.asSent(byName, []model.Block{c}, msgs)
+		rs, err := a.callTools(run.WithDone(cctx, done), rec, byName, sent, marks, nil, nil, nil, nil, emit)
 		if err != nil {
 			if acts(byName[c.Tool], c.Input) {
 				out.Sent++ // its result never came back: it may have gone out

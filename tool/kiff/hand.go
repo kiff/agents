@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/tool"
 )
@@ -55,20 +54,20 @@ const HandExpired = `{"state":"expired","next":"The person didn't do this step i
 // back), the same each time it's collected, so a repeat reads it once.
 // planque's note said expired, the run was cancelled, or any other answer:
 // HandExpired, with nothing read.
-func collectHand(ctx context.Context, t *gatewayTool, q run.Requirement) (agent.ToolResultBody, error) {
+func collectHand(ctx context.Context, t *gatewayTool, q run.Requirement) (tool.Result, error) {
 	if q.Answer != "planque:done" && q.Answer != "planque:skipped" && q.Answer != "" {
-		return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: HandExpired}}, nil
+		return tool.Result{Text: HandExpired}, nil
 	}
 	input, err := withOperation(q.Input, q.Operation+".answered")
 	if err != nil {
-		return agent.ToolResultBody{}, fmt.Errorf("kiff: call %s: %w", q.CallID, err)
+		return tool.Result{}, fmt.Errorf("kiff: call %s: %w", q.CallID, err)
 	}
 	res, _, err := t.callMeta(ctx, input)
 	if err != nil {
-		return agent.ToolResultBody{}, fmt.Errorf("kiff: collecting hand-over %s: %w", q.CallID, err)
+		return tool.Result{}, fmt.Errorf("kiff: collecting hand-over %s: %w", q.CallID, err)
 	}
 	// Still "waiting" here (planque's answer and its note disagree): the model reads it as planque said it,
 	// never as done, and the run doesn't pause on it again.
 	res.State, res.Hold = "", nil
-	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: res}, nil
+	return res, nil
 }

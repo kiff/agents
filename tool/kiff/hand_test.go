@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -175,6 +176,16 @@ func TestADoneHandOverIsReadAgainAsANewOperation(t *testing.T) {
 		if len(g.calls) != 1 || g.calls[0]["kiff_operation_id"] != "op-h1.answered" || g.calls[0]["hand"] != "hnd_1" {
 			t.Fatalf("%s: read with %v", answer, g.calls)
 		}
+	}
+}
+
+// What planque says of a step that was done is held to the size of any other answer.
+func TestAHandOversAnswerIsHeldToTheSizeOfAnAnswer(t *testing.T) {
+	_, a := handTools(t)
+	a.MaxToolResult = 12
+	got, err := kiff.Collect(context.Background(), a, []run.Requirement{handReq("planque:done")})
+	if err != nil || len(got) != 1 || !strings.HasPrefix(got[0].Text, "The person d") || strings.Contains(got[0].Text, "did the step.") {
+		t.Fatalf("%+v, %v", got, err)
 	}
 }
 

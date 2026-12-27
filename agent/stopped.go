@@ -323,8 +323,8 @@ func (a Agent) stopIn(msgs []model.Message, byName map[string]tool.Tool) *stop {
 				if !ok {
 					continue
 				}
-				notMade := b.IsError && (b.Result == OneAtATime || stoppedText(b.Result))
-				r := tool.Result{Text: b.Result, IsError: b.IsError}
+				res := keptResult(b)
+				r, notMade := res.Result, res.NotMade
 				oc, held := a.resolved[b.CallID]
 				if !held {
 					// Refused on the Card, not failed: the state kept with the message says so.

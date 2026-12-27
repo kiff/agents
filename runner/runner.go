@@ -711,6 +711,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	x.said = saidOf(r)
 	a.Said = func() []string { return slices.Clone(x.said) }
 	a.Checkpoint = x.checkpoint
+	a.Recorded = x.recorded
 	a.Now = rn.now // a card waits run.CardWait from the runner's clock
 	a.Attachments = r.Attachments
 	a.Aside = r.Aside
@@ -813,6 +814,11 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	// agent, nor for a member who may no longer use it (#221).
 	switch {
 	case len(holds) == 0:
+	case r.Resumes > 0 && (x.halted || x.noAccess):
+		// The run was cut off before: it may have collected them already, so
+		// nobody says they weren't sent. A question that lapsed had lapsed
+		// then too, so there nothing was.
+		held = notCollected(holds, ResumeNotCollected)
 	case x.halted:
 		held = notCollected(holds, NotCollected)
 	case x.noAccess:
@@ -839,9 +845,12 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	// Kept on the run across its pauses, so a later pause doesn't forget it.
 	if !x.halted && !x.noAccess && !x.lapsed {
 		x.notAgain = unapproved(r.NotAgain, holds, held)
-		a.Tools = notAgain(a.Tools, x.notAgain)
 	}
 	for _, q := range cards {
+		if q.Event() {
+			held = append(held, waitResult(a, q))
+			continue
+		}
 		held = append(held, CardResult(q))
 	}
 	resumed, err := rn.resumed(ctx, a, r, resumes, x.halted || x.noAccess || x.lapsed)
@@ -849,8 +858,9 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		return x.repause(ctx, recording, r, fmt.Errorf("collecting its crashed turn's calls: %w", err))
 	}
 	held = append(held, resumed...)
+	a.Tools = notAgain(a.Tools, x.notAgain) // once nothing is collected through them any more
 	// A run restarted from its start (the sweep's resume with no acting
-	// turn) has its input on the record from its first start, unless that
+	// turn, and no pause before it) has its input on the record from its first start, unless that
 	// start stopped before it got to recording it.
 	a.Restarted = slices.ContainsFunc(events, func(e session.Event) bool { return e.Run == r.ID && e.Kind == session.OwnerMessage })
 	history, _ := p.history()
@@ -916,6 +926,8 @@ func splitCards(reqs []run.Requirement) (holds, cards, resumes []run.Requirement
 // operation ID: KIFF gives back its first outcome if it went out, and makes it
 // once if it didn't. Any other call is told it was cut off. With stop set (a
 // halted agent, or a member who may no longer use it), nothing is repeated.
+// Nor is a call the owner refused earlier in the run (Run.NotAgain): the run
+// hadn't sent it, so KIFF would take it as a new one.
 func (rn *Runner) resumed(ctx context.Context, a agent.Agent, r run.Run, resumes []run.Requirement, stop bool) ([]agent.ToolResultBody, error) {
 	gateway := map[string]bool{}
 	for _, t := range a.Tools {
@@ -925,6 +937,8 @@ func (rn *Runner) resumed(ctx context.Context, a agent.Agent, r run.Run, resumes
 	var ask []run.Requirement
 	for _, q := range resumes {
 		switch {
+		case refusedBefore(r.NotAgain, q.Tool, q.Input):
+			out = append(out, agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: NotAgain, IsError: true}})
 		case !gateway[q.Tool]:
 			out = append(out, agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: CutOff, IsError: true}})
 		case stop:
@@ -960,7 +974,8 @@ func (rn *Runner) resumed(ctx context.Context, a agent.Agent, r run.Run, resumes
 // stopped before its result was kept.
 const CutOff = "The run stopped before this call's result was kept, and it was restarted. Whether the call took effect is unknown: make it again only if it's still needed and safe to repeat."
 
-// ResumeNotCollected is the result of a crashed turn's call when the agent was
+// ResumeNotCollected is the result of a call that was out when its run was cut
+// off, a crashed turn's or one its person had answered, when the agent was
 // halted, or the member may no longer use it, before the call was checked.
 const ResumeNotCollected = "The run stopped while this call was out, and it wasn't checked before the agent stopped: whether it went out is unknown. Don't repeat it; check first."
 
@@ -996,13 +1011,8 @@ const NoAnswer = "The owner didn't answer this card: that's neither a yes nor a 
 
 // CardResult is a card's answer as the show call's result: what the owner
 // chose, as recorded on the run (run.AnswerCard), with what it means
-// (show.WithMeans), or NoAnswer. For an event's requirement, it is the
-// event's payload as the call's result, or TimedOut when the wait ran out
-// with no event.
+// (show.WithMeans), or NoAnswer.
 func CardResult(q run.Requirement) agent.ToolResultBody {
-	if q.Event() {
-		return waitResult(q)
-	}
 	if q.Answered.IsZero() || len(q.Result) == 0 {
 		return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: NoAnswer}}
 	}
@@ -1020,10 +1030,11 @@ func CardResult(q run.Requirement) agent.ToolResultBody {
 }
 
 // waitResult is an event's requirement as the call's result: the event's
-// payload, said to be the outcome that came later; or, with no event by
+// payload, read as any answer of its tool (agent.Read) and said to be the
+// outcome that came later; or, with no event by
 // the deadline, a timed-out result that says so and names the wait, in
 // JSON the model can act on, never an error.
-func waitResult(q run.Requirement) agent.ToolResultBody {
+func waitResult(a agent.Agent, q run.Requirement) agent.ToolResultBody {
 	event := ""
 	if q.Wait != nil {
 		event = q.Wait.Event
@@ -1032,7 +1043,9 @@ func waitResult(q run.Requirement) agent.ToolResultBody {
 		body, _ := json.Marshal(map[string]any{"timed_out": true, "event": event})
 		return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: "The outcome of this call didn't come in time: no " + event + " event arrived before the wait ran out. Don't assume it happened or didn't; check with a read if one exists, or tell the owner.\n" + string(body)}}
 	}
-	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: "The outcome of this call came later, as the " + event + " event:\n" + string(q.Result)}}
+	came := a.Read(q.Tool, q.Input, tool.Result{Text: string(q.Result)})
+	came.Text = "The outcome of this call came later, as the " + event + " event:\n" + came.Text
+	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: came}
 }
 
 // HeldOutcome is a collected held call's result, opening with what happened
@@ -1222,7 +1235,9 @@ type execution struct {
 	// (stop), so the caller sends them on.
 	unread []int
 	// notAgain are the run's calls the owner didn't approve, this pause's
-	// included: stored on the run when it stops, so they hold for all of it.
+	// included: stored with whatever the run next saves (save), so a step
+	// that takes the place of the pause they were answered in keeps them,
+	// and they hold for all of it.
 	// lapsedNextRun: the lapsed question waited until its schedule's next
 	// run (run.Requirement.UntilNextRun), so the stop says so.
 	lapsedNextRun bool
@@ -1432,7 +1447,8 @@ func (x *execution) save(ctx context.Context, change func(*run.Run) error) (run.
 		return r, run.ErrLeaseLost
 	}
 	// The first skill the run took up rides on whatever this save stores,
-	// once: a run that took one up ends with it whichever way it stops.
+	// once: a run that took one up ends with it whichever way it stops. So do
+	// the calls the owner didn't approve.
 	first := x.tookFirst()
 	return run.Save(ctx, x.rn.Runs, r, x.rn.now(), func(n *run.Run) error {
 		if err := change(n); err != nil {
@@ -1440,6 +1456,9 @@ func (x *execution) save(ctx context.Context, change func(*run.Run) error) (run.
 		}
 		if n.FirstSkill == "" {
 			n.FirstSkill = first
+		}
+		if x.notAgain != nil {
+			n.NotAgain = x.notAgain
 		}
 		return nil
 	})
@@ -1512,6 +1531,16 @@ func (x *execution) checkpoint(ctx context.Context, turn run.Turn, source, regio
 	return err
 }
 
+// recorded stores that the answers the run went on with are on its record
+// (Turn.Recorded), and with them the calls the owner didn't approve (save).
+func (x *execution) recorded(ctx context.Context) error {
+	_, err := x.save(ctx, func(n *run.Run) error {
+		n.Paused.Recorded = true
+		return nil
+	})
+	return err
+}
+
 // ranOn stores where n's turns ran: where the loop says, or where the record
 // says already (a run that went on is seeded with it).
 func ranOn(n *run.Run, source, region string) {
@@ -1552,9 +1581,6 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 			if t := out.Count(); t != nil {
 				n.Tally = t // counted on from the run's start, so it replaces
 			}
-			if x.notAgain != nil {
-				n.NotAgain = x.notAgain
-			}
 			return nil
 		})
 		if err == nil {
@@ -1578,9 +1604,6 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 		n.Refused, n.Declined = n.Refused+out.Refused, n.Declined+out.Declined
 		if t := out.Count(); t != nil {
 			n.Tally = t // counted on from the run's start, so it replaces
-		}
-		if x.notAgain != nil {
-			n.NotAgain = x.notAgain
 		}
 		switch {
 		case runErr != nil:

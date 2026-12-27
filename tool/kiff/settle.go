@@ -55,6 +55,7 @@ func Settle(ctx context.Context, a agent.Agent, q run.Requirement, res tool.Resu
 	if m.Retry == "same_call" || again.Held() {
 		return res, fmt.Errorf("%w: call %s, sent again, is %s", ErrNotFinal, q.CallID, m.State)
 	}
+	again = a.Read(q.Tool, q.Input, again)
 	if again.State == "" || again.State == "forwarded" {
 		again.Text = "KIFF's status lookup proved the first try had no effect, so it was sent once more:\n\n" + again.Text
 	}

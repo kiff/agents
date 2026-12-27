@@ -187,7 +187,7 @@ settings turn it on:
   refuses fails with its reason, as it would without a backup. That holds for a
   run the sweep carries on after its invocation crashed too: where its turns ran
   is stored with each turn that acts, before its calls go out. A run the sweep
-  restarts from its start (it crashed before any turn acted) sends none of its
+  restarts from its start (it crashed before any turn acted or paused) sends none of its
   earlier turns, so its next turn is a new run's first.
 - **What falls back:** the credit refusal (400 `invalid_request_error`, "credit
   balance"), or 500, 502, 503, 504 or 529 once the SDK's retries are spent.
@@ -373,6 +373,9 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   `run.SweptReason`) and its trigger, and nothing about the account, the taf
   or its input. Nothing else ends those runs, so this line is what the
   stuck-run alarm counts.
+- **A run taken up again is logged too.** Each one the sweep carries on gets
+  one Info line, `run restarted`, with the step it goes on from (`acting`,
+  `pause` or `start`), which restart it is and its trigger, and nothing more.
 - **Never twice.** Each gateway call goes with a `kiff_operation_id` of the
   run's own: a hash of the run and the model's call, or of the run and the
   model's own id when it names one (`run.OperationOf`). Before a turn's
@@ -1069,10 +1072,28 @@ the lease lost stops the invocation, since the sweep may have carried the
 run on. Until the sweep reaches it, a stopped run says so (`run.WorkAt`:
 retrying, `run.Stopped`), never "working".
 
-A RUNNING run whose lease ran out before any turn acted (a model turn, a
-look-up) sent nothing: its last safe step is its start. The sweep stores
-it PAUSED on an empty turn, with the same restarts (`run.ResumeWaits`,
-`run.MaxResumes`), and continuing restarts it from its input, what the
+A RUNNING run that went on from a pause, and whose lease ran out before a
+turn acted since, is stored PAUSED on that pause again, with the same restarts:
+its answers are still on the run, KIFF gives each held call's outcome again
+without sending it twice, and what the run did before the pause stays in what
+it reads. What the answers came to is on its record once (`Turn.Recorded`).
+What its person refused is kept as soon as the answers are read
+(`Run.NotAgain`), and a restart sends no such call.
+
+A call that is sent on, after its person's yes or by a restart, is the one that
+went, byte for byte: the turn keeps what each call goes out with where that
+isn't what the model wrote (`Turn.Inputs`), such as a message with the line that
+an AI wrote it. KIFF refuses any other under its operation ID. The model reads
+its own words again.
+
+A run that was cut off and may collect nothing at its restart (its agent was
+halted, or its person lost it) says of each held call that nobody knows whether
+it went (`runner.ResumeNotCollected`), never that it wasn't sent.
+
+A RUNNING run that never paused, and whose lease ran out before any turn
+acted (a model turn, a look-up), sent nothing: its last safe step is its
+start. The sweep stores it PAUSED on an empty turn, with the same restarts
+(`run.ResumeWaits`, `run.MaxResumes`), and continuing restarts it from its input, what the
 owner wrote meanwhile included, its cost and turns counted on from the
 run's (`agent.Continue`, the restart branch). Its input is recorded only
 if its first start never got to recording it. Past 3 restarts, the run
@@ -1092,6 +1113,14 @@ outcome, or makes it once if it never got it; an `unknown` outcome is settled
 once by KIFF's reconcile (`Runner.Settle`). Past 3 restarts, the run ends ERROR
 with `run.NeedsYou`. Its note, `GET …/runs/{run}` and the runs list
 (`?state=retrying|needs_you`) say where it stands (`run.Work`).
+
+Such a restart sends only what its turn was going to send. An act beside a
+look, a call held back after a refusal or its site's last page, and a message
+kept for the run's end are set aside before the turn is stored
+(`Agent.setAside`), and stored with what each got back. So the restart leaves
+them, the message goes once at the run's end, and the record says of each once
+that it wasn't made. A call that takes something out waits for those beside it,
+and stands as kept until it goes: the turn is stored again right before.
 
 ## Requests sent more than once
 

@@ -191,11 +191,17 @@ var unitHint = regexp.MustCompile(`(?i)\b(unix|epoch|(milli)?seconds since)\b`)
 // timeUnits is what a tool's result schema says of its fields that are
 // times: each property's name it marks as one (format unix-time, timestamp
 // or date-time on a number, or a unit in its description), with its unit.
-// The schema comes first; a field it doesn't mark is read by its name.
+// The schema comes first; a field it doesn't mark is read by its name. It's
+// the tool's own, through whatever wraps it (tool.Unwrapper).
 func timeUnits(t tool.Tool) map[string]time.Duration {
 	s, ok := t.(tool.ResultSchemer)
-	if !ok {
-		return nil
+	for !ok {
+		w, wraps := t.(tool.Unwrapper)
+		if !wraps {
+			return nil
+		}
+		t = w.Unwrap()
+		s, ok = t.(tool.ResultSchemer)
 	}
 	raw := s.ResultSchema()
 	if len(raw) == 0 || !bytes.Contains(raw, []byte(`"properties"`)) {
