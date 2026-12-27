@@ -2305,14 +2305,25 @@ func call(ctx context.Context, t tool.Tool, c model.Block, max int) tool.Result 
 	if err != nil {
 		return tool.Result{Text: "the call failed, and whether it took effect is unknown: " + err.Error(), IsError: true}
 	}
-	show := func(s string) string { return s }
-	if t.Gateway() {
+	return asRead(t, c.Tool, c.Input, r, max)
+}
+
+// Read is r, the answer to a call of the agent's tool named name with input, as a run reads it: whatever way it came, at once,
+// after its person's yes, or to a run that was restarted. It comes before any words of ours round the answer.
+func (a Agent) Read(name string, input json.RawMessage, r tool.Result) tool.Result {
+	return asRead(a.tool(name), name, input, r, a.maxToolResult())
+}
+
+// asRead is r with a vendor's times dated, the lists of a look counted, and cut to max bytes, at a whole record where it can be.
+func asRead(t tool.Tool, name string, input json.RawMessage, r tool.Result, max int) tool.Result {
+	show, app := func(s string) string { return s }, t != nil && t.Gateway()
+	if app {
 		// A vendor's times as dates, beside the numbers it gave.
 		units := timeUnits(t)
 		show = func(s string) string { return dated(s, units) }
 	}
 	text := compactJSON(r.Text)
-	if t.Gateway() && !r.IsError && !acts(t, c.Input) && !browserRead(t, c.Tool) {
+	if app && !r.IsError && !acts(t, input) && !browserRead(t, name) {
 		// What an app lists is counted here. A page's links are no list of the app's, and an act's answer stays as it came.
 		text = countLists(text)
 	}
