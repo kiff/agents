@@ -3,6 +3,7 @@ package runner_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"github.com/kiff/agents/runner"
 	"github.com/kiff/agents/server"
 	"github.com/kiff/agents/session"
+	"github.com/kiff/agents/store/memory"
 	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/tool/kiff"
 )
@@ -33,12 +35,17 @@ type mailbox struct {
 	came   []string
 	ended  map[string]any
 	answer map[string]any
-	inFlow chan struct{}
-	gone   chan struct{}
+	// unknown says that nobody can tell whether a call whose answer was lost took effect.
+	unknown bool
+	inFlow  chan struct{}
+	gone    chan struct{}
 }
 
 func (g *mailbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if strings.HasSuffix(r.URL.Path, "/reconcile") { // the call whose answer was lost had no effect
+	if strings.HasSuffix(r.URL.Path, "/reconcile") { // the call whose answer was lost had no effect, or nobody can tell
+		if g.unknown {
+			w.WriteHeader(http.StatusConflict)
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"message": "final no-effect outcome reconciled"})
 		return
 	}
@@ -65,6 +72,7 @@ func (g *mailbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"name": "list_mails", "inputSchema": in, "annotations": map[string]any{"readOnlyHint": true},
 				"outputSchema": map[string]any{"type": "object", "properties": map[string]any{"slot": map[string]any{"type": "integer", "format": "unix-time"}}}},
 			map[string]any{"name": "move_mails", "inputSchema": in},
+			map[string]any{"name": "charge_card", "inputSchema": in},
 		}}
 	case "tools/call":
 		g.mu.Lock()
@@ -323,7 +331,7 @@ func TestWhatWasRefusedIsntSentAgainByARestart(t *testing.T) {
 	archive := `{"to":"Archive"}`
 	both := use("c3", "move_mails", archive)
 	both.Blocks = append(both.Blocks, use("c4", "move_mails", `{"to":"Done"}`).Blocks...)
-	both.Blocks = append(both.Blocks, use("c5", "list_mails", archive).Blocks...) // another tool, with the same words
+	both.Blocks = append(both.Blocks, use("c5", "charge_card", archive).Blocks...) // another tool, with the same words
 	for _, c := range []struct {
 		what    string
 		meets   []string // once Archive is held and refused
@@ -367,6 +375,19 @@ func TestWhatWasRefusedIsntSentAgainByARestart(t *testing.T) {
 			}
 		})
 	}
+}
+
+// made is how many calls of name were made: one repeated by its operation ID is one.
+func (g *mailbox) made(name string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := 0
+	for call := range g.ended {
+		if strings.HasPrefix(call, name) {
+			n++
+		}
+	}
+	return n
 }
 
 // moved is an app's answer to a call that acts.
@@ -421,5 +442,140 @@ func TestARunCutOffAfterAnAnswerGoesOnFromIt(t *testing.T) {
 	}
 	if len(called) != 2 || !strings.Contains(called[1], `"`+agent.OutcomeDone+`"`) {
 		t.Errorf("the record says of it %q", called)
+	}
+}
+
+// A call that was out when its run was cut off, and whose answer the app lost, is told as not known: the restart asks KIFF what
+// became of it, and sends it no second time by itself.
+func TestACallsLostAnswerIsNeverSentAgain(t *testing.T) {
+	f := newFixture(t, use("c1", "move_mails", `{"to":"Later"}`), say("Waiting."), use("c2", "move_mails", `{"to":"Done"}`), say("I don't know whether it moved."))
+	g := &mailbox{meets: []string{"hold", "", "stop", "lost"}, answer: moved, unknown: true}
+	fresh := g.connected(f)
+	r := f.start(server.Start{Input: "tidy up"})
+	f.goes(r.ID)
+	f.answer(r)
+	g.restarts(t, f, fresh, r.ID)
+	var read string
+	reqs := f.model.requests()
+	for _, m := range reqs[len(reqs)-1].Messages {
+		for _, b := range m.Blocks {
+			if b.Kind == model.ToolResult && b.CallID == "c2" {
+				read = b.Result
+			}
+		}
+	}
+	if !strings.Contains(read, "whether it took effect is unknown. Don't repeat it; check first.") {
+		t.Errorf("it read %q", read)
+	}
+	if n := g.asked("Done"); n != 1 {
+		t.Errorf("KIFF was asked for %d such calls, want the one", n)
+	}
+}
+
+// payer is a model that makes the payment its person's last message asks for whenever nothing it reads says that it did, however
+// often it's asked: a run that forgets what it paid pays again. Then it looks at the mails, and answers.
+type payer struct {
+	mu   sync.Mutex
+	call int
+}
+
+func (p *payer) Turn(_ context.Context, req model.Request, _ func(string)) (model.Reply, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	paid, looked := false, false
+	for _, m := range req.Messages {
+		for _, b := range m.Blocks {
+			switch {
+			case b.Kind == model.Text && strings.Contains(b.Text, "Pay Ana"):
+				paid, looked = false, false
+			case b.Kind == model.ToolResult && strings.Contains(b.Result, "Held."):
+				return say("It waits for your yes."), nil
+			case b.Kind == model.ToolUse:
+				paid, looked = paid || b.Tool == "charge_card", looked || b.Tool == "list_mails"
+			}
+		}
+	}
+	p.call++
+	switch id := fmt.Sprintf("p%d", p.call); {
+	case !paid:
+		return use(id, "charge_card", `{"customer":"Ana","amount":12000}`), nil
+	case !looked:
+		return use(id, "list_mails", `{}`), nil
+	default:
+		return say("Ana's 120 euros are paid."), nil
+	}
+}
+
+// cutting is a run store whose process ends as it stores a run that at names, before it's stored or after.
+type cutting struct {
+	*memory.Runs
+	at     func(run.Run) bool
+	after  bool
+	inFlow chan struct{}
+	gone   chan struct{}
+}
+
+func (c *cutting) Put(ctx context.Context, prev, next run.Run) error {
+	if !c.at(next) {
+		return c.Runs.Put(ctx, prev, next)
+	}
+	if c.after {
+		if err := c.Runs.Put(ctx, prev, next); err != nil {
+			return err
+		}
+	}
+	c.inFlow <- struct{}{}
+	<-c.gone
+	return errors.New("the process is gone")
+}
+
+// A payment is made once, wherever its run is cut off: before it goes, between its answer and the keeping of that answer, or after;
+// with nobody asked, or on its person's yes. The next one, that they ask for in a new message, is another.
+func TestAPaymentIsMadeOnceWhereverItsRunIsCutOff(t *testing.T) {
+	stored := func(results int) func(run.Run) bool {
+		return func(r run.Run) bool { return r.Acting != nil && len(r.Acting.Results) == results }
+	}
+	recorded := func(r run.Run) bool { return r.Status == run.Running && r.Paused != nil && r.Paused.Recorded }
+	for _, c := range []struct {
+		what  string
+		held  bool
+		at    func(run.Run) bool
+		after bool
+	}{
+		{"before it goes", false, stored(0), true},
+		{"between its answer and the keeping of it", false, stored(1), false},
+		{"once its answer is kept", false, stored(1), true},
+		{"on a yes, between its answer and the keeping of it", true, recorded, false},
+		{"on a yes, once its answer is kept", true, recorded, true},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			f, g := newFixture(t), &mailbox{answer: moved}
+			if c.held {
+				g.meets = []string{"hold"}
+			}
+			fresh := g.connected(f)
+			p := &payer{}
+			f.r.Builder.Model, fresh.Builder.Model = p, p
+			r := f.start(server.Start{Input: "Pay Ana 120 euros."})
+			if c.held {
+				f.goes(r.ID)
+				f.answer(r)
+			}
+			f.r.Runs = &cutting{Runs: f.runs, at: c.at, after: c.after, inFlow: g.inFlow, gone: g.gone}
+			g.restarts(t, f, fresh, r.ID)
+			if got := f.get(r.ID); got.Status != run.Completed || got.Resumes != 1 {
+				t.Fatalf("restarted, it ended as %+v", got)
+			}
+			if n := g.made("charge_card"); n != 1 {
+				t.Errorf("%d payments, want the one", n)
+			}
+			next := f.start(server.Start{Input: "Pay Ana 120 euros once more.", Session: r.Session})
+			if _, err := fresh.Execute(ctx, "t1", next.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			if n := g.made("charge_card"); n != 2 {
+				t.Errorf("%d payments once they asked for one more, want 2", n)
+			}
+		})
 	}
 }
