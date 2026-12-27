@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiff/agents/agent"
+	"github.com/kiff/agents/run"
 )
 
 // SearchGuides is the most guides a search answer carries: those of the
@@ -63,12 +64,18 @@ const WhichApp = "More than one app here can do this. Which one they use is the 
 var now = time.Now
 
 // guide is entry's guide, or nil when planque has none (or none could be
-// read): a search or request goes on without it.
-func (t *Tool) guide(ctx context.Context, entry string) *Guide {
+// read): a search or request goes on without it. handed says that the chat
+// gets it whole, whatever else is in the answer: planque is then told which
+// chat, and doesn't send it there again when the app is asked for.
+func (t *Tool) guide(ctx context.Context, entry string, handed bool) *Guide {
 	if !pathSafe(entry) {
 		return nil
 	}
-	raw, refused, err := t.do(ctx, http.MethodGet, "/v1/accounts/"+url.PathEscape(t.tenant)+"/catalog/"+url.PathEscape(entry)+"/guide", nil)
+	at := "/v1/accounts/" + url.PathEscape(t.tenant) + "/catalog/" + url.PathEscape(entry) + "/guide"
+	if ref, ok := run.RefFrom(ctx); handed && ok && sessionShape.MatchString(ref.Session) {
+		at += "?session=" + url.QueryEscape(ref.Session)
+	}
+	raw, refused, err := t.do(ctx, http.MethodGet, at, nil)
 	if err != nil || refused != nil {
 		return nil
 	}
@@ -111,7 +118,7 @@ func (t *Tool) withSearchGuides(ctx context.Context, raw []byte, without *search
 			continue
 		}
 		seen[tl.Entry] = true
-		if g := t.guide(ctx, tl.Entry); g != nil {
+		if g := t.guide(ctx, tl.Entry, false); g != nil { // it may not fit
 			guides = append(guides, g)
 		}
 	}

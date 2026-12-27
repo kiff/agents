@@ -159,7 +159,8 @@ func (t *Tool) Spec() model.ToolSpec {
 			"\"sends\" (a message or email leaves), \"writes\" (it changes a record), \"none_until_approved\" (a draft), \"records_money\" or \"moves_money\" (these also need amount),\"shape\":\"single\"}]}. " +
 			"A send, or a draft email or reply, also carries \"resource\":{\"arg\":<its thread or recipient argument>,\"noun\":<what that is, one word>,\"outside\":true}: it can reach people outside the owner's company once sent. " +
 			"A draft that stays inside, never a message (a draft invoice, a draft page), carries \"resource\":{\"arg\":<the record's argument>,\"noun\":<one word>,\"outside\":false}: a draft that doesn't say is counted as reaching outside. " +
-			"Say each tool's effect as it is: the owner reads it. A refusal from planque says what the request lacks: fix the request and ask again; " +
+			"Say each tool's effect as it is: the owner reads it. A refusal from planque says what the request lacks: change that, keep the rest as it was, and ask again; " +
+			"where you can't get past one, tell the owner what doesn't work yet and what they can do now, never how the request was written; " +
 			"never tell the owner their sign-in failed when the connection is listed. " +
 			"search carries the guides of its first three apps, as far as they fit, and names the rest (guides_left); guide {entry} reads one app's guide (an app further down a search, or one the owner named) before you offer it, as data; nothing is connected. " +
 			"events {entry} lists an app's events, what can wake a taf, before connecting (the entry from search); events {grant} once connected. " +
@@ -172,7 +173,8 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"api":{"type":"object","description":"a REST vendor reached by its key: describe it first (describe), then request it, instead of server, with the job's operations as tools","properties":{` +
 			`"url":{"type":"string","description":"the vendor's OpenAPI description, JSON or YAML"},"base":{"type":"string","description":"the URL its operations' paths start from"},` +
 			`"auth":{"type":"object","properties":{"in":{"type":"string","enum":["header","query"]},"name":{"type":"string"},` +
-			`"prefix":{"type":"string","description":"what goes before the key in the header, with its space, as the vendor's description names it (\"Bearer \", \"ShippoToken \"); none when the key goes alone"}},"required":["in","name"]}},"required":["url","base","auth"]},` +
+			`"prefix":{"type":"string","description":"what goes before the key in the header, with its space, as the vendor's description names it (\"Bearer \", \"ShippoToken \"); none when the key goes alone"}},"required":["in","name"]},` +
+			`"guide":{"type":"string","description":"the mark of the app's guide, where planque gave one (request)"}},"required":["url","base","auth"]},` +
 			`"name":{"type":"string","description":"a short name for a new taf's KIFF agent, from the taf's name (request); the answer's agent is its id"},` +
 			`"agent":{"type":"string","description":"the taf's KIFF agent id, already made (request; grants, where none lists every connection you asked for); not with name"},` +
 			`"taf_name":{"type":"string","description":"the taf's name as the owner will read it, on one line (request): the approval names the taf by it"},` +
@@ -445,7 +447,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			made.Grant.Agent, made.Grant.Next = agent, nextStep(grantOf(raw))
 			b, _ := json.Marshal(made.Grant)
 			// The app's guide comes with its connection, as data, so it's read before the tools are picked.
-			if g := t.guide(ctx, in.Entry); g != nil {
+			if g := t.guide(ctx, in.Entry, true); g != nil {
 				var out map[string]any
 				if json.Unmarshal(b, &out) == nil {
 					out["guide"] = g
@@ -509,7 +511,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			ask["new_sign_in"] = true
 		}
 		body, _ := json.Marshal(forWhom(ctx, withSession(ctx, ask)))
-		res, err := t.grant(ctx, http.MethodPost, path, body)
+		res, err := t.setTools(ctx, path, body, tools)
 		if err != nil || res.IsError {
 			return res, err
 		}
@@ -529,7 +531,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			// A big API (hundreds of operations) is described by words from the job: at most 50, best first.
 			ask["q"] = q
 		}
-		body, _ := json.Marshal(ask)
+		body, _ := json.Marshal(withSession(ctx, ask)) // the app's guide comes with them, and isn't sent to this chat again
 		raw, refused, err := t.do(ctx, http.MethodPost, "/v1/accounts/"+url.PathEscape(t.tenant)+"/api/operations", body)
 		if err != nil || refused != nil {
 			return deref(refused), err
@@ -584,7 +586,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		if !pathSafe(in.Entry) {
 			return tool.Result{Text: "guide needs entry, a catalog entry as search gives it, such as connector:composio:gmail", IsError: true}, nil
 		}
-		g := t.guide(ctx, in.Entry)
+		g := t.guide(ctx, in.Entry, true)
 		if g == nil {
 			b, _ := json.Marshal(map[string]any{"entry": in.Entry, "guide": nil, "note": NoGuide})
 			return tool.Result{Text: string(b)}, nil
@@ -652,7 +654,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				ask["profile"] = in.Profile
 			}
 			body, _ := json.Marshal(ask)
-			return t.grant(ctx, http.MethodPost, at+"/tools", body)
+			return t.setTools(ctx, at+"/tools", body, in.Tools)
 		}
 		return t.grant(ctx, http.MethodGet, at, nil)
 	}
@@ -1102,6 +1104,20 @@ func (t *Tool) grant(ctx context.Context, method, path string, body []byte) (too
 	return tool.Result{Text: string(b)}, nil
 }
 
+// refusedAs is how a request that planque refuses for what's in it begins, before planque's words.
+var refusedAs = fmt.Sprintf(answered, http.StatusBadRequest, "")
+
+// setTools posts a request with a taf's tools. Refused for what's in it, it comes back with the tools as they were sent:
+// planque names all that's wrong with them at once, so the rest is right as it stands, and written anew from memory it
+// came back wrong.
+func (t *Tool) setTools(ctx context.Context, path string, body []byte, tools json.RawMessage) (tool.Result, error) {
+	res, err := t.grant(ctx, http.MethodPost, path, body)
+	if err == nil && res.IsError && string(tools) != "[]" && strings.HasPrefix(res.Text, refusedAs) {
+		res.Text += "\nYour tools, as you sent them. Change only what's named above, and send the rest as it stands here: " + string(tools) + "\n"
+	}
+	return res, err
+}
+
 // managed is whether a connection is through planque's managed connector, whose sign-in is used again before its tools are set.
 func (t *Tool) managed(ctx context.Context, grant string) bool {
 	raw, refused, err := t.do(ctx, http.MethodGet, "/v1/accounts/"+url.PathEscape(t.tenant)+"/grants/"+url.PathEscape(grant), nil)
@@ -1133,12 +1149,12 @@ func (t *Tool) reuseManaged(ctx context.Context, reuse, agent, name string, tool
 		set["profile"] = prof
 	}
 	body, _ = json.Marshal(set)
-	res, err = t.grant(ctx, http.MethodPost, grants+"/"+url.PathEscape(g.ID)+"/tools", body)
+	res, err = t.setTools(ctx, grants+"/"+url.PathEscape(g.ID)+"/tools", body, tools)
 	if err != nil {
 		return res, err
 	}
 	if res.IsError {
-		res.Text = "The sign-in is on the taf's connection " + g.ID + ", for agent " + agent + ", and its tools aren't set: " + res.Text + " Set them with tools {grant: \"" + g.ID + "\", tools}; don't request it again."
+		res.Text = "The sign-in is on the taf's connection " + g.ID + ", for agent " + agent + ", and its tools aren't set: " + strings.TrimSpace(res.Text) + " Set them with tools {grant: \"" + g.ID + "\", tools}; don't request it again."
 		return res, nil
 	}
 	if json.Unmarshal([]byte(res.Text), &g) == nil {
@@ -1313,6 +1329,9 @@ func deref(r *tool.Result) tool.Result {
 	return *r
 }
 
+// answered is planque's refusal as the model reads it: the status and planque's words.
+const answered = "planque answered %d: %s"
+
 // do calls planque with the agent's key. A refusal comes back as a result
 // the model can read; err is for planque not answering.
 func (t *Tool) do(ctx context.Context, method, path string, body []byte) ([]byte, *tool.Result, error) {
@@ -1354,7 +1373,7 @@ func (t *Tool) doBounded(ctx context.Context, method, path string, body []byte, 
 		if e.Error == "" {
 			e.Error = http.StatusText(resp.StatusCode)
 		}
-		r := &tool.Result{Text: fmt.Sprintf("planque answered %d: %s", resp.StatusCode, e.Error), IsError: true, Asked: true}
+		r := &tool.Result{Text: fmt.Sprintf(answered, resp.StatusCode, e.Error), IsError: true, Asked: true}
 		// planque's own code for the refusal, which it sets only itself:
 		// passed on in a code's shape, or not at all.
 		if tool.IsCode(e.Code) {

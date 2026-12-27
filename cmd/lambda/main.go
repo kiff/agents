@@ -369,6 +369,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	// A question in a run a schedule started waits until that schedule's
 	// next firing (the owner's 8b), read from the store as it is now.
 	rn.NextFiring = nextFiring(scheduleStore)
+	rn.Timetable = timetable(scheduleStore, log)
 	schedules := &schedule.Service{
 		Store: scheduleStore,
 		// A check that couldn't be used says why, in one line (schedule.CheckReason).

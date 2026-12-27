@@ -567,6 +567,46 @@ func TestAScheduledRunKnowsItsPersonsClock(t *testing.T) {
 	}
 }
 
+// A taf's hours are its schedules', told at every run, whoever started it: one asked "when do you work?" in its chat says the
+// hour that stands now. Moved while a run waits, the run goes on told the new one as what stands now. What it was first sent stays as it was.
+func TestARunIsToldItsAgentsHoursAsTheyAreNow(t *testing.T) {
+	f := newFixture(t, say("Mondays at nine."))
+	hours := "Your own timetable: nine."
+	f.r.Timetable = func(_ context.Context, tenant, agent string, now time.Time) string {
+		if tenant != "t1" || agent != "rae" || !now.Equal(f.clock.now()) {
+			t.Errorf("asked for %s of %s at %s", agent, tenant, now)
+		}
+		return hours
+	}
+	asked := f.start(server.Start{Input: "when do you work?"})
+	if _, err := f.r.Execute(ctx, "t1", asked.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	msgs := f.model.requests()[0].Messages
+	if blocks := msgs[len(msgs)-1].Blocks; blocks[len(blocks)-2].Text != runner.Today(f.clock.now(), "")+" "+hours {
+		t.Fatalf("the run read %+v", blocks)
+	}
+	f.model.add(use("c1", "stripe_refund", `{"order":42}`), say("Waiting for approval."))
+	r := f.start(server.Start{Input: "refund order 42", Trigger: run.BySchedule, Source: "morning"})
+	f.pause(r)
+	f.clock.add(3 * time.Minute)
+	hours = "Your own timetable: eight."
+	f.answer(r)
+	f.r.Collect = func(context.Context, agent.Agent, []run.Requirement) ([]agent.ToolResultBody, error) {
+		return []agent.ToolResultBody{{CallID: "c1", Tool: "stripe_refund", Result: tool.Result{Text: "refunded", State: "allowed"}}}, nil
+	}
+	f.model.add(say("Refunded order 42."))
+	if got, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed {
+		t.Fatalf("continued: %+v, %v", got, err)
+	}
+	reqs := f.model.requests()
+	msgs = reqs[len(reqs)-1].Messages
+	last := msgs[len(msgs)-1].Blocks
+	if got, want := last[len(last)-1].Text, runner.SinceNote+"\n\n"+runner.Today(f.clock.now(), "")+" "+hours; got != want {
+		t.Fatalf("the run that went on read %q, want %q", got, want)
+	}
+}
+
 // Their day can be another than UTC's, and a zone that isn't one adds nothing.
 func TestTodaySaysThePersonsOwnDay(t *testing.T) {
 	at := time.Date(2026, 12, 24, 23, 30, 0, 0, time.UTC)

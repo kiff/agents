@@ -144,11 +144,13 @@ func isLoopCard(component json.RawMessage) bool {
 	return json.Unmarshal(component, &c) == nil && strings.HasPrefix(c.ID, LoopCard) && len(c.Loop) > 0
 }
 
-// isReply reports whether component is a taf's question (show.AskOwner), by
-// the type the show tool recorded on it.
-func isReply(component json.RawMessage) bool {
+// cardType is the type of the card in component, as the show tool recorded it or its call sent it; "" where it isn't one.
+func cardType(component json.RawMessage) string {
 	var c struct {
 		Type string `json:"type"`
 	}
-	return json.Unmarshal(component, &c) == nil && c.Type == show.AskOwner
+	if json.Unmarshal(component, &c) != nil {
+		return ""
+	}
+	return c.Type
 }

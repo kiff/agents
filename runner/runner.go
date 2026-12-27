@@ -165,6 +165,10 @@ type Runner struct {
 	// until then rather than run.ReplyWait (the owner's 8b: the job says how
 	// long it waits, not a fixed 24 hours). Nil, or the zero time: ReplyWait.
 	NextFiring func(ctx context.Context, tenant, agent, schedule string, after time.Time) time.Time
+	// Timetable, when set, is what an agent is told of its own hours
+	// (schedule.Timetable), read at each run beside today's date, whatever
+	// started it: "" when it has none, or when they couldn't be read.
+	Timetable func(ctx context.Context, tenant, agent string, now time.Time) string
 	// Log, when set, gets one line per run that starts: where its start
 	// went, step by step, in milliseconds, and whether it was this
 	// process's first (cold). Never an id, an input or a word.
@@ -777,7 +781,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		}
 		history, _ := p.history()
 		a.HistoryPrev = p.prevEnd(history)
-		a.Preface = p.preface(loop, a.Tools, rn.now(), r.Zone)
+		a.Preface = p.preface(loop, a.Tools, rn.today(loop, r))
 		// From the run's creation to its first model turn: the claim, the
 		// build, the session's read and any cold start, on that turn's Usage,
 		// with where it went step by step (its spans), logged too.
@@ -852,7 +856,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	history, _ := p.history()
 	a.HistoryPrev = p.prevEnd(history)
 	a.Source = sourceOf(r)
-	a.Preface = p.preface(loop, a.Tools, rn.now(), r.Zone)
+	a.Preface = p.preface(loop, a.Tools, rn.today(loop, r))
 	if r.Paused != nil && len(r.Paused.Preface) > 0 {
 		// The preface the run first sent, as it was: a state note that
 		// appeared since, or a new minute in the date, would otherwise change

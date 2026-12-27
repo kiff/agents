@@ -550,10 +550,10 @@ func state(ctx context.Context, tools []tool.Tool, shown []json.RawMessage) stri
 
 // preface is what goes before the run's input, in the same message: what
 // leads the conversation when there is none, where things stand, the kept
-// reads, and today's date, which a run otherwise never has (kiff/tafs#476:
+// reads, and today's line, its date first, which a run otherwise never has (kiff/tafs#476:
 // "I couldn't read today's date"). It is never recorded: each run makes its
 // own.
-func (p past) preface(ctx context.Context, tools []tool.Tool, now time.Time, zone string) []model.Block {
+func (p past) preface(ctx context.Context, tools []tool.Tool, today string) []model.Block {
 	_, out := p.history()
 	if p.did != "" {
 		out = append(out, model.Block{Kind: model.Text, Text: p.did})
@@ -561,7 +561,20 @@ func (p past) preface(ctx context.Context, tools []tool.Tool, now time.Time, zon
 	if s := state(ctx, tools, p.shown); s != "" {
 		out = append(out, model.Block{Kind: model.Text, Text: s})
 	}
-	return append(out, model.Block{Kind: model.Text, Text: Today(now, zone)})
+	return append(out, model.Block{Kind: model.Text, Text: today})
+}
+
+// today is a run's date line, and the agent's own hours after it: one line, so a run that goes on after a wait reads the
+// hours as they are then under SinceNote, with the date, and never the ones it began with under GoneNote.
+func (rn *Runner) today(ctx context.Context, r run.Run) string {
+	now := rn.now()
+	line := Today(now, r.Zone)
+	if rn.Timetable != nil {
+		if hours := rn.Timetable(ctx, r.Tenant, r.Agent, now); hours != "" {
+			line += " " + hours
+		}
+	}
+	return line
 }
 
 // SinceNote opens what changed after a continued run's preface was first

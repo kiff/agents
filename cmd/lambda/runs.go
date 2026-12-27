@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -602,6 +603,20 @@ func nextFiring(store schedule.Schedules) func(ctx context.Context, tenant, agen
 			return time.Time{}
 		}
 		return s.Next(after)
+	}
+}
+
+// timetable is what an agent is told of its own hours, for
+// runner.Runner.Timetable: from the store as it is now. Hours that couldn't
+// be read are logged and nothing is said of them, never that there are none.
+func timetable(store schedule.Schedules, log *slog.Logger) func(ctx context.Context, tenant, agent string, now time.Time) string {
+	return func(ctx context.Context, tenant, agent string, now time.Time) string {
+		all, err := store.List(ctx, tenant)
+		if err != nil {
+			log.WarnContext(ctx, "reading an agent's own hours", "tenant", tenant, "agent", agent, logsafe.Attr(err))
+			return ""
+		}
+		return schedule.Timetable(all, agent, now)
 	}
 }
 
