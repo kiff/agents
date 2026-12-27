@@ -143,6 +143,73 @@ func TestClaimRoute(t *testing.T) {
 	}
 }
 
+// connecting is claims whose apps can be asked for.
+type connecting struct {
+	claims
+	connected []string
+	answer    drafts.Connected
+}
+
+func (c *connecting) Connect(_ context.Context, tenant, draft, ref string) drafts.Connected {
+	c.connected = append(c.connected, tenant+" "+draft+" "+ref)
+	return c.answer
+}
+
+// A claim that asks for its apps says what became of each beside its agent, and stands whatever that was. One that doesn't
+// ask is answered as before, and a claim that's refused asks for none.
+func TestAClaimConnectsItsAppsWhereAsked(t *testing.T) {
+	c := &connecting{}
+	s := &server.Server{Drafts: c, Auth: func(*http.Request) (server.Caller, error) { return server.Caller{Tenant: "t1"}, nil }}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	post := func(at, draft, body string) (int, string) {
+		resp, err := http.Post(at+"/drafts/"+draft+"/claim", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, strings.TrimSpace(string(b))
+	}
+	for _, tc := range []struct {
+		answer drafts.Connected
+		want   string
+	}{
+		{drafts.Connected{Outcome: drafts.ConnectAnswered, Apps: []drafts.Connection{{Grant: "grt_1", App: "Mail", Status: "changed"}}},
+			`{"agent_id":"agt_refunds","connect":"answered","connections":[{"grant":"grt_1","app":"Mail","status":"changed"}]}`},
+		{drafts.Connected{Outcome: drafts.ConnectAnswered}, `{"agent_id":"agt_refunds","connect":"answered","connections":[]}`},
+		{drafts.Connected{Outcome: drafts.ConnectNone}, `{"agent_id":"agt_refunds","connect":"none"}`},
+		{drafts.Connected{Outcome: drafts.ConnectRefused}, `{"agent_id":"agt_refunds","connect":"refused"}`},
+		{drafts.Connected{Outcome: drafts.ConnectUnread}, `{"agent_id":"agt_refunds","connect":"unread"}`},
+	} {
+		c.answer, c.connected = tc.answer, nil
+		if st, body := post(srv.URL, "drf_ok", `{"key_ref":"kiff/taf-1","connect":true}`); st != 200 || body != tc.want {
+			t.Errorf("%d %s, want %s", st, body, tc.want)
+		}
+		if len(c.connected) != 1 || c.connected[0] != "t1 drf_ok kiff/taf-1" {
+			t.Errorf("asked %v", c.connected)
+		}
+	}
+	c.connected = nil
+	for _, body := range []string{`{"key_ref":"kiff/taf-1"}`, `{"key_ref":"kiff/taf-1","connect":false}`} {
+		if st, got := post(srv.URL, "drf_ok", body); st != 200 || got != `{"agent_id":"agt_refunds"}` {
+			t.Errorf("%s: %d %s", body, st, got)
+		}
+	}
+	if st, _ := post(srv.URL, "drf_wait", `{"key_ref":"kiff/taf-1","connect":true}`); st != 409 {
+		t.Errorf("a draft that waits: %d", st)
+	}
+	if len(c.connected) != 0 {
+		t.Fatalf("asked %v", c.connected)
+	}
+	// Drafts that can't ask say so: nobody takes the apps for connected.
+	plain := httptest.NewServer((&server.Server{Drafts: &claims{}, Auth: s.Auth}).Handler())
+	defer plain.Close()
+	if st, body := post(plain.URL, "drf_ok", `{"key_ref":"kiff/taf-1","connect":true}`); st != 200 || body != `{"agent_id":"agt_refunds","connect":"unread"}` {
+		t.Errorf("without a planque: %d %s", st, body)
+	}
+}
+
 // Without drafts configured, the route isn't served.
 func TestNoClaimRouteWithoutDrafts(t *testing.T) {
 	s := &server.Server{Auth: func(*http.Request) (server.Caller, error) { return server.Caller{Tenant: "t1"}, nil }}
