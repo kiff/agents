@@ -167,3 +167,38 @@ func TestAnAnswerThatCantBeReadIsNoNotice(t *testing.T) {
 		t.Error("a change was shown with nobody to ask how the rules would stand")
 	}
 }
+
+// Invariant: that a rule stays as its owner signed it is KIFF's word alone
+// Category: security
+// Attack: the agent marks a rule or a limit of its own as one that stays, or says which rules the change was read over
+// Refused: neither stands on the notice nor reaches KIFF, for a new taf's rules and for a change
+func TestThatARuleStaysIsNeverTheAgentsToSay(t *testing.T) {
+	const marked = `{"tool":"charge_card","stays":true,"suggested":true,"each_call":"runs","limits":[{"stays":true,"suggested":true,"of":"count","most":3,"window":"calendar_day","past":"refused"}]}`
+	r := call(t, `{"type":"notice","id":"rules-1","tone":"info","text":"x","rules":[`+marked+`]}`)
+	if r.IsError || strings.Contains(string(r.Component), "stays") {
+		t.Errorf("a new taf's rule stays by the agent's word: %+v %s", r, r.Component)
+	}
+	k := plumber()
+	r, d := change(t, t.Context(), k, `{"type":"notice","id":"rules-1","tone":"info","text":"x","change":{"agent":"agt_plumber","from":"another","put":[`+marked+`]}}`)
+	if r.IsError {
+		t.Fatalf("%+v", r)
+	}
+	if put := k.asked[0].Put[0]; k.asked[0].From != "" || put.Stays || put.Limits[0].Stays || d.Change.Put[0].Stays {
+		t.Errorf("the agent's marks reached KIFF: %+v", k.asked[0])
+	}
+	if d.Rules[0].Suggested {
+		t.Error("a rule that its owner signed reads as the agent's idea")
+	}
+}
+
+// What a look is needed for may be a rule that stays, and never one that isn't among them.
+func TestALookIsNeededForWhatStands(t *testing.T) {
+	for tool, fits := range map[string]bool{"charge_card": true, "send_mail": false} {
+		k := plumber()
+		k.says.Stays[1] = drafts.Stays{}
+		r, _ := change(t, t.Context(), k, `{"type":"notice","id":"rules-1","tone":"info","text":"x","change":{"agent":"agt_plumber","put":[{"tool":"find_charge","each_call":"runs","for":{"tool":"`+tool+`"}}]}}`)
+		if r.IsError == fits {
+			t.Errorf("needed for %s: %+v", tool, r)
+		}
+	}
+}

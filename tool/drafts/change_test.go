@@ -162,3 +162,30 @@ func TestAChangeGoesFromItsNoticeToItsDraft(t *testing.T) {
 		t.Errorf("KIFF was asked for %s and then for %s", asked, drafted)
 	}
 }
+
+// KIFF is told of each tool the taf has, by both names, whether the change says it or not, and of none that its taf can't call any more.
+func TestKIFFIsToldEveryToolOfTheTaf(t *testing.T) {
+	grants := lists{all: append([]tool.GrantTools{{ID: "grt_Z9zzz", Vendor: "Sheets", Title: "Sheets", Status: "revoked", Names: []string{"add_row_z9zz"},
+		Tools: []tool.GrantTool{{Tool: "add_row", Name: "add_row_z9zz"}}}}, stripe.all...)}
+	tl, sent := kiffSays(t, grants, 200, `{"rules":[],"from":"before","stays":[]}`)
+	if _, err := tl.Preview(context.Background(), json.RawMessage(`{"agent":"refunds","away":[{"tool":"read_charge"}]}`), false); err != nil {
+		t.Fatal(err)
+	}
+	if got := string((*sent)[0]["actions"]); !strings.Contains(got, `"tool":"refund_charge"`) || !strings.Contains(got, `"tool":"read_charge"`) || strings.Contains(got, "add_row") {
+		t.Errorf("KIFF was told of %s", got)
+	}
+}
+
+// A page tool that asks because its owner signed it so is no slip of the agent's beside a purchase that a change lets run.
+func TestWhatStaysNeedsNoWordsOfTheirs(t *testing.T) {
+	const buys = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"asks"}]}`
+	shop := lists{all: []tool.GrantTools{{ID: "grt_cccc1", Vendor: "Browser", Title: "Browser", Status: "connected", Names: []string{"browse_open_cccc", "browse_pay_cccc"},
+		Tools: []tool.GrantTool{{Tool: "browse_open", Name: "browse_open_cccc"}, {Tool: "browse_pay", Name: "browse_pay_cccc"}}}}}
+	for stays, fits := range map[string]bool{`,"stays":true`: true, ``: false} {
+		tl, sent := kiffSays(t, shop, 201, revised)
+		r, err := tl.Call(changed(`{"agent":"refunds","from":"before","put":[`+buys+`]}`, `[{"tool":"browse_open","each_call":"asks"`+stays+`},`+buys+`]`), json.RawMessage(submitNotice))
+		if err != nil || r.IsError == fits || (len(*sent) == 1) != fits {
+			t.Errorf("%q: %+v %v", stays, r, err)
+		}
+	}
+}
