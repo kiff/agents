@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -43,7 +44,7 @@ func tafRuns(cloud *client, taf string) func(context.Context) ([]selfRun, error)
 		}
 		return []byte(a.Raw), a.Err()
 	}
-	answered := map[string]string{} // by the run's session, so that each is read once
+	answered := map[string]string{} // by the run's session, so that a run's end is read once
 	return func(ctx context.Context) ([]selfRun, error) {
 		raw, err := read(ctx, "/runs")
 		if err != nil {
@@ -55,22 +56,32 @@ func tafRuns(cloud *client, taf string) func(context.Context) ([]selfRun, error)
 		if err := json.Unmarshal(raw, &got); err != nil {
 			return nil, err
 		}
-		for i, r := range got.Runs {
-			if r.Status == "COMPLETED" && answered[r.Session] == "" {
-				if raw, err = read(ctx, "/conversation/"+url.PathEscape(r.Session)); err != nil {
-					return nil, err
-				}
-				th, err := threadOf(raw)
-				if err != nil {
-					return nil, err
-				}
-				for j, l := range th.Said {
-					if l.From != "owner" {
-						answered[r.Session] = th.At[j]
-					}
+		if slices.ContainsFunc(got.Runs, func(r selfRun) bool { return r.Status == "COMPLETED" && answered[r.Session] == "" }) {
+			// The whole chat: a job's run is in it, and has no chat of its own to ask for.
+			if raw, err = read(ctx, "/conversation"); err != nil {
+				return nil, err
+			}
+			var chat struct {
+				Messages []struct {
+					Session string `json:"session"`
+					At      string `json:"at"`
+					From    string `json:"from"`
+					Text    string `json:"text"`
+				} `json:"messages"`
+			}
+			if err := json.Unmarshal(raw, &chat); err != nil {
+				return nil, fmt.Errorf("the taf's chat: %w", err)
+			}
+			for _, m := range chat.Messages {
+				if m.From != "owner" && strings.TrimSpace(m.Text) != "" {
+					answered[m.Session] = m.At
 				}
 			}
-			got.Runs[i].Answered = answered[r.Session]
+		}
+		for i, r := range got.Runs {
+			if r.Status == "COMPLETED" {
+				got.Runs[i].Answered = answered[r.Session]
+			}
 		}
 		return got.Runs, nil
 	}
