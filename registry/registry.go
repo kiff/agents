@@ -172,10 +172,11 @@ type Definition struct {
 
 // The notes a store writes itself, in the words the owner reads in the
 // version list: the definition an agent had before it had versions, and a
-// Put on a versioned agent (an upgrade replaces its rules as a whole).
+// Put on a versioned agent. A store can't tell what a Put changed (most only
+// bring new instructions of ours), so its note names nothing that changed.
 const (
 	NoteFirst = "As it was set up"
-	NotePut   = "Its rules were updated"
+	NotePut   = "It was updated"
 )
 
 // Version is one stored version of an agent (kiff/tafs#107): its
