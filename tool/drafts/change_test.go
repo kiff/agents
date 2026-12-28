@@ -190,3 +190,18 @@ func TestWhatStaysNeedsNoWordsOfTheirs(t *testing.T) {
 		}
 	}
 }
+
+// A new address may be all that a change says: KIFF hears that one was given at the draft as it did at the notice, and never which.
+func TestAnAddressAloneIsAChange(t *testing.T) {
+	tl, sent := kiffSays(t, stripe, 201, revised)
+	ctx := tool.WithNotice(context.Background(), func(context.Context) (tool.Notice, error) {
+		return tool.Notice{ID: "rules-1", Change: json.RawMessage(`{"agent":"refunds","from":"before"}`), Rules: []json.RawMessage{json.RawMessage(`{"tool":"refund_charge","each_call":"runs","stays":true}`)}, Delivers: true}, nil
+	})
+	r, err := tl.Call(ctx, json.RawMessage(submitNotice))
+	if err != nil || r.IsError || len(*sent) != 1 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if got := (*sent)[0]; string(got["delivers"]) != "true" || string(got["change"]) != `{"from":"before"}` || got["deliver_to"] != nil {
+		t.Errorf("KIFF was asked for %v", got)
+	}
+}

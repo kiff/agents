@@ -202,3 +202,23 @@ func TestALookIsNeededForWhatStands(t *testing.T) {
 		}
 	}
 }
+
+// A total that counted several tools is to count its own alone: that's said by an empty list, and one left out says nothing of it.
+func TestATotalIsToCountItsOwnToolAlone(t *testing.T) {
+	for said, want := range map[string]string{`"with":[],`: `"with":[]`, ``: ``} {
+		k := plumber()
+		r, _ := change(t, tool.WithGave(t.Context(), func() string { return "ask me past 100 euros" }), k, strings.Replace(askPast100, `{"asked":"ask me past 100 euros",`, `{`+said+`"asked":"ask me past 100 euros",`, 1))
+		if r.IsError {
+			t.Fatalf("%q: %+v", said, r)
+		}
+		var kept struct {
+			Change json.RawMessage `json:"change"`
+		}
+		if err := json.Unmarshal(r.Component, &kept); err != nil || len(k.asked) != 1 {
+			t.Fatal(err)
+		}
+		if got := k.asked[0].Put[0].Limits[0].With; (got != nil) != (want != "") || strings.Contains(string(kept.Change), `"with"`) != (want != "") {
+			t.Errorf("%q: KIFF was asked with %v, and the notice keeps %s", said, got, kept.Change)
+		}
+	}
+}

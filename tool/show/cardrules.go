@@ -280,6 +280,9 @@ func (l *Limit) check(at string, r Rule, rules []Rule, change, buys bool, code s
 	if len([]rune(l.Asked)) > maxQuote {
 		f.add(at, fmt.Sprintf("asked is the few words of the owner's this limit is from, at most %d characters", maxQuote))
 	}
+	if len(l.With) == 0 && !change {
+		l.With = nil // a new taf's rule has nobody to leave out
+	}
 	if len(l.With) > 0 && l.Window == eachCall {
 		f.add(at, "with is for a total over a time that several tools share; each is one call of one tool")
 	}

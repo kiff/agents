@@ -116,7 +116,7 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		if c.Agent != agent {
 			return refuse("notice %q is a change to agent %q, and this submits for %q.", id, c.Agent, agent)
 		}
-		ask = c.ask(grants)
+		ask = c.ask(grants, n.Delivers)
 	} else if conns = t.connections(ctx, agent, covered); len(conns.named) > 0 {
 		ask["connections"] = conns.named
 	}

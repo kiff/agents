@@ -45,7 +45,8 @@ func readChange(raw json.RawMessage) (c changed, err error) {
 }
 
 // ask is what KIFF is asked: the change, and each tool that grants give the taf, by the name the notice has for it and by KIFF's.
-func (c changed) ask(grants []tool.GrantTools) map[string]any {
+// delivers says that its owner gave an address, and never which: it may be all that changes.
+func (c changed) ask(grants []tool.GrantTools, delivers bool) map[string]any {
 	change := map[string]any{}
 	if c.From != "" {
 		change["from"] = c.From
@@ -56,7 +57,11 @@ func (c changed) ask(grants []tool.GrantTools) map[string]any {
 	if len(c.Away) > 0 {
 		change["away"] = c.Away
 	}
-	return map[string]any{"agent_id": c.Agent, "change": change, "actions": everyAction(c.said, grants)}
+	ask := map[string]any{"agent_id": c.Agent, "change": change, "actions": everyAction(c.said, grants)}
+	if delivers {
+		ask["delivers"] = true
+	}
+	return ask
 }
 
 // Preview asks KIFF how the taf's rules would stand with change, for its notice (show.Previewer).
@@ -69,11 +74,7 @@ func (t *Tool) Preview(ctx context.Context, change json.RawMessage, delivers boo
 	if no != "" {
 		return drafts.Preview{}, drafts.Refused("Not shown: " + no)
 	}
-	ask := c.ask(grants)
-	if delivers {
-		ask["delivers"] = true
-	}
-	body, _ := json.Marshal(ask)
+	body, _ := json.Marshal(c.ask(grants, delivers))
 	p, err := t.svc.KIFF.Preview(ctx, t.key, body)
 	if ke := (*kiffapi.Error)(nil); errors.As(err, &ke) && ke.Status < http.StatusInternalServerError {
 		return drafts.Preview{}, drafts.Refused(refusedChange(ke, c.Agent))
