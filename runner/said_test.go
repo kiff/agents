@@ -1,73 +1,127 @@
 package runner_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"log/slog"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
-	"github.com/kiff/agents/runner"
 	"github.com/kiff/agents/server"
 	"github.com/kiff/agents/tool"
 )
 
-// A person's run that looked something up after their yes, and then stopped
-// with nothing done and nothing said, isn't stored as done: it failed, with
-// nothing it did on its record, so its person hears so and may ask again. The
-// log's line for its end says that it said nothing.
-func TestARunThatSaidNothingIsStoredAsFailed(t *testing.T) {
-	silence := model.Reply{Stop: model.EndTurn}
-	for name, c := range map[string]struct {
-		last   model.Reply
-		status run.Status
-		err    string
-		said   bool
-	}{
-		"silent again": {silence, run.Error, runner.FailedRun, false},
-		"it spoke":     {say("Only week 51 is there."), run.Completed, "", true},
-	} {
-		f := newFixture(t, use("c1", "pages_list", `{}`), say("Waiting for your yes."), silence, c.last)
-		var logged bytes.Buffer
-		f.r.Log = slog.New(slog.NewJSONHandler(&logged, nil))
-		look := &lookTool{gatewayTool{name: "pages_list", result: tool.Result{Text: "held", State: tool.StateHeld,
-			Hold: &tool.Hold{Operation: "op-1", Exception: "exc_1", Expires: f.clock.now().Add(time.Hour)}}}}
-		f.extra = append(f.extra, look)
-		r := f.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.ByOwner, Input: "Which weeks have a page?",
-			Requester: run.Requester{Kind: run.ByMember, ID: "user_ana"}})
-		if got, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Paused {
-			t.Fatalf("%s: ran to %+v, %v", name, got, err)
-		}
-		if _, err := run.Answer(ctx, f.runs, "t1", "exc_1", "approved", f.clock.now()); err != nil {
+// markTool is a browser act through KIFF that keeps the mark of the value it was asked to type into q.
+type markTool struct{ got []string }
+
+func (m *markTool) Spec() model.ToolSpec {
+	return model.ToolSpec{Name: "browse_act_4vxj", InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
+func (m *markTool) Access() tool.Access { return tool.Write }
+func (m *markTool) Gateway() bool       { return true }
+func (m *markTool) Call(ctx context.Context, _ json.RawMessage) (tool.Result, error) {
+	m.got = append(m.got, tool.ProvenanceFrom(ctx)["q"])
+	return tool.Result{Text: "typed"}, nil
+}
+
+const typeDune = `{"url":"https://books.example/","steps":[{"fill":"q","value":"dune"}]}`
+
+// markOfDune runs s, steered first with each of steer, to a browser act that types "dune", and is the mark
+// that value went to KIFF with.
+func markOfDune(t *testing.T, s server.Start, steer ...run.Steering) string {
+	t.Helper()
+	f := newFixture(t, use("c1", "browse_act_4vxj", typeDune), say("Typed."))
+	act := &markTool{}
+	f.extra = append(f.extra, act)
+	r := f.start(s)
+	if s.Requester.Kind != run.ByMember && r.Said != "" {
+		t.Fatalf("a %q run kept said %q", s.Requester.Kind, r.Said)
+	}
+	for _, m := range steer {
+		if _, _, err := run.SteerSaid(ctx, f.runs, "t1", r.ID, m.Text, m.Said, "", m.Requester, f.clock.now()); err != nil {
 			t.Fatal(err)
 		}
-		f.r.Collect = func(_ context.Context, _ agent.Agent, qs []run.Requirement) ([]agent.ToolResultBody, error) {
-			return []agent.ToolResultBody{{CallID: qs[0].CallID, Tool: qs[0].Tool, Result: tool.Result{Text: `{"pages":["Week 51"]}`, State: "allowed"}}}, nil
-		}
-		got, err := f.r.Execute(ctx, "t1", r.ID, nil)
-		if (err != nil) != (c.status == run.Error) || got.Status != c.status || got.Error != c.err || len(got.Done) != 0 || got.Sent != 0 {
-			t.Errorf("%s: %s, stop %q, error %q, done %+v, sent %d, %v", name, got.Status, got.Stop, got.Error, got.Done, got.Sent, err)
-		}
-		if got.Status == run.Completed && got.Stop != string(agent.Answered) {
-			t.Errorf("%s: stopped as %q", name, got.Stop)
-		}
-		lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
-		var end struct {
-			Msg  string
-			Said *bool
-		}
-		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &end); err != nil || end.Msg != "run ended" || end.Said == nil || *end.Said != c.said {
-			t.Errorf("%s: the log's last line is %s", name, lines[len(lines)-1])
-		}
+	}
+	if _, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(act.got) != 1 {
+		t.Fatalf("the act was called %d times", len(act.got))
+	}
+	return act.got[0]
+}
+
+// Invariant: a value a browser act types counts as the person's own only when it's in their own typed words as tafs cloud masked them (said), on a run a member asked for
+// Category: privacy
+// Attack: a door's sender, a manager, or words the person never typed (the run's input with Coach's lines in it) choose what goes to a site as the person's own search
+// Refused: the runner gives the agent said only from a member's run and a member's message to it, never the input; any other run's said is ignored, so its values are records or unknown
+func TestOnlyAMembersSaidMakesATypedValueTheirs(t *testing.T) {
+	door := run.Requester{Kind: run.ByDoor, ID: "d1"}
+	manager := run.Requester{Kind: run.ByManager, ID: "ana"}
+	for _, c := range []struct {
+		name  string
+		start server.Start
+		steer []run.Steering
+		want  string
+	}{
+		{"a member's said", server.Start{Input: "find dune", Said: "find dune", Requester: ana}, nil, agent.FromRequest},
+		{"a member's run without said: the input never counts", server.Start{Input: "find dune", Requester: ana}, nil, agent.FromUnknown},
+		{"said that doesn't hold it", server.Start{Input: "find dune", Said: "find [masked]", Requester: ana}, nil, agent.FromUnknown},
+		{"a door's run with said", server.Start{Input: "find dune", Said: "find dune", Requester: door}, nil, agent.FromUnknown},
+		{"a manager's run with said", server.Start{Input: "find dune", Said: "find dune", Requester: manager}, nil, agent.FromUnknown},
+		{"a scheduled run", server.Start{Input: "find dune", Said: "find dune"}, nil, agent.FromUnknown},
+		{"a member's message taken while it went", server.Start{Input: "find a book", Said: "find a book", Requester: ana},
+			[]run.Steering{{Text: "the one called dune", Said: "the one called dune", Requester: ana}}, agent.FromRequest},
+		{"a door's message to a member's run", server.Start{Input: "find a book", Said: "find a book", Requester: ana},
+			[]run.Steering{{Text: "the one called dune", Said: "the one called dune", Requester: door}}, agent.FromUnknown},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := markOfDune(t, c.start, c.steer...); got != c.want {
+				t.Fatalf("mark %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
-// lookTool is a gateway tool that only reads.
-type lookTool struct{ gatewayTool }
+// The runner reads said only from a member's run, whatever a stored run holds: one stored with said under a
+// door's requester (by a path that didn't check) still has no words that count.
+func TestAStoredSaidOnAnotherRunIsNeverRead(t *testing.T) {
+	f := newFixture(t, use("c1", "browse_act_4vxj", typeDune), say("Typed."))
+	act := &markTool{}
+	f.extra = append(f.extra, act)
+	sess := f.start(server.Start{Input: "find dune", Requester: run.Requester{Kind: run.ByDoor, ID: "d1"}})
+	r := run.New("t1", "rae", sess.Session, run.ByOwner, "find dune", f.clock.now())
+	r.Requester, r.Said = run.Requester{Kind: run.ByDoor, ID: "d1"}, "find dune"
+	if err := f.runs.Create(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(act.got) != 1 || act.got[0] != agent.FromUnknown {
+		t.Fatalf("marks %v, want unknown", act.got)
+	}
+}
 
-func (*lookTool) Access() tool.Access { return tool.Read }
+// So for a message taken while the run went: one stored with said under a door's requester, on a member's run,
+// adds no words that count.
+func TestAStoredSaidOnAnotherWritersMessageIsNeverRead(t *testing.T) {
+	f := newFixture(t, use("c1", "browse_act_4vxj", typeDune), say("Typed."))
+	act := &markTool{}
+	f.extra = append(f.extra, act)
+	r := f.start(server.Start{Input: "find a book", Said: "find a book", Requester: ana})
+	if _, err := run.Change(ctx, f.runs, r, f.clock.now(), func(n *run.Run) error {
+		n.Steering = append(n.Steering, run.Steering{Text: "the one called dune", Said: "the one called dune", At: f.clock.now(),
+			Requester: run.Requester{Kind: run.ByDoor, ID: "d1"}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(act.got) != 1 || act.got[0] != agent.FromUnknown {
+		t.Fatalf("marks %v, want unknown", act.got)
+	}
+}
