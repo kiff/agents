@@ -62,11 +62,11 @@ func TestAWebsiteTafAsksPlanquesBrowserForTheNamedSites(t *testing.T) {
 // website taf without tools both say so, so Coach never offers them as a way
 // for the taf to do that step itself.
 func TestTheHandOverToolsAreNamedForThePersonsOwnStep(t *testing.T) {
-	d := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec().Description
+	d := string(planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec().InputSchema)
 	for _, w := range []string{
-		"in the owner's own Chrome, browse_hand and browse_hand_result too",
-		"only when a step is the person's to do in the page (a card number, a check, a click the taf mustn't make)",
-		"never doing that step itself",
+		"in the owner's Chrome browse_hand and browse_hand_result too",
+		"only for a step that is the person's to do in the page (a card number, a check, a click the taf mustn't make)",
+		"which the taf never does itself",
 	} {
 		if !strings.Contains(d, w) {
 			t.Errorf("description lacks %q", w)
@@ -132,10 +132,10 @@ func TestAWebsiteTafInTheOwnersChromeNamesItsDriver(t *testing.T) {
 		t.Fatalf("a refused driver reached planque %d times", reached)
 	}
 
-	// The description and the schema name it, so Coach knows it can ask for the owner's Chrome.
+	// The schema names it, so Coach knows it can ask for the owner's Chrome.
 	spec := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec()
-	if !strings.Contains(spec.Description, `driver \"extension\" for the owner's own Chrome`) && !strings.Contains(spec.Description, `driver "extension" for the owner's own Chrome`) {
-		t.Errorf("description doesn't name the driver: %s", spec.Description)
+	if !strings.Contains(string(spec.InputSchema), "driver extension: the owner's own Chrome") {
+		t.Errorf("the schema doesn't say what the driver is")
 	}
 	if !strings.Contains(string(spec.InputSchema), `"driver":{"type":"string","enum":["extension"]}`) || !strings.Contains(string(spec.InputSchema), `"chrome_name":{"type":"string","maxLength":64}`) {
 		t.Errorf("schema doesn't name the driver and the Chrome")
@@ -279,7 +279,7 @@ func TestAChromeJobUnderTheCardLimitsNamesItsWriteSitesAndNeverAScope(t *testing
 	}
 
 	spec := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec()
-	if !strings.Contains(spec.Description, "never a scope") || !strings.Contains(string(spec.InputSchema), `"acts":{"type":"object"`) {
+	if !strings.Contains(string(spec.InputSchema), "never a scope") || !strings.Contains(string(spec.InputSchema), `"acts":{"type":"object"`) {
 		t.Errorf("the description or the schema doesn't name acts")
 	}
 }

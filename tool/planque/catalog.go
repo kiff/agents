@@ -88,6 +88,9 @@ func (t *Tool) catalog(ctx context.Context, path, only, q, cursor string) (tool.
 		Note      string        `json:"note,omitempty"`
 		Next      string        `json:"next_cursor,omitempty"`
 		Skipped   int           `json:"skipped,omitempty"`
+		// Choosing and Profile come where a taf's tools are first picked (choosing).
+		Choosing string          `json:"choosing,omitempty"`
+		Profile  json.RawMessage `json:"profile,omitempty"`
 	}
 	// Keep each tool's position before bounding: names that don't fit can be
 	// recovered by resuming this page at its original offset.
@@ -180,6 +183,9 @@ func (t *Tool) catalog(ctx context.Context, path, only, q, cursor string) (tool.
 		if page == MaxCatalogPages-1 {
 			c.Next = at.encode()
 		}
+	}
+	if cursor == "" && only == "" { // the first page alone: the rest is read in the same turn
+		c.Choosing, c.Profile = choosing(c.Tools)
 	}
 	incompleteSearch := false
 	if q != "" {
