@@ -186,7 +186,14 @@ func TestARunThatDidntHearTheYesIsToldAgain(t *testing.T) {
 		goOn:   func(context.Context, string) (bool, error) { told++; return told >= 3, nil },
 	}
 	held[0].Status = "held"
-	if n, err := h.approve(context.Background(), "deposits", time.Minute, noWait); n != 1 || err != nil || told != 3 {
+	rounds := 0 // the watch ends by itself, so a run that's never told fails and doesn't hang
+	some := func(context.Context) error {
+		if rounds++; rounds > 9 {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	if n, err := h.approve(context.Background(), "deposits", time.Minute, some); n != 1 || err != nil || told != 3 {
 		t.Fatalf("approved %d, told %d times, %v; want it told until it heard, and no more", n, told, err)
 	}
 	held[0].Status = "held"
