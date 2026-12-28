@@ -523,3 +523,80 @@ func TestAPagesSiteIsKnownInEachOfTheBrowsersAnswers(t *testing.T) {
 		}
 	}
 }
+
+// A link that a site's own page holds, opened as it stands, sends that site nothing it didn't write itself: none of its parts
+// is a record there, one with a digit, one after "?" and one that another answer holds too among them. An address changed
+// anywhere, one on another site, one that stood in any other answer, and one on a page whose site or session isn't known,
+// are told by where their values came from, as any address is.
+func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
+	const links = `"links":[{"ref":"l1","label":"Order","url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"},{"ref":"l2","label":"Pay","url":"https://pay.example/ZK-48213-QX"},{"ref":"l3","label":"Pen","url":"/item/48213771"},{"ref":"l4","label":"Us","url":"http://shop.example/plain/48213771"}]`
+	opened := `{"site":"shop.example","read":"r1","page":{"url":"https://shop.example/cart","text":"Your order",` + links + `}}`
+	const own = "https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"
+	mail := read{`{"text":"Order ZK-48213-QX for anna-schmidt, account 48213771: https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"}`, ""}
+	for _, c := range []struct {
+		name, url, page string
+		session         string
+		records         bool
+	}{
+		{"as it stands", own, opened, tool.ReadPerson, false},
+		{"on a page read signed out", own, opened, tool.ReadNone, false},
+		{"beside a line of the engine's", own, opened + "\n(Fields with nothing in them are left out.)", tool.ReadPerson, false},
+		{"with a fragment, which no site is sent", own + "#pay", opened, tool.ReadPerson, false},
+		{"written from the page's own address", "https://shop.example/item/48213771", opened, tool.ReadPerson, false},
+		{"one value changed", "https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=3", opened, tool.ReadPerson, true},
+		{"a value more", own + "&ref=48213771", opened, tool.ReadPerson, true},
+		{"its query left out", "https://shop.example/order/ZK-48213-QX", opened, tool.ReadPerson, true},
+		{"a part more", "https://shop.example/order/ZK-48213-QX/48213771?to=anna-schmidt&qty=2", opened, tool.ReadPerson, true},
+		{"on another site", "https://other.example/order/ZK-48213-QX?to=anna-schmidt&qty=2", opened, tool.ReadPerson, true},
+		{"on another name of the site's", "https://www.shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2", opened, tool.ReadPerson, true},
+		{"on the site's host for paying", "https://pay.shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2", opened, tool.ReadPerson, true},
+		{"where a link of the page's would be sent on to", "https://shop.example/review/ZK-48213-QX", opened, tool.ReadPerson, true},
+		{"on a page that ended on another site than it was asked of", own, strings.Replace(opened, `"url":"https://shop.example/cart"`, `"url":"https://other.example/cart"`, 1), tool.ReadPerson, true},
+		{"on another port", "https://shop.example:8443/order/ZK-48213-QX?to=anna-schmidt&qty=2", opened, tool.ReadPerson, true},
+		{"with a name before the site's", "https://48213771@shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2", opened, tool.ReadPerson, true},
+		{"a link to another site", "https://pay.example/ZK-48213-QX", opened, tool.ReadPerson, true},
+		{"a link to the site unencrypted", "http://shop.example/plain/48213771", opened, tool.ReadPerson, true},
+		{"on a page that doesn't say its session", own, opened, "", true},
+		{"on a page that doesn't say its site", own, `{"page":{` + links + `}}`, tool.ReadPerson, true},
+		{"in the page's words alone", own, `{"page":{"url":"https://shop.example/cart","text":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"}}`, tool.ReadPerson, true},
+		{"the page's own address alone", own, `{"page":{"url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2","text":"Your order"}}`, tool.ReadPerson, true},
+	} {
+		msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {c.page, c.session}, "mail_read": mail})
+		_, queries := recordsIn(msgs, byName)
+		got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil)
+		if slices.Contains(slices.Collect(maps.Values(got)), FromRecords) != c.records {
+			t.Errorf("%s: marks %v, want a record %v", c.name, got, c.records)
+		}
+	}
+	// Only what an open or an act answered is such a page: a mail that holds links as a page does isn't, nor is another read's.
+	for name, records := range map[string]bool{"browse_open_4vxj": false, "browse_act_4vxj": false, "browse_read_4vxj": true, "mail_read": true} {
+		msgs, byName := viewOf(map[string]read{name: {opened, tool.ReadPerson}})
+		_, queries := recordsIn(msgs, byName)
+		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil); (got["path:1"] == FromRecords) != records {
+			t.Errorf("%s: marks %v, want a record %v", name, got, records)
+		}
+	}
+	// As the browser really answers, in each of its two forms, with a number and a value after "?" in the shop's link.
+	const review = "https://shop.example/order/48213771?to=anna-schmidt"
+	for _, name := range []string{"hosted", "chrome"} {
+		answer, err := os.ReadFile("testdata/pages/" + name + ".txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := strings.ReplaceAll(string(answer), `"https://shop.example/order"`, `"`+review+`"`)
+		msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {page, tool.ReadPerson}, "mail_read": mail})
+		_, queries := recordsIn(msgs, byName)
+		for url, want := range map[string]string{review: FromUnknown, review + "&qty=48213771": FromRecords} {
+			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil); got["path:1"] != want {
+				t.Errorf("%s: %s: marks %v, want %s", name, url, got, want)
+			}
+		}
+	}
+	// Past MaxRecords every value is a record still.
+	msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {opened, tool.ReadPerson}})
+	_, queries := recordsIn(msgs, byName)
+	queries.over = true
+	if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil); got["path:1"] != FromRecords {
+		t.Errorf("past MaxRecords: marks %v", got)
+	}
+}
