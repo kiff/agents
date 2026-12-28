@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,19 +69,63 @@ func TestKIFFIsAskedForTheChangeAlone(t *testing.T) {
 	held(t, (*sent)[0], "before")
 }
 
-// Whole rules for a taf that has some would put back what nobody mentioned, so they're never a change. KIFF says that it has some
-// by its answer, or by refusing its new app a place on them.
+// Whole rules for a taf that has some in force would put back what nobody mentioned, so they're never a change. KIFF is asked first,
+// since a draft that's refused after it was made still stands among what waits for the owner.
 func TestWholeRulesAreNoChange(t *testing.T) {
-	for name, says := range map[string]struct {
-		status int
-		body   string
+	for name, c := range map[string]struct {
+		status     int
+		says, want string
 	}{
-		"its draft revises Cards": {201, revised},
-		"it can't connect an app": {400, `{"error":"connections_new_taf_only","message":"only a new taf's draft connects its apps"}`},
+		"it has rules in force":    {200, `{"rules":` + stands + `,"stays":[{"each_call":false,"limits":[]}]}`, "change {agent, put, away} in place of rules"},
+		"they're in force as is":   {409, `{"error":"nothing_to_sign","message":"these rules are the ones already in force"}`, "For another taf beside it"},
+		"one that KIFF can't hold": {422, `{"error":"rules_not_held","message":"KIFF can't hold every rule","problems":[{"code":"window_unknown","tool":"refund_charge"}]}`, "window_unknown"},
 	} {
-		tl, _ := kiffSays(t, stripe, says.status, says.body)
-		if r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice)); err != nil || !r.IsError || !strings.Contains(r.Text, "change {agent, put, away} in place of rules") {
+		tl := kiffAnswers(t, stripe, func(path string, _ map[string]json.RawMessage) (int, string) {
+			if !strings.HasSuffix(path, "/preview") {
+				t.Errorf("%s: a draft was made at %s", name, path)
+			}
+			return c.status, c.says
+		})
+		if r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice)); err != nil || !r.IsError || !strings.Contains(r.Text, c.want) {
 			t.Errorf("%s: %+v %v", name, r, err)
+		}
+	}
+	for status, says := range map[int]string{200: `cut off`, 503: `{"error":"busy"}`} {
+		tl := kiffAnswers(t, stripe, func(path string, _ map[string]json.RawMessage) (int, string) {
+			if strings.HasSuffix(path, "/preview") {
+				return status, says
+			}
+			return 201, taken
+		})
+		if r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice)); err == nil && !r.IsError {
+			t.Errorf("%d: drafted with no word on what's in force: %+v", status, r)
+		}
+	}
+}
+
+// A taf whose Cards have all ended, by their day or by its owner, has nothing left to change: it's given whole rules, and a new app of
+// its has an approval of its own.
+func TestATafWhoseCardsHaveEndedIsGivenRulesAgain(t *testing.T) {
+	coming := stripe
+	coming.all = slices.Clone(stripe.all)
+	coming.all[0].Status, coming.all[0].Connection = "pending", json.RawMessage(`{"id":"grt_K3f9x","tools":["refund_charge_k3f9","read_charge_k3f9"]}`)
+	for name, grants := range map[string]lists{"its app is connected": stripe, "its app is new": coming} {
+		var drafted []map[string]json.RawMessage
+		tl := kiffAnswers(t, grants, func(path string, in map[string]json.RawMessage) (int, string) {
+			switch {
+			case strings.HasSuffix(path, "/preview") && in["connections"] != nil:
+				return 409, `{"error":"connections_new_taf_only"}`
+			case in["connections"] != nil:
+				return 409, `{"error":"connections_new_taf_only","message":"only a new agent's draft can connect apps"}`
+			case strings.HasSuffix(path, "/preview"):
+				return 200, `{"rules":` + stands + `}`
+			}
+			drafted = append(drafted, in)
+			return 201, revised
+		})
+		r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
+		if err != nil || r.IsError || len(drafted) != 1 || drafted[0]["rules"] == nil || drafted[0]["change"] != nil {
+			t.Errorf("%s: %+v %v, drafted %v", name, r, err, drafted)
 		}
 	}
 }

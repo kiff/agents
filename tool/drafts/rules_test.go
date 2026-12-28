@@ -31,10 +31,22 @@ func chat(id, rules string) context.Context {
 func kiffSays(t *testing.T, grants lists, status int, body string) (*tooldrafts.Tool, *[]map[string]json.RawMessage) {
 	t.Helper()
 	var sent []map[string]json.RawMessage
+	return kiffAnswers(t, grants, func(path string, in map[string]json.RawMessage) (int, string) {
+		if strings.HasSuffix(path, "/preview") && in["rules"] != nil {
+			return 200, `{}` // the taf has no rules in force
+		}
+		sent = append(sent, in)
+		return status, body
+	}), &sent
+}
+
+// kiffAnswers is the draft tool over a KIFF that answers each call with says.
+func kiffAnswers(t *testing.T, grants lists, says func(path string, in map[string]json.RawMessage) (int, string)) *tooldrafts.Tool {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]json.RawMessage
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		sent = append(sent, in)
+		status, body := says(r.URL.Path, in)
 		w.WriteHeader(status)
 		w.Write([]byte(body))
 	}))
@@ -42,7 +54,7 @@ func kiffSays(t *testing.T, grants lists, status int, body string) (*tooldrafts.
 	m := memory.NewDrafts()
 	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "k")
 	tl.CheckGrants(grants)
-	return tl, &sent
+	return tl
 }
 
 var stripe = lists{all: []tool.GrantTools{{ID: "grt_K3f9x", Vendor: "Stripe", Title: "Stripe · Demo Shop", Status: "connected", Names: []string{"refund_charge_k3f9", "read_charge_k3f9"},

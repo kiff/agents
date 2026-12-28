@@ -107,7 +107,8 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	for _, a := range actions {
 		covered[a.Action] = true
 	}
-	ask, conns := map[string]any{"agent_id": agent, "rules": sent, "actions": actions}, waiting{}
+	ask, conns := map[string]any{"agent_id": agent, "label": label, "rules": sent, "actions": actions}, waiting{}
+	var ke *kiffapi.Error
 	if n.Change != nil {
 		c, err := readChange(n.Change)
 		if err != nil {
@@ -117,19 +118,37 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 			return refuse("notice %q is a change to agent %q, and this submits for %q.", id, c.Agent, agent)
 		}
 		ask = c.ask(grants, n.Delivers)
-	} else if conns = t.connections(ctx, agent, covered); len(conns.named) > 0 {
-		ask["connections"] = conns.named
+		ask["label"] = label
+	} else {
+		// KIFF's preview keeps nothing, and says what stays only where the taf has rules in force: a draft says revision for one
+		// whose Cards have all ended too, and it stands among what waits for the owner by then.
+		body, _ := json.Marshal(ask)
+		switch p, err := t.svc.KIFF.Preview(ctx, t.key, body); {
+		case errors.As(err, &ke):
+			return tool.Result{Text: refusedRules(ke, agent, id), IsError: true}, nil
+		case err != nil:
+			return tool.Result{}, err
+		case p.Stays != nil:
+			return refuse("agent %q has rules already, and the owner changes some of them: a notice with the whole list would put back what they never mentioned. "+
+				"Show notice %q again with change {agent, put, away} in place of rules, holding what they asked for and nothing else, then submit it.", agent, id)
+		}
+		if conns = t.connections(ctx, agent, covered); len(conns.named) > 0 {
+			ask["connections"] = conns.named
+		}
 	}
-	ask["label"] = label
-	body, _ := json.Marshal(ask)
-	d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
-	var ke *kiffapi.Error
+	submit := func() (drafts.Draft, error) {
+		body, _ := json.Marshal(ask)
+		return t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
+	}
+	d, err := submit()
+	if errors.As(err, &ke) && ke.Code == connectsNewTaf && len(conns.named) > 0 {
+		delete(ask, "connections") // a taf whose Cards have all ended: its new app has an approval of its own
+		conns, ke = waiting{}, nil
+		d, err = submit()
+	}
 	switch {
 	case errors.As(err, &ke) && ke.Code == rulesMoved:
 		return refuse("this taf's rules changed after notice %q was shown. Show it again under the same id with the same change, then submit it.", id)
-	case errors.As(err, &ke) && ke.Code == connectsNewTaf, err == nil && d.Revision && n.Change == nil:
-		return refuse("agent %q has rules already, and the owner changes some of them: a notice with the whole list would put back what they never mentioned. "+
-			"Show notice %q again with change {agent, put, away} in place of rules, holding what they asked for and nothing else, then submit it.", agent, id)
 	case errors.As(err, &ke):
 		return tool.Result{Text: refusedRules(ke, agent, id) + map[bool]string{true: conns.bare}[ke.Status == http.StatusBadRequest && len(conns.named) > 0], IsError: true}, nil
 	case err != nil:
