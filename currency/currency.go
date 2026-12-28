@@ -2,7 +2,6 @@
 package currency
 
 import (
-	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
@@ -60,32 +59,4 @@ func Code(s string) (string, bool) {
 		return "", false
 	}
 	return u.String(), true
-}
-
-// Sums are the figures of the money totals and caps in a Card, as KIFF answers one: each limit or max of a sum, with the unit it's in, as
-// Amount writes it. A count has no unit, and is none.
-func Sums(card []byte) (out []string) {
-	type figure struct {
-		Quantity, Unit string
-		Limit, Max     int64
-	}
-	var c struct {
-		Grants []struct {
-			PerAction []figure `json:"per_action_max"`
-		}
-		Aggregates []figure
-	}
-	if json.Unmarshal(card, &c) != nil {
-		return nil
-	}
-	all := c.Aggregates
-	for _, g := range c.Grants {
-		all = append(all, g.PerAction...)
-	}
-	for _, f := range all {
-		if code, ok := Code(f.Unit); ok && strings.HasPrefix(f.Quantity, "sum(") {
-			out = append(out, Amount(max(f.Limit, f.Max), code))
-		}
-	}
-	return out
 }

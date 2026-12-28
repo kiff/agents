@@ -110,7 +110,8 @@ func TestWhatAToolAnsweredBeforeIsItsOwn(t *testing.T) {
 // what a tool answers of anything else, and an amount already spent are no figure of theirs.
 func TestWhereAFigureOfTheirsMayStand(t *testing.T) {
 	const opens = "[improve taf taf-1]\nIts instructions from the owner: refund up to 700 euros.\nIts Cards as KIFF holds them, one a line.\n" +
-		`- {"id":"card-1","grants":[{"action":"take_deposit","per_action_max":[{"quantity":"sum(amount)","max":9000,"unit":"EUR","scale":2}]}],"aggregates":[{"quantity":"sum(amount)","limit":13500,"unit":"EUR","scale":2,"window":"calendar_day"},{"quantity":"count","limit":77,"window":"calendar_day"}]}` +
+		`- {"id":"card-1","grants":[{"action":"browse_pay","purchase":{"currency":"EUR","per_purchase":9000,"per_week":13500}}],"aggregates":[{"quantity":"sum(amount)","limit":13500,"window":"calendar_day"},{"quantity":"count","limit":77,"window":"calendar_day"}]}` +
+		"\nCard Payments, as its owner signed it: Pay a checkout: up to €90.00 a purchase; up to €135.00 in any 7 days, then it asks you." +
 		"\n- 2026-12-26 Charge a deposit: 666 done\n\nThe owner says: make it 200 a day"
 	call := func(name, id, input, result string) []model.Message {
 		return []model.Message{{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, Tool: name, CallID: id, Input: json.RawMessage(input)}}},
@@ -125,7 +126,7 @@ func TestWhereAFigureOfTheirsMayStand(t *testing.T) {
 		msgs = append(msgs, m...)
 	}
 	got := gaveIn(msgs)
-	for _, theirs := range []string{"make it 200 a day", "410 a day", "90.00 EUR", "135.00 EUR", "€1,250.00"} {
+	for _, theirs := range []string{"make it 200 a day", "410 a day", "€90.00", "€135.00", "€1,250.00"} {
 		if !strings.Contains(got, theirs) {
 			t.Errorf("%q isn't among them: %q", theirs, got)
 		}
