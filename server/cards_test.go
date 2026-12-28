@@ -178,6 +178,51 @@ func TestAResultIsAnsweredByTheServiceNeverAsTheOwner(t *testing.T) {
 	f.want(409, code, body, "a second answer")
 }
 
+// Invariant: what came of a new taf is said by the service that made it, and a yes or a no by the person whose run it is
+// Category: authority
+// Attack: the service says yes in the person's place, or the person says that a taf was made
+// Refused: 400, and the card goes on waiting; an approval that holds no taf takes nothing from a service
+func TestAnApprovalThatHoldsItsTafIsAnsweredWithWhatCameOfIt(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	r := f.waitingOnCard()
+	got, _ := f.runs.Get(ctx, "t1", r.ID)
+	if _, err := run.Change(ctx, f.runs, got, now, func(n *run.Run) error {
+		for id, taf := range map[string]string{"whole": `,"taf":{"name":"Refunds","kickoff":"Work the refund queue."}`, "bare": ""} {
+			n.Requirements = append(n.Requirements, run.Requirement{CallID: "c-" + id, Tool: "show", Kind: run.KindCard, Expires: now.Add(run.CardWait),
+				Input: json.RawMessage(`{"type":"approval","id":"` + id + `","draft":"drf_` + id + `"` + taf + `}`)})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ana := map[string]any{"kind": "member", "id": "ana"}
+	made := map[string]any{"taf_id": "taf_9"}
+	at := func(id string) string { return "/agents/payouts/runs/" + r.ID + "/cards/" + id + "/answer" }
+	for what, c := range map[string]struct {
+		card string
+		body map[string]any
+	}{
+		"a service says yes":                {"whole", map[string]any{"answer": "approved", "answered_by": "tafs cloud"}},
+		"the person says that it's made":    {"whole", map[string]any{"answer": made, "requester": ana}},
+		"a service, on one that has no taf": {"bare", map[string]any{"answer": made, "answered_by": "tafs cloud"}},
+		"a service's yes, on the same":      {"bare", map[string]any{"answer": "approved", "answered_by": "tafs cloud"}},
+	} {
+		code, body := f.do("t1", "POST", at(c.card), c.body)
+		f.want(400, code, body, what)
+	}
+	code, body := f.do("t1", "POST", at("whole"), map[string]any{"answer": made, "answered_by": "tafs cloud", "background": true})
+	f.want(202, code, body, "the taf made at the yes")
+	code, body = f.do("t1", "POST", at("bare"), map[string]any{"answer": "approved", "requester": ana, "background": true})
+	f.want(202, code, body, "the person's own yes")
+	got, _ = f.runs.Get(ctx, "t1", r.ID)
+	for _, q := range got.Requirements {
+		if q.CallID == "c-whole" && string(q.Result) != `{"answer":{"taf_id":"taf_9"},"words":"Refunds is set up","answered_by":"tafs cloud"}` {
+			t.Errorf("recorded %s", q.Result)
+		}
+	}
+}
+
 // A result's answer says which steps of the plan shown last in its chat aren't finished, so the run doesn't close beside a
 // plan that says otherwise. A plan that's finished, or none, adds nothing.
 func TestAResultsAnswerSaysWhichStepsOfThePlanAreOpen(t *testing.T) {

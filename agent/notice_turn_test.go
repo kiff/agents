@@ -103,7 +103,7 @@ func TestAToolHearsWhatThePersonAnswered(t *testing.T) {
 		return []model.Message{{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: id, Tool: "show", Input: json.RawMessage(card)}}},
 			{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: id, Result: result}}}}
 	}
-	history := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Buy my books"}}}}
+	history := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Buy my books", Theirs: model.Theirs{Wrote: "Buy my books"}}}}}
 	history = append(history, block("q", `{"questions":[{"id":"pages","tools":["browse_open"],"options":[{"value":"go","each_call":"runs"},{"value":"each","each_call":"asks"}]}]}`, `{"answer":{"pages":{"value":"each"}},"words":"Yes, at every page"}`)...)
 	history = append(history, block("a", `{}`, `{"answer":"approved","words":"Approved"}`)...)
 	m := &script{replies: []model.Reply{sideBySide(model.Block{Kind: model.ToolUse, CallID: "h", Tool: "hears", Input: json.RawMessage(`{}`)}),

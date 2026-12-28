@@ -100,6 +100,9 @@ type sayPlan struct {
 	// can't be given on the test stack, where KIFF refuses them to its address, so a plan that needs them is refused before
 	// anything is paid. Each change says it, since no program can tell from a sentence what Coach will need.
 	CoachTools *bool `json:"coach_tools"`
+	// Keeps is the one message that Then asks for, as the person gave it: the run sends it to {shop-one}, which keeps what it
+	// was sent and gives it to nobody, and reads it there (say_kept.go).
+	Keeps *sayMessage `json:"keeps"`
 }
 
 // chat is the plan as Coach's chat is driven: a person, who answers a question in their own words.
@@ -184,6 +187,9 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	shops, err := p.named()
 	if err != nil {
 		return p, err
+	}
+	if p.Keeps != nil && (shops != 1 || len(p.Then) != 1 || p.Keeps.Subject == "" || p.Keeps.Text == "") {
+		return p, errors.New("-say: a message to keep has a subject and a text, one request in then that asks for it, and {shop-one} alone")
 	}
 	if p.Tap && shops == 0 {
 		return p, errors.New("-say: a tap opens a shop's sign-in, and the plan names none")
@@ -339,6 +345,8 @@ type sayPhone struct {
 	computer bool
 	// shops are the stand-in apps this run's sentence names (say_shops.go).
 	shops []string
+	// messages is that the plan has one of them keep a message.
+	messages bool
 	// buysAt is the host of the shop to buy from, where the plan names it.
 	buysAt string
 	// tap is that their sign-ins are opened by a tap, and not by a signature.
@@ -765,7 +773,7 @@ func sayCoach(ctx context.Context, cloud *client, phone kiffDoer, out *redacting
 
 // coachPages says which versions of Coach's pages the account's Coach reads, and refuses one that isn't the version
 // tafs cloud holds: Coach's definition names them, a deploy leaves it as it was, and a chat on an old page says nothing
-// of the new one. A tafs cloud that doesn't say them yet is told, and holds nothing up.
+// of the new one. An answer with no page in it is refused too: Coach always has some.
 func coachPages(ctx context.Context, cloud *client, w io.Writer) error {
 	a, err := cloud.Do(ctx, http.MethodGet, "/v1/setup?pages=1", nil)
 	if err != nil {
@@ -787,8 +795,7 @@ func coachPages(ctx context.Context, cloud *client, w io.Writer) error {
 		return fmt.Errorf("Coach's pages: %w", err)
 	}
 	if len(at.Setup.Pages) == 0 {
-		fmt.Fprintln(w, "  Coach's pages: not known, tafs cloud doesn't say them")
-		return nil
+		return errors.New("-say: tafs cloud names no page that Coach reads, so nothing was said to it")
 	}
 	var reads, old []string
 	for _, p := range at.Setup.Pages {
@@ -925,6 +932,11 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			stdout.hide(u.Host, shopWords[i])
 		}
 	}
+	stdout.hide(env(sayKeptEnv), "{kept-word}")
+	keeper, err := plan.keptAt(shops, env(sayKeptEnv))
+	if err != nil {
+		return err
+	}
 	var payShop, buysAt string
 	if plan.buys() {
 		if payShop, buysAt, err = sayPayShop(env(sayPayShopEnv)); err != nil {
@@ -957,7 +969,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil {
 		return err
 	}
-	phone.shops, phone.buysAt, phone.tap = shops, buysAt, plan.Tap
+	phone.shops, phone.buysAt, phone.tap, phone.messages = shops, buysAt, plan.Tap, plan.Keeps != nil
 	// A new person allows AI use before anything else: tafs cloud takes no
 	// message from them until they do.
 	if err := allowAIUse(ctx, &someone{name: "the person", cloud: chat.cloud()}, func(format string, v ...any) {
@@ -1083,11 +1095,24 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	left := int64(maxCost*1e6) - r.Spent
 	if len(plan.Then) > 0 {
+		var before []sayMessage
+		if keeper != nil {
+			if before, err = keeper.read(ctx); err != nil {
+				return errors.Join(kept, err)
+			}
+		}
 		// A request with no call fails the run at its end: what follows is said all the same, and is worth seeing.
 		if left, err = sayThen(ctx, t, plan, r, talk, left, stdout, private); errors.Is(err, errNoCall) {
 			kept = errors.Join(kept, err)
 		} else if err != nil {
 			return errors.Join(kept, err)
+		}
+		if keeper != nil {
+			now, err := keeper.read(ctx)
+			if err != nil {
+				return errors.Join(kept, err)
+			}
+			kept = errors.Join(kept, plan.Keeps.judgeKept(newSince(before, now), stdout, private))
 		}
 	}
 	if plan.Change != "" {
@@ -1241,8 +1266,9 @@ func sayToCoach(ctx context.Context, coach weeklyChat, asks []string, left int64
 	return nil
 }
 
-// madeWait is how long a call with its yes is watched for. The test stack's
-// agents aren't told of a yes, so there it ends unseen, and the run says so.
+// madeWait is how long a call with its yes is watched for. KIFF tells no one on
+// the test stack of a yes, so there the run hears of it as an app tells it
+// (goOnHeld).
 const madeWait = 45 * time.Second
 
 // sayThen makes the plan's requests to the finished taf, each in a chat of its
@@ -1265,13 +1291,17 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		}
 		left -= th.Spent
 		if plan.Yes {
-			yes := heldCalls{list: t.held, answer: t.answerHold}
+			yes := heldCalls{list: t.held, answer: t.answerHold, goOn: func(ctx context.Context, exception string) (bool, error) {
+				return taf.goOnHeld(ctx, id, exception)
+			}}
 			n, err := yes.approve(ctx, r.Taf, madeWait, pollWait(5*time.Second))
 			if n > 0 {
 				fmt.Fprintf(stdout, "  %d call(s) waited for a yes, and got one\n", n)
 			}
 			if errors.Is(err, errNotMade) && ctx.Err() == nil {
-				fmt.Fprintf(stdout, "  NOT SEEN: the call after that yes. KIFF tells production's agents of a yes, and not this stack's\n")
+				fmt.Fprintf(stdout, "  NOT SEEN: the call after that yes, in %s\n", madeWait)
+			} else if errors.Is(err, errNotHeard) && ctx.Err() == nil {
+				fmt.Fprintf(stdout, "  NOT TOLD: the run that waits for that yes, in %s; the call was never let go\n", madeWait)
 			} else if err != nil {
 				return left, fmt.Errorf("the yes to a held call of %q: %w", ask, err)
 			}

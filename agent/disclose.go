@@ -30,8 +30,8 @@ type Disclosure struct {
 	Lines map[string]string `json:"lines,omitempty"`
 	// In is where it goes: for each tool that writes outside, the free-text
 	// fields of its input, by dotted path, with "[]" after a list
-	// ("content[].value"). Each one a call carries as text starts with it; the first is where it goes alone when a call carries
-	// none of them.
+	// ("content[].value"). Each one a call carries words in starts with it; the first the tool takes is where it goes alone
+	// when a call carries none of them.
 	In []DisclosureIn `json:"in"`
 	// After is what a credit's line followed (registry Definition.Credit):
 	// checked and kept for a definition that still names one. Nothing is put
@@ -180,8 +180,10 @@ func (f textField) html() bool {
 }
 
 // First is input as the call sends it, with the line first in each of the
-// tool's fields the call carries as text, or as the first field when the call
-// carries its parent and none of them. That's the AI disclosure's place:
+// tool's fields the call carries words in, or in the first it carries as text
+// when none has any, or as the first field the tool takes when the call
+// carries its parent and none of them. One sent empty beside words stays
+// empty. That's the AI disclosure's place:
 // whoever reads the message, in whichever of its parts they're shown (a text
 // body or its html), reads first that an AI agent wrote it, and for whom (AI
 // Act Art. 50(1); the Commission's guidelines show the label at the top). The
@@ -215,8 +217,14 @@ func (d *Disclosure) First(tool, vendor string, schema, input json.RawMessage) j
 	}
 	changed := false
 	if len(texts) == 0 {
-		// Never made inside a list: what else an item of it needs isn't known.
-		first := paths[max(0, slices.IndexFunc(paths, func(p string) bool { return !strings.Contains(p, "[]") }))]
+		// The first that the tool takes, or the first when it takes none of them. Never made inside a list: what else an
+		// item of it needs isn't known.
+		alone := func(p string) bool { return !strings.Contains(p, "[]") }
+		at := slices.IndexFunc(paths, func(p string) bool { return alone(p) && takes(schema, p) })
+		if at < 0 {
+			at = max(0, slices.IndexFunc(paths, alone))
+		}
+		first := paths[at]
 		parent, last := parentOf(call, first)
 		if parent != nil && !strings.Contains(first, "[]") && (takes(schema, first) || takesWords(schema)) {
 			parent[last], changed = d.Line, true
@@ -240,14 +248,20 @@ func (d *Disclosure) First(tool, vendor string, schema, input json.RawMessage) j
 		rest[i] = strings.TrimLeft(without(f.was, lines), space)
 	}
 	line := d.lineFor(strings.Join(rest, "\n\n"))
+	blank := func(s string) bool { return strings.TrimSpace(s) == "" }
+	words := slices.ContainsFunc(rest, func(s string) bool { return !blank(s) })
 	for i, f := range texts {
 		next := line
 		switch {
+		case blank(rest[i]) && (words || i > 0):
+			// Sent empty beside words, or beside another sent empty: the line never stands in for what isn't there, a mail's
+			// subject say, which its owner would then read as the one that goes.
+			next = rest[i]
 		case f.html():
 			next = withHTMLLine(rest[i], line)
-		case f.line && strings.TrimSpace(rest[i]) != "":
+		case f.line && !blank(rest[i]):
 			next += " " + rest[i]
-		case strings.TrimSpace(rest[i]) != "":
+		case !blank(rest[i]):
 			next += "\n\n" + rest[i]
 		}
 		if next != f.was {

@@ -665,7 +665,7 @@ func TestAPausedRunContinues(t *testing.T) {
 		t.Fatalf("outcome = %+v", out)
 	}
 	want := []model.Message{
-		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Work the refund queue."}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Work the refund queue.", Theirs: model.Theirs{Wrote: "Work the refund queue."}}}},
 		{Role: model.Assistant, Blocks: both().Blocks},
 		{Role: model.User, Blocks: []model.Block{
 			{Kind: model.ToolResult, CallID: "c1", Result: `{"amount":90000}`},
@@ -900,7 +900,7 @@ func (e *endsRecording) Call(ctx context.Context, in json.RawMessage) (tool.Resu
 
 // A tool batch whose results never came back (they couldn't be recorded)
 // still counts each call that acts as sent: the call went out. A batch of
-// reads counts nothing.
+// reads counts nothing, and neither does an act that was set aside.
 func TestAFailedToolBatchCountsItsActsAsSent(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -920,6 +920,16 @@ func TestAFailedToolBatchCountsItsActsAsSent(t *testing.T) {
 		if out.Sent != c.sent {
 			t.Fatalf("%s: sent %d, want %d", c.name, out.Sent, c.sent)
 		}
+	}
+
+	_, r := start(t, session.KindRun)
+	look := &endsRecording{fakeTool: fakeTool{name: "stripe_find", access: tool.Read, gateway: true, result: tool.Result{Text: "ch_1"}}, rec: r}
+	refund := &fakeTool{name: "stripe_refund", access: tool.Write, gateway: true, result: tool.Result{Text: "refunded re_1"}}
+	turn := use("c1", "stripe_find", `{}`)
+	turn.Blocks = append(turn.Blocks, use("c2", "stripe_refund", `{"charge":"ch_1"}`).Blocks...)
+	out, _, err := agent.Run(context.Background(), newAgent(&script{replies: []model.Reply{turn}}, look, refund), r, nil, "Refund ch_1.", nil)
+	if err == nil || look.calls != 1 || refund.calls != 0 || out.Sent != 0 {
+		t.Fatalf("an act set aside beside a look: %v, %d looks, %d refunds, %d counted as sent", err, look.calls, refund.calls, out.Sent)
 	}
 }
 
@@ -1679,8 +1689,8 @@ func TestAnOwnersMessageIsTakenAtTheNextCheckpoint(t *testing.T) {
 		before:   func() { waiting = []string{"only the €20 one"} },
 	}
 	a := newAgent(m, lookup)
-	a.Steer = func(context.Context) ([]string, error) {
-		took := waiting
+	a.Steer = func(context.Context) ([]run.Steering, error) {
+		took := written(waiting...)
 		waiting = nil
 		return took, nil
 	}
@@ -1721,7 +1731,7 @@ func TestAnOwnersMessageIsTakenAtTheNextCheckpoint(t *testing.T) {
 	}
 
 	// A checkpoint that fails stops the run, as Cancel's does.
-	a.Steer = func(context.Context) ([]string, error) { return nil, errors.New("the claim is gone") }
+	a.Steer = func(context.Context) ([]run.Steering, error) { return nil, errors.New("the claim is gone") }
 	_, rec = start(t, session.KindChat)
 	if _, _, err := agent.Run(context.Background(), a, rec, nil, "again", nil); err == nil {
 		t.Fatal("a failed steer checkpoint didn't stop the run")
@@ -1736,8 +1746,8 @@ func TestAMessageDuringTheAnswerGetsATurn(t *testing.T) {
 	m := &script{replies: []model.Reply{say("Refunded."), say("It was €20.")}}
 	a := newAgent(m)
 	var waiting []string
-	a.Steer = func(context.Context) ([]string, error) {
-		took := waiting
+	a.Steer = func(context.Context) ([]run.Steering, error) {
+		took := written(waiting...)
 		waiting = nil
 		return took, nil
 	}
@@ -1763,7 +1773,7 @@ func TestAMessageDuringTheAnswerGetsATurn(t *testing.T) {
 
 	a.MaxTurns = 2
 	asked := false
-	a.Steer = func(context.Context) ([]string, error) { asked = true; return []string{"one more"}, nil }
+	a.Steer = func(context.Context) ([]run.Steering, error) { asked = true; return written("one more"), nil }
 	if same, _, err = agent.More(context.Background(), a, rec, msgs, out, nil); err != nil || same.Turns != 2 || asked {
 		t.Fatalf("at the turn cap: %+v, %v, asked %v, want the answer as it was, nothing taken", same, err, asked)
 	}
@@ -2695,6 +2705,37 @@ func TestANewTafsResultFollowsItsApprovedCard(t *testing.T) {
 	}
 }
 
+// The loop gives show the approvals that stand in this session, its history included: a second card over the same draft, for
+// another taf, goes back to the model before its owner sees it, and the one with a draft of its own is shown and waits.
+func TestASecondCardOverOneDraftGoesBack(t *testing.T) {
+	approval := func(id, draft, kickoff string) string {
+		return `{"type":"approval","id":"` + id + `","draft":"` + draft + `","taf":{"name":"Notes","kickoff":"` + kickoff + `"}}`
+	}
+	history := []model.Message{
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Set it up."}}},
+		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c0", Tool: "show", Input: json.RawMessage(approval("a1", "drf_7", "List each action item."))}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c0", Result: `{"answer":"declined","words":"Declined"}`}}},
+		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.Text, Text: "What should change?"}}},
+	}
+	m := &script{replies: []model.Reply{
+		use("c1", "show", approval("a2", "drf_7", "List each open question.")),
+		use("c2", "show", approval("a2", "drf_8", "List each open question.")),
+		say("It's on the card."),
+	}}
+	_, r := start(t, session.KindChat)
+	out, _, err := agent.Run(member(), newAgent(m, show.New()), r, history, "The open questions, not the action items.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := m.reqs[1].Messages[len(m.reqs[1].Messages)-1].Blocks[0]
+	if !got.IsError || !strings.Contains(got.Result, "draft drf_7 stands on approval a1 already") {
+		t.Fatalf("a second card over the same draft: %+v; want it refused", got)
+	}
+	if out.Stop != agent.Paused || len(out.Requirements) != 1 || !strings.Contains(string(out.Requirements[0].Input), "drf_8") {
+		t.Fatalf("a card with a draft of its own: stop %s, requirements %+v; want it shown, waiting", out.Stop, out.Requirements)
+	}
+}
+
 // A run's result, as the result tool kept it, is recorded as its own event,
 // kept like the agent's messages after the run ends, and streamed. A result
 // from any other tool is not.
@@ -2753,4 +2794,13 @@ func TestAnEarlierRunsKIFFRefusalIsTriedOnceMore(t *testing.T) {
 			t.Fatalf("%s: line %q", oc, line)
 		}
 	}
+}
+
+// written is what a person wrote while the run went.
+func written(texts ...string) []run.Steering {
+	var out []run.Steering
+	for _, t := range texts {
+		out = append(out, run.Steering{Text: t, Requester: run.Requester{Kind: run.ByMember, ID: "ana"}})
+	}
+	return out
 }

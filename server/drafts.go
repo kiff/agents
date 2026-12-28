@@ -14,6 +14,13 @@ type Drafts interface {
 	Claim(ctx context.Context, tenant, draft, keyRef string) (agentID string, err error)
 }
 
+// DraftConnector asks planque for the apps a claimed draft's approval names,
+// with the key claimed under keyRef. A Drafts that is one answers a claim
+// that asks to connect.
+type DraftConnector interface {
+	Connect(ctx context.Context, tenant, draft, keyRef string) drafts.Connected
+}
+
 // DraftReader answers a submitted draft's agent without claiming it. A
 // Drafts that is one serves GET /drafts/{draft_id}.
 type DraftReader interface {
@@ -75,9 +82,14 @@ func (s *Server) getDraft(ctx context.Context, c Caller, r *http.Request) (int, 
 // claimDraft is tafs cloud asking for a confirmed draft's key to be claimed
 // into keyRef: the key goes from KIFF to the agents' secrets, never through
 // the caller. It answers the draft's agent, the same on a retry.
+//
+// With "connect", the apps that the draft's one approval names are connected
+// too, by the key just claimed, and the answer says what became of each. The
+// claim stands whatever came of them, so the same request asks for them again.
 func (s *Server) claimDraft(ctx context.Context, c Caller, r *http.Request) (int, any, error) {
 	var body struct {
-		KeyRef string `json:"key_ref"`
+		KeyRef  string `json:"key_ref"`
+		Connect bool   `json:"connect"`
 	}
 	if err := decode(r, &body); err != nil {
 		return 0, nil, err
@@ -99,5 +111,16 @@ func (s *Server) claimDraft(ctx context.Context, c Caller, r *http.Request) (int
 	case err != nil:
 		return 0, nil, err
 	}
-	return http.StatusOK, map[string]string{"agent_id": agent}, nil
+	if !body.Connect {
+		return http.StatusOK, map[string]string{"agent_id": agent}, nil
+	}
+	apps := drafts.Connected{Outcome: drafts.ConnectUnread}
+	if by, ok := s.Drafts.(DraftConnector); ok {
+		apps = by.Connect(ctx, c.Tenant, r.PathValue("draft_id"), ref)
+	}
+	out := map[string]any{"agent_id": agent, "connect": apps.Outcome}
+	if apps.Outcome == drafts.ConnectAnswered {
+		out["connections"] = append([]drafts.Connection{}, apps.Apps...)
+	}
+	return http.StatusOK, out, nil
 }

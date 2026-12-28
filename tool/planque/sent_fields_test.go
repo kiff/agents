@@ -41,7 +41,7 @@ func TestA5WhatTheConnectToolSendsPlanqueIsPinned(t *testing.T) {
 		`{"action":"request","entry":"browser@1","agent":"buyer-k7q3x9xz","browser":{"sites":["shop.example"],"currency":"EUR"},"tools":[{"tool":"browse_open","title":"Open a page"},{"tool":"browse_pay","title":"Pay"}]}`,
 		`{"action":"request","entry":"browser@1","agent":"buyer-k7q3x9xz","browser":{"sites":["shop.example"],"driver":"extension","chrome_name":"Work"},"tools":[{"tool":"browse_read","title":"Read a page"}]}`,
 		`{"action":"describe","api":{"url":"https://desk.example/openapi.json","base":"https://desk.example/v1","auth":{"in":"header","name":"X-Desk-Key"}}}`,
-		`{"action":"tools","grant":"grt_1","tools":[` + full + `]}`,
+		`{"action":"tools","grant":"grt_1","tools":[` + full + `],"open_to":{"create_refund":"each customer"}}`,
 		// The paths each one field travels on alone.
 		`{"action":"describe","api":{"url":"https://desk.example/openapi.json","base":"https://desk.example/v1","auth":{"in":"header","name":"X-Desk-Key"}},"q":"refund a duplicate charge"}`,
 		`{"action":"tools","grant":"grt_1","tools":[` + lookup + `],"profile":{"v":"kiff.profile.v1","fields":[]}}`,
@@ -164,7 +164,7 @@ func sentFields(seen []string) map[string][]string {
 }
 
 // keyPaths adds every key path under v, at prefix: an object's keys, a list's
-// items as "[]". The keys of a free map (fixed_arguments, arguments: the
+// items as "[]". The keys of a free map (fixed_arguments, arguments, open_to: the
 // operation's own; acts: a site's) aren't planque's, so only the map is named.
 func keyPaths(v any, prefix string, into map[string]bool) {
 	switch x := v.(type) {
@@ -175,7 +175,7 @@ func keyPaths(v any, prefix string, into map[string]bool) {
 				p = prefix + "." + k
 			}
 			into[p] = true
-			if k == "fixed_arguments" || k == "arguments" || k == "acts" {
+			if k == "fixed_arguments" || k == "arguments" || k == "acts" || k == "open_to" {
 				continue
 			}
 			keyPaths(sub, p, into)

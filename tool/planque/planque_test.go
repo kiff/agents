@@ -223,7 +223,7 @@ func TestConnectFirstThenCatalogThenTools(t *testing.T) {
 	if isErr || !strings.Contains(text, `"account":"acct_1"`) || strings.Contains(text, "digest") {
 		t.Fatalf("tools: %s", text)
 	}
-	if seen[2] != `POST /v1/accounts/tnt_1/grants/grt_1/tools {"tools":[{"tool":"stripe_api_write","name":"stripe_refund","title":"Refund a payment"}]}` {
+	if seen[2] != `POST /v1/accounts/tnt_1/grants/grt_1/tools {"gave_address":false,"person_wrote":[],"tools":[{"tool":"stripe_api_write","name":"stripe_refund","title":"Refund a payment"}]}` {
 		t.Fatalf("tools sent: %s", seen[2])
 	}
 	for _, in := range []string{`{"action":"tools","grant":"grt_1"}`, `{"action":"tools","grant":"grt_1","tools":[]}`, `{"action":"catalog","grant":"../x"}`} {
@@ -857,7 +857,10 @@ func TestToolsCarryAManagedAppsProfile(t *testing.T) {
 func TestWhoAloneGetsAMessageIsFixedOnTheConnection(t *testing.T) {
 	desc := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec().Description
 	for _, want := range []string{
-		"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at that address",
+		"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at an address they typed or picked in this chat",
+		"a grant's account_name isn't one: it says how they sign in, and their mail may arrive elsewhere",
+		"ask it once among the job's other questions",
+		"as that option's description, in their language: \"tafs can't tell whether mail sent to this address reaches you.",
 		"every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments",
 		"nothing then goes to anybody else, and the approval says so where it can.",
 		"An owner who didn't say that isn't asked about it.",

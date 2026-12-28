@@ -715,6 +715,7 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	a.Now = rn.now // a card waits run.CardWait from the runner's clock
 	a.Attachments = r.Attachments
 	a.Aside = r.Aside
+	a.Service = r.Requester.Kind != run.ByMember
 	if rn.Files != nil {
 		a.Load = func(ctx context.Context, msgs []model.Message) error { return rn.Files.Load(ctx, tenant, msgs) }
 		a.KeepFile = func(ctx context.Context, f tool.File) (model.GivenFile, error) {
@@ -874,8 +875,8 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		// from the cache. What changed goes after the continuation's results.
 		a.Preface, a.Since = r.Paused.Preface, since(r.Paused.Preface, a.Preface)
 	}
-	if p.later != "" {
-		a.Since = append(a.Since, model.Block{Kind: model.Text, Text: p.later})
+	if p.later.Text != "" {
+		a.Since = append(a.Since, p.later)
 	}
 	out, msgs, err := agent.Continue(loop, a, recording, history, r, held, emit)
 	out, err = x.more(loop, a, recording, msgs, out, err, emit)
@@ -1329,7 +1330,7 @@ func (x *execution) steerWaiting(ctx context.Context) bool {
 // fails otherwise (a passing store error, or the owner writing faster than
 // the write's tries) takes nothing: the next checkpoint tries again. A lost
 // claim stops the run, as at Cancel.
-func (x *execution) steered(ctx context.Context) ([]string, error) {
+func (x *execution) steered(ctx context.Context) ([]run.Steering, error) {
 	// The read just made: the checkpoint's, or the one once the agent answered.
 	r, ok := x.take()
 	if !ok {
@@ -1341,14 +1342,15 @@ func (x *execution) steered(ctx context.Context) ([]string, error) {
 	if len(r.Untaken()) == 0 {
 		return nil, nil
 	}
-	var took, said []string
+	var took []run.Steering
+	var said []string
 	var at []int
 	_, err := x.save(ctx, func(n *run.Run) error {
 		took, said, at = nil, nil, nil // the change may be applied again, to the run as stored
 		for i := range n.Steering {
 			if !n.Steering[i].Taken {
 				n.Steering[i].Taken = true
-				took, at = append(took, n.Steering[i].Text), append(at, i)
+				took, at = append(took, n.Steering[i]), append(at, i)
 				if w := steeredSaid(*n, n.Steering[i]); w != "" {
 					said = append(said, w)
 				}

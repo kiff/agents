@@ -212,6 +212,8 @@ type Service struct {
 	Store Store
 	Keys  Keys
 	KIFF  KIFF
+	// Planque, when set, connects the apps a claimed draft's approval names.
+	Planque Planque
 	// Log, when set, records a minted key that isn't the draft's agent's,
 	// with what the owner needs to revoke it.
 	Log *slog.Logger

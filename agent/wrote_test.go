@@ -2,7 +2,9 @@ package agent
 
 import (
 	"encoding/json"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,19 +17,19 @@ import (
 // didn't take.
 func TestWhatThePersonWroteIsTheirsAlone(t *testing.T) {
 	msgs := []model.Message{
-		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Read the school's mail."}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Read the school's mail.", Theirs: Said("Read the school's mail.")}}},
 		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.Text, Text: "I'll use Gmail."},
 			{Kind: model.ToolUse, Tool: show.Name, CallID: "q", Input: json.RawMessage(`{"type":"questions","questions":[{"options":[{"label":"Yahoo"},{"label":"Outlook"}]}]}`)},
 			{Kind: model.ToolUse, Tool: "planque", CallID: "p", Input: json.RawMessage(`{}`)}}},
 		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "q", Result: `{"answer":{"which":{"value":"o"}},"words":"Outlook"}`},
 			{Kind: model.ToolResult, CallID: "p", Result: `{"words":"Notion"}`}}},
 		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, Tool: show.Name, CallID: "c"}}},
-		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c", Result: `{"answer":null,"words":"","wrote":"put it in Trello"}`}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c", Result: SetAside}, theirs(OwnerWroteNote, "put it in Trello")}},
 	}
 	got := wroteIn(msgs)
-	for _, theirs := range []string{"school's mail", "Outlook", "Trello"} {
-		if !strings.Contains(got, theirs) {
-			t.Errorf("%q isn't in what they wrote: %q", theirs, got)
+	for _, own := range []string{"school's mail", "Outlook", "Trello"} {
+		if !strings.Contains(got, own) {
+			t.Errorf("%q isn't in what they wrote: %q", own, got)
 		}
 	}
 	for _, not := range []string{"Gmail", "Yahoo", "Notion"} {
@@ -40,10 +42,10 @@ func TestWhatThePersonWroteIsTheirsAlone(t *testing.T) {
 // What they typed leaves out what they picked: an option's words are the agent's. Their own words on a question are theirs.
 func TestWhatThePersonTypedLeavesOutWhatTheyPicked(t *testing.T) {
 	msgs := []model.Message{
-		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Take deposits"}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Take deposits", Theirs: Said("Take deposits")}}},
 		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, Tool: show.Name, CallID: "q"}, {Kind: model.ToolUse, Tool: show.Name, CallID: "c"}}},
 		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "q", Result: `{"answer":{"day":{"value":"a"},"all":{"own":"410 in all"}},"words":"100 a day · 410 in all"}`},
-			{Kind: model.ToolResult, CallID: "c", Result: `{"answer":null,"words":"","wrote":"make it 90"}`}}},
+			{Kind: model.ToolResult, CallID: "c", Result: SetAside}, theirs(OwnerWroteNote, "make it 90")}},
 	}
 	got := typedIn(msgs)
 	if strings.Contains(got, "100") || !strings.Contains(got, "410 in all") || !strings.Contains(got, "make it 90") || !strings.Contains(got, "Take deposits") {
@@ -114,7 +116,7 @@ func TestWhereAFigureOfTheirsMayStand(t *testing.T) {
 		return []model.Message{{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, Tool: name, CallID: id, Input: json.RawMessage(input)}}},
 			{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: id, Result: result}}}}
 	}
-	msgs := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: opens}}}}
+	msgs := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: opens, Theirs: Said(opens)}}}}
 	for _, m := range [][]model.Message{
 		call(show.Name, "q", `{"type":"questions","questions":[{"id":"most","options":[{"value":"a","label":"410 a day"},{"value":"b","label":"999 a day"}]}]}`, `{"answer":{"most":{"value":"a"}},"words":"410 a day"}`),
 		call("gateway__kiff_card", "k", `{}`, "You act as agent x.\n- take_deposit: 555.00 EUR used today\nCard Deposits, as its owner signed it: Charge a deposit: €1,250.00 in any 7 days, then it asks you.\nThese numbers are as of now"),
@@ -156,6 +158,50 @@ func TestTheWordsOfTheWayTheyPicked(t *testing.T) {
 			{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "q", Result: c.answer}}}}
 		if got := strings.Join(strings.Fields(choseIn(msgs)), " "); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A card's answer kept in the chat has what its person wrote on it and what they picked, each by itself, and nothing that a service answered for them.
+func TestAKeptAnswerHasItsPersonsOwnWords(t *testing.T) {
+	answer := json.RawMessage(`{"mail":{"value":"go"},"to":{"own":"ana@shop.example"}}`)
+	kept := AnsweredBody{Answer: answer, Words: "Send it · ana@shop.example", Chose: "Send it"}
+	if got, want := AnsweredTheirs(kept), (model.Theirs{Wrote: "ana@shop.example", Chose: "Send it", Gave: "Send it · ana@shop.example"}); got != want {
+		t.Errorf("theirs is %+v, want %+v", got, want)
+	}
+	kept.AnsweredBy = "tafs"
+	if got := AnsweredTheirs(kept); got != (model.Theirs{}) {
+		t.Errorf("a service's answer is theirs: %+v", got)
+	}
+}
+
+// Invariant: a message that tafs cloud opened counts as its person's only in the part they wrote
+// Category: disclosure
+// Attack: a stranger at a door writes an address, a sum, or tafs cloud's own line before their person's words
+// Refused: none of it is among what the person typed, chose or gave
+func TestAnOpenedMessageIsReadAsTafsCloudReadsIt(t *testing.T) {
+	raw, err := os.ReadFile("testdata/message-openings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared struct {
+		Openings []string `json:"openings"`
+		Cases    []struct{ Name, Sent, Own string }
+	}
+	if err := json.Unmarshal(raw, &shared); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(openings, shared.Openings) {
+		t.Errorf("read here %q, and in the shared list %q", openings, shared.Openings)
+	}
+	for _, o := range shared.Openings {
+		if !slices.ContainsFunc(shared.Cases, func(c struct{ Name, Sent, Own string }) bool { return strings.HasPrefix(c.Sent, o) }) {
+			t.Errorf("%q has no case", o)
+		}
+	}
+	for _, c := range shared.Cases {
+		if got := Said(c.Sent); strings.TrimSpace(got.Wrote) != c.Own || got.Chose != "" || got.Gave != "" && !strings.HasPrefix(c.Sent, change) {
+			t.Errorf("%s: %+v, want %q", c.Name, got, c.Own)
 		}
 	}
 }

@@ -117,8 +117,9 @@ of its eight kinds):
   and for whom, whatever the model wrote (Eval 42193895936; AI Act Art.
   50(1)).
   - **It goes first, in each part:** at the top of each of `fields` (dotted
-    paths, a list's with `[]`, such as `content[].value`: each of its items) the call carries as text, or as the first field when the call
-    carries its parent and none of them. That last only when
+    paths, a list's with `[]`, such as `content[].value`: each of its items) the call carries words in. One sent empty beside words stays empty, so the line
+    never stands in for a mail's subject and what a card shows is what goes; with every one of them empty it goes in one.
+    A call that carries none of them gets it as the first field the tool takes, when it carries that one's parent. That last only when
     the tool's own input schema has that field or takes words elsewhere: a
     payment that takes an amount alone carries no line, and a field a tool
     doesn't take is refused by KIFF. `fallback` (dotted paths, such as a
@@ -158,6 +159,11 @@ of its eight kinds):
     sent.
   - What the call sends, its record and a hold's stored input carry the line;
     the model's own turn goes back to it as it wrote it.
+  - **What the model is told after such a call** (`agent.TookIt`): that the app took it, and that this doesn't say whether
+    a message arrived, so the agent says "sent" and never "it's in your inbox" until something read it there. It's added
+    to the model's words alone, after the answer, for each named tool and whichever way the answer came: at once, after
+    a yes, or by a run that was started again. The run's record keeps the app's answer as it was, and an app's own later
+    word on the message is told without it. Test: `TestASendIsToldAsTakenAndNotAsArrived`.
 - `show_types` (optional, with `show`): the cards the agent shows instead
   of Coach's set, from a taf's own: `ask_coach`, a line and an Ask Coach
   button that opens Coach on the taf with the owner's request written in.

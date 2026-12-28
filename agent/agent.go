@@ -140,6 +140,9 @@ type Agent struct {
 	// a call as any input can, so the runner offers a page turn only the tools its sender named
 	// (run.Run.AsideTools).
 	Aside string
+	// Service is whether nobody wrote the run's input: a service's own turn in a person's chat, or another agent's task
+	// (run.Run.Requester). None of it counts as the person's words.
+	Service bool
 	// Load fills the File blocks of what a run sends with their bytes, once
 	// at its start: the newest within the turn budget, the rest out of view.
 	// Nil: none are loaded, so every file reads as out of view.
@@ -168,7 +171,7 @@ type Agent struct {
 	// recorded as an owner message, streamed as Steered, and added to what the
 	// model reads next, never inside a tool's result. Between the owner's yes
 	// and the hand-over of what it approved, no checkpoint asks (handsOver).
-	Steer func(ctx context.Context) ([]string, error)
+	Steer func(ctx context.Context) ([]run.Steering, error)
 	// SteerWaiting, when set, says whether the run holds a message the owner wrote that Steer hasn't
 	// taken yet, without taking it. A tool call that waits on the owner reads it (tool.SteeringWaits):
 	// a step paused in their Chrome isn't sent again on Resume while one waits, so the run reaches its
@@ -282,6 +285,8 @@ type TextBody struct {
 	Text        string       `json:"text"`
 	Attachments []attach.Ref `json:"attachments,omitempty"`
 	Aside       bool         `json:"aside,omitempty"`
+	// Service marks a message that no person wrote (Agent.Service).
+	Service bool `json:"service,omitempty"`
 	// BeforeCalls marks an AgentMessage written in a turn that also called tools: a note of the agent's as it works, not
 	// what it has to say. A run drops its ToolCall events as it ends, so nothing else says so afterwards.
 	BeforeCalls bool `json:"before_calls,omitempty"`
@@ -521,7 +526,7 @@ func Run(ctx context.Context, a Agent, rec *session.Recording, history []model.M
 	asked := append(a.asked(input), attach.Blocks(a.Attachments)...)
 	msgs := append(append([]model.Message(nil), history...), model.Message{Role: model.User, Blocks: asked})
 	a.history = len(history)
-	if err := rec.Record(session.OwnerMessage, TextBody{Text: input, Attachments: a.Attachments, Aside: a.Aside != ""}); err != nil {
+	if err := rec.Record(session.OwnerMessage, TextBody{Text: input, Attachments: a.Attachments, Aside: a.Aside != "", Service: a.Service}); err != nil {
 		return Outcome{}, msgs, err
 	}
 	if err := a.load(ctx, msgs); err != nil {
@@ -535,12 +540,31 @@ func Run(ctx context.Context, a Agent, rec *session.Recording, history []model.M
 func (a Agent) asked(input string) []model.Block {
 	asked := slices.Clone(a.Preface)
 	if input != "" {
-		asked = append(asked, model.Block{Kind: model.Text, Text: Unforged(input)})
+		b := model.Block{Kind: model.Text, Text: Unforged(input)}
+		if !a.Service {
+			b.Theirs = Said(b.Text)
+		}
+		asked = append(asked, b)
 	}
 	if a.Aside != "" {
 		asked = append(asked, asideBlock(a.Aside))
 	}
 	return asked
+}
+
+// theirs is what the person wrote, after a note of the runner's.
+func theirs(note, text string) model.Block {
+	text = Unforged(text)
+	return model.Block{Kind: model.Text, Text: note + text, Theirs: Said(text)}
+}
+
+// steered is a message that came while the run went: the person's words, unless a service sent it, as it does another agent's answer.
+func steered(s run.Steering) model.Block {
+	b := theirs(SteerNote, s.Text)
+	if s.Requester.Kind != run.ByMember {
+		b.Theirs = model.Theirs{}
+	}
+	return b
 }
 
 // asideBlock is what the person had open, after their words, fenced as data: inside a tag the page can't
@@ -622,7 +646,7 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	for i, h := range held {
 		held[i] = a.keepFiles(ctx, h, &budget)
 	}
-	results, err := merge(r, held)
+	results, err := a.merge(r, held)
 	if err != nil {
 		return base, history, err
 	}
@@ -654,8 +678,8 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	// What the owner wrote while the run went, before it paused, follows its
 	// input: the continued run doesn't see the turns between them.
 	asked := append(a.asked(r.Input), attach.Blocks(r.Attachments)...)
-	for _, text := range r.Taken() {
-		asked = append(asked, model.Block{Kind: model.Text, Text: SteerNote + Unforged(text)})
+	for _, s := range r.Taken() {
+		asked = append(asked, steered(s))
 	}
 	msgs := append(append([]model.Message(nil), history...), model.Message{Role: model.User, Blocks: asked})
 	// Paired again here: a run paused before pairing was kept may hold half a pair.
@@ -707,7 +731,7 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	for _, h := range held {
 		if q, ok := requirement(r, h.CallID); ok {
 			if text := OwnerWrote(q); text != "" {
-				results = append(results, model.Block{Kind: model.Text, Text: WroteNote(q) + Unforged(text)})
+				results = append(results, theirs(WroteNote(q), text))
 			}
 		}
 	}
@@ -847,13 +871,13 @@ func (a Agent) restart(ctx context.Context, rec *session.Recording, history []mo
 		emit = func(Event) {}
 	}
 	if !a.Restarted {
-		if err := rec.Record(session.OwnerMessage, TextBody{Text: r.Input, Attachments: a.Attachments, Aside: a.Aside != ""}); err != nil {
+		if err := rec.Record(session.OwnerMessage, TextBody{Text: r.Input, Attachments: a.Attachments, Aside: a.Aside != "", Service: a.Service}); err != nil {
 			return Outcome{}, history, err
 		}
 	}
 	asked := append(a.asked(r.Input), attach.Blocks(a.Attachments)...)
-	for _, text := range r.Taken() {
-		asked = append(asked, model.Block{Kind: model.Text, Text: SteerNote + Unforged(text)})
+	for _, s := range r.Taken() {
+		asked = append(asked, steered(s))
 	}
 	msgs := append(append([]model.Message(nil), history...), model.Message{Role: model.User, Blocks: asked})
 	a.history = len(history)
@@ -954,7 +978,7 @@ func (a Agent) outcomesIn(msgs []model.Message) map[string]string {
 
 // merge is the paused turn's results with held's, in the order of the
 // calls, if held answers exactly the run's requirements.
-func merge(r run.Run, held []ToolResultBody) ([]model.Block, error) {
+func (a Agent) merge(r run.Run, held []ToolResultBody) ([]model.Block, error) {
 	want := map[string]string{} // the tool of each call the run waits for
 	for _, q := range r.Requirements {
 		want[q.CallID] = q.Tool
@@ -975,7 +999,12 @@ func merge(r run.Run, held []ToolResultBody) ([]model.Block, error) {
 			return nil, fmt.Errorf("%w: %q called %s, not %s", ErrResults, h.CallID, tool, h.Tool)
 		}
 		delete(want, h.CallID)
-		byCall[h.CallID] = resultBlock(h)
+		if q, _ := requirement(r, h.CallID); q.Event() {
+			// What the app itself said later, which may be that a message arrived.
+			byCall[h.CallID] = resultBlock(h)
+			continue
+		}
+		byCall[h.CallID] = a.told(h)
 	}
 	for id := range want {
 		return nil, fmt.Errorf("%w: no result for %q", ErrResults, id)
@@ -1097,6 +1126,22 @@ func (a Agent) keepFiles(ctx context.Context, r ToolResultBody, budget *int64) T
 	return r
 }
 
+// TookIt follows an app's good answer to a call that writes to somebody outside. An app answers that it took a message, and no
+// answer to a send says more: one that went to a mailbox nobody reads, or was turned away a minute later, is answered the same.
+const TookIt = "[tafs] The app took this call. If it sends somebody a message, this answer doesn't say whether that arrived: say that it " +
+	"was sent, where it was, and never that it arrived or is in somebody's inbox, until something read it there."
+
+// told is what the model reads of r, a call's result, with TookIt after it where the call writes outside and went through. Which
+// tools do is what the disclosure names, those that write a draft among them: no tool has a row for it here. It's put to the
+// model's words alone, so what the run keeps of an app's answer (doneOf) is the answer.
+func (a Agent) told(r ToolResultBody) model.Block {
+	b := resultBlock(r)
+	if t := a.tool(r.Tool); t != nil && t.Gateway() && wentThrough(r) && r.MaySend() && a.Disclose.entry(r.Tool, vendorOf(t)) != nil {
+		b.Result = strings.TrimSpace(b.Result + "\n\n" + TookIt)
+	}
+	return b
+}
+
 func resultBlock(r ToolResultBody) model.Block {
 	// A vendor's answer can carry anyone's text: never a line of the record.
 	b := model.Block{Kind: model.ToolResult, CallID: r.CallID, Result: Unforged(r.Text), IsError: r.IsError, Images: r.Images, Files: r.files,
@@ -1182,6 +1227,7 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 	// always pauses the run, so its answer is in msgs before the loop starts.
 	approved := show.ApprovedIn(msgs)
 	ctx = show.WithApproved(ctx, func(draft string) bool { return approved[draft] })
+	ctx = show.WithDrawn(ctx, show.DrawnIn(msgs))
 	// What the person wrote, for a tool that checks whose word an app's name is. Read as it stands at the call: a message
 	// taken while the run went is in msgs, which is written only between batches.
 	ctx = tool.WithWrote(ctx, func() string { return wroteIn(msgs) })
@@ -1319,9 +1365,9 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 		done := append(slices.Clip(run.DoneFrom(ctx)), out.Done...)
 		results, err := a.callTools(run.WithDone(ctx, done), rec, byName, calls, marks, stops, aside, last, store, emit)
 		if err != nil {
-			// Their results never came back: each call that acts may have gone out.
-			for _, c := range calls {
-				if acts(byName[c.Tool], c.Input) {
+			// Their results never came back: each call that acts may have gone out, but for one set aside.
+			for i, c := range calls {
+				if aside[i] == nil && acts(byName[c.Tool], c.Input) {
 					out.Sent++
 				}
 			}
@@ -1381,7 +1427,7 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 			count = a.tallyLine(out.tally.with(waiting))
 		}
 		for i, r := range results {
-			blocks[i] = resultBlock(r)
+			blocks[i] = a.told(r)
 			held = held || r.Waits()
 			if acts(byName[r.Tool], calls[i].Input) && wentThrough(r) {
 				out.Done = append(out.Done, doneOf(r, calls[i].Input))
@@ -1534,17 +1580,17 @@ func (a Agent) steer(ctx context.Context, rec *session.Recording, msgs *[]model.
 	if a.Steer == nil {
 		return false, nil
 	}
-	texts, err := a.Steer(ctx)
-	if err != nil || len(texts) == 0 {
+	took, err := a.Steer(ctx)
+	if err != nil || len(took) == 0 {
 		return false, err
 	}
 	var blocks []model.Block
-	for _, text := range texts {
-		if err := rec.Record(session.OwnerMessage, TextBody{Text: text}); err != nil {
+	for _, s := range took {
+		if err := rec.Record(session.OwnerMessage, TextBody{Text: s.Text, Service: s.Requester.Kind != run.ByMember}); err != nil {
 			return false, err
 		}
-		emit(Event{Kind: Steered, Text: text})
-		blocks = append(blocks, model.Block{Kind: model.Text, Text: SteerNote + Unforged(text)})
+		emit(Event{Kind: Steered, Text: s.Text})
+		blocks = append(blocks, steered(s))
 	}
 	m := *msgs
 	if n := len(m); n > 0 && m[n-1].Role == model.User {
@@ -1614,7 +1660,7 @@ func (a Agent) pause(ctx context.Context, rec *session.Recording, msgs []model.M
 func (a Agent) waitsOn(turn *run.Turn, results []ToolResultBody, out *Outcome) (blocks []model.Block, cards, waits bool) {
 	blocks = make([]model.Block, len(results))
 	for i, r := range results {
-		blocks[i] = resultBlock(r)
+		blocks[i] = a.told(r)
 		if !r.Waits() {
 			turn.Results = append(turn.Results, blocks[i])
 			continue

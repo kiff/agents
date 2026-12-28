@@ -22,8 +22,8 @@ var productionHosts = []string{hostOf(Planque), hostOf(Cloud)}
 // Check says whether a run may start on the stack it names (E2E_STACK): none,
 // or "production", reads production as before. "test" starts only when every
 // host it reads is the test stack's: E2E_PLANQUE and E2E_TAFS_CLOUD set, and
-// none of them, nor the fake vendor's (E2E_VENDOR), on a production host. Anything else is refused. It says which
-// setting is wrong, never its value.
+// none of them, nor a stand-in's (the fake vendor's, E2E_VENDOR; the shops', E2E_SAY_SHOPS and E2E_SAY_PAY_SHOP), on a
+// production host: a run hands a stand-in its own word. Anything else is refused. It says which setting is wrong, never its value.
 func Check(env func(string) string) error {
 	switch s := env("E2E_STACK"); s {
 	case "", "production":
@@ -33,21 +33,16 @@ func Check(env func(string) string) error {
 		return fmt.Errorf("E2E_STACK is %q: a run reads production or test", s)
 	}
 	for _, k := range []string{"E2E_PLANQUE", "E2E_TAFS_CLOUD"} {
-		if env(k) == "" {
+		if strings.TrimSpace(env(k)) == "" {
 			return fmt.Errorf("a test run needs %s: left empty it would read production's", k)
 		}
 	}
-	for _, k := range []string{"E2E_PLANQUE", "E2E_TAFS_CLOUD", "E2E_VENDOR"} {
-		v := env(k)
-		if v == "" {
-			continue
-		}
-		h := hostOf(v)
-		if h == "" {
-			return fmt.Errorf("a test run's %s isn't an address", k)
-		}
-		for _, p := range productionHosts {
-			if h == p || strings.HasSuffix(h, "."+p) {
+	for _, k := range []string{"E2E_PLANQUE", "E2E_TAFS_CLOUD", "E2E_VENDOR", "E2E_SAY_SHOPS", "E2E_SAY_PAY_SHOP"} {
+		for _, v := range strings.Fields(env(k)) { // the shops are several, a space between them
+			if hostOf(v) == "" {
+				return fmt.Errorf("a test run's %s isn't an address", k)
+			}
+			if OnProduction(v) {
 				return fmt.Errorf("a test run's %s is on production's host", k)
 			}
 		}

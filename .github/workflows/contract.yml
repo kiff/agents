@@ -48,6 +48,21 @@ jobs:
             echo "::error::the answers differ from kiff/tafs' contracts/card-answers.json: one side hasn't followed"
             exit 1
           fi
+      - name: A message's own part is read as tafs cloud reads it
+        # agent/testdata/message-openings.json is kiff/tafs runtime/test/fixtures/message-openings.json: how each message begins
+        # that tafs cloud writes something into, and which part is its person's. wrote_test.go and tafs' own test hold each reader to it.
+        run: |
+          set -euo pipefail
+          url=https://raw.githubusercontent.com/kiff/tafs/main/runtime/test/fixtures/message-openings.json
+          code=$(curl -sL --retry 6 --max-time 20 -o tafs-openings.json -w '%{http_code}' "$url" || echo 000)
+          if [ "$code" != 200 ]; then
+            echo "::error::couldn't read kiff/tafs' runtime/test/fixtures/message-openings.json (HTTP $code)"
+            exit 1
+          fi
+          if ! diff <(jq -S . agent/testdata/message-openings.json) <(jq -S . tafs-openings.json); then
+            echo "::error::the openings differ from kiff/tafs' runtime/test/fixtures/message-openings.json: one side hasn't followed"
+            exit 1
+          fi
       - name: What a first run works on is read as tafs cloud reads it
         # tool/show/testdata/first-run-words.json is kiff/tafs runtime/test/fixtures/first-run-words.json: which words a card
         # can say, and how it draws them. show_test.go holds at_setup.on to it, and tafs' tests hold the yes to it.

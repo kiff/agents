@@ -123,13 +123,33 @@ func (t *test) held(ctx context.Context) ([]heldCall, error) {
 type heldCalls struct {
 	list   func(context.Context) ([]heldCall, error)
 	answer func(ctx context.Context, exception, answer string) error
+	// goOn tells the waiting run of the answer, and says whether it heard: not yet, where KIFF's answer couldn't be read.
+	goOn func(ctx context.Context, exception string) (bool, error)
+}
+
+// goOnHeld tells tafs cloud that a held call has its answer, as every app does right after it: the run that waits on it goes
+// on then. tafs cloud asks KIFF for the answer itself, so nothing goes on by this word alone. A run that went on already is no
+// fault. One that waits still, since KIFF's answer couldn't be read or the run was busy, isn't told: it's asked again.
+func (c *liveWeeklyChat) goOnHeld(ctx context.Context, taf, exception string) (bool, error) {
+	a, err := c.cloud().Do(ctx, http.MethodPost, "/v1/tafs/"+url.PathEscape(taf)+"/holds/"+url.PathEscape(exception)+"/continue", map[string]any{})
+	if err != nil {
+		return false, fmt.Errorf("going on after the yes: %w", err)
+	}
+	if err := a.Err(); err != nil && a.Status != http.StatusConflict {
+		return false, fmt.Errorf("going on after the yes: %w", err)
+	}
+	return a.Body["status"] != "waiting", nil
 }
 
 // errNotMade is a call that has its yes, and wasn't made while the run watched.
 var errNotMade = errors.New("approved, and not made since")
 
+// errNotHeard is a call that has its yes, and whose run couldn't be told of it while the run watched: nothing was let go, so it
+// says nothing of whether the call would be made.
+var errNotHeard = errors.New("approved, and its run not told of it yet")
+
 // approve says yes, once, to each call held for taf now, and to no other taf's, then waits until each was made: an
-// approval is KIFF's leave for that one call, and the taf goes on with it a moment later. It gives how many it approved.
+// approval is KIFF's leave for that one call, and the taf goes on with it once it's told. It gives how many it approved.
 func (h heldCalls) approve(ctx context.Context, taf string, within time.Duration, wait func(context.Context) error) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
@@ -137,7 +157,16 @@ func (h heldCalls) approve(ctx context.Context, taf string, within time.Duration
 	if err != nil {
 		return 0, err
 	}
-	open := map[string]bool{}
+	open, unheard := map[string]bool{}, map[string]bool{}
+	tell := func(id string) error {
+		heard, err := h.goOn(ctx, id)
+		if heard {
+			delete(unheard, id)
+		} else {
+			unheard[id] = true
+		}
+		return err
+	}
 	for _, c := range all {
 		if c.Subject != taf || c.Status != "held" {
 			continue
@@ -146,6 +175,9 @@ func (h heldCalls) approve(ctx context.Context, taf string, within time.Duration
 			return len(open), err
 		}
 		open[c.ID] = true
+		if err := tell(c.ID); err != nil {
+			return len(open), err
+		}
 	}
 	for {
 		waiting := false
@@ -156,7 +188,15 @@ func (h heldCalls) approve(ctx context.Context, taf string, within time.Duration
 			return len(open), nil
 		}
 		if err := wait(ctx); err != nil {
+			if len(unheard) > 0 {
+				return len(open), fmt.Errorf("%w: %w", errNotHeard, err)
+			}
 			return len(open), fmt.Errorf("%w: %w", errNotMade, err)
+		}
+		for id := range unheard {
+			if err := tell(id); err != nil {
+				return len(open), err
+			}
 		}
 		if all, err = h.list(ctx); err != nil {
 			return len(open), err

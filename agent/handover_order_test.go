@@ -68,8 +68,8 @@ func newStep() *step {
 type writes struct{ waiting []string }
 
 func (w *writes) on(a agent.Agent) agent.Agent {
-	a.Steer = func(context.Context) ([]string, error) {
-		took := w.waiting
+	a.Steer = func(context.Context) ([]run.Steering, error) {
+		took := written(w.waiting...)
 		w.waiting = nil
 		return took, nil
 	}

@@ -621,7 +621,7 @@ func TestSteerRun(t *testing.T) {
 		f.want(c.code, code, body, "steer "+string(c.status))
 		got, _ := f.runs.Get(ctx, "t1", r.ID)
 		if c.code == 202 {
-			if got.Status != c.status || !slices.Equal(got.Untaken(), []string{"only the €20 one"}) {
+			if got.Status != c.status || !slices.Equal(written(got.Untaken()), []string{"only the €20 one"}) {
 				t.Errorf("%s: stored %+v", c.status, got)
 			}
 			steering, _ := body["steering"].([]any)
@@ -2999,7 +2999,7 @@ func TestASteeredMessageSentAgainIsKeptOnce(t *testing.T) {
 	}
 	untaken := func(id string) []string {
 		got, _ := f.runs.Get(ctx, "t1", id)
-		return got.Untaken()
+		return written(got.Untaken())
 	}
 	code, body := steer(r.ID, "only the €20 one", "steer-1")
 	f.want(202, code, body, "the first send")
@@ -3176,4 +3176,13 @@ func TestAContinueNeverTakesKIFFsAnswerForAHandOver(t *testing.T) {
 	if got, _ := f.runs.Get(ctx, "t1", r.ID); got.Status != run.Paused || !got.Requirements[0].Answered.IsZero() || len(f.background) != 0 {
 		t.Fatalf("stored %+v, handed on %v: KIFF answered a hand-over", got.Requirements, f.background)
 	}
+}
+
+// written is what each of steering's messages says.
+func written(steering []run.Steering) []string {
+	var out []string
+	for _, s := range steering {
+		out = append(out, s.Text)
+	}
+	return out
 }

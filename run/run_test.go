@@ -253,15 +253,15 @@ func TestSteerKeepsMessagesForARunThatGoes(t *testing.T) {
 	if r.Status != run.Running || r.Claim != "i1" {
 		t.Fatalf("steering moved the run: %+v", r)
 	}
-	if got := r.Untaken(); !reflect.DeepEqual(got, []string{"only the €20 one", "and tell me when it's done"}) || len(r.Taken()) != 0 {
-		t.Fatalf("untaken %q, taken %q", got, r.Taken())
+	if got := written(r.Untaken()); !reflect.DeepEqual(got, []string{"only the €20 one", "and tell me when it's done"}) || len(r.Taken()) != 0 {
+		t.Fatalf("untaken %q, taken %q", got, written(r.Taken()))
 	}
 	r, err = run.Save(ctx, runs, r, at, func(n *run.Run) error { n.Steering[0].Taken = true; return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(r.Taken(), []string{"only the €20 one"}) || !reflect.DeepEqual(r.Untaken(), []string{"and tell me when it's done"}) {
-		t.Fatalf("taken %q, untaken %q", r.Taken(), r.Untaken())
+	if !reflect.DeepEqual(written(r.Taken()), []string{"only the €20 one"}) || !reflect.DeepEqual(written(r.Untaken()), []string{"and tell me when it's done"}) {
+		t.Fatalf("taken %q, untaken %q", written(r.Taken()), written(r.Untaken()))
 	}
 
 	for len(r.Steering) < run.MaxSteering {
@@ -494,4 +494,13 @@ func TestARestartedRunThatWaitsForItsPersonIsntRetrying(t *testing.T) {
 	if r.Retry = time.Unix(1, 0); !r.Retrying() {
 		t.Error("the sweep's next look is set, and it doesn't read as retrying")
 	}
+}
+
+// written is what each of steering's messages says.
+func written(steering []run.Steering) []string {
+	var out []string
+	for _, s := range steering {
+		out = append(out, s.Text)
+	}
+	return out
 }
