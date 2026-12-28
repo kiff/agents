@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kiff/agents/drafts"
+	"github.com/kiff/agents/tool"
 )
 
 // Change is what a notice puts on the Cards of a taf that has some, and what it takes off them. It holds what its owner asked for
@@ -66,8 +67,9 @@ func (c *Change) check(f *faults) {
 }
 
 // stand puts on the notice the rules as KIFF says that they'd stand, each marked where the change leaves it as it is. Whose idea a
-// rule or a limit was is said of what the change put, and of nothing that its owner signed before.
-func (c *Component) stand(s drafts.Preview, f *faults) error {
+// rule or a limit was is said of what the change put, and of nothing that its owner signed before. Each limit that it put is held
+// against its owner's own figures as KIFF answers it: a sum sent as no money was once shown as 300 euros for the 3 they had said.
+func (c *Component) stand(ctx context.Context, s drafts.Preview, f *faults) error {
 	if len(s.Stays) != len(s.Rules) || s.From == "" {
 		return errors.New("show: KIFF's answer to a change doesn't say what stays")
 	}
@@ -87,10 +89,28 @@ func (c *Component) stand(s drafts.Preview, f *faults) error {
 			r.Limits[j].Stays = true
 		}
 	}
-	for _, p := range c.Change.Put {
-		for i := range rules {
-			if r := &rules[i]; r.Tool == p.Tool && r.On == p.On {
-				r.whoseIdea(p)
+	gave, held := tool.GaveFrom(ctx)
+	for i, p := range c.Change.Put {
+		for j := range rules {
+			r := &rules[j]
+			if r.Tool != p.Tool || r.On != p.On && r.On != "" && p.On != "" { // KIFF names a connection only where two have the tool
+				continue
+			}
+			r.whoseIdea(p)
+			for k, l := range p.Limits {
+				at := fmt.Sprintf("limit %d of rule %d (%s)", k+1, i+1, p.Tool)
+				for _, now := range r.Limits { // two can have one name, where one of them counts other tools too
+					if now.name() != l.name() {
+						continue
+					}
+					if now.Of != "count" && l.Currency == "" && now.Currency != "" {
+						f.add(at, fmt.Sprintf("that sum is money, in %s, and currency none is for a sum that isn't: write it in amount as the owner gave it, with currency %s, and leave most out", now.Currency, now.Currency))
+						break
+					}
+					if held && !now.Stays {
+						now.isTheirs(at, gave, f)
+					}
+				}
 			}
 		}
 	}
@@ -104,7 +124,8 @@ func (c *Component) stand(s drafts.Preview, f *faults) error {
 	return nil
 }
 
-// whoseIdea takes from p, as the agent wrote it, whose idea each part was that the change put.
+// whoseIdea takes from p, as the agent wrote it, whose idea each part was that the change put. A figure that KIFF answers otherwise
+// than it was put is nobody's yet.
 func (r *Rule) whoseIdea(p Rule) {
 	if !r.Stays {
 		r.Asked, r.Suggested, r.For = p.Asked, p.Suggested, p.For
@@ -114,7 +135,7 @@ func (r *Rule) whoseIdea(p Rule) {
 	}
 	for j := range r.Limits {
 		for _, l := range p.Limits {
-			if !r.Limits[j].Stays && r.Limits[j].name() == l.name() {
+			if now := r.Limits[j]; !now.Stays && now.name() == l.name() && now.Most != nil && l.Most != nil && *now.Most == *l.Most {
 				r.Limits[j].Asked, r.Limits[j].Suggested = l.Asked, l.Suggested
 			}
 		}
@@ -151,7 +172,7 @@ func (t Tool) standing(ctx context.Context, c *Component) (says string, err erro
 		return "", err
 	}
 	var f faults
-	if err := c.stand(s, &f); err != nil {
+	if err := c.stand(ctx, s, &f); err != nil {
 		return "", err
 	}
 	if err := f.err(*c); err != nil {

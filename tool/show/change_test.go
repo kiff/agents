@@ -222,3 +222,100 @@ func TestATotalIsToCountItsOwnToolAlone(t *testing.T) {
 		}
 	}
 }
+
+// inForce is a taf's one rule as KIFF answers a change to it: the sum counted in the currency of the limit in force, whatever the change said.
+func inForce(name, of, window, past string, most string, more string) *kiffKeeps {
+	return &kiffKeeps{says: drafts.Preview{From: "before", Rules: []json.RawMessage{json.RawMessage(
+		`{"tool":"` + name + `","each_call":"runs","limits":[{"of":"` + of + `","most":` + most + `,"currency":"EUR","window":"` + window + `","past":"` + past + `"}]` + more + `}`)},
+		Stays: []drafts.Stays{{EachCall: true}}}}
+}
+
+// "up to 3 euros", sent as a sum that's no money, skipped both the units and the owner's own figures, and KIFF made it euros: 300 for
+// 30000, and three hundredths for 3. It's refused for any tool, whosever idea it's said to be, and in letters as in digits.
+func TestASumSentAsNoMoneyThatKIFFCountsInACurrency(t *testing.T) {
+	buys := `,"purchase":{"currency":"EUR","ways":["card_on_page"],"categories":["stationery_stores"]}`
+	for name, c := range map[string]struct{ tool, of, window, more, gave, marks string }{
+		"a purchase":                 {"browse_pay", "sum(total)", "each", buys, "make it up to 3 euros by yourself", `"asked":"up to 3 euros",`},
+		"a deposit":                  {"charge_card", "sum(amount)", "calendar_day", "", "ask me past 3 euros a day", `"asked":"past 3 euros",`},
+		"a figure in letters":        {"charge_card", "sum(amount)", "calendar_day", "", "ask me past three euros a day", `"asked":"past three euros",`},
+		"said to be the agent's own": {"charge_card", "sum(amount)", "calendar_day", "", "ask me at some point", `"suggested":true,`},
+	} {
+		for most, wrong := range map[string]string{"30000": "a hundredfold", "3": "a hundredth", "300": "the right one, by luck"} {
+			t.Run(name+", "+wrong, func(t *testing.T) {
+				k := inForce(c.tool, c.of, c.window, "asks", most, c.more)
+				ctx := tool.WithGave(t.Context(), func() string { return c.gave })
+				put := func(figure string) string {
+					return `{"type":"notice","id":"rules-1","tone":"info","text":"x","change":{"agent":"agt_plumber","put":[{"tool":"` + c.tool + `","limits":[{` + c.marks + `"of":"` + c.of + `",` + figure + `,"window":"` + c.window + `","past":"asks"}]}]}}`
+				}
+				r, _ := change(t, ctx, k, put(`"most":`+most+`,"currency":"none"`))
+				if !r.IsError || len(r.Component) > 0 || !strings.Contains(r.Text, "in EUR") || !strings.Contains(r.Text, "write it in amount") || strings.Count(r.Text, "limit 1 of rule 1") != 1 {
+					t.Errorf("not refused with how to write it: %+v", r)
+				}
+				if r, _ := change(t, ctx, inForce(c.tool, c.of, c.window, "asks", "300", c.more), put(`"amount":"3","currency":"EUR"`)); r.IsError {
+					t.Errorf("the same sum, written as money, is refused: %s", r.Text)
+				}
+			})
+		}
+	}
+}
+
+// What the owner reads is KIFF's answer, so it's that figure that's held against theirs, and not the one KIFF was asked for.
+func TestAFigureIsHeldAsKIFFAnswersIt(t *testing.T) {
+	ctx := tool.WithGave(t.Context(), func() string { return "ask me past 100 euros" })
+	answered := func(old, now string) *kiffKeeps {
+		k := plumber()
+		k.says.Rules[0] = json.RawMessage(strings.Replace(string(k.says.Rules[0]), old, now, 1))
+		return k
+	}
+	for name, k := range map[string]*kiffKeeps{
+		"a hundredfold":    answered(`"most":10000`, `"most":1000000`),
+		"a hundredth":      answered(`"most":10000`, `"most":100`),
+		"another currency": answered(`"most":10000,"currency":"EUR"`, `"most":10000,"currency":"JPY"`),
+	} {
+		if r, _ := change(t, ctx, k, askPast100); !r.IsError || !strings.Contains(r.Text, "neither in what the owner typed") {
+			t.Errorf("%s is shown: %+v", name, r)
+		}
+	}
+	// Said to be the agent's own, or in letters, a figure is let through as it was put, and not as another.
+	for _, marks := range []string{`{"suggested":true,`, `{"asked":"ask me past",`} {
+		put := strings.Replace(askPast100, `{"asked":"ask me past 100 euros",`, marks, 1)
+		if r, _ := change(t, ctx, answered(`"most":10000`, `"most":1000000`), put); !r.IsError {
+			t.Errorf("%s vouches for a figure that it wasn't said of", marks)
+		}
+	}
+	// One limit of two with one name stays, and it's the other that's held.
+	k := plumber()
+	k.says.Rules[0] = json.RawMessage(`{"tool":"charge_card","each_call":"runs","limits":[
+		{"of":"sum(amount)","most":90000,"currency":"EUR","window":"calendar_day","past":"asks","with":[{"tool":"find_charge"}]},
+		{"of":"sum(amount)","most":1000000,"currency":"EUR","window":"calendar_day","past":"asks"}]}`)
+	k.says.Stays[0].Limits = []int{0}
+	if r, _ := change(t, ctx, k, askPast100); !r.IsError || !strings.Contains(r.Text, "10000.00") && !strings.Contains(r.Text, "10,000") || strings.Contains(r.Text, "900") {
+		t.Errorf("the limit that stays is held in place of the one that changes: %+v", r)
+	}
+	// 410 is nobody's words here: the owner signed it, and the change didn't put it.
+	if r, _ := change(t, ctx, plumber(), askPast100); r.IsError {
+		t.Errorf("a figure that stays is held against today's words: %s", r.Text)
+	}
+}
+
+// KIFF names a rule's connection only where two have the tool. The agent may name it all the same, and is held to it no less.
+func TestAChangeThatNamesTheConnection(t *testing.T) {
+	ctx := tool.WithGave(t.Context(), func() string { return "ask me past 100 euros" })
+	on := strings.Replace(askPast100, `"tool":"charge_card",`, `"tool":"charge_card","on":"Stripe",`, 1)
+	if r, d := change(t, ctx, plumber(), on); r.IsError || d.Rules[0].Limits[0].Asked != "ask me past 100 euros" {
+		t.Errorf("the owner's words don't stand beside what they changed: %+v", r)
+	}
+	if r, _ := change(t, ctx, plumber(), strings.Replace(on, `"amount":"100","currency":"EUR"`, `"most":100,"currency":"none"`, 1)); !r.IsError || !strings.Contains(r.Text, "in EUR") {
+		t.Errorf("a sum sent as no money is shown: %+v", r)
+	}
+}
+
+// Hours and pieces are sums that are no money, and KIFF says so of them too.
+func TestASumThatIsNoMoneyIsShown(t *testing.T) {
+	k := inForce("book_time", "sum(hours)", "calendar_day", "asks", "8", "")
+	k.says.Rules[0] = json.RawMessage(strings.Replace(string(k.says.Rules[0]), `"currency":"EUR",`, "", 1))
+	ctx := tool.WithGave(t.Context(), func() string { return "ask me past eight hours a day" })
+	if r, _ := change(t, ctx, k, `{"type":"notice","id":"rules-1","tone":"info","text":"x","change":{"agent":"agt_plumber","put":[{"tool":"book_time","limits":[{"asked":"past eight hours","of":"sum(hours)","most":8,"currency":"none","window":"calendar_day","past":"asks"}]}]}}`); r.IsError {
+		t.Errorf("a sum of hours is refused: %s", r.Text)
+	}
+}
