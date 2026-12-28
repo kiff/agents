@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 	"time"
 
 	draftsapi "github.com/kiff/agents/drafts/kiffapi"
@@ -17,8 +18,14 @@ import (
 // keeps the timeout it had with no client given; 0 is none, as
 // http.DefaultClient. Vendors are never called through these.
 func runHTTP(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, Transport: reqlog.Onward{}}
+	return &http.Client{Timeout: timeout, Transport: reqlog.Onward{Test: onTestStack()}}
 }
+
+// testFunction is the name infra/aws.sh gives this function on the test stack, and nowhere else.
+const testFunction = "agents-test"
+
+// onTestStack says whether this function is the test stack's.
+func onTestStack() bool { return os.Getenv("AWS_LAMBDA_FUNCTION_NAME") == testFunction }
 
 // runSessions is the run's warm gateway sessions.
 func runSessions() *kiff.Sessions { return &kiff.Sessions{HTTP: runHTTP(0)} }

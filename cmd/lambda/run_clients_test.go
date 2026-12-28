@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -77,5 +78,48 @@ func TestARunsCallsToOurServicesCarryItsTrace(t *testing.T) {
 			}
 			mu.Unlock()
 		}
+	}
+}
+
+// The test stack asks production's KIFF, so its calls say that they're the test stack's, with a trace or without one. Production's
+// function, and one with no name, say nothing: a call that says nothing is counted as production's.
+// Plant: runHTTP without Test, or a function of any name taken for the test stack's.
+func TestOnlyTheTestStacksCallsSayWhoseTheyAre(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Values(reqlog.StackHeader)
+	}))
+	defer srv.Close()
+	for fn, want := range map[string]string{testFunction: "test", "agents": "", "": "", "agents-test-kiffalerts": ""} {
+		t.Setenv("AWS_LAMBDA_FUNCTION_NAME", fn)
+		for _, traced := range []bool{true, false} {
+			ctx := context.Background()
+			if traced {
+				ctx, _ = reqlog.Continue(ctx, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+			}
+			r, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := runHTTP(0).Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if s := strings.Join(got, ","); s != want {
+				t.Errorf("function %q, traced %v: sent %q, want %q", fn, traced, s, want)
+			}
+			if r.Header.Get(reqlog.StackHeader) != "" {
+				t.Errorf("function %q: the caller's own request was written on", fn)
+			}
+		}
+	}
+}
+
+// The name the code knows is the one the deploy script gives.
+func TestTheTestStacksFunctionHasTheNameItsScriptGives(t *testing.T) {
+	out, err := exec.Command("bash", "-c", `. ../../infra/stack.sh && printf 'agents%s' "$(stack_suffix test)" && grep -c '^FN=agents\$S$' ../../infra/aws.sh`).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != testFunction+"1" {
+		t.Fatalf("the script's name is %q (%v), the code's %q", out, err, testFunction)
 	}
 }

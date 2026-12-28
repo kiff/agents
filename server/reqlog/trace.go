@@ -82,16 +82,31 @@ func TraceFrom(ctx context.Context) (Trace, bool) {
 // calls our own next service (planque, kiff/agents, KIFF's own api) and no
 // one else: a vendor's API, a model provider or a page never gets it. With no
 // trace in the request's context, nothing is added.
-type Onward struct{ Base http.RoundTripper }
+//
+// Test says that this server is the test stack's: every call then has StackHeader, since that stack asks production's KIFF and
+// its refusals stand in the same log. It's a label for that log, and nothing is allowed by it.
+type Onward struct {
+	Base http.RoundTripper
+	Test bool
+}
+
+// StackHeader is where a server of the test stack says so. Production's sends nothing.
+const StackHeader = "KIFF-Caller-Stack"
 
 func (o Onward) RoundTrip(r *http.Request) (*http.Response, error) {
 	base := o.Base
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	if t, ok := TraceFrom(r.Context()); ok {
+	t, traced := TraceFrom(r.Context())
+	if traced || o.Test {
 		r = r.Clone(r.Context())
+	}
+	if traced {
 		r.Header.Set("traceparent", t.Header())
+	}
+	if o.Test {
+		r.Header.Set(StackHeader, "test")
 	}
 	return base.RoundTrip(r)
 }
