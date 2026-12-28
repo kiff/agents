@@ -7,7 +7,6 @@ package agent
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -100,11 +99,10 @@ type Agent struct {
 	// Trace is what a kept call trace holds of each call (session.CallTrace),
 	// when the definition's keep rules keep one.
 	Trace Trace
-	// CloseInText gives every run that would end right after its tool results,
-	// with no text, one more turn (CloseNudge): its closing message no longer
-	// depends on the model remembering to. A run that a person waits for gets
-	// it from any agent (Outcome.owed), so off only lets a run nobody waits
-	// for, a schedule's or a door's, end in silence.
+	// CloseInText gives a run that would end right after its tool results,
+	// with no text, one more turn to write it (CloseNudge): its closing
+	// message no longer depends on the model remembering to. Off for an
+	// agent whose quiet runs end silently.
 	CloseInText bool
 	// Wording are claims the agent makes only once its run did them (show.Wording, the
 	// definition's show.Claims): with any, a turn's text isn't streamed, only shown once
@@ -442,13 +440,6 @@ const (
 type Outcome struct {
 	// since is Turns when the run last went on after a pause.
 	since int
-	// ran says this part of the run made calls, or went on after some; told,
-	// that what it has said or shown since can be its answer (tells); waited
-	// for, that a person answered what it was paused on (Continue).
-	ran, told, answered bool
-	// stands is the answer a run had given before its kept calls (Continue):
-	// its answer still, when it goes on and gives none.
-	stands string
 	// turnCost is what the run's latest model turn cost: the least a closing
 	// turn is held back for at the cost cap (reserve).
 	turnCost int64
@@ -631,14 +622,8 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 			}
 			continue
 		}
-		// A look the owner said yes to, or a card they answered, did nothing
-		// (Done, Sent). A call whose tool is gone since may have.
-		input := requirementInput(r, h.CallID)
-		if t := a.tool(h.Tool); t != nil && !acts(t, input) {
-			continue
-		}
 		if wentThrough(h) {
-			base.Done = append(base.Done, doneOf(h, input))
+			base.Done = append(base.Done, doneOf(h, requirementInput(r, h.CallID)))
 		}
 		if maySend(h) {
 			base.Sent++
@@ -765,12 +750,11 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 		a.resolved[h.CallID] = outcome(h, requirementAnswer(r, h.CallID))
 	}
 	refused, declined := refusals(r, held)
-	out := Outcome{ran: true, answered: personAnswered(r, held), Cost: r.Cost + a.Spent, Turns: r.Turns, Tokens: r.Tokens, since: r.Turns, Done: done, Refused: refused, Declined: declined, Sent: sent, tally: count, kept: slices.Clone(r.Paused.Kept)}
+	out := Outcome{Cost: r.Cost + a.Spent, Turns: r.Turns, Tokens: r.Tokens, since: r.Turns, Done: done, Refused: refused, Declined: declined, Sent: sent, tally: count, kept: slices.Clone(r.Paused.Kept)}
 	if ended {
 		// Its answer stands until it gives it again: a cap, or its owner, may
 		// stop it first.
-		out.stands = textOf(r.Paused.Reply)
-		out.Text = out.stands
+		out.Text = textOf(r.Paused.Reply)
 		// A kept call the owner declined, or whose hold expired, wasn't sent.
 		for _, h := range held {
 			if strings.HasSuffix(h.CallID, KeptSuffix) && !wentThrough(h) && !maySend(h) {
@@ -1260,7 +1244,7 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 		}
 		return noticeStanding(events), nil
 	})
-	nudged := false  // the turn just taken was asked for after a silent one (CloseNudge)
+	nudged := false  // CloseInText's one more turn, at most once a run
 	reworded := 0    // messages held back for a wording rule (Reworded at most)
 	var listed pages // reads of the same list in a row: LoopPages of them ask the owner
 	for first := true; ; first = false {
@@ -1288,12 +1272,8 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 				}
 			}
 			if !a.handsOver(msgs) {
-				took, err := a.steer(ctx, rec, &msgs, emit)
-				if err != nil {
+				if _, err := a.steer(ctx, rec, &msgs, emit); err != nil {
 					return out, msgs, err
-				}
-				if took {
-					out.told = false // what it said before answers no new message
 				}
 			}
 		}
@@ -1312,9 +1292,9 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 				calls = append(calls, b)
 			}
 		}
-		if len(calls) == 0 && out.Text == "" && (a.CloseInText || out.owed(ctx)) && !nudged && afterTools(msgs) && reply.Stop != model.MaxTokens {
-			// Ended on its tool results with nothing said: one more turn, to
-			// go on or to say what came of it. An empty reply isn't kept.
+		if len(calls) == 0 && out.Text == "" && a.CloseInText && !nudged && afterTools(msgs) && reply.Stop != model.MaxTokens {
+			// Ended on its tool results with nothing said: one more turn,
+			// asked for the closing message. An empty reply isn't kept.
 			nudged = true
 			if hasContent(reply.Blocks) {
 				msgs = append(msgs, model.Message{Role: model.Assistant, Blocks: reply.Blocks})
@@ -1346,7 +1326,6 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 			continue
 		}
 		if len(calls) == 0 {
-			out.Text = cmp.Or(out.Text, out.stands)
 			out.Stop = Answered
 			if reply.Stop == model.MaxTokens {
 				out.Stop = TooLong
@@ -1354,7 +1333,6 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 			return out, msgs, nil
 		}
 
-		nudged = false // it went on
 		wrote := calls
 		calls, marks := a.asSent(byName, calls, msgs)
 		turn := run.Turn{Reply: msgs[len(msgs)-1], Inputs: inputsOf(wrote, calls)}
@@ -1409,7 +1387,6 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 				out.kept = append(out.kept, *r.kept)
 			}
 		}
-		out.tells(byName, results)
 		stopReading := false
 		if i, ok := listed.see(byName, results, inputs); ok {
 			if attended(ctx) {
@@ -1595,7 +1572,6 @@ func More(ctx context.Context, a Agent, rec *session.Recording, msgs []model.Mes
 	if err != nil || !took {
 		return out, msgs, err
 	}
-	out.told = false
 	// This was the checkpoint (the caps above, the caller's cancel check, the
 	// steer): the loop starts at the turn, so what was taken is read first.
 	return a.loopFrom(ctx, rec, msgs, out, emit, true)
@@ -1836,9 +1812,9 @@ func serverBlock(b model.Block) (id string, result, ok bool) {
 	return "", false, false
 }
 
-// CloseNudge is what a run is told when a turn ended on its tool results with
-// no words and no call: a person's (owed), or any of a CloseInText agent.
-const CloseNudge = "[tafs] Your turn ended after your tool results with no message to the owner and no tool call, so they've been told nothing. If their job isn't done, go on with it now. Otherwise write to them what came of it, and what didn't."
+// CloseNudge is what a CloseInText agent is told when it ended a run on its
+// tool results without a word.
+const CloseNudge = "[tafs] Your turn ended after your tool results without a message to the owner. Write your closing message now, as text, with no tool call."
 
 // Reworded is how many messages a run holds back for its wording rules
 // before it says one as written: a model that can't word it otherwise never
@@ -2769,7 +2745,7 @@ func noticeStanding(events []session.Event) (n tool.Notice) {
 	}
 	for _, e := range events {
 		if c, ok := ruled(e); ok && c.ID == id && c.rules() {
-			n = tool.Notice{ID: id, Rules: c.Rules, Change: c.Change, Delivers: len(c.DeliverTo) > 0 && string(c.DeliverTo) != "null"}
+			n = tool.Notice{ID: id, Rules: c.Rules, Delivers: len(c.DeliverTo) > 0 && string(c.DeliverTo) != "null"}
 		}
 	}
 	return n
@@ -2780,7 +2756,6 @@ type shownCard struct {
 	Type      string            `json:"type"`
 	ID        string            `json:"id"`
 	Rules     []json.RawMessage `json:"rules"`
-	Change    json.RawMessage   `json:"change"`
 	DeliverTo json.RawMessage   `json:"deliver_to"`
 }
 

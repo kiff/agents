@@ -26,13 +26,8 @@ import (
 // lists it (tool.DoesOf, tool.ClassOf), never by a list of apps.
 
 // KeptText is what the model reads for a kept call: it wasn't made, so it
-// can't be said to have been. KIFF decides it when it's made, at the run's
-// end, so nobody knows yet whether it goes or waits for its person.
-const KeptText = keptOpens + "it's put to KIFF when the run ends. It goes then only if its Card lets it go by itself and every call of the run went through; otherwise it waits for the owner's approval. You can't see from here which it will be, so don't say that it goes by itself, and don't say it was sent, posted or done."
-
-// keptOpens begins KeptText, and began it in every version before: a run can
-// wait for its person for days, and goes on under a newer one (keptResult).
-const keptOpens = "Kept, not sent yet: "
+// can't be said to have been.
+const KeptText = "Kept, not sent yet: it goes when the run ends, and only if every call of the run went through; if one didn't, it waits for the owner's approval instead. Don't say it was sent, posted or done."
 
 // The outcomes a kept call's Called events name: kept as the run goes, and,
 // when the run stopped before its end (an error, or the owner stopped it),
@@ -40,7 +35,7 @@ const keptOpens = "Kept, not sent yet: "
 // Like every Called outcome, they're read by the runtime's models and a
 // caller's code, never shown to a person as written.
 const (
-	OutcomeKept   = "kept until the run ends: sent then if its Card lets it and every call went through, held for the owner otherwise"
+	OutcomeKept   = "kept until the run ends: sent then if every call went through, held for the owner otherwise"
 	OutcomeUnsent = "kept until the run ends, which it never reached: not sent"
 )
 
@@ -150,9 +145,6 @@ func missed(t tally) bool {
 // them (makeKept).
 func (a Agent) settle(ctx context.Context, rec *session.Recording, msgs []model.Message, out Outcome, emit func(Event), err error) (Outcome, []model.Message, error) {
 	if len(out.kept) == 0 || (err == nil && out.Stop == Paused) {
-		if err == nil && out.silent(ctx) {
-			err = ErrNothingSaid
-		}
 		return out, msgs, err
 	}
 	kept := out.kept

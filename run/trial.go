@@ -44,21 +44,3 @@ func HoldFrom(ctx context.Context) bool {
 	h, _ := ctx.Value(holdKey{}).(bool)
 	return h
 }
-
-// nobodyWaitsKey keys the mark of a call that nobody waits for.
-type nobodyWaitsKey struct{}
-
-// WithNobodyWaiting marks ctx so its calls tell KIFF that nobody waits for
-// their answer (KIFF-Nobody-Waits): a schedule's check, and a set-up's first
-// look. KIFF then makes only what the Cards let go with nobody asked, and
-// opens no card for the rest. Set by the runtime only, never from anything
-// the model wrote. It only narrows.
-func WithNobodyWaiting(ctx context.Context) context.Context {
-	return context.WithValue(ctx, nobodyWaitsKey{}, true)
-}
-
-// NobodyWaitsFrom is whether ctx is marked as a call nobody waits for.
-func NobodyWaitsFrom(ctx context.Context) bool {
-	n, _ := ctx.Value(nobodyWaitsKey{}).(bool)
-	return n
-}

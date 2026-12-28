@@ -663,9 +663,6 @@ type Component struct {
 	Rules  []Rule `json:"rules,omitempty"`
 	Agrees string `json:"agrees,omitempty"`
 	Lang   string `json:"lang,omitempty"`
-	// Change is a rules notice's for a taf that has Cards: what the owner asked to change there, in place of rules. The rules as
-	// they'd stand are then KIFF's (Previewer), and the owner sees those.
-	Change *Change `json:"change,omitempty"`
 	// DeliverTo is a rules notice's: where what this taf buys is delivered, as its owner said it in this chat, for this taf
 	// alone. It's beside the rules and in none of them. tafs cloud hands it to KIFF on the owner's own session, and they read
 	// it whole on the approval; with none here, the one address they keep is it.
@@ -700,7 +697,7 @@ func waitsOn(t string) string {
 // fields lists the fields each type may carry, besides type and id.
 var fields = map[string][]string{
 	"steps":     {"title", "steps"},
-	"notice":    {"tone", "title", "text", "rules", "change", "lang", "deliver_to"},
+	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
 	"approval":  {"grant", "draft", "hands_off", "once", "cron", "asked", "suggested", "at_setup", "taf", "tools"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
@@ -715,16 +712,12 @@ var fields = map[string][]string{
 
 // Tool shows components: those of types, or Types when it names none.
 type Tool struct {
-	types    []string
-	previews Previewer
+	types []string
 }
 
 // New returns the show tool, for types alone when given (a taf's
 // ask_coach); with none, for Types, as Coach has it.
 func New(types ...string) Tool { return Tool{types: types} }
-
-// Asking is t with p to ask how a change would stand: without one no change can be shown.
-func (t Tool) Asking(p Previewer) Tool { t.previews = p; return t }
 
 // allowed are the types t shows.
 func (t Tool) allowed() []string {
@@ -769,7 +762,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"id":{"type":"string","description":"1 to 64 of a-z 0-9 - _; the same id replaces the component. An approval shown after a new rules notice takes a new id: the owner never signs one drawn before the rules it is for"},` +
 			`"title":{"type":"string"},"text":{"type":"string"},` +
 			`"tone":{"type":"string","enum":["info","success","warning","error"]},` +
-			`"rules":{"type":"array","maxItems":64,"description":"a notice of a new taf only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, a rule for each tool the taf has, as KIFF takes it: the draft is made from it as it stands, so write only what the owner said or agreed to, and leave out what they gave no answer for",` +
+			`"rules":{"type":"array","maxItems":64,"description":"a notice only (type notice), never a confirm: [] for a taf with no tools; else the rules notice, a rule for each tool the taf has, as KIFF takes it: the draft is made from it as it stands, so write only what the owner said or agreed to, and leave out what they gave no answer for",` +
 			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"planque's name for the tool, before KIFF's suffix"},` +
 			`"each_call":{"type":"string","enum":["runs","asks"],"description":"runs: it goes ahead by itself, inside its limits if it has any, and asks past one that says asks. asks: every call waits for the owner, whatever its limits. A tool that only looks runs, unless the owner said in this chat that they want to be asked before it: one that reads, lists or searches, and one that opens a page or reads it. KIFF still asks by itself about what a look would hand over. Any other change that the job needs runs too, unless they said the same of it: to be asked before one is theirs to want, and never yours to add. What waits all the same, KIFF says once you submit. A tool that moves money runs by itself only inside a total over a time that the owner gave (a day, a week); with none, asks. So does a tool that deletes, or can't be undone, with no count of theirs"},` +
 			`"limits":{"type":"array","minItems":1,"maxItems":` + strconv.Itoa(MaxRuleLimits) + `,"description":"only figures the owner gave or said yes to: none is needed, and a job is never held up for a number","items":{"type":"object","properties":{` +
@@ -789,10 +782,6 @@ func (t Tool) Spec() model.ToolSpec {
 			`"asked":{"type":"string","description":"the owner's own words in this chat that this tool is for, copied exactly as they typed them: a limit's own asked is only the part that says how much, and not whose idea the tool was. Every tool that does a thing they asked for has it, one that writes, sends or pays as much as one that looks. Leave it out only where no words of theirs name what it does: they see the tool named as your suggestion"},` +
 			`"for":{"type":"object","description":"a tool they didn't ask for that only looks, where another tool they did ask for can't do its work without it: that other rule, by its tool. The owner then reads it as needed for what they asked, and not as your suggestion. Never on a tool that writes, sends or pays, nor on a look that only helps. They may still have it taken off: then leave it out, and say in the notice's text what the taf can't do without it","properties":{"tool":{"type":"string"},"on":{"type":"string"}},"required":["tool"]},` +
 			`"suggested":{"type":"boolean","description":"true for a tool the owner's job didn't ask for and you proposed"}},"required":["tool","each_call"]}},` +
-			`"change":{"type":"object","description":"a notice for a taf that has rules already, in place of rules: what the owner asked to change and nothing else. KIFF keeps every other rule and limit as they signed it, so say none of them. The notice comes back as an error where a tool or a limit isn't there, with what is. Where only deliver_to is new, or an app was signed in to again, put and away are left out",` +
-			`"properties":{"agent":{"type":"string","description":"the taf's agent in KIFF"},` +
-			`"put":{"type":"array","maxItems":64,"description":"each tool that changes or is new, as a rule in rules: its tool, its on where it needs one, and only the fields that change. A limit takes the place of the one with the same of, window, past and per, and else stands beside those there. A new tool has its whole rule. A total that is to count its own tool alone from now on has with as an empty list. asked, for and suggested are said of what stands here, as in rules","items":{"type":"object","properties":{"tool":{"type":"string"},"on":{"type":"string"},"each_call":{"type":"string","enum":["runs","asks"]},"limits":{"type":"array","items":{"type":"object"}}},"required":["tool"]}},` +
-			`"away":{"type":"array","maxItems":64,"description":"each tool the owner wants gone or, with limit, one limit of a tool that stays, named by its of, window, past and per. A limit that is to refuse where it asked is that one away and the new one put","items":{"type":"object","properties":{"tool":{"type":"string"},"on":{"type":"string"},"limit":{"type":"object","properties":{"of":{"type":"string"},"window":{"type":"string"},"past":{"type":"string","enum":["asks","refused"]},"per":{"type":"string"}},"required":["of","window","past"]}},"required":["tool"]}}},"required":["agent"]},` +
 			`"deliver_to":{"type":"object","description":"a rules notice for a taf that buys, and no other: as the connection that pays says in its answer (buying)"},` +
 			`"lang":{"type":"string","description":"a rules notice: the language its text is written in, as a tafs language code (such as de or pt-BR)"},` +
 			`"steps":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"status":{"type":"string","enum":["pending","active","done","failed","skipped"]},` +
@@ -826,7 +815,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"withdraws":{"type":"array","items":{"type":"integer"},"description":"with repoints: versions made by mistake for the same change"},` +
 			`"recipe":{"type":"string","description":"a new taf: the id of the recipe it was built from"},` +
 			`"summary":{"type":"string","description":"one short line on what the taf does, never when, in the owner's language: its job line once it goes live"},` +
-			`"owner_lang":{"type":"string","description":"the language the taf writes to its owner in by itself (a tafs language code, such as es or pt-BR): the one they asked for, else the one you answer them in"},` +
+			`"owner_lang":{"type":"string","description":"the language you are answering the owner in (a tafs language code, such as es or pt-BR): the taf speaks it to them when nobody wrote to it"},` +
 			`"unscheduled":{"type":"boolean","description":"a new taf that no hour starts: its approval said no time, or its tools can't find its work by themselves. One whose approval says that it works at setup starts there, and nothing you write of it says that it waits for a request; any other starts when its owner writes to it"},` +
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner. Never when it runs, nor from what day: cron or once alone says that, and every screen reads it there. A day that the work itself is about stays"},` +
@@ -870,10 +859,9 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	c, f, err := parse(input)
 	if err == nil {
 		// What its person typed and tapped is known here alone.
-		wrote := c.wrote()
-		ownFigures(wrote, tool.TypedFrom(ctx), tool.ChoseFrom(ctx))
+		ownFigures(c.Rules, tool.TypedFrom(ctx), tool.ChoseFrom(ctx))
 		if gave, ok := tool.GaveFrom(ctx); ok {
-			theirFigures(wrote, gave, &f)
+			theirFigures(c.Rules, gave, &f)
 		}
 		err = f.err(c)
 	}
@@ -902,11 +890,6 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	}
 	if c.Agrees != "" {
 		return tool.Result{Text: agreesNoMore, IsError: true}, nil
-	}
-	if c.Change != nil {
-		if says, err := t.standing(ctx, &c); err != nil || says != "" {
-			return tool.Result{Text: says, IsError: says != ""}, err
-		}
 	}
 	if err := drawnFrom(ctx).stand(c); err != nil {
 		return tool.Result{Text: err.Error(), IsError: true}, nil
@@ -1057,7 +1040,7 @@ func parse(input json.RawMessage) (Component, faults, error) {
 	} else if err := c.check(); err != nil {
 		return Component{}, nil, fmt.Errorf("%s %s: %w", c.Type, c.ID, err)
 	}
-	noMoney(c.wrote())
+	noMoney(c.Rules)
 	return c, f, nil
 }
 
@@ -1076,15 +1059,8 @@ func (c *Component) checkNotice(f *faults) {
 	if c.Lang != "" && !noticeLang.MatchString(c.Lang) {
 		f.add("", "lang is the language the notice is written in: a tafs language code, such as de or pt-BR")
 	}
-	if c.Change == nil {
-		checkRules(c.Rules, false, f)
-		checkDelivery(c.DeliverTo, c.Rules, f)
-		return
-	}
-	if c.Rules != nil {
-		f.add("", "a notice has rules, for a new taf, or change, for one that has rules already, and never both")
-	}
-	c.Change.check(f)
+	checkRules(c.Rules, f)
+	checkDelivery(c.DeliverTo, c.Rules, f)
 }
 
 // MarshalJSON keeps a rules notice's empty rules: [] is a taf with no tools'
@@ -1497,7 +1473,7 @@ func stepsDone(c Component, outcomes tool.Outcomes) error {
 
 // rulesNoticeSpec is the rules notice in show's description: the job in the agent's words, and the rules as data. What the
 // owner agrees to is said once, by KIFF, on the approval.
-const rulesNoticeSpec = "and a rules notice {tone, title?, text, rules, or change for a taf that has rules already, deliver_to?, lang?}: text says in a sentence or two what the taf will do, the job as the owner would tell it, " +
+const rulesNoticeSpec = "and a rules notice {tone, title?, text, rules, deliver_to?, lang?}: text says in a sentence or two what the taf will do, the job as the owner would tell it, " +
 	"and rules carry each tool and its limits as data, which KIFF writes the taf's Cards from (kiff_draft takes this notice by its id). What runs, what asks and each limit are KIFF's lines, which the owner reads on the approval after it, so the text gives none of them; " +
 	"that approval agrees to both in one tap, so no confirm asks for the rules; "
 

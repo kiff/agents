@@ -24,30 +24,9 @@ import (
 
 // answerMessage is KIFF's signed answer message, kiff.answer.v1, one field per
 // line (as kiff/tafs KIFFClient.answerMessage writes it).
-// No next step and no note: the owner's answer only. A held purchase's has a
-// last line, purchase, which names the case the phone drew; any other has none.
-func answerMessage(tenant, exception, answer string, version int64, signedAt, purchase string) []byte {
-	lines := []string{"kiff.answer.v1", tenant, exception, answer, "", "", strconv.FormatInt(version, 10), signedAt}
-	if purchase != "" {
-		lines = append(lines, purchase)
-	}
-	return []byte(strings.Join(lines, "\n"))
-}
-
-// purchaseLine is the line that an answer to a held purchase signs, of the case
-// that the held call shows, or "" where it's no purchase.
-func purchaseLine(held map[string]any) (string, error) {
-	p, ok := held["purchase"].(map[string]any)
-	if !ok {
-		return "", nil
-	}
-	id, _ := p["case_id"].(string)
-	digest, _ := p["digest"].(string)
-	version, ok := p["version"].(float64)
-	if id == "" || digest == "" || !ok {
-		return "", errors.New("the held purchase names no case to sign")
-	}
-	return fmt.Sprintf("purchase:%s:%d:%s", id, int64(version), digest), nil
+// No next step and no note: the owner's answer only.
+func answerMessage(tenant, exception, answer string, version int64, signedAt string) []byte {
+	return []byte(strings.Join([]string{"kiff.answer.v1", tenant, exception, answer, "", "", strconv.FormatInt(version, 10), signedAt}, "\n"))
 }
 
 // signAnswer is the phone's signature over the answer: base64 DER ECDSA over
@@ -90,10 +69,6 @@ func (t *test) answerHold(ctx context.Context, exception, answer string) error {
 	if !ok {
 		return fmt.Errorf("the held call has no accounting_version")
 	}
-	purchase, err := purchaseLine(e.Body)
-	if err != nil {
-		return err
-	}
 
 	unsigned, err := t.kiff.Do(ctx, http.MethodPost, path+"/"+answer, map[string]any{})
 	if err != nil {
@@ -108,7 +83,7 @@ func (t *test) answerHold(ctx context.Context, exception, answer string) error {
 	if t.phone != nil {
 		approval = t.phone.ApprovalKey
 	}
-	sig, err := signAnswer(answerKey(answer, t.pk, approval), answerMessage(t.tenant, exception, answer, int64(version), signedAt, purchase))
+	sig, err := signAnswer(answerKey(answer, t.pk, approval), answerMessage(t.tenant, exception, answer, int64(version), signedAt))
 	if err != nil {
 		return err
 	}

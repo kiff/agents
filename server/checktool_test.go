@@ -168,10 +168,7 @@ func TestALookSaysWhetherTheAppAnswered(t *testing.T) {
 	}{
 		{&schedule.CheckError{Reason: schedule.ReasonReadNotMade, Vendor: "400 FAILED_PRECONDITION", App: true, Err: errors.New("the app's own words")}, "read_not_made", "400 FAILED_PRECONDITION", true},
 		{&schedule.CheckError{Reason: schedule.ReasonReadNotMade, Err: errors.New("held")}, "read_not_made", nil, nil},
-		{&schedule.CheckError{Reason: schedule.ReasonReadNotMade, Connection: "waits_for_approval", Err: errors.New("kept back")}, "read_not_made", nil, nil},
 		{&schedule.CheckError{Reason: schedule.ReasonNotLooked, Err: errors.New("waits")}, "not_looked", nil, nil},
-		{&schedule.CheckError{Reason: schedule.ReasonAsksFirst, Err: errors.New("asks")}, "asks_first", nil, nil},
-		{&schedule.CheckError{Reason: schedule.ReasonCountSpent, Err: errors.New("spent")}, "count_spent", nil, nil},
 		{schedule.ErrHalted, "halted", nil, nil},
 		{schedule.ErrSwitching, "not_looked", nil, nil},
 		{errors.New("the app's own words"), "read_failed", nil, nil},
@@ -181,10 +178,6 @@ func TestALookSaysWhetherTheAppAnswered(t *testing.T) {
 		f.want(200, code, body, "a look that failed")
 		if body["looked"] != false || body["holds"] != nil || body["reason"] != c.reason || body["vendor"] != c.vendor || body["refused"] != c.refused {
 			t.Fatalf("%v: %v", c.err, body)
-		}
-		var ce *schedule.CheckError
-		if said, _ := body["connection"].(string); errors.As(c.err, &ce) && said != ce.Connection {
-			t.Fatalf("%v: the connection's code came as %q", c.err, said)
 		}
 		if b, _ := json.Marshal(body); strings.Contains(string(b), "own words") {
 			t.Fatalf("the app's words came back: %s", b)
@@ -222,7 +215,7 @@ func TestALookWithACheckSaysWhatItsAnswerLacks(t *testing.T) {
 		t.Errorf("a check that reads: %v", b)
 	}
 	b := ask("created")
-	if b["looked"] != false || b["holds"] != nil || b["connection"] != nil || b["reason"] != "no_cursor_field" || b["refused"] != nil || b["check"] != `the check's items have no "created" field; those that hold a time are "receivedDateTime"` {
+	if b["looked"] != false || b["holds"] != nil || b["reason"] != "no_cursor_field" || b["refused"] != nil || b["check"] != `the check's items have no "created" field; those that hold a time are "receivedDateTime"` {
 		t.Errorf("a check that can't: %v", b)
 	}
 }

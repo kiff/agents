@@ -15,8 +15,6 @@ func TestWhatWasSetAsideReadsBackAsUnmade(t *testing.T) {
 		want    string
 	}{
 		{KeptText, false, OutcomeKept},
-		// A run that was waiting when these words changed still has the ones from before.
-		{"Kept, not sent yet: it goes when the run ends, and only if every call of the run went through; if one didn't, it waits for the owner's approval instead. Don't say it was sent, posted or done.", false, OutcomeKept},
 		{OneAtATime, true, OutcomeNotMade},
 		{AfterPageBudget, true, OutcomeNotMade},
 		{AfterRefusedRead, true, OutcomeStopped},

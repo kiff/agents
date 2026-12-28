@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/kiff/agents/agent"
-	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/registry"
 	"github.com/kiff/agents/registry/registrytest"
@@ -815,45 +814,5 @@ func TestBuildCarriesTheDefinitionsTrace(t *testing.T) {
 	}
 	if !slices.Equal(a.Trace.Whole, d.Trace.Whole) || !slices.Equal(a.Trace.Inputs, d.Trace.Inputs) {
 		t.Fatalf("built trace %+v, want the definition's %+v", a.Trace, d.Trace)
-	}
-}
-
-// previewed is a draft tool that says how a taf's rules would stand with a change.
-type previewed struct {
-	stub
-	asked *int
-}
-
-func (p previewed) Preview(context.Context, json.RawMessage, bool) (drafts.Preview, error) {
-	*p.asked++
-	return drafts.Preview{}, drafts.Refused("KIFF was asked")
-}
-
-// An agent that drafts and shows is shown a change as KIFF says that the rules would stand; its show tool asks its own draft tool.
-func TestAChangeIsShownByTheAgentsOwnDraftTool(t *testing.T) {
-	f := newFixture(t)
-	d := registrytest.Definition("t1", "payouts")
-	d.Show, d.Drafts = true, true
-	if err := f.agents.Put(ctx, d); err != nil {
-		t.Fatal(err)
-	}
-	asked := 0
-	f.b.Drafts = func(tenant, key string) tool.Tool {
-		return previewed{stub{name: "kiff_draft", access: tool.Own}, &asked}
-	}
-	a, _, err := f.b.Build(ctx, "t1", "payouts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tl := range a.Tools {
-		if tl.Spec().Name == show.Name {
-			r, err := tl.Call(ctx, json.RawMessage(`{"type":"notice","id":"rules-1","tone":"info","text":"x","change":{"agent":"agt_1","away":[{"tool":"find_charge"}]}}`))
-			if err != nil || !r.IsError || !strings.Contains(r.Text, "KIFF was asked") {
-				t.Errorf("%+v %v", r, err)
-			}
-		}
-	}
-	if asked != 1 {
-		t.Errorf("KIFF was asked %d times", asked)
 	}
 }

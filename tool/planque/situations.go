@@ -18,7 +18,7 @@ const Choosing = "Ask for the tools the job uses. Copy each argument's name, pat
 const ChoosingRunsWith = " A tool with runs_with asks the owner on every call that sends any other argument (a folder others share, a guest). Where the job never needs one, name only those it uses as its arguments: it then runs by itself. Where it does, leave it open and tell the owner that such a call asks them."
 
 // ChoosingProfile is added where the tools are a managed app's: KIFF reads what each does from the profile sent with them.
-const ChoosingProfile = "These go with a profile, in the shape of this answer's profile, one operation for each tool: tools {grant, tools, profile}. The owner reads and approves it, so say each tool's effect as it is. " +
+const ChoosingProfile = " These go with a profile, in the shape of this answer's profile, one operation for each tool: tools {grant, tools, profile}. The owner reads and approves it, so say each tool's effect as it is. " +
 	"A send, or a draft email or reply, also carries resource {arg, noun, outside: true}, arg being its thread or recipient argument: it can reach people outside the owner's company once sent. " +
 	"A draft that stays inside, never a message, carries resource {arg, noun, outside: false}, arg being the record's: a draft that doesn't say is counted as reaching outside."
 
@@ -45,19 +45,10 @@ func choosing(tools []catalogTool) (said string, profile json.RawMessage) {
 	if slices.ContainsFunc(tools, func(t catalogTool) bool { return len(t.RunsWith) > 0 }) {
 		said += ChoosingRunsWith
 	}
-	more, profile := withProfile(tools)
-	if more != "" {
-		said += " " + more
+	if slices.ContainsFunc(tools, func(t catalogTool) bool { return t.Slug != "" }) {
+		said, profile = said+ChoosingProfile, profileShape
 	}
 	return said, profile
-}
-
-// withProfile is what's told of the profile that these tools go with, and its shape, where they go with one.
-func withProfile(tools []catalogTool) (said string, profile json.RawMessage) {
-	if !slices.ContainsFunc(tools, func(t catalogTool) bool { return t.Slug != "" }) {
-		return "", nil
-	}
-	return ChoosingProfile, profileShape
 }
 
 // beside is planque's answer with one more field, or as it came where it isn't an object or has the field already.
