@@ -334,7 +334,7 @@ func (t *Tool) Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Submit a taf's KIFF draft, made from the rules notice the owner was shown: submit {agent_id, label, notice}, with the notice's id. KIFF writes the taf's Cards from those rules, and you write none. " +
-			"The rules are the whole of what the taf may do: for a change to a taf at work, the notice has all of its rules, and KIFF writes again only what changed. " +
+			"The rules are the whole of what the taf may do: for a taf that has rules already, the notice has a change, and KIFF keeps every other rule from its own copy. " +
 			"The draft grants nothing until the owner confirms it on their phone. Its answer says what KIFF will do with each tool and what to show next: for a new taf, the approval it names, where one tap agrees to the rules and connects its apps; for a change to a taf at work, its result. " +
 			"A rule KIFF can't hold is refused with every one named and what KIFF can hold: agree that with the owner, show the notice again, and submit it again. " +
 			"A taf with no app (it works only from its door, or only keeps its own items) has rules [] on its notice, and is submitted the same way. " +

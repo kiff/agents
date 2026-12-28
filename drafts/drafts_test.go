@@ -43,6 +43,10 @@ func (k *kiff) Submit(_ context.Context, key string, body json.RawMessage) (draf
 	return drafts.Draft{ID: "drf_1", AgentID: b.AgentID, Status: "draft"}, "kiff_claim_s3cret", nil
 }
 
+func (k *kiff) Preview(context.Context, string, json.RawMessage) (drafts.Preview, error) {
+	return drafts.Preview{}, errors.New("not asked here")
+}
+
 func (k *kiff) Claim(_ context.Context, draft, secret string) (drafts.Claimed, error) {
 	if secret != "kiff_claim_s3cret" || !k.confirmed[draft] || k.claimed[draft] {
 		return drafts.Claimed{}, drafts.ErrNotClaimable

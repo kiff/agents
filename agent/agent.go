@@ -2745,7 +2745,7 @@ func noticeStanding(events []session.Event) (n tool.Notice) {
 	}
 	for _, e := range events {
 		if c, ok := ruled(e); ok && c.ID == id && c.rules() {
-			n = tool.Notice{ID: id, Rules: c.Rules, Delivers: len(c.DeliverTo) > 0 && string(c.DeliverTo) != "null"}
+			n = tool.Notice{ID: id, Rules: c.Rules, Change: c.Change, Delivers: len(c.DeliverTo) > 0 && string(c.DeliverTo) != "null"}
 		}
 	}
 	return n
@@ -2756,6 +2756,7 @@ type shownCard struct {
 	Type      string            `json:"type"`
 	ID        string            `json:"id"`
 	Rules     []json.RawMessage `json:"rules"`
+	Change    json.RawMessage   `json:"change"`
 	DeliverTo json.RawMessage   `json:"deliver_to"`
 }
 

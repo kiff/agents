@@ -44,6 +44,8 @@ type Rule struct {
 	For       *Also     `json:"for,omitempty"`
 	Limits    []Limit   `json:"limits,omitempty"`
 	Suggested bool      `json:"suggested,omitempty"`
+	// Stays is KIFF's word, on a change's notice, that the rule but for its limits is as its owner signed it before.
+	Stays bool `json:"stays,omitempty"`
 }
 
 // PayWays are the ways a purchase may be paid, as KIFF's Card names them
@@ -158,7 +160,7 @@ type Limit struct {
 	Amount   string `json:"amount,omitempty"`
 	Currency string `json:"currency,omitempty"`
 	Past     string `json:"past,omitempty"`
-	With     []Also `json:"with,omitempty"`
+	With     []Also `json:"with,omitzero"` // empty is a change's word that the total counts its own tool alone from now on
 	Window   string `json:"window"`
 	Per      string `json:"per,omitempty"`
 	// Asked is the owner's own words this limit is from, as they wrote them, no part of the rule: tafs cloud holds them to
@@ -166,6 +168,8 @@ type Limit struct {
 	Asked string `json:"asked,omitempty"`
 	// Suggested marks a figure the agent proposed (Rule.Suggested marks the tool).
 	Suggested bool `json:"suggested,omitempty"`
+	// Stays is Rule.Stays of this limit.
+	Stays bool `json:"stays,omitempty"`
 }
 
 var (

@@ -97,6 +97,11 @@ func (c *Client) Submit(ctx context.Context, key string, body json.RawMessage) (
 	return out.Draft, out.ClaimSecret, nil
 }
 
+// Preview asks how an agent's rules would stand with a change (POST /v1/me/agent-drafts/preview).
+func (c *Client) Preview(ctx context.Context, key string, body json.RawMessage) (p drafts.Preview, err error) {
+	return p, c.do(ctx, http.MethodPost, "/v1/me/agent-drafts/preview", key, body, &p)
+}
+
 // Claim takes the confirmed draft's key with its claim secret
 // (POST /v1/agent-drafts/{id}/claim). KIFF's 409 (not confirmed yet, or
 // already claimed or discarded) is drafts.ErrNotClaimable, its 410
