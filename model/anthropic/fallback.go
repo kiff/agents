@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
+
+	"github.com/kiff/agents/model"
 )
 
 // FallsBack says whether err, from a turn on the Claude API, lets a new run
@@ -69,4 +71,22 @@ func ContextOverflow(err error) bool {
 	}
 	msg := strings.ToLower(apiErr.Error())
 	return strings.Contains(msg, "prompt is too long") || strings.Contains(msg, "exceed context limit")
+}
+
+// otherRefusal is which kind of refusal err is, where the API refused a turn as
+// an invalid request and it's none of the three above; nil for any other
+// error. The API may say it before its answer (400) or within it (a stream
+// already open, 200), so the error type decides and not the status.
+func otherRefusal(err error) error {
+	var apiErr *sdk.Error
+	if !errors.As(err, &apiErr) || string(apiErr.Type()) != "invalid_request_error" && !invalidRequest(apiErr) {
+		return nil
+	}
+	switch msg := strings.ToLower(apiErr.Error()); {
+	case strings.Contains(msg, "api usage limits"):
+		return model.ErrProviderLimit
+	case strings.Contains(msg, "content filtering policy"):
+		return model.ErrOutputBlocked
+	}
+	return model.ErrRequestRefused
 }

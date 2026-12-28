@@ -45,6 +45,8 @@ type weeklyThread struct {
 	// Behind says that this read comes before something the run waits for (keptChat): the person's last message, or, in a
 	// change's chat, a word of Coach's said after the last yes.
 	Behind bool
+	// Ended is tafs cloud's code for why the chat's newest run failed, "" when it didn't.
+	Ended string
 }
 
 // weeklyLine is one message of a chat: whose it is, and its words.

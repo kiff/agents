@@ -31,6 +31,19 @@ var ErrToolsRefused = logsafe.Register(errors.New("model: the provider refused t
 // run can't go on.
 var ErrContextOverflow = logsafe.Register(errors.New("model: the request is longer than the model's context window"), "model.context_overflow")
 
+// ErrProviderLimit is a turn the provider refused because our own account
+// reached the limit set on what it may use. Nothing of the turn ran.
+var ErrProviderLimit = logsafe.Register(errors.New("model: the provider refused the turn for our account's own limit"), "model.account_limit")
+
+// ErrOutputBlocked is a turn whose answer the provider's own filter held back:
+// what was asked, or what the model wrote, and no fault in the request's form.
+var ErrOutputBlocked = logsafe.Register(errors.New("model: the provider's filter held the turn's answer back"), "model.output_blocked")
+
+// ErrRequestRefused is a turn the provider refused as an invalid request for
+// none of the reasons above: what we sent, so a fault of ours. The next run
+// would send the same, so it's one to mend.
+var ErrRequestRefused = logsafe.Register(errors.New("model: the provider refused the request as we sent it"), "model.request_refused")
+
 // Role is who wrote a message.
 type Role string
 

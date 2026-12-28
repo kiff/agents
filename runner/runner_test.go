@@ -1404,6 +1404,7 @@ func TestARunRefusedForBedrocksDaySaysWhichLimit(t *testing.T) {
 		{model.ErrBackupShareSpent, runner.FailedAILimitAccount, "ai_limit_account"},
 		{model.ErrBackupCapped, runner.FailedAILimitService, "ai_limit_service"},
 		{model.ErrBackupOff, runner.FailedAIUnavailable, "ai_unavailable"},
+		{model.ErrProviderLimit, runner.FailedAIUnavailable, "ai_unavailable"},
 	} {
 		f := newFixture(t)
 		f.model.fail = c.refusal

@@ -73,6 +73,8 @@ func (m *Model) Turn(ctx context.Context, req model.Request, onText func(string)
 		err = fmt.Errorf("%w: %w", model.ErrToolsRefused, refusedTool(err, names))
 	} else if err != nil && ContextOverflow(err) {
 		err = fmt.Errorf("%w: %w", model.ErrContextOverflow, err)
+	} else if kind := otherRefusal(err); kind != nil {
+		err = fmt.Errorf("%w: %w", kind, err)
 	}
 	return r, err
 }

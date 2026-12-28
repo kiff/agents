@@ -390,7 +390,17 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   credits were used, as KIFF counts a failed run free. The run's `code` is
   `ai_unavailable`, for apps to treat it apart from a credits refusal. The
   API's words stay in the logged error, which the `credit balance` alarm
-  matches.
+  matches. The limit set on our own account (`model.ErrProviderLimit`) stops
+  it with the same words.
+- **Which refusal it was, in the log.** A turn that the provider refused has a
+  code of ours in the run's log line, and never the provider's words:
+  `model.balance`, `model.account_limit`, `model.tools_refused`,
+  `model.context_overflow`, `model.output_blocked`, or `model.request_refused`
+  for anything else in what we sent, which is a fault of ours to mend.
+- **A turn that can't go back as it came.** A text with nothing in it, and
+  thinking cut off before its signature, are left out of the next request: the
+  API refuses the whole request for either. A call that its reply was cut off
+  in is given back unmade (`agent.CutOff`), so the model makes it again.
 - **Why a call failed, after the run.** A run drops its calls' results when
   it ends, but each call's `Called` line is kept, and a call that wasn't done
   keeps its result's words as its `reason`: on one line, at most 300

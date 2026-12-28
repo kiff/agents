@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
@@ -117,6 +118,9 @@ func (c *liveWeeklyChat) Thread(ctx context.Context, session string) (weeklyThre
 	return threadOf([]byte(a.Raw))
 }
 
+// endCode is the form of a code for how a run ended.
+var endCode = regexp.MustCompile(`^[a-z_]{1,40}$`)
+
 // threadOf reads tafs cloud's thread: whether Coach is at work, and its cards,
 // each with whether it's answered and, on an approval, what it showed.
 func threadOf(raw []byte) (weeklyThread, error) {
@@ -125,6 +129,10 @@ func threadOf(raw []byte) (weeklyThread, error) {
 		Working *struct {
 			Run string `json:"run"`
 		} `json:"working"`
+		// Failed is the newest run's end, where it ended in an error.
+		Failed *struct {
+			Code string `json:"code"`
+		} `json:"failed"`
 		Usage struct {
 			Cost int64 `json:"cost_micro_usd"`
 		} `json:"usage"`
@@ -156,6 +164,12 @@ func threadOf(raw []byte) (weeklyThread, error) {
 		return weeklyThread{}, fmt.Errorf("tafs cloud's thread: %w", err)
 	}
 	th := weeklyThread{Working: w.Working != nil, Spent: w.Usage.Cost}
+	if w.Failed != nil {
+		th.Ended = "failed" // the code goes to the public log, so only a code's own form passes
+		if endCode.MatchString(w.Failed.Code) {
+			th.Ended = w.Failed.Code
+		}
+	}
 	for _, m := range w.Messages {
 		if strings.TrimSpace(m.Text) != "" {
 			th.Said, th.IDs = append(th.Said, weeklyLine{m.From, m.Text}), append(th.IDs, m.ID)
