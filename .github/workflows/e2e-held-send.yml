@@ -8,6 +8,13 @@ name: E2E a held step (test stack)
 # The run and the shop's log are the answer together: how often the shop was asked stands in no answer.
 on:
   workflow_dispatch:
+    inputs:
+      page:
+        description: "A page to open and read as well, by its https address (public: this run's log shows it)"
+        required: false
+      says:
+        description: "Words that stand on that page now, as you see them there"
+        required: false
 permissions:
   contents: read
 # The test account's group: it never runs beside a proof or a sentence.
@@ -37,4 +44,6 @@ jobs:
           PROOF_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
           E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
           E2E_SAY_PAY_SHOP: ${{ secrets.TEST_E2E_SHOP }}
+          E2E_READ_PAGE: ${{ inputs.page }}
+          E2E_READ_PAGE_SAYS: ${{ inputs.says }}
         run: go run ./cmd/e2e -held-send

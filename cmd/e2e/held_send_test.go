@@ -203,6 +203,10 @@ func TestAStepIsTriedOnTheTestStackAlone(t *testing.T) {
 		"no practice shop": {map[string]string{"E2E_STACK": "test"}, needsShop},
 		"a shop by http":   {map[string]string{"E2E_STACK": "test", sayPayShopEnv: "http://shop.test"}, needsShop},
 		"a shop on a port": {map[string]string{"E2E_STACK": "test", sayPayShopEnv: "https://shop.test:8443"}, needsShop},
+		"a page by http": {map[string]string{"E2E_STACK": "test", sayPayShopEnv: "https://shop.test", readPageEnv: "http://rates.test/", readPageSaysEnv: "5.3"},
+			"isn't a page's https address"},
+		"a page and no words": {map[string]string{"E2E_STACK": "test", sayPayShopEnv: "https://shop.test", readPageEnv: "https://rates.test/", readPageSaysEnv: " "},
+			"words that stand on it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := runHeldSend(context.Background(), func(k string) string { return c.env[k] }, &redacting{w: io.Discard})

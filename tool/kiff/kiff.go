@@ -110,8 +110,13 @@ func (c *Client) fail(err error) error {
 }
 
 // New returns a client for the gateway at url, as the agent whose KIFF key is
-// key. A nil hc uses http.DefaultClient.
+// key. A nil hc uses http.DefaultClient. A client with no address could make
+// no call, so New panics where url is empty: it's a mistake of its caller's,
+// found as the client is made and not at its first call.
 func New(url, key string, hc *http.Client) *Client {
+	if url == "" {
+		panic("kiff: a client needs the gateway's address")
+	}
 	if hc == nil {
 		hc = http.DefaultClient
 	}
