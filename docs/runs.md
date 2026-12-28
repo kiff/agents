@@ -610,9 +610,11 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   ref of the field it fills, in the call's `_meta` as `dev.kiff/provenance` (`kiff.MetaProvenance`), beside the
   arguments, never in them. So does each value a browser open's address carries in its query (planque's
   `browse_open`, its `url`), decoded as the site reads it (`+` a space), by `query:` and the parameter's name
-  (`agent.QueryMark`, `query:q`), and each non-empty segment of its path, decoded (a `+` stays a plus), by `path:`
+  (`agent.QueryMark`, `query:q`); what stands after a `#`, read the same way, by `fragment:` (`agent.FragmentMark`), since
+  no request carries it and the page's own script reads it; and each non-empty segment of its path, decoded (a `+` stays a plus), by `path:`
   and the segment's 0-based index (`agent.PathMark`; `48213771` in `/u/48213771/orders` is `path:1`); an empty
-  value isn't marked. A query or path value is matched against the results in view but a browser's page read with
+  value isn't marked. After a `?` or a `#`, a part with no `=` is a value of its own, one that doesn't decode is judged as
+  it's written, and a parameter's name counts where it holds a digit or an "@": each under `query:` or `fragment:` alone. A query or path value is matched against the results in view but a browser's page read with
   no session of the person's: planque marks each browser result with the session it read its page with, in the
   result's `_meta` as `dev.kiff/read` (`{"session": "person"}` or `"none"`, `kiff.MetaRead`), which KIFF's
   gateway client reads from the answer's `_meta` only (`tool.Result.ReadSession`) and the run keeps on the
@@ -621,7 +623,12 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   public words, which its own address carries back. A page with no mark (read before planque marked it), any
   other word, and any tool's result but a browser's, whatever it carries, count: the careful side. A query or
   path value is found whole in a result only at 4 runes or more: a site's own `page=2`, echoed from its page, is
-  no record (`agent.recordsIn`). A fill's value is matched against every result in view, as before. The names
+  no record (`agent.recordsIn`). A path word with neither a digit nor an "@" that stands on a page read with their
+  session is no record on that page's own site, and stays one on any other: a shop's own `/order` opens on the shop. An
+  address that stands whole as a link on a page that an open or an act answered, and stays on that page's scheme, host and
+  port, is the site's own: none of its values is a record there, a number or one after "?" among them, and changed anywhere, a `#` added
+  among them, it's judged as any address (`agent.siteLinks`). The site is the page's own address, in each form planque answers one (`agent.pageHost`; kept answers of both browsers in
+  `agent/testdata/pages`). A fill's value is matched against every result in view, as before. The names
   are those of kiff/tafs `vectors/protect-categories.json`:
   - `request`: the whole value is in the person's own words in this run, on token edges (case, runs of white
     space and Unicode's composed form aside; "dune" isn't in "dunes");
