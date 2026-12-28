@@ -2,6 +2,7 @@ package planque_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kiff/agents/tool/planque"
+	"github.com/kiff/agents/tool/show"
 )
 
 // A website taf is asked for on planque's browser entry with the sites the
@@ -279,5 +281,48 @@ func TestAChromeJobUnderTheCardLimitsNamesItsWriteSitesAndNeverAScope(t *testing
 	spec := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec()
 	if !strings.Contains(spec.Description, "never a scope") || !strings.Contains(string(spec.InputSchema), `"acts":{"type":"object"`) {
 		t.Errorf("the description or the schema doesn't name acts")
+	}
+}
+
+// How to buy comes with the connection that pays, as it's asked for, and with no other: not with a browser that only reads, not
+// at a look at where a connection stands, and not in what everybody reads.
+func TestHowToBuyComesWithAConnectionThatPays(t *testing.T) {
+	// As planque answers: a request on its catalog's entry inside "grant", and a look at one flat.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if grant := `{"id":"grt_web","status":"pending"}`; r.Method == http.MethodPost {
+			fmt.Fprintf(w, `{"grant":%s}`, grant)
+		} else {
+			fmt.Fprint(w, grant)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+	const (
+		looks = `{"tool":"browse_open","title":"Open a page"},{"tool":"browse_checkout","title":"Read the checkout"}`
+		pays  = looks + `,{"tool":"browse_pay","title":"Pay"}`
+		look  = `{"action":"status","grant":"grt_web"}`
+	)
+	ask := func(tools string) string {
+		return `{"action":"request","entry":"browser@1","agent":"a1","taf_name":"T","browser":{"sites":["shop.example"],"currency":"EUR"},"tools":[` + tools + `]}`
+	}
+	for _, c := range []struct {
+		who, call string
+		told      bool
+	}{
+		{"a connection that pays", ask(pays), true},
+		{"one that only looks", ask(looks), false},
+		{"a look at one that pays", look, false},
+	} {
+		text, isErr := call(t, tl, c.call)
+		var g struct{ Buying string }
+		if err := json.Unmarshal([]byte(text), &g); isErr || err != nil {
+			t.Fatalf("%s: %s", c.who, text)
+		}
+		if told := g.Buying == show.Buying; told != c.told || !told && g.Buying != "" {
+			t.Errorf("%s: told %v, want %v: %.200s", c.who, told, c.told, g.Buying)
+		}
+	}
+	if spec := tl.Spec(); strings.Contains(spec.Description+string(spec.InputSchema), show.Buying[:60]) {
+		t.Error("everybody reads how to buy")
 	}
 }

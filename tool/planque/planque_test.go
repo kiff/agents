@@ -575,7 +575,7 @@ func TestGrantsListsATafsConnections(t *testing.T) {
 	// Every argument name Setup writes is copied from the tool's own schema, never the thing's name
 	// (Eval 19, intros: resource_argument "sheet", which the Sheets tool doesn't take, refused 400).
 	if spec := tl.Spec(); !strings.Contains(spec.Description, "by its exact name in the tool's own input schema") ||
-		!strings.Contains(spec.Description, "never the thing's (a sheet, a ticket, a payment)") ||
+		!strings.Contains(spec.Description, "never the thing's when the argument is called otherwise") ||
 		!strings.Contains(spec.Description, "each is copied from what you read, never named from memory") {
 		t.Fatalf("the description doesn't say argument names are copied: %s", spec.Description)
 	}
@@ -1250,7 +1250,7 @@ func TestATafWithNoAppIsNeverRequested(t *testing.T) {
 // doesn't say is counted as reaching outside.
 func TestTheProfileMarksADraftThatReachesPeopleOutside(t *testing.T) {
 	spec := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec()
-	for _, want := range []string{`"none_until_approved\" (a draft)`, `A send, or a draft email or reply, also carries \"resource\":{\"arg\":<its thread or recipient argument>`, `\"outside\":true}`, "outside the owner's company once sent", `A draft that stays inside, never a message (a draft invoice, a draft page), carries \"resource\"`, `\"outside\":false}`, "a draft that doesn't say is counted as reaching outside"} {
+	for _, want := range []string{`"none_until_approved\" (a draft)`, `A send, or a draft email or reply, also carries \"resource\":{\"arg\":<its thread or recipient argument>`, `\"outside\":true}`, "outside the owner's company once sent", `A draft that stays inside, never a message, carries \"resource\"`, `\"outside\":false}`, "a draft that doesn't say is counted as reaching outside"} {
 		if !strings.Contains(spec.Description, strings.ReplaceAll(want, `\"`, `"`)) {
 			t.Fatalf("the description lacks %q", want)
 		}

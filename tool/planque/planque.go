@@ -124,7 +124,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"Read before you fix: before a fixed_arguments or arguments path goes in a request, read that operation's fields (catalog {grant, tool} in full, or the vendor's describing tool); never leave out a limit the owner agreed because you didn't read them. " +
 			"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at an address they typed or picked in this chat, and every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments: " +
 			"nothing then goes to anybody else, and the approval says so where it can. An owner who didn't say that isn't asked about it. " +
-			"To \"me\" is an address too, and a grant's account_name isn't one: it says how they sign in, and their mail may arrive elsewhere. Its mailbox is one that theirs is known to receive on. " +
+			"Where their words have a mail sent to \"me\", that's an address too, and a grant's account_name isn't one: it says how they sign in, and their mail may arrive elsewhere. Its mailbox is one that theirs is known to receive on. " +
 			"With none, and no address in what they wrote, ask it once among the job's other questions, \"Which address should it go to?\", with an account_name that's an address written out as one of the choices, and as that option's description, in their language: " +
 			"\"tafs can't tell whether mail sent to this address reaches you. Pick it only if your mail arrives there.\" So for an address you write into the taf's instructions. " +
 			"A limit on what a write touches or who it reaches (one sheet, one column, one folder, one address) is fixed only on a path you read; one you can't fix is said in the rules notice as \"in its instructions\", never as kept by the connection or the Card. " +
@@ -132,7 +132,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"the read's name (not its vendor tool), its argument that takes the same id, and where the unit is in its answer; KIFF refuses a call in another unit than the Card's. " +
 			"A tool that moves money always names its unit_lookup: planque refuses it without one. " +
 			"An operation reached through a vendor's API tool takes its fields at parameters.<field>, each named as that API's details read lists it (an id, not the path's own word for it). " +
-			"When the vendor has both test and live, the grant says which the sign-in acts in; set up in test first when the owner has it. " +
+			"When the vendor has both test and live, the grant says which the sign-in acts in. " +
 			`So a tool reads {"tool":<the vendor's>,"title":<what it does>,"resource_argument":<name>,"fixed_arguments":{<path>:<value>},"arguments":{<name>:{"path":<path>,"type":"string","required":true}}}. ` +
 			"Each answer is the grant's id, status and the text the owner will read (each tool by its title; its exact terms are under Details). Asking grants nothing. An answer with next says what follows it. A pending one with none waits for the owner's approval: show it with the grant id. " +
 			"setup_reads: true, on a read-only tool, lets you read it yourself once the owner approved it: read {grant, tool, arguments}, with the name the grant lists. " +
@@ -400,7 +400,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 					return tool.Result{}, fmt.Errorf("planque: an answer that isn't a grant")
 				}
 			}
-			made.Grant.Agent = agent
+			made.Grant.Agent, made.Grant.Buying = agent, howToBuy(in.Tools)
 			b2, _ := json.Marshal(made.Grant)
 			return tool.Result{Text: string(b2)}, nil
 		}
@@ -943,7 +943,7 @@ type grantView struct {
 	Chrome string `json:"chrome_name,omitempty"`
 	// Next is what follows, said where Coach is when it needs it (nextStep), and never by planque.
 	Next string `json:"next,omitempty"`
-	// Buying is how a purchase's rule is written (show.Buying), on a connection that can pay and on no other.
+	// Buying is how a purchase's rule is written (show.Buying), where a connection that can pay is asked for, and on no other.
 	Buying string `json:"buying,omitempty"`
 }
 
@@ -998,21 +998,18 @@ func nextStep(raw []byte) string {
 	return ""
 }
 
-// pays says whether a grant has a checkout's pay among its tools, given or asked for.
-func pays(raw []byte) bool {
-	var g struct {
-		Tools   []string `json:"tools"`
-		Request struct {
-			Tools []struct {
-				Tool string `json:"tool"`
-			} `json:"tools"`
-		} `json:"request"`
+// howToBuy is show.Buying where one of the tools asked for is a checkout's pay, and nothing for any other.
+func howToBuy(asked json.RawMessage) string {
+	var tools []struct {
+		Tool string `json:"tool"`
 	}
-	_ = json.Unmarshal(raw, &g)
-	for _, t := range g.Request.Tools {
-		g.Tools = append(g.Tools, t.Tool)
+	_ = json.Unmarshal(asked, &tools)
+	for _, t := range tools {
+		if show.Pays(t.Tool) {
+			return show.Buying
+		}
 	}
-	return slices.ContainsFunc(g.Tools, show.Pays)
+	return ""
 }
 
 // UnmarshalJSON reads planque's grant, with its connector's usual_access and
@@ -1128,9 +1125,6 @@ func (t *Tool) grant(ctx context.Context, method, path string, body []byte) (too
 		return tool.Result{}, fmt.Errorf("planque: an answer that isn't a grant")
 	}
 	g.Next = nextStep(raw)
-	if pays(raw) {
-		g.Buying = show.Buying
-	}
 	b, _ := json.Marshal(g)
 	return tool.Result{Text: string(b)}, nil
 }
