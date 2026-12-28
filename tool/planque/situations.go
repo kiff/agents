@@ -33,6 +33,9 @@ const PickingAnEvent = "Pick an event as you pick an action, and draft it into t
 // OnDemand comes with a connection whose app no operator reviewed.
 const OnDemand = "This app was set up on the owner's pick, and no operator reviewed it: draft every tool of it that changes data or moves money to ask the owner each time (0 a day, held), reads open, and say so in the rules."
 
+// OnDemandInAList says which of a taf's connections OnDemand is about.
+const OnDemandInAList = "Of a connection with on_demand: " + OnDemand
+
 // choosing is what's told with these tools, by what they are, and the shape of the profile they go with, where they go with one.
 func choosing(tools []catalogTool) (said string, profile json.RawMessage) {
 	if len(tools) == 0 {

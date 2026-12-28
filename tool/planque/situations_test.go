@@ -22,6 +22,8 @@ func TestEachSituationIsToldWhereItOpens(t *testing.T) {
 			w.Write([]byte(`{"operations":[{"name":"list_orders"}]}`))
 		case strings.HasSuffix(r.URL.Path, "/catalog"):
 			w.Write([]byte(`{"grant":"grt_1","tools":[` + tools + `]}`))
+		case strings.HasSuffix(r.URL.Path, "/grants"):
+			w.Write([]byte(`{"grants":[{"id":"grt_0"},{"id":"grt_1"` + grant + `}]}`))
 		default:
 			w.Write([]byte(`{"id":"grt_1","status":"connected"` + grant + `}`))
 		}
@@ -48,6 +50,8 @@ func TestEachSituationIsToldWhereItOpens(t *testing.T) {
 		{"an app's events", "", "", `{"action":"events","grant":"grt_1"}`, []string{"event"}},
 		{"an app nobody reviewed", "", `,"on_demand":true`, `{"action":"status","grant":"grt_1"}`, []string{"on demand"}},
 		{"any other connection", "", "", `{"action":"status","grant":"grt_1"}`, nil},
+		{"a taf's own, one of them reviewed by nobody", "", `,"on_demand":true`, `{"action":"grants","agent":"desk"}`, []string{"on demand"}},
+		{"a taf's own, each reviewed", "", "", `{"action":"grants","agent":"desk"}`, nil},
 	} {
 		tools, grant = c.tools, c.grant
 		text, isErr := call(t, tl, c.ask)
