@@ -150,6 +150,9 @@ func missed(t tally) bool {
 // them (makeKept).
 func (a Agent) settle(ctx context.Context, rec *session.Recording, msgs []model.Message, out Outcome, emit func(Event), err error) (Outcome, []model.Message, error) {
 	if len(out.kept) == 0 || (err == nil && out.Stop == Paused) {
+		if err == nil && out.silent(ctx) {
+			err = ErrNothingSaid
+		}
 		return out, msgs, err
 	}
 	kept := out.kept

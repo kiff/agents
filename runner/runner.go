@@ -537,7 +537,7 @@ func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agen
 // started it and how it ended, as codes only, beside "run started", and like it
 // with no id and none of the run's input, output or error words. Every run an
 // invocation executes ends here once, a scheduled one included, so how runs end
-// can be counted from the logs. code is run.ErrorCode's: one of the AI's
+// can be counted from the logs. said is whether it ended in words (a failed run keeps those of its last pause). code is run.ErrorCode's: one of the AI's
 // failures (unavailable, a daily limit), empty for any other error. worked is
 // how many times the agent worked figures out with its own tool on the way to
 // this end: that it did, and never a figure.
@@ -546,7 +546,7 @@ func (rn *Runner) logEnd(r run.Run, worked int64) {
 		return
 	}
 	rn.Log.Info("run ended", "trigger", string(r.Trigger), "status", string(r.Status), "stop", r.Stop,
-		"code", run.ErrorCode(r.Error), "refused", r.Refusal != "", "worked_out", worked)
+		"code", run.ErrorCode(r.Error), "refused", r.Refusal != "", "said", r.Status != run.Error && r.Output != "", "worked_out", worked)
 }
 
 func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agent.Event)) (run.Run, error) {

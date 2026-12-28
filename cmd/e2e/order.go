@@ -164,7 +164,12 @@ func (o *order) fills(at, press string, fields [][2]string) (map[string]any, err
 		if field == nil {
 			return nil, fmt.Errorf("the page shows no field %q", f[0])
 		}
-		steps = append(steps, map[string]any{"fill": field["ref"], "value": f[1], "label": f[0]})
+		step := map[string]any{"fill": field["ref"], "value": f[1], "label": f[0]}
+		if field["personal"] == true {
+			// What's typed there is somebody's own, and a page may send it as it's typed: the step says so.
+			step["submits"] = true
+		}
+		steps = append(steps, step)
 	}
 	button := part(o.page, "controls", press)
 	if button == nil {
