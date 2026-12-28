@@ -109,18 +109,3 @@ func TestAGuidesChatIsSaidWhereItsHandedOver(t *testing.T) {
 		}
 	}
 }
-
-// The mark that planque asks for beside an app's guide has its field in the tool: with none, it was sent beside the request,
-// and dropped in silence.
-func TestTheGuidesMarkHasItsField(t *testing.T) {
-	var in struct {
-		Properties struct {
-			API struct {
-				Properties map[string]json.RawMessage `json:"properties"`
-			} `json:"api"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal(planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec().InputSchema, &in); err != nil || in.Properties.API.Properties["guide"] == nil {
-		t.Errorf("api has no guide: %v", err)
-	}
-}

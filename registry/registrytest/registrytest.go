@@ -528,6 +528,66 @@ func switching(t *testing.T, newStore func(t *testing.T) registry.Agents) {
 // (kiff/tafs#107).
 func cards(t *testing.T, newStore func(t *testing.T) registry.Agents) {
 	ctx := context.Background()
+	t.Run("WhatATenantKeepsInOnePlaceIsReadAtOnce", func(t *testing.T) {
+		s := newStore(t)
+		at := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
+		// "t1" begins "t1|x" and "t10" begins with it: none is read for another.
+		for _, tenant := range []string{"t1", "t10", "t1|x"} {
+			for _, id := range []string{"a", "b"} {
+				if err := s.Put(ctx, Definition(tenant, id)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		halts, err := s.TenantHalts(ctx, "t1")
+		trials, err2 := s.TenantTrials(ctx, "t1")
+		marks, err3 := s.TenantSwitching(ctx, "t1")
+		if err := errors.Join(err, err2, err3); err != nil || len(halts)+len(trials)+len(marks) != 0 {
+			t.Fatalf("before any: %v, %v, %v, %v; want none of each", halts, trials, marks, err)
+		}
+		for _, tenant := range []string{"t1", "t10", "t1|x"} {
+			if _, err := s.Halt(ctx, tenant, "a", at); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.OpenTrial(ctx, registry.Trial{Tenant: tenant, Agent: "a", ID: "tr_" + tenant, N: 2, Started: at, Used: at}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.PutVersion(ctx, Definition(tenant, "b"), registry.Version{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.BeginSwitch(ctx, tenant, "b", registry.Switching{N: 2, At: at}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.Halt(ctx, "t1", registry.Tenant, at.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if halts, err = s.TenantHalts(ctx, "t1"); err != nil || len(halts) != 2 {
+			t.Fatalf("TenantHalts = %+v, %v; want a's and the tenant's own", halts, err)
+		}
+		for _, id := range []string{"a", registry.Tenant} {
+			if one, err := s.Halted(ctx, "t1", id); err != nil || halts[id] != one || !one.On {
+				t.Fatalf("TenantHalts[%q] = %+v; Halted = %+v, %v", id, halts[id], one, err)
+			}
+		}
+		one, _, err := s.Trial(ctx, "t1", "a")
+		if trials, err2 = s.TenantTrials(ctx, "t1"); err != nil || err2 != nil || len(trials) != 1 || !reflect.DeepEqual(trials["a"], one) || one.ID != "tr_t1" {
+			t.Fatalf("TenantTrials = %+v, %v; Trial = %+v, %v", trials, err2, one, err)
+		}
+		mark, _, err := s.Switching(ctx, "t1", "b")
+		if marks, err3 = s.TenantSwitching(ctx, "t1"); err != nil || err3 != nil || len(marks) != 1 || !reflect.DeepEqual(marks["b"], mark) || mark.N != 2 {
+			t.Fatalf("TenantSwitching = %+v, %v; Switching = %+v, %v", marks, err3, mark, err)
+		}
+		// The live version is the one its caller read.
+		live, err := s.Get(ctx, "t1", "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		vs, err := s.VersionsOf(ctx, live)
+		if want, err2 := s.Versions(ctx, "t1", "b"); err != nil || err2 != nil || len(vs) != 2 || !vs[0].Live || !reflect.DeepEqual(vs, want) {
+			t.Fatalf("VersionsOf = %+v, %v; Versions = %+v, %v", vs, err, want, err2)
+		}
+	})
 	t.Run("AVersionRecordsItsCards", func(t *testing.T) {
 		s := newStore(t)
 		if err := s.Put(ctx, Definition("t1", "refunds")); err != nil {

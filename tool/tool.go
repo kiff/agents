@@ -135,6 +135,16 @@ type File struct {
 	Bytes     []byte
 }
 
+// KIFF's codes for a call it doesn't make where nobody waits for its answer
+// (Result.NotMade).
+const (
+	// NotMadeAsksFirst: its person is asked first, or set a count on it, which
+	// the call that somebody waits for uses.
+	NotMadeAsksFirst = "asks_first"
+	// NotMadeCountSpent: the count its person set is used up.
+	NotMadeCountSpent = "count_spent"
+)
+
 // Result is what a call returned. State is the gateway's word on the call,
 // empty for tools that don't go through it.
 type Result struct {
@@ -149,6 +159,15 @@ type Result struct {
 	// CodeCoachRequest.
 	Code  string `json:"code,omitempty"`
 	State string `json:"state,omitempty"`
+	// NotMade is KIFF's code for a call it didn't make because nobody waits
+	// for its answer (NotMadeAsksFirst, NotMadeCountSpent): set only on a call
+	// marked so (run.WithNobodyWaiting), which no model makes.
+	NotMade string `json:"-"`
+	// AppSaid is how an app answered a call it refused, as its connection says it apart from the text: the app's status and
+	// its own error code ("403 ErrorAccessDenied"), never its words. NoAnswer is the connection's code where it sent the
+	// call and has no answer of the app's to pass on (answer_lost, answer_withheld). Both are told, and decide nothing.
+	AppSaid  string `json:"-"`
+	NoAnswer string `json:"-"`
 	// Asked marks an own tool's refusal as the answer of a service outside the agent (planque's no to a connection): it was
 	// asked, and it said no. A chat's later messages read it (agent.RefusedLine). Never set on a tool's own refusal of how
 	// the agent asked, which nothing outside heard.
@@ -528,8 +547,8 @@ var ErrNotSent = errors.New("tool: the call was not sent")
 // going through KIFF's gateway.
 var ErrUngoverned = errors.New("tool: a write tool must go through KIFF's gateway")
 
-// ErrKeyRefused means KIFF's gateway refused the agent's own key as its tools
-// connected: the key is gone (revoked, or its agent removed), and no retry
+// ErrKeyRefused means KIFF refused the agent's own key, as its tools connected
+// or where its run's start asked whether it may: the key is gone (revoked, or its agent removed), and no retry
 // brings it back. An adapter's error says so with errors.Is.
 var ErrKeyRefused = errors.New("tool: KIFF refused the agent's key")
 
