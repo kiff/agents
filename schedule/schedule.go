@@ -964,8 +964,10 @@ func (sv *Service) FireHeld(ctx context.Context, limit int) (int, error) {
 			errs = append(errs, sv.Helds.LetGo(ctx, h))
 			continue
 		}
-		// Tried first, and then let go: a sweep that dies in between tries
-		// it once more, and loses nothing.
+		// Handed on first, and then let go: a sweep that dies in between
+		// hands it on once more, to the same run. From here it's trusted as
+		// one that EventBridge delivers: held again if it can't begin, and
+		// lost only with an invocation that dies before it could say so.
 		if err := again(ctx, h.Tenant, h.Schedule, h.Due); err != nil {
 			errs = append(errs, err) // still held
 			continue
@@ -1628,10 +1630,12 @@ func (sv *Service) Free(ctx context.Context, tenant, agent string) error {
 			return sv.putBack(ctx, w, nil)
 		}
 	}
-	if err := sv.start(ctx, s, f, now); err != nil {
-		return sv.putBack(ctx, w, err)
+	err = sv.start(ctx, s, f, now)
+	var settled settledError
+	if err == nil || errors.As(err, &settled) {
+		return err // over: its history says what came of it
 	}
-	return nil
+	return sv.putBack(ctx, w, err)
 }
 
 // FreeAll frees up to limit agents with a waiting firing, for the sweep: a

@@ -273,3 +273,33 @@ func TestACheckNobodyAnsweredIsTriedAgain(t *testing.T) {
 		t.Fatal("a check with no tool isn't counted")
 	}
 }
+
+// A waiting firing whose check was answered and couldn't be used is over, and
+// isn't tried again each minute; one nobody answered waits on.
+func TestAWaitingFiringEndsWithItsCheck(t *testing.T) {
+	for _, tc := range []struct {
+		read error
+		left int
+	}{
+		{&schedule.CheckError{Reason: schedule.ReasonNoTool, Err: errors.New("no such tool")}, 0},
+		{schedule.ErrUnanswered, 1},
+	} {
+		h := newHolding(t, func(s *schedule.Schedule) {
+			s.Busy = schedule.BusyLatest
+			s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+		})
+		waitings := memory.NewWaitings()
+		h.sv.Waitings, h.busy, h.now = waitings, true, heldDue
+		h.sv.Probe = func(context.Context, string, string, schedule.Check) (string, error) { return "", tc.read }
+		if err := h.sv.Fire(ctx, "t1", "morning", heldDue); err != nil {
+			t.Fatal(err)
+		}
+		h.busy = false
+		if err := h.sv.FreeAll(ctx, 100); !errors.Is(err, tc.read) {
+			t.Fatalf("free: %v, want %v", err, tc.read)
+		}
+		if left, _ := waitings.List(ctx, 100); len(left) != tc.left {
+			t.Fatalf("%v: %d wait, want %d", tc.read, len(left), tc.left)
+		}
+	}
+}
