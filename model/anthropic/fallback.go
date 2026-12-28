@@ -60,17 +60,19 @@ func ToolsRefused(err error) bool {
 	return errors.As(err, &apiErr) && invalidRequest(apiErr) && toolsField.MatchString(apiErr.Error())
 }
 
-// ContextOverflow says whether err is the Claude API refusing a request that
-// is longer than the model's context window: matched on its status (400), its
-// error type (invalid_request_error) and its words ("prompt is too long", or
-// the input and max_tokens that "exceed context limit").
+// ContextOverflow says whether err is the provider refusing a request that is
+// longer than the model's context window: matched on its status (400), its
+// error type (the Claude API's invalid_request_error, or Bedrock's
+// ValidationException) and its words ("prompt is too long", the input and
+// max_tokens that "exceed context limit", or Bedrock's own "Input is too long
+// for requested model").
 func ContextOverflow(err error) bool {
 	var apiErr *sdk.Error
-	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadRequest || string(apiErr.Type()) != "invalid_request_error" {
+	if !errors.As(err, &apiErr) || !invalidRequest(apiErr) {
 		return false
 	}
 	msg := strings.ToLower(apiErr.Error())
-	return strings.Contains(msg, "prompt is too long") || strings.Contains(msg, "exceed context limit")
+	return strings.Contains(msg, "prompt is too long") || strings.Contains(msg, "exceed context limit") || strings.Contains(msg, "input is too long")
 }
 
 // otherRefusal is which kind of refusal err is, where the API refused a turn as

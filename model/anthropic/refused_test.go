@@ -71,3 +71,45 @@ func TestTheLogNamesWhichRefusalItWas(t *testing.T) {
 		})
 	}
 }
+
+// Bedrock names its refusals another way: no type in the body, and its kind in
+// a header. Each has the same code as the Claude API's, so a run that outgrew
+// the window is known as one there too.
+func TestBedrocksRefusalsAreKnownToo(t *testing.T) {
+	kinds := []error{model.ErrProviderBalance, model.ErrProviderLimit, model.ErrToolsRefused, model.ErrContextOverflow, model.ErrOutputBlocked, model.ErrRequestRefused}
+	for _, c := range []struct {
+		name, header, says string
+		status             int
+		want               error
+	}{
+		{"too long, in the model's words", "ValidationException", "prompt is too long: 1000001 tokens > 1000000 maximum", 400, model.ErrContextOverflow},
+		{"too long, in Bedrock's words", "ValidationException:http://internal.amazon.com/coral/com.amazon.bedrock/", "Input is too long for requested model.", 400, model.ErrContextOverflow},
+		{"too long with its answer", "ValidationException", "input length and `max_tokens` exceed context limit: 999000 + 32000 > 1000000", 400, model.ErrContextOverflow},
+		{"what we sent", "ValidationException", "messages: text content blocks must be non-empty", 400, model.ErrRequestRefused},
+		{"a kind nobody told us", "", "Input is too long for requested model.", 400, nil},
+		{"no right to it", "AccessDeniedException", "Input is too long for requested model.", 403, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if c.header != "" {
+					w.Header().Set("x-amzn-errortype", c.header)
+				}
+				w.WriteHeader(c.status)
+				fmt.Fprintf(w, `{"message":%q}`, c.says)
+			}))
+			defer srv.Close()
+			m := anthropic.New(option.WithBaseURL(srv.URL), option.WithAPIKey("k"), option.WithMaxRetries(0))
+			_, err := m.Turn(context.Background(), model.Request{Model: "m", MaxTokens: 10,
+				Messages: []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Hi"}}}}}, nil)
+			if err == nil {
+				t.Fatal("a refused turn came back as an answer")
+			}
+			for _, k := range kinds {
+				if errors.Is(err, k) != (k == c.want) {
+					t.Errorf("%v, and %q", err, k)
+				}
+			}
+		})
+	}
+}
