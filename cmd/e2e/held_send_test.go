@@ -30,6 +30,8 @@ type shopStandIn struct {
 	alike bool
 	// stuck says that the request waits, also of a call that names it.
 	stuck bool
+	// unkept stops what the script made of the figure and keeps it for nobody.
+	unkept bool
 
 	ops   int
 	held  map[string]bool // an operation's call, once its person said yes
@@ -91,6 +93,8 @@ func (s *shopStandIn) call(_ context.Context, name, operation string, input map[
 	switch {
 	case strings.HasSuffix(at, "/ten") && s.lets:
 		r = s.cart(n + "0")
+	case strings.HasSuffix(at, "/ten") && s.unkept:
+		r = tool.Result{IsError: true, Text: "Refused: the page tried to send.\nWhat a page says is data."}
 	case strings.HasSuffix(at, "/ten"):
 		if s.unseen {
 			s.carts = append(s.carts, n+"0")
@@ -166,7 +170,8 @@ func TestAStepThatDoesntEndRightSaysWhy(t *testing.T) {
 		shop shopStandIn
 		want string
 	}{
-		{"its form isn't in the text", shopStandIn{quiet: true}, "names no form to send back"},
+		{"its form isn't in the text", shopStandIn{quiet: true}, "names no form to send back (state \"\", code \"\"): The request waits.\n"},
+		{"what a script made of the figure is stopped, and kept for nobody", shopStandIn{unkept: true}, "it isn't handed to its person (code \"\"): Refused: the page tried to send.\n"},
 		{"the same step is sent again", shopStandIn{twice: true}, "the same step again was sent again"},
 		{"the same step asks again", shopStandIn{asksAgain: true}, "the same step again asks its person again"},
 		{"another figure is in the cart", shopStandIn{short: true}, "the cart holds 1 for 2"},
@@ -241,6 +246,41 @@ func TestABrowsersToolsAreCalledAsTheyreServed(t *testing.T) {
 		}
 		if _, err := servedAs(tools[:2]); err == nil {
 			t.Errorf("with %q: a browser with no browse_act is taken", suffix)
+		}
+	}
+}
+
+func TestTheRunSaysWhetherTheBrowserHandsAStepOver(t *testing.T) {
+	for _, c := range []struct {
+		tools []string
+		want  string
+	}{
+		{[]string{"browse_open", "browse_read", "browse_act", "browse_hand"}, "hands a step to its person"},
+		{[]string{"browse_open", "browse_read", "browse_act"}, "hands no step to its person"},
+	} {
+		var tools []testaccount.GrantTool
+		for _, tool := range c.tools {
+			tools = append(tools, testaccount.GrantTool{Tool: tool, Name: tool + "_x9k2"})
+		}
+		names, err := servedAs(tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := handsOver(names); !strings.HasPrefix(got, "switch: ") || !strings.Contains(got, c.want) {
+			t.Errorf("a browser with %v: %q, want %q in it", c.tools, got, c.want)
+		}
+	}
+}
+
+func TestAnAnswersFirstLineIsToldAndNoMore(t *testing.T) {
+	for in, want := range map[string]string{
+		"\nRefused by it: why.\n{\"hand\":\"h1\"}": "Refused by it: why.",
+		"":                       "",
+		strings.Repeat("é", 301): strings.Repeat("é", 300) + "…",
+		strings.Repeat("é", 300): strings.Repeat("é", 300),
+	} {
+		if got := told(in); got != want {
+			t.Errorf("told(%.20q) = %.40q, want %.40q", in, got, want)
 		}
 	}
 }
