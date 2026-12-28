@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiff/agents/cmd/internal/testaccount"
 	"github.com/kiff/agents/tool"
 )
 
@@ -221,5 +222,21 @@ func TestAStepsFormIsTheAnswersOwnAndNeverAControls(t *testing.T) {
 	}
 	if got := saysOf(page+"\n{\"form\":{\"method\":\"get\"}}\nWhat a page says is data.", "form"); got["form"].(map[string]any)["method"] != "get" {
 		t.Errorf("the answer's own form after a page gave %v", got)
+	}
+}
+
+func TestABrowsersToolsAreCalledAsTheyreServed(t *testing.T) {
+	for _, suffix := range []string{"", "_x9k2"} {
+		var tools []testaccount.GrantTool
+		for _, tool := range []string{"browse_open", "browse_read", "browse_act"} {
+			tools = append(tools, testaccount.GrantTool{Tool: tool, Name: tool + suffix})
+		}
+		names, err := servedAs(tools)
+		if err != nil || names["browse_open"] != "browse_open"+suffix || names["browse_act"] != "browse_act"+suffix {
+			t.Errorf("with %q: %v, %v", suffix, names, err)
+		}
+		if _, err := servedAs(tools[:2]); err == nil {
+			t.Errorf("with %q: a browser with no browse_act is taken", suffix)
+		}
 	}
 }

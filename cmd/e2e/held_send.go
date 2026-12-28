@@ -373,16 +373,24 @@ func (t *test) browserFor(ctx context.Context, key, agent, shop string) (grant s
 	if status != "connected" {
 		return grant, nil, fmt.Errorf("the browser is %q after its yes, not connected", status)
 	}
-	names = map[string]string{}
-	for _, tl := range g.Request.Tools {
-		names[catalogName(tl)] = tl.Name
+	names, err = servedAs(g.Request.Tools)
+	return grant, names, err
+}
+
+// servedAs is each of a browser's tools, and the name KIFF serves it under. It
+// goes by the tool that the request names: a served name has a suffix only
+// where its own was taken, and "_open" would read as one.
+func servedAs(tools []testaccount.GrantTool) (map[string]string, error) {
+	names := map[string]string{}
+	for _, tl := range tools {
+		names[tl.Tool] = tl.Name
 	}
 	for _, need := range []string{"browse_open", "browse_act"} {
 		if names[need] == "" {
-			return grant, nil, fmt.Errorf("the browser serves no %s", need)
+			return nil, fmt.Errorf("the browser serves no %s", need)
 		}
 	}
-	return grant, names, nil
+	return names, nil
 }
 
 // asksEachStep signs the agent's Card: it opens pages by itself, and each step
