@@ -123,10 +123,9 @@ func (t *Tool) Spec() model.ToolSpec {
 			"Read before you fix: before a fixed_arguments or arguments path goes in a request, read that operation's fields (catalog {grant, tool} in full, or the vendor's describing tool); never leave out a limit the owner agreed because you didn't read them. " +
 			"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at an address they typed or picked in this chat, and every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments: " +
 			"nothing then goes to anybody else, and the approval says so where it can. An owner who didn't say that isn't asked about it. " +
-			"To \"me\" is an address too, and a grant's account_name isn't one: it says how they sign in, and their mail may arrive elsewhere. Its mailbox is one that theirs is known to receive on: fix that one and ask nothing. " +
+			"To \"me\" is an address too, and a grant's account_name isn't one: it says how they sign in, and their mail may arrive elsewhere. Its mailbox is one that theirs is known to receive on. " +
 			"With none, and no address in what they wrote, ask it once among the job's other questions, \"Which address should it go to?\", with an account_name that's an address written out as one of the choices, and as that option's description, in their language: " +
 			"\"tafs can't tell whether mail sent to this address reaches you. Pick it only if your mail arrives there.\" So for an address you write into the taf's instructions. " +
-			"Once they said which is theirs, send it as theirs with the tools: it's kept with this sign-in from their approval on. Told that it isn't theirs any more, forget {grant}; what they approved before stays as it is. " +
 			"A limit on what a write touches or who it reaches (one sheet, one column, one folder, one address) is fixed only on a path you read; one you can't fix is said in the rules notice as \"in its instructions\", never as kept by the connection or the Card. " +
 			"unit_lookup {tool, argument, path} names, for a tool that moves money, the read that says its unit: " +
 			"the read's name (not its vendor tool), its argument that takes the same id, and where the unit is in its answer; KIFF refuses a call in another unit than the Card's. " +
@@ -172,7 +171,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			"A grant with on_demand: true is an app whose sign-in was set up on the owner's pick, not reviewed by an operator: draft every tool of it that changes data or moves money to ask the owner each time (0 a day, held), reads open, and say so in the rules. " +
 			"custody says who holds the sign-in (provider, or planque): say it in the owner's words, never the service's name.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"action":{"type":"string","enum":["request","status","catalog","tools","read","reads_again","withdraw","forget","grants","search","events","guide","describe"]},` +
+			`"action":{"type":"string","enum":["request","status","catalog","tools","read","reads_again","withdraw","grants","search","events","guide","describe"]},` +
 			`"server":{"type":"string","description":"the vendor's MCP server URL (request)"},` +
 			`"api":{"type":"object","description":"a REST vendor reached by its key: describe it first (describe), then request it, instead of server, with the job's operations as tools","properties":{` +
 			`"url":{"type":"string","description":"the vendor's OpenAPI description, JSON or YAML"},"base":{"type":"string","description":"the URL its operations' paths start from"},` +
@@ -206,8 +205,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"setup_reads":{"type":"array","items":{"type":"string"},"maxItems":10,"description":"with a first request that connects first, {entry} or {server} with tools []: your own setup reads, by the vendor's tool names; the owner approves them with the sign-in. With reads_again {grant}: the closed reads the owner said yes to"},` +
 			`"arguments":{"type":"object","description":"the read's arguments (read)"},` +
 			`"profile":{"type":"object","description":"a managed app's drafted profile, kiff.profile.v1, sent with its tools (tools)"},` +
-			`"open_to":{"type":"object","additionalProperties":{"type":"string"},"description":"who a tool that sends mail writes to, where the person gave an address and their job writes to others too: the tool's name → the reason (tools; request with reuse). Where the job writes to that address alone, fix it in fixed_arguments and leave this out"},` +
-			`"theirs":{"type":"string","description":"the address that the person said is where their own mail arrives, beside a mail tool fixed to it (tools; request with reuse). It's kept with this sign-in once they approve, as its mailbox, and their next taf needn't ask. Never a colleague's or a customer's"}},` +
+			`"open_to":{"type":"object","additionalProperties":{"type":"string"},"description":"who a tool that sends mail writes to, where the person gave an address and their job writes to others too: the tool's name → the reason (tools; request with reuse). Where the job writes to that address alone, fix it in fixed_arguments and leave this out"}},` +
 			`"required":["action"]}`),
 	}
 }
@@ -280,8 +278,6 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		Profile json.RawMessage `json:"profile"`
 		// OpenTo is why a tool that sends mail may write to anyone, by the tool's name.
 		OpenTo map[string]string `json:"open_to"`
-		// Theirs is the address that the person called their own, one that a mail tool is fixed to.
-		Theirs string `json:"theirs"`
 		// Browser is a website taf's sites and currency, with request
 		// {entry: browser@1}: planque's browser opens only those sites.
 		Browser json.RawMessage `json:"browser"`
@@ -506,7 +502,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			}
 			ask = map[string]any{"reuse": in.Reuse, "agent": agent, "tools": tools}
 			if !connectFirst && t.managed(ctx, in.Reuse) {
-				return t.reuseManaged(ctx, in.Reuse, agent, tafName(in.TafName), tools, in.Profile, in.OpenTo, in.Theirs)
+				return t.reuseManaged(ctx, in.Reuse, agent, tafName(in.TafName), tools, in.Profile, in.OpenTo)
 			}
 		}
 		if byKey {
@@ -606,7 +602,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			Note string `json:"guides_note"`
 		}{g, GuideNote})
 		return tool.Result{Text: string(b)}, nil
-	case "status", "catalog", "tools", "read", "reads_again", "withdraw", "forget":
+	case "status", "catalog", "tools", "read", "reads_again", "withdraw":
 		if !pathSafe(in.Grant) {
 			return tool.Result{Text: in.Action + " needs the grant's id", IsError: true}, nil
 		}
@@ -618,12 +614,6 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			// What the owner turned down ends now, not after its days, and
 			// tools declared for it leave KIFF (kiff/planque#175).
 			return t.grant(ctx, http.MethodDelete, at+"/tools", nil)
-		case "forget":
-			// Where their mail arrives, on every connection on this sign-in. What they approved stays.
-			if _, refused, err := t.do(ctx, http.MethodDelete, at+"/receives-at", nil); err != nil || refused != nil {
-				return deref(refused), err
-			}
-			return tool.Result{Text: "The address is forgotten on this sign-in, so the next taf asks for one. What they approved before stays as it is."}, nil
 		case "reads_again":
 			// Setup's reads asked again on a connected grant, and nothing
 			// more: the owner's approval of it re-issues Setup's read Card,
@@ -660,7 +650,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			if msg := untitled(in.Tools); msg != "" {
 				return tool.Result{Text: msg, IsError: true}, nil
 			}
-			ask := toWhom(ctx, in.Tools, in.OpenTo, in.Theirs)
+			ask := toWhom(ctx, in.Tools, in.OpenTo)
 			if len(in.Profile) > 0 && string(in.Profile) != "null" {
 				if in.Profile[0] != '{' {
 					return tool.Result{Text: "profile is an object, kiff.profile.v1", IsError: true}, nil
@@ -676,7 +666,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	}
 	// describe is gone (kiff/planque#23): nothing is read from the owner's
 	// account before they approve the tools that read it. Ask which mode.
-	return tool.Result{Text: "action is request, status, catalog, tools, read, reads_again, withdraw, forget, grants, search, events, guide or describe", IsError: true}, nil
+	return tool.Result{Text: "action is request, status, catalog, tools, read, reads_again, withdraw, grants, search, events, guide or describe", IsError: true}, nil
 }
 
 // NoKeyTools refuses a key request with no tools: it would never be
@@ -1152,7 +1142,7 @@ func (t *Tool) managed(ctx context.Context, grant string) bool {
 
 // reuseManaged is a request with tools on a managed app's sign-in: planque takes the sign-in first and its tools after, so both
 // are asked here, and whoever asked for them together isn't sent back to ask twice.
-func (t *Tool) reuseManaged(ctx context.Context, reuse, agent, name string, tools, prof json.RawMessage, openTo map[string]string, theirs string) (tool.Result, error) {
+func (t *Tool) reuseManaged(ctx context.Context, reuse, agent, name string, tools, prof json.RawMessage, openTo map[string]string) (tool.Result, error) {
 	ask := map[string]any{"reuse": reuse, "agent": agent, "tools": []any{}}
 	if name != "" {
 		ask["agent_name"] = name
@@ -1167,7 +1157,7 @@ func (t *Tool) reuseManaged(ctx context.Context, reuse, agent, name string, tool
 	if json.Unmarshal([]byte(res.Text), &g) != nil || g.ID == "" {
 		return res, nil
 	}
-	set := toWhom(ctx, tools, openTo, theirs)
+	set := toWhom(ctx, tools, openTo)
 	if len(prof) > 0 && prof[0] == '{' {
 		set["profile"] = prof
 	}
