@@ -493,7 +493,12 @@ func (t *test) asksEachStep(ctx context.Context, agent string, names map[string]
 		"aggregates": []any{map[string]any{"quantity": "count", "limit": 0, "window": "calendar_day"}}}
 	reads := map[string]any{"id": agent + "-reads", "subject": agent, "domain": "gateway", "on_exceed": "owner",
 		"grants": []any{map[string]any{"action": names["browse_open"]}, map[string]any{"action": names["browse_read"]}}}
-	draft := map[string]any{"agent_id": agent, "label": "Held send (e2e)", "cards": []any{card, reads}}
+	return t.signs(ctx, agent, "Held send (e2e)", []any{card, reads})
+}
+
+// signs drafts these Cards for the agent, and signs them as the account's phone.
+func (t *test) signs(ctx context.Context, agent, label string, cards []any) error {
+	draft := map[string]any{"agent_id": agent, "label": label, "cards": cards}
 	p, err := t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/preview", draft)
 	if err != nil || p.Err() != nil {
 		return fmt.Errorf("the Card's preview: %v %v", err, p.Err())
