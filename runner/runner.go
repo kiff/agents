@@ -521,6 +521,10 @@ func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agen
 		if e.Kind == agent.CallResult && e.Tool == workout.Name && e.Result != nil && !e.Result.IsError {
 			worked.Add(1)
 		}
+		if e.Kind == agent.CallResult && e.Result != nil && len(e.Result.Refused) > 0 && rn.Log != nil {
+			// Which of our own refusals it was, so that one that keeps coming is found without a run's words being read.
+			rn.Log.Info("own tool refused", "tool", e.Tool, "why", e.Result.Refused)
+		}
 		if emit != nil {
 			emit(e)
 		}

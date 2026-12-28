@@ -53,17 +53,17 @@ func (t *Tool) ReadsNotice(input json.RawMessage) bool {
 
 // fromNotice makes the draft from the notice's rules, over the tools planque gives the taf.
 func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Result, error) {
-	refuse := func(format string, a ...any) (tool.Result, error) {
-		return tool.Result{Text: "Not submitted: " + fmt.Sprintf(format, a...), IsError: true}, nil
+	refuse := func(why, format string, a ...any) (tool.Result, error) {
+		return tool.Result{Text: "Not submitted: " + fmt.Sprintf(format, a...), IsError: true, Refused: []string{why}}, nil
 	}
 	n, ok, err := tool.NoticeFrom(ctx)
 	switch {
 	case err != nil:
 		return tool.Result{}, err
 	case !ok || n.ID == "":
-		return refuse("this chat shows no rules notice. Show it first (notice, with rules), then submit it by its id.")
+		return refuse("no_notice", "this chat shows no rules notice. Show it first (notice, with rules), then submit it by its id.")
 	case n.ID != id:
-		return refuse("the newest rules notice in this chat is %q, and the owner's yes is for that one. Submit it, or show %q again first.", n.ID, id)
+		return refuse("older_notice", "the newest rules notice in this chat is %q, and the owner's yes is for that one. Submit it, or show %q again first.", n.ID, id)
 	}
 	if len(n.Rules) == 0 {
 		return t.submitNoTools(ctx, agent, label, nil) // a taf with no app: an agent with no Card
@@ -71,24 +71,25 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	rules, sent := make([]rule, len(n.Rules)), make([]json.RawMessage, len(n.Rules))
 	for i, raw := range n.Rules {
 		if err := json.Unmarshal(raw, &rules[i]); err != nil || rules[i].EachCall == "" {
-			return refuse("rule %d of notice %q isn't in the shape KIFF writes Cards from. Show the notice again with each rule as {tool, each_call, limits?}, then submit it.", i+1, id)
+			return refuse("rule_shape", "rule %d of notice %q isn't in the shape KIFF writes Cards from. Show the notice again with each rule as {tool, each_call, limits?}, then submit it.", i+1, id)
 		}
 		if slices.ContainsFunc(slices.Collect(maps.Values(itemCardActions)), func(own []string) bool { return slices.Contains(own, rules[i].Tool) }) {
-			return refuse("%s is the taf's own list, which needs no Card and so no rule. Show the notice again without it (rules [] when nothing else is left), then submit it.", rules[i].Tool)
+			return refuse("rule_own_list", "%s is the taf's own list, which needs no Card and so no rule. Show the notice again without it (rules [] when nothing else is left), then submit it.", rules[i].Tool)
 		}
 		sent[i] = agreedPart(raw)
 	}
 	l, ok := t.granted.(grantLister)
 	if !ok {
-		return refuse("planque can't say which tools this taf has.")
+		return refuse("no_connections_list", "planque can't say which tools this taf has.")
 	}
 	grants, err := l.AgentGrantTools(ctx, agent)
 	if err != nil {
-		return refuse("the taf's connections couldn't be read from planque. Submit it again in a moment.")
+		return refuse("connections_unread", "the taf's connections couldn't be read from planque. Submit it again in a moment.")
 	}
 	actions, bare := actionsFor(rules, grants)
 	if len(bare) > 0 {
-		return refuse("%s", noTool(bare, grants, agent, id))
+		says, why := noTool(bare, grants, agent, id)
+		return tool.Result{Text: "Not submitted: " + says, IsError: true, Refused: why}, nil
 	}
 	picks, known := tool.PickedFrom(ctx)
 	typed := tool.Joined(tool.TypedFrom(ctx))
@@ -97,11 +98,11 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	}
 	kiffs, figured := kiffAsks(ctx, agent)
 	if stops := limitsPurchase(rules, grants, figured); len(stops) > 0 {
-		return refuse("the purchase goes by itself, and %s of the same browser has a limit that the owner never gave: past it the purchase would stop. "+
+		return refuse("purchase_limited", "the purchase goes by itself, and %s of the same browser has a limit that the owner never gave: past it the purchase would stop. "+
 			"Show notice %q again under the same id with no limit there, then submit it. If KIFF needs a figure for one of them, its answer says so, and which.", strings.Join(stops, ", "), id)
 	}
 	if stops := stopsPurchase(rules, grants, theirs, kiffs); len(stops) > 0 {
-		return refuse("the purchase goes by itself, and %s of the same browser would ask before every call: it would stop at a page each time, and nothing here shows that the owner chose that. "+
+		return refuse("purchase_asks", "the purchase goes by itself, and %s of the same browser would ask before every call: it would stop at a page each time, and nothing here shows that the owner chose that. "+
 			"Show notice %q again under the same id, with each_call runs there, then submit it. If KIFF asks before one of them all the same, its answer says so, and why. "+
 			"Where the owner did say that they want to be asked before it, keep asks, and copy the words they typed into that rule's asked. Only where they already said something of it and it isn't clear which they meant, ask them: a question (type questions) that names those tools and offers both ways, whose answer counts by itself. A yes to a whole card isn't one.", strings.Join(stops, ", "), id)
 	}
@@ -124,7 +125,7 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 			connects = nil // a change to a taf at work: its new app has an approval of its own
 			continue
 		case errors.As(err, &ke):
-			return tool.Result{Text: refusedRules(ke, agent, id) + map[bool]string{true: conns.bare}[ke.Status == http.StatusBadRequest && len(connects) > 0], IsError: true}, nil
+			return tool.Result{Text: refusedRules(ke, agent, id) + map[bool]string{true: conns.bare}[ke.Status == http.StatusBadRequest && len(connects) > 0], IsError: true, Refused: kiffsCodes(ke)}, nil
 		case err != nil:
 			return tool.Result{}, err
 		}
@@ -262,7 +263,7 @@ func gives(g tool.GrantTools) bool { return knownStatus[g.Status] || comingStatu
 // noTool says of each rule in bare what's wrong with it, in what planque answered: its tool is on a connection of another title,
 // or on one that has ended, or on none. A tool that's there under another title was once refused beside a list that had it, with
 // no word of the title, and every rule written again was refused the same way.
-func noTool(bare []rule, grants []tool.GrantTools, agent, id string) string {
+func noTool(bare []rule, grants []tool.GrantTools, agent, id string) (says string, codes []string) {
 	var has []string
 	for _, g := range grants {
 		if gives(g) && len(g.Names) > 0 {
@@ -270,7 +271,7 @@ func noTool(bare []rule, grants []tool.GrantTools, agent, id string) string {
 		}
 	}
 	if len(grants) == 0 {
-		return fmt.Sprintf("planque has no connection for agent %q, so no rule can be for a tool of one. A taf's agent is the one that the answer to the request for its app names: submit it under that, or request the app first.", agent)
+		return fmt.Sprintf("planque has no connection for agent %q, so no rule can be for a tool of one. A taf's agent is the one that the answer to the request for its app names: submit it under that, or request the app first.", agent), []string{"rule_no_connection"}
 	}
 	var why []string
 	for _, r := range bare {
@@ -287,10 +288,13 @@ func noTool(bare []rule, grants []tool.GrantTools, agent, id string) string {
 		}
 		switch {
 		case len(live) > 0:
+			codes = append(codes, "rule_other_title")
 			why = append(why, fmt.Sprintf("%q is on %s, and its rule says on %q: on is the connection's title as it stands here, and is left out where one connection alone has the tool", r.Tool, strings.Join(live, " and "), r.On))
 		case len(over) > 0:
+			codes = append(codes, "rule_connection_over")
 			why = append(why, fmt.Sprintf("%q is on %s alone, which gives no tool as it is: request that app again, or leave the rule out and tell the owner", r.Tool, strings.Join(over, " and ")))
 		default:
+			codes = append(codes, "rule_no_tool")
 			why = append(why, fmt.Sprintf("no connection of this taf gives it %q", r.Tool))
 		}
 	}
@@ -300,7 +304,7 @@ func noTool(bare []rule, grants []tool.GrantTools, agent, id string) string {
 	} else {
 		said += "None of its connections gives it a tool yet. "
 	}
-	return said + fmt.Sprintf("Mend each rule named here, show notice %q again under the same id with the others as they stand, then submit it.", id)
+	return said + fmt.Sprintf("Mend each rule named here, show notice %q again under the same id with the others as they stand, then submit it.", id), codes
 }
 
 // onEach names, for Coach, each rule that says no connection and covers its tool on more than one. KIFF's lines name every one,
@@ -557,6 +561,15 @@ func kiffAsks(ctx context.Context, agent string) (asks, figured map[string]bool)
 
 // nothingToSign is KIFF's code for a draft whose rules its agent works under already.
 const nothingToSign = "nothing_to_sign"
+
+// kiffsCodes is KIFF's refusal for the log: its status and its own code, and never its words, which say the rules.
+func kiffsCodes(e *kiffapi.Error) []string {
+	codes := []string{"kiff_" + strconv.Itoa(e.Status)}
+	if tool.IsCode(e.Code) {
+		codes = append(codes, e.Code)
+	}
+	return codes
+}
 
 // refusedRules is KIFF's refusal of a draft of rules, whole: every rule it can't hold, with what it can, or that they're in force
 // already, with the two ways on.

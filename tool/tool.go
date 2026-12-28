@@ -149,6 +149,9 @@ type Result struct {
 	// CodeCoachRequest.
 	Code  string `json:"code,omitempty"`
 	State string `json:"state,omitempty"`
+	// Refused is why an own tool refused the call, in codes of ours for the log alone (runner.Execute): nobody reads them in the
+	// chat, and they hold nothing of the call's.
+	Refused []string `json:"-"`
 	// Asked marks an own tool's refusal as the answer of a service outside the agent (planque's no to a connection): it was
 	// asked, and it said no. A chat's later messages read it (agent.RefusedLine). Never set on a tool's own refusal of how
 	// the agent asked, which nothing outside heard.
