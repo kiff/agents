@@ -252,7 +252,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			return tool.Result{Text: whoAsked(raw)}, nil
 		}
 		if in.Agent != "" {
-			return tool.Result{Text: withHowToBuy(raw)}, nil
+			return tool.Result{Text: withWhatMatters(raw)}, nil
 		}
 		return tool.Result{Text: string(raw)}, nil
 	case "request":
@@ -952,24 +952,33 @@ func howToBuy(tools []grantTool) string {
 	return ""
 }
 
-// withHowToBuy is a taf's list of connections, with how to buy once beside them where one of them pays: a taf that buys already
-// is changed in a chat that asked for no connection.
-func withHowToBuy(raw []byte) string {
-	var list map[string]json.RawMessage
+// withWhatMatters is a taf's list of connections, with what matters about them once beside them: how to buy where one of them
+// pays, and what an app nobody reviewed needs. A taf is changed in a chat that asked for no connection.
+func withWhatMatters(raw []byte) string {
 	var grants []struct {
-		Tools []grantTool `json:"tools"`
+		Tools    []grantTool `json:"tools"`
+		OnDemand bool        `json:"on_demand"`
 	}
-	if json.Unmarshal(raw, &list) != nil || json.Unmarshal(list["grants"], &grants) != nil {
+	var list struct {
+		Grants json.RawMessage `json:"grants"`
+	}
+	if json.Unmarshal(raw, &list) != nil || json.Unmarshal(list.Grants, &grants) != nil {
 		return string(raw)
 	}
+	said, how, onDemand := string(raw), "", false
 	for _, g := range grants {
-		if how := howToBuy(g.Tools); how != "" {
-			list["buying"], _ = json.Marshal(how)
-			out, _ := json.Marshal(list)
-			return string(out)
+		if how == "" {
+			how = howToBuy(g.Tools)
 		}
+		onDemand = onDemand || g.OnDemand
 	}
-	return string(raw)
+	if how != "" {
+		said = beside([]byte(said), "buying", how)
+	}
+	if onDemand {
+		said = beside([]byte(said), "note", OnDemandInAList)
+	}
+	return said
 }
 
 // UnmarshalJSON reads planque's grant, with its connector's usual_access and
