@@ -664,7 +664,8 @@ type waiting struct {
 
 // connections are the taf's connections its draft's one approval connects too: each that waits only for that, as planque
 // names it. Coach writes none of it. KIFF says first whether the draft is a new taf's (connectsNewTaf), and only then
-// refuses one that holds a tool no Card names, so nothing is refused here: a change to a taf at work connects nothing.
+// refuses one that holds a tool no Card names, so nothing is refused here: a change to a taf at work connects nothing. Where the
+// agent looks with every tool of one, the draft names those its Cards are for (looksNamed).
 func (t *Tool) connections(ctx context.Context, agent string, covered map[string]bool) (w waiting) {
 	l, ok := t.granted.(grantLister)
 	if !ok {
@@ -675,7 +676,7 @@ func (t *Tool) connections(ctx context.Context, agent string, covered map[string
 		w.left = "\nThe taf's connections couldn't be read from planque, so this draft connects none of them. Submit it again in a moment."
 		return w
 	}
-	var unread []string
+	var unread, unasked []string
 	for _, g := range grants {
 		var c struct {
 			Tools []string `json:"tools"`
@@ -686,6 +687,17 @@ func (t *Tool) connections(ctx context.Context, agent string, covered map[string
 		if json.Unmarshal(g.Connection, &c) != nil || len(c.Tools) == 0 {
 			unread = append(unread, strings.TrimSpace(g.ID+" "+g.Vendor))
 			continue
+		}
+		if names, all := looksNamed(g, c.Tools, covered); all {
+			if len(names) == 0 {
+				unasked = append(unasked, strings.TrimSpace(g.ID+" "+g.Vendor))
+				continue
+			}
+			var whole map[string]json.RawMessage
+			_ = json.Unmarshal(g.Connection, &whole) // it was read just above
+			whole["tools"], _ = json.Marshal(names)
+			g.Connection, _ = json.Marshal(whole)
+			c.Tools = names
 		}
 		var bare []string
 		for _, name := range c.Tools {
@@ -699,10 +711,27 @@ func (t *Tool) connections(ctx context.Context, agent string, covered map[string
 		}
 		w.named = append(w.named, g.Connection)
 	}
+	if len(unasked) > 0 {
+		w.left = "\nThis draft doesn't connect " + strings.Join(unasked, ", ") + ": none of its tools is in the draft. If the job needs one, put it there, and submit it again."
+	}
 	if len(unread) > 0 {
-		w.left = "\nThis draft doesn't connect " + strings.Join(unread, ", ") + ": what planque says of it can't be read. Submit it again in a moment, and if it stays so, say that this app can't be connected now."
+		w.left += "\nThis draft doesn't connect " + strings.Join(unread, ", ") + ": what planque says of it can't be read. Submit it again in a moment, and if it stays so, say that this app can't be connected now."
 	}
 	return w
+}
+
+// looksNamed are the names of a connection's tools that a draft is for (covered), in their order; all says that the agent looks with
+// every one of them. The others are its own then, and the taf doesn't get them: planque connects it by those that are named.
+func looksNamed(g tool.GrantTools, names []string, covered map[string]bool) (named []string, all bool) {
+	for _, name := range names {
+		if !slices.ContainsFunc(g.Tools, func(tl tool.GrantTool) bool { return tl.Look && tl.Name == name }) {
+			return nil, false
+		}
+		if covered[name] {
+			named = append(named, name)
+		}
+	}
+	return named, true
 }
 
 // actionsOn is every tool a draft's Cards grant.
