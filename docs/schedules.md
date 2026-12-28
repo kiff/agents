@@ -196,7 +196,7 @@ schedule and due time, so a repeated delivery replaces it.
 | `skipped_by_owner` | the owner skipped this one firing |
 | `quiet` | its check found nothing new |
 | `skipped_too_large` | its check found only items too large for a run |
-| `failed_unworked` | it started `run`, which failed before any turn and did nothing |
+| `failed_unworked` | it started `run`, which failed before any turn and did nothing; with `reason: key_refused` there is no `run`, since KIFF refused the agent's key (401 or 403): that is an answer, so it isn't tried again |
 | `failed_retrying` | its check's run did some work, then failed or was cut short, and changed nothing: the cursor stays, and the next firing hands the same items to a new run; `failing` stays as it was |
 | `failed_unfinished` | its check's run didn't finish, and its items aren't handed again (a call of it may have changed something, a turn of it was declined, or three runs were handed them): the cursor moves past them, and it counts toward `failing` |
 | `failed_context_overflow` | its run did some work, then failed because what it had to read outgrew the model's context window (the run's `stop` is `context_overflow`): it counts toward `failing`, a plain schedule's too; a check's cursor follows the rule for a run that didn't finish (below) |

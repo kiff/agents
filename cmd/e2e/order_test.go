@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -338,5 +340,27 @@ func TestTheOrderWorkflowStaysOnTheTestStack(t *testing.T) {
 	}
 	if err := runOrder(context.Background(), func(string) string { return "" }, &redacting{w: io.Discard}); err == nil || !strings.Contains(err.Error(), "test stack alone") {
 		t.Errorf("ran off the test stack: %v", err)
+	}
+}
+
+// Invariant: the order's click says back what the read says of a press that may place an order, and nothing where it says nothing
+func TestTheOrdersClickSaysWhatTheReadSays(t *testing.T) {
+	for name, says := range map[string]map[string]any{
+		"nothing": {}, "a total": {"may_place_an_order": "15.00 EUR"},
+		"a saved way to pay": {"may_place_an_order": "no total on the page", "saved_way_to_pay": true},
+	} {
+		button := map[string]any{"ref": "c1", "label": "Continue"}
+		maps.Copy(button, says)
+		o := &order{page: map[string]any{"controls": []any{button}}}
+		in, err := o.fills("https://shop.example/order", "Continue", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := in["steps"].([]map[string]any)
+		want := map[string]any{"click": "c1", "label": "Continue", "submits": true}
+		maps.Copy(want, says)
+		if click := steps[len(steps)-1]; !reflect.DeepEqual(click, want) {
+			t.Errorf("%s: %v, want %v", name, click, want)
+		}
 	}
 }
