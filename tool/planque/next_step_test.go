@@ -45,7 +45,7 @@ func TestAnAppsCardIsItsSignInAndItsToolsWaitForTheDraft(t *testing.T) {
 		}
 	}
 	// And an answer with no next is an approval's only while it's pending: a connected one waits for nobody.
-	if d := planque.New("https://planque.example", "tnt_1", "k_setup", nil).Spec().Description; !strings.Contains(d, "A pending one with none waits for the owner's approval") {
+	if d := planque.New("https://planque.example", "tnt_1", "k_setup", nil).Spec().Description; !strings.Contains(d, "A pending one with no next waits for the owner's approval") {
 		t.Errorf("what an answer without next means isn't said of a pending one alone")
 	}
 }

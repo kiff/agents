@@ -90,11 +90,10 @@ func TestReadsAgainAsksForTheReadsAlone(t *testing.T) {
 	}
 }
 
-// The tool's own description says the same: the owner's yes comes before the
+// The refusal itself says it, where it's met: the owner's yes comes before the
 // ask, and the approval is shown in the chat.
 func TestTheDescriptionAsksForAClosedReadOnlyOnAYes(t *testing.T) {
-	d := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec().Description
-	if !strings.Contains(d, "opens only on the owner's approval, here") || !strings.Contains(d, "only if they say yes, reads_again {grant, setup_reads}") {
-		t.Fatal("the description doesn't say a closed read is asked for only on the owner's yes")
+	if d := planque.ClosedRead; !strings.Contains(d, "closed until the owner opens it") || !strings.Contains(d, "Only if they say yes, ask with reads_again {grant, setup_reads") {
+		t.Fatal("the refusal doesn't say a closed read is asked for only on the owner's yes")
 	}
 }
