@@ -33,8 +33,6 @@ type Draft struct {
 	Revision bool `json:"revision,omitempty"`
 	// Holds is what KIFF says the draft's Cards hold, tool by tool, on one made from rules: the model reads it.
 	Holds []Held `json:"holds,omitempty"`
-	// LeftOut is what the taf has today and a change's rules leave out. The model reads it, and nothing is refused by it.
-	LeftOut []LeftOut `json:"left_out,omitempty"`
 	// AsksAnyway is each tool whose rule says it runs and that KIFF asks about before every call, with KIFF's reason. The model
 	// reads it, and nothing is refused by it.
 	AsksAnyway []AsksAnyway `json:"asks_anyway,omitempty"`
@@ -63,21 +61,31 @@ type OnNoCard struct {
 	Limits []json.RawMessage `json:"limits"`
 }
 
-// LeftOut is one of them, by KIFF's name for the tool: a figure, as a rule says one; with EachCall, that it goes ahead by itself
-// and would ask about every call; with neither, the whole tool.
-type LeftOut struct {
-	Action   string          `json:"action"`
-	EachCall string          `json:"each_call,omitempty"`
-	Limit    json.RawMessage `json:"limit,omitempty"`
-	Beside   []string        `json:"beside,omitempty"`
-}
-
 // Held is what a draft's Cards do with one tool, by KIFF's name for it: runs, asks, some (KIFF asks about some of its calls)
 // or refused.
 type Held struct {
 	Action   string `json:"action"`
 	EachCall string `json:"each_call"`
 }
+
+// Preview is KIFF's answer to a change: every rule as it would stand, the digest of the rules it was read over, and what of each
+// rule stays as its owner signed it.
+type Preview struct {
+	Rules []json.RawMessage `json:"rules"`
+	From  string            `json:"from"`
+	Stays []Stays           `json:"stays"`
+}
+
+// Stays says of the rule at its place whether it stays but for its limits, and which of its limits do, by their places.
+type Stays struct {
+	EachCall bool  `json:"each_call"`
+	Limits   []int `json:"limits"`
+}
+
+// Refused is a change that can't be made as it was said, in words for the agent.
+type Refused string
+
+func (r Refused) Error() string { return string(r) }
 
 // Record is what is kept of one submitted draft: its claim secret until the
 // key is claimed, then what the claim did.
@@ -170,6 +178,8 @@ type KIFF interface {
 	// Submit creates a draft with the submitter's key, and returns it with
 	// its claim secret.
 	Submit(ctx context.Context, key string, body json.RawMessage) (Draft, string, error)
+	// Preview says how an agent's rules would stand with a change, and keeps nothing.
+	Preview(ctx context.Context, key string, body json.RawMessage) (Preview, error)
 	// Claim takes the key of a confirmed draft with its claim secret, once.
 	// ErrNotClaimable while the owner hasn't confirmed it; ErrExpired once
 	// it expired.

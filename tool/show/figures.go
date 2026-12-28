@@ -59,18 +59,22 @@ func thousandths(most int64, code string) (n int64, three bool) {
 // times it, is so refused before anybody reads a card. Only numbers are compared, so one they said in letters has none to hold: the
 // agent quotes those words of theirs (asked), and they read the amount on the card beside them.
 func theirFigures(rules []Rule, gave string, f *faults) {
-	said := tool.Joined(gave)
 	for i, r := range rules {
 		for j, l := range r.Limits {
-			if l.Of == "count" || l.Currency == "" || l.Currency == noCurrency || l.Most == nil || l.Suggested || len(figuresIn(l.Asked, false)) == 0 && tool.Holds(said, l.Asked) {
-				continue
-			}
-			most, three := thousandths(*l.Most, l.Currency)
-			if !figuresIn(gave, three)[most] {
-				f.add(fmt.Sprintf("limit %d of rule %d (%s)", j+1, i+1, r.Tool), fmt.Sprintf("amount is %s, and that number is neither in what the owner typed here, nor in a choice they tapped, nor on what the taf has today. "+
-					"Write the figure they gave, as they gave it. If it's yours, say so with suggested; if they said it in letters, copy their words into asked", currency.Amount(*l.Most, l.Currency)))
-			}
+			l.isTheirs(fmt.Sprintf("limit %d of rule %d (%s)", j+1, i+1, r.Tool), gave, f)
 		}
+	}
+}
+
+// isTheirs is theirFigures for one limit, which at names.
+func (l Limit) isTheirs(at, gave string, f *faults) {
+	if l.Of == "count" || l.Currency == "" || l.Currency == noCurrency || l.Most == nil || l.Suggested || len(figuresIn(l.Asked, false)) == 0 && tool.Holds(tool.Joined(gave), l.Asked) {
+		return
+	}
+	most, three := thousandths(*l.Most, l.Currency)
+	if !figuresIn(gave, three)[most] {
+		f.add(at, fmt.Sprintf("amount is %s, and that number is neither in what the owner typed here, nor in a choice they tapped, nor on what the taf has today. "+
+			"Write the figure they gave, as they gave it. If it's yours, say so with suggested; if they said it in letters, copy their words into asked", currency.Amount(*l.Most, l.Currency)))
 	}
 }
 

@@ -1,12 +1,14 @@
 package server_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kiff/agents/server"
 	"github.com/kiff/agents/store/memory"
+	"github.com/kiff/agents/tool"
 )
 
 // A chat's AI bound is no more: KIFF's balance is asked as the run starts.
@@ -60,6 +62,7 @@ func TestACreditsRefusal(t *testing.T) {
 		{&server.CreditsRefusal{Why: "making_paused", Running: true}, 409, "making_paused", "goes on the next day"},
 		{&server.CreditsRefusal{Why: "something_new"}, 409, "credits_used_up", "wait for credits"},
 		{server.KIFFUnanswered("KIFF didn't say whether a run may start"), 502, "kiff_unanswered", "KIFF didn't say"},
+		{fmt.Errorf("start: %w", tool.ErrKeyRefused), 409, "key_refused", "KIFF refused this agent's key"},
 	} {
 		f := newRunFixture(t)
 		f.putAgent("t1", "refunds")

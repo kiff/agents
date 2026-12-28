@@ -33,6 +33,7 @@ import (
 	"github.com/kiff/agents/schedule"
 	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/skill"
+	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/usage"
 )
 
@@ -235,6 +236,7 @@ func (s *Server) Handler() http.Handler {
 	route("DELETE /agents/{id}/memories/{name}", s.forget)
 	route("POST /agents/{id}/memories/{name}/share", s.shareMemory)
 
+	route("GET /overview", s.overview)
 	route("GET /runs/paused", s.pausedRuns)
 	route("GET /sessions", s.listSessions)
 	route("GET /sessions/{id}", s.getSession)
@@ -498,6 +500,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("Retry-After", strconv.Itoa(RetryAfter))
 	case errors.As(err, &ku):
 		status, code, msg = http.StatusBadGateway, "kiff_unanswered", ku.Error()
+	case errors.Is(err, tool.ErrKeyRefused):
+		status, code, msg = http.StatusConflict, "key_refused", "KIFF refused this agent's key, so the run didn't start"
 	case errors.As(err, &un):
 		status, code, msg = http.StatusServiceUnavailable, "unavailable", un.Error()
 	case errors.As(err, &cf):
@@ -1470,6 +1474,9 @@ func looked(tool, holds string, err error) map[string]any {
 		}
 		if ce.Vendor != "" {
 			out["vendor"] = ce.Vendor
+		}
+		if ce.Connection != "" {
+			out["connection"] = ce.Connection
 		}
 	case errors.Is(err, schedule.ErrHalted):
 		out["reason"] = "halted"

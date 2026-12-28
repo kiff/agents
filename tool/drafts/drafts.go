@@ -195,14 +195,31 @@ func liveGrants(grants []tool.GrantTools) (connected, waiting []tool.GrantTools)
 	return connected, waiting
 }
 
-// next is what follows a draft KIFF took, for its answer to the model: nothing when planque can't say.
-func (t *Tool) next(ctx context.Context, d drafts.Draft, cards []contract.Card, connects bool) string {
+// namedOn is grants where a tool that the agent looks with too, and that a draft is for (on), is among the taf's own
+// (tool.GrantTool.Look). One that no draft names stays the agent's.
+func namedOn(grants []tool.GrantTools, on map[string]bool) []tool.GrantTools {
+	out := slices.Clone(grants)
+	for i, g := range out {
+		out[i].Names = slices.Clone(g.Names)
+		for _, tl := range g.Tools {
+			if tl.Look && on[tl.Name] {
+				out[i].Names = append(out[i].Names, tl.Name)
+			}
+		}
+	}
+	return out
+}
+
+// next is what follows a draft KIFF took, for its answer to the model: nothing when planque can't say. on are the tools it's for,
+// whether Cards or rules name them.
+func (t *Tool) next(ctx context.Context, d drafts.Draft, cards []contract.Card, on map[string]bool, connects bool) string {
 	var grants []tool.GrantTools
 	l, read := t.granted.(grantLister)
 	if read {
 		var err error
 		grants, err = l.AgentGrantTools(ctx, d.AgentID)
 		read = err == nil
+		grants = namedOn(grants, on)
 	}
 	if d.Revision {
 		return revisionHint(grants)
@@ -334,7 +351,7 @@ func (t *Tool) Spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Submit a taf's KIFF draft, made from the rules notice the owner was shown: submit {agent_id, label, notice}, with the notice's id. KIFF writes the taf's Cards from those rules, and you write none. " +
-			"The rules are the whole of what the taf may do: for a change to a taf at work, the notice has all of its rules, and KIFF writes again only what changed. " +
+			"The rules are the whole of what the taf may do: for a taf that has rules already, the notice has a change, and KIFF keeps every other rule from its own copy. " +
 			"The draft grants nothing until the owner confirms it on their phone. Its answer says what KIFF will do with each tool and what to show next: for a new taf, the approval it names, where one tap agrees to the rules and connects its apps; for a change to a taf at work, its result. " +
 			"A rule KIFF can't hold is refused with every one named and what KIFF can hold: agree that with the owner, show the notice again, and submit it again. " +
 			"A taf with no app (it works only from its door, or only keeps its own items) has rules [] on its notice, and is submitted the same way. " +
@@ -495,7 +512,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil || in.Action != "submit" {
-		return tool.Result{Text: "the input must be {action: submit, agent_id, label, notice}", IsError: true}, nil
+		return tool.Result{Text: "the input must be {action: submit, agent_id, label, notice}", IsError: true, Refused: []string{"input_unread"}}, nil
 	}
 	written := len(in.Cards) > 0 && in.Cards[0] == '['
 	var lacks []string
@@ -509,17 +526,17 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		lacks = append(lacks, "notice, the id of the rules notice the owner was shown")
 	}
 	if len(lacks) > 0 {
-		return tool.Result{Text: "Not submitted: submit needs " + strings.Join(lacks, "; and "), IsError: true}, nil
+		return tool.Result{Text: "Not submitted: submit needs " + strings.Join(lacks, "; and "), IsError: true, Refused: []string{"input_lacks"}}, nil
 	}
 	if in.Notice != "" {
 		if in.NoTools || len(in.Cards) > 0 && string(in.Cards) != "[]" && string(in.Cards) != "null" {
-			return tool.Result{Text: "submit {agent_id, label, notice} makes the draft from the notice's rules: no cards and no no_tools with it", IsError: true}, nil
+			return tool.Result{Text: "submit {agent_id, label, notice} makes the draft from the notice's rules: no cards and no no_tools with it", IsError: true, Refused: []string{"notice_and_cards"}}, nil
 		}
 		return t.fromNotice(ctx, in.AgentID, in.Label, in.Notice)
 	}
 	cards, why := cardsOf(in.Cards)
 	if why != "" {
-		return tool.Result{Text: why, IsError: true}, nil
+		return tool.Result{Text: why, IsError: true, Refused: []string{"cards_unread"}}, nil
 	}
 	// A taf with no app (a door-only taf): an agent with no Card at all, which the owner confirms as it is. Only for
 	// an agent planque holds no grant for, whose taf has no tool to cover: KIFF refuses it for an agent holding Cards.
@@ -542,7 +559,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// A taf with no app has no grant: its item Cards alone go, checked exactly by tafs cloud at Approve.
 		if held, err := t.granted.AgentHolds(ctx, in.AgentID); err == nil && !held && !items {
 			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds no grant for agent %q, so it has no app to call. "+
-				"A taf's draft is for the agent its planque grant names (the grant's agent): submit it again under that id, unchanged otherwise.", in.AgentID), IsError: true}, nil
+				"A taf's draft is for the agent its planque grant names (the grant's agent): submit it again under that id, unchanged otherwise.", in.AgentID), IsError: true, Refused: []string{"agent_no_connection"}}, nil
 		}
 	}
 	delivers := savedAddress(ctx, cards)
@@ -576,13 +593,13 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			text := ke.Error()
 			if l, ok := t.granted.(grantLister); ok && ke.Status == http.StatusBadRequest {
 				if grants, err := l.AgentGrantTools(ctx, in.AgentID); err == nil {
-					text += undeclaredHint(grants, cards)
+					text += undeclaredHint(namedOn(grants, actionsOn(cards)), cards)
 				}
 				if len(connects) > 0 {
 					text += conns.bare
 				}
 			}
-			return tool.Result{Text: text, IsError: true}, nil
+			return tool.Result{Text: text, IsError: true, Refused: kiffsCodes(ke)}, nil
 		}
 		if err != nil {
 			return tool.Result{}, err
@@ -594,7 +611,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				"a new Card, not a revision of that one.", strings.Join(renamed, ", "), in.AgentID)
 		}
 		text += delivers
-		text += t.next(ctx, d, cards, len(connects) > 0)
+		text += t.next(ctx, d, cards, actionsOn(cards), len(connects) > 0)
 		if !d.Revision {
 			text += conns.left
 		}
@@ -647,7 +664,9 @@ type waiting struct {
 
 // connections are the taf's connections its draft's one approval connects too: each that waits only for that, as planque
 // names it. Coach writes none of it. KIFF says first whether the draft is a new taf's (connectsNewTaf), and only then
-// refuses one that holds a tool no Card names, so nothing is refused here: a change to a taf at work connects nothing.
+// refuses one that holds a tool no Card names, so nothing is refused here: a change to a taf at work connects nothing. One that
+// the agent looks with alone (allLooks) is named only where each of its tools is on a Card: a look can't be left out of planque's
+// request, so the draft goes without that connection, which has an approval of its own.
 func (t *Tool) connections(ctx context.Context, agent string, covered map[string]bool) (w waiting) {
 	l, ok := t.granted.(grantLister)
 	if !ok {
@@ -658,7 +677,7 @@ func (t *Tool) connections(ctx context.Context, agent string, covered map[string
 		w.left = "\nThe taf's connections couldn't be read from planque, so this draft connects none of them. Submit it again in a moment."
 		return w
 	}
-	var unread []string
+	var unread, apart []string
 	for _, g := range grants {
 		var c struct {
 			Tools []string `json:"tools"`
@@ -676,16 +695,31 @@ func (t *Tool) connections(ctx context.Context, agent string, covered map[string
 				bare = append(bare, name)
 			}
 		}
+		if len(bare) > 0 && allLooks(g, c.Tools) {
+			apart = append(apart, strings.TrimSpace(g.ID+" "+g.Vendor)+" ("+strings.Join(bare, ", ")+")")
+			continue
+		}
 		if len(bare) > 0 {
 			w.bare += fmt.Sprintf(" %s would connect %s too, and no Card names %s. The owner reads and approves the job's connections with its Cards: "+
 				"put each on a Card, or ask for the connection's tools again without it (tools {grant: %q, tools}), then submit again.", g.Vendor, strings.Join(bare, ", "), itThem(len(bare)), g.ID)
 		}
 		w.named = append(w.named, g.Connection)
 	}
+	if len(apart) > 0 && len(w.named) > 0 { // with no other app, what follows the draft says that one's own approval
+		w.left = "\nThis draft doesn't connect " + strings.Join(apart, ", ") + ": beside it, in brackets, is what no rule or Card names. If the job needs this app, name each of those too, and submit again: one approval then connects it with the others."
+	}
 	if len(unread) > 0 {
-		w.left = "\nThis draft doesn't connect " + strings.Join(unread, ", ") + ": what planque says of it can't be read. Submit it again in a moment, and if it stays so, say that this app can't be connected now."
+		w.left += "\nThis draft doesn't connect " + strings.Join(unread, ", ") + ": what planque says of it can't be read. Submit it again in a moment, and if it stays so, say that this app can't be connected now."
 	}
 	return w
+}
+
+// allLooks says whether the agent looks with each of names, tools of g. Then planque says them all of the connection, since it can't
+// tell which of them the taf needs.
+func allLooks(g tool.GrantTools, names []string) bool {
+	return !slices.ContainsFunc(names, func(name string) bool {
+		return !slices.ContainsFunc(g.Tools, func(tl tool.GrantTool) bool { return tl.Look && tl.Name == name })
+	})
 }
 
 // actionsOn is every tool a draft's Cards grant.
@@ -711,28 +745,28 @@ func itThem(n int) string {
 // uncovered; when planque can't say, it isn't submitted.
 func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards []contract.Card) (tool.Result, error) {
 	if len(cards) > 0 {
-		return tool.Result{Text: "Not submitted: no_tools is a draft with no Card, for a taf with no app. Send cards as [], or leave no_tools out to draft Cards.", IsError: true}, nil
+		return tool.Result{Text: "Not submitted: no_tools is a draft with no Card, for a taf with no app. Send cards as [], or leave no_tools out to draft Cards.", IsError: true, Refused: []string{"no_tools_with_cards"}}, nil
 	}
 	if t.granted != nil {
 		held, err := t.granted.AgentHolds(ctx, agentID)
 		if err != nil {
-			return tool.Result{Text: "Not submitted: planque didn't answer whether it holds a grant for this agent; try again.", IsError: true}, nil
+			return tool.Result{Text: "Not submitted: planque didn't answer whether it holds a grant for this agent; try again.", IsError: true, Refused: []string{"connections_unread"}}, nil
 		}
 		if held {
-			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: show the rules notice with a rule for each of that app's tools the job uses, then submit that notice.", agentID), IsError: true}, nil
+			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: show the rules notice with a rule for each of that app's tools the job uses, then submit that notice.", agentID), IsError: true, Refused: []string{"agent_has_connection"}}, nil
 		}
 	}
 	body, _ := json.Marshal(map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true})
 	d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
 	var ke *kiffapi.Error
 	if errors.As(err, &ke) {
-		return tool.Result{Text: ke.Error(), IsError: true}, nil
+		return tool.Result{Text: ke.Error(), IsError: true, Refused: kiffsCodes(ke)}, nil
 	}
 	if err != nil {
 		return tool.Result{}, err
 	}
 	b, _ := json.Marshal(d)
-	return tool.Result{Text: string(b) + t.next(ctx, d, cards, false)}, nil
+	return tool.Result{Text: string(b) + t.next(ctx, d, cards, actionsOn(cards), false)}, nil
 }
 
 // itemCardActions are tafs cloud's two item Cards (draft-the-card), by id, with the actions each may grant: a taf's own

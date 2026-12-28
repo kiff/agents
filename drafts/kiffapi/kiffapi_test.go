@@ -9,6 +9,7 @@ import (
 
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/drafts/kiffapi"
+	"github.com/kiff/agents/drafts/kiffapi/kiffapitest"
 )
 
 // KIFF's claim takes the secret as its bearer and nothing else; its 409 and
@@ -30,7 +31,7 @@ func TestClaim(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := kiffapi.New(srv.URL, nil)
+	c := kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))
 	got, err := c.Claim(context.Background(), "drf_1", "kiff_claim_x")
 	if err != nil || got.Key != "kiff_key_new" || got.AgentID != "agt_r" || auth != "Bearer kiff_claim_x" {
 		t.Fatalf("claim: %+v %v (auth %q)", got, err, auth)

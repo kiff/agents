@@ -111,8 +111,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"api":{"type":"object","description":"a REST vendor reached by its key: describe it first (describe), then request it, instead of server, with the job's operations as tools. The owner gives the key on their phone, with the approval, straight to planque","properties":{` +
 			`"url":{"type":"string","description":"the vendor's OpenAPI description, JSON or YAML"},"base":{"type":"string","description":"the URL its operations' paths start from"},` +
 			`"auth":{"type":"object","properties":{"in":{"type":"string","enum":["header","query"]},"name":{"type":"string"},` +
-			`"prefix":{"type":"string","description":"what goes before the key in the header, with its space, as the vendor's description names it (\"Bearer \", \"ShippoToken \"); none when the key goes alone"}},"required":["in","name"]},` +
-			`"guide":{"type":"string","description":"the mark of the app's guide, where planque gave one (request)"}},"required":["url","base","auth"]},` +
+			`"prefix":{"type":"string","description":"what goes before the key in the header, with its space, as the vendor's description names it (\"Bearer \", \"ShippoToken \"); none when the key goes alone"}},"required":["in","name"]}},"required":["url","base","auth"]},` +
 			`"name":{"type":"string","description":"a short name for a new taf's KIFF agent, from the taf's name (request); the answer's agent is its id"},` +
 			`"agent":{"type":"string","description":"the taf's KIFF agent id, already made (request; grants, where none lists every connection you asked for); not with name"},` +
 			`"taf_name":{"type":"string","description":"the taf's name as the owner will read it, on one line (request): the approval names the taf by it"},` +
@@ -1044,9 +1043,9 @@ func (t *Tool) AgentHolds(ctx context.Context, agent string) (bool, error) {
 }
 
 // AgentGrantTools is each of agent's grants in every state, with the KIFF
-// name of each of its tools, leaving out its own reads (setup_reads) and any
-// tool listed with no KIFF name: what a Card may name once the grant is
-// connected (tool.GrantTools).
+// name of each of its tools but any listed with none: what a Card may name once
+// the grant is connected (tool.GrantTools). One that the setup agent looks with
+// (setup_reads) is marked, and isn't among the taf's own by itself.
 func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantTools, error) {
 	if !pathSafe(agent) {
 		return nil, fmt.Errorf("planque: an agent id that can't be in a path")
@@ -1067,7 +1066,7 @@ func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantT
 			Tools  []struct {
 				Name       string `json:"name"`
 				Tool       string `json:"tool"`
-				SetupReads *bool  `json:"setup_reads"`
+				SetupReads bool   `json:"setup_reads"`
 			} `json:"tools"`
 			JobConnection json.RawMessage `json:"job_connection"`
 		} `json:"grants"`
@@ -1079,11 +1078,13 @@ func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantT
 	for _, g := range list.Grants {
 		gt := tool.GrantTools{ID: g.ID, Vendor: g.Vendor, Status: g.Status, Connection: g.JobConnection, Title: cmp.Or(g.Title, g.Vendor)}
 		for _, tl := range g.Tools {
-			if (tl.SetupReads != nil && *tl.SetupReads) || tl.Name == "" || slices.Contains(gt.Names, tl.Name) {
+			if tl.Name == "" || slices.ContainsFunc(gt.Tools, func(t tool.GrantTool) bool { return t.Name == tl.Name }) {
 				continue
 			}
-			gt.Names = append(gt.Names, tl.Name)
-			gt.Tools = append(gt.Tools, tool.GrantTool{Tool: tl.Tool, Name: tl.Name})
+			gt.Tools = append(gt.Tools, tool.GrantTool{Tool: tl.Tool, Name: tl.Name, Look: tl.SetupReads})
+			if !tl.SetupReads {
+				gt.Names = append(gt.Names, tl.Name)
+			}
 		}
 		out = append(out, gt)
 	}
