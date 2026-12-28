@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -264,12 +265,20 @@ func toParams(req model.Request) (sdk.MessageNewParams, error) {
 			}
 			switch b.Kind {
 			case model.Text:
+				// The API refuses a request for a text with nothing in it, and a
+				// reply can hold one: only blank space, or a tag taken out of it.
+				if strings.TrimSpace(b.Text) == "" {
+					continue
+				}
 				blocks = append(blocks, sdk.NewTextBlock(b.Text))
 			case model.ToolUse:
 				blocks = append(blocks, sdk.NewToolUseBlock(b.CallID, b.Input, b.Tool))
 			case model.ToolResult:
 				blocks = append(blocks, toolResultBlock(b, &seen, dropBefore))
 			case model.Thinking: // back exactly as it came: dropping or editing it breaks the turn
+				if b.Signature == "" { // cut off before its signature, and refused without one
+					continue
+				}
 				blocks = append(blocks, sdk.NewThinkingBlock(b.Signature, b.Text))
 			case model.RedactedThinking:
 				blocks = append(blocks, sdk.NewRedactedThinkingBlock(b.Data))
@@ -289,8 +298,12 @@ func toParams(req model.Request) (sdk.MessageNewParams, error) {
 				return p, fmt.Errorf("anthropic: unknown block kind %q", b.Kind)
 			}
 		}
-		if len(blocks) == 0 && len(msg.Blocks) > 0 { // only a server tool left out: the turns still alternate
-			blocks = append(blocks, sdk.NewTextBlock("[a server tool, no longer offered]"))
+		if len(blocks) == 0 && len(msg.Blocks) > 0 { // all of it left out: the turns still alternate
+			left := "[no words]"
+			if slices.ContainsFunc(msg.Blocks, func(b model.Block) bool { _, _, ok := serverPart(b); return ok }) {
+				left = "[a server tool, no longer offered]"
+			}
+			blocks = append(blocks, sdk.NewTextBlock(left))
 		}
 		if msg.Role == model.Assistant {
 			p.Messages = append(p.Messages, sdk.NewAssistantMessage(blocks...))

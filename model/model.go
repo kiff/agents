@@ -10,24 +10,26 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/kiff/agents/logsafe"
 )
 
 // ErrProviderBalance is a turn the provider refused because the account that
 // pays for it, ours and never the customer's, has no balance left. Nothing of
 // the turn ran.
-var ErrProviderBalance = errors.New("model: the provider refused the turn for our account's balance")
+var ErrProviderBalance = logsafe.Register(errors.New("model: the provider refused the turn for our account's balance"), "model.balance")
 
 // ErrToolsRefused is a turn the provider refused because of the tools the
 // request offered (a name or an argument it won't take): the request itself,
 // never the agent's work. Nothing of the turn ran, and the same tools are
 // refused on every turn, so the run can't go on.
-var ErrToolsRefused = errors.New("model: the provider refused the request's tools")
+var ErrToolsRefused = logsafe.Register(errors.New("model: the provider refused the request's tools"), "model.tools_refused")
 
 // ErrContextOverflow is a turn the provider refused because the request is
 // more than the model can read at once (its context window). Nothing of the
 // turn ran, and the next turn of the same run would only be longer, so the
 // run can't go on.
-var ErrContextOverflow = errors.New("model: the request is longer than the model's context window")
+var ErrContextOverflow = logsafe.Register(errors.New("model: the request is longer than the model's context window"), "model.context_overflow")
 
 // Role is who wrote a message.
 type Role string
