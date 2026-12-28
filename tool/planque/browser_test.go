@@ -289,7 +289,7 @@ func TestAChromeJobUnderTheCardLimitsNamesItsWriteSitesAndNeverAScope(t *testing
 func TestHowToBuyComesWithAConnectionThatPays(t *testing.T) {
 	// As planque answers: a request on its catalog's entry inside "grant", and a look at one flat.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if grant := `{"id":"grt_web","status":"pending"}`; r.Method == http.MethodPost {
+		if grant := `{"id":"grt_web","status":"pending"}`; strings.Contains(r.URL.Path, "/catalog/") {
 			fmt.Fprintf(w, `{"grant":%s}`, grant)
 		} else {
 			fmt.Fprint(w, grant)
@@ -311,6 +311,8 @@ func TestHowToBuyComesWithAConnectionThatPays(t *testing.T) {
 	}{
 		{"a connection that pays", ask(pays), true},
 		{"one that only looks", ask(looks), false},
+		{"one given its pay later", `{"action":"tools","grant":"grt_web","tools":[` + pays + `]}`, true},
+		{"one given looks later", `{"action":"tools","grant":"grt_web","tools":[` + looks + `]}`, false},
 		{"a look at one that pays", look, false},
 	} {
 		text, isErr := call(t, tl, c.call)

@@ -124,9 +124,9 @@ func (t *Tool) Spec() model.ToolSpec {
 			"Read before you fix: before a fixed_arguments or arguments path goes in a request, read that operation's fields (catalog {grant, tool} in full, or the vendor's describing tool); never leave out a limit the owner agreed because you didn't read them. " +
 			"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at an address they typed or picked in this chat, and every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments: " +
 			"nothing then goes to anybody else, and the approval says so where it can. An owner who didn't say that isn't asked about it. " +
-			"Where their words have a mail sent to \"me\", that's an address too, and a grant's account_name isn't one: it says how they sign in, and their mail may arrive elsewhere. Its mailbox is one that theirs is known to receive on. " +
-			"With none, and no address in what they wrote, ask it once among the job's other questions, \"Which address should it go to?\", with an account_name that's an address written out as one of the choices, and as that option's description, in their language: " +
-			"\"tafs can't tell whether mail sent to this address reaches you. Pick it only if your mail arrives there.\" So for an address you write into the taf's instructions. " +
+			"A mail to the person themselves goes to an address they typed or picked in this chat, or to the grant's mailbox: its account_name only says how they sign in. " +
+			"With neither, ask for it among the job's other questions, and where an account_name is one of the choices, say beside it that tafs can't tell whether mail sent there reaches them. " +
+			"So for an address you write into the taf's instructions. " +
 			"A limit on what a write touches or who it reaches (one sheet, one column, one folder, one address) is fixed only on a path you read; one you can't fix is said in the rules notice as \"in its instructions\", never as kept by the connection or the Card. " +
 			"unit_lookup {tool, argument, path} names, for a tool that moves money, the read that says its unit: " +
 			"the read's name (not its vendor tool), its argument that takes the same id, and where the unit is in its answer; KIFF refuses a call in another unit than the Card's. " +
@@ -1142,6 +1142,14 @@ func (t *Tool) setTools(ctx context.Context, path string, body []byte, tools jso
 			res.Text += "\nWhat the person gave in this chat: " + strings.Join(gave, ", ") + "."
 		}
 		res.Text += "\nYour tools, as you sent them. Change only what's named above, and send the rest as it stands here: " + string(tools) + "\n"
+	}
+	if how := howToBuy(tools); how != "" && err == nil && !res.IsError {
+		var g grantView
+		if json.Unmarshal([]byte(res.Text), &g) == nil {
+			g.Buying = how
+			said, _ := json.Marshal(g)
+			res.Text = string(said)
+		}
 	}
 	return res, err
 }

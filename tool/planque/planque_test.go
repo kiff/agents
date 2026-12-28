@@ -858,9 +858,9 @@ func TestWhoAloneGetsAMessageIsFixedOnTheConnection(t *testing.T) {
 	desc := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec().Description
 	for _, want := range []string{
 		"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at an address they typed or picked in this chat",
-		"a grant's account_name isn't one: it says how they sign in, and their mail may arrive elsewhere",
-		"ask it once among the job's other questions",
-		"as that option's description, in their language: \"tafs can't tell whether mail sent to this address reaches you.",
+		"A mail to the person themselves goes to an address they typed or picked in this chat, or to the grant's mailbox: its account_name only says how they sign in.",
+		"ask for it among the job's other questions",
+		"say beside it that tafs can't tell whether mail sent there reaches them.",
 		"every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments",
 		"nothing then goes to anybody else, and the approval says so where it can.",
 		"An owner who didn't say that isn't asked about it.",
