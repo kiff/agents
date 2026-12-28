@@ -253,7 +253,14 @@ func (s *Server) fillOverview(ctx context.Context, tenant string, views []*overv
 	// Only what the runs and the schedules said tells whose job isn't in them.
 	for _, v := range views {
 		ofJob := func(r runView) bool { return r.Trigger == run.BySchedule && r.Source == v.Agent }
-		if v.Schedule == nil || len(v.Runs) < runs || slices.ContainsFunc(v.Runs, ofJob) {
+		if len(v.Runs) < runs || slices.ContainsFunc(v.Runs, ofJob) {
+			continue
+		}
+		if v.Schedule == nil {
+			// Whether it has a job isn't known where the schedules weren't read.
+			if slices.Contains(v.Unread, partSchedule) {
+				v.Unread = append(v.Unread, partLastJob)
+			}
 			continue
 		}
 		read(partLastJob, []*overviewView{v}, func() (func(), error) {

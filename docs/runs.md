@@ -1279,7 +1279,7 @@ what a list of agents is drawn from, for 1 to 50 of the caller tenant's agents
 | `halt` | `GET /agents/{id}/halt` |
 | `schedule` | `GET /schedules/{id}` of the schedule with the agent's ID; left out where there's no such schedule |
 | `firings` | `GET /schedules/{id}/firings` of that one, the last `firings` of them (1 to 100, 20 by default); left out where there's no such schedule |
-| `last_job` | the newest run of `GET /schedules/{id}/runs` that came to a session, or the newest of all where none did; only where `runs` is full and holds none of the schedule's, so a busy chat doesn't hide what came of its job |
+| `last_job` | the newest run of `GET /schedules/{id}/runs` that came to a session, or the newest of all where none did; only where `runs` is full and holds none of the schedule's, so a busy chat doesn't hide what came of its job. `unread` too where `runs` hold none and the schedules couldn't be read |
 | `unread` | the parts above that couldn't be read: each is left out, and never told as none |
 
 - A name that is no agent of the tenant isn't in the answer.

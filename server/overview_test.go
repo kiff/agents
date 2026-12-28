@@ -186,6 +186,13 @@ func TestAnOverviewSaysAJobsLastRunBesideABusyChats(t *testing.T) {
 	if err := f.schedSvc.Store.Put(ctx, sc); err != nil {
 		t.Fatal(err)
 	}
+	all := f.schedSvc.Store
+	f.schedSvc.Store = deafSchedules{all}
+	f.restart()
+	if by := asked(2); fmt.Sprint(by["payouts"]["unread"]) != "[firings last_job schedule]" || fmt.Sprint(by["quiet"]["unread"]) != "[firings schedule]" {
+		t.Fatalf("whether they have a job isn't known, and matters for payouts alone: %v", by)
+	}
+	f.schedSvc.Store = all
 	f.server.Runs = deafSource{f.runs}
 	f.restart()
 	if by := asked(2); fmt.Sprint(by["payouts"]["unread"]) != "[last_job]" || by["payouts"]["last_job"] != nil || by["payouts"]["runs"] == nil {
