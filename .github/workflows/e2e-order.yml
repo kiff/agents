@@ -1,6 +1,7 @@
 name: E2E an order through the engine (test stack)
 # One order at the practice shop through the engine itself, with written steps in the place of a model (cmd/e2e -order,
-# order.go): from the pen's page into the cart, by the shop's own link to its order, to a pay. KIFF decides by the marks that
+# order.go): from the pen's page into the cart, by the shop's own link to its order, to its checkout, and to its pay where KIFF
+# lets the account buy. KIFF decides by the marks that
 # the engine puts on each value, and the account's phone answers what KIFF asks, a purchase with its own signed line. The
 # shop is ours and the money is test money. The agent and its browser are taken away after.
 #
