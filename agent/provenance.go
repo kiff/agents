@@ -561,8 +561,10 @@ func pageHost(result string) string {
 			URL string `json:"url"`
 		} `json:"page"`
 	}
-	// A long answer has a line of ours after it (wholeRecords), so its first value alone is read.
-	if json.NewDecoder(strings.NewReader(result)).Decode(&out) != nil {
+	// The answer may have lines of planque's before it (a page of the person's own Chrome, fenced), and one of ours after it
+	// (wholeRecords): it's the first object that begins a line. No word of the page's stands before it.
+	i := strings.Index("\n"+result, "\n{")
+	if i < 0 || json.NewDecoder(strings.NewReader(result[i:])).Decode(&out) != nil {
 		return ""
 	}
 	at := out.URL

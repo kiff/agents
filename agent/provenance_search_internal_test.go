@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -464,6 +465,28 @@ func TestASignedInPathWordIsLoweredOnlyOnItsOwnSite(t *testing.T) {
 	} {
 		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil); !maps.Equal(got, c.want) {
 			t.Errorf("%s: marks %v, want %v", c.url, got, c.want)
+		}
+	}
+}
+
+// The two answers that planque gives an open, as it gave them (testdata/pages): of the hosted browser, and of a person's own
+// Chrome, which has lines of planque's around it. Its shop's own link is no record on that shop, on a page read with their
+// session, and stays one on another site.
+func TestAShopsOwnLinkIsNoRecordInWhatTheBrowserReallyAnswers(t *testing.T) {
+	for _, name := range []string{"hosted", "chrome"} {
+		answer, err := os.ReadFile("testdata/pages/" + name + ".txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := pageHost(string(answer)); got != "shop.example" {
+			t.Errorf("%s: the page's site is %q", name, got)
+		}
+		msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {string(answer), tool.ReadPerson}})
+		_, queries := recordsIn(msgs, byName)
+		for url, want := range map[string]string{"https://shop.example/order": FromUnknown, "https://other.example/order": FromRecords} {
+			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil); got["path:0"] != want {
+				t.Errorf("%s: %s: marks %v, want %s", name, url, got, want)
+			}
 		}
 	}
 }
