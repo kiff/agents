@@ -389,8 +389,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   `runner.FailedAIUnavailable`: it's on our side, and none of the person's
   credits were used, as KIFF counts a failed run free. The run's `code` is
   `ai_unavailable`, for apps to treat it apart from a credits refusal. The
-  API's words stay in the logged error, which the `credit balance` alarm
-  matches. The limit set on our own account (`model.ErrProviderLimit`) stops
+  log has `model.balance` for it, and none of the API's words. The limit set on our own account (`model.ErrProviderLimit`) stops
   it with the same words.
 - **Which refusal it was, in the log.** A turn that the provider refused has a
   code of ours in the run's log line, and never the provider's words:
