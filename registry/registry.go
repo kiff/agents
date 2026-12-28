@@ -714,6 +714,9 @@ type Agents interface {
 	PutVersion(ctx context.Context, d Definition, v Version) (int, error)
 	// Versions lists the agent's versions, oldest first, the live one marked.
 	Versions(ctx context.Context, tenant, id string) ([]Version, error)
+	// VersionsOf is Versions for an agent whose live definition the caller has
+	// read already, so it isn't read again: live.Version is marked live.
+	VersionsOf(ctx context.Context, live Definition) ([]Version, error)
 	// GetVersion returns version n's definition (its Version set to n), or
 	// ErrNoVersion.
 	GetVersion(ctx context.Context, tenant, id string, n int) (Definition, error)
@@ -737,6 +740,9 @@ type Agents interface {
 	// Switching returns the agent's mark, lapsed or not, and whether it has
 	// one: SwitchUnderWay is what holds the agent.
 	Switching(ctx context.Context, tenant, id string) (Switching, bool, error)
+	// TenantSwitching returns the marks of all the tenant's agents that have
+	// one, by agent ID, lapsed or not.
+	TenantSwitching(ctx context.Context, tenant string) (map[string]Switching, error)
 	// EndSwitch removes the agent's mark; none is not an error.
 	EndSwitch(ctx context.Context, tenant, id string) error
 
@@ -753,6 +759,10 @@ type Agents interface {
 	// Halted returns the halt of id (or of the tenant, for Tenant): the zero
 	// Halt if it was never halted.
 	Halted(ctx context.Context, tenant, id string) (Halt, error)
+	// TenantHalts returns every halt the tenant's agents have, on or lifted, by
+	// agent ID, and the tenant's own under Tenant. An agent that was never
+	// halted isn't in it.
+	TenantHalts(ctx context.Context, tenant string) (map[string]Halt, error)
 	// OpenTrial stores t as the agent's open trial, only while it has none:
 	// ErrTrialOpen when one is open (even the same), ErrNotFound for an agent
 	// not stored. Two opens at once give one trial.
@@ -764,6 +774,8 @@ type Agents interface {
 	TouchTrial(ctx context.Context, tenant, id, trialID string, used time.Time) error
 	// Trial returns the agent's open trial, and whether it has one.
 	Trial(ctx context.Context, tenant, id string) (Trial, bool, error)
+	// TenantTrials returns the tenant's open trials, by agent ID.
+	TenantTrials(ctx context.Context, tenant string) (map[string]Trial, error)
 	// Trials lists every open trial, of every tenant, for the sweep that
 	// ends idle ones.
 	Trials(ctx context.Context) ([]Trial, error)

@@ -2268,15 +2268,21 @@ func (s *Server) scheduleFirings(ctx context.Context, c Caller, r *http.Request)
 		}
 		limit = n
 	}
-	fired := []schedule.Fired{}
-	if s.Schedules.History != nil {
-		got, err := s.Schedules.History.Firings(ctx, c.Tenant, id, limit)
-		if err != nil {
-			return 0, nil, err
-		}
-		fired = append(fired, got...)
+	fired, err := s.firings(ctx, c.Tenant, id, limit)
+	if err != nil {
+		return 0, nil, err
 	}
 	return http.StatusOK, map[string]any{"firings": fired}, nil
+}
+
+// firings is a schedule's history as the API answers it, an empty list for none.
+func (s *Server) firings(ctx context.Context, tenant, id string, limit int) ([]schedule.Fired, error) {
+	fired := []schedule.Fired{}
+	if s.Schedules.History == nil {
+		return fired, nil
+	}
+	got, err := s.Schedules.History.Firings(ctx, tenant, id, limit)
+	return append(fired, got...), err
 }
 
 // CreditsRefusal refuses a run KIFF's balance doesn't allow: the account's
