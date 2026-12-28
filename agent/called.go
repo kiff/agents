@@ -571,7 +571,7 @@ func (a Agent) recordNote(r run.Run, held []ToolResultBody) string {
 // aside (Agent.setAside) is told by its own words.
 func keptResult(b model.Block) ToolResultBody {
 	kept := !b.IsError && strings.HasPrefix(b.Result, keptOpens)
-	aside := b.IsError && (b.Result == OneAtATime || b.Result == AfterPageBudget || stoppedText(b.Result))
+	aside := b.IsError && (b.Result == OneAtATime || b.Result == AfterPageBudget || b.Result == ReadOnFirst || stoppedText(b.Result))
 	return ToolResultBody{CallID: b.CallID, Result: tool.Result{Text: b.Result, IsError: b.IsError}, NotMade: kept || aside, Kept: kept}
 }
 

@@ -34,6 +34,13 @@ const KeptText = keptOpens + "it's put to KIFF when the run ends. It goes then o
 // wait for its person for days, and goes on under a newer one (keptResult).
 const keptOpens = "Kept, not sent yet: "
 
+// ReadOnFirst is what a call that would be kept gets back, unmade, when an
+// answer of this run came to the model cut and it hasn't read on: its person
+// would say yes to something that rests on part of what was there (a mail that
+// lists dates, from the first half of an inbox). It's said once a run, for any
+// tool: whether the rest matters is the model's to judge.
+const ReadOnFirst = "Read on first: an answer in this run was too long and came to you cut, and this call would reach somebody. It was not made. Read what was left out, then make it with everything in it. If what was left out can't change it, make it again as it is."
+
 // The outcomes a kept call's Called events name: kept as the run goes, and,
 // when the run stopped before its end (an error, or the owner stopped it),
 // not sent. A kept call made at the end has its own outcome as any call does.

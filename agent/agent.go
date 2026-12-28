@@ -2183,6 +2183,9 @@ func (a Agent) stopped(ctx context.Context, t tool.Tool, c model.Block, stops *s
 	}
 	// A call that can't be undone waits for the run's end (keeps).
 	if a.keeps(ctx, t, c.Tool, c.Input, stops.missed) {
+		if len(stops.cut) > 0 && !stops.toldToReadOn {
+			return notMade(c, ReadOnFirst)
+		}
 		return keptBack(c)
 	}
 	return nil
@@ -2524,6 +2527,18 @@ func compactJSON(text string) string {
 	return b.String()
 }
 
+// cutOpens and firstOpens begin what the model is told of an answer that was
+// cut: by its length alone (capResult), or after a whole record (wholeRecords).
+const (
+	cutOpens   = "\n…(cut at "
+	firstOpens = "\n…(This is the first "
+)
+
+// wasCut says that a tool's answer, as the model read it, was cut by us.
+func wasCut(text string) bool {
+	return strings.Contains(text, cutOpens) || strings.Contains(text, firstOpens)
+}
+
 // capResult is text cut to at most n bytes, on a rune, telling the model
 // how much it got and to ask again for less.
 func capResult(text string, n int) string {
@@ -2534,7 +2549,7 @@ func capResult(text string, n int) string {
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}
-	return text[:cut] + fmt.Sprintf("\n…(cut at %d KB of %d KB: this result is too long to read whole. Call again for less, with a filter or a smaller limit, if what you need isn't above.)", n>>10, (len(text)+1023)>>10)
+	return text[:cut] + fmt.Sprintf(cutOpens+"%d KB of %d KB: this result is too long to read whole. Call again for less, with a filter or a smaller limit, if what you need isn't above.)", n>>10, (len(text)+1023)>>10)
 }
 
 // SummarySystem is what the model is told when it summarises the part of a

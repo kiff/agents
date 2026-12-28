@@ -19,6 +19,7 @@ func TestWhatWasSetAsideReadsBackAsUnmade(t *testing.T) {
 		{"Kept, not sent yet: it goes when the run ends, and only if every call of the run went through; if one didn't, it waits for the owner's approval instead. Don't say it was sent, posted or done.", false, OutcomeKept},
 		{OneAtATime, true, OutcomeNotMade},
 		{AfterPageBudget, true, OutcomeNotMade},
+		{ReadOnFirst, true, OutcomeNotMade},
 		{AfterRefusedRead, true, OutcomeStopped},
 		{AfterTwoFailures, true, OutcomeStopped},
 		{AfterToolFailures, true, OutcomeStopped},

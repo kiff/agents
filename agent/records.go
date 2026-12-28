@@ -142,7 +142,7 @@ func wholeRecords(text string, max int, show func(string) string) (string, bool)
 	if name != "" {
 		in = fmt.Sprintf(" of %q", name)
 	}
-	return show(string(first(fits))) + fmt.Sprintf("\n…(This is the first %d%s, of the %d that came: the other %d were too long to read with them, and fields with nothing in them are left out. "+
+	return show(string(first(fits))) + fmt.Sprintf(firstOpens+"%d%s, of the %d that came: the other %d were too long to read with them, and fields with nothing in them are left out. "+
 		"To go on without missing any, start after the last one above, if the tool takes that; or ask again for at most %d at a time. The answer's own next page starts after all %d.)",
 		fits, in, len(records), len(records)-fits, fits, len(records)), true
 }

@@ -100,6 +100,10 @@ type stop struct {
 	// count before the turn's calls: a call that takes something out is then
 	// kept for the run's end (keeps).
 	missed bool
+	// cut is each tool whose newest answer came to the model cut, and
+	// toldToReadOn whether the run was told so (ReadOnFirst).
+	cut          map[string]bool
+	toldToReadOn bool
 	// pages is the run's page opens on each site (pages.go): counted as
 	// each call comes back (callTools), or from the run's own messages for
 	// a resumed run (stopIn).
@@ -107,7 +111,7 @@ type stop struct {
 }
 
 func newStop() *stop {
-	return &stop{refusedBy: map[string]int{}, erredBy: map[string]int{}, erred: map[string]int{}, refused: map[string][][]string{}, pages: newPageBudget()}
+	return &stop{refusedBy: map[string]int{}, erredBy: map[string]int{}, erred: map[string]int{}, refused: map[string][][]string{}, cut: map[string]bool{}, pages: newPageBudget()}
 }
 
 // itemsOf are the items a read asked about, lowercased: the value KIFF says
@@ -249,11 +253,22 @@ func failure(t tool.Tool, r tool.Result, notMade bool) bool {
 
 // see notes a call's result.
 func (s *stop) see(t tool.Tool, name string, input json.RawMessage, r tool.Result, notMade bool) {
+	if notMade && r.Text == ReadOnFirst {
+		s.toldToReadOn = true
+	}
 	if t == nil || !t.Gateway() || notMade {
 		return
 	}
 
 	failed := failure(t, r, notMade)
+	switch {
+	case failed || acts(t, input):
+		// It says nothing of what's left to read.
+	case wasCut(r.Text):
+		s.cut[name] = true
+	default:
+		delete(s.cut, name)
+	}
 	switch {
 	case failed && r.State == tool.StateRefused:
 		s.refusedBy[name]++
