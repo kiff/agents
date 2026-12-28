@@ -417,7 +417,7 @@ func TestProbeTakesAForwardedRead(t *testing.T) {
 		Connect: func(context.Context, string, string, string, string) ([]tool.Tool, error) {
 			return []tool.Tool{list}, nil
 		}}
-	check := schedule.Check{Tool: "list_disputes", Items: "data", Cursor: "created"}
+	check := schedule.Check{Tool: "list_disputes", Items: "data", Cursor: "created", Arguments: json.RawMessage(`{"start":"on the 9th with Ana","calendar_id":"private"}`)}
 	list.res = &tool.Result{Text: `{"data":[{"id":"du_1","created":1}]}`, State: tool.StateForwarded}
 	if got, err := probe(ctx, b, "t1", "disputes", check); err != nil || got != list.res.Text {
 		t.Fatalf("a forwarded read: %q, %v", got, err)
@@ -435,7 +435,8 @@ func TestProbeTakesAForwardedRead(t *testing.T) {
 		{tool.Result{State: tool.StateFailed, IsError: true}, "", "the check's read list_disputes wasn't made: it couldn't be sent", true},
 		{tool.Result{State: tool.StateBusy, IsError: true}, "", "the check's read list_disputes wasn't made: it couldn't be sent", true},
 		{tool.Result{State: "deciding"}, "", "the check's read list_disputes gave no answer in time", false},
-		{tool.Result{Text: "the vendor said no", IsError: true, State: tool.StateForwarded}, "", "the app refused the check's read list_disputes, and gave no reason", false},
+		{tool.Result{Text: "the vendor said no", IsError: true, State: tool.StateForwarded}, "", "the app refused the check's read list_disputes, and gave neither a status nor a code. It was asked with the fields calendar_id, start", false},
+		{tool.Result{Text: "Mail refused it.", IsError: true, State: tool.StateForwarded, AppSaid: "403 ErrorAccessDenied"}, "403 ErrorAccessDenied", "the app refused the check's read list_disputes: it answered 403 ErrorAccessDenied", false},
 		{tool.Result{Text: "api.shop.example refused it (403): {}", IsError: true, State: tool.StateForwarded}, "403", "the app refused the check's read list_disputes: it answered 403", false},
 		{tool.Result{Text: "api.shop.example refused it (401): {}", IsError: true}, "401", "the app refused the check's read list_disputes: it answered 401", false},
 	} {
@@ -448,6 +449,24 @@ func TestProbeTakesAForwardedRead(t *testing.T) {
 		}
 		if again := errors.Is(err, schedule.ErrUnanswered); again != c.again {
 			t.Fatalf("%+v: tried again %v, want %v", c.res, again, c.again)
+		}
+	}
+	// The app said no to none of these: its connection sent nothing, or couldn't pass the answer on. Seen in production: a
+	// calendar whose connection still waited for its yes, told as a refusal of the calendar's.
+	for _, c := range []struct {
+		res       tool.Result
+		code, say string
+	}{
+		{tool.Result{Text: "calendar waits for the owner's approval: it isn't usable yet", IsError: true, State: tool.StateForwarded, Code: "waits_for_approval"}, "waits_for_approval",
+			"the check's read list_disputes wasn't made: the app's connection kept it back (waits_for_approval), and the app was asked nothing"},
+		{tool.Result{Text: "Mail answered, but it couldn't be read", IsError: true, State: tool.StateForwarded, NoAnswer: "answer_withheld"}, "answer_withheld",
+			"the check's read list_disputes went out, and the app's connection has no answer of the app's to pass on (answer_withheld)"},
+	} {
+		list.res = &c.res
+		_, err := probe(ctx, b, "t1", "disputes", check)
+		var ce *schedule.CheckError
+		if !errors.As(err, &ce) || ce.Reason != schedule.ReasonReadNotMade || ce.App || ce.Vendor != "" || ce.Connection != c.code || err.Error() != "lambda: "+c.say {
+			t.Fatalf("%+v: %+v, %v", c.res, ce, err)
 		}
 	}
 	// Not made, since nobody waits for a check: KIFF's code says which, and it's no refusal.
