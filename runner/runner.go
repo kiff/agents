@@ -316,6 +316,12 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	if rn.Allowance != nil {
 		ok, why, p, err := rn.Allowance(ctx, s.Tenant, s.Agent, id)
 		plan = p
+		if keyRefused(err) {
+			if rn.Log != nil {
+				rn.Log.Warn("KIFF refused the agent's key: its run doesn't start", "agent", s.Agent, logsafe.Attr(err))
+			}
+			return run.Run{}, tool.ErrKeyRefused
+		}
 		if err != nil {
 			if rn.Log != nil {
 				rn.Log.Warn("KIFF didn't say whether a run may start", logsafe.Attr(err))
@@ -537,7 +543,7 @@ func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agen
 // started it and how it ended, as codes only, beside "run started", and like it
 // with no id and none of the run's input, output or error words. Every run an
 // invocation executes ends here once, a scheduled one included, so how runs end
-// can be counted from the logs. code is run.ErrorCode's: one of the AI's
+// can be counted from the logs. said is whether it ended in words (a failed run keeps those of its last pause). code is run.ErrorCode's: one of the AI's
 // failures (unavailable, a daily limit), empty for any other error. worked is
 // how many times the agent worked figures out with its own tool on the way to
 // this end: that it did, and never a figure.
@@ -546,7 +552,7 @@ func (rn *Runner) logEnd(r run.Run, worked int64) {
 		return
 	}
 	rn.Log.Info("run ended", "trigger", string(r.Trigger), "status", string(r.Status), "stop", r.Stop,
-		"code", run.ErrorCode(r.Error), "refused", r.Refusal != "", "worked_out", worked)
+		"code", run.ErrorCode(r.Error), "refused", r.Refusal != "", "said", r.Status != run.Error && r.Output != "", "worked_out", worked)
 }
 
 func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agent.Event)) (run.Run, error) {
@@ -1714,8 +1720,8 @@ func (x *execution) notRun(ctx context.Context, r run.Run, paused bool, keep ses
 	return next, errors.Join(cause, err)
 }
 
-// keyRefused says KIFF refused the agent's own key as its tools connected
-// (tool.ErrKeyRefused): the key is gone, and continuing again can't mend it.
+// keyRefused says KIFF refused the agent's own key, as its tools connected or
+// where its run's start asked (tool.ErrKeyRefused): the key is gone, and continuing again can't mend it.
 func keyRefused(err error) bool { return errors.Is(err, tool.ErrKeyRefused) }
 
 // keyGone ends a PAUSED run whose agent's key KIFF refused as it continued

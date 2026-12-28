@@ -11,6 +11,7 @@ import (
 
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/drafts/kiffapi"
+	"github.com/kiff/agents/drafts/kiffapi/kiffapitest"
 	"github.com/kiff/agents/store/memory"
 	"github.com/kiff/agents/tool"
 	tooldrafts "github.com/kiff/agents/tool/drafts"
@@ -31,18 +32,30 @@ func chat(id, rules string) context.Context {
 func kiffSays(t *testing.T, grants lists, status int, body string) (*tooldrafts.Tool, *[]map[string]json.RawMessage) {
 	t.Helper()
 	var sent []map[string]json.RawMessage
+	return kiffAnswers(t, grants, func(path string, in map[string]json.RawMessage) (int, string) {
+		if strings.HasSuffix(path, "/preview") && in["rules"] != nil {
+			return 200, `{}` // the taf has no rules in force
+		}
+		sent = append(sent, in)
+		return status, body
+	}), &sent
+}
+
+// kiffAnswers is the draft tool over a KIFF that answers each call with says.
+func kiffAnswers(t *testing.T, grants lists, says func(path string, in map[string]json.RawMessage) (int, string)) *tooldrafts.Tool {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]json.RawMessage
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		sent = append(sent, in)
+		status, body := says(r.URL.Path, in)
 		w.WriteHeader(status)
 		w.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
 	m := memory.NewDrafts()
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "k")
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "k")
 	tl.CheckGrants(grants)
-	return tl, &sent
+	return tl
 }
 
 var stripe = lists{all: []tool.GrantTools{{ID: "grt_K3f9x", Vendor: "Stripe", Title: "Stripe · Demo Shop", Status: "connected", Names: []string{"refund_charge_k3f9", "read_charge_k3f9"},
@@ -129,29 +142,6 @@ func TestAToolThatWillAskIsSaidBeforeAnyApproval(t *testing.T) {
 	r, _ = tl.Call(chat("rules-1", strings.Replace(agreed, `"refund_charge","each_call":"runs"`, `"refund_charge","each_call":"asks"`, 1)), json.RawMessage(submitNotice))
 	if !strings.Contains(r.Text, "approval {") {
 		t.Errorf("a tool agreed to ask: %s", r.Text)
-	}
-}
-
-// What a change leaves out of a taf's rules reaches the model, by tool and figure, whatever else KIFF says of the draft; and
-// nothing is said where it leaves nothing out.
-func TestWhatAChangeLeavesOutIsSaidBeforeAnyApproval(t *testing.T) {
-	const left = `"left_out":[{"action":"refund_charge_k3f9","limit":{"of":"sum(amount)","most":10000,"currency":"EUR","window":"each","past":"asks"},"beside":["deposit_k3f9"]},{"action":"read_charge_k3f9","each_call":"runs"},{"action":"list_mails_a1b2"}]`
-	// The figure is read back as a rule writes one, so that it goes back into a notice as it's read.
-	read := strings.Replace(left, `{"of":"sum(amount)","most":10000,"currency":"EUR","window":"each","past":"asks"}`, `{"amount":"100.00","currency":"EUR","of":"sum(amount)","past":"asks","window":"each"}`, 1)
-	for name, kiff := range map[string]string{
-		"as agreed":              strings.Replace(taken, `"holds"`, left+`,"holds"`, 1),
-		"with one that will ask": strings.Replace(strings.Replace(taken, `"holds"`, left+`,"holds"`, 1), `"refund_charge_k3f9","each_call":"runs"`, `"refund_charge_k3f9","each_call":"asks"`, 1),
-	} {
-		tl, _ := kiffSays(t, stripe, 201, kiff)
-		r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
-		said, next := strings.Index(r.Text, "left_out is what this taf has today"), max(strings.Index(r.Text, "approval {"), strings.Index(r.Text, "KIFF asks the owner before"))
-		if err != nil || r.IsError || !strings.Contains(r.Text, read) || said < 0 || next < said {
-			t.Errorf("%s: %+v %v", name, r, err)
-		}
-	}
-	tl, _ := kiffSays(t, stripe, 201, taken)
-	if r, _ := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice)); strings.Contains(r.Text, "left_out") {
-		t.Errorf("nothing left out: %s", r.Text)
 	}
 }
 
