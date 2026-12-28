@@ -460,7 +460,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   ends (`agent.keeps`), and the model reads that it wasn't sent
   (`agent.KeptText`), and that its Card decides at the end whether it goes or
   waits for the owner: the run can't see which. Its result event, recorded and streamed, says `kept`
-  beside `not_made`, so a caller shows it as kept, not as refused back. What's kept is decided by what the call does, as KIFF
+  beside `not_made`, so a caller shows it as kept, not as refused back. In the run's messages it has the state `kept`, so a run that goes on knows it by that and not by its words. What's kept is decided by what the call does, as KIFF
   classes it, never by a list of apps: a gateway tool KIFF lists
   (`_meta["dev.kiff/class"]`, from its record of the approved connection
   tool) as `irreversible` or `delete`, or with a class this runtime doesn't
@@ -952,7 +952,10 @@ balance, and `Start` asks it before each run (`runner.Runner.Allowance`).
   pack lets the next run start at once. For up to a minute after the balance
   is used, a run can still start. That, and runs already going, are the only
   ways past it.
-- **KIFF not answering** fails the start, as any KIFF outage does: the API
+- **KIFF refusing the agent's key** (401 or 403) is an answer: the start is refused with 409
+  `key_refused`, and a schedule's firing ends as `failed_unworked` with `reason: key_refused`
+  (schedules.md). It isn't tried again, and it counts toward the schedule's failing.
+- **KIFF not answering** (no answer, a 429, a 5xx) fails the start, as any KIFF outage does: the API
   answers 502 (`kiff_unanswered`), and a firing is tried again by the
   scheduler. A 404 is no exception: KIFF's route is live, so a 404 is a fault
   and fails the start, never a run let through unchecked.

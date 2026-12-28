@@ -119,25 +119,22 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		}
 		ask = c.ask(grants, n.Delivers)
 		ask["label"] = label
-	} else {
-		// KIFF's preview keeps nothing, and says what stays only where the taf has rules in force: a draft says revision for one
-		// whose Cards have all ended too, and it stands among what waits for the owner by then.
-		body, _ := json.Marshal(ask)
-		switch p, err := t.svc.KIFF.Preview(ctx, t.key, body); {
-		case errors.As(err, &ke):
-			return tool.Result{Text: refusedRules(ke, agent, id), IsError: true}, nil
-		case err != nil:
-			return tool.Result{}, err
-		case p.Stays != nil:
-			return refuse("agent %q has rules already, and the owner changes some of them: a notice with the whole list would put back what they never mentioned. "+
-				"Show notice %q again with change {agent, put, away} in place of rules, holding what they asked for and nothing else, then submit it.", agent, id)
-		}
-		if conns = t.connections(ctx, agent, covered); len(conns.named) > 0 {
-			ask["connections"] = conns.named
-		}
+	} else if conns = t.connections(ctx, agent, covered); len(conns.named) > 0 {
+		ask["connections"] = conns.named
 	}
 	submit := func() (drafts.Draft, error) {
 		body, _ := json.Marshal(ask)
+		// KIFF takes a draft that connects an app for a new taf alone. Any other whole list may be for a taf that has rules in force,
+		// and only a preview says so before anything is made: a draft says revision for one whose Cards have all ended too, and it
+		// stands among what waits for the owner by then. It asks with what the draft sends, so the two are judged alike.
+		if n.Change == nil && ask["connections"] == nil {
+			switch p, err := t.svc.KIFF.Preview(ctx, t.key, body); {
+			case err != nil:
+				return drafts.Draft{}, err
+			case p.Stays != nil:
+				return drafts.Draft{}, errHasRules
+			}
+		}
 		return t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
 	}
 	d, err := submit()
@@ -147,6 +144,9 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		d, err = submit()
 	}
 	switch {
+	case errors.Is(err, errHasRules):
+		return refuse("agent %q has rules already, and the owner changes some of them: a notice with the whole list would put back what they never mentioned. "+
+			"Show notice %q again with change {agent, put, away} in place of rules, holding what they asked for and nothing else, then submit it.", agent, id)
 	case errors.As(err, &ke) && ke.Code == rulesMoved:
 		return refuse("this taf's rules changed after notice %q was shown. Show it again under the same id with the same change, then submit it.", id)
 	case errors.As(err, &ke):
@@ -534,6 +534,9 @@ func kiffAsks(ctx context.Context, agent string) (asks, figured map[string]bool)
 	}
 	return asks, figured
 }
+
+// errHasRules is a whole list of rules for a taf that has some in force.
+var errHasRules = errors.New("drafts: the taf has rules in force")
 
 // nothingToSign is KIFF's code for a draft whose rules its agent works under already.
 const nothingToSign = "nothing_to_sign"

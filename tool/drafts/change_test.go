@@ -106,15 +106,10 @@ func TestWholeRulesAreNoChange(t *testing.T) {
 // A taf whose Cards have all ended, by their day or by its owner, has nothing left to change: it's given whole rules, and a new app of
 // its has an approval of its own.
 func TestATafWhoseCardsHaveEndedIsGivenRulesAgain(t *testing.T) {
-	coming := stripe
-	coming.all = slices.Clone(stripe.all)
-	coming.all[0].Status, coming.all[0].Connection = "pending", json.RawMessage(`{"id":"grt_K3f9x","tools":["refund_charge_k3f9","read_charge_k3f9"]}`)
-	for name, grants := range map[string]lists{"its app is connected": stripe, "its app is new": coming} {
+	for name, grants := range map[string]lists{"its app is connected": stripe, "its app is new": coming()} {
 		var drafted []map[string]json.RawMessage
 		tl := kiffAnswers(t, grants, func(path string, in map[string]json.RawMessage) (int, string) {
 			switch {
-			case strings.HasSuffix(path, "/preview") && in["connections"] != nil:
-				return 409, `{"error":"connections_new_taf_only"}`
 			case in["connections"] != nil:
 				return 409, `{"error":"connections_new_taf_only","message":"only a new agent's draft can connect apps"}`
 			case strings.HasSuffix(path, "/preview"):
@@ -249,4 +244,47 @@ func TestAnAddressAloneIsAChange(t *testing.T) {
 	if got := (*sent)[0]; string(got["delivers"]) != "true" || string(got["change"]) != `{"from":"before"}` || got["deliver_to"] != nil {
 		t.Errorf("KIFF was asked for %v", got)
 	}
+}
+
+// A new taf's draft names the apps that its one approval connects, which is all that tells two accounts of one app apart. KIFF takes
+// such a draft for a new taf alone, so it's asked once, with all of it, and nothing is asked without them first.
+func TestANewTafsDraftIsAskedOnceWithItsConnections(t *testing.T) {
+	var asked []string
+	tl := kiffAnswers(t, coming(), func(path string, in map[string]json.RawMessage) (int, string) {
+		asked = append(asked, path)
+		if in["connections"] == nil {
+			return 422, `{"error":"rules_not_held","message":"KIFF can't hold every rule","problems":[{"code":"two_fit","tool":"refund_charge"}]}`
+		}
+		return 201, taken
+	})
+	r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
+	if err != nil || r.IsError || !slices.Equal(asked, []string{"/v1/me/agent-drafts"}) {
+		t.Errorf("%+v %v, asked %v", r, err, asked)
+	}
+}
+
+// A taf at work that's given a new app has its rules in force all the same: whole rules are refused for it too, and nothing is made.
+func TestWholeRulesAreNoChangeForATafWithANewApp(t *testing.T) {
+	tl := kiffAnswers(t, coming(), func(path string, in map[string]json.RawMessage) (int, string) {
+		switch {
+		case in["connections"] != nil:
+			return 409, `{"error":"connections_new_taf_only","message":"connections go on a new taf's draft"}`
+		case strings.HasSuffix(path, "/preview"):
+			return 200, `{"rules":` + stands + `,"stays":[{"each_call":false,"limits":[]}]}`
+		}
+		t.Error("a draft was made")
+		return 201, revised
+	})
+	r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
+	if err != nil || !r.IsError || !strings.Contains(r.Text, "change {agent, put, away} in place of rules") {
+		t.Errorf("%+v %v", r, err)
+	}
+}
+
+// coming is the taf's one app while it waits for the approval that connects it.
+func coming() lists {
+	l := stripe
+	l.all = slices.Clone(stripe.all)
+	l.all[0].Status, l.all[0].Connection = "pending", json.RawMessage(`{"id":"grt_K3f9x","tools":["refund_charge_k3f9","read_charge_k3f9"]}`)
+	return l
 }
