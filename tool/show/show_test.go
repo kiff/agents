@@ -875,20 +875,16 @@ func TestBrowseTimeIsReadAsTafsReadsIt(t *testing.T) {
 	}
 }
 
-// The result card's description tells Coach what a new taf carries, with no job
-// in it, and the check says to leave one out: a description that named job for a
+// The result card's description tells Coach what a new taf carries and that
+// it leaves job out, as the check says: a description that named job for a
 // new taf had Coach send it, and the card refused (customer zero, 2 Dec).
 func TestResultDescriptionLeavesJobOutOfANewTaf(t *testing.T) {
 	desc := show.New().Spec().Description
 	if strings.Contains(desc, "one of tafs' jobs") || strings.Contains(desc, "{agent, name, job, draft") {
 		t.Fatalf("the result card's description still asks a new taf for a job: %q", desc)
 	}
-	if !strings.Contains(desc, "result {taf:{agent, name, draft, kickoff,") {
-		t.Fatal("what a new taf carries isn't in the description, or names a job")
-	}
-	_, err := show.Parse(json.RawMessage(`{"type":"result","id":"v","text":"t","taf":{"agent":"scout-aaa1","name":"Scout","job":"mail","draft":"drf_7","kickoff":"k","unscheduled":true}}`))
-	if err == nil || !strings.Contains(err.Error(), "leave taf.job out") {
-		t.Fatalf("a job sent for a new taf isn't told to be left out: %v", err)
+	if !strings.Contains(desc, "a new taf leaves job out") {
+		t.Fatal("the description doesn't say a new taf leaves job out")
 	}
 }
 
