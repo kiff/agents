@@ -153,15 +153,6 @@ func (a *Agents) Versions(_ context.Context, tenant, id string) ([]registry.Vers
 	return out, nil
 }
 
-// VersionsOf marks live the version its caller read, as the DynamoDB store does.
-func (a *Agents) VersionsOf(ctx context.Context, live registry.Definition) ([]registry.Version, error) {
-	vs, err := a.Versions(ctx, live.Tenant, live.ID)
-	for i := range vs {
-		vs[i].Live = vs[i].N == live.Version
-	}
-	return vs, err
-}
-
 func (a *Agents) GetVersion(_ context.Context, tenant, id string, n int) (registry.Definition, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -225,23 +216,6 @@ func (a *Agents) Switching(_ context.Context, tenant, id string) (registry.Switc
 	return sw, ok, nil
 }
 
-func (a *Agents) TenantSwitching(_ context.Context, tenant string) (map[string]registry.Switching, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return tenants(a.sw, tenant), nil
-}
-
-// tenants is the part of m that is the tenant's, by agent ID.
-func tenants[V any](m map[[2]string]V, tenant string) map[string]V {
-	out := map[string]V{}
-	for k, v := range m {
-		if k[0] == tenant {
-			out[k[1]] = v
-		}
-	}
-	return out
-}
-
 func (a *Agents) EndSwitch(_ context.Context, tenant, id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -293,12 +267,6 @@ func (a *Agents) Trial(_ context.Context, tenant, id string) (registry.Trial, bo
 	defer a.mu.Unlock()
 	t, ok := a.tr[[2]string{tenant, id}]
 	return t, ok, nil
-}
-
-func (a *Agents) TenantTrials(_ context.Context, tenant string) (map[string]registry.Trial, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return tenants(a.tr, tenant), nil
 }
 
 func (a *Agents) Trials(context.Context) ([]registry.Trial, error) {
@@ -370,12 +338,6 @@ func (a *Agents) Halted(_ context.Context, tenant, id string) (registry.Halt, er
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.halt[[2]string{tenant, id}], nil
-}
-
-func (a *Agents) TenantHalts(_ context.Context, tenant string) (map[string]registry.Halt, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return tenants(a.halt, tenant), nil
 }
 
 // EraseTenant deletes everything the tenant keeps here, when its account is

@@ -46,7 +46,7 @@ type provenanceKey struct{}
 
 // WithProvenance marks ctx with where each value a browser act types came from, by the ref of the field it
 // fills, or each value a browser open's address carries in its query, by "query:" and the parameter's name
-// (agent.QueryMark), after a "#", by "fragment:" (agent.FragmentMark), and in its path, by "path:" and the segment's index (agent.PathMark) ("request", "records"
+// (agent.QueryMark), and in its path, by "path:" and the segment's index (agent.PathMark) ("request", "records"
 // or "unknown"; agent.FromRequest): set by the agent's loop from the
 // run's own record, never by the model. KIFF's gateway tool sends it beside the call's arguments
 // (kiff.MetaProvenance).
@@ -83,12 +83,11 @@ func SteeringWaitsFrom(ctx context.Context) SteeringWaits {
 
 type noticeKey struct{}
 
-// Notice is the rules notice that stands in this chat: its id, each of its rules as it was shown, the change those come from where
-// the taf has Cards, and whether it says where what the taf buys is delivered. The address itself is handed to no tool.
+// Notice is the rules notice that stands in this chat: its id, each of its rules as it was shown, and whether it says where
+// what the taf buys is delivered. The address itself is handed to no tool.
 type Notice struct {
 	ID       string
 	Rules    []json.RawMessage
-	Change   json.RawMessage
 	Delivers bool
 }
 

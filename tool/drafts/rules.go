@@ -30,7 +30,6 @@ type rule struct {
 	On       string    `json:"on"`
 	EachCall string    `json:"each_call"`
 	Asked    string    `json:"asked"`
-	Stays    bool      `json:"stays"`
 	Purchase *struct{} `json:"purchase"`
 	Limits   []limit   `json:"limits"`
 }
@@ -66,7 +65,7 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	case n.ID != id:
 		return refuse("the newest rules notice in this chat is %q, and the owner's yes is for that one. Submit it, or show %q again first.", n.ID, id)
 	}
-	if len(n.Rules) == 0 && n.Change == nil {
+	if len(n.Rules) == 0 {
 		return t.submitNoTools(ctx, agent, label, nil) // a taf with no app: an agent with no Card
 	}
 	rules, sent := make([]rule, len(n.Rules)), make([]json.RawMessage, len(n.Rules))
@@ -74,24 +73,27 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		if err := json.Unmarshal(raw, &rules[i]); err != nil || rules[i].EachCall == "" {
 			return refuse("rule %d of notice %q isn't in the shape KIFF writes Cards from. Show the notice again with each rule as {tool, each_call, limits?}, then submit it.", i+1, id)
 		}
-		// One that stays was signed on a Card when such a list had one.
-		if !rules[i].Stays && slices.ContainsFunc(slices.Collect(maps.Values(itemCardActions)), func(own []string) bool { return slices.Contains(own, rules[i].Tool) }) {
+		if slices.ContainsFunc(slices.Collect(maps.Values(itemCardActions)), func(own []string) bool { return slices.Contains(own, rules[i].Tool) }) {
 			return refuse("%s is the taf's own list, which needs no Card and so no rule. Show the notice again without it (rules [] when nothing else is left), then submit it.", rules[i].Tool)
 		}
 		sent[i] = agreedPart(raw)
 	}
-	grants, no := t.grantsOf(ctx, agent)
-	if no != "" {
-		return refuse("%s", no)
+	l, ok := t.granted.(grantLister)
+	if !ok {
+		return refuse("planque can't say which tools this taf has.")
+	}
+	grants, err := l.AgentGrantTools(ctx, agent)
+	if err != nil {
+		return refuse("the taf's connections couldn't be read from planque. Submit it again in a moment.")
 	}
 	actions, bare := actionsFor(rules, grants)
-	if len(bare) > 0 && n.Change == nil { // a rule that stays may be for an app that isn't connected now
+	if len(bare) > 0 {
 		return refuse("no connection of this taf gives it %s. Its tools are %s. Show the notice again with a rule for each tool it has, by planque's name for it, then submit it.", strings.Join(bare, ", "), strings.Join(toolNames(grants), ", "))
 	}
 	picks, known := tool.PickedFrom(ctx)
 	typed := tool.Joined(tool.TypedFrom(ctx))
 	theirs := func(r rule, tools []tool.GrantTool, grant string) bool {
-		return r.Stays || tool.Holds(typed, r.Asked) || pickedAsks(picks, r, tools, grant) || !known && r.Asked != ""
+		return tool.Holds(typed, r.Asked) || pickedAsks(picks, r, tools, grant) || !known && r.Asked != ""
 	}
 	kiffs, figured := kiffAsks(ctx, agent)
 	if stops := limitsPurchase(rules, grants, figured); len(stops) > 0 {
@@ -107,71 +109,52 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	for _, a := range actions {
 		covered[a.Action] = true
 	}
-	ask, conns := map[string]any{"agent_id": agent, "label": label, "rules": sent, "actions": actions}, waiting{}
-	var ke *kiffapi.Error
-	if n.Change != nil {
-		c, err := readChange(n.Change)
-		if err != nil {
+	conns := t.connections(ctx, agent, covered)
+	connects := conns.named
+	for {
+		ask := map[string]any{"agent_id": agent, "label": label, "rules": sent, "actions": actions}
+		if len(connects) > 0 {
+			ask["connections"] = connects
+		}
+		body, _ := json.Marshal(ask)
+		d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
+		var ke *kiffapi.Error
+		switch {
+		case errors.As(err, &ke) && ke.Code == connectsNewTaf && len(connects) > 0:
+			connects = nil // a change to a taf at work: its new app has an approval of its own
+			continue
+		case errors.As(err, &ke):
+			return tool.Result{Text: refusedRules(ke, agent, id) + map[bool]string{true: conns.bare}[ke.Status == http.StatusBadRequest && len(connects) > 0], IsError: true}, nil
+		case err != nil:
 			return tool.Result{}, err
 		}
-		if c.Agent != agent {
-			return refuse("notice %q is a change to agent %q, and this submits for %q.", id, c.Agent, agent)
+		where, first := deliveredOn(ctx, d.Missing, n)
+		d.Missing = nil // tafs cloud's to give: the model hears of the address alone, in words
+		asks := asksInstead(rules, actions, d)
+		d.AsksAnyway = asks // whole in the chat's record, where kiffAsks reads it
+		b, _ := json.Marshal(asWritten(d))
+		if len(asks) > 0 || len(d.OnNoCard) > 0 {
+			// Known here, before any approval is drawn: the owner reads it on the notice, and never on a card that comes back.
+			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + kiffsReason(asks, d.OnNoCard, id) + where}, nil
 		}
-		ask = c.ask(grants, n.Delivers)
-		ask["label"] = label
-	} else if conns = t.connections(ctx, agent, covered); len(conns.named) > 0 {
-		ask["connections"] = conns.named
-	}
-	submit := func() (drafts.Draft, error) {
-		body, _ := json.Marshal(ask)
-		// KIFF takes a draft that connects an app for a new taf alone. Any other whole list may be for a taf that has rules in force,
-		// and only a preview says so before anything is made: a draft says revision for one whose Cards have all ended too, and it
-		// stands among what waits for the owner by then. It asks with what the draft sends, so the two are judged alike.
-		if n.Change == nil && ask["connections"] == nil {
-			switch p, err := t.svc.KIFF.Preview(ctx, t.key, body); {
-			case err != nil:
-				return drafts.Draft{}, err
-			case p.Stays != nil:
-				return drafts.Draft{}, errHasRules
-			}
+		if first {
+			return tool.Result{Text: string(b) + goesWithIt(d.LeftOut) + where}, nil
 		}
-		return t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
+		text := string(b) + onEach(rules, actions) + goesWithIt(d.LeftOut) + where + t.next(ctx, d, nil, len(connects) > 0)
+		if !d.Revision {
+			text += conns.left
+		}
+		return tool.Result{Text: text}, nil
 	}
-	d, err := submit()
-	if errors.As(err, &ke) && ke.Code == connectsNewTaf && len(conns.named) > 0 {
-		delete(ask, "connections") // a taf whose Cards have all ended: its new app has an approval of its own
-		conns, ke = waiting{}, nil
-		d, err = submit()
-	}
-	switch {
-	case errors.Is(err, errHasRules):
-		return refuse("agent %q has rules already, and the owner changes some of them: a notice with the whole list would put back what they never mentioned. "+
-			"Show notice %q again with change {agent, put, away} in place of rules, holding what they asked for and nothing else, then submit it.", agent, id)
-	case errors.As(err, &ke) && ke.Code == rulesMoved:
-		return refuse("this taf's rules changed after notice %q was shown. Show it again under the same id with the same change, then submit it.", id)
-	case errors.As(err, &ke):
-		return tool.Result{Text: refusedRules(ke, agent, id) + map[bool]string{true: conns.bare}[ke.Status == http.StatusBadRequest && len(conns.named) > 0], IsError: true}, nil
-	case err != nil:
-		return tool.Result{}, err
-	}
-	where, first := deliveredOn(ctx, d.Missing, n)
-	d.Missing = nil // tafs cloud's to give: the model hears of the address alone, in words
-	asks := asksInstead(rules, actions, d)
-	d.AsksAnyway = asks // whole in the chat's record, where kiffAsks reads it
-	b, _ := json.Marshal(asWritten(d))
-	if len(asks) > 0 || len(d.OnNoCard) > 0 {
-		// Known here, before any approval is drawn: the owner reads it on the notice, and never on a card that comes back.
-		return tool.Result{Text: string(b) + kiffsReason(asks, d.OnNoCard, id) + where}, nil
-	}
-	if first {
-		return tool.Result{Text: string(b) + where}, nil
-	}
-	return tool.Result{Text: string(b) + onEach(rules, actions) + where + t.next(ctx, d, nil, len(conns.named) > 0) + conns.left}, nil
 }
 
 // asWritten is d with each sum of money that KIFF says back in a rule's words written as a rule writes one: amount, as a person
 // would, in place of the currency's smallest unit. The agent puts such a figure back into a notice as it reads it.
 func asWritten(d drafts.Draft) drafts.Draft {
+	d.LeftOut = slices.Clone(d.LeftOut)
+	for i := range d.LeftOut {
+		d.LeftOut[i].Limit = inMoney(d.LeftOut[i].Limit)
+	}
 	d.OnNoCard = slices.Clone(d.OnNoCard)
 	for i := range d.OnNoCard {
 		limits := make([]json.RawMessage, len(d.OnNoCard[i].Limits))
@@ -307,19 +290,13 @@ func named(ruled string, tl tool.GrantTool, grant string) bool {
 	if want == name || want == strings.ToLower(tl.Tool) {
 		return true
 	}
-	job := jobName(name, grant)
-	// planque cuts a long name so that it fits with its suffix.
-	return want == job || job != name && len(job) == 59-len(name[len(job)+5:]) && strings.HasPrefix(want, job)
-}
-
-// jobName is KIFF's name for a grant's tool without that suffix, or name as it is where it has none.
-func jobName(name, grant string) string {
-	suffix := grantSuffix(grant)
-	at := strings.LastIndex(name, suffix)
-	if suffix == "" || at <= 0 || !numbered.MatchString(name[at+len(suffix):]) {
-		return name
+	at := strings.LastIndex(name, grantSuffix(grant))
+	if grantSuffix(grant) == "" || at <= 0 || !numbered.MatchString(name[at+5:]) {
+		return false
 	}
-	return name[:at]
+	job := name[:at]
+	// planque cuts a long name so that it fits with its suffix.
+	return want == job || at == 59-len(name[at+5:]) && strings.HasPrefix(want, job)
 }
 
 // grantSuffix is the suffix planque gives a grant's tools in KIFF: _ and the first four letters or digits of its id.
@@ -392,6 +369,17 @@ func pickedAsks(picks []tool.Picked, r rule, tools []tool.GrantTool, grant strin
 		}
 	}
 	return false
+}
+
+// goesWithIt tells the model what a change takes with it that its rules don't mention: a figure, a tool, or that one goes ahead
+// by itself. Whether the owner meant that is for the model to know from what they said, and theirs to read before they sign.
+func goesWithIt(left []drafts.LeftOut) string {
+	if len(left) == 0 {
+		return ""
+	}
+	return "\nleft_out is what this taf has today and these rules leave out: on the owner's yes it ends. An action with a limit is a figure, one with each_call goes ahead by itself today " +
+		"and would ask about every call, and one alone is a tool. Before any approval: what they didn't ask to end goes back into the notice, shown again under the same id, and is submitted again; " +
+		"what they did ask to end is said in the notice's text."
 }
 
 // asksInstead are the tools whose rule says that they run and that KIFF asks about before every call, a purchase's too, each
@@ -534,9 +522,6 @@ func kiffAsks(ctx context.Context, agent string) (asks, figured map[string]bool)
 	}
 	return asks, figured
 }
-
-// errHasRules is a whole list of rules for a taf that has some in force.
-var errHasRules = errors.New("drafts: the taf has rules in force")
 
 // nothingToSign is KIFF's code for a draft whose rules its agent works under already.
 const nothingToSign = "nothing_to_sign"

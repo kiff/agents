@@ -123,32 +123,3 @@ func TestAToolHearsWhatThePersonAnswered(t *testing.T) {
 		t.Errorf("it hears a yes to a whole card, or a pick's words: %q", got)
 	}
 }
-
-// changesFrom says which change the notice it read stands for.
-type changesFrom struct{ draftsFrom }
-
-func (*changesFrom) Call(ctx context.Context, _ json.RawMessage) (tool.Result, error) {
-	n, _, err := tool.NoticeFrom(ctx)
-	return tool.Result{Text: "change " + string(n.Change)}, err
-}
-
-// The change that a notice's rules come from reaches its draft as it was shown.
-func TestANoticesChangeReachesItsDraft(t *testing.T) {
-	const change = `{"agent":"agt_1","from":"before","away":[{"tool":"find_charge"}]}`
-	m := &script{replies: []model.Reply{sideBySide(
-		model.Block{Kind: model.ToolUse, CallID: "s", Tool: "show", Input: json.RawMessage(`{"type":"notice","id":"a","rules":[],"change":` + change + `}`)},
-		model.Block{Kind: model.ToolUse, CallID: "d", Tool: "kiff_draft", Input: json.RawMessage(`{}`)}), say("Done.")}}
-	_, rec := start(t, session.KindRun)
-	drafts := &changesFrom{draftsFrom{fakeTool{name: "kiff_draft", access: tool.Own}}}
-	if _, _, err := agent.Run(context.Background(), newAgent(m, &slowShow{fakeTool{name: "show", access: tool.Own}}, drafts), rec, nil, "Stop looking up charges.", func(agent.Event) {}); err != nil {
-		t.Fatal(err)
-	}
-	last := m.reqs[len(m.reqs)-1].Messages
-	got := ""
-	for _, b := range last[len(last)-1].Blocks {
-		got += b.Result
-	}
-	if !strings.Contains(got, "change "+change) {
-		t.Errorf("the draft read %q", got)
-	}
-}

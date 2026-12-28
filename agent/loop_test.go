@@ -200,9 +200,8 @@ func TestPagesWithNotesBetweenStillAsk(t *testing.T) {
 }
 
 // A taf's run (no CloseInText) that reaches its cost cap on its tool results
-// ends with the closing answer, within its cap; one that nobody waits for and
-// that ends quietly on its tool results, under its caps, still says nothing
-// (no CloseNudge).
+// ends with the closing answer, within its cap; one that ends quietly on its
+// tool results, under its caps, still says nothing (no CloseNudge).
 func TestATafsRunAnswersAtItsCostCapAndAQuietRunStaysQuiet(t *testing.T) {
 	m := &script{replies: []model.Reply{use("c1", "stripe_list", `{}`), use("c2", "stripe_list", `{"starting_after":"dp_0042"}`),
 		say("Read 200 disputes; more remain unread."), use("c3", "stripe_list", `{}`)}}
@@ -218,7 +217,7 @@ func TestATafsRunAnswersAtItsCostCapAndAQuietRunStaysQuiet(t *testing.T) {
 	m = &script{replies: []model.Reply{use("c1", "stripe_list", `{}`), silent}}
 	a = newAgent(m, listTool())
 	_, r = start(t, session.KindRun)
-	if out, _, err = agent.Run(context.Background(), a, r, nil, "Check for new disputes.", nil); err != nil || out.Text != "" || len(m.reqs) != 2 {
+	if out, _, err = agent.Run(member(), a, r, nil, "Check for new disputes.", nil); err != nil || out.Text != "" || len(m.reqs) != 2 {
 		t.Fatalf("a quiet run: text %q, %d turns, %v", out.Text, len(m.reqs), err)
 	}
 }
