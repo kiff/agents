@@ -1176,6 +1176,9 @@ func resultBlock(r ToolResultBody) model.Block {
 		// yet, so it backs no claim (doneIn), and a continued run reads it as
 		// held, as stopped.go does a held result.
 		b.State = r.State
+	case r.Kept:
+		// Not made yet: it backs no claim either, and a continued run reads it as kept (keptResult).
+		b.State = tool.StateKept
 	}
 	return b
 }

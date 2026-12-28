@@ -79,6 +79,8 @@ const (
 	// never makes a run fail, and the gateway tool has already waited and
 	// called once more.
 	StateBusy = "busy"
+	// StateKept is a call the run keeps until it ends (agent.keeps): nothing was asked of KIFF yet. It's never the gateway's word.
+	StateKept = "kept"
 	// StateFailed is a call KIFF couldn't decide or send: like a held or a
 	// refused one, it never reached the vendor. Every other state
 	// (forwarded, forwarding, sending, unknown, and deciding, which is "not

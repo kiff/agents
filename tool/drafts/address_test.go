@@ -10,6 +10,7 @@ import (
 
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/drafts/kiffapi"
+	"github.com/kiff/agents/drafts/kiffapi/kiffapitest"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/store/memory"
 	"github.com/kiff/agents/tool"
@@ -42,7 +43,7 @@ func drafted(t *testing.T, ctx context.Context, card string) ([]*contract.CardAd
 	}))
 	defer srv.Close()
 	m := memory.NewDrafts()
-	r, err := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup").
+	r, err := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup").
 		Call(ctx, json.RawMessage(`{"action":"submit","agent_id":"agt_shop","label":"Shop","cards":[`+card+`]}`))
 	if err != nil || r.IsError {
 		t.Fatalf("not submitted: %v %s", err, r.Text)

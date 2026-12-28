@@ -11,6 +11,7 @@ import (
 
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/drafts/kiffapi"
+	"github.com/kiff/agents/drafts/kiffapi/kiffapitest"
 	"github.com/kiff/agents/store/memory"
 	"github.com/kiff/agents/tool"
 	tooldrafts "github.com/kiff/agents/tool/drafts"
@@ -52,7 +53,7 @@ func kiffAnswers(t *testing.T, grants lists, says func(path string, in map[strin
 	}))
 	t.Cleanup(srv.Close)
 	m := memory.NewDrafts()
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "k")
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "k")
 	tl.CheckGrants(grants)
 	return tl
 }
