@@ -19,8 +19,8 @@ import (
 const (
 	// OverviewAgents is how many agents one overview may name.
 	OverviewAgents = 50
-	// overviewReads is how many reads of the store one overview has out at once.
-	overviewReads = 40
+	// OverviewReads is how many reads of the store one overview has out at once.
+	OverviewReads = 40
 	// overviewBytes is where an overview stops: the function's platform sends no
 	// answer over 6 MB. The agents past it are named in the answer's "rest".
 	overviewBytes = 4 << 20
@@ -128,12 +128,12 @@ func count(v string, none, most int) (int, error) {
 	return n, err
 }
 
-// fillOverview reads each view's parts, overviewReads at once.
+// fillOverview reads each view's parts, OverviewReads at once.
 func (s *Server) fillOverview(ctx context.Context, tenant string, views []*overviewView, live map[string]registry.Definition, runs, firings int) {
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex
-		gate = make(chan struct{}, overviewReads)
+		gate = make(chan struct{}, OverviewReads)
 	)
 	// read runs one read and then, alone, what puts its answer in the views. A
 	// read that fails is named by its part in each view it was for.
