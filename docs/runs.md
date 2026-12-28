@@ -948,7 +948,10 @@ balance, and `Start` asks it before each run (`runner.Runner.Allowance`).
   pack lets the next run start at once. For up to a minute after the balance
   is used, a run can still start. That, and runs already going, are the only
   ways past it.
-- **KIFF not answering** fails the start, as any KIFF outage does: the API
+- **KIFF refusing the agent's key** (401 or 403) is an answer: the start is refused with 409
+  `key_refused`, and a schedule's firing ends as `failed_unworked` with `reason: key_refused`
+  (schedules.md). It isn't tried again, and it counts toward the schedule's failing.
+- **KIFF not answering** (no answer, a 429, a 5xx) fails the start, as any KIFF outage does: the API
   answers 502 (`kiff_unanswered`), and a firing is tried again by the
   scheduler. A 404 is no exception: KIFF's route is live, so a 404 is a fault
   and fails the start, never a run let through unchecked.

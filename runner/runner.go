@@ -316,6 +316,12 @@ func (rn *Runner) Start(ctx context.Context, s server.Start) (run.Run, error) {
 	if rn.Allowance != nil {
 		ok, why, p, err := rn.Allowance(ctx, s.Tenant, s.Agent, id)
 		plan = p
+		if keyRefused(err) {
+			if rn.Log != nil {
+				rn.Log.Warn("KIFF refused the agent's key: its run doesn't start", "agent", s.Agent, logsafe.Attr(err))
+			}
+			return run.Run{}, tool.ErrKeyRefused
+		}
 		if err != nil {
 			if rn.Log != nil {
 				rn.Log.Warn("KIFF didn't say whether a run may start", logsafe.Attr(err))
@@ -1714,8 +1720,8 @@ func (x *execution) notRun(ctx context.Context, r run.Run, paused bool, keep ses
 	return next, errors.Join(cause, err)
 }
 
-// keyRefused says KIFF refused the agent's own key as its tools connected
-// (tool.ErrKeyRefused): the key is gone, and continuing again can't mend it.
+// keyRefused says KIFF refused the agent's own key, as its tools connected or
+// where its run's start asked (tool.ErrKeyRefused): the key is gone, and continuing again can't mend it.
 func keyRefused(err error) bool { return errors.Is(err, tool.ErrKeyRefused) }
 
 // keyGone ends a PAUSED run whose agent's key KIFF refused as it continued

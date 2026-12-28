@@ -547,8 +547,8 @@ var ErrNotSent = errors.New("tool: the call was not sent")
 // going through KIFF's gateway.
 var ErrUngoverned = errors.New("tool: a write tool must go through KIFF's gateway")
 
-// ErrKeyRefused means KIFF's gateway refused the agent's own key as its tools
-// connected: the key is gone (revoked, or its agent removed), and no retry
+// ErrKeyRefused means KIFF refused the agent's own key, as its tools connected
+// or where its run's start asked whether it may: the key is gone (revoked, or its agent removed), and no retry
 // brings it back. An adapter's error says so with errors.Is.
 var ErrKeyRefused = errors.New("tool: KIFF refused the agent's key")
 

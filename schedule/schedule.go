@@ -387,6 +387,13 @@ var ErrNotFound = errors.New("schedule: no such schedule")
 // turn: it did nothing, so nothing it was handed is used up (FiredUnworked).
 var ErrUnworked = errors.New("schedule: the firing's run failed before doing any work")
 
+// ErrRefused is what Start returns for a firing whose run KIFF refused to
+// begin, since it no longer takes the agent's key. That's an answer, so the
+// firing is over: no run was made, nothing is tried again, and it counts
+// toward the schedule's failing, so its owner hears (FiredUnworked, with
+// FiredKeyRefused as its Reason).
+var ErrRefused = errors.New("schedule: KIFF refused the agent's key, so the firing's run didn't begin")
+
 // ErrHalted is what Start, or a check's read, returns for a firing of a
 // halted agent: it starts no run and isn't tried again (FiredHalted). A
 // check's cursor stays where it was.
@@ -462,7 +469,7 @@ type Fired struct {
 	// Run is the run it started (Outcome FiredRun).
 	Run string `json:"run,omitempty"`
 	// Reason is FiredNotBegun on a firing that was missed though it came on time (Outcome FiredMissed):
-	// its run couldn't begin for as long as it was tried. On a FiredCheckFailed it is why the
+	// its run couldn't begin for as long as it was tried. It's FiredKeyRefused on a FiredUnworked with no run. On a FiredCheckFailed it is why the
 	// check couldn't be used, a CheckReason, and Vendor
 	// how the app answered a read it refused ("400 FAILED_PRECONDITION"), so the taf can say why it
 	// didn't run. Never the read's text or the app's words.
@@ -496,6 +503,9 @@ const (
 	// say, for want of credits), so it did nothing. What it was handed goes
 	// back: a check's cursor stays, and the next firing hands the same items.
 	FiredUnworked = "failed_unworked"
+	// FiredKeyRefused is the Reason of a FiredUnworked that has no run: KIFF
+	// refused the agent's key, so none began (ErrRefused).
+	FiredKeyRefused = "key_refused"
 	// FiredTooLarge: its check found only items too large for a run's
 	// input: no run, and they aren't read again.
 	FiredTooLarge = "skipped_too_large"
@@ -1413,6 +1423,9 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 			case errors.Is(err, ErrUnworked):
 				// Its run did nothing: the items go back, as the cursor stays.
 				return sv.unworked(ctx, s, f, now)
+			case errors.Is(err, ErrRefused):
+				// No run: the items wait, as the cursor stays.
+				return sv.refused(ctx, s, f, now)
 			case errors.As(err, &credits):
 				// No run: the items wait, as the cursor stays.
 				return sv.waited(ctx, s, f, now, credits.Why)
@@ -1508,6 +1521,8 @@ func (sv *Service) startPlain(ctx context.Context, s Schedule, f Firing, now tim
 		switch {
 		case errors.Is(err, ErrUnworked):
 			return sv.unworked(ctx, s, f, now)
+		case errors.Is(err, ErrRefused):
+			return sv.refused(ctx, s, f, now)
 		case errors.As(err, &credits):
 			return sv.waited(ctx, s, f, now, credits.Why)
 		case errors.Is(err, ErrHalted):
@@ -1600,6 +1615,11 @@ func (sv *Service) ranAgain(ctx context.Context, s Schedule) error {
 // first, so an owner's change made while the run went isn't written over.
 func (sv *Service) unworked(ctx context.Context, s Schedule, f Firing, now time.Time) error {
 	return sv.failed(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredUnworked, Run: f.Key()})
+}
+
+// refused keeps a firing whose run KIFF refused to begin (ErrRefused).
+func (sv *Service) refused(ctx context.Context, s Schedule, f Firing, now time.Time) error {
+	return sv.failed(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredUnworked, Reason: FiredKeyRefused})
 }
 
 // checkFailed keeps a firing whose check couldn't read the app: FiredCheckFailed

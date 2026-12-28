@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"github.com/kiff/agents/schedule"
 	"github.com/kiff/agents/server"
 	"github.com/kiff/agents/store/memory"
+	"github.com/kiff/agents/tool/kiff"
 )
 
 // replies is a model that answers each turn with the next reply, and counts
@@ -681,8 +683,14 @@ func TestAFiringWhileTheTafsWaitIsSkipped(t *testing.T) {
 	rn.Allowance = func(context.Context, string, string, string) (bool, string, model.Plan, error) {
 		return false, "", model.Plan{}, errors.New("down")
 	}
-	if err := f.fire(ctx, fi); err == nil || errors.As(err, &credits) {
+	if err := f.fire(ctx, fi); err == nil || errors.As(err, &credits) || errors.Is(err, schedule.ErrRefused) {
 		t.Fatalf("KIFF down = %v; want an error the firing is tried again on", err)
+	}
+	rn.Allowance = func(context.Context, string, string, string) (bool, string, model.Plan, error) {
+		return false, "", model.Plan{}, &kiff.AnswerError{Op: "allowance", Status: http.StatusUnauthorized}
+	}
+	if err := f.fire(ctx, fi); !errors.Is(err, schedule.ErrRefused) {
+		t.Fatalf("KIFF refusing the key = %v; want schedule.ErrRefused, so it isn't tried again", err)
 	}
 }
 

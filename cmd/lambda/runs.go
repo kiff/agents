@@ -278,6 +278,11 @@ func (f *function) fire(ctx context.Context, fi schedule.Firing) error {
 		// skipped_halted, never as a run.
 		f.log.InfoContext(ctx, "firing skipped: the agent is halted", "tenant", fi.Tenant, "schedule", fi.Schedule, "agent", fi.Agent)
 		return schedule.ErrHalted
+	case errors.Is(err, tool.ErrKeyRefused):
+		// Over, not retried: KIFF answered, and it doesn't take this agent's
+		// key. It counts toward the schedule's failing, so its owner hears.
+		f.log.InfoContext(ctx, "firing refused: KIFF doesn't take the agent's key", "tenant", fi.Tenant, "schedule", fi.Schedule, "agent", fi.Agent)
+		return schedule.ErrRefused
 	case errors.As(err, &credits):
 		// Skipped, not retried: KIFF answered, and the account's tafs wait
 		// for credits. What the firing was handed waits for the next one

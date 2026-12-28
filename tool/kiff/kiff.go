@@ -997,6 +997,12 @@ func (e *AnswerError) Error() string {
 	return fmt.Sprintf("kiff: %s: %d %s: %s", e.Op, e.Status, http.StatusText(e.Status), e.Words)
 }
 
+// Is makes a 401 or a 403 to a run's start tool.ErrKeyRefused: KIFF said no,
+// where any other status is a fault or a wait, and no answer.
+func (e *AnswerError) Is(target error) bool {
+	return target == tool.ErrKeyRefused && e.Op == "allowance" && (e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden)
+}
+
 // HTTPStatusCode is KIFF's status.
 func (e *AnswerError) HTTPStatusCode() int { return e.Status }
 
