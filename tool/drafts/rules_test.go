@@ -466,42 +466,47 @@ func TestALookThatNoDraftNamesIsSaidOfNobody(t *testing.T) {
 	}
 }
 
-// Where the agent looked with every tool of a connection, the job's one approval connects it by those that a rule names: KIFF takes
-// no connection with a tool that's on no Card, and planque lets no look be left out of its request. A second app goes with it.
-func TestAConnectionOfLooksIsNamedByThoseTheRulesAreFor(t *testing.T) {
-	const mail = `{"grant":"grt_aaaa1","digest":"d1","app":"Mail","account":"","tools":["list_folders_aaaa","list_messages_aaaa"]}`
-	const events = `{"grant":"grt_cccc1","digest":"d2","app":"Calendar","account":"","tools":["list_events_cccc"]}`
-	grants := []tool.GrantTools{
-		{ID: "grt_aaaa1", Vendor: "Mail", Title: "Mail", Status: "pending", Connection: json.RawMessage(mail),
-			Tools: []tool.GrantTool{{Tool: "LIST_FOLDERS", Name: "list_folders_aaaa", Look: true}, {Tool: "LIST_MESSAGES", Name: "list_messages_aaaa", Look: true}}},
-		{ID: "grt_cccc1", Vendor: "Calendar", Title: "Calendar", Status: "pending", Names: []string{"list_events_cccc"}, Connection: json.RawMessage(events),
-			Tools: []tool.GrantTool{{Tool: "LIST_EVENTS", Name: "list_events_cccc"}}},
-	}
-	for name, tc := range map[string]struct{ rules, tools string }{
-		"one of the looks":  {`[{"tool":"list_messages","each_call":"runs"},{"tool":"list_events","each_call":"runs"}]`, `["list_messages_aaaa"]`},
-		"both":              {`[{"tool":"list_folders","each_call":"runs"},{"tool":"list_messages","each_call":"runs"},{"tool":"list_events","each_call":"runs"}]`, `["list_folders_aaaa","list_messages_aaaa"]`},
-		"none, so not said": {`[{"tool":"list_events","each_call":"runs"}]`, ``},
+// Where the agent looked with every tool of a connection, the job's one approval connects it if the rules name each of them. KIFF
+// takes no connection with a tool that's on no Card, and planque lets no look be left out of its request. So with one that no rule
+// names the draft goes without that app: beside another app the agent is told why, and alone it has its own approval.
+func TestAConnectionOfLooksIsNamedWhereEachIsOnARule(t *testing.T) {
+	mail := tool.GrantTools{ID: "grt_aaaa1", Vendor: "Mail", Title: "Mail", Status: "pending",
+		Connection: json.RawMessage(`{"grant":"grt_aaaa1","digest":"d1","app":"Mail","account":"","tools":["list_folders_aaaa","list_messages_aaaa"]}`),
+		Tools:      []tool.GrantTool{{Tool: "LIST_FOLDERS", Name: "list_folders_aaaa", Look: true}, {Tool: "LIST_MESSAGES", Name: "list_messages_aaaa", Look: true}}}
+	events := tool.GrantTools{ID: "grt_cccc1", Vendor: "Calendar", Title: "Calendar", Status: "pending", Names: []string{"list_events_cccc"},
+		Connection: json.RawMessage(`{"grant":"grt_cccc1","digest":"d2","app":"Calendar","account":"","tools":["list_events_cccc"]}`),
+		Tools:      []tool.GrantTool{{Tool: "LIST_EVENTS", Name: "list_events_cccc"}}}
+	own := events // a tool of the taf's own on no rule is KIFF's to refuse, and is never left out in silence
+	own.Names, own.Tools = append(own.Names, "add_event_cccc"), append(slices.Clone(own.Tools), tool.GrantTool{Tool: "ADD_EVENT", Name: "add_event_cccc"})
+	own.Connection = json.RawMessage(`{"grant":"grt_cccc1","digest":"d3","app":"Calendar","account":"","tools":["list_events_cccc","add_event_cccc"]}`)
+	const messages, folders, day = `{"tool":"list_messages","each_call":"runs"}`, `{"tool":"list_folders","each_call":"runs"}`, `{"tool":"list_events","each_call":"runs"}`
+	for _, tc := range []struct {
+		name, rules string
+		grants      []tool.GrantTools
+		named       []tool.GrantTools
+		says, never string
+	}{
+		{"each on a rule", "[" + messages + "," + folders + "," + day + "]", []tool.GrantTools{mail, events}, []tool.GrantTools{mail, events}, `approval {draft: "drf_1"}`, "doesn't connect"},
+		{"one on none, beside another app", "[" + messages + "," + day + "]", []tool.GrantTools{mail, events}, []tool.GrantTools{events}, "This draft doesn't connect grt_aaaa1 Mail (list_folders_aaaa)", "Not ready"},
+		{"the taf's own on none", "[" + day + "]", []tool.GrantTools{own}, []tool.GrantTools{own}, `approval {draft: "drf_1"}`, "doesn't connect"},
+		{"one on none, and no other app", "[" + messages + "]", []tool.GrantTools{mail}, nil, `approval {grant: "grt_aaaa1", draft: "drf_1"}`, "doesn't connect"},
 	} {
-		tl, sent := kiffSays(t, lists{all: grants}, 201, taken)
+		tl, sent := kiffSays(t, lists{all: tc.grants}, 201, taken)
 		r, err := tl.Call(chat("rules-1", tc.rules), json.RawMessage(submitNotice))
 		if err != nil || r.IsError || len(*sent) == 0 {
-			t.Fatalf("%s: %+v %v", name, r, err)
+			t.Fatalf("%s: %+v %v", tc.name, r, err)
 		}
-		if said := strings.Contains(r.Text, "This draft doesn't connect grt_aaaa1 Mail"); said != (tc.tools == "") {
-			t.Errorf("%s: the model read %s", name, r.Text)
-		}
-		var got []map[string]json.RawMessage
-		if err := json.Unmarshal((*sent)[len(*sent)-1]["connections"], &got); err != nil {
-			t.Fatal(name, err)
-		}
-		if tc.tools == "" {
-			if len(got) != 1 || string(got[0]["grant"]) != `"grt_cccc1"` {
-				t.Errorf("%s: KIFF got %s", name, (*sent)[0]["connections"])
+		var got []json.RawMessage
+		if raw := (*sent)[len(*sent)-1]["connections"]; raw != nil {
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(tc.name, err)
 			}
-			continue
 		}
-		if len(got) != 2 || string(got[0]["tools"]) != tc.tools || string(got[0]["digest"]) != `"d1"` || string(got[0]["app"]) != `"Mail"` || string(got[1]["tools"]) != `["list_events_cccc"]` {
-			t.Errorf("%s: KIFF got %s", name, (*sent)[len(*sent)-1]["connections"])
+		if !slices.EqualFunc(got, tc.named, func(raw json.RawMessage, g tool.GrantTools) bool { return string(raw) == string(g.Connection) }) {
+			t.Errorf("%s: KIFF got %s", tc.name, got)
+		}
+		if !strings.Contains(r.Text, tc.says) || strings.Contains(r.Text, tc.never) {
+			t.Errorf("%s: want %q and never %q in: %s", tc.name, tc.says, tc.never, r.Text)
 		}
 	}
 }

@@ -664,8 +664,9 @@ type waiting struct {
 
 // connections are the taf's connections its draft's one approval connects too: each that waits only for that, as planque
 // names it. Coach writes none of it. KIFF says first whether the draft is a new taf's (connectsNewTaf), and only then
-// refuses one that holds a tool no Card names, so nothing is refused here: a change to a taf at work connects nothing. Where the
-// agent looks with every tool of one, the draft names those its Cards are for (looksNamed).
+// refuses one that holds a tool no Card names, so nothing is refused here: a change to a taf at work connects nothing. One that
+// the agent looks with alone (allLooks) is named only where each of its tools is on a Card: a look can't be left out of planque's
+// request, so the draft goes without that connection, which has an approval of its own.
 func (t *Tool) connections(ctx context.Context, agent string, covered map[string]bool) (w waiting) {
 	l, ok := t.granted.(grantLister)
 	if !ok {
@@ -676,7 +677,7 @@ func (t *Tool) connections(ctx context.Context, agent string, covered map[string
 		w.left = "\nThe taf's connections couldn't be read from planque, so this draft connects none of them. Submit it again in a moment."
 		return w
 	}
-	var unread, unasked []string
+	var unread, apart []string
 	for _, g := range grants {
 		var c struct {
 			Tools []string `json:"tools"`
@@ -688,22 +689,15 @@ func (t *Tool) connections(ctx context.Context, agent string, covered map[string
 			unread = append(unread, strings.TrimSpace(g.ID+" "+g.Vendor))
 			continue
 		}
-		if names, all := looksNamed(g, c.Tools, covered); all {
-			if len(names) == 0 {
-				unasked = append(unasked, strings.TrimSpace(g.ID+" "+g.Vendor))
-				continue
-			}
-			var whole map[string]json.RawMessage
-			_ = json.Unmarshal(g.Connection, &whole) // it was read just above
-			whole["tools"], _ = json.Marshal(names)
-			g.Connection, _ = json.Marshal(whole)
-			c.Tools = names
-		}
 		var bare []string
 		for _, name := range c.Tools {
 			if !covered[name] {
 				bare = append(bare, name)
 			}
+		}
+		if len(bare) > 0 && allLooks(g, c.Tools) {
+			apart = append(apart, strings.TrimSpace(g.ID+" "+g.Vendor)+" ("+strings.Join(bare, ", ")+")")
+			continue
 		}
 		if len(bare) > 0 {
 			w.bare += fmt.Sprintf(" %s would connect %s too, and no Card names %s. The owner reads and approves the job's connections with its Cards: "+
@@ -711,8 +705,8 @@ func (t *Tool) connections(ctx context.Context, agent string, covered map[string
 		}
 		w.named = append(w.named, g.Connection)
 	}
-	if len(unasked) > 0 {
-		w.left = "\nThis draft doesn't connect " + strings.Join(unasked, ", ") + ": none of its tools is in the draft. If the job needs one, put it there, and submit it again."
+	if len(apart) > 0 && len(w.named) > 0 { // with no other app, what follows the draft says that one's own approval
+		w.left = "\nThis draft doesn't connect " + strings.Join(apart, ", ") + ": beside it, in brackets, is what no rule or Card names. If the job needs this app, name each of those too, and submit again: one approval then connects it with the others."
 	}
 	if len(unread) > 0 {
 		w.left += "\nThis draft doesn't connect " + strings.Join(unread, ", ") + ": what planque says of it can't be read. Submit it again in a moment, and if it stays so, say that this app can't be connected now."
@@ -720,18 +714,12 @@ func (t *Tool) connections(ctx context.Context, agent string, covered map[string
 	return w
 }
 
-// looksNamed are the names of a connection's tools that a draft is for (covered), in their order; all says that the agent looks with
-// every one of them. The others are its own then, and the taf doesn't get them: planque connects it by those that are named.
-func looksNamed(g tool.GrantTools, names []string, covered map[string]bool) (named []string, all bool) {
-	for _, name := range names {
-		if !slices.ContainsFunc(g.Tools, func(tl tool.GrantTool) bool { return tl.Look && tl.Name == name }) {
-			return nil, false
-		}
-		if covered[name] {
-			named = append(named, name)
-		}
-	}
-	return named, true
+// allLooks says whether the agent looks with each of names, tools of g. Then planque says them all of the connection, since it can't
+// tell which of them the taf needs.
+func allLooks(g tool.GrantTools, names []string) bool {
+	return !slices.ContainsFunc(names, func(name string) bool {
+		return !slices.ContainsFunc(g.Tools, func(tl tool.GrantTool) bool { return tl.Look && tl.Name == name })
+	})
 }
 
 // actionsOn is every tool a draft's Cards grant.
