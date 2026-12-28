@@ -46,13 +46,7 @@ func (s *Server) listVersions(ctx context.Context, c Caller, r *http.Request) (i
 	if err != nil {
 		return 0, nil, err
 	}
-	if vs == nil {
-		vs = []registry.Version{}
-	}
-	for i := range vs {
-		vs[i] = vs[i].Author()
-	}
-	out := map[string]any{"versions": vs}
+	out := map[string]any{"versions": viewVersions(vs)}
 	sw, on, err := registry.SwitchUnderWay(ctx, s.Agents, c.Tenant, r.PathValue("id"), s.now())
 	if err != nil {
 		return 0, nil, err
@@ -61,6 +55,16 @@ func (s *Server) listVersions(ctx context.Context, c Caller, r *http.Request) (i
 		out["switching"] = sw
 	}
 	return http.StatusOK, out, nil
+}
+
+// viewVersions is an agent's versions as the API answers them, each with whose
+// it is, and an empty list for none.
+func viewVersions(vs []registry.Version) []registry.Version {
+	out := make([]registry.Version, 0, len(vs))
+	for _, v := range vs {
+		out = append(out, v.Author())
+	}
+	return out
 }
 
 // putVersion stores the agent's next version, checked as PUT /agents/{id}

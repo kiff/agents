@@ -458,8 +458,9 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   a bot told a writer "done" while the refund it spoke of was refused. With
   the setting on, such a run keeps each call that reaches a person until it
   ends (`agent.keeps`), and the model reads that it wasn't sent
-  (`agent.KeptText`). Its result event, recorded and streamed, says `kept`
-  beside `not_made`, so a caller shows it as kept, not as refused back. What's kept is decided by what the call does, as KIFF
+  (`agent.KeptText`), and that its Card decides at the end whether it goes or
+  waits for the owner: the run can't see which. Its result event, recorded and streamed, says `kept`
+  beside `not_made`, so a caller shows it as kept, not as refused back. In the run's messages it has the state `kept`, so a run that goes on knows it by that and not by its words. What's kept is decided by what the call does, as KIFF
   classes it, never by a list of apps: a gateway tool KIFF lists
   (`_meta["dev.kiff/class"]`, from its record of the approved connection
   tool) as `irreversible` or `delete`, or with a class this runtime doesn't
@@ -609,9 +610,11 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   ref of the field it fills, in the call's `_meta` as `dev.kiff/provenance` (`kiff.MetaProvenance`), beside the
   arguments, never in them. So does each value a browser open's address carries in its query (planque's
   `browse_open`, its `url`), decoded as the site reads it (`+` a space), by `query:` and the parameter's name
-  (`agent.QueryMark`, `query:q`), and each non-empty segment of its path, decoded (a `+` stays a plus), by `path:`
+  (`agent.QueryMark`, `query:q`); what stands after a `#`, read the same way, by `fragment:` (`agent.FragmentMark`), since
+  no request carries it and the page's own script reads it; and each non-empty segment of its path, decoded (a `+` stays a plus), by `path:`
   and the segment's 0-based index (`agent.PathMark`; `48213771` in `/u/48213771/orders` is `path:1`); an empty
-  value isn't marked. A query or path value is matched against the results in view but a browser's page read with
+  value isn't marked. After a `?` or a `#`, a part with no `=` is a value of its own, one that doesn't decode is judged as
+  it's written, and a parameter's name counts where it holds a digit or an "@": each under `query:` or `fragment:` alone. A query or path value is matched against the results in view but a browser's page read with
   no session of the person's: planque marks each browser result with the session it read its page with, in the
   result's `_meta` as `dev.kiff/read` (`{"session": "person"}` or `"none"`, `kiff.MetaRead`), which KIFF's
   gateway client reads from the answer's `_meta` only (`tool.Result.ReadSession`) and the run keeps on the
@@ -620,7 +623,12 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   public words, which its own address carries back. A page with no mark (read before planque marked it), any
   other word, and any tool's result but a browser's, whatever it carries, count: the careful side. A query or
   path value is found whole in a result only at 4 runes or more: a site's own `page=2`, echoed from its page, is
-  no record (`agent.recordsIn`). A fill's value is matched against every result in view, as before. The names
+  no record (`agent.recordsIn`). A path word with neither a digit nor an "@" that stands on a page read with their
+  session is no record on that page's own site, and stays one on any other: a shop's own `/order` opens on the shop. An
+  address that stands whole as a link on a page that an open or an act answered, and stays on that page's scheme, host and
+  port, is the site's own: none of its values is a record there, a number or one after "?" among them, and changed anywhere, a `#` added
+  among them, it's judged as any address (`agent.siteLinks`). The site is the page's own address, in each form planque answers one (`agent.pageHost`; kept answers of both browsers in
+  `agent/testdata/pages`). A fill's value is matched against every result in view, as before. The names
   are those of kiff/tafs `vectors/protect-categories.json`:
   - `request`: the whole value is in the person's own words in this run, on token edges (case, runs of white
     space and Unicode's composed form aside; "dune" isn't in "dunes");
@@ -826,10 +834,33 @@ A run never ends on nothing because it kept reading: a taf's, a chat's or Coach'
 
 At its turn limit too, a run that stopped on its tool results gets one turn
 with no tool use to say what came of it (`CapNudge`). A run that came back
-from a pause already at its cost cap has nothing held back, and stops. What
-stays `CloseInText`'s alone is the quiet end: a run that ends on its tool
-results under its caps, with nothing said, is nudged to say so only when it
-closes in text (Coach); a taf's quiet scheduled run stays quiet.
+from a pause already at its cost cap has nothing held back, and stops.
+
+## A run that somebody waits for ends in words
+
+A person waits for a run when they asked for it, or once they answered what it
+was paused on: a schedule's run whose send its owner approved is waited for
+from then on (`agent/owed.go`).
+
+- **A turn with nothing in it isn't such a run's end.** When a turn that read
+  tool results has no words and no call, and nothing the run said or showed
+  since its last call to an app can be its answer, it's asked once more
+  (`CloseNudge`), with its tools offered: go on if the job isn't done, or say
+  what came of it. If it goes on and falls silent again, it's asked again; its
+  turn and cost caps still end it. Words written before an app's answer, or
+  beside the call for it, are no answer: they can't say what came of it. Words
+  or a card that came after it, with a last note of the run's own, are.
+- **Silent twice, with nothing done, it's never answered.** The run fails
+  (`agent.ErrNothingSaid`, stored as `ERROR`), so its person hears so and may
+  ask again, since its record shows that it did nothing. One that acted, or
+  whose person said no to its call, ends as `answered`: its record says what it
+  came to. An answer given before a kept call stands.
+- **A run nobody waits for stays quiet:** a schedule's check that found
+  nothing, a door's mail that needs no answer. With `CloseInText` (Coach) every
+  run is asked.
+- **What a run did (`done`, `sent`) is what acted.** A look its owner approved,
+  or a card they answered, isn't among it.
+- The log's `run ended` line has `said`: whether the run ended in words.
 
 ## When a call's outcome comes later
 
@@ -917,7 +948,10 @@ balance, and `Start` asks it before each run (`runner.Runner.Allowance`).
   pack lets the next run start at once. For up to a minute after the balance
   is used, a run can still start. That, and runs already going, are the only
   ways past it.
-- **KIFF not answering** fails the start, as any KIFF outage does: the API
+- **KIFF refusing the agent's key** (401 or 403) is an answer: the start is refused with 409
+  `key_refused`, and a schedule's firing ends as `failed_unworked` with `reason: key_refused`
+  (schedules.md). It isn't tried again, and it counts toward the schedule's failing.
+- **KIFF not answering** (no answer, a 429, a 5xx) fails the start, as any KIFF outage does: the API
   answers 502 (`kiff_unanswered`), and a firing is tried again by the
   scheduler. A 404 is no exception: KIFF's route is live, so a 404 is a fault
   and fails the start, never a run let through unchecked.
@@ -1266,6 +1300,33 @@ for in the page's 200 newest, `server.ActiveScanned`). An account with no more t
 runs are. Another tenant's runs are never in it. A run paused before this list
 existed is only in the operators' list until it leaves PAUSED: read it there,
 or wait it out, rather than counting on this route for it.
+
+`GET /overview?agents=a,b&runs=20&firings=20&as=service` answers in one ask
+what a list of agents is drawn from, for 1 to 50 of the caller tenant's agents
+(`server.OverviewAgents`), in the order asked. Each entry of `agents` has:
+
+| Field | Says what this route says alone |
+|---|---|
+| `runs` | `GET /agents/{id}/runs`, the last `runs` of them (1 to 100, 20 by default) |
+| `versions`, `switching` | `GET /agents/{id}/versions` |
+| `trial` | `GET /agents/{id}/trial`; left out where none is open |
+| `halt` | `GET /agents/{id}/halt` |
+| `schedule` | `GET /schedules/{id}` of the schedule with the agent's ID; left out where there's no such schedule |
+| `firings` | `GET /schedules/{id}/firings` of that one, the last `firings` of them (1 to 100, 20 by default); left out where there's no such schedule |
+| `last_job` | the newest run of `GET /schedules/{id}/runs` that came to a session, or the newest of all where none did; only where `runs` is full and holds none of the schedule's, so a busy chat doesn't hide what came of its job. `unread` too where `runs` hold none and the schedules couldn't be read |
+| `unread` | the parts above that couldn't be read: each is left out, and never told as none |
+
+- A name that is no agent of the tenant isn't in the answer.
+- An answer stops at 4 MB, and `rest` names the agents left: ask again for
+  those until none comes back. The first agent asked for is always answered.
+- It's the service's alone (`as=service`), since every run is in it, whoever
+  asked for it.
+- The trials, the halts, the switches and the schedules are each read once for
+  the tenant; the runs, the versions and the firings once for each agent, 40
+  reads at a time (`server.OverviewReads`). `last_job` is one read more, for the
+  agents that need it.
+- A read that isn't in after 5 seconds (`server.OverviewTime`) is `unread`, and
+  the rest is answered.
 
 ## Storage (DynamoDB)
 

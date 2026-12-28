@@ -567,10 +567,10 @@ func (a Agent) recordNote(r run.Run, held []ToolResultBody) string {
 	return RecordNote + "\n" + strings.Join(lines, "\n")
 }
 
-// keptResult is a call's result as the run's messages keep it: one that was set
-// aside (Agent.setAside) is told by its own words.
+// keptResult is a call's result as the run's messages keep it. One kept for the run's end says so by its state; a run that waits
+// since before it did has the words alone (keptOpens). One that was set aside (Agent.setAside) is told by its own words.
 func keptResult(b model.Block) ToolResultBody {
-	kept := !b.IsError && b.Result == KeptText
+	kept := b.State == tool.StateKept || !b.IsError && strings.HasPrefix(b.Result, keptOpens)
 	aside := b.IsError && (b.Result == OneAtATime || b.Result == AfterPageBudget || stoppedText(b.Result))
 	return ToolResultBody{CallID: b.CallID, Result: tool.Result{Text: b.Result, IsError: b.IsError}, NotMade: kept || aside, Kept: kept}
 }
