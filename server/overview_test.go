@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,7 @@ func overviewFixture(t *testing.T) *runFixture {
 		}
 		if err := errors.Join(
 			f.agents.OpenTrial(ctx, registry.Trial{Tenant: tenant, Agent: id, ID: "tr_" + tenant, N: 2, Started: now, Used: now}),
-			f.schedSvc.Store.Put(ctx, schedule.Schedule{Tenant: tenant, ID: id, Agent: id, Cron: "0 9 * * *"}),
+			f.schedSvc.Store.Put(ctx, schedule.Schedule{Tenant: tenant, ID: id, Agent: id, Cron: "0 9 * * *", Enabled: true}),
 			history.Add(ctx, tenant, id, schedule.Fired{Due: now, At: now, Outcome: schedule.FiredRun, Run: "run_" + tenant}),
 			history.Add(ctx, tenant, id, schedule.Fired{Due: now.Add(time.Hour), At: now, Outcome: schedule.FiredMissed}),
 		); err != nil {
@@ -116,9 +117,12 @@ func TestAnOverviewSaysWhatEachRouteSaysAlone(t *testing.T) {
 	if want := alone("payouts", "/schedules/payouts/firings")["firings"]; len(want.([]any)) != 2 || !reflect.DeepEqual(full["firings"], want) {
 		t.Fatalf("firings %v, alone %v", full["firings"], want)
 	}
+	if want := alone("payouts", "/schedules/payouts"); want["next"] == nil || !reflect.DeepEqual(full["schedule"], any(want)) {
+		t.Fatalf("schedule %v, alone %v", full["schedule"], want)
+	}
 	// No run is an empty list; no trial and no schedule are nothing at all.
 	quiet := by["quiet"]
-	if quiet["runs"] == nil || quiet["trial"] != nil || quiet["switching"] != nil || quiet["firings"] != nil {
+	if quiet["runs"] == nil || quiet["trial"] != nil || quiet["switching"] != nil || quiet["schedule"] != nil || quiet["firings"] != nil {
 		t.Fatalf("quiet: %v", quiet)
 	}
 	if strings.Contains(fmt.Sprint(body), "t2") {
@@ -222,17 +226,17 @@ func TestAnOverviewNamesWhatItCouldntRead(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		breaks func(*runFixture)
-		part   string
+		parts  []string
 		// quietToo: the read was for both agents.
 		quietToo bool
 	}{
-		"trials":     {agents("trial"), "trial", true},
-		"halts":      {agents("halt"), "halt", true},
-		"switches":   {agents("switching"), "versions", true},
-		"versions":   {agents("versions"), "versions", true},
-		"one's runs": {func(f *runFixture) { f.server.Runs = deafRuns{f.runs, "payouts"} }, "runs", false},
-		"schedules":  {func(f *runFixture) { f.schedSvc.Store = deafSchedules{f.schedSvc.Store} }, "firings", true},
-		"firings":    {func(f *runFixture) { f.schedSvc.History = deafHistory{} }, "firings", false},
+		"trials":     {agents("trial"), []string{"trial"}, true},
+		"halts":      {agents("halt"), []string{"halt"}, true},
+		"switches":   {agents("switching"), []string{"versions"}, true},
+		"versions":   {agents("versions"), []string{"versions"}, true},
+		"one's runs": {func(f *runFixture) { f.server.Runs = deafRuns{f.runs, "payouts"} }, []string{"runs"}, false},
+		"schedules":  {func(f *runFixture) { f.schedSvc.Store = deafSchedules{f.schedSvc.Store} }, []string{"firings", "schedule"}, true},
+		"firings":    {func(f *runFixture) { f.schedSvc.History = deafHistory{} }, []string{"firings"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := overviewFixture(t)
@@ -241,12 +245,12 @@ func TestAnOverviewNamesWhatItCouldntRead(t *testing.T) {
 			code, body := f.do("t1", "GET", "/overview?as=service&agents=quiet,payouts", nil)
 			f.want(200, code, body, "overview")
 			_, by := overviewOf(t, body)
-			if !reflect.DeepEqual(by["payouts"]["unread"], []any{c.part}) || by["payouts"][c.part] != nil {
-				t.Fatalf("payouts: unread %v, and %s is %v", by["payouts"]["unread"], c.part, by["payouts"][c.part])
+			if want := fmt.Sprint(c.parts); fmt.Sprint(by["payouts"]["unread"]) != want {
+				t.Fatalf("payouts: unread %v, want %s", by["payouts"]["unread"], want)
 			}
-			for _, part := range []string{"runs", "versions", "trial", "halt", "firings"} {
-				if part != c.part && by["payouts"][part] == nil {
-					t.Fatalf("%s went with %s: %v", part, c.part, by["payouts"])
+			for _, part := range []string{"runs", "versions", "trial", "halt", "schedule", "firings"} {
+				if slices.Contains(c.parts, part) != (by["payouts"][part] == nil) {
+					t.Fatalf("%s, with %v unread: %v", part, c.parts, by["payouts"])
 				}
 			}
 			if (by["quiet"]["unread"] != nil) != c.quietToo {

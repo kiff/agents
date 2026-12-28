@@ -32,6 +32,7 @@ const (
 	partVersions = "versions"
 	partTrial    = "trial"
 	partHalt     = "halt"
+	partSchedule = "schedule"
 	partFirings  = "firings"
 )
 
@@ -47,13 +48,15 @@ type overviewView struct {
 	Switching *registry.Switching `json:"switching,omitempty"`
 	Trial     *trialView          `json:"trial,omitempty"`
 	Halt      *haltView           `json:"halt,omitempty"`
-	Firings   []schedule.Fired    `json:"firings,omitzero"`
-	Unread    []string            `json:"unread,omitempty"`
+	// Schedule is the one with the agent's ID, and Firings its last ones.
+	Schedule *scheduleView    `json:"schedule,omitempty"`
+	Firings  []schedule.Fired `json:"firings,omitzero"`
+	Unread   []string         `json:"unread,omitempty"`
 }
 
 // overview answers in one ask what a list of agents is drawn from: for each
-// agent named, its last runs, its versions, its open trial, whether it's halted
-// and its schedule's last firings. What the tenant keeps in one place is read
+// agent named, its last runs, its versions, its open trial, whether it's halted,
+// its schedule and that one's last firings. What the tenant keeps in one place is read
 // once for all of them, the rest once for each agent, some at a time. It's the
 // service's alone: every run is in it, whoever asked for it.
 //
@@ -212,13 +215,20 @@ func (s *Server) fillOverview(ctx context.Context, tenant string, views []*overv
 		all, failed := s.Schedules.Store.List(ctx, tenant)
 		<-gate
 		if failed != nil {
-			read(partFirings, views, func() (func(), error) { return nil, failed })
+			for _, part := range []string{partSchedule, partFirings} {
+				read(part, views, func() (func(), error) { return nil, failed })
+			}
 			return
 		}
 		for _, v := range views {
-			if !slices.ContainsFunc(all, func(sc schedule.Schedule) bool { return sc.ID == v.Agent }) {
+			i := slices.IndexFunc(all, func(sc schedule.Schedule) bool { return sc.ID == v.Agent })
+			if i < 0 {
 				continue
 			}
+			read(partSchedule, []*overviewView{v}, func() (func(), error) {
+				sv := s.view(all[i])
+				return func() { v.Schedule = &sv }, nil
+			})
 			read(partFirings, []*overviewView{v}, func() (func(), error) {
 				got, err := s.firings(ctx, tenant, v.Agent, firings)
 				return func() { v.Firings = got }, err

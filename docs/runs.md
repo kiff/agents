@@ -1277,7 +1277,8 @@ what a list of agents is drawn from, for 1 to 50 of the caller tenant's agents
 | `versions`, `switching` | `GET /agents/{id}/versions` |
 | `trial` | `GET /agents/{id}/trial`; left out where none is open |
 | `halt` | `GET /agents/{id}/halt` |
-| `firings` | `GET /schedules/{id}/firings` of the schedule with the agent's ID, the last `firings` of them (1 to 100, 20 by default); left out where there's no such schedule |
+| `schedule` | `GET /schedules/{id}` of the schedule with the agent's ID; left out where there's no such schedule |
+| `firings` | `GET /schedules/{id}/firings` of that one, the last `firings` of them (1 to 100, 20 by default); left out where there's no such schedule |
 | `unread` | the parts above that couldn't be read: each is left out, and never told as none |
 
 - A name that is no agent of the tenant isn't in the answer.
