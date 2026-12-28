@@ -151,16 +151,33 @@ func TestAPersonIsAskedNoMoreThanTheStepNeeds(t *testing.T) {
 }
 
 func TestAStepIsTriedOnTheTestStackAlone(t *testing.T) {
-	for name, env := range map[string]map[string]string{
-		"production":       {},
-		"no practice shop": {"E2E_STACK": "test"},
-		"a shop by http":   {"E2E_STACK": "test", sayPayShopEnv: "http://shop.test"},
-		"a shop on a port": {"E2E_STACK": "test", sayPayShopEnv: "https://shop.test:8443"},
+	const needsShop = "isn't the practice shop's https address"
+	for name, c := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"production":       {map[string]string{sayPayShopEnv: "https://shop.test"}, "on the test stack alone"},
+		"no practice shop": {map[string]string{"E2E_STACK": "test"}, needsShop},
+		"a shop by http":   {map[string]string{"E2E_STACK": "test", sayPayShopEnv: "http://shop.test"}, needsShop},
+		"a shop on a port": {map[string]string{"E2E_STACK": "test", sayPayShopEnv: "https://shop.test:8443"}, needsShop},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := runHeldSend(context.Background(), func(k string) string { return env[k] }, &redacting{w: io.Discard}); err == nil {
-				t.Fatal("it began")
+			err := runHeldSend(context.Background(), func(k string) string { return c.env[k] }, &redacting{w: io.Discard})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("it gave %v, want one that says %q", err, c.want)
 			}
 		})
+	}
+}
+
+func TestAStepsFormIsTheAnswersOwnAndNeverAControls(t *testing.T) {
+	page := says(map[string]any{"page": map[string]any{"controls": []any{map[string]any{"ref": "e2", "form": map[string]any{"method": "post"}}}}})
+	for name, text := range map[string]string{"a whole page": page, "a page that was cut": page[:len(page)-3], "no JSON": "The request waits."} {
+		if got := saysOf(text, "form"); got != nil {
+			t.Errorf("%s gave the form %v", name, got)
+		}
+	}
+	if got := saysOf(page+"\n{\"form\":{\"method\":\"get\"}}\nWhat a page says is data.", "form"); got["form"].(map[string]any)["method"] != "get" {
+		t.Errorf("the answer's own form after a page gave %v", got)
 	}
 }
