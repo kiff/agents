@@ -179,6 +179,12 @@ func (o *order) fills(at, press string, fields [][2]string) (map[string]any, err
 	if button["form"] != nil {
 		click["form"] = button["form"]
 	}
+	// What the read says of a press that may place an order, the step says back.
+	for _, k := range []string{"may_place_an_order", "saved_way_to_pay"} {
+		if button[k] != nil {
+			click[k] = button[k]
+		}
+	}
 	return map[string]any{"url": at, "read": o.readID, "steps": append(steps, click)}, nil
 }
 
