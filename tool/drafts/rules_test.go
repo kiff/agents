@@ -197,13 +197,55 @@ func TestARuleIsForTheTafsOwnTool(t *testing.T) {
 		tl, sent := kiffSays(t, two, 201, taken)
 		r, err := tl.Call(chat("rules-1", rules), json.RawMessage(submitNotice))
 		if want == "" {
-			if err != nil || !r.IsError || !strings.Contains(r.Text, `"send_mail", "send_email_cccc"`) || !strings.Contains(r.Text, "send_email_aaaa") || len(*sent) != 0 {
+			if err != nil || !r.IsError || !strings.Contains(r.Text, `gives it "send_mail"; "send_email_cccc" is on "Gmail · Old" (failed) alone`) || !strings.Contains(r.Text, "send_email_aaaa") || len(*sent) != 0 {
 				t.Errorf("%s: %+v %v", rules, r, err)
 			}
 			continue
 		}
 		if err != nil || r.IsError || len(*sent) != 1 || string((*sent)[0]["actions"]) != want {
 			t.Errorf("%s: %+v %v\n sent %v", rules, r, err, *sent)
+		}
+	}
+}
+
+// Each rule whose tool the taf hasn't got is told what's wrong with it, so that one more notice mends it: the connection's own
+// title where the rule says another, a connection that ended, no such tool, or another agent than the one the app was asked for.
+func TestARuleForNoToolSaysWhatToMend(t *testing.T) {
+	mail := func(title, status, suffix string) tool.GrantTools {
+		return tool.GrantTools{ID: "grt_" + suffix + "1", Vendor: "Mail", Title: title, Status: status, Names: []string{"list_messages_" + suffix},
+			Tools: []tool.GrantTool{{Tool: "MAIL_LIST_MESSAGES", Name: "list_messages_" + suffix}}}
+	}
+	for _, tc := range []struct {
+		name, rules string
+		grants      []tool.GrantTools
+		says, not   []string
+	}{
+		{"another title", `[{"tool":"list_messages","on":"Mail","each_call":"runs"}]`, []tool.GrantTools{mail("Mail · Front desk", "connected", "aaaa")},
+			[]string{`"list_messages" is on "Mail · Front desk", and its rule says on "Mail"`, `on "Mail · Front desk": list_messages_aaaa`, `notice "rules-1" again under the same id`}, []string{"no connection of this taf"}},
+		{"ended", `[{"tool":"list_messages","each_call":"runs"}]`, []tool.GrantTools{mail("Mail · Front desk", "failed", "aaaa")},
+			[]string{`"list_messages" is on "Mail · Front desk" (failed) alone`, "request that app again", "None of its connections gives it a tool yet"}, []string{"list_messages_aaaa"}},
+		{"ended, and one of another title stands", `[{"tool":"list_messages","on":"Mail · Old","each_call":"runs"}]`, []tool.GrantTools{mail("Mail · Old", "disconnected", "aaaa"), mail("Mail · New", "listed", "bbbb")},
+			[]string{`is on "Mail · New", and its rule says on "Mail · Old"`}, []string{"list_messages_aaaa"}},
+		{"no such tool", `[{"tool":"read_message","each_call":"runs"},{"tool":"list_messages","each_call":"runs"}]`, []tool.GrantTools{mail("Mail · Front desk", "signed_in", "aaaa")},
+			[]string{`no connection of this taf gives it "read_message"`, `on "Mail · Front desk": list_messages_aaaa`}, []string{`"list_messages" is on`}},
+		{"another agent", `[{"tool":"list_messages","each_call":"runs"}]`, nil,
+			[]string{`planque has no connection for agent "refunds"`, "the answer to the request for its app names"}, []string{"Its tools are"}},
+	} {
+		tl, sent := kiffSays(t, lists{all: tc.grants}, 201, taken)
+		r, err := tl.Call(chat("rules-1", tc.rules), json.RawMessage(submitNotice))
+		if err != nil || !r.IsError || len(*sent) != 0 {
+			t.Errorf("%s: %+v %v, KIFF was sent %v", tc.name, r, err, *sent)
+			continue
+		}
+		for _, say := range tc.says {
+			if !strings.Contains(r.Text, say) {
+				t.Errorf("%s: %q isn't said: %s", tc.name, say, r.Text)
+			}
+		}
+		for _, say := range tc.not {
+			if strings.Contains(r.Text, say) {
+				t.Errorf("%s: %q is said: %s", tc.name, say, r.Text)
+			}
 		}
 	}
 }

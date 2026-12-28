@@ -88,7 +88,7 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	}
 	actions, bare := actionsFor(rules, grants)
 	if len(bare) > 0 {
-		return refuse("no connection of this taf gives it %s. Its tools are %s. Show the notice again with a rule for each tool it has, by planque's name for it, then submit it.", strings.Join(bare, ", "), strings.Join(toolNames(grants), ", "))
+		return refuse("%s", noTool(bare, grants, agent, id))
 	}
 	picks, known := tool.PickedFrom(ctx)
 	typed := tool.Joined(tool.TypedFrom(ctx))
@@ -233,11 +233,11 @@ type action struct {
 // actionsFor pairs each rule with the taf's own tools, by planque's list of its connections, and names the rules that are for
 // none. A connection that's over gives no tool. Each goes by its connection's name, planque's own, so KIFF can say which one to
 // choose; one rule for the same tool of two connections is for both, unless it says on.
-func actionsFor(rules []rule, grants []tool.GrantTools) (out []action, bare []string) {
+func actionsFor(rules []rule, grants []tool.GrantTools) (out []action, bare []rule) {
 	for _, r := range rules {
 		found := false
 		for _, g := range grants {
-			if !knownStatus[g.Status] && !comingStatus[g.Status] || r.On != "" && r.On != g.Title {
+			if !gives(g) || r.On != "" && r.On != g.Title {
 				continue
 			}
 			for _, tl := range g.Tools {
@@ -250,14 +250,57 @@ func actionsFor(rules []rule, grants []tool.GrantTools) (out []action, bare []st
 			}
 		}
 		if !found {
-			name := strconv.Quote(r.Tool)
-			if r.On != "" {
-				name += " on " + strconv.Quote(r.On)
-			}
-			bare = append(bare, name)
+			bare = append(bare, r)
 		}
 	}
 	return out, bare
+}
+
+// gives says whether a connection's tools are the taf's: it's connected, or on its way there.
+func gives(g tool.GrantTools) bool { return knownStatus[g.Status] || comingStatus[g.Status] }
+
+// noTool says of each rule in bare what's wrong with it, in what planque answered: its tool is on a connection of another title,
+// or on one that has ended, or on none. A tool that's there under another title was once refused beside a list that had it, with
+// no word of the title, and every rule written again was refused the same way.
+func noTool(bare []rule, grants []tool.GrantTools, agent, id string) string {
+	var has []string
+	for _, g := range grants {
+		if gives(g) && len(g.Names) > 0 {
+			has = append(has, strconv.Quote(g.Title)+": "+strings.Join(g.Names, ", "))
+		}
+	}
+	if len(grants) == 0 {
+		return fmt.Sprintf("planque has no connection for agent %q, so no rule can be for a tool of one. A taf's agent is the one that the answer to the request for its app names: submit it under that, or request the app first.", agent)
+	}
+	var why []string
+	for _, r := range bare {
+		var live, over []string
+		for _, g := range grants {
+			if !slices.ContainsFunc(g.Tools, func(tl tool.GrantTool) bool { return named(r.Tool, tl, g.ID) }) {
+				continue
+			}
+			if gives(g) {
+				live = append(live, strconv.Quote(g.Title))
+			} else {
+				over = append(over, strconv.Quote(g.Title)+" ("+g.Status+")")
+			}
+		}
+		switch {
+		case len(live) > 0:
+			why = append(why, fmt.Sprintf("%q is on %s, and its rule says on %q: on is the connection's title as it stands here, and is left out where one connection alone has the tool", r.Tool, strings.Join(live, " and "), r.On))
+		case len(over) > 0:
+			why = append(why, fmt.Sprintf("%q is on %s alone, which gives no tool as it is: request that app again, or leave the rule out and tell the owner", r.Tool, strings.Join(over, " and ")))
+		default:
+			why = append(why, fmt.Sprintf("no connection of this taf gives it %q", r.Tool))
+		}
+	}
+	said := strings.Join(why, "; ") + ". "
+	if len(has) > 0 {
+		said += "Its tools are, on " + strings.Join(has, "; on ") + ". "
+	} else {
+		said += "None of its connections gives it a tool yet. "
+	}
+	return said + fmt.Sprintf("Mend each rule named here, show notice %q again under the same id with the others as they stand, then submit it.", id)
 }
 
 // onEach names, for Coach, each rule that says no connection and covers its tool on more than one. KIFF's lines name every one,
@@ -311,17 +354,6 @@ func grantSuffix(id string) string {
 		return ""
 	}
 	return "_" + four[:4]
-}
-
-func toolNames(grants []tool.GrantTools) (out []string) {
-	for _, g := range grants {
-		for _, n := range g.Names {
-			if !slices.Contains(out, n) {
-				out = append(out, n)
-			}
-		}
-	}
-	return out
 }
 
 // stopsPurchase names the rules that ask before every call of a tool beside a purchase that goes by itself, on the connection
