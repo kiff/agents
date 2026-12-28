@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -261,6 +262,61 @@ func RunWaitings(t *testing.T, newStore func(t *testing.T) schedule.Waitings) {
 		all, err := st.List(ctx, 10)
 		if err != nil || len(all) != 1 || all[0].Tenant != "t2" {
 			t.Fatalf("listed %+v, %v", all, err)
+		}
+	})
+}
+
+// RunHelds runs every check against the schedule.Helds stores newStore
+// returns, one per check.
+func RunHelds(t *testing.T, newStore func(t *testing.T) schedule.Helds) {
+	ctx := context.Background()
+	due := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
+	h := func(tenant, id, mark string, d time.Duration) schedule.Held {
+		return schedule.Held{Tenant: tenant, Schedule: id, Due: due.Add(d), Mark: mark}
+	}
+	hold := func(t *testing.T, st schedule.Helds, all ...schedule.Held) {
+		t.Helper()
+		for _, x := range all {
+			if err := st.Hold(ctx, x); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	list := func(t *testing.T, st schedule.Helds, limit int) []schedule.Held {
+		t.Helper()
+		all, err := st.List(ctx, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	t.Run("the longest due first, each firing once", func(t *testing.T) {
+		st := newStore(t)
+		hold(t, st, h("t1", "morning", "a", time.Hour), h("t2", "morning", "b", 0), h("t1", "inbox", "c", time.Minute), h("t2", "morning", "d", 0))
+		want := []schedule.Held{h("t2", "morning", "d", 0), h("t1", "inbox", "c", time.Minute), h("t1", "morning", "a", time.Hour)}
+		if got := list(t, st, 10); !slices.Equal(got, want) {
+			t.Fatalf("held %+v, want %+v", got, want)
+		}
+		if got := list(t, st, 2); !slices.Equal(got, want[:2]) {
+			t.Fatalf("two of them: %+v", got)
+		}
+	})
+	t.Run("one held again since isn't let go", func(t *testing.T) {
+		st := newStore(t)
+		hold(t, st, h("t1", "morning", "a", 0), h("t1", "morning", "b", 0))
+		if err := st.LetGo(ctx, h("t1", "morning", "a", 0)); err != nil {
+			t.Fatal(err)
+		}
+		if got := list(t, st, 10); len(got) != 1 || got[0].Mark != "b" {
+			t.Fatalf("held %+v, want the second", got)
+		}
+		for range 2 { // gone already: no error
+			if err := st.LetGo(ctx, h("t1", "morning", "b", 0)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := list(t, st, 10); len(got) != 0 {
+			t.Fatalf("still held: %+v", got)
 		}
 	})
 }
