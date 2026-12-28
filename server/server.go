@@ -1472,6 +1472,9 @@ func looked(tool, holds string, err error) map[string]any {
 		if ce.Vendor != "" {
 			out["vendor"] = ce.Vendor
 		}
+		if ce.Connection != "" {
+			out["connection"] = ce.Connection
+		}
 	case errors.Is(err, schedule.ErrHalted):
 		out["reason"] = "halted"
 	case errors.Is(err, schedule.ErrNoLook), errors.Is(err, schedule.ErrSwitching):

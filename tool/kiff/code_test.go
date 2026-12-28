@@ -69,3 +69,30 @@ func TestARefusedCallCarriesTheCodeTheGatewayNames(t *testing.T) {
 		}
 	}
 }
+
+// The form goes with the call's result: the app's own no, an answer its connection kept back, and never beside the
+// connection's own code for a call it didn't send.
+func TestARefusedCallSaysWhoSaidNo(t *testing.T) {
+	sent := map[string]any{"state": "forwarded", "sent": "yes", "retry": "none"}
+	kept := map[string]any{"state": "forwarded", "sent": "yes", "retry": "none", "connection_refusal": "waits_for_approval"}
+	no := map[string]any{"refused_by": "app", "status": 403, "code": "ErrorAccessDenied"}
+	held := map[string]any{"refused_by": "connection", "code": "answer_withheld", "sent": true}
+	for name, c := range map[string]struct {
+		isError    bool
+		structured map[string]any
+		call       map[string]any
+		said, code string
+		withheld   bool
+	}{
+		"the app said no":              {true, no, sent, "403 ErrorAccessDenied", "", false},
+		"its answer was kept back":     {true, held, sent, "", "", true},
+		"the connection sent nothing":  {true, map[string]any{"refused_by": "connection", "code": "waits_for_approval", "sent": false}, kept, "", "waits_for_approval", false},
+		"an answer that isn't a no":    {false, no, sent, "", "", false},
+		"an error with nothing beside": {true, nil, sent, "", "", false},
+	} {
+		out := busyCall(t, refusingGateway(t, c.isError, c.structured, c.call), `{"order":"o-1"}`)
+		if out.AppSaid != c.said || out.Code != c.code || out.Withheld != c.withheld {
+			t.Errorf("%s: %+v", name, out)
+		}
+	}
+}
