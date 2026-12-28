@@ -45,6 +45,10 @@ const QueryMark = "query:"
 // segment it marks ("path:1" for 48213771 in /u/48213771/orders).
 const PathMark = "path:"
 
+// FragmentMark is what a browser open's marks of what stands after "#" are keyed by, before the name of the value there
+// ("fragment:order"), or alone for one with no name. No request carries it, and the page's own script reads it.
+const FragmentMark = "fragment:"
+
 // MaxRecords is the most distinct values (resultValues) the tool results in view may hold for a typed value to be told
 // apart from them: past it, every value is FromRecords, never FromRequest. It bounds the check's memory and time
 // in a run, and a run that has read that much asks rather than guess.
@@ -146,11 +150,14 @@ func recordShaped(v string) bool {
 	return strings.ContainsFunc(v, func(c rune) bool { return c == '@' || unicode.IsDigit(c) })
 }
 
-// open is the mark of each value a browser open's address carries in its query, decoded as the site reads it
-// ("+" a space), by QueryMark and the parameter's name, and of each non-empty segment of its path, decoded, by
-// PathMark and the segment's index: nil when it carries none. An empty value types nothing and isn't marked,
-// and neither is a parameter's name; two values of one name carry the stricter mark (strictness). A query
-// that doesn't decode is marked unknown under QueryMark alone, and a segment that doesn't is unknown. Past
+// open is the mark of each value a browser open's address carries: nil when it carries none.
+//   - Its query, decoded as the site reads it ("+" a space), by QueryMark and the parameter's name.
+//   - What stands after "#", read the same way, by FragmentMark: no request carries it, and the page's script reads it.
+//   - Each non-empty segment of its path, decoded, by PathMark and the segment's index. One that doesn't decode is unknown.
+//
+// In the first two, a part with no "=" is a value of its own, one that doesn't decode is judged as it's written and is never
+// the person's words, and a parameter's name counts where it holds a digit or an "@": each under QueryMark or FragmentMark
+// alone. An empty value types nothing and isn't marked. Two values of one name carry the stricter mark (strictness). Past
 // MaxRecords, every value is records, the person's words too, so KIFF asks (records.mark).
 func (r records) open(input json.RawMessage, said []string) map[string]string {
 	var in struct {
@@ -159,7 +166,7 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 	if json.Unmarshal(input, &in) != nil || in.URL == "" {
 		return nil
 	}
-	u, err := url.Parse(in.URL)
+	u, err := url.Parse(strings.TrimSpace(in.URL)) // as planque reads it, which opens nothing that doesn't parse
 	if err != nil {
 		return nil
 	}
@@ -189,23 +196,36 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 		}
 		marks = stricter(marks, key, m)
 	}
-	if u.RawQuery == "" {
-		return marks
+	judge := func(key, v string, said []string, place bool) {
+		m := r.mark(v, said)
+		// A word that only the site's own pages hold names a place on one of them, as a path's word does.
+		if m == FromRecords && !r.over && (linked || place && !recordShaped(v) && r.onSite(v, said, u.Hostname())) {
+			m = FromUnknown
+		}
+		marks = stricter(marks, key, m)
 	}
-	query, err := url.ParseQuery(u.RawQuery)
-	if err != nil {
-		marks = stricter(marks, QueryMark, FromUnknown)
-	}
-	for name, values := range query {
-		for _, v := range values {
-			if v == "" {
+	for key, raw := range map[string]string{QueryMark: u.RawQuery, FragmentMark: u.EscapedFragment()} {
+		for part := range strings.SplitSeq(raw, "&") {
+			if part == "" {
 				continue
 			}
-			m := r.mark(v, said)
-			if m == FromRecords && !r.over && linked {
-				m = FromUnknown
+			before, after, named := strings.Cut(part, "=")
+			name, errName := url.QueryUnescape(before)
+			v, errValue := url.QueryUnescape(after)
+			switch {
+			case errName != nil || errValue != nil || strings.Contains(part, ";"):
+				judge(key, part, nil, false) // sites read it in more than one way
+			case !named:
+				judge(key, name, said, true)
+			default:
+				if recordShaped(name) {
+					judge(key, name, said, true)
+					name = "" // no mark carries what it's about
+				}
+				if v != "" {
+					judge(key+name, v, said, false)
+				}
 			}
-			marks = stricter(marks, QueryMark+name, m)
 		}
 	}
 	return marks
@@ -275,11 +295,12 @@ func sameSite(a, b *url.URL) bool {
 	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
 }
 
-// linked reports whether u stands whole as a link on a page of its own site. One that differs anywhere, but for a fragment,
-// which no site is sent, isn't it.
+// linked reports whether u stands whole as a link on a page of its own site. One that differs anywhere isn't it, but for a
+// link's own fragment left out: another one is a value that the page's script reads.
 func (r records) linked(u *url.URL) bool {
 	return u.User == nil && slices.ContainsFunc(r.links, func(l *url.URL) bool {
-		return sameSite(l, u) && l.EscapedPath() == u.EscapedPath() && l.RawQuery == u.RawQuery
+		return sameSite(l, u) && l.EscapedPath() == u.EscapedPath() && l.RawQuery == u.RawQuery &&
+			(u.Fragment == "" || l.EscapedFragment() == u.EscapedFragment())
 	})
 }
 
