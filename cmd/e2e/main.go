@@ -112,6 +112,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"(disconnect.go), a one-off for a grant an earlier run left. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	appReadsOnly := fs.Bool("app-reads", false, "only this, on the test stack: the reads an app makes for Home and Connect apps, side by side and twice, with nothing written (app_reads.go)")
 	heldSend := fs.Bool("held-send", false, "only this, on the test stack: one approved step on each cart page of the practice shop, with no model, sent once and as it was read")
+	orders := fs.Bool("order", false, "only this, on the test stack: one order at the practice shop through the engine, with written steps in the place of a model, on test money")
 	finishedTafs := fs.Int("finished-tafs", 0, "only this, on the test stack: remove up to this many tafs that KIFF has archived and tafs cloud still lists, as the owner's phone "+
 		"(taf_gone.go). Needs PROOF_KIFF_SESSION, PROOF_PHONE_KEY and E2E_APPROVAL_KEY")
 	finishedGrants := fs.Bool("finished-grants", false, "only this: delete the test account's finished grants (disconnected or failed) with their own records, as the owner's phone "+
@@ -148,6 +149,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	if *heldSend {
 		return runHeldSend(ctx, env, stdout)
+	}
+	if *orders {
+		return runOrder(ctx, env, stdout)
 	}
 	if *finishedTafs > 0 {
 		return runFinishedTafs(ctx, env, *finishedTafs, stdout)
