@@ -1621,6 +1621,9 @@ func (sv *Service) checkFailed(ctx context.Context, s Schedule, f Firing, now ti
 		if vendor != "" {
 			attrs = append(attrs, "vendor", vendor)
 		}
+		if ce := (*CheckError)(nil); errors.As(read, &ce) && ce.Connection != "" {
+			attrs = append(attrs, "connection", ce.Connection)
+		}
 		sv.Log.InfoContext(ctx, "check_failed", attrs...)
 	}
 	if err := sv.failed(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredCheckFailed, Reason: reason, Vendor: vendor}); err != nil {

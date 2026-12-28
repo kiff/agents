@@ -458,7 +458,8 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   a bot told a writer "done" while the refund it spoke of was refused. With
   the setting on, such a run keeps each call that reaches a person until it
   ends (`agent.keeps`), and the model reads that it wasn't sent
-  (`agent.KeptText`). Its result event, recorded and streamed, says `kept`
+  (`agent.KeptText`), and that its Card decides at the end whether it goes or
+  waits for the owner: the run can't see which. Its result event, recorded and streamed, says `kept`
   beside `not_made`, so a caller shows it as kept, not as refused back. What's kept is decided by what the call does, as KIFF
   classes it, never by a list of apps: a gateway tool KIFF lists
   (`_meta["dev.kiff/class"]`, from its record of the approved connection
@@ -837,10 +838,33 @@ A run never ends on nothing because it kept reading: a taf's, a chat's or Coach'
 
 At its turn limit too, a run that stopped on its tool results gets one turn
 with no tool use to say what came of it (`CapNudge`). A run that came back
-from a pause already at its cost cap has nothing held back, and stops. What
-stays `CloseInText`'s alone is the quiet end: a run that ends on its tool
-results under its caps, with nothing said, is nudged to say so only when it
-closes in text (Coach); a taf's quiet scheduled run stays quiet.
+from a pause already at its cost cap has nothing held back, and stops.
+
+## A run that somebody waits for ends in words
+
+A person waits for a run when they asked for it, or once they answered what it
+was paused on: a schedule's run whose send its owner approved is waited for
+from then on (`agent/owed.go`).
+
+- **A turn with nothing in it isn't such a run's end.** When a turn that read
+  tool results has no words and no call, and nothing the run said or showed
+  since its last call to an app can be its answer, it's asked once more
+  (`CloseNudge`), with its tools offered: go on if the job isn't done, or say
+  what came of it. If it goes on and falls silent again, it's asked again; its
+  turn and cost caps still end it. Words written before an app's answer, or
+  beside the call for it, are no answer: they can't say what came of it. Words
+  or a card that came after it, with a last note of the run's own, are.
+- **Silent twice, with nothing done, it's never answered.** The run fails
+  (`agent.ErrNothingSaid`, stored as `ERROR`), so its person hears so and may
+  ask again, since its record shows that it did nothing. One that acted, or
+  whose person said no to its call, ends as `answered`: its record says what it
+  came to. An answer given before a kept call stands.
+- **A run nobody waits for stays quiet:** a schedule's check that found
+  nothing, a door's mail that needs no answer. With `CloseInText` (Coach) every
+  run is asked.
+- **What a run did (`done`, `sent`) is what acted.** A look its owner approved,
+  or a card they answered, isn't among it.
+- The log's `run ended` line has `said`: whether the run ended in words.
 
 ## When a call's outcome comes later
 
