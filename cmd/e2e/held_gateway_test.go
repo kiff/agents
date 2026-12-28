@@ -118,10 +118,10 @@ func TestAPageIsReadForWordsThatStandOnIt(t *testing.T) {
 			var out bytes.Buffer
 			n := 0
 			err := sender{operation: func() string { n++; return "op" }, call: func(_ context.Context, name, _ string, input map[string]any) (tool.Result, error) {
+				if input["url"] != "https://rates.test/" || (input["text"] == true) != (name == "browse_read") {
+					t.Errorf("%s was asked with %v", name, input)
+				}
 				if name == "browse_open" {
-					if input["url"] != "https://rates.test/" {
-						t.Errorf("it opened %v", input["url"])
-					}
 					return tool.Result{Text: says(c.open)}, nil
 				}
 				return tool.Result{Text: says(c.read)}, nil

@@ -354,9 +354,9 @@ func throughGateway(key string, names map[string]string, hc *http.Client) func(c
 func (s sender) reads(ctx context.Context, page, words string, out io.Writer) error {
 	stood := false
 	for _, name := range []string{"browse_open", "browse_read"} {
-		input := map[string]any{}
-		if name == "browse_open" {
-			input["url"] = page
+		input := map[string]any{"url": page}
+		if name == "browse_read" {
+			input["text"] = true // its plain text, where a read gives a tree
 		}
 		r, err := s.call(ctx, name, s.operation(), input)
 		if err != nil {
