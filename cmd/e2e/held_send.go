@@ -30,6 +30,13 @@ import (
 // read as the first. So the run says what each answer held, and which carts the
 // shop's own log has to show, and calls no step right by itself.
 
+// A page that the run opens and reads too, and words that stand on it, seen by
+// whoever starts the run: no site and no figure is written here.
+const (
+	readPageEnv     = "E2E_READ_PAGE"
+	readPageSaysEnv = "E2E_READ_PAGE_SAYS"
+)
+
 // heldSendCase is one step on a page of the practice shop.
 type heldSendCase struct {
 	name, path, qty string
@@ -257,6 +264,18 @@ func runHeldSend(ctx context.Context, env func(string) string, out *redacting) (
 		return fmt.Errorf("-held-send: %s isn't the practice shop's https address", sayPayShopEnv)
 	}
 	out.hide(host, "<shop>")
+	sites := []string{host}
+	page := env(readPageEnv)
+	if page != "" {
+		at, err := url.Parse(page)
+		if err != nil || at.Scheme != "https" || at.Host == "" || at.Port() != "" || at.User != nil {
+			return fmt.Errorf("-held-send: %s isn't a page's https address", readPageEnv)
+		}
+		if strings.TrimSpace(env(readPageSaysEnv)) == "" {
+			return fmt.Errorf("-held-send: %s needs %s, words that stand on it", readPageEnv, readPageSaysEnv)
+		}
+		sites = append(sites, at.Hostname())
+	}
 	t, _, err := weeklyAccount(ctx, out, env, "", sayPin)
 	if err != nil {
 		return err
@@ -284,7 +303,7 @@ func runHeldSend(ctx context.Context, env func(string) string, out *redacting) (
 		return err
 	}
 	out.hide(key, "<key>")
-	grant, names, err := t.browserFor(ctx, key, agent, host)
+	grant, names, err := t.browserFor(ctx, key, agent, sites)
 	if grant != "" {
 		defer func() { err = errors.Join(err, t.phone.Disconnect(context.WithoutCancel(ctx), grant)) }()
 	}
@@ -301,21 +320,63 @@ func runHeldSend(ctx context.Context, env func(string) string, out *redacting) (
 	runGrant, _ := g.Body["grant"].(string)
 	out.hide(runGrant, "<run grant>")
 	ctx = runctx.WithRef(runctx.WithGrant(ctx, runGrant), runctx.Ref{Session: agent, Run: agent + "-1"})
-	gateway := kiff.New("", key, t.hc)
 	n := 0
-	return heldSends(ctx, sender{
-		call: func(ctx context.Context, name, operation string, input map[string]any) (tool.Result, error) {
-			in := maps.Clone(input)
-			in[runctx.OperationArg] = operation
-			raw, err := json.Marshal(in)
-			if err != nil {
-				return tool.Result{}, err
-			}
-			return gateway.Call(ctx, names[name], raw)
-		},
+	s := sender{
+		call:      throughGateway(key, names, t.hc),
 		yes:       func(ctx context.Context, exception string) error { return t.answerHold(ctx, exception, "approve-once") },
 		operation: func() string { n++; return fmt.Sprintf("%s-%d", agent, n) },
-	}, "https://"+host, out)
+	}
+	if page != "" { // first: the shop's last step leaves the browser waiting for its person
+		err = s.reads(ctx, page, env(readPageSaysEnv), out)
+	}
+	return errors.Join(err, heldSends(ctx, s, "https://"+host, out))
+}
+
+// throughGateway makes a sender's calls at KIFF's gateway with an agent's own
+// key, each under its operation's name. names are the tools as KIFF serves them.
+func throughGateway(key string, names map[string]string, hc *http.Client) func(context.Context, string, string, map[string]any) (tool.Result, error) {
+	gateway := kiff.New(kiff.URL, key, hc)
+	return func(ctx context.Context, name, operation string, input map[string]any) (tool.Result, error) {
+		in := maps.Clone(input)
+		in[runctx.OperationArg] = operation
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return tool.Result{}, err
+		}
+		return gateway.Call(ctx, names[name], raw)
+	}
+}
+
+// reads opens page and reads it again, as an agent does, and says whether the
+// words that whoever started the run saw there stand in what came back. It goes
+// wrong where neither holds them, and says how much each held and what each
+// told of a page that may not be whole.
+func (s sender) reads(ctx context.Context, page, words string, out io.Writer) error {
+	stood := false
+	for _, name := range []string{"browse_open", "browse_read"} {
+		input := map[string]any{"url": page}
+		if name == "browse_read" {
+			input["text"] = true // its plain text, where a read gives a tree
+		}
+		r, err := s.call(ctx, name, s.operation(), input)
+		if err != nil {
+			return fmt.Errorf("%s on the page: %w", name, err)
+		}
+		if r.IsError || r.State == tool.StateHeld {
+			return fmt.Errorf("%s gave no page (state %q, code %q)", name, r.State, r.Code)
+		}
+		said := saysOf(r.Text, "page")
+		shown, _ := said["page"].(map[string]any)
+		text, _ := shown["text"].(string)
+		in := strings.Contains(text, words)
+		stood = stood || in
+		fmt.Fprintf(out, "page: %s: %d characters, the words asked for stand in it: %t, still loading: %t, a request of its own not asked: %t\n",
+			name, len([]rune(text)), in, said["loading"] != nil, said["not_asked"] != nil)
+	}
+	if !stood {
+		return errors.New("the words asked for stand in neither answer")
+	}
+	return nil
 }
 
 // agentKey is a new agent of the account's, with no tools yet, and its own key.
@@ -339,13 +400,13 @@ func agentKey(ctx context.Context, api string, k *testaccount.Client, agent stri
 	return key, nil
 }
 
-// browserFor asks for a browser on the shop alone with the agent's own key, and
+// browserFor asks for a browser on these sites alone with the agent's own key, and
 // says yes to it as the account's phone. names are its tools as KIFF serves them.
-func (t *test) browserFor(ctx context.Context, key, agent, shop string) (grant string, names map[string]string, err error) {
+func (t *test) browserFor(ctx context.Context, key, agent string, sites []string) (grant string, names map[string]string, err error) {
 	asks := &client{Base: strings.TrimRight(t.cfg.planque, "/"), HTTP: t.hc,
 		Auth: func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer "+key) }}
 	a, err := asks.Do(ctx, http.MethodPost, t.phone.AccountPath()+"/grants", map[string]any{"kind": "browser", "agent": agent, "tools": []any{},
-		"browser": map[string]any{"sites": []string{shop}, "currency": "EUR"}})
+		"browser": map[string]any{"sites": sites, "currency": "EUR"}})
 	if err != nil || a.Err() != nil {
 		return "", nil, fmt.Errorf("asking for the browser: %v %v", err, a.Err())
 	}
@@ -354,7 +415,7 @@ func (t *test) browserFor(ctx context.Context, key, agent, shop string) (grant s
 	if err != nil {
 		return grant, nil, err
 	}
-	if g.Request.Agent != agent || g.Request.Browser.Driver != "" || !slices.Equal(g.Request.Browser.Sites, []string{shop}) {
+	if g.Request.Agent != agent || g.Request.Browser.Driver != "" || !slices.Equal(slices.Sorted(slices.Values(g.Request.Browser.Sites)), slices.Sorted(slices.Values(sites))) {
 		return grant, nil, errors.New("the browser that waits for a yes isn't the one that was asked for: nothing was approved")
 	}
 	w, err := t.kiff.Do(ctx, http.MethodPost, "/v1/profiles/words", g.Request.Profile)
@@ -385,7 +446,7 @@ func servedAs(tools []testaccount.GrantTool) (map[string]string, error) {
 	for _, tl := range tools {
 		names[tl.Tool] = tl.Name
 	}
-	for _, need := range []string{"browse_open", "browse_act"} {
+	for _, need := range []string{"browse_open", "browse_read", "browse_act"} {
 		if names[need] == "" {
 			return nil, fmt.Errorf("the browser serves no %s", need)
 		}
@@ -400,7 +461,7 @@ func (t *test) asksEachStep(ctx context.Context, agent string, names map[string]
 		"grants":     []any{map[string]any{"action": names["browse_act"], "opens": []any{map[string]any{"class": "irreversible"}}}},
 		"aggregates": []any{map[string]any{"quantity": "count", "limit": 0, "window": "calendar_day"}}}
 	reads := map[string]any{"id": agent + "-reads", "subject": agent, "domain": "gateway", "on_exceed": "owner",
-		"grants": []any{map[string]any{"action": names["browse_open"]}}}
+		"grants": []any{map[string]any{"action": names["browse_open"]}, map[string]any{"action": names["browse_read"]}}}
 	draft := map[string]any{"agent_id": agent, "label": "Held send (e2e)", "cards": []any{card, reads}}
 	p, err := t.kiff.Do(ctx, http.MethodPost, "/v1/me/agent-drafts/preview", draft)
 	if err != nil || p.Err() != nil {

@@ -184,7 +184,10 @@ func (t *Tool) catalog(ctx context.Context, path, only, q, cursor string) (tool.
 			c.Next = at.encode()
 		}
 	}
-	if cursor == "" && only == "" { // the first page alone: the rest is read in the same turn
+	switch {
+	case only != "": // who asks for one by its name may never have read the list
+		c.Choosing, c.Profile = withProfile(c.Tools)
+	case cursor == "": // the first page alone: the rest is read in the same turn
 		c.Choosing, c.Profile = choosing(c.Tools)
 	}
 	incompleteSearch := false
