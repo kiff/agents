@@ -74,6 +74,7 @@ func TestOneDraftMakesOneTaf(t *testing.T) {
 		"another name":                {wholeCard("a1", nine+cleaning), wrote, false, wholeCard("a2", nine+strings.Replace(cleaning, "Cleaning", "Kitchen", 1)), "stands on approval a1 already"},
 		"other instructions, one id":  {wholeCard("a1", nine+cleaning), wrote, false, wholeCard("a1", nine+strings.Replace(cleaning, "the machine", "the kitchen", 1)), "stands on approval a1 already"},
 		"a tool more":                 {wholeCard("a1", nine+cleaning), wrote, false, wholeCard("a2", nine+`"tools":["outlook_query_emails"],`+strings.Replace(cleaning, `"timed"`, `"look":{"none":true},"timed"`, 1)), "stands on approval a1 already"},
+		"another tool, all else same": {wholeCard("a1", nine+`"tools":["outlook_query_emails"],`+strings.Replace(cleaning, `"timed"`, `"look":{"none":true},"timed"`, 1)), wrote, false, wholeCard("a2", nine+`"tools":["outlook_list_folders"],`+strings.Replace(cleaning, `"timed"`, `"look":{"none":true},"timed"`, 1)), "stands on approval a1 already"},
 		"another hand-off":            {wholeCard("a1", nine+cleaning), wrote, false, wholeCard("a2", nine+`"hands_off":["Mail"],`+cleaning), "stands on approval a1 already"},
 		"another first run":           {wholeCard("a1", nine+cleaning), wrote, false, wholeCard("a2", strings.Replace(nine, `"runs":false`, `"runs":true,"suggested":true,"on":"this week's list"`, 1)+cleaning), "stands on approval a1 already"},
 		"the taf left out":            {wholeCard("a1", nine+cleaning), wrote, false, wholeCard("a2", bare), "stands on approval a1 already"},
