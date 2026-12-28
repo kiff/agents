@@ -276,6 +276,9 @@ func TestAPageCutOffInItsCallIsNotReadAndNotCounted(t *testing.T) {
 	if err != nil || out.Stop != agent.Answered || len(m.reqs) != agent.LoopPages+2 {
 		t.Fatalf("%d turns, %+v, %v: want the %d pages, the cut one and the closing one", len(m.reqs), out, err, agent.LoopPages)
 	}
+	if !m.reqs[len(m.reqs)-1].NoToolUse {
+		t.Error("the list's count began again at the page that wasn't read")
+	}
 	told := false
 	for _, msg := range msgs {
 		for _, b := range msg.Blocks {
