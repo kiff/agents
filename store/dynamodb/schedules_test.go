@@ -17,3 +17,8 @@ func TestWaitings(t *testing.T) {
 	db := local(t)
 	scheduletest.RunWaitings(t, func(t *testing.T) schedule.Waitings { return dynamodb.NewWaitings(db, table(t, db)) })
 }
+
+func TestHelds(t *testing.T) {
+	db := local(t)
+	scheduletest.RunHelds(t, func(t *testing.T) schedule.Helds { return dynamodb.NewHelds(db, table(t, db)) })
+}
