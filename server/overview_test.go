@@ -2,12 +2,15 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kiff/agents/registry"
@@ -320,6 +323,46 @@ func TestAnOverviewNamesWhatItCouldntRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// stuckRuns never answers for one agent, as a store that hangs.
+type stuckRuns struct {
+	run.Runs
+	agent string
+}
+
+func (s stuckRuns) List(ctx context.Context, tenant, agent string, limit int) ([]run.Run, error) {
+	if agent != s.agent {
+		return s.Runs.List(ctx, tenant, agent, limit)
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A read that never ends is unread once the ask's time is over, and what was
+// read beside it is answered.
+func TestAnOverviewWaitsForNoReadForEver(t *testing.T) {
+	f := overviewFixture(t)
+	f.server.Runs = stuckRuns{f.runs, "payouts"}
+	// With no socket between them, the test's own clock can pass the time.
+	synctest.Test(t, func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/overview?as=service&agents=quiet,payouts", nil)
+		req.Header.Set("X-Test-Tenant", "t1")
+		rec := httptest.NewRecorder()
+		began := time.Now()
+		f.server.Handler().ServeHTTP(rec, req)
+		if took := time.Since(began); took != server.OverviewTime {
+			t.Fatalf("answered after %s", took)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != 200 {
+			t.Fatalf("%d %s: %v", rec.Code, rec.Body, err)
+		}
+		_, by := overviewOf(t, body)
+		if fmt.Sprint(by["payouts"]["unread"]) != "[runs]" || by["payouts"]["versions"] == nil || by["quiet"]["runs"] == nil {
+			t.Fatalf("payouts %v, quiet %v", by["payouts"], by["quiet"])
+		}
+	})
 }
 
 // An answer that would be too long names the agents it left for the next ask,

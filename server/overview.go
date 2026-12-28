@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kiff/agents/logsafe"
 	"github.com/kiff/agents/registry"
@@ -24,6 +25,9 @@ const (
 	// overviewBytes is where an overview stops: the function's platform sends no
 	// answer over 6 MB. The agents past it are named in the answer's "rest".
 	overviewBytes = 4 << 20
+	// OverviewTime is how long one ask reads. A part that isn't in by then is
+	// unread, so one slow read never holds the others' answers.
+	OverviewTime = 5 * time.Second
 )
 
 // The parts of an agent's overview, as its "unread" names them.
@@ -120,6 +124,10 @@ func (s *Server) overview(ctx context.Context, c Caller, r *http.Request) (int, 
 		}
 		out.Agents = append(out.Agents, b)
 	}
+	if s.Log != nil {
+		// How near its answers come to overviewBytes, by count alone.
+		s.Log.InfoContext(ctx, "overview", "agents", len(out.Agents), "rest", len(out.Rest), "bytes", size)
+	}
 	return http.StatusOK, out, nil
 }
 
@@ -135,8 +143,10 @@ func count(v string, none, most int) (int, error) {
 	return n, err
 }
 
-// fillOverview reads each view's parts, OverviewReads at once.
+// fillOverview reads each view's parts, OverviewReads at once, for OverviewTime.
 func (s *Server) fillOverview(ctx context.Context, tenant string, views []*overviewView, live map[string]registry.Definition, runs, firings int) {
+	ctx, done := context.WithTimeout(ctx, OverviewTime)
+	defer done()
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex

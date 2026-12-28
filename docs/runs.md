@@ -1291,6 +1291,8 @@ what a list of agents is drawn from, for 1 to 50 of the caller tenant's agents
   the tenant; the runs, the versions and the firings once for each agent, 40
   reads at a time (`server.OverviewReads`). `last_job` is one read more, for the
   agents that need it.
+- A read that isn't in after 5 seconds (`server.OverviewTime`) is `unread`, and
+  the rest is answered.
 
 ## Storage (DynamoDB)
 
