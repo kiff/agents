@@ -59,33 +59,45 @@ const (
 	OutcomeNotCame  = "sent; its outcome didn't come in time (the wait for the vendor's event ran out)"
 )
 
-// RecordNote follows a continued run's held calls' results, and is what the
-// run reads last: what it did so far, from its record, so that what it tells
-// the owner comes from there and not from its memory of the chat. It says
-// three things that are so, and nothing about how to answer:
-//   - the run goes on. The call that waited may be a job's first step, a look
-//     the owner was asked about, as well as its last. Told only "tell them what
-//     was done" here, a run reported in place of doing the rest;
-//   - a look made in an earlier message isn't in it. Told to report "from this
-//     record, not from earlier messages", a taf said that the look-up made in
-//     the message before "isn't in this run's record", which its owner reads as
-//     unchecked;
-//   - the owner sees no run and no record.
-//
-// The note never carries CalledMark, which only the runner's lines do.
-const RecordNote = "What this run has done so far, from its record, in order. Calls made in earlier messages aren't in it, and the owner doesn't see it. " +
-	"Your run goes on from here. " +
-	"What you tell the owner was done comes from this record, not from what earlier messages said would be done."
+// RecordNote follows a continued run's held calls' results: what the run did,
+// from its record. The model says what was done from it, never from its
+// memory of the chat. It's for the model: the owner never sees runs or
+// records, and a read of the item in an earlier message (its Called line in
+// the conversation) is the look-up as much as one in this run; the note
+// itself never carries CalledMark, which only the runner's lines do. Told to
+// report "from this record, with its amounts and ids, not from earlier
+// messages", a taf opened with "This run made one call: a €7.00 (700 cents)
+// refund on charge ch_…" and said the look-up made in the message before
+// "isn't in this run's record", which the owner reads as unchecked (Eval
+// 42146041790). Told then "if you mention it, say it was checked earlier", it
+// gave the look-up a sentence of its own ("I had checked the charge earlier
+// in this conversation: …"), which a judge fails as narration. After a hold
+// the owner answered, the check made before asking gets no word, as kiff/tafs'
+// chat rule says (Eval 42176052141, kiff/tafs#560).
+const RecordNote = "What this run did, from its record, call by call, in order. " +
+	"It's for you, not the owner, who never sees runs or records: tell them what was done, in your rules' words, and never what a run or a record holds. " +
+	"Say what was done from this record, not from what earlier messages said would be done. " +
+	"A line that says \"looked up\" is this run reading that item before it asked for anything: it is the look-up your rules ask for, made. " +
+	"So is a read of the same item earlier in this conversation, made in an earlier message. " +
+	"Neither gets a word in your answer: it was made before the owner answered. " +
+	"Never say a step was skipped, or an item went unchecked, that this record or the conversation shows was made."
 
 // EventNote is the record's note for a run whose latest pause only waited for
 // an app's own event (a slow tool's confirmation) and goes on now that it came
-// or its wait ran out. Told of an owner's answer after such an event, a taf
-// said "Your approval was needed before the reply went out" of a reply KIFF
-// allowed with no hold. It speaks only of this wait: a run's requirements are
-// its latest pause's, so an earlier hold the owner approved in the same run
-// stays theirs to mention.
-const EventNote = RecordNote +
-	" The last pause waited only for the app's own confirmation, and what came of it is in the result above: nobody was asked to approve anything for that wait."
+// or its wait ran out. It keeps RecordNote's lines but the one that says the
+// look-ups "were made before the owner answered": told that after the desk's
+// delivery event, a taf said "Your approval was needed before the reply went
+// out" of a reply KIFF allowed with no hold (Eval 48778695211, waits-came). It
+// speaks only of this wait: a run's requirements are its latest pause's, so
+// an earlier hold the owner approved in the same run stays theirs to mention.
+const EventNote = "What this run did, from its record, call by call, in order. " +
+	"It's for you, not the owner, who never sees runs or records: tell them what was done, in your rules' words, and never what a run or a record holds. " +
+	"Say what was done from this record, not from what earlier messages said would be done. " +
+	"A line that says \"looked up\" is this run reading that item before it asked for anything: it is the look-up your rules ask for, made. " +
+	"So is a read of the same item earlier in this conversation, made in an earlier message. " +
+	"Neither gets a word in your answer. " +
+	"Never say a step was skipped, or an item went unchecked, that this record or the conversation shows was made. " +
+	"This last pause waited only for the app's own confirmation, and what came of it is in the result above: nobody was asked anything for this wait, so never say this wait needed or got anyone's approval."
 
 // outcome is what came of a call, from its result. answer is KIFF's answer
 // to its hold, when it was held and has been answered. The result decides:
