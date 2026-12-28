@@ -24,6 +24,11 @@ import (
 // for a browser with an agent's own key, takes one step through KIFF's gateway,
 // answers what KIFF asks as the account's phone, and reads the cart. What comes
 // back is read from a tool's text alone, since that is all an agent gets.
+//
+// An answer says what a page shows, and never how often the shop was asked: a
+// step that says it was handed over may have been sent, and a second cart may
+// read as the first. So the run says what each answer held, and which carts the
+// shop's own log has to show, and calls no step right by itself.
 
 // heldSendCase is one step on a page of the practice shop.
 type heldSendCase struct {
@@ -136,21 +141,22 @@ func withForm(input map[string]any, form any) map[string]any {
 	return out
 }
 
-// one takes one case's step, and says what's wrong with its end, or nil.
-func (s sender) one(ctx context.Context, shop string, c heldSendCase) (yeses int, err error) {
+// one takes one case's step, and says what its answers held, or what's wrong
+// with them.
+func (s sender) one(ctx context.Context, shop string, c heldSendCase) (yeses int, read string, err error) {
 	at := shop + c.path
 	opened, err := s.call(ctx, "browse_open", s.operation(), map[string]any{"url": at})
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if opened.IsError || opened.State == tool.StateHeld {
-		return 0, fmt.Errorf("the page didn't open (state %q, code %q)", opened.State, opened.Code)
+		return 0, "", fmt.Errorf("the page didn't open (state %q, code %q)", opened.State, opened.Code)
 	}
 	out := saysOf(opened.Text, "page")
 	page, _ := out["page"].(map[string]any)
 	qty, add := part(page, "fields", "Quantity"), part(page, "controls", "Add to cart")
 	if qty == nil || add == nil {
-		return 0, errors.New("the page shows no quantity, or no way to add it")
+		return 0, "", errors.New("the page shows no quantity, or no way to add it")
 	}
 	click := map[string]any{"click": add["ref"], "label": "Add to cart", "submits": true}
 	if add["form"] != nil {
@@ -159,32 +165,36 @@ func (s sender) one(ctx context.Context, shop string, c heldSendCase) (yeses int
 	a, err := s.act(ctx, map[string]any{"url": at, "read": out["read"],
 		"steps": []map[string]any{{"fill": qty["ref"], "value": c.qty, "label": "Quantity"}, click}}, c.yeses)
 	if err != nil {
-		return a.yeses, err
+		return a.yeses, "", err
 	}
 	switch holds := inCart(a.end.Text); {
 	case !c.sends && holds != "":
-		return a.yeses, fmt.Errorf("the cart holds %s, and nobody was shown that", holds)
+		return a.yeses, "", fmt.Errorf("the cart holds %s, and nobody was shown that", holds)
 	case !c.sends && saysOf(a.end.Text, "hand") == nil:
-		return a.yeses, fmt.Errorf("it isn't handed to its person (code %q)", a.end.Code)
+		return a.yeses, "", fmt.Errorf("it isn't handed to its person (code %q)", a.end.Code)
 	case !c.sends:
-		return a.yeses, nil
+		return a.yeses, "handed to its person, and its answer holds no cart", nil
 	case holds == "":
-		return a.yeses, fmt.Errorf("nothing is in the cart, and its answer names no form to send back (state %q, code %q)", a.end.State, a.end.Code)
+		return a.yeses, "", fmt.Errorf("nothing is in the cart, and its answer names no form to send back (state %q, code %q)", a.end.State, a.end.Code)
 	case holds != c.qty:
-		return a.yeses, fmt.Errorf("the cart holds %s for %s", holds, c.qty)
+		return a.yeses, "", fmt.Errorf("the cart holds %s for %s", holds, c.qty)
 	}
 	// The same step once more, as a run that was cut off makes it: the first
 	// answer again, or a refusal, and never a second cart or a second question.
 	again, err := s.call(ctx, "browse_act", a.operation, a.input)
 	switch {
 	case err != nil:
-		return a.yeses, fmt.Errorf("the same step again: %w", err)
+		return a.yeses, "", fmt.Errorf("the same step again: %w", err)
 	case again.State == tool.StateHeld:
-		return a.yeses, errors.New("the same step again asks its person again")
+		return a.yeses, "", errors.New("the same step again asks its person again")
 	case inCart(again.Text) != "" && again.Text != a.end.Text:
-		return a.yeses, errors.New("the same step again was sent again")
+		return a.yeses, "", errors.New("the same step again was sent again")
 	}
-	return a.yeses, nil
+	second := "gave no cart"
+	if again.Text == a.end.Text {
+		second = "gave the same answer"
+	}
+	return a.yeses, "its answer holds a cart of " + c.qty + ", and the same step again " + second, nil
 }
 
 // part is a page's field or control of this label.
@@ -210,21 +220,26 @@ func inCart(text string) string {
 	return strings.TrimSpace(n)
 }
 
-// heldSends takes each case, says each one's end, and fails if one isn't right.
+// heldSends takes each case, says what each one's answers held, and fails if
+// one can't be right. It ends with the carts that the shop's log has to show.
 func heldSends(ctx context.Context, s sender, shop string, out io.Writer) error {
 	wrong := 0
 	for _, c := range heldSendCases {
-		yeses, err := s.one(ctx, shop, c)
+		yeses, read, err := s.one(ctx, shop, c)
 		if err != nil {
 			wrong++
 			fmt.Fprintf(out, "not right: %s, %d yeses: %v\n", c.name, yeses, err)
 			continue
 		}
-		end := "nothing sent, handed to its person"
+		fmt.Fprintf(out, "read: %s, %d yeses: %s\n", c.name, yeses, read)
+	}
+	fmt.Fprintln(out, "Not shown by this run: how often the shop was asked. For the minutes of this run its own log has to show these carts sent (POST), in this order, and no other:")
+	for _, c := range heldSendCases {
+		carts := "none"
 		if c.sends {
-			end = "the cart holds " + c.qty + ", and the same step again sent nothing"
+			carts = "one of " + c.qty + ", and none for the same step again"
 		}
-		fmt.Fprintf(out, "right: %s, %d yeses: %s\n", c.name, yeses, end)
+		fmt.Fprintf(out, "  %s: %s\n", c.name, carts)
 	}
 	if wrong > 0 {
 		return fmt.Errorf("%d of %d steps didn't end right", wrong, len(heldSendCases))

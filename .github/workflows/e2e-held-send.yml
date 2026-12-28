@@ -3,8 +3,9 @@ name: E2E a held step (test stack)
 # (cmd/e2e -held-send, held_send.go). It asks for a browser with a new agent's own key, answers what KIFF asks as the
 # account's phone, and takes the agent and its browser away after. The shop is ours, takes no payment here, and keeps nothing.
 #
-# By hand only, and never beside a proof or a sentence. The log is public: it says how each page ended and how many yeses it
-# took, never the shop's address, the account or the agent's name.
+# By hand only, and never beside a proof or a sentence. The log is public: it says what each page's answers held, how many
+# yeses it took and which carts the shop's own log has to show, never the shop's address, the account or the agent's name.
+# The run and the shop's log are the answer together: how often the shop was asked stands in no answer.
 on:
   workflow_dispatch:
 permissions:
