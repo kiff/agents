@@ -686,6 +686,11 @@ func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c sch
 			no.Vendor = schedule.VendorAnswer(res.Text)
 		}
 		no.Err = fmt.Errorf("lambda: %s", readStopped(c.Tool, res.State, no))
+		if res.State == tool.StateFailed || res.State == tool.StateBusy {
+			// KIFF or the connection couldn't take it, so nothing was sent
+			// and nobody said no: that's no fault of the check's.
+			no.Err = unansweredError{no.Err}
+		}
 		return "", no
 	}
 	return res.Text, nil
@@ -709,8 +714,15 @@ func unanswered(err error) error {
 	default:
 		return err
 	}
-	return errors.Join(err, schedule.ErrUnanswered)
+	return unansweredError{err}
 }
+
+// unansweredError is an error that is schedule.ErrUnanswered too, in its own
+// words alone: whoever sets a check reads them.
+type unansweredError struct{ error }
+
+func (e unansweredError) Unwrap() error   { return e.error }
+func (unansweredError) Is(err error) bool { return err == schedule.ErrUnanswered }
 
 // readStopped is why a check has no answer to its read, in words for whoever tells the taf's person: the message goes to Coach
 // as it is, so it never names a state of ours. A read wasn't made only where KIFF or the connection kept it back.

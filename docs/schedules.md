@@ -51,7 +51,8 @@ its time.
     late.
   - `skip` skips every missed firing.
 - **A firing whose run couldn't begin** because a server of ours gave no answer
-  (KIFF, asked whether a run may start; the gateway, asked for a check's read)
+  (KIFF, asked whether a run may start; the gateway, asked for a check's read,
+  or saying that it couldn't send it)
   is held, and the sweep tries it again each minute, for as long as `missed`
   lets a late firing run: under an hour, or 5 minutes with `skip`. Then it was
   missed, and `reason` says why. Of one schedule's held firings the latest
