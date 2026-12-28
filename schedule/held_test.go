@@ -344,3 +344,24 @@ func TestAFiringWhoseKeyKIFFRefusesIsOver(t *testing.T) {
 		})
 	}
 }
+
+// A check whose run KIFF refuses keeps what it found: the cursor stays, so
+// the next firing that runs hands the same items, and the refusal is over.
+func TestACheckWhoseRunKIFFRefusesKeepsItsItems(t *testing.T) {
+	h := newHolding(t, func(s *schedule.Schedule) {
+		s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+	})
+	h.now = heldDue
+	h.sv.Probe = func(context.Context, string, string, schedule.Check) (string, error) {
+		return `{"data":[{"id":"m1","created":110}]}`, nil
+	}
+	h.sv.Start = func(context.Context, schedule.Firing) error { return schedule.ErrRefused }
+	if err := h.sv.Fire(ctx, "t1", "morning", heldDue); err != nil {
+		t.Fatalf("a refused firing is over, and no error: %v", err)
+	}
+	h.want(t, heldDue, schedule.FiredUnworked, schedule.FiredKeyRefused, 0)
+	s, err := h.store.Get(ctx, "t1", "morning")
+	if err != nil || s.AppCheck.Last != "100" || s.Failing == nil || s.Failing.Firings != 1 {
+		t.Fatalf("cursor %q, failing %+v (%v); want the items kept and the firing counted", s.AppCheck.Last, s.Failing, err)
+	}
+}
