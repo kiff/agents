@@ -195,35 +195,19 @@ func TestOnlyARunThatWaitedForEventsAloneIsToldNobodyWasAsked(t *testing.T) {
 	}
 }
 
-// Invariant: the event note keeps every line of the record's note but the owner's, and speaks only of this wait
+// Invariant: the event note is the record's note, and speaks only of this wait
 // Category: honesty
-// Attack: dropping the look-up lines would let a taf say an item went unchecked (Eval 42146041790); a run-wide
-// "nobody was asked" would deny an approval an earlier pause of the same run got
-// Refused: EventNote carries RecordNote's look-up lines, ends the look-up one without the owner, and says nobody was
-// asked "for this wait", never "in this run", and never that the owner didn't approve
-func TestTheEventNoteKeepsTheRecordsLinesAndSpeaksOnlyOfThisWait(t *testing.T) {
-	owner := "Neither gets a word in your answer: it was made before the owner answered."
-	if !strings.Contains(agent.RecordNote, owner) {
-		t.Fatal("RecordNote's owner line moved: this test reads it")
+// Attack: a run-wide "nobody was asked" would deny an approval an earlier pause of the same run got
+// Refused: EventNote holds RecordNote whole, and says that nobody was asked "for that wait", never "in this run"
+func TestTheEventNoteIsTheRecordsAndSpeaksOnlyOfThisWait(t *testing.T) {
+	last, ok := strings.CutPrefix(agent.EventNote, agent.RecordNote)
+	if !ok {
+		t.Fatal("the event note isn't the record's note with a line more")
 	}
-	for _, line := range strings.SplitAfter(agent.RecordNote, ". ") {
-		line = strings.TrimSpace(line)
-		if line == "" || line == owner {
-			continue
-		}
-		if !strings.Contains(agent.EventNote, line) {
-			t.Errorf("the event note drops the record's line %q", line)
-		}
+	if !strings.Contains(last, "nobody was asked to approve anything for that wait.") {
+		t.Errorf("the event note ends %q", last)
 	}
-	if !strings.Contains(agent.EventNote, "Neither gets a word in your answer. ") {
-		t.Error("the event note drops the look-up line's end")
-	}
-	for _, said := range []string{"nobody was asked anything for this wait", "never say this wait needed or got anyone's approval"} {
-		if !strings.Contains(agent.EventNote, said) {
-			t.Errorf("the event note doesn't say %q", said)
-		}
-	}
-	for _, said := range []string{"in this run:", "Never say the owner approved", "before the owner answered"} {
+	for _, said := range []string{"in this run:", "Never say the owner approved"} {
 		if strings.Contains(agent.EventNote, said) {
 			t.Errorf("the event note says %q", said)
 		}

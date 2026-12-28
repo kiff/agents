@@ -13,9 +13,9 @@ import (
 	"github.com/kiff/agents/tool"
 )
 
-// goesOn is the text the model reads last as a run goes on after its owner's answer, and the run's outcome: a job
+// toldAfter is the text the model reads last as a run goes on after its owner's answer, and the run's outcome: a job
 // whose first call, a look, is held and answered so, and whose second makes a page.
-func goesOn(t *testing.T, answer string, res tool.Result) (last string, out agent.Outcome) {
+func toldAfter(t *testing.T, answer string, res tool.Result) (last string, out agent.Outcome) {
 	t.Helper()
 	store := memory.New()
 	rec, err := session.NewRecorder(store, session.DefaultPolicy(30*24*time.Hour))
@@ -42,57 +42,35 @@ func goesOn(t *testing.T, answer string, res tool.Result) (last string, out agen
 	return blocks[len(blocks)-1].Text, out
 }
 
-// A held call may be a job's first step. What the taf reads last after its yes says that the run goes on, before it
-// says how to tell what was done; and the look it was given a yes for isn't named as a check from before the ask.
+// A held call may be a job's first step. What the run reads last after its yes says that it goes on, and the look that it
+// was given a yes for stands there as approved and made.
 func TestARunIsToldThatItGoesOnAfterItsYes(t *testing.T) {
-	last, out := goesOn(t, "approved", tool.Result{Text: `{"notebooks":["Class 5"]}`, State: "allowed"})
-	on, tell := strings.Index(last, "The run goes on from here"), strings.Index(last, "tell them what was done")
-	if on < 0 || tell < on || !strings.Contains(last, "when you're done, tell them") {
-		t.Errorf("after its yes the run reads last: %q", last)
+	last, out := toldAfter(t, "approved", tool.Result{Text: `{"notebooks":["Class 5"]}`, State: "allowed"})
+	if want := agent.RecordNote + "\n- [called] looked up: notes_list {} → " + agent.OutcomeApproved; last != want {
+		t.Errorf("after its yes the run reads last: %q, want %q", last, want)
 	}
-	if !strings.HasSuffix(last, "\n- [called] asked to look up: notes_list {} → "+agent.OutcomeApproved) {
-		t.Errorf("the approved look's line: %q", last)
+	if !strings.Contains(agent.RecordNote, "Your run goes on from here.") {
+		t.Errorf("the note doesn't say that the run goes on: %q", agent.RecordNote)
 	}
 	if out.Text != "The page is made." || out.Stop != agent.Answered {
 		t.Errorf("the run ended %q, %q", out.Stop, out.Text)
 	}
 }
 
-// After a no, going on isn't trying again: the note leaves the refusal's own words in force.
-func TestARunToldNoIsNotSentOn(t *testing.T) {
-	last, _ := goesOn(t, "refused", tool.Result{Text: "Refused.", IsError: true, State: tool.StateRefused})
-	if !strings.Contains(last, "if it has one and nothing above says to wait") {
-		t.Errorf("after a no the run reads last: %q", last)
-	}
-	if !strings.Contains(last, "asked to look up: notes_list {} → ") || strings.Contains(last, "→ done") {
-		t.Errorf("the refused look's line: %q", last)
+// The note says what's so, and orders no answer: "tell them what was done", read last after a yes, ended jobs that had
+// only begun.
+func TestTheRecordsNoteOrdersNoAnswer(t *testing.T) {
+	for _, order := range []string{"tell them", "Say what", "Never say", "a word in your answer", "in your rules' words"} {
+		if strings.Contains(agent.EventNote, order) {
+			t.Errorf("the note says how to answer: %q", order)
+		}
 	}
 }
 
-// A look that nobody was asked about, made before the call that waited, keeps its name: the note's line about it asks
-// for no word on it.
-func TestALookNotAskedAboutKeepsItsName(t *testing.T) {
-	store := memory.New()
-	rec, err := session.NewRecorder(store, session.DefaultPolicy(30*24*time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	look := lookupTool()
-	look.access, look.gateway = tool.Read, true
-	m := &script{replies: []model.Reply{use("c1", "stripe_get", `{"charge":"ch_big"}`), use("c2", "stripe_refund", `{"charge":"ch_big"}`), say("Waiting for you."), say("Refunded ch_big.")}}
-	a := newAgent(m, look, heldRefund())
-	stored, s := paused(t, store, rec, a)
-	r, err := rec.Resume(context.Background(), s, stored.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := agent.Continue(member(), a, r, nil, stored, approved(), nil); err != nil {
-		t.Fatal(err)
-	}
-	msgs := m.reqs[3].Messages
-	blocks := msgs[len(msgs)-1].Blocks
-	last := blocks[len(blocks)-1].Text
-	if !strings.Contains(last, "[called] looked up: stripe_get ") || strings.Contains(last, "asked to look up: ") {
-		t.Errorf("the look before the call that waited: %q", last)
+// After a no the call stands there as the owner's no.
+func TestARunToldNoReadsTheNo(t *testing.T) {
+	last, _ := toldAfter(t, "refused", tool.Result{Text: "Refused.", IsError: true, State: tool.StateRefused})
+	if want := "looked up: notes_list {} → " + agent.OutcomeDeclined; !strings.HasSuffix(last, want) {
+		t.Errorf("after a no the run reads last: %q, want its end %q", last, want)
 	}
 }
