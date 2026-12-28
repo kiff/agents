@@ -82,16 +82,16 @@ func TestARefusedCallSaysWhoSaidNo(t *testing.T) {
 		structured map[string]any
 		call       map[string]any
 		said, code string
-		withheld   bool
+		noAnswer   string
 	}{
-		"the app said no":              {true, no, sent, "403 ErrorAccessDenied", "", false},
-		"its answer was kept back":     {true, held, sent, "", "", true},
-		"the connection sent nothing":  {true, map[string]any{"refused_by": "connection", "code": "waits_for_approval", "sent": false}, kept, "", "waits_for_approval", false},
-		"an answer that isn't a no":    {false, no, sent, "", "", false},
-		"an error with nothing beside": {true, nil, sent, "", "", false},
+		"the app said no":              {true, no, sent, "403 ErrorAccessDenied", "", ""},
+		"its answer was kept back":     {true, held, sent, "", "", "answer_withheld"},
+		"the connection sent nothing":  {true, map[string]any{"refused_by": "connection", "code": "waits_for_approval", "sent": false}, kept, "", "waits_for_approval", ""},
+		"an answer that isn't a no":    {false, no, sent, "", "", ""},
+		"an error with nothing beside": {true, nil, sent, "", "", ""},
 	} {
 		out := busyCall(t, refusingGateway(t, c.isError, c.structured, c.call), `{"order":"o-1"}`)
-		if out.AppSaid != c.said || out.Code != c.code || out.Withheld != c.withheld {
+		if out.AppSaid != c.said || out.Code != c.code || out.NoAnswer != c.noAnswer {
 			t.Errorf("%s: %+v", name, out)
 		}
 	}

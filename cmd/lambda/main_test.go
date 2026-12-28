@@ -459,8 +459,8 @@ func TestProbeTakesAForwardedRead(t *testing.T) {
 	}{
 		{tool.Result{Text: "calendar waits for the owner's approval: it isn't usable yet", IsError: true, State: tool.StateForwarded, Code: "waits_for_approval"}, "waits_for_approval",
 			"the check's read list_disputes wasn't made: the app's connection kept it back (waits_for_approval), and the app was asked nothing"},
-		{tool.Result{Text: "Mail answered, but it couldn't be read", IsError: true, State: tool.StateForwarded, Withheld: true}, "answer_withheld",
-			"the app answered the check's read list_disputes, and its connection couldn't pass the answer on"},
+		{tool.Result{Text: "Mail answered, but it couldn't be read", IsError: true, State: tool.StateForwarded, NoAnswer: "answer_withheld"}, "answer_withheld",
+			"the check's read list_disputes went out, and the app's connection has no answer of the app's to pass on (answer_withheld)"},
 	} {
 		list.res = &c.res
 		_, err := probe(ctx, b, "t1", "disputes", check)

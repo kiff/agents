@@ -681,7 +681,7 @@ func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c sch
 	// counted, so it's no fault of the check's.
 	switch res.NotMade {
 	case tool.NotMadeAsksFirst:
-		return "", &schedule.CheckError{Reason: schedule.ReasonAsksFirst, Err: fmt.Errorf("lambda: %s", readStopped(c.Tool, tool.StateHeld, in, &schedule.CheckError{}))}
+		return "", &schedule.CheckError{Reason: schedule.ReasonAsksFirst, Err: fmt.Errorf("lambda: %s", readStopped(c.Tool, tool.StateHeld, in, false, &schedule.CheckError{}))}
 	case tool.NotMadeCountSpent:
 		return "", &schedule.CheckError{Reason: schedule.ReasonCountSpent, Err: fmt.Errorf("lambda: the check's read %s wasn't made: the number of looks its person set is used up for now", c.Tool)}
 	}
@@ -694,17 +694,17 @@ func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c sch
 		return "", &schedule.CheckError{Reason: schedule.ReasonNotLooked, Err: fmt.Errorf("lambda: the check's read %s wasn't made: the taf waits for its person's Start", c.Tool)}
 	}
 	if res.IsError || (res.State != "" && res.State != tool.StateForwarded) {
-		no := &schedule.CheckError{Reason: schedule.ReasonReadNotMade}
+		no, sent := &schedule.CheckError{Reason: schedule.ReasonReadNotMade}, false
 		switch {
 		case res.ConnectionRefused():
 			no.Connection = res.Code
-		case res.Withheld:
-			no.Connection = answerWithheld
+		case res.NoAnswer != "":
+			no.Connection, sent = res.NoAnswer, true
 		case res.IsError && (res.State == "" || res.State == tool.StateForwarded):
 			// The text is read for a connection that doesn't say it apart.
 			no.App, no.Vendor = true, cmp.Or(res.AppSaid, schedule.VendorAnswer(res.Text))
 		}
-		no.Err = fmt.Errorf("lambda: %s", readStopped(c.Tool, res.State, in, no))
+		no.Err = fmt.Errorf("lambda: %s", readStopped(c.Tool, res.State, in, sent, no))
 		if res.State == tool.StateFailed || res.State == tool.StateBusy {
 			// KIFF or the connection couldn't take it, so nothing was sent
 			// and nobody said no: that's no fault of the check's.
@@ -743,9 +743,6 @@ type unansweredError struct{ error }
 func (e unansweredError) Unwrap() error   { return e.error }
 func (unansweredError) Is(err error) bool { return err == schedule.ErrUnanswered }
 
-// answerWithheld is CheckError.Connection where the app answered and its connection couldn't pass the answer on.
-const answerWithheld = "answer_withheld"
-
 // fieldsOf names a read's arguments, never what's in them, for whoever has to find what the app refused in it.
 func fieldsOf(in json.RawMessage) string {
 	var fields map[string]json.RawMessage
@@ -763,10 +760,10 @@ func fieldsOf(in json.RawMessage) string {
 // readStopped is why a check has no answer to its read, in words for whoever tells the taf's person: the message goes to Coach
 // as it is, so it never names a state of ours. A read wasn't made only where KIFF or the connection kept it back, and the app
 // refused it only where the app itself answered.
-func readStopped(read, state string, in json.RawMessage, no *schedule.CheckError) string {
+func readStopped(read, state string, in json.RawMessage, sent bool, no *schedule.CheckError) string {
 	switch {
-	case no.Connection == answerWithheld:
-		return fmt.Sprintf("the app answered the check's read %s, and its connection couldn't pass the answer on", read)
+	case no.Connection != "" && sent:
+		return fmt.Sprintf("the check's read %s went out, and the app's connection has no answer of the app's to pass on (%s)", read, no.Connection)
 	case no.Connection != "":
 		return fmt.Sprintf("the check's read %s wasn't made: the app's connection kept it back (%s), and the app was asked nothing", read, no.Connection)
 	case no.App && no.Vendor != "":

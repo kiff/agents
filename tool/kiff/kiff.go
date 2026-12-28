@@ -523,7 +523,7 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 		out.Code = code
 	}
 	if res.IsError && out.Code == "" {
-		out.AppSaid, out.Withheld = appSaid(res.Structured)
+		out.AppSaid, out.NoAnswer = appSaid(res.Structured)
 	}
 	// What the call is on: the argument KIFF's Card scopes on, where KIFF
 	// says it is in the call's arguments (never a guess), and only a string.
@@ -1045,24 +1045,23 @@ func busyOf(structured json.RawMessage) int {
 	return sc.RetryAfter
 }
 
-// codeWithheld is planque's code for an answer the app gave and planque couldn't pass on.
-const codeWithheld = "answer_withheld"
-
-// appSaid is what an error's structured content says of how the app answered (Result.AppSaid), and whether the app
-// answered well and its connection kept the answer back (Result.Withheld). planque writes both, in one form for every
-// way it reaches an app. A server of the person's own may write them of itself, so they're told, and decide nothing.
-func appSaid(structured json.RawMessage) (said string, withheld bool) {
+// appSaid is what an error's structured content says of how the app answered (Result.AppSaid), or why its connection has
+// no answer of the app's to pass on (Result.NoAnswer). planque writes both, in one form for every way it reaches an app. A
+// server of the person's own may write them of itself, so they're told, and decide nothing.
+func appSaid(structured json.RawMessage) (said, noAnswer string) {
 	var sc struct {
 		RefusedBy string `json:"refused_by"`
 		Status    int    `json:"status"`
 		Code      string `json:"code"`
 	}
 	if json.Unmarshal(structured, &sc) != nil {
-		return "", false
+		return "", ""
 	}
 	switch sc.RefusedBy {
 	case "connection":
-		return "", sc.Code == codeWithheld
+		if tool.IsCode(sc.Code) {
+			return "", sc.Code
+		}
 	case "app":
 		var parts []string
 		if sc.Status >= 100 && sc.Status <= 599 {
@@ -1071,9 +1070,9 @@ func appSaid(structured json.RawMessage) (said string, withheld bool) {
 		if appCode.MatchString(sc.Code) {
 			parts = append(parts, sc.Code)
 		}
-		return strings.Join(parts, " "), false
+		return strings.Join(parts, " "), ""
 	}
-	return "", false
+	return "", ""
 }
 
 // appCode is the shape of an app's own error code ("FAILED_PRECONDITION", "ErrorAccessDenied", "resource_missing"): one

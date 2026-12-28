@@ -237,7 +237,7 @@ A check's read is asked before it's set, from the same list a firing reads with
   app answers. `refused: true` says the read went out and the app itself answered
   with an error, and `vendor` which, when it gave one, such as `400 FAILED_PRECONDITION`. `connection` is the
   connection's own code where the app refused nothing: the connection sent nothing (`waits_for_approval`,
-  `signed_out`), or couldn't pass the app's answer on (`answer_withheld`).
+  `signed_out`), or has no answer of the app's to pass on (`answer_lost`, `answer_withheld`).
   `holds` says what the answer holds, for whoever set the taf up to hold against its job
   before calling it ready: the names of its fields and each one's kind, such as
   `data[]: amount (number), id (text)`, where a job by date needs a time or a date (`date`
