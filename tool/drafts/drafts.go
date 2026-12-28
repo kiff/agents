@@ -495,7 +495,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil || in.Action != "submit" {
-		return tool.Result{Text: "the input must be {action: submit, agent_id, label, notice}", IsError: true}, nil
+		return tool.Result{Text: "the input must be {action: submit, agent_id, label, notice}", IsError: true, Refused: []string{"input_unread"}}, nil
 	}
 	written := len(in.Cards) > 0 && in.Cards[0] == '['
 	var lacks []string
@@ -509,17 +509,17 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		lacks = append(lacks, "notice, the id of the rules notice the owner was shown")
 	}
 	if len(lacks) > 0 {
-		return tool.Result{Text: "Not submitted: submit needs " + strings.Join(lacks, "; and "), IsError: true}, nil
+		return tool.Result{Text: "Not submitted: submit needs " + strings.Join(lacks, "; and "), IsError: true, Refused: []string{"input_lacks"}}, nil
 	}
 	if in.Notice != "" {
 		if in.NoTools || len(in.Cards) > 0 && string(in.Cards) != "[]" && string(in.Cards) != "null" {
-			return tool.Result{Text: "submit {agent_id, label, notice} makes the draft from the notice's rules: no cards and no no_tools with it", IsError: true}, nil
+			return tool.Result{Text: "submit {agent_id, label, notice} makes the draft from the notice's rules: no cards and no no_tools with it", IsError: true, Refused: []string{"notice_and_cards"}}, nil
 		}
 		return t.fromNotice(ctx, in.AgentID, in.Label, in.Notice)
 	}
 	cards, why := cardsOf(in.Cards)
 	if why != "" {
-		return tool.Result{Text: why, IsError: true}, nil
+		return tool.Result{Text: why, IsError: true, Refused: []string{"cards_unread"}}, nil
 	}
 	// A taf with no app (a door-only taf): an agent with no Card at all, which the owner confirms as it is. Only for
 	// an agent planque holds no grant for, whose taf has no tool to cover: KIFF refuses it for an agent holding Cards.
@@ -542,7 +542,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// A taf with no app has no grant: its item Cards alone go, checked exactly by tafs cloud at Approve.
 		if held, err := t.granted.AgentHolds(ctx, in.AgentID); err == nil && !held && !items {
 			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds no grant for agent %q, so it has no app to call. "+
-				"A taf's draft is for the agent its planque grant names (the grant's agent): submit it again under that id, unchanged otherwise.", in.AgentID), IsError: true}, nil
+				"A taf's draft is for the agent its planque grant names (the grant's agent): submit it again under that id, unchanged otherwise.", in.AgentID), IsError: true, Refused: []string{"agent_no_connection"}}, nil
 		}
 	}
 	delivers := savedAddress(ctx, cards)
@@ -582,7 +582,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 					text += conns.bare
 				}
 			}
-			return tool.Result{Text: text, IsError: true}, nil
+			return tool.Result{Text: text, IsError: true, Refused: kiffsCodes(ke)}, nil
 		}
 		if err != nil {
 			return tool.Result{}, err
@@ -711,22 +711,22 @@ func itThem(n int) string {
 // uncovered; when planque can't say, it isn't submitted.
 func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards []contract.Card) (tool.Result, error) {
 	if len(cards) > 0 {
-		return tool.Result{Text: "Not submitted: no_tools is a draft with no Card, for a taf with no app. Send cards as [], or leave no_tools out to draft Cards.", IsError: true}, nil
+		return tool.Result{Text: "Not submitted: no_tools is a draft with no Card, for a taf with no app. Send cards as [], or leave no_tools out to draft Cards.", IsError: true, Refused: []string{"no_tools_with_cards"}}, nil
 	}
 	if t.granted != nil {
 		held, err := t.granted.AgentHolds(ctx, agentID)
 		if err != nil {
-			return tool.Result{Text: "Not submitted: planque didn't answer whether it holds a grant for this agent; try again.", IsError: true}, nil
+			return tool.Result{Text: "Not submitted: planque didn't answer whether it holds a grant for this agent; try again.", IsError: true, Refused: []string{"connections_unread"}}, nil
 		}
 		if held {
-			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: show the rules notice with a rule for each of that app's tools the job uses, then submit that notice.", agentID), IsError: true}, nil
+			return tool.Result{Text: fmt.Sprintf("Not submitted: planque holds a grant for agent %q, so its taf has an app: show the rules notice with a rule for each of that app's tools the job uses, then submit that notice.", agentID), IsError: true, Refused: []string{"agent_has_connection"}}, nil
 		}
 	}
 	body, _ := json.Marshal(map[string]any{"agent_id": agentID, "label": label, "cards": []any{}, "no_tools": true})
 	d, err := t.svc.Submit(ctx, t.tenant, t.key, body, submitted(ctx, label))
 	var ke *kiffapi.Error
 	if errors.As(err, &ke) {
-		return tool.Result{Text: ke.Error(), IsError: true}, nil
+		return tool.Result{Text: ke.Error(), IsError: true, Refused: kiffsCodes(ke)}, nil
 	}
 	if err != nil {
 		return tool.Result{}, err

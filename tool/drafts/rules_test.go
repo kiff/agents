@@ -163,6 +163,9 @@ func TestRulesInForceAlreadySayTheWayOn(t *testing.T) {
 		if err != nil || !r.IsError || !strings.HasPrefix(r.Text, "KIFF answered 409: these rules are the ones already in force") {
 			t.Fatalf("%s: %+v %v", code, r, err)
 		}
+		if why := strings.Join(r.Refused, " "); why != "kiff_409 "+code {
+			t.Errorf("%s: the log is told %q", code, why)
+		}
 		for _, say := range []string{"for agent refunds", "no approval to show", "improves and no draft", "reuse, name and taf_name"} {
 			if strings.Contains(r.Text, say) != onward {
 				t.Errorf("%s: %q said is %v: %s", code, say, !onward, r.Text)
@@ -187,13 +190,69 @@ func TestARuleIsForTheTafsOwnTool(t *testing.T) {
 		tl, sent := kiffSays(t, two, 201, taken)
 		r, err := tl.Call(chat("rules-1", rules), json.RawMessage(submitNotice))
 		if want == "" {
-			if err != nil || !r.IsError || !strings.Contains(r.Text, `"send_mail", "send_email_cccc"`) || !strings.Contains(r.Text, "send_email_aaaa") || len(*sent) != 0 {
+			if err != nil || !r.IsError || !strings.Contains(r.Text, `gives it "send_mail"; "send_email_cccc" is on "Gmail · Old" (failed) alone`) || !strings.Contains(r.Text, "send_email_aaaa") || len(*sent) != 0 {
 				t.Errorf("%s: %+v %v", rules, r, err)
 			}
 			continue
 		}
 		if err != nil || r.IsError || len(*sent) != 1 || string((*sent)[0]["actions"]) != want {
 			t.Errorf("%s: %+v %v\n sent %v", rules, r, err, *sent)
+		}
+	}
+}
+
+// Each rule whose tool the taf hasn't got is told what's wrong with it, so that one more notice mends it: the connection's own
+// title where the rule says another, a connection that ended, no such tool, or another agent than the one the app was asked for.
+func TestARuleForNoToolSaysWhatToMend(t *testing.T) {
+	mail := func(title, status, suffix string) tool.GrantTools {
+		return tool.GrantTools{ID: "grt_" + suffix + "1", Vendor: "Mail", Title: title, Status: status, Names: []string{"list_messages_" + suffix},
+			Tools: []tool.GrantTool{{Tool: "MAIL_LIST_MESSAGES", Name: "list_messages_" + suffix}}}
+	}
+	for _, tc := range []struct {
+		name, rules string
+		grants      []tool.GrantTools
+		says, not   []string
+		why         string
+	}{
+		{"another title", `[{"tool":"list_messages","on":"Mail","each_call":"runs"}]`, []tool.GrantTools{mail("Mail · Front desk", "connected", "aaaa")},
+			[]string{`"list_messages" is on "Mail · Front desk", and its rule says on "Mail"`, `on "Mail · Front desk": list_messages_aaaa`, `notice "rules-1" again under the same id`}, []string{"no connection of this taf"}, "rule_other_title"},
+		{"ended", `[{"tool":"list_messages","each_call":"runs"}]`, []tool.GrantTools{mail("Mail · Front desk", "failed", "aaaa")},
+			[]string{`"list_messages" is on "Mail · Front desk" (failed) alone`, "request that app again", "None of its connections gives it a tool yet"}, []string{"list_messages_aaaa"}, "rule_connection_over"},
+		{"ended, and one of another title stands", `[{"tool":"list_messages","on":"Mail · Old","each_call":"runs"}]`, []tool.GrantTools{mail("Mail · Old", "disconnected", "aaaa"), mail("Mail · New", "listed", "bbbb")},
+			[]string{`is on "Mail · New", and its rule says on "Mail · Old"`}, []string{"list_messages_aaaa"}, "rule_other_title"},
+		{"no such tool", `[{"tool":"read_message","each_call":"runs"},{"tool":"list_messages","each_call":"runs"}]`, []tool.GrantTools{mail("Mail · Front desk", "signed_in", "aaaa")},
+			[]string{`no connection of this taf gives it "read_message"`, `on "Mail · Front desk": list_messages_aaaa`}, []string{`"list_messages" is on`}, "rule_no_tool"},
+		{"its tools were never chosen", `[{"tool":"list_messages","each_call":"runs"}]`, []tool.GrantTools{{ID: "grt_1", Vendor: "Mail", Title: "Mail · Front desk", Status: "listed"}},
+			[]string{`for "list_messages": "Mail · Front desk" (grant grt_1) is signed in, and its tools aren't chosen`, "tools {grant, tools}", `submit notice "rules-1" again as it stands`}, []string{"Mend each rule", "Its tools are", "None of its connections"}, "rule_tools_not_chosen"},
+		{"nobody has signed in", `[{"tool":"list_messages","each_call":"runs"}]`, []tool.GrantTools{{ID: "grt_1", Vendor: "Mail", Title: "Mail · Front desk", Status: "approved"}},
+			[]string{"waits for its owner to connect it", `submit notice "rules-1" again as it stands`}, []string{"Mend each rule", "Its tools are", "None of its connections", "choose the job's now"}, "rule_tools_not_chosen"},
+		{"its sign-in is over", `[{"tool":"list_messages","each_call":"runs"}]`, []tool.GrantTools{{ID: "grt_1", Vendor: "Mail", Title: "Mail · Front desk", Status: "needs_reconnect"}},
+			[]string{"signs in again before", `submit notice "rules-1" again as it stands`}, []string{"Mend each rule", "Its tools are", "None of its connections"}, "rule_tools_not_chosen"},
+		{"it is being connected", `[{"tool":"list_messages","each_call":"runs"}]`, []tool.GrantTools{{ID: "grt_1", Vendor: "Mail", Title: "Mail · Front desk", Status: "connecting"}},
+			[]string{"is being connected: ask its status", `submit notice "rules-1" again as it stands`}, []string{"Mend each rule", "Its tools are", "None of its connections"}, "rule_tools_not_chosen"},
+		{"one waits, and one is of another title", `[{"tool":"send_mail","each_call":"asks"},{"tool":"list_messages","on":"Mail","each_call":"runs"}]`, []tool.GrantTools{{ID: "grt_1", Vendor: "Mail", Title: "Mail · Front desk", Status: "listed"}, mail("Mail · New", "connected", "bbbb")},
+			[]string{`for "send_mail": "Mail · Front desk" (grant grt_1) is signed in`, `"list_messages" is on "Mail · New"`, "Mend each rule named here"}, []string{"No rule is wrong", `submit notice "rules-1" again as it stands`}, "rule_tools_not_chosen rule_other_title"},
+		{"another agent", `[{"tool":"list_messages","each_call":"runs"}]`, nil,
+			[]string{`planque has no connection for agent "refunds"`, "the answer to the request for its app names"}, []string{"Its tools are"}, "rule_no_connection"},
+	} {
+		tl, sent := kiffSays(t, lists{all: tc.grants}, 201, taken)
+		r, err := tl.Call(chat("rules-1", tc.rules), json.RawMessage(submitNotice))
+		if err != nil || !r.IsError || len(*sent) != 0 {
+			t.Errorf("%s: %+v %v, KIFF was sent %v", tc.name, r, err, *sent)
+			continue
+		}
+		if why := strings.Join(r.Refused, " "); why != tc.why {
+			t.Errorf("%s: the log is told %q, want %q", tc.name, why, tc.why)
+		}
+		for _, say := range tc.says {
+			if !strings.Contains(r.Text, say) {
+				t.Errorf("%s: %q isn't said: %s", tc.name, say, r.Text)
+			}
+		}
+		for _, say := range tc.not {
+			if strings.Contains(r.Text, say) {
+				t.Errorf("%s: %q is said: %s", tc.name, say, r.Text)
+			}
 		}
 	}
 }
@@ -253,6 +312,71 @@ func TestADraftFromANoticeSaysItReadsOne(t *testing.T) {
 	for input, reads := range map[string]bool{`{"action":"submit","notice":"rules"}`: true, `{"action":"submit","cards":[]}`: false, `{"notice":""}`: false, `[`: false} {
 		if got := (&tooldrafts.Tool{}).ReadsNotice(json.RawMessage(input)); got != reads {
 			t.Errorf("%s: %v", input, got)
+		}
+	}
+}
+
+// Whichever way a draft is refused, the log is told which by a code of ours, in the shape of one: a refusal with none couldn't be told
+// from another once the chat is gone.
+func TestEachRefusalOfADraftHasItsCode(t *testing.T) {
+	submit := func(more string) string {
+		return `{"action":"submit","agent_id":"refunds","label":"Refunds"` + more + `}`
+	}
+	unread := lists{err: errors.New("no answer")}
+	inForce := func(path string, _ map[string]json.RawMessage) (int, string) {
+		if strings.HasSuffix(path, "/preview") {
+			return 200, `{"rules":[],"stays":[{"each_call":true}]}`
+		}
+		return 201, taken
+	}
+	says := func(status int, body string) func(string, map[string]json.RawMessage) (int, string) {
+		return func(path string, in map[string]json.RawMessage) (int, string) {
+			if strings.HasSuffix(path, "/preview") {
+				return 200, `{}`
+			}
+			return status, body
+		}
+	}
+	for why, c := range map[string]struct {
+		ctx    context.Context
+		input  string
+		grants lists
+		kiff   func(string, map[string]json.RawMessage) (int, string)
+	}{
+		"input_unread":         {ctx: chat("rules-1", agreed), input: submit(`,"more":1`)},
+		"input_lacks":          {ctx: chat("rules-1", agreed), input: submit(``)},
+		"notice_and_cards":     {ctx: chat("rules-1", agreed), input: submit(`,"notice":"rules-1","no_tools":true`)},
+		"cards_unread":         {ctx: chat("rules-1", agreed), input: submit(`,"cards":[1]`)},
+		"agent_has_connection": {ctx: chat("rules-1", agreed), input: submit(`,"cards":[],"no_tools":true`)},
+		"no_notice":            {ctx: context.Background()},
+		"older_notice":         {ctx: chat("rules-2", agreed)},
+		"rule_shape":           {ctx: chat("rules-1", `[{"tool":"refund_charge"}]`)},
+		"rule_own_list":        {ctx: chat("rules-1", `[{"tool":"tafs_create_item","each_call":"runs"}]`)},
+		"connections_unread":   {ctx: chat("rules-1", agreed), grants: unread},
+		"change_other_agent":   {ctx: changed(strings.Replace(moved, `"refunds"`, `"deposits"`, 1), stands)},
+		"has_rules":            {ctx: chat("rules-1", agreed), kiff: inForce},
+		"rules_moved":          {ctx: changed(moved, stands), kiff: says(409, `{"error":"rules_moved","message":"these rules aren't in force any more"}`)},
+		"kiff_403":             {ctx: chat("rules-1", agreed), kiff: says(403, `{"error":"This key may not do that"}`)},
+		"kiff_422 rules_not_held": {ctx: chat("rules-1", agreed),
+			kiff: says(422, `{"error":"rules_not_held","message":"no","problems":[]}`)},
+	} {
+		if c.input == "" {
+			c.input = submitNotice
+		}
+		if c.grants.all == nil && c.grants.err == nil {
+			c.grants = stripe
+		}
+		if c.kiff == nil {
+			c.kiff = says(201, taken)
+		}
+		r, err := kiffAnswers(t, c.grants, c.kiff).Call(c.ctx, json.RawMessage(c.input))
+		if err != nil || !r.IsError || strings.Join(r.Refused, " ") != why {
+			t.Errorf("want %s: the log is told %q of %+v %v", why, r.Refused, r.Text, err)
+		}
+		for _, code := range r.Refused {
+			if !tool.IsCode(code) {
+				t.Errorf("%s: %q isn't in a code's shape", why, code)
+			}
 		}
 	}
 }

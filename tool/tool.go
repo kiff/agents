@@ -161,6 +161,9 @@ type Result struct {
 	// CodeCoachRequest.
 	Code  string `json:"code,omitempty"`
 	State string `json:"state,omitempty"`
+	// Refused is why an own tool refused the call, in codes of ours for the log alone (runner.Execute): nobody reads them in the
+	// chat, and they hold nothing of the call's.
+	Refused []string `json:"-"`
 	// NotMade is KIFF's code for a call it didn't make because nobody waits
 	// for its answer (NotMadeAsksFirst, NotMadeCountSpent): set only on a call
 	// marked so (run.WithNobodyWaiting), which no model makes.
