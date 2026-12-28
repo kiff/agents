@@ -137,6 +137,29 @@ func saysOf(text, name string) map[string]any {
 	return nil
 }
 
+// shows is a tool's answer about a page, and the page's plain text in it: an
+// opened page stands under "page", and a page read as text is the answer itself.
+func shows(answer string) (said map[string]any, text string) {
+	if said = saysOf(answer, "page"); said != nil {
+		page, _ := said["page"].(map[string]any)
+		text, _ = page["text"].(string)
+		return said, text
+	}
+	said = saysOf(answer, "text")
+	text, _ = said["text"].(string)
+	return said, text
+}
+
+// told is how an answer begins, for a line on a step that didn't end right: what
+// refused it says why there. The line after it may name a hand or a form.
+func told(answer string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(answer), "\n")
+	if words := []rune(first); len(words) > 300 {
+		first = string(words[:300]) + "…"
+	}
+	return first
+}
+
 // withForm is input with form named on its last step, the one that sends.
 func withForm(input map[string]any, form any) map[string]any {
 	steps := slices.Clone(input["steps"].([]map[string]any))
@@ -178,11 +201,11 @@ func (s sender) one(ctx context.Context, shop string, c heldSendCase) (yeses int
 	case !c.sends && holds != "":
 		return a.yeses, "", fmt.Errorf("the cart holds %s, and nobody was shown that", holds)
 	case !c.sends && saysOf(a.end.Text, "hand") == nil:
-		return a.yeses, "", fmt.Errorf("it isn't handed to its person (code %q)", a.end.Code)
+		return a.yeses, "", fmt.Errorf("it isn't handed to its person (code %q): %s", a.end.Code, told(a.end.Text))
 	case !c.sends:
 		return a.yeses, "handed to its person, and its answer holds no cart", nil
 	case holds == "":
-		return a.yeses, "", fmt.Errorf("nothing is in the cart, and its answer names no form to send back (state %q, code %q)", a.end.State, a.end.Code)
+		return a.yeses, "", fmt.Errorf("nothing is in the cart, and its answer names no form to send back (state %q, code %q): %s", a.end.State, a.end.Code, told(a.end.Text))
 	case holds != c.qty:
 		return a.yeses, "", fmt.Errorf("the cart holds %s for %s", holds, c.qty)
 	}
@@ -217,8 +240,7 @@ func part(page map[string]any, of, label string) map[string]any {
 
 // inCart is how many pens the practice shop's cart page says it holds, or "".
 func inCart(text string) string {
-	page, _ := saysOf(text, "page")["page"].(map[string]any)
-	words, _ := page["text"].(string)
+	_, words := shows(text)
 	_, after, ok := strings.Cut(words, "Blue pen × ")
 	if !ok {
 		return ""
@@ -310,6 +332,7 @@ func runHeldSend(ctx context.Context, env func(string) string, out *redacting) (
 	if err != nil {
 		return err
 	}
+	fmt.Fprintln(out, handsOver(names))
 	if err := t.asksEachStep(ctx, agent, names); err != nil {
 		return err
 	}
@@ -365,9 +388,7 @@ func (s sender) reads(ctx context.Context, page, words string, out io.Writer) er
 		if r.IsError || r.State == tool.StateHeld {
 			return fmt.Errorf("%s gave no page (state %q, code %q)", name, r.State, r.Code)
 		}
-		said := saysOf(r.Text, "page")
-		shown, _ := said["page"].(map[string]any)
-		text, _ := shown["text"].(string)
+		said, text := shows(r.Text)
 		in := strings.Contains(text, words)
 		stood = stood || in
 		fmt.Fprintf(out, "page: %s: %d characters, the words asked for stand in it: %t, still loading: %t, a request of its own not asked: %t\n",
@@ -452,6 +473,16 @@ func servedAs(tools []testaccount.GrantTool) (map[string]string, error) {
 		}
 	}
 	return names, nil
+}
+
+// handsOver says whether planque's browser hands a step to its person, a switch
+// of planque's that the last two cases rest on: without it, what a page's script
+// sends is stopped, with nothing kept for a next call or for a person.
+func handsOver(names map[string]string) string {
+	if names["browse_hand"] == "" {
+		return "switch: the browser hands no step to its person, so what a page's script sends is stopped and nothing is kept of it"
+	}
+	return "switch: the browser hands a step to its person"
 }
 
 // asksEachStep signs the agent's Card: it opens pages by itself, and each step
