@@ -460,7 +460,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   ends (`agent.keeps`), and the model reads that it wasn't sent
   (`agent.KeptText`), and that its Card decides at the end whether it goes or
   waits for the owner: the run can't see which. Its result event, recorded and streamed, says `kept`
-  beside `not_made`, so a caller shows it as kept, not as refused back. What's kept is decided by what the call does, as KIFF
+  beside `not_made`, so a caller shows it as kept, not as refused back. In the run's messages it has the state `kept`, so a run that goes on knows it by that and not by its words. What's kept is decided by what the call does, as KIFF
   classes it, never by a list of apps: a gateway tool KIFF lists
   (`_meta["dev.kiff/class"]`, from its record of the approved connection
   tool) as `irreversible` or `delete`, or with a class this runtime doesn't
