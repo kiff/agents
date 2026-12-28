@@ -174,7 +174,7 @@ func TestARunActsAfterACardsAnswerAndFinishes(t *testing.T) {
 	if err != nil || got.Status != run.Completed || got.Output != "Refunded." {
 		t.Fatalf("went on to %s (%q, waits on %+v), %v", got.Status, got.Output, got.Requirements, err)
 	}
-	if acting == nil || len(got.Done) != 2 || got.Done[1].CallID != "c2" {
+	if acting == nil || len(got.Done) != 1 || got.Done[0].CallID != "c2" { // the answered card did nothing
 		t.Fatalf("acting %v, done %+v", acting, got.Done)
 	}
 }
