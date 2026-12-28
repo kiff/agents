@@ -33,6 +33,7 @@ const (
 	partTrial    = "trial"
 	partHalt     = "halt"
 	partSchedule = "schedule"
+	partLastJob  = "last_job"
 	partFirings  = "firings"
 )
 
@@ -49,16 +50,19 @@ type overviewView struct {
 	Trial     *trialView          `json:"trial,omitempty"`
 	Halt      *haltView           `json:"halt,omitempty"`
 	// Schedule is the one with the agent's ID, and Firings its last ones.
-	Schedule *scheduleView    `json:"schedule,omitempty"`
-	Firings  []schedule.Fired `json:"firings,omitzero"`
-	Unread   []string         `json:"unread,omitempty"`
+	Schedule *scheduleView `json:"schedule,omitempty"`
+	// LastJob is the newest run its schedule started, where Runs are as many as
+	// were asked for and hold none of the schedule's: a busy chat's, say.
+	LastJob *runView         `json:"last_job,omitempty"`
+	Firings []schedule.Fired `json:"firings,omitzero"`
+	Unread  []string         `json:"unread,omitempty"`
 }
 
 // overview answers in one ask what a list of agents is drawn from: for each
 // agent named, its last runs, its versions, its open trial, whether it's halted,
-// its schedule and that one's last firings. What the tenant keeps in one place is read
-// once for all of them, the rest once for each agent, some at a time. It's the
-// service's alone: every run is in it, whoever asked for it.
+// its schedule and that one's last firings. What the tenant keeps in one place
+// is read once for all of them, the rest once for each agent, some at a time.
+// It's the service's alone: every run is in it, whoever asked for it.
 //
 // A name that is no agent of the caller's tenant isn't in the answer. "rest"
 // names the agents that didn't fit in it: the caller asks again for those.
@@ -235,6 +239,26 @@ func (s *Server) fillOverview(ctx context.Context, tenant string, views []*overv
 			})
 		}
 	})
+	wg.Wait()
+	// Only what the runs and the schedules said tells whose job isn't in them.
+	for _, v := range views {
+		ofJob := func(r runView) bool { return r.Trigger == run.BySchedule && r.Source == v.Agent }
+		if v.Schedule == nil || len(v.Runs) < runs || slices.ContainsFunc(v.Runs, ofJob) {
+			continue
+		}
+		read(partLastJob, []*overviewView{v}, func() (func(), error) {
+			got, err := s.Runs.ListSource(ctx, tenant, run.BySchedule, v.Agent, runs)
+			return func() {
+				if len(got) == 0 {
+					return
+				}
+				// One that never came to a session did nothing: the newest that did says more.
+				i := max(0, slices.IndexFunc(got, func(r run.Run) bool { return r.Session != "" }))
+				last := s.viewRun(got[i])
+				v.LastJob = &last
+			}, err
+		})
+	}
 	wg.Wait()
 	for _, v := range views {
 		slices.Sort(v.Unread)

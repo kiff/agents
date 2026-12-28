@@ -136,6 +136,47 @@ func TestAnOverviewSaysWhatEachRouteSaysAlone(t *testing.T) {
 	}
 }
 
+// Where a busy chat fills an agent's last runs, its schedule's newest run comes
+// beside them, so nobody asks for it apart.
+func TestAnOverviewSaysAJobsLastRunBesideABusyChats(t *testing.T) {
+	f := overviewFixture(t)
+	job := func(session string, at time.Time) string {
+		t.Helper()
+		r := run.New("t1", "payouts", session, run.BySchedule, "x", at)
+		r.Source, r.Status = "payouts", run.Completed
+		if err := f.runs.Create(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	asked := func(runs int) map[string]map[string]any {
+		t.Helper()
+		code, body := f.do("t1", "GET", fmt.Sprintf("/overview?as=service&agents=quiet,payouts&runs=%d", runs), nil)
+		f.want(200, code, body, "overview")
+		_, by := overviewOf(t, body)
+		return by
+	}
+	if by := asked(2); by["payouts"]["last_job"] != nil || by["payouts"]["unread"] != nil {
+		t.Fatalf("no run of its schedule's yet: %v", by["payouts"])
+	}
+	job("s_older", now.Add(-3*time.Hour))
+	did := job("s_did", now.Add(-2*time.Hour))
+	// It never came to a session, so what it says is less than the one before it.
+	job("", now.Add(-time.Hour))
+	last, _ := asked(2)["payouts"]["last_job"].(map[string]any)
+	if last["id"] != did {
+		t.Fatalf("last job %v, want %s", last, did)
+	}
+	if by := asked(3); by["payouts"]["last_job"] != nil || by["quiet"]["last_job"] != nil {
+		t.Fatalf("the runs hold one of the job's already, and quiet has no schedule: %v", by)
+	}
+	f.server.Runs = deafSource{f.runs}
+	f.restart()
+	if by := asked(2); fmt.Sprint(by["payouts"]["unread"]) != "[last_job]" || by["payouts"]["last_job"] != nil || by["payouts"]["runs"] == nil {
+		t.Fatalf("its schedule's runs can't be read: %v", by["payouts"])
+	}
+}
+
 // The tenant's own halt holds each agent, and a switch that lapsed holds none.
 func TestAnOverviewTellsWhatHoldsNow(t *testing.T) {
 	f := overviewFixture(t)
@@ -169,6 +210,7 @@ type (
 		run.Runs
 		agent string
 	}
+	deafSource    struct{ run.Runs }
 	deafSchedules struct{ schedule.Schedules }
 	deafHistory   struct{ schedule.History }
 )
@@ -208,6 +250,10 @@ func (d deafRuns) List(ctx context.Context, tenant, agent string, limit int) ([]
 		return nil, errDeaf
 	}
 	return d.Runs.List(ctx, tenant, agent, limit)
+}
+
+func (deafSource) ListSource(context.Context, string, run.Trigger, string, int) ([]run.Run, error) {
+	return nil, errDeaf
 }
 
 func (deafSchedules) List(context.Context, string) ([]schedule.Schedule, error) { return nil, errDeaf }
