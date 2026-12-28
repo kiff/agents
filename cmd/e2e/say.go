@@ -1262,8 +1262,9 @@ func sayToCoach(ctx context.Context, coach weeklyChat, asks []string, left int64
 	return nil
 }
 
-// madeWait is how long a call with its yes is watched for. The test stack's
-// agents aren't told of a yes, so there it ends unseen, and the run says so.
+// madeWait is how long a call with its yes is watched for. KIFF tells no one on
+// the test stack of a yes, so there the run hears of it as an app tells it
+// (goOnHeld).
 const madeWait = 45 * time.Second
 
 // sayThen makes the plan's requests to the finished taf, each in a chat of its
@@ -1286,13 +1287,15 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		}
 		left -= th.Spent
 		if plan.Yes {
-			yes := heldCalls{list: t.held, answer: t.answerHold}
+			yes := heldCalls{list: t.held, answer: t.answerHold, goOn: func(ctx context.Context, exception string) error {
+				return taf.goOnHeld(ctx, id, exception)
+			}}
 			n, err := yes.approve(ctx, r.Taf, madeWait, pollWait(5*time.Second))
 			if n > 0 {
 				fmt.Fprintf(stdout, "  %d call(s) waited for a yes, and got one\n", n)
 			}
 			if errors.Is(err, errNotMade) && ctx.Err() == nil {
-				fmt.Fprintf(stdout, "  NOT SEEN: the call after that yes. KIFF tells production's agents of a yes, and not this stack's\n")
+				fmt.Fprintf(stdout, "  NOT SEEN: the call after that yes, in %s\n", madeWait)
 			} else if err != nil {
 				return left, fmt.Errorf("the yes to a held call of %q: %w", ask, err)
 			}

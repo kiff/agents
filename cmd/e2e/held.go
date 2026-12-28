@@ -123,13 +123,28 @@ func (t *test) held(ctx context.Context) ([]heldCall, error) {
 type heldCalls struct {
 	list   func(context.Context) ([]heldCall, error)
 	answer func(ctx context.Context, exception, answer string) error
+	goOn   func(ctx context.Context, exception string) error
+}
+
+// goOnHeld tells tafs cloud that a held call has its answer, as every app does right after it: the run that waits on it goes
+// on then. tafs cloud asks KIFF for the answer itself, so nothing goes on by this word alone. A run that went on already is no
+// fault.
+func (c *liveWeeklyChat) goOnHeld(ctx context.Context, taf, exception string) error {
+	a, err := c.cloud().Do(ctx, http.MethodPost, "/v1/tafs/"+url.PathEscape(taf)+"/holds/"+url.PathEscape(exception)+"/continue", map[string]any{})
+	if err != nil {
+		return fmt.Errorf("going on after the yes: %w", err)
+	}
+	if err := a.Err(); err != nil && a.Status != http.StatusConflict {
+		return fmt.Errorf("going on after the yes: %w", err)
+	}
+	return nil
 }
 
 // errNotMade is a call that has its yes, and wasn't made while the run watched.
 var errNotMade = errors.New("approved, and not made since")
 
 // approve says yes, once, to each call held for taf now, and to no other taf's, then waits until each was made: an
-// approval is KIFF's leave for that one call, and the taf goes on with it a moment later. It gives how many it approved.
+// approval is KIFF's leave for that one call, and the taf goes on with it once it's told. It gives how many it approved.
 func (h heldCalls) approve(ctx context.Context, taf string, within time.Duration, wait func(context.Context) error) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
@@ -146,6 +161,9 @@ func (h heldCalls) approve(ctx context.Context, taf string, within time.Duration
 			return len(open), err
 		}
 		open[c.ID] = true
+		if err := h.goOn(ctx, c.ID); err != nil {
+			return len(open), err
+		}
 	}
 	for {
 		waiting := false
