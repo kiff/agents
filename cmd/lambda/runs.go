@@ -1,17 +1,14 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -278,11 +275,6 @@ func (f *function) fire(ctx context.Context, fi schedule.Firing) error {
 		// skipped_halted, never as a run.
 		f.log.InfoContext(ctx, "firing skipped: the agent is halted", "tenant", fi.Tenant, "schedule", fi.Schedule, "agent", fi.Agent)
 		return schedule.ErrHalted
-	case errors.Is(err, tool.ErrKeyRefused):
-		// Over, not retried: KIFF answered, and it doesn't take this agent's
-		// key. It counts toward the schedule's failing, so its owner hears.
-		f.log.InfoContext(ctx, "firing refused: KIFF doesn't take the agent's key", "tenant", fi.Tenant, "schedule", fi.Schedule, "agent", fi.Agent)
-		return schedule.ErrRefused
 	case errors.As(err, &credits):
 		// Skipped, not retried: KIFF answered, and the account's tafs wait
 		// for credits. What the firing was handed waits for the next one
@@ -666,8 +658,7 @@ const busyLook = 20
 // probe makes a check's read: the agent's tool named c.Tool, called with
 // c.Arguments through its gateway, which records and counts it on the
 // agent's Card like any read. A tool that isn't a read, or a read KIFF
-// didn't allow, is an error the firing reports, never a run. Nobody waits for
-// it, so KIFF is told so, and asks nobody.
+// didn't allow, is an error the firing reports, never a run.
 func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c schedule.Check) (string, error) {
 	t, err := checkTool(ctx, b, tenant, agent, c.Tool)
 	if err != nil {
@@ -677,18 +668,9 @@ func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c sch
 	if len(in) == 0 {
 		in = json.RawMessage(`{}`)
 	}
-	res, err := t.Call(run.WithNobodyWaiting(ctx), in)
+	res, err := t.Call(ctx, in)
 	if err != nil {
 		return "", unanswered(err)
-	}
-	// KIFF's code for a read it doesn't make where nobody waits for it: the
-	// person is asked first, or counted it. No card is open and nothing was
-	// counted, so it's no fault of the check's.
-	switch res.NotMade {
-	case tool.NotMadeAsksFirst:
-		return "", &schedule.CheckError{Reason: schedule.ReasonAsksFirst, Err: fmt.Errorf("lambda: %s", readStopped(c.Tool, tool.StateHeld, in, false, &schedule.CheckError{}))}
-	case tool.NotMadeCountSpent:
-		return "", &schedule.CheckError{Reason: schedule.ReasonCountSpent, Err: fmt.Errorf("lambda: the check's read %s wasn't made: the number of looks its person set is used up for now", c.Tool)}
 	}
 	// KIFF's gateway says "forwarded" of a call it sent, or nothing:
 	// either is the read made. Any other state (held, refused, failed,
@@ -699,17 +681,11 @@ func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c sch
 		return "", &schedule.CheckError{Reason: schedule.ReasonNotLooked, Err: fmt.Errorf("lambda: the check's read %s wasn't made: the taf waits for its person's Start", c.Tool)}
 	}
 	if res.IsError || (res.State != "" && res.State != tool.StateForwarded) {
-		no, sent := &schedule.CheckError{Reason: schedule.ReasonReadNotMade}, false
-		switch {
-		case res.ConnectionRefused():
-			no.Connection = res.Code
-		case res.NoAnswer != "":
-			no.Connection, sent = res.NoAnswer, true
-		case res.IsError && (res.State == "" || res.State == tool.StateForwarded):
-			// The text is read for a connection that doesn't say it apart.
-			no.App, no.Vendor = true, cmp.Or(res.AppSaid, schedule.VendorAnswer(res.Text))
+		no := &schedule.CheckError{Reason: schedule.ReasonReadNotMade, App: res.IsError && (res.State == "" || res.State == tool.StateForwarded)}
+		if no.App {
+			no.Vendor = schedule.VendorAnswer(res.Text)
 		}
-		no.Err = fmt.Errorf("lambda: %s", readStopped(c.Tool, res.State, in, sent, no))
+		no.Err = fmt.Errorf("lambda: %s", readStopped(c.Tool, res.State, no))
 		if res.State == tool.StateFailed || res.State == tool.StateBusy {
 			// KIFF or the connection couldn't take it, so nothing was sent
 			// and nobody said no: that's no fault of the check's.
@@ -748,33 +724,14 @@ type unansweredError struct{ error }
 func (e unansweredError) Unwrap() error   { return e.error }
 func (unansweredError) Is(err error) bool { return err == schedule.ErrUnanswered }
 
-// fieldsOf names a read's arguments, never what's in them, for whoever has to find what the app refused in it.
-func fieldsOf(in json.RawMessage) string {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(in, &fields) != nil || len(fields) == 0 {
-		return "no fields"
-	}
-	names := slices.Sorted(maps.Keys(fields))
-	more := ""
-	if len(names) > 12 {
-		names, more = names[:12], ", and more"
-	}
-	return "the fields " + strings.Join(names, ", ") + more
-}
-
 // readStopped is why a check has no answer to its read, in words for whoever tells the taf's person: the message goes to Coach
-// as it is, so it never names a state of ours. A read wasn't made only where KIFF or the connection kept it back, and the app
-// refused it only where the app itself answered.
-func readStopped(read, state string, in json.RawMessage, sent bool, no *schedule.CheckError) string {
+// as it is, so it never names a state of ours. A read wasn't made only where KIFF or the connection kept it back.
+func readStopped(read, state string, no *schedule.CheckError) string {
 	switch {
-	case no.Connection != "" && sent:
-		return fmt.Sprintf("the check's read %s went out, and the app's connection has no answer of the app's to pass on (%s)", read, no.Connection)
-	case no.Connection != "":
-		return fmt.Sprintf("the check's read %s wasn't made: the app's connection kept it back (%s), and the app was asked nothing", read, no.Connection)
 	case no.App && no.Vendor != "":
 		return fmt.Sprintf("the app refused the check's read %s: it answered %s", read, no.Vendor)
 	case no.App:
-		return fmt.Sprintf("the app refused the check's read %s, and gave neither a status nor a code. It was asked with %s", read, fieldsOf(in))
+		return fmt.Sprintf("the app refused the check's read %s, and gave no reason", read)
 	case state == tool.StateHeld:
 		return fmt.Sprintf("the check's read %s wasn't made: KIFF asks the taf's person first, and a check waits for nobody", read)
 	case state == tool.StateRefused:

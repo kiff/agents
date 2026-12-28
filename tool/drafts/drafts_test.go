@@ -14,7 +14,6 @@ import (
 
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/drafts/kiffapi"
-	"github.com/kiff/agents/drafts/kiffapi/kiffapitest"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/store/memory"
 	"github.com/kiff/agents/tool"
@@ -41,7 +40,7 @@ func TestSubmit(t *testing.T) {
 	}))
 	defer srv.Close()
 	m := memory.NewDrafts()
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_refunds","label":"Refunds","cards":[{"id":"c1"}]}`))
 	if err != nil || r.IsError {
 		t.Fatalf("%+v %v", r, err)
@@ -114,7 +113,7 @@ func TestADraftNamesItsTaf(t *testing.T) {
 	}))
 	defer srv.Close()
 	m := memory.NewDrafts()
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	const agent, name, notice = "agent_id, ", "label, ", "notice, "
 	for in, lacks := range map[string][]string{
 		`{"action":"submit","agent_id":"refunds","notice":"rules-1"}`:                                {name},
@@ -197,7 +196,7 @@ func TestADraftRenamesOnlyTheCardsKIFFRefused(t *testing.T) {
 	srv := kiffCards(t, held, &sent)
 	defer srv.Close()
 	m := memory.NewDrafts()
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	submit := func(agent, cards string) tool.Result {
 		t.Helper()
 		sent = nil
@@ -302,7 +301,7 @@ func TestADraftForAnAgentWithNoGrantIsNotSent(t *testing.T) {
 	defer srv.Close()
 	m := memory.NewDrafts()
 	newTool := func(g tool.Granted) *tooldrafts.Tool {
-		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 		tl.CheckGrants(g)
 		return tl
 	}
@@ -355,7 +354,7 @@ func TestADoorOnlyTafIsDraftedWithNoCard(t *testing.T) {
 	defer srv.Close()
 	m := memory.NewDrafts()
 	newTool := func(g tool.Granted) *tooldrafts.Tool {
-		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 		tl.CheckGrants(g)
 		return tl
 	}
@@ -435,7 +434,7 @@ func TestAPayCardGoesToKIFFAsWritten(t *testing.T) {
 	}))
 	defer srv.Close()
 	m := memory.NewDrafts()
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	submit := func(card string) (string, bool) {
 		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_shop","label":"Shop","cards":[`+card+`]}`))
 		if err != nil {
@@ -495,7 +494,7 @@ func TestKIFFsGuardTotalReachesKIFFAsWritten(t *testing.T) {
 	srv := kiffCards(t, map[string]string{}, &sent)
 	defer srv.Close()
 	m := memory.NewDrafts()
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	card := `[{"id":"refunds","subject":"agt_refunds","domain":"gateway","grants":[{"action":"refund_charge","per_action_max":[{"quantity":"sum(amount)","max":5000}]}],` +
 		`"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}],"on_exceed":"owner"}]`
 	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_refunds","label":"Refunds","cards":`+card+`}`))
@@ -525,7 +524,7 @@ func TestATafWithNoAppDraftsItsItemCards(t *testing.T) {
 	}))
 	defer srv.Close()
 	m := memory.NewDrafts()
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	tl.CheckGrants(holds{agents: map[string]bool{"refunds-k5j6m5qx": true}})
 	const write = `{"id":"items-write","on_exceed":"refuse","grants":[{"action":"tafs_create_item"},{"action":"tafs_update_item"}],"aggregates":[{"quantity":"count","limit":500,"window":"calendar_day"}]}`
 	const read = `{"id":"items-read","on_exceed":"refuse","grants":[{"action":"tafs_list_items"},{"action":"tafs_read_item"}],"aggregates":[{"quantity":"count","limit":2000,"window":"calendar_day"}]}`
@@ -597,7 +596,7 @@ func TestKIFFsRefusalOfAnUndeclaredActionSaysWhatPlanqueKnows(t *testing.T) {
 	defer srv.Close()
 	m := memory.NewDrafts()
 	call := func(g tool.Granted, cards string) tool.Result {
-		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 		tl.CheckGrants(g)
 		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_chrome","label":"Chrome test","cards":`+cards+`}`))
 		if err != nil || !r.IsError {
@@ -678,7 +677,7 @@ func TestTheCardsLinesAreDroppedNeverSent(t *testing.T) {
 	srv := kiffCards(t, map[string]string{}, &sent)
 	defer srv.Close()
 	m := memory.NewDrafts()
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	card := `[{"id":"board","subject":"agt_board","domain":"gateway","grants":[{"action":"get_board_members"}],"aggregates":[{"quantity":"count","limit":10000,"window":"calendar_day","origin":"guard"}],"on_exceed":"owner"}]`
 	for _, lines := range []string{`[{"group":"goes_ahead","category":"read","words":"Reads your board's members."}]`, `"read"`, `null`} {
 		sent = nil
@@ -726,7 +725,7 @@ func TestADraftsAnswerNamesTheApprovalThatCarriesIt(t *testing.T) {
 			w.Write([]byte(`{"id":"drf_1","agent_id":"receipts-x","status":"draft","claim_secret":"kiff_claim_s"}`))
 		}))
 		m := memory.NewDrafts()
-		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 		tl.CheckGrants(lists{all: c.all, err: c.err})
 		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"receipts-x","label":"Receipts","cards":[{"id":"c0","grants":[{"action":"read_g1"}]}]}`))
 		srv.Close()
@@ -753,7 +752,7 @@ func TestADraftsAnswerNamesTheToolsItsRulesAnswerFor(t *testing.T) {
 	}))
 	defer srv.Close()
 	m := memory.NewDrafts()
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	tl.CheckGrants(lists{all: []tool.GrantTools{
 		{ID: "g1", Vendor: "Outlook", Status: "connected", Names: []string{"query_mail_a1", "send_mail_a1"}},
 		{ID: "g2", Vendor: "Google Sheets", Status: "pending", Names: []string{"append_row_b2"}},
@@ -794,7 +793,7 @@ func TestADraftThatRevisesCardsInForceNamesNoApproval(t *testing.T) {
 		"planque can't be read":    {lists{err: errors.New("down")}, "Next: " + then},
 	} {
 		m := memory.NewDrafts()
-		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 		tl.CheckGrants(c.grants)
 		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"receipts-x","label":"Receipts","cards":[{"id":"c0","grants":[{"action":"read_g1"}]}]}`))
 		if err != nil || r.IsError {
@@ -819,7 +818,7 @@ func TestADoorOnlyTafsAnswerNamesItsDraftAlone(t *testing.T) {
 	}))
 	defer srv.Close()
 	m := memory.NewDrafts()
-	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 	tl.CheckGrants(noApp{})
 	r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"mail-echo","label":"Mail echo","no_tools":true,"cards":[]}`))
 	if err != nil || r.IsError || !strings.Contains(r.Text, `approval {draft: "drf_3"}, with no grant: this taf has no app. A job with a time has it on that approval`) {
@@ -846,7 +845,7 @@ func TestARefusalForAConnectionThatCantBeUsedHasThePersonTold(t *testing.T) {
 		"another name for it":    {[]tool.GrantTools{{ID: "g1", Status: "connected", Names: []string{"take_deposit"}}}, false},
 	} {
 		m := memory.NewDrafts()
-		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+		tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 		tl.CheckGrants(lists{all: c.all})
 		r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"deposits-x","label":"Deposits","cards":[{"id":"c0","grants":[{"action":"take_payment"}]}]}`))
 		if err != nil || !r.IsError || strings.Contains(r.Text, told) != c.want {
@@ -928,7 +927,7 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 			}))
 			defer srv.Close()
 			m := memory.NewDrafts()
-			tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+			tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 			tl.CheckGrants(lists{all: c.all, err: c.err})
 			r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"quotes-x","label":"Quotes","cards":`+c.cards+`}`))
 			if err != nil || r.IsError != c.refused || !strings.Contains(r.Text, c.want) || c.never != "" && strings.Contains(r.Text, c.never) {

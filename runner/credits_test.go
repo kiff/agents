@@ -13,7 +13,6 @@ import (
 	"github.com/kiff/agents/registry/registrytest"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/server"
-	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/tool/kiff"
 )
 
@@ -64,14 +63,6 @@ func TestNoRunStartsWhileTheTafsWaitForCredits(t *testing.T) {
 	answer.err = errors.New("KIFF is down")
 	if _, err := f.r.Start(ctx, server.Start{Tenant: "t1", Agent: "rae", Trigger: run.ByOwner, Input: "go"}); err == nil || err.Error() != "KIFF didn't say whether a run may start" {
 		t.Fatalf("KIFF down: %v", err)
-	}
-	// KIFF refusing the key is an answer, and no silence: 401 and 403 alone.
-	for status, want := range map[int]string{401: tool.ErrKeyRefused.Error(), 403: tool.ErrKeyRefused.Error(),
-		404: "KIFF didn't say whether a run may start", 429: "KIFF didn't say whether a run may start", 503: "KIFF didn't say whether a run may start"} {
-		answer.err = fmt.Errorf("asked: %w", &kiff.AnswerError{Op: "allowance", Status: status})
-		if _, err := f.r.Start(ctx, server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Input: "go"}); err == nil || err.Error() != want {
-			t.Fatalf("KIFF answers %d: %v, want %q", status, err, want)
-		}
 	}
 	// Allowed: it starts.
 	answer.ok, answer.why, answer.err = true, "", nil

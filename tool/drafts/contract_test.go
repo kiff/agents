@@ -12,7 +12,6 @@ import (
 
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/drafts/kiffapi"
-	"github.com/kiff/agents/drafts/kiffapi/kiffapitest"
 	"github.com/kiff/agents/store/memory"
 	tooldrafts "github.com/kiff/agents/tool/drafts"
 	"github.com/kiff/cloud/contract"
@@ -38,7 +37,7 @@ func TestTheCardContract(t *testing.T) {
 			}))
 			defer srv.Close()
 			m := memory.NewDrafts()
-			tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+			tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 			var card struct {
 				Subject string `json:"subject"`
 			}
@@ -122,7 +121,7 @@ func TestACardWithAFieldItHasNoPlaceForIsNotSent(t *testing.T) {
 			}))
 			defer srv.Close()
 			m := memory.NewDrafts()
-			tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+			tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, nil)}, "t1", "kiff_key_setup")
 			r, err := tl.Call(context.Background(), json.RawMessage(`{"action":"submit","agent_id":"agt_c","label":"L","cards":[`+card+`]}`))
 			if err != nil {
 				t.Fatal(err)
