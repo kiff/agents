@@ -284,14 +284,28 @@ func TestAChromeJobUnderTheCardLimitsNamesItsWriteSitesAndNeverAScope(t *testing
 	}
 }
 
-// How to buy comes with the connection that pays, as it's asked for, and with no other: not with a browser that only reads, not
-// at a look at where a connection stands, and not in what everybody reads.
+// How to buy comes with each answer about a connection that pays, a taf's that buys already among them, and with no other: not
+// with a browser that only reads, not with a list of everybody's, and not in what everybody reads.
 func TestHowToBuyComesWithAConnectionThatPays(t *testing.T) {
-	// As planque answers: a request on its catalog's entry inside "grant", and a look at one flat.
+	// As planque answers: what was asked stands in the grant's request, inside "grant" on its catalog's entry and flat at a look,
+	// and a taf's list names each connection's tools.
+	const wasAsked = `[{"tool":"browse_open","name":"browse_open"},{"tool":"browse_pay","name":"browse_pay_ab12"}]`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if grant := `{"id":"grt_web","status":"pending"}`; r.Method == http.MethodPost {
+		tools := json.RawMessage(wasAsked)
+		if strings.Contains(r.URL.Path, "grt_reads") || strings.Contains(r.URL.Path, "/agents/reads/") {
+			tools = json.RawMessage(`[{"tool":"browse_open"}]`)
+		}
+		if r.Method == http.MethodPost {
+			var ask struct{ Tools json.RawMessage }
+			_ = json.NewDecoder(r.Body).Decode(&ask)
+			tools = ask.Tools
+		}
+		switch grant := fmt.Sprintf(`{"id":"grt_web","status":"pending","request":{"tools":%s}}`, tools); {
+		case strings.Contains(r.URL.Path, "/catalog/"):
 			fmt.Fprintf(w, `{"grant":%s}`, grant)
-		} else {
+		case strings.HasSuffix(r.URL.Path, "/grants") || strings.HasSuffix(r.URL.Path, "/asked-grants"):
+			fmt.Fprintf(w, `{"grants":[{"id":"grt_web","tools":%s}]}`, tools)
+		default:
 			fmt.Fprint(w, grant)
 		}
 	}))
@@ -300,7 +314,6 @@ func TestHowToBuyComesWithAConnectionThatPays(t *testing.T) {
 	const (
 		looks = `{"tool":"browse_open","title":"Open a page"},{"tool":"browse_checkout","title":"Read the checkout"}`
 		pays  = looks + `,{"tool":"browse_pay","title":"Pay"}`
-		look  = `{"action":"status","grant":"grt_web"}`
 	)
 	ask := func(tools string) string {
 		return `{"action":"request","entry":"browser@1","agent":"a1","taf_name":"T","browser":{"sites":["shop.example"],"currency":"EUR"},"tools":[` + tools + `]}`
@@ -311,7 +324,13 @@ func TestHowToBuyComesWithAConnectionThatPays(t *testing.T) {
 	}{
 		{"a connection that pays", ask(pays), true},
 		{"one that only looks", ask(looks), false},
-		{"a look at one that pays", look, false},
+		{"one given its pay later", `{"action":"tools","grant":"grt_web","tools":[` + pays + `]}`, true},
+		{"one given looks later", `{"action":"tools","grant":"grt_web","tools":[` + looks + `]}`, false},
+		{"a look at one that pays, in any chat", `{"action":"status","grant":"grt_web"}`, true},
+		{"a look at one that only looks", `{"action":"status","grant":"grt_reads"}`, false},
+		{"the connections of a taf that buys", `{"action":"grants","agent":"buys"}`, true},
+		{"those of a taf that doesn't", `{"action":"grants","agent":"reads"}`, false},
+		{"everybody's connections, one that pays among them", `{"action":"grants"}`, false},
 	} {
 		text, isErr := call(t, tl, c.call)
 		var g struct{ Buying string }
