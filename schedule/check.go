@@ -218,6 +218,9 @@ type CheckError struct {
 	// App says the read went out and what answered was an error: the app's side refused it, whether or
 	// not it gave a status. Unset when KIFF held or refused the read, or it wasn't made.
 	App bool
+	// Connection is the connection's own code for why the app gave no answer (waits_for_approval, signed_out): it sent
+	// nothing, or couldn't pass the answer on. The app itself refused nothing then.
+	Connection string
 }
 
 func (e *CheckError) Error() string { return e.Err.Error() }

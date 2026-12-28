@@ -24,7 +24,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -519,6 +521,9 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 	// reads the call goes by the code, never by the refusal's words.
 	if code := str(m.ConnectionRefusal); res.IsError && tool.IsCode(code) {
 		out.Code = code
+	}
+	if res.IsError && out.Code == "" {
+		out.AppSaid, out.Withheld = appSaid(res.Structured)
 	}
 	// What the call is on: the argument KIFF's Card scopes on, where KIFF
 	// says it is in the call's arguments (never a guess), and only a string.
@@ -1039,6 +1044,41 @@ func busyOf(structured json.RawMessage) int {
 	}
 	return sc.RetryAfter
 }
+
+// codeWithheld is planque's code for an answer the app gave and planque couldn't pass on.
+const codeWithheld = "answer_withheld"
+
+// appSaid is what an error's structured content says of how the app answered (Result.AppSaid), and whether the app
+// answered well and its connection kept the answer back (Result.Withheld). planque writes both, in one form for every
+// way it reaches an app. A server of the person's own may write them of itself, so they're told, and decide nothing.
+func appSaid(structured json.RawMessage) (said string, withheld bool) {
+	var sc struct {
+		RefusedBy string `json:"refused_by"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+	}
+	if json.Unmarshal(structured, &sc) != nil {
+		return "", false
+	}
+	switch sc.RefusedBy {
+	case "connection":
+		return "", sc.Code == codeWithheld
+	case "app":
+		var parts []string
+		if sc.Status >= 100 && sc.Status <= 599 {
+			parts = append(parts, strconv.Itoa(sc.Status))
+		}
+		if appCode.MatchString(sc.Code) {
+			parts = append(parts, sc.Code)
+		}
+		return strings.Join(parts, " "), false
+	}
+	return "", false
+}
+
+// appCode is the shape of an app's own error code ("FAILED_PRECONDITION", "ErrorAccessDenied", "resource_missing"): one
+// word, never a sentence, which could quote what the call was about.
+var appCode = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{1,63}$`)
 
 // BusyUnit is what a connection's retry_after counts in: a second (a
 // variable for tests).

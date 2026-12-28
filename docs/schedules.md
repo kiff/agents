@@ -231,11 +231,13 @@ A check's read is asked before it's set, from the same list a firing reads with
 - **With `look: true` and `arguments?`** it makes that read too, once, through the
   agent's own Card and without the model: a new taf's first look, so whoever set it
   up hears whether its app answers, and with what. `{tool, looked: true, holds}`, or
-  `{tool, looked: false, reason, refused?, vendor?}`: `reason` is one of the reasons above, `halted`, `asks_first` or
+  `{tool, looked: false, reason, refused?, vendor?, connection?}`: `reason` is one of the reasons above, `halted`, `asks_first` or
   `count_spent` when KIFF doesn't make a read that nobody waits for (above), or `not_looked`
   when KIFF doesn't make this read before the taf's Start, so nobody knows yet how the
-  app answers. `refused: true` says the read went out and an error came back, and
-  `vendor` which, when it gave one, such as `400 FAILED_PRECONDITION`.
+  app answers. `refused: true` says the read went out and the app itself answered
+  with an error, and `vendor` which, when it gave one, such as `400 FAILED_PRECONDITION`. `connection` is the
+  connection's own code where the app refused nothing: the connection sent nothing (`waits_for_approval`,
+  `signed_out`), or couldn't pass the app's answer on (`answer_withheld`).
   `holds` says what the answer holds, for whoever set the taf up to hold against its job
   before calling it ready: the names of its fields and each one's kind, such as
   `data[]: amount (number), id (text)`, where a job by date needs a time or a date (`date`
