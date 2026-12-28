@@ -132,7 +132,8 @@ func TestEachAnswerIsSignedWithTheKeyKIFFChecks(t *testing.T) {
 	}
 }
 
-// The yes is to this taf's held calls alone, once each, and the run waits until KIFF has seen each made.
+// The yes is to this taf's held calls alone, once each, and the run that waits on it is told right after, as an app tells it.
+// Then it's watched until KIFF has seen each made.
 func TestTheYesIsToThisTafsHeldCallsOnce(t *testing.T) {
 	now := func(mine string) []heldCall {
 		return []heldCall{{"exc_mine", "deposits", mine}, {"exc_other", "refunds", "held"}, {"exc_old", "deposits", "rejected"}}
@@ -148,9 +149,13 @@ func TestTheYesIsToThisTafsHeldCallsOnce(t *testing.T) {
 			answered = append(answered, id+" "+answer)
 			return nil
 		},
+		goOn: func(_ context.Context, id string) error {
+			answered = append(answered, id+" goes on")
+			return nil
+		},
 	}
 	n, err := h.approve(context.Background(), "deposits", time.Minute, noWait)
-	if err != nil || n != 1 || !slices.Equal(answered, []string{"exc_mine approve-once"}) || len(reads) != 0 {
+	if err != nil || n != 1 || !slices.Equal(answered, []string{"exc_mine approve-once", "exc_mine goes on"}) || len(reads) != 0 {
 		t.Fatalf("%d, answered %v, %d reads left, %v", n, answered, len(reads), err)
 	}
 	// One that's approved and never made is said so.
@@ -158,5 +163,28 @@ func TestTheYesIsToThisTafsHeldCallsOnce(t *testing.T) {
 	stop := func(context.Context) error { return context.DeadlineExceeded }
 	if n, err := h.approve(context.Background(), "deposits", time.Minute, stop); n != 1 || !errors.Is(err, errNotMade) {
 		t.Fatalf("approved %d and never made: %v", n, err)
+	}
+	// One whose run can't be told is a fault of its own, and not a call that was never made.
+	h.goOn = func(context.Context, string) error { return errors.New("no way through") }
+	if n, err := h.approve(context.Background(), "deposits", time.Minute, stop); n != 1 || err == nil || errors.Is(err, errNotMade) {
+		t.Fatalf("approved %d and its run not told: %v", n, err)
+	}
+}
+
+// After a yes the run is told by the app's own route, as the person. One that went on already is no fault; any other refusal is.
+func TestTheRunThatWaitedIsToldOfTheYes(t *testing.T) {
+	for status, fails := range map[int]bool{http.StatusOK: false, http.StatusConflict: false, http.StatusNotFound: true, http.StatusForbidden: true} {
+		var asked string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked = r.Method + " " + r.URL.EscapedPath() + " " + r.Header.Get("Authorization")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"status":"running"}`))
+		}))
+		tt := &test{cfg: config{cloud: srv.URL + "/", session: "person"}, hc: srv.Client()}
+		err := (&liveWeeklyChat{t: tt}).goOnHeld(context.Background(), "taf_1", "exc/9")
+		srv.Close()
+		if asked != "POST /v1/tafs/taf_1/holds/exc%2F9/continue Bearer person" || (err != nil) != fails {
+			t.Errorf("answered %d: asked %q, %v", status, asked, err)
+		}
 	}
 }
