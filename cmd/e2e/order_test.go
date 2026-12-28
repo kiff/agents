@@ -84,6 +84,7 @@ func (s *orderShop) page(at, text string, links, fields, controls []any) tool.Re
 // does is what the shop makes of a call, once nobody has to be asked about it.
 func (s *orderShop) does(name, at string, in map[string]any) tool.Result {
 	field := func(ref, label string) any { return map[string]any{"ref": ref, "label": label} }
+	own := func(ref, label string) any { return map[string]any{"ref": ref, "label": label, "personal": true} }
 	form := map[string]any{"method": "post", "action": at, "fields": map[string]any{"qty": 1}}
 	typed := func() string {
 		steps, _ := in["steps"].([]any)
@@ -106,9 +107,16 @@ func (s *orderShop) does(name, at string, in map[string]any) tool.Result {
 		s.carts = append(s.carts, n)
 		return s.page("https://shop.test/cart?qty="+n, "Blue pen × "+n+": 15.00 EUR\nTotal: 15.00 EUR", []any{map[string]any{"ref": "l1", "label": "Checkout", "url": "https://shop.test/order?qty=" + n}}, nil, nil)
 	case tool == "open" && at == "https://shop.test/order?qty=12":
-		return s.page(at, "Blue pens", nil, []any{field("f1", "Quantity"), field("f2", "Address"), field("f3", "Postal code"), field("f4", "City")},
+		return s.page(at, "Blue pens", nil, []any{field("f1", "Quantity"), own("f2", "Address"), own("f3", "Postal code"), own("f4", "City")},
 			[]any{map[string]any{"ref": "c1", "label": "Continue to payment", "form": form}})
 	case tool == "act" && at == "https://shop.test/order?qty=12" && typed() == "12":
+		// The browser's own rule: a fill of somebody's own says that it sends, and no other fill does.
+		for i, st := range in["steps"].([]any) {
+			st := st.(map[string]any)
+			if st["fill"] != nil && (st["submits"] == true) != (st["fill"] != "f1") {
+				return refusedStep(fmt.Sprintf("Refused by planque: step %d: %v (%q) says submits wrongly. Nothing more did.", i+1, st["fill"], st["label"]))
+			}
+		}
 		return s.page(orderReview, "Checkout", []any{map[string]any{"ref": "l1", "label": "Change the quantity or the address", "url": "https://shop.test/order"}}, nil,
 			[]any{map[string]any{"ref": "c9", "label": "Place order"}})
 	case tool == "checkout" && at == orderReview:
@@ -123,6 +131,8 @@ func (s *orderShop) does(name, at string, in map[string]any) tool.Result {
 	}
 	return tool.Result{IsError: true, Text: "The shop didn't take that: " + name + " on " + at}
 }
+
+func refusedStep(why string) tool.Result { return tool.Result{IsError: true, Text: why} }
 
 func toolSays(v any) tool.Result { return tool.Result{ReadSession: "person", Text: says(v)} }
 
