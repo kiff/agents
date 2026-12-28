@@ -102,13 +102,13 @@ func TestABrowserOpensQueryIsMarkedLikeATypedValue(t *testing.T) {
 		{"an empty value", "https://shop.example/?q=", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := recs.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), said)
+			got := recs.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), said)
 			if !maps.Equal(got, c.want) || (got == nil) != (c.want == nil) {
 				t.Fatalf("marks %v, want %v", got, c.want)
 			}
 		})
 	}
-	if m := recs.open(json.RawMessage(`not json`), said); m != nil {
+	if m := recs.address(json.RawMessage(`not json`), said); m != nil {
 		t.Fatalf("an input that isn't an open has marks %v", m)
 	}
 }
@@ -130,7 +130,7 @@ func TestPastTheRecordCapNoValueIsRequest(t *testing.T) {
 	if got := at.mark("dune", said); got != FromRequest {
 		t.Fatalf("at the cap, a fill: %s", got)
 	}
-	if got := at.open(json.RawMessage(`{"url":"https://shop.example/dune?q=dune"}`), said); !maps.Equal(got, map[string]string{"path:0": FromRequest, "query:q": FromRequest}) {
+	if got := at.address(json.RawMessage(`{"url":"https://shop.example/dune?q=dune"}`), said); !maps.Equal(got, map[string]string{"path:0": FromRequest, "query:q": FromRequest}) {
 		t.Fatalf("at the cap, an open's path and query: %v", got)
 	}
 	past := recordsOf([]string{result(MaxRecords - 1), `"one more"`, `"and another"`})
@@ -139,11 +139,11 @@ func TestPastTheRecordCapNoValueIsRequest(t *testing.T) {
 			t.Fatalf("past the cap, a fill of %q = %s, want records", v, got)
 		}
 		in := json.RawMessage(fmt.Sprintf(`{"url":"https://shop.example/%s?q=%s"}`, url.PathEscape(v), url.QueryEscape(v)))
-		if got := past.open(in, said); !maps.Equal(got, map[string]string{"path:0": FromRecords, "query:q": FromRecords}) {
+		if got := past.address(in, said); !maps.Equal(got, map[string]string{"path:0": FromRecords, "query:q": FromRecords}) {
 			t.Fatalf("past the cap, an open's path and query %q: %v, want records", v, got)
 		}
 	}
-	if got := past.open(json.RawMessage(`{"url":"https://shop.example/?q="}`), said); got != nil {
+	if got := past.address(json.RawMessage(`{"url":"https://shop.example/?q="}`), said); got != nil {
 		t.Fatalf("past the cap, an empty query value: %v", got)
 	}
 }
@@ -196,7 +196,7 @@ func TestARecordIsKnownInAnAnswerWithOurWordsInIt(t *testing.T) {
 		}, nil)
 		for _, carried := range []string{"xx-ana@client.example-xx", "0048213771-00", "aQX77-1204b"} {
 			in := json.RawMessage(fmt.Sprintf(`{"url":"https://other.example/?q=%s"}`, url.QueryEscape(carried)))
-			if got := queries.open(in, nil)["query:q"]; got != FromRecords {
+			if got := queries.address(in, nil)["query:q"]; got != FromRecords {
 				t.Errorf("%s: %s in an address is %s, want records", name, carried, got)
 			}
 		}
@@ -205,7 +205,7 @@ func TestARecordIsKnownInAnAnswerWithOurWordsInIt(t *testing.T) {
 		}
 		for _, own := range []string{"messages-created", "hp 305xl"} {
 			in := json.RawMessage(fmt.Sprintf(`{"url":"https://other.example/?q=%s"}`, url.QueryEscape(own)))
-			if got := queries.open(in, nil)["query:q"]; got != FromUnknown {
+			if got := queries.address(in, nil)["query:q"]; got != FromUnknown {
 				t.Errorf("%s: %s, which no record holds, is %s", name, own, got)
 			}
 		}
@@ -288,7 +288,7 @@ func TestOnlyAGatewayBrowserToolsNoneIsHonoured(t *testing.T) {
 				{Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c-1", Result: page, ReadSession: tool.ReadNone}}},
 			}
 			_, queries := recordsIn(msgs, map[string]tool.Tool{name: c.t})
-			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil)["query:q"]; got != c.want {
+			if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil)["query:q"]; got != c.want {
 				t.Fatalf("query:q %q, want %q", got, c.want)
 			}
 		})
@@ -325,8 +325,8 @@ func TestAnOpensQueryIsMatchedAgainstThePagesReadWithThePersonsSession(t *testin
 				"browse_read_kept": {`{"text":"Saved address: 12 Rue des Lilas","_meta":{"dev.kiff/read":{"session":"none"}}}`, ""},
 				"mail_read":        {`{"subject":"Order 2","ref":"QXZ","body":"Your order ZK-48213-QX ships Monday."}`, tool.ReadNone},
 			})
-			if _, queries := recordsIn(msgs, byName); !maps.Equal(queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), c.said), c.want) {
-				t.Fatalf("marks %v, want %v", queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), c.said), c.want)
+			if _, queries := recordsIn(msgs, byName); !maps.Equal(queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), c.said), c.want) {
+				t.Fatalf("marks %v, want %v", queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), c.said), c.want)
 			}
 			fills, _ := recordsIn(msgs, byName)
 			for _, v := range []string{"hp 302 black", "ZK-77310-AB", "QXZ", "2"} {
@@ -355,8 +355,10 @@ func TestAnOpensPathIsMarkedLikeItsQuery(t *testing.T) {
 			map[string]string{"path:0": FromUnknown, "path:1": FromUnknown}},
 		{"the person's words in the path", tool.ReadNone, "https://shop.example/recherche/hp%20305xl",
 			map[string]string{"path:0": FromUnknown, "path:1": FromRequest}},
-		{"a shop's path words, its page read with the person's session", tool.ReadPerson, "https://shop.example/recherche/hp-305xl/",
+		{"a shop's path words, its page read with the person's session", tool.ReadPerson, "https://shop.example/produits/hp-305xl/",
 			map[string]string{"path:0": FromUnknown, "path:1": FromRecords}},
+		{"the address where the browser stood", tool.ReadPerson, "https://shop.example/recherche/hp-305xl/",
+			map[string]string{"path:0": FromUnknown, "path:1": FromUnknown}},
 		{"an account number in another site's path", tool.ReadNone, "https://other.example/u/48213771/orders",
 			map[string]string{"path:0": FromUnknown, "path:1": FromRecords, "path:2": FromUnknown}},
 		{"empty segments aren't counted", tool.ReadNone, "https://other.example//u//48213771",
@@ -373,7 +375,7 @@ func TestAnOpensPathIsMarkedLikeItsQuery(t *testing.T) {
 				"browse_read_acct": {`{"text":"Account 48213771 · 3 parcels delivered"}`, tool.ReadPerson},
 			}, map[string]string{"browse_read_4vxj": "https://shop.example/recherche/hp-305xl/", "browse_read_acct": "https://other.example/account"})
 			_, queries := recordsIn(msgs, byName)
-			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), said); !maps.Equal(got, c.want) || (got == nil) != (c.want == nil) {
+			if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), said); !maps.Equal(got, c.want) || (got == nil) != (c.want == nil) {
 				t.Fatalf("marks %v, want %v", got, c.want)
 			}
 		})
@@ -397,12 +399,12 @@ func TestASignedInSitesOwnPathWordsAreNoRecord(t *testing.T) {
 		{"https://shop.example/account/orders/48213771", map[string]string{"path:0": FromUnknown, "path:1": FromUnknown, "path:2": FromRecords}},
 		{"https://shop.example/u/jane@example.com/orders", map[string]string{"path:0": FromUnknown, "path:1": FromRecords, "path:2": FromUnknown}},
 	} {
-		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil); !maps.Equal(got, c.want) {
+		if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil); !maps.Equal(got, c.want) {
 			t.Errorf("%s: marks %v, want %v", c.url, got, c.want)
 		}
 	}
 	queries.over = true
-	if got := queries.open(json.RawMessage(`{"url":"https://shop.example/account/orders"}`), nil); !maps.Equal(got, map[string]string{"path:0": FromRecords, "path:1": FromRecords}) {
+	if got := queries.address(json.RawMessage(`{"url":"https://shop.example/account/orders"}`), nil); !maps.Equal(got, map[string]string{"path:0": FromRecords, "path:1": FromRecords}) {
 		t.Errorf("past MaxRecords: marks %v", got)
 	}
 }
@@ -436,7 +438,7 @@ func TestOnlyASignedInBrowserPageGivesItsWordsASite(t *testing.T) {
 		{"https://shop.example/anna-schmidt", map[string]string{"path:0": FromRecords}},
 		{"https://notes.example/carla-weiss", map[string]string{"path:0": FromRecords}},
 	} {
-		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil); !maps.Equal(got, c.want) {
+		if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil); !maps.Equal(got, c.want) {
 			t.Errorf("%s: marks %v, want %v", c.url, got, c.want)
 		}
 	}
@@ -463,7 +465,7 @@ func TestASignedInPathWordIsLoweredOnlyOnItsOwnSite(t *testing.T) {
 		{"https://shop.example/u/bruno-keller", map[string]string{"path:0": FromUnknown, "path:1": FromRecords}},
 		{"https://start.example/anna-schmidt", map[string]string{"path:0": FromRecords}},
 	} {
-		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil); !maps.Equal(got, c.want) {
+		if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil); !maps.Equal(got, c.want) {
 			t.Errorf("%s: marks %v, want %v", c.url, got, c.want)
 		}
 	}
@@ -484,7 +486,7 @@ func TestAShopsOwnLinkIsNoRecordInWhatTheBrowserReallyAnswers(t *testing.T) {
 		msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {string(answer), tool.ReadPerson}})
 		_, queries := recordsIn(msgs, byName)
 		for url, want := range map[string]string{"https://shop.example/order": FromUnknown, "https://other.example/order": FromRecords} {
-			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil); got["path:0"] != want {
+			if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil); got["path:0"] != want {
 				t.Errorf("%s: %s: marks %v, want %s", name, url, got, want)
 			}
 		}
@@ -509,7 +511,7 @@ func TestAPagesSiteIsKnownInEachOfTheBrowsersAnswers(t *testing.T) {
 			"https://other.example/order":        {"path:0": FromRecords},
 			"https://other.example/anna-schmidt": {"path:0": FromRecords},
 		} {
-			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil); !maps.Equal(got, want) {
+			if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil); !maps.Equal(got, want) {
 				t.Errorf("%s: %s: marks %v, want %v", name, url, got, want)
 			}
 		}
@@ -518,7 +520,7 @@ func TestAPagesSiteIsKnownInEachOfTheBrowsersAnswers(t *testing.T) {
 	for _, result := range []string{`{"page":{"text":"Your order"}}`, `{"site":"shop.example","page":{"url":"https://shop.example/","text":"Your order`, `{"page":"https://shop.example/ Your order"}`} {
 		msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {result, tool.ReadPerson}})
 		_, queries := recordsIn(msgs, byName)
-		if got := queries.open(json.RawMessage(`{"url":"https://shop.example/order"}`), nil); got["path:0"] != FromRecords {
+		if got := queries.address(json.RawMessage(`{"url":"https://shop.example/order"}`), nil); got["path:0"] != FromRecords {
 			t.Errorf("%s: marks %v", result, got)
 		}
 	}
@@ -559,7 +561,7 @@ func TestAValueAfterAHashIsJudgedAsOneAfterAQuestionMark(t *testing.T) {
 	} {
 		for sign, mark := range map[string]string{"?": QueryMark, "#": FragmentMark} {
 			u := "https://shop.example/pens" + sign + c.rest
-			got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, u)), []string{"look for blue pens"})
+			got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, u)), []string{"look for blue pens"})
 			if strings.Contains(c.rest, "%zz") && sign == "#" {
 				if got != nil {
 					t.Errorf("%s: marks %v of an address that isn't one", u, got)
@@ -577,7 +579,7 @@ func TestAValueAfterAHashIsJudgedAsOneAfterAQuestionMark(t *testing.T) {
 		}
 	}
 	for _, u := range []string{"https://shop.example/#reviews", "https://other.example/#reviews"} {
-		got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, u)), nil)
+		got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, u)), nil)
 		if want := u != "https://shop.example/#reviews"; (got[FragmentMark] == FromRecords) != want {
 			t.Errorf("%s: marks %v, want a record %v", u, got, want)
 		}
@@ -585,12 +587,12 @@ func TestAValueAfterAHashIsJudgedAsOneAfterAQuestionMark(t *testing.T) {
 	// planque takes an address with spaces around it as the address.
 	for _, u := range []string{" https://shop.example/#48213771", "https://shop.example/#48213771\n"} {
 		in, _ := json.Marshal(map[string]string{"url": u})
-		if got := queries.open(in, nil); got[FragmentMark] != FromRecords {
+		if got := queries.address(in, nil); got[FragmentMark] != FromRecords {
 			t.Errorf("%q: marks %v, want a record", u, got)
 		}
 	}
 	for _, u := range []string{"https://shop.example/", "https://shop.example/#", "https://shop.example/?", "https://shop.example/?q=#&"} {
-		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, u)), nil); got != nil {
+		if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, u)), nil); got != nil {
 			t.Errorf("%s types nothing: marks %v", u, got)
 		}
 	}
@@ -604,6 +606,10 @@ func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
 	const links = `"links":[{"ref":"l1","label":"Order","url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"},{"ref":"l2","label":"Pay","url":"https://pay.example/ZK-48213-QX"},{"ref":"l3","label":"Pen","url":"/item/48213771"},{"ref":"l4","label":"Us","url":"http://shop.example/plain/48213771"},{"ref":"l5","label":"Part","url":"/part/48213771#ref=48213771"}]`
 	opened := `{"site":"shop.example","read":"r1","page":{"url":"https://shop.example/cart","text":"Your order",` + links + `}}`
 	const own = "https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"
+	const stood = `{"page":{"url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2","text":"Your order"}}`
+	tree := func(node string) string {
+		return `{"read_id":"rd_1","site":"shop.example","title":"Your orders","tree":[` + node + `],"url":"https://shop.example/account"}`
+	}
 	mail := read{`{"text":"Order ZK-48213-QX for anna-schmidt, account 48213771: https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"}`, ""}
 	for _, c := range []struct {
 		name, url, page string
@@ -634,20 +640,31 @@ func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
 		{"on a page that doesn't say its session", own, opened, "", true},
 		{"on a page that doesn't say its site", own, `{"page":{` + links + `}}`, tool.ReadPerson, true},
 		{"in the page's words alone", own, `{"page":{"url":"https://shop.example/cart","text":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"}}`, tool.ReadPerson, true},
-		{"the page's own address alone", own, `{"page":{"url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2","text":"Your order"}}`, tool.ReadPerson, true},
+		// Where the browser stood: the site sent it there, or a call that was judged did.
+		{"the page's own address", own, stood, tool.ReadPerson, false},
+		{"the page's own address, with no session said", own, stood, "", true},
+		{"the page's own address, one value changed", "https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=3", stood, tool.ReadPerson, true},
+		{"the page's own address, with a value after a \"#\"", own + "#ref=48213771", stood, tool.ReadPerson, true},
+		{"the page's own address, on another host", "https://other.example/order/ZK-48213-QX?to=anna-schmidt&qty=2", stood, tool.ReadPerson, true},
+		// A link in the tree, in each of the two forms, however deep. Only a link: an address in an element's words is the page's words.
+		{"a link in a read's tree", own, tree(`{"ref":"e2","role":"list","name":"Orders","children":[{"ref":"e2.0","role":"link","name":"Order","url":"` + own + `"}]}`), tool.ReadPerson, false},
+		{"a link in an open's tree", own, `{"page":{"url":"https://shop.example/cart","text":"Your order"},"tree":` + tree(`{"ref":"e2.0","role":"link","name":"Order","url":"/order/ZK-48213-QX?to=anna-schmidt&qty=2"}`) + `}`, tool.ReadPerson, false},
+		{"an address in an element's words", own, tree(`{"ref":"e2","role":"text","name":"` + own + `"}`), tool.ReadPerson, true},
+		{"an address on what isn't a link", own, tree(`{"ref":"e2","role":"image","name":"Order","url":"` + own + `"}`), tool.ReadPerson, true},
+		{"a tree's link to another host", "https://pay.example/ZK-48213-QX", tree(`{"ref":"e2","role":"link","name":"Pay","url":"https://pay.example/ZK-48213-QX"}`), tool.ReadPerson, true},
 	} {
 		msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {c.page, c.session}, "mail_read": mail})
 		_, queries := recordsIn(msgs, byName)
-		got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil)
+		got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil)
 		if slices.Contains(slices.Collect(maps.Values(got)), FromRecords) != c.records {
 			t.Errorf("%s: marks %v, want a record %v", c.name, got, c.records)
 		}
 	}
-	// Only what an open or an act answered is such a page: a mail that holds links as a page does isn't, nor is another read's.
-	for name, records := range map[string]bool{"browse_open_4vxj": false, "browse_act_4vxj": false, "browse_read_4vxj": true, "mail_read": true} {
+	// Only what the browser answered is such a page: a mail that holds links as a page does isn't.
+	for name, records := range map[string]bool{"browse_open_4vxj": false, "browse_act_4vxj": false, "browse_read_4vxj": false, "browse_anything_new": false, "mail_read": true} {
 		msgs, byName := viewOf(map[string]read{name: {opened, tool.ReadPerson}})
 		_, queries := recordsIn(msgs, byName)
-		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil); (got["path:1"] == FromRecords) != records {
+		if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil); (got["path:1"] == FromRecords) != records {
 			t.Errorf("%s: marks %v, want a record %v", name, got, records)
 		}
 	}
@@ -662,7 +679,7 @@ func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
 		msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {page, tool.ReadPerson}, "mail_read": mail})
 		_, queries := recordsIn(msgs, byName)
 		for url, want := range map[string]string{review: FromUnknown, review + "&qty=48213771": FromRecords} {
-			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil); got["path:1"] != want {
+			if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil); got["path:1"] != want {
 				t.Errorf("%s: %s: marks %v, want %s", name, url, got, want)
 			}
 		}
@@ -671,7 +688,7 @@ func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
 	msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {opened, tool.ReadPerson}})
 	_, queries := recordsIn(msgs, byName)
 	queries.over = true
-	if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil); got["path:1"] != FromRecords {
+	if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil); got["path:1"] != FromRecords {
 		t.Errorf("past MaxRecords: marks %v", got)
 	}
 }
