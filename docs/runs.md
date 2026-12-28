@@ -442,8 +442,11 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   never recorded as an event: the `Called` lines are the record, and the count is what
   they add up to (`TestARunsActsAreCountedAfterTheirResults`).
 - **What a continued run is told of its record:** after its calls' results, a note
-  (`agent.RecordNote`) says to report what was done from the record, and that
-  the look-ups before a hold were made before the owner answered. A run that
+  (`agent.RecordNote`) says that the run goes on, that what's told once it's
+  done is told from the record, and that the look-ups before a hold were made
+  before the owner answered. The call that waited may be the job's first step:
+  a look that was itself held stands there as "asked to look up", and not among
+  those look-ups. A run that
   paused last only to wait for an app's own event (a slow tool's
   confirmation), with no card and no hold in that pause, gets `agent.EventNote`
   instead. It has the same lines but the owner's, and it says nobody was asked

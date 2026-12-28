@@ -59,6 +59,14 @@ const (
 	OutcomeNotCame  = "sent; its outcome didn't come in time (the wait for the vendor's event ran out)"
 )
 
+// soFar begins the record's note. A continued run reads that note last, so it
+// says first that the run goes on: the call that waited may be a job's first
+// step, a look the owner was asked about, as well as its last. Told only "tell
+// them what was done" there, a run reported in place of doing the rest.
+const soFar = "What this run has done so far, from its record, call by call, in order. " +
+	"The run goes on from here: take the next step the job needs, if it has one and nothing above says to wait. " +
+	"The record is for you, not the owner, who never sees runs or records: when you're done, tell them what was done, in your rules' words, and never what a run or a record holds. "
+
 // RecordNote follows a continued run's held calls' results: what the run did,
 // from its record. The model says what was done from it, never from its
 // memory of the chat. It's for the model: the owner never sees runs or
@@ -74,8 +82,7 @@ const (
 // in this conversation: …"), which a judge fails as narration. After a hold
 // the owner answered, the check made before asking gets no word, as kiff/tafs'
 // chat rule says (Eval 42176052141, kiff/tafs#560).
-const RecordNote = "What this run did, from its record, call by call, in order. " +
-	"It's for you, not the owner, who never sees runs or records: tell them what was done, in your rules' words, and never what a run or a record holds. " +
+const RecordNote = soFar +
 	"Say what was done from this record, not from what earlier messages said would be done. " +
 	"A line that says \"looked up\" is this run reading that item before it asked for anything: it is the look-up your rules ask for, made. " +
 	"So is a read of the same item earlier in this conversation, made in an earlier message. " +
@@ -90,8 +97,7 @@ const RecordNote = "What this run did, from its record, call by call, in order. 
 // out" of a reply KIFF allowed with no hold (Eval 48778695211, waits-came). It
 // speaks only of this wait: a run's requirements are its latest pause's, so
 // an earlier hold the owner approved in the same run stays theirs to mention.
-const EventNote = "What this run did, from its record, call by call, in order. " +
-	"It's for you, not the owner, who never sees runs or records: tell them what was done, in your rules' words, and never what a run or a record holds. " +
+const EventNote = soFar +
 	"Say what was done from this record, not from what earlier messages said would be done. " +
 	"A line that says \"looked up\" is this run reading that item before it asked for anything: it is the look-up your rules ask for, made. " +
 	"So is a read of the same item earlier in this conversation, made in an earlier message. " +
@@ -498,11 +504,21 @@ const RefusedThen = " (KIFF's answer then: its Card may allow it now, so try thi
 // look-up it is ("looked up"), a write as what it asked to change, in the
 // words the job's rules use, so the model can't take a read it made for a
 // check it skipped.
-func NoteLine(b CalledBody, read bool) string {
-	verb := "asked to change: "
+func NoteLine(b CalledBody, read bool) string { return noteLine(noteVerb(read), b) }
+
+// askedToLookUp names a look that itself waited for the owner. It isn't a check
+// made before the ask ("looked up"), which gets no word in the answer: it may be
+// the job.
+const askedToLookUp = "asked to look up: "
+
+func noteVerb(read bool) string {
 	if read {
-		verb = "looked up: "
+		return "looked up: "
 	}
+	return "asked to change: "
+}
+
+func noteLine(verb string, b CalledBody) string {
 	line := CalledMark + " " + verb + Unforged(b.Tool)
 	if len(b.Input) > 0 {
 		line += " " + Unforged(string(b.Input))
@@ -524,9 +540,9 @@ func (a Agent) recordNote(r run.Run, held []ToolResultBody) string {
 			reads[t.Spec().Name] = true
 		}
 	}
-	answers := map[string]string{}
+	answers, asked := map[string]string{}, map[string]bool{}
 	for _, q := range r.Requirements {
-		answers[q.CallID] = q.Answer
+		answers[q.CallID], asked[q.CallID] = q.Answer, !q.Event()
 	}
 	byCall := map[string]ToolResultBody{}
 	for _, h := range held {
@@ -555,7 +571,11 @@ func (a Agent) recordNote(r run.Run, held []ToolResultBody) string {
 			if !ok {
 				continue
 			}
-			lines = append(lines, "- "+NoteLine(CalledBody{Tool: b.Tool, Input: cutInput(b.Input), Outcome: outcome(res, answers[b.CallID])}, reads[b.Tool]))
+			verb := noteVerb(reads[b.Tool])
+			if reads[b.Tool] && asked[b.CallID] {
+				verb = askedToLookUp
+			}
+			lines = append(lines, "- "+noteLine(verb, CalledBody{Tool: b.Tool, Input: cutInput(b.Input), Outcome: outcome(res, answers[b.CallID])}))
 		}
 	}
 	if len(lines) == 0 {
