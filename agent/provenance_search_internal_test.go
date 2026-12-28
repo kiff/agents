@@ -467,3 +467,36 @@ func TestASignedInPathWordIsLoweredOnlyOnItsOwnSite(t *testing.T) {
 		}
 	}
 }
+
+// planque answers an open and an act with the page one step in ("page"), and a read with it at the top: the site it was
+// read on is known either way, and in a long answer that a line of the engine's follows. So a shop's own "/order" is no
+// record on the browser of somebody who bought there before, whose pages are all read with their session.
+func TestAPagesSiteIsKnownInEachOfTheBrowsersAnswers(t *testing.T) {
+	const page = `{"url":"https://shop.example/","title":"Pens","text":"Buy blue pens. Your order is sent to anna-schmidt."}`
+	for name, result := range map[string]string{
+		"an open, or an act":              `{"site":"shop.example","read":"r1","page":` + page + `}`,
+		"a read":                          page,
+		"a long one, with our line":       `{"site":"shop.example","page":` + page + "}\n(Fields with nothing in them are left out.)",
+		"one that names two: the top one": `{"url":"https://shop.example/","page":{"url":"https://other.example/","text":"Buy blue pens. Your order is sent to anna-schmidt."}}`,
+	} {
+		msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {result, tool.ReadPerson}})
+		_, queries := recordsIn(msgs, byName)
+		for url, want := range map[string]map[string]string{
+			"https://shop.example/order":         {"path:0": FromUnknown},
+			"https://other.example/order":        {"path:0": FromRecords},
+			"https://other.example/anna-schmidt": {"path:0": FromRecords},
+		} {
+			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil); !maps.Equal(got, want) {
+				t.Errorf("%s: %s: marks %v, want %v", name, url, got, want)
+			}
+		}
+	}
+	// With no address of its own, or cut within, the page gives no site: the careful side.
+	for _, result := range []string{`{"page":{"text":"Your order"}}`, `{"site":"shop.example","page":{"url":"https://shop.example/","text":"Your order`, `{"page":"https://shop.example/ Your order"}`} {
+		msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {result, tool.ReadPerson}})
+		_, queries := recordsIn(msgs, byName)
+		if got := queries.open(json.RawMessage(`{"url":"https://shop.example/order"}`), nil); got["path:0"] != FromRecords {
+			t.Errorf("%s: marks %v", result, got)
+		}
+	}
+}
