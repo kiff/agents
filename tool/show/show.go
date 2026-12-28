@@ -826,7 +826,7 @@ func (t Tool) Spec() model.ToolSpec {
 			`"withdraws":{"type":"array","items":{"type":"integer"},"description":"with repoints: versions made by mistake for the same change"},` +
 			`"recipe":{"type":"string","description":"a new taf: the id of the recipe it was built from"},` +
 			`"summary":{"type":"string","description":"one short line on what the taf does, never when, in the owner's language: its job line once it goes live"},` +
-			`"owner_lang":{"type":"string","description":"the language you are answering the owner in (a tafs language code, such as es or pt-BR): the taf speaks it to them when nobody wrote to it"},` +
+			`"owner_lang":{"type":"string","description":"the language the taf writes to its owner in by itself (a tafs language code, such as es or pt-BR): the one they asked for, else the one you answer them in"},` +
 			`"unscheduled":{"type":"boolean","description":"a new taf that no hour starts: its approval said no time, or its tools can't find its work by themselves. One whose approval says that it works at setup starts there, and nothing you write of it says that it waits for a request; any other starts when its owner writes to it"},` +
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner. Never when it runs, nor from what day: cron or once alone says that, and every screen reads it there. A day that the work itself is about stays"},` +
