@@ -477,15 +477,29 @@ func pagesIn(msgs []model.Message, keep func(name string, b model.Block) bool, s
 	return all
 }
 
-// pageHost is the host of a result's own url, "" when it names none.
+// pageHost is the host of the page a browser's result holds, "" when it names none: its own url, or its page's, as planque
+// answers an open and an act.
 func pageHost(result string) string {
 	var out struct {
-		URL string `json:"url"`
+		URL  string `json:"url"`
+		Page struct {
+			URL string `json:"url"`
+		} `json:"page"`
 	}
-	if json.Unmarshal([]byte(result), &out) != nil || out.URL == "" {
+	// The answer may have lines of planque's before it (a page of the person's own Chrome, fenced), and one of ours after it
+	// (wholeRecords): it's the first object that begins a line. No word of the page's stands before it.
+	i := strings.Index("\n"+result, "\n{")
+	if i < 0 || json.NewDecoder(strings.NewReader(result[i:])).Decode(&out) != nil {
 		return ""
 	}
-	u, err := url.Parse(out.URL)
+	at := out.URL
+	if at == "" {
+		at = out.Page.URL
+	}
+	if at == "" {
+		return ""
+	}
+	u, err := url.Parse(at)
 	if err != nil {
 		return ""
 	}
