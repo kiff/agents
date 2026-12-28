@@ -169,6 +169,8 @@ func TestALookSaysWhetherTheAppAnswered(t *testing.T) {
 		{&schedule.CheckError{Reason: schedule.ReasonReadNotMade, Vendor: "400 FAILED_PRECONDITION", App: true, Err: errors.New("the app's own words")}, "read_not_made", "400 FAILED_PRECONDITION", true},
 		{&schedule.CheckError{Reason: schedule.ReasonReadNotMade, Err: errors.New("held")}, "read_not_made", nil, nil},
 		{&schedule.CheckError{Reason: schedule.ReasonNotLooked, Err: errors.New("waits")}, "not_looked", nil, nil},
+		{&schedule.CheckError{Reason: schedule.ReasonAsksFirst, Err: errors.New("asks")}, "asks_first", nil, nil},
+		{&schedule.CheckError{Reason: schedule.ReasonCountSpent, Err: errors.New("spent")}, "count_spent", nil, nil},
 		{schedule.ErrHalted, "halted", nil, nil},
 		{schedule.ErrSwitching, "not_looked", nil, nil},
 		{errors.New("the app's own words"), "read_failed", nil, nil},

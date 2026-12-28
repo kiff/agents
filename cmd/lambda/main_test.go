@@ -345,13 +345,15 @@ type gwTool struct {
 	access tool.Access
 	in     json.RawMessage
 	res    *tool.Result // what it answers; a plain list when nil
+	// unwaited: its last call was marked as one nobody waits for.
+	unwaited bool
 }
 
 func (g *gwTool) Spec() model.ToolSpec { return model.ToolSpec{Name: g.name} }
 func (g *gwTool) Access() tool.Access  { return g.access }
 func (g *gwTool) Gateway() bool        { return true }
-func (g *gwTool) Call(_ context.Context, in json.RawMessage) (tool.Result, error) {
-	g.in = in
+func (g *gwTool) Call(ctx context.Context, in json.RawMessage) (tool.Result, error) {
+	g.in, g.unwaited = in, run.NobodyWaitsFrom(ctx)
 	if g.res != nil {
 		return *g.res, nil
 	}
@@ -446,6 +448,17 @@ func TestProbeTakesAForwardedRead(t *testing.T) {
 		}
 		if again := errors.Is(err, schedule.ErrUnanswered); again != c.again {
 			t.Fatalf("%+v: tried again %v, want %v", c.res, again, c.again)
+		}
+	}
+	// Not made, since nobody waits for a check: KIFF's code says which, and it's no refusal.
+	for code, want := range map[string]schedule.CheckReason{
+		tool.NotMadeAsksFirst: schedule.ReasonAsksFirst, tool.NotMadeCountSpent: schedule.ReasonCountSpent, "not_allowed": schedule.ReasonReadNotMade,
+	} {
+		list.res, list.unwaited = &tool.Result{Text: "Not made: " + code, IsError: true, State: tool.StateRefused, NotMade: code}, false
+		_, err := probe(ctx, b, "t1", "disputes", check)
+		var ce *schedule.CheckError
+		if !errors.As(err, &ce) || ce.Reason != want || ce.App || strings.Contains(err.Error(), code) || !list.unwaited {
+			t.Fatalf("%s: %+v, %v, said that nobody waits: %v", code, ce, err, list.unwaited)
 		}
 	}
 	// Decided and not made, since the taf waits for its person's Start: how the app answers isn't known.

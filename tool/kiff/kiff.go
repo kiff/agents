@@ -89,7 +89,11 @@ type Client struct {
 	// asked (HoldCapability). A call that asks for a hold goes to a gateway
 	// that said so, or nowhere: one that didn't would send it.
 	holds bool
-	next  atomic.Int64
+	// unwaited is whether the gateway said it opens no card for a call that
+	// nobody waits for (NobodyWaitsCapability). To one that didn't, such a
+	// call goes as any other.
+	unwaited bool
+	next     atomic.Int64
 
 	smu     sync.Mutex
 	session string // Mcp-Session-Id, once the gateway gives one
@@ -528,6 +532,12 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 	if m.busy > 0 {
 		out.State = tool.StateBusy
 	}
+	if m.State == tool.StateRefused && run.NobodyWaitsFrom(ctx) {
+		var codes []string
+		if json.Unmarshal(m.Reasons, &codes) == nil && len(codes) == 1 {
+			out.NotMade = codes[0]
+		}
+	}
 	if _, trial := run.TrialFrom(ctx); trial {
 		// A trial never pauses: KIFF answers its writes with a decision. It
 		// sends nothing, so there's nothing for the Record to name.
@@ -636,6 +646,9 @@ func readSession(raw json.RawMessage) string {
 // meta is what this client reads at MetaKey.
 type meta struct {
 	State string `json:"state"`
+	// Reasons are KIFF's codes for a call it refused, read only on a call
+	// that nobody waits for.
+	Reasons json.RawMessage `json:"reasons"`
 	// busy is the seconds a connection busy with another call (planque's
 	// browser_busy, nothing sent) said to wait: 0 for any other answer.
 	busy int
@@ -716,6 +729,8 @@ func (c *Client) init(ctx context.Context) error {
 	c.trials = json.Unmarshal(res.Capabilities.Experimental[TrialCapability], &trials) == nil && trials
 	var holds bool
 	c.holds = json.Unmarshal(res.Capabilities.Experimental[HoldCapability], &holds) == nil && holds
+	var unwaited bool
+	c.unwaited = json.Unmarshal(res.Capabilities.Experimental[NobodyWaitsCapability], &unwaited) == nil && unwaited
 	if err := c.read(ctx, "notifications/initialized", nil, false, nil); err != nil {
 		return err
 	}
@@ -802,6 +817,17 @@ const HoldHeader = "KIFF-Hold"
 // the agent; who answers is never the header's to say.
 const HoldOwner = "owner"
 
+// NobodyWaitsCapability is the experimental capability a gateway that honours
+// NobodyWaitsHeader declares in its initialize answer, as true.
+const NobodyWaitsCapability = "dev.kiff/nobody-waits"
+
+// NobodyWaitsHeader tells KIFF that nobody waits for a call's answer: KIFF
+// makes it only where the Cards let it go with nobody asked and none of their
+// owner's count used, else it answers a code and opens no card
+// (tool.Result.NotMade). Set from the runtime's mark only
+// (run.NobodyWaitsFrom), never from anything the model wrote.
+const NobodyWaitsHeader = "KIFF-Nobody-Waits"
+
 // Error is a JSON-RPC error the gateway answered with.
 type Error struct {
 	Method  string
@@ -860,6 +886,9 @@ func (c *Client) post(ctx context.Context, method string, params any, withID boo
 	}
 	if run.HoldFrom(ctx) {
 		req.Header.Set(HoldHeader, HoldOwner)
+	}
+	if method == "tools/call" && c.unwaited && run.NobodyWaitsFrom(ctx) {
+		req.Header.Set(NobodyWaitsHeader, "1")
 	}
 	if ref, ok := run.RefFrom(ctx); ok && ref.Run != "" {
 		req.Header.Set(RunHeader, ref.Run)
