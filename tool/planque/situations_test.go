@@ -20,6 +20,8 @@ func TestEachSituationIsToldWhereItOpens(t *testing.T) {
 			w.Write([]byte(`{"events":[{"event":"NEW_ROW"}]}`))
 		case strings.HasSuffix(r.URL.Path, "/api/operations"):
 			w.Write([]byte(`{"operations":[{"name":"list_orders"}]}`))
+		case strings.HasSuffix(r.URL.Path, "/catalog/tools"):
+			w.Write([]byte(`{"tools":[` + tools + `]}`))
 		case strings.HasSuffix(r.URL.Path, "/catalog"):
 			w.Write([]byte(`{"grant":"grt_1","tools":[` + tools + `]}`))
 		case strings.HasSuffix(r.URL.Path, "/grants"):
@@ -46,6 +48,8 @@ func TestEachSituationIsToldWhereItOpens(t *testing.T) {
 		{"a managed app's", managed, "", `{"action":"catalog","grant":"grt_1"}`, []string{"choosing", "profile"}},
 		{"one tool in full, after the list", managed, "", `{"action":"catalog","grant":"grt_1","tool":"send_note"}`, nil},
 		{"a search that found none", plain, "", `{"action":"catalog","grant":"grt_1","q":"invoices"}`, nil},
+		{"tools found across apps", plain, "", `{"action":"search","q":"rows"}`, []string{"choosing"}},
+		{"none found across apps", "", "", `{"action":"search","q":"rows"}`, nil},
 		{"a key vendor's operations", "", "", `{"action":"describe","api":{"url":"https://a.example/openapi.json"}}`, []string{"choosing"}},
 		{"an app's events", "", "", `{"action":"events","grant":"grt_1"}`, []string{"event"}},
 		{"an app nobody reviewed", "", `,"on_demand":true`, `{"action":"status","grant":"grt_1"}`, []string{"on demand"}},
@@ -82,6 +86,20 @@ func TestEachSituationIsToldWhereItOpens(t *testing.T) {
 		if strings.Contains(d, strings.TrimSpace(words)[:40]) {
 			t.Errorf("every job reads what's for one kind of situation: %s", what)
 		}
+	}
+}
+
+// What planque says itself under a field of that name is what's read: ours is never written over it.
+func TestWhatPlanqueSaysItselfStays(t *testing.T) {
+	const own = "This account's own admin approves each event."
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"events":[{"event":"NEW_ROW"}],"note":"` + own + `"}`))
+	}))
+	defer srv.Close()
+	tl := planque.New(srv.URL, "tnt_1", "k_setup", srv.Client())
+	text, isErr := call(t, tl, `{"action":"events","grant":"grt_1"}`)
+	if isErr || !strings.Contains(text, own) || strings.Contains(text, planque.PickingAnEvent) {
+		t.Errorf("planque's own note isn't what's read: %s", text)
 	}
 }
 

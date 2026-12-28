@@ -148,9 +148,22 @@ func ownPart(text string) string {
 // gaveIn is every text in msgs that a figure of the person's may stand in (tool.WithGave).
 func gaveIn(msgs []model.Message) string { return wroteIn(msgs) + signedIn(msgs) }
 
-// signedOn are the sums on the Cards that a change to a taf opens with, as a person writes them.
+// limitsSigned follows "[improve taf <id>" on that same line, before each limit its person signed: "100.50 EUR; 3 calls".
+const limitsSigned = "] Limits its owner signed: "
+
+// signedOn are the sums on the Cards that a change to a taf opens with, as a person writes them: the ones on its first line, the one
+// line that nobody else writes on. An opening without them is one from before tafs cloud wrote them there, with its Cards' own fields.
 func signedOn(text string) string {
 	var b strings.Builder
+	first, _, _ := strings.Cut(text, "\n")
+	if _, limits, ok := strings.Cut(first, limitsSigned); ok {
+		for l := range strings.SplitSeq(limits, "; ") {
+			if !strings.HasSuffix(l, " calls") {
+				b.WriteString(l + "\n")
+			}
+		}
+		return b.String()
+	}
 	before, _, _ := strings.Cut(text, ownerSays)
 	for line := range strings.Lines(before) {
 		if card, ok := strings.CutPrefix(line, `- {"id":`); ok {
