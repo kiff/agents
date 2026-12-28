@@ -260,3 +260,32 @@ func TestARunWithNoPersonStopsReadingAndAnswers(t *testing.T) {
 		}
 	}
 }
+
+// A page the model asked for in a reply that was cut off isn't read, so the
+// run counts no page for it: the list goes on where it was, the call comes
+// back unmade, and its tool never hears of it.
+func TestAPageCutOffInItsCallIsNotReadAndNotCounted(t *testing.T) {
+	cut := use("cut", "stripe_list", `{}`)
+	cut.Stop = model.MaxTokens
+	pages := pagesOf(agent.LoopPages)
+	replies := append(append(append([]model.Reply{}, pages[:4]...), cut), pages[4:]...)
+	m := &script{replies: append(replies, say("Read 1,000 disputes; more remain unread."))}
+	list := listTool()
+	_, r := start(t, session.KindRun)
+	out, msgs, err := agent.Run(context.Background(), newAgent(m, list), r, nil, "List the open disputes.", func(agent.Event) {})
+	if err != nil || out.Stop != agent.Answered || len(m.reqs) != agent.LoopPages+2 {
+		t.Fatalf("%d turns, %+v, %v: want the %d pages, the cut one and the closing one", len(m.reqs), out, err, agent.LoopPages)
+	}
+	if !m.reqs[len(m.reqs)-1].NoToolUse {
+		t.Error("the list's count began again at the page that wasn't read")
+	}
+	told := false
+	for _, msg := range msgs {
+		for _, b := range msg.Blocks {
+			told = told || b.Kind == model.ToolResult && b.CallID == "cut" && b.IsError && b.Result == agent.CutOff
+		}
+	}
+	if !told {
+		t.Error("the model isn't told that its call was cut off")
+	}
+}

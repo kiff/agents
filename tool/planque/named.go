@@ -57,6 +57,8 @@ func (t *Tool) search(ctx context.Context, q string, apps []string, cursor strin
 	return tool.Result{Text: string(t.withSearchGuides(ctx, raw, &searched{Job: job, Without: nobodys}))}, nil
 }
 
+// find is planque's answer to a search. A tool can be asked for by the name it has here, so how one is picked and limited comes
+// with it, as with an app's own list (Choosing).
 func (t *Tool) find(ctx context.Context, q string, apps []string, cursor string) ([]byte, *tool.Result, error) {
 	params := url.Values{"q": {q}}
 	if len(apps) > 0 {
@@ -65,7 +67,14 @@ func (t *Tool) find(ctx context.Context, q string, apps []string, cursor string)
 	if cursor != "" {
 		params.Set("cursor", cursor)
 	}
-	return t.do(ctx, http.MethodGet, "/v1/accounts/"+url.PathEscape(t.tenant)+"/catalog/tools?"+params.Encode(), nil)
+	raw, refused, err := t.do(ctx, http.MethodGet, "/v1/accounts/"+url.PathEscape(t.tenant)+"/catalog/tools?"+params.Encode(), nil)
+	var found struct {
+		Tools []json.RawMessage `json:"tools"`
+	}
+	if err == nil && refused == nil && json.Unmarshal(raw, &found) == nil && len(found.Tools) > 0 {
+		raw = []byte(beside(raw, "choosing", Choosing))
+	}
+	return raw, refused, err
 }
 
 // searched is what a search went out with, when the model's own words named an app the person didn't.

@@ -83,7 +83,7 @@ func TestARuleOutOfShapeIsRefusedWithHowToWriteIt(t *testing.T) {
 // that money with no total asks, that a purchase does unless they said otherwise, and that the words a tool is for are theirs.
 func TestTheNoticeSaysHowARuleIsWritten(t *testing.T) {
 	spec := string(New().Spec().InputSchema)
-	for _, says := range []string{"a job is never held up for a number", "above that ask me, never more than 200 a day is two limits", "goes if they say yes, so the figure can be passed", "it never goes, and nobody is asked, so the figure is never passed", "in figures or in words", "only inside a total over a time that the owner gave", "only where the owner said it may buy by itself", "copied exactly as they typed them", "a figure for one tool stays that tool's"} {
+	for _, says := range []string{"a job is never held up for a number", "A figure to ask past and one never to pass are two limits", "goes if they say yes, so the figure can be passed", "it never goes, and nobody is asked, so the figure is never passed", "in figures or in words", "only inside a total over a time that the owner gave", "copied exactly as they typed them", "a figure for one tool stays that tool's"} {
 		if !strings.Contains(spec, says) {
 			t.Errorf("a rule doesn't say: %s", says)
 		}
@@ -98,7 +98,7 @@ func TestTheNoticeSaysHowARuleIsWritten(t *testing.T) {
 // How a purchase is paid comes from what the pay tool can do. An agent that was given a choice wrote a way no tool has,
 // and every purchase under that Card would have been refused.
 func TestAPurchaseIsPaidAsItsToolCan(t *testing.T) {
-	if s := string(New().Spec().InputSchema); strings.Contains(s, `"ways"`) || !strings.Contains(s, `"required":["currency","categories"]`) {
+	if s := string(New().Spec().InputSchema); strings.Contains(s, `"ways"`) || strings.Contains(Buying, "ways") {
 		t.Error("the agent is still asked how a purchase is paid")
 	}
 	rule := func(ways string) string {
@@ -260,70 +260,42 @@ func TestWhereItDeliversStandsBesideTheRules(t *testing.T) {
 	}
 }
 
-// A purchase that runs asks at every page and click before it unless its browser's other tools run beside it, and the agent hears
-// that nowhere else: its general rule is that what can't be undone asks.
-func TestAPurchaseSaysItsBrowsersToolsRunBesideIt(t *testing.T) {
-	var s struct {
-		Properties struct {
-			Rules struct {
-				Items struct {
-					Properties struct {
-						Purchase, Asked struct{ Description string }
-					}
-				}
-			}
-		}
-	}
-	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
-		t.Fatal(err)
-	}
-	said := s.Properties.Rules.Items.Properties
-	for _, want := range []string{"every other tool of the same browser runs too: opening and reading its pages and the checkout", "page tool (browse_act) runs too, with no limit and no kind", "only where the owner chose that"} {
-		if !strings.Contains(said.Purchase.Description, want) {
-			t.Errorf("purchase doesn't say %q: %s", want, said.Purchase.Description)
-		}
-	}
-	if !strings.Contains(said.Asked.Description, "Beside a purchase that runs, for another tool of the same browser that asks, it's their words that they want to be asked before it, and never the job's: a choice they picked on a question that names the tool counts by itself") {
-		t.Errorf("asked: %s", said.Asked.Description)
-	}
-}
-
-// A purchase names some kinds of shop, so the agent says whose idea they were: an owner's own words, or its pick. It hears that
-// from the field itself.
-func TestAPurchaseSaysWhoseItsKindsOfShopWere(t *testing.T) {
-	var s struct {
-		Properties struct {
-			Rules struct {
-				Items struct {
-					Properties struct {
-						Purchase struct {
-							Properties map[string]struct {
-								Type, Description string
-								Items             struct{ Enum []string }
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-	if err := json.Unmarshal(New().Spec().InputSchema, &s); err != nil {
-		t.Fatal(err)
-	}
-	p := s.Properties.Rules.Items.Properties.Purchase.Properties
-	if p["asked"].Type != "array" || p["suggested"].Type != "boolean" {
-		t.Errorf("the purchase's fields: %v", p)
-	}
-	// They're picked from KIFF's own list, whole: one it hasn't is refused, and one it has and doesn't offer is never picked.
-	if kinds := p["categories"].Items.Enum; len(kinds) < 40 || !slices.Equal(kinds, contract.ShopKindCodes()) {
-		t.Errorf("the kinds of shop to pick from: %v", kinds)
-	}
-	// Each is said by what its owner reads on the Card: picked by the code alone, "from stationery shops only" came out with
-	// office supply shops beside them, whose code begins with that word too.
+// How to buy is read by whoever sets up a taf that buys, and by nobody else: it was in every chat with Coach, whatever the job.
+func TestOnlyAJobThatBuysReadsHowToBuy(t *testing.T) {
+	spec := New().Spec()
+	everybody := spec.Description + string(spec.InputSchema)
 	for _, k := range contract.ShopKinds() {
-		if !strings.Contains(p["categories"].Description, k.Code+": "+k.En) {
+		if strings.Contains(everybody, k.Code) {
+			t.Errorf("everybody reads the kind of shop %s", k.Code)
+		}
+		// Each is said by what its owner reads on the Card: picked by the code alone, "from stationery shops only" came out with
+		// office supply shops beside them, whose code begins with that word too.
+		if !strings.Contains(Buying, k.Code+": "+k.En) {
 			t.Errorf("%s isn't said as its owner reads it", k.Code)
 		}
+	}
+	for _, want := range []string{
+		"only where the owner said that it may buy by itself",
+		// A purchase that runs asks at every page and click before it unless its browser's other tools run beside it.
+		"every other tool of the same browser runs too, with no limit and no kind: opening and reading its pages and the checkout, and its page tool (browse_act)",
+		"only where the owner chose that, with their words for it in that rule's asked, or a choice they picked on a question that names the tool",
+		"asked has each, {kind, words}, with the words of theirs that name it, copied exactly as they typed them",
+		"with suggested: true",
+		"each as the owner said it in this chat, never a guess",
+	} {
+		if !strings.Contains(Buying, want) {
+			t.Errorf("a job that buys isn't told: %s", want)
+		}
+		if strings.Contains(everybody, want) {
+			t.Errorf("everybody is told: %s", want)
+		}
+	}
+	// A pay whose rule says nothing of its purchase is told all of it there: its connection may be from another chat.
+	if said, ok := shownRules(t, `[{"tool":"browse_pay","each_call":"asks"}]`); ok || !strings.Contains(said, Buying) {
+		t.Errorf("shown %v, and not told how: %s", ok, said)
+	}
+	if said, ok := shownRules(t, `[{"tool":"refund","each_call":"asks","purchase":{"currency":"EUR","categories":["book_stores"],"suggested":true}}]`); ok || strings.Contains(said, Buying) {
+		t.Errorf("shown %v, and a tool that doesn't pay is told how to buy: %s", ok, said)
 	}
 }
 
@@ -452,7 +424,7 @@ func TestEachCallSaysWhatRunsByItself(t *testing.T) {
 	said := s.Properties.Rules.Items.Properties.EachCall.Description
 	for _, want := range []string{
 		"A tool that only looks runs, unless the owner said in this chat that they want to be asked before it",
-		"one that opens a page or reads it, a checkout's page too",
+		"one that opens a page or reads it",
 		"Any other change that the job needs runs too, unless they said the same of it",
 		"What waits all the same, KIFF says once you submit",
 		"A tool that moves money runs by itself only inside a total over a time that the owner gave",

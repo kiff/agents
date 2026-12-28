@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
+
+	"github.com/kiff/agents/model"
 )
 
 // FallsBack says whether err, from a turn on the Claude API, lets a new run
@@ -58,15 +60,35 @@ func ToolsRefused(err error) bool {
 	return errors.As(err, &apiErr) && invalidRequest(apiErr) && toolsField.MatchString(apiErr.Error())
 }
 
-// ContextOverflow says whether err is the Claude API refusing a request that
-// is longer than the model's context window: matched on its status (400), its
-// error type (invalid_request_error) and its words ("prompt is too long", or
-// the input and max_tokens that "exceed context limit").
+// ContextOverflow says whether err is the provider refusing a request that is
+// longer than the model's context window: matched on its status (400), its
+// error type (the Claude API's invalid_request_error, or Bedrock's
+// ValidationException) and its words ("prompt is too long", the input and
+// max_tokens that "exceed context limit", or Bedrock's own "Input is too long
+// for requested model").
 func ContextOverflow(err error) bool {
 	var apiErr *sdk.Error
-	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadRequest || string(apiErr.Type()) != "invalid_request_error" {
+	if !errors.As(err, &apiErr) || !invalidRequest(apiErr) {
 		return false
 	}
 	msg := strings.ToLower(apiErr.Error())
-	return strings.Contains(msg, "prompt is too long") || strings.Contains(msg, "exceed context limit")
+	return strings.Contains(msg, "prompt is too long") || strings.Contains(msg, "exceed context limit") || strings.Contains(msg, "input is too long")
+}
+
+// otherRefusal is which kind of refusal err is, where the API refused a turn as
+// an invalid request and it's none of the three above; nil for any other
+// error. The API may say it before its answer (400) or within it (a stream
+// already open, 200), so the error type decides and not the status.
+func otherRefusal(err error) error {
+	var apiErr *sdk.Error
+	if !errors.As(err, &apiErr) || string(apiErr.Type()) != "invalid_request_error" && !invalidRequest(apiErr) {
+		return nil
+	}
+	switch msg := strings.ToLower(apiErr.Error()); {
+	case strings.Contains(msg, "api usage limits"):
+		return model.ErrProviderLimit
+	case strings.Contains(msg, "content filtering policy"):
+		return model.ErrOutputBlocked
+	}
+	return model.ErrRequestRefused
 }

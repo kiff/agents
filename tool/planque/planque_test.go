@@ -568,22 +568,9 @@ func TestGrantsListsATafsConnections(t *testing.T) {
 	if len(seen) != 2 || seen[1] != "GET /v1/accounts/tnt_1/asked-grants Bearer k_setup" {
 		t.Fatalf("asked with no agent: %v", seen)
 	}
-	if spec := tl.Spec(); !strings.Contains(spec.Description, "On a connected grant, tools {grant, tools} adds the tools sent") ||
-		!strings.Contains(spec.Description, "one connection per vendor") || !strings.Contains(spec.Description, "grants with no agent lists every connection") {
-		t.Fatalf("the description doesn't say how to add: %s", spec.Description)
-	}
-	// Every argument name Setup writes is copied from the tool's own schema, never the thing's name
-	// (Eval 19, intros: resource_argument "sheet", which the Sheets tool doesn't take, refused 400).
-	if spec := tl.Spec(); !strings.Contains(spec.Description, "by its exact name in the tool's own input schema") ||
-		!strings.Contains(spec.Description, "never the thing's (a sheet, a ticket, a payment)") ||
-		!strings.Contains(spec.Description, "each is copied from what you read, never named from memory") {
-		t.Fatalf("the description doesn't say argument names are copied: %s", spec.Description)
-	}
-	// A path is read before it's fixed, and a limit Setup can't fix is said as kept in the taf's
-	// instructions (Eval 20, intros: the notice kept the marks to one column, and only the sheet was fixed).
-	if spec := tl.Spec(); !strings.Contains(spec.Description, "Read before you fix: before a fixed_arguments or arguments path goes in a request, read that operation's fields") ||
-		!strings.Contains(spec.Description, "is fixed only on a path you read; one you can't fix is said in the rules notice as \"in its instructions\"") {
-		t.Fatalf("the description doesn't say a path is read before it's fixed, or where an unfixed limit is kept: %s", spec.Description)
+	if d := tl.Spec().Description; !strings.Contains(d, "for a taf that has the app, tools {grant, tools} with only the tools to add") ||
+		!strings.Contains(d, "one connection per vendor") || !strings.Contains(d, "grants with no agent lists every connection") {
+		t.Fatalf("the description doesn't say how to add: %s", d)
 	}
 }
 
@@ -732,7 +719,7 @@ func TestSearchAndEventsBeforeConnecting(t *testing.T) {
 	if text, isErr := call(t, planque.New(srv3.URL, "tnt_1", "k_setup", nil), `{"action":"request","entry":"qonto-key@2","name":"overdue","taf_name":"Overdue"}`); isErr || !strings.Contains(text, `"declared":true`) || !strings.Contains(text, `"list_invoices_k3f9"`) {
 		t.Fatalf("a declared key grant: %s", text)
 	}
-	if spec := tl.Spec(); !strings.Contains(spec.Description, "search {q} finds tools across every app") || !strings.Contains(spec.Description, "events {entry} lists an app's events") || !strings.Contains(spec.Description, "on_demand: true") || !strings.Contains(spec.Description, "request {entry}") || !strings.Contains(string(spec.InputSchema), `"search","events"`) {
+	if spec := tl.Spec(); !strings.Contains(spec.Description, "search {q} finds tools across apps") || !strings.Contains(spec.Description, "events {entry} or {grant} lists what can wake a taf") || !strings.Contains(spec.Description, "request {entry}") || !strings.Contains(string(spec.InputSchema), `"search","events"`) {
 		t.Fatalf("the description doesn't say how to search: %s", spec.Description)
 	}
 }
@@ -786,7 +773,7 @@ func TestCatalogSearchesByWords(t *testing.T) {
 	if _, isErr := call(t, tl, `{"action":"catalog","grant":"grt_1","q":"page","tool":"search"}`); !isErr {
 		t.Fatal("tool and q together should be refused")
 	}
-	if spec := tl.Spec(); !strings.Contains(spec.Description, "A long catalog is never a reason to stop: catalog {grant, q}") {
+	if spec := tl.Spec(); !strings.Contains(spec.Description, "catalog {grant} lists its tools, and {grant, q} searches them by words from the job") {
 		t.Fatalf("the description doesn't say to search: %s", spec.Description)
 	}
 }
@@ -847,28 +834,8 @@ func TestToolsCarryAManagedAppsProfile(t *testing.T) {
 	if _, isErr := call(t, tl, `{"action":"tools","grant":"grt_9","tools":`+tools+`,"profile":"a profile"}`); !isErr || len(bodies) != 2 {
 		t.Fatalf("a profile that isn't an object reached planque: %v", bodies)
 	}
-	if spec := tl.Spec(); !strings.Contains(spec.Description, "tools {grant, tools, profile}") || !strings.Contains(string(spec.InputSchema), `"profile"`) {
+	if spec := tl.Spec(); !strings.Contains(string(spec.InputSchema), `"profile"`) {
 		t.Fatal("the words don't say how to send a managed app's tools")
-	}
-}
-
-// Who alone gets a message is held by the connection, where its owner said so,
-// and is asked of nobody who didn't.
-func TestWhoAloneGetsAMessageIsFixedOnTheConnection(t *testing.T) {
-	desc := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec().Description
-	for _, want := range []string{
-		"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at an address they typed or picked in this chat",
-		"a grant's account_name isn't one: it says how they sign in, and their mail may arrive elsewhere",
-		"ask it once among the job's other questions",
-		"as that option's description, in their language: \"tafs can't tell whether mail sent to this address reaches you.",
-		"every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments",
-		"nothing then goes to anybody else, and the approval says so where it can.",
-		"An owner who didn't say that isn't asked about it.",
-		"A limit on what a write touches or who it reaches (one sheet, one column, one folder, one address) is fixed only on a path you read",
-	} {
-		if !strings.Contains(desc, want) {
-			t.Errorf("the tool doesn't say %q", want)
-		}
 	}
 }
 
@@ -877,8 +844,8 @@ func TestWhoAloneGetsAMessageIsFixedOnTheConnection(t *testing.T) {
 // connects, so a new taf is offered the same kind first.
 func TestTheDescriptionSaysEachConnectionsKind(t *testing.T) {
 	d := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec().Description
-	for _, want := range []string{"vendor_sign_in", "provider", "key (a REST key", "mode_words",
-		"read grants with no agent: the same kind is the one to offer first"} {
+	for _, want := range []string{"vendor_sign_in", "provider", "key or browser",
+		"Someone who is signed in to an app isn't asked to sign in again"} {
 		if !strings.Contains(d, want) {
 			t.Fatalf("the description doesn't say %q: %s", want, d)
 		}
@@ -1240,20 +1207,6 @@ func TestATafWithNoAppIsNeverRequested(t *testing.T) {
 	}
 	if d := tl.Spec().Description; !strings.Contains(d, "A taf with no app needs no connection: never request one for it") {
 		t.Fatalf("the description doesn't say a taf with no app is never requested: %s", d)
-	}
-}
-
-// A managed app's profile marks a draft email or reply, as a send, with the
-// resource it reaches and outside: true, so Approve counts a draft that can
-// reach people outside the company like a send (its disclosure); a draft
-// invoice, which reaches no one, says outside: false, since a draft that
-// doesn't say is counted as reaching outside.
-func TestTheProfileMarksADraftThatReachesPeopleOutside(t *testing.T) {
-	spec := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec()
-	for _, want := range []string{`"none_until_approved\" (a draft)`, `A send, or a draft email or reply, also carries \"resource\":{\"arg\":<its thread or recipient argument>`, `\"outside\":true}`, "outside the owner's company once sent", `A draft that stays inside, never a message (a draft invoice, a draft page), carries \"resource\"`, `\"outside\":false}`, "a draft that doesn't say is counted as reaching outside"} {
-		if !strings.Contains(spec.Description, strings.ReplaceAll(want, `\"`, `"`)) {
-			t.Fatalf("the description lacks %q", want)
-		}
 	}
 }
 

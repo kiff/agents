@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kiff/agents/currency"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/drafts"
 	"github.com/kiff/agents/tool/show"
 )
 
@@ -121,8 +123,7 @@ const change = "[improve taf "
 func Said(text string) model.Theirs {
 	t := model.Theirs{Wrote: ownPart(text)}
 	if strings.HasPrefix(text, change) {
-		opens, _, _ := strings.Cut(text, ownerSays)
-		t.Gave = signedOn(opens)
+		t.Gave = signedOn(text)
 	}
 	return t
 }
@@ -147,19 +148,35 @@ func ownPart(text string) string {
 // gaveIn is every text in msgs that a figure of the person's may stand in (tool.WithGave).
 func gaveIn(msgs []model.Message) string { return wroteIn(msgs) + signedIn(msgs) }
 
-// signedOn is what text says of each Card in KIFF's own words, as whoever signed it read them, with its sums as money. A Card's own
-// fields are no such words: a figure there is in its currency's smallest unit, and nothing beside it says so.
+// limitsSigned follows "[improve taf <id>" on that same line, before each limit its person signed: "100.50 EUR; 3 calls".
+const limitsSigned = "] Limits its owner signed: "
+
+// signedOn are the sums on the Cards that a change to a taf opens with, as a person writes them: the ones on its first line, the one
+// line that nobody else writes on. An opening without them is one from before tafs cloud wrote them there, with its Cards' own fields.
 func signedOn(text string) string {
 	var b strings.Builder
-	for line := range strings.Lines(text) {
-		if _, said, ok := strings.Cut(line, ", as its owner signed it: "); ok && strings.HasPrefix(line, "Card ") {
-			b.WriteString(said)
+	first, _, _ := strings.Cut(text, "\n")
+	if _, limits, ok := strings.Cut(first, limitsSigned); ok {
+		for l := range strings.SplitSeq(limits, "; ") {
+			if !strings.HasSuffix(l, " calls") {
+				b.WriteString(l + "\n")
+			}
+		}
+		return b.String()
+	}
+	before, _, _ := strings.Cut(text, ownerSays)
+	for line := range strings.Lines(before) {
+		if card, ok := strings.CutPrefix(line, `- {"id":`); ok {
+			for _, a := range currency.Sums([]byte(`{"id":` + card)) {
+				b.WriteString(a + "\n")
+			}
 		}
 	}
 	return b.String()
 }
 
-// signedIn are the figures of what the taf's person signed, in KIFF's own words for a Card it was asked for (kiff_card).
+// signedIn are the figures of what the taf's person signed, in KIFF's own words for a Card it was asked for (kiff_card), and in
+// what KIFF says that a change leaves out.
 func signedIn(msgs []model.Message) string {
 	var b strings.Builder
 	calls := map[string]string{}
@@ -169,7 +186,21 @@ func signedIn(msgs []model.Message) string {
 			case bl.Kind == model.ToolUse:
 				calls[bl.CallID] = bl.Tool
 			case bl.Kind == model.ToolResult && !bl.IsError && strings.HasSuffix(calls[bl.CallID], "kiff_card"):
-				b.WriteString(signedOn(bl.Result))
+				for line := range strings.Lines(bl.Result) {
+					if _, said, ok := strings.Cut(line, ", as its owner signed it: "); ok && strings.HasPrefix(line, "Card ") {
+						b.WriteString(said)
+					}
+				}
+			case bl.Kind == model.ToolResult && !bl.IsError && calls[bl.CallID] == drafts.Name:
+				var d struct {
+					LeftOut []struct {
+						Limit struct{ Amount string } `json:"limit"`
+					} `json:"left_out"`
+				}
+				_ = json.NewDecoder(strings.NewReader(bl.Result)).Decode(&d)
+				for _, l := range d.LeftOut {
+					b.WriteString(l.Limit.Amount + "\n")
+				}
 			}
 		}
 	}

@@ -1338,6 +1338,11 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 		turn := run.Turn{Reply: msgs[len(msgs)-1], Inputs: inputsOf(wrote, calls)}
 		stops.missed = missed(out.tally)
 		aside, last := a.setAside(ctx, byName, calls, stops)
+		if cutOff(reply) {
+			i := len(calls) - 1
+			aside[i] = notMade(calls[i], CutOff)
+			last = slices.DeleteFunc(last, func(j int) bool { return j == i })
+		}
 		var acting *run.Turn
 		store := func([]*ToolResultBody) error { return nil }
 		if a.Checkpoint != nil && slices.ContainsFunc(calls, func(c model.Block) bool { return acts(byName[c.Tool], c.Input) }) {
@@ -2396,6 +2401,18 @@ func BrowserLane(name string) string {
 // to check it went before the look-up's result was read (kiff/tafs, the 859
 // device test). The reads in that turn are made.
 const OneAtATime = "Read first: this call acts, so it doesn't go beside a read, and it was not made. Read the other calls' results first, then make it if it's still right."
+
+// CutOff is what a call gets back, unmade, when the reply that asked for it
+// reached its length limit inside it: what came of its input isn't what the
+// model meant, and reads as no input at all.
+const CutOff = "Not made: your reply reached its length limit while you were writing this call, so it never arrived whole. Make it again, and write less before it."
+
+// cutOff reports whether a reply ended inside the call it was writing: only
+// its last block can be cut, and the calls before it are whole.
+func cutOff(r model.Reply) bool {
+	n := len(r.Blocks)
+	return r.Stop == model.MaxTokens && n > 0 && r.Blocks[n-1].Kind == model.ToolUse
+}
 
 // tool is the agent's tool of a name, nil when it has none.
 func (a Agent) tool(name string) tool.Tool {

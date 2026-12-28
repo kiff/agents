@@ -1,12 +1,12 @@
-[improve taf taf-1]
+[improve taf taf-1] Limits its owner signed: 50.00 EUR; 100.50 EUR; 5000 JPY; 60500 JPY; 5.000 KWD; 12.750 KWD
 The owner wants to improve this taf, not set up a new one.
 Name: Desk. Job: custom. Its agent in KIFF: desk.
-It has no instructions from the owner beyond its job.
 What it may do, in KIFF's words:
 Card Refunds in EUR, as its owner signed it: Refund an order: up to €50 each; more asks you first; May move money; €100.50 in total a day, UTC, then it asks you; If you don't answer within 10 minutes, nothing is done.
 Card Refunds in JPY, as its owner signed it: Refund a booking: up to ¥5,000 each; more asks you first; May move money; ¥60,500 in total a day, UTC, then it asks you; If you don't answer within 10 minutes, nothing is done.
 Card Refunds in KWD, as its owner signed it: Refund a ticket: up to KWD 5 each; more asks you first; May move money; KWD 12.750 in total a day, UTC, then it asks you; If you don't answer within 10 minutes, nothing is done.
 The tools of these Cards, by the name a rule takes: gw_euro_refund (Refund an order), gw_yen_refund (Refund a booking), gw_dinar_refund (Refund a ticket).
+It has no instructions from the owner beyond its job.
 It has made no calls yet.
 
 The owner says: Make it 200 a day.

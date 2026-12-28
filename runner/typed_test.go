@@ -226,7 +226,7 @@ func TestAnOpenedMessageHasOnlyTheirPartWhereverItsRead(t *testing.T) {
 // service or another agent sent a message that opens as one.
 func TestACardsSumsAreTheirsOnlyInTheirOwnMessage(t *testing.T) {
 	const opened = "[improve taf t_1]\nIts Cards, one a line.\n" +
-		"Card Deposits, as its owner signed it: Charge a deposit: up to €135.00 a day.\n\nThe owner says: make it more"
+		`- {"id":"cap_1","aggregates":[{"quantity":"sum(amount)","limit":13500,"unit":"EUR","scale":2,"window":"calendar_day"}]}` + "\n\nThe owner says: make it more"
 	coach := run.Requester{Kind: run.ByAgent, ID: "coach"}
 	for what, c := range map[string]struct {
 		chat run.Requester // whose chat it is
@@ -246,7 +246,7 @@ func TestACardsSumsAreTheirsOnlyInTheirOwnMessage(t *testing.T) {
 			c.sent.Session, c.sent.Input = first.Session, opened
 			f.execute(f.start(c.sent))
 			f.goes(f.start(server.Start{Input: "Go on.", Requester: c.chat, Follows: first.Session}).ID)
-			if h.gave == "not asked" || strings.Contains(h.gave, "€135.00") != c.want {
+			if h.gave == "not asked" || strings.Contains(h.gave, "135.00 EUR") != c.want {
 				t.Errorf("the figures of theirs are %q", h.gave)
 			}
 		})

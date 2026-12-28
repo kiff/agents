@@ -1,7 +1,6 @@
 package show
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -37,17 +36,25 @@ type AskedKind struct {
 	Words string `json:"words"`
 }
 
-// shopKinds is every kind of shop that a Card may name, as KIFF has them, for the schema: whoever writes a rule that buys picks
-// from KIFF's own list, and KIFF refuses any other. shopKindWords is what its owner reads on the Card for each: a code is the card
-// issuer's, and two of them can begin with one word and be two kinds.
-var shopKinds, shopKindWords = func() (string, string) {
-	b, _ := json.Marshal(contract.ShopKindCodes())
-	var words []string
+// Buying is how a checkout pay's rule is written, and where what's bought goes: said where a connection can pay (tool/planque) and
+// where such a rule is refused without it, so whoever sets up any other job never reads it. The kinds of shop are KIFF's own list,
+// each with what its owner reads on the Card: a code is the card issuer's, and two of them can begin with one word and be two kinds.
+var Buying = func() string {
+	var kinds []string
 	for _, k := range contract.ShopKinds() {
-		words = append(words, k.Code+": "+k.En)
+		kinds = append(kinds, k.Code+": "+k.En)
 	}
-	return string(b), strings.Join(words, "; ")
+	return "A checkout pay's rule has purchase {currency, categories, asked? or suggested?}, and its limits are sum(total), each with its amount and no currency; a total over any 30 days is rolling_30d. " +
+		"each_call asks: each purchase asks, and one past a refused limit is refused. runs, only where the owner said that it may buy by itself: up to a figure (window each, past asks) and inside a total they gave (past asks). " +
+		"At a shop where the owner has never approved a purchase themselves that went through it asks all the same, and at one where they have it doesn't: which those are isn't said here, so never say of a named shop that its first will ask. KIFF says if this account can't yet, and then each asks. " +
+		"Beside one that runs, every other tool of the same browser runs too, with no limit and no kind: opening and reading its pages and the checkout, and its page tool (browse_act), since choosing, the cart and the delivery address go under the purchase's yes, and what else it does on a page still asks. asks there means a question at every page or click, so only where the owner chose that, with their words for it in that rule's asked, or a choice they picked on a question that names the tool. " +
+		"categories are the kinds of shop it may buy at. Where the owner named the kinds, those and no other, and asked has each, {kind, words}, with the words of theirs that name it, copied exactly as they typed them: words that name one kind name no other. " +
+		"Where they named none, every kind here that sells the thing they asked for, the general ones among them, since a shop of a kind that isn't there is refused at the end of the purchase, with suggested: true. Never every kind there is, and never one that doesn't sell it. Pick by what the owner reads for each, and not by its code: " + strings.Join(kinds, "; ") + ". " +
+		"deliver_to, beside the rules, is where that's delivered: {name?, line1, line2?, postal_code, city, region?, country, its two-letter code in capitals}, each as the owner said it in this chat, never a guess. It's for this taf alone and stands over an address they keep. Leave it out where they said none: the one they keep is then used, and kiff_draft says when there's none to use."
 }()
+
+// Pays says whether a tool, by planque's name for it or KIFF's, is a checkout's pay.
+func Pays(name string) bool { return checkoutPay.MatchString(foldRuleTool(name)) }
 
 // Also names another of the taf's rules: one whose calls a limit counts too (one total in all, on one rule, that names the
 // others), or the one a tool is for (Rule.For).
@@ -111,11 +118,11 @@ func (l *Limit) inUnits(at, code string, f *faults) {
 	case l.Amount == "" && most == nil:
 		f.add(at, noFigure)
 	case l.Amount == "":
-		f.add(at, "a sum of money goes in amount, as its person would write it, and most is left out there: 30 for 30 euros, 30.50 for 30 euros 50")
+		f.add(at, "a sum of money goes in amount, as its person would write it, in digits, and most is left out there")
 	case !currencyCode.MatchString(code):
 		// Said of the currency: no amount is read before it is.
 	case !ok:
-		f.add(at, fmt.Sprintf("amount is written in digits, with a point before any decimals and none before thousands, and no more decimals than %s has: 30, or 1200.50 of a currency with cents", code))
+		f.add(at, fmt.Sprintf("amount is written in digits, with a point before any decimals and none before thousands, and no more decimals than %s has", code))
 	case n <= 0 || n > MaxRuleLimit:
 		f.add(at, noFigure)
 	case most != nil && *most != n:
@@ -202,9 +209,13 @@ func checkRules(rules []Rule, change bool, f *faults) {
 		if r.For != nil && !change && !another(rules, *r, *r.For) {
 			f.add(at, forAnother)
 		}
-		buys, code := checkoutPay.MatchString(foldRuleTool(r.Tool)), ""
+		buys, code := Pays(r.Tool), ""
 		if buys != (r.Purchase != nil) && !(buys && change) {
-			f.add(at, "purchase {currency, categories} goes on a checkout pay's rule (browse_pay), and on no other")
+			if buys {
+				f.add(at, "it pays, and its purchase is missing. "+Buying)
+			} else {
+				f.add(at, "purchase goes on a checkout pay's rule (browse_pay), and on no other")
+			}
 		} else if r.Purchase != nil {
 			code = r.Purchase.Currency
 			if !currencyCode.MatchString(code) || len(r.Purchase.Categories) == 0 {

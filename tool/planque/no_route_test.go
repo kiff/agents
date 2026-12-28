@@ -14,7 +14,7 @@ func TestTheToolHasNoRouteForOneApp(t *testing.T) {
 	if at := regexp.MustCompile(`https?://[a-z0-9.-]+`).FindString(words); at != "" {
 		t.Errorf("the tool's words send Coach to %s", at)
 	}
-	if !strings.Contains(spec.Description, "When the account already has a connected grant to the vendor") {
+	if !strings.Contains(spec.Description, "Someone who is signed in to an app isn't asked to sign in again") {
 		t.Error("the tool's words don't say to use the connection the account has")
 	}
 }
