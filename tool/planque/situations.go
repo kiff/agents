@@ -8,7 +8,7 @@ import (
 // What Coach is told of one kind of situation is told by the answer that opens it, and read by nobody else's job. The tool's
 // description holds what every connection needs.
 
-// Choosing comes with a vendor's tools, where the taf's are picked from them: catalog's lists, and a key vendor's operations.
+// Choosing comes with a vendor's tools, where the taf's are picked from them: catalog's lists, a search's, and a key vendor's operations.
 const Choosing = "Ask for the tools the job uses. Copy each argument's name, path and id from what you read here or in catalog {grant, tool}, never from memory: a limit on a wrong path holds nothing. " +
 	"A limit on what a write touches or who it reaches (one sheet, one folder, one address) goes in fixed_arguments, on a path you read; one you can't fix is said in the rules notice as \"in its instructions\", never as kept by the connection or the Card. " +
 	"Where the owner said who alone gets a message, fix it to an address they typed or picked in this chat, with every other field that could add somebody (a copy, a hidden copy, a group) empty or left out; an owner who didn't say that isn't asked. " +
