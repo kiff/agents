@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -197,4 +198,33 @@ func streamTurn(w http.ResponseWriter, turn int, text, stop, input string, call 
 	}
 	send(map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop}, "usage": map[string]any{"output_tokens": 1}})
 	send(map[string]any{"type": "message_stop"})
+}
+
+// Thinking cut off before its signature came, and a text with nothing in it,
+// are left out of what's sent; a message that held nothing else keeps its
+// place, so the turns still alternate.
+func TestWhatTheAPIRefusesIsLeftOut(t *testing.T) {
+	var refused string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		refused = refusedShape(body)
+		if refused == "" && strings.Count(string(body), `"role"`) != 5 {
+			refused = "a message is missing"
+		}
+		streamTurn(w, 1, "Done.", "end_turn", "", false)
+	}))
+	defer srv.Close()
+	say := func(r model.Role, blocks ...model.Block) model.Message { return model.Message{Role: r, Blocks: blocks} }
+	hi := model.Block{Kind: model.Text, Text: "Hi"}
+	m := anthropic.New(option.WithBaseURL(srv.URL), option.WithAPIKey("k"), option.WithMaxRetries(0))
+	_, err := m.Turn(context.Background(), model.Request{Model: "m", MaxTokens: 10, Messages: []model.Message{
+		say(model.User, hi),
+		say(model.Assistant, model.Block{Kind: model.Thinking, Text: "Let me"}, hi),
+		say(model.User, hi),
+		say(model.Assistant, model.Block{Kind: model.Text, Text: " \n"}),
+		say(model.User, hi),
+	}}, nil)
+	if err != nil || refused != "" {
+		t.Fatalf("%v; the API would refuse it: %q", err, refused)
+	}
 }
