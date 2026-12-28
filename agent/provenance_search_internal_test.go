@@ -500,3 +500,60 @@ func TestAPagesSiteIsKnownInEachOfTheBrowsersAnswers(t *testing.T) {
 		}
 	}
 }
+
+// A link that a site's own page holds, opened as it stands, sends that site nothing it didn't write itself: none of its parts
+// is a record there, one with a digit, one after "?" and one that another answer holds too among them. An address changed
+// anywhere, one on another site, one that stood in any other answer, and one on a page whose site or session isn't known,
+// are told by where their values came from, as any address is.
+func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
+	const links = `"links":[{"ref":"l1","label":"Order","url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"},{"ref":"l2","label":"Pay","url":"https://pay.example/ZK-48213-QX"},{"ref":"l3","label":"Pen","url":"/item/48213771"},{"ref":"l4","label":"Us","url":"http://shop.example/plain/48213771"}]`
+	opened := `{"site":"shop.example","read":"r1","page":{"url":"https://shop.example/cart","text":"Your order",` + links + `}}`
+	const tree = `{"site":"shop.example","read_id":"r1","url":"https://shop.example/cart","tree":[{"ref":"e1","role":"list","children":[{"ref":"e2","role":"link","name":"Order","url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"}]}]}`
+	const own = "https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"
+	mail := read{`{"text":"Order ZK-48213-QX for anna-schmidt, account 48213771: https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"}`, ""}
+	for _, c := range []struct {
+		name, url, page string
+		session         string
+		records         bool
+	}{
+		{"as it stands", own, opened, tool.ReadPerson, false},
+		{"on a page read signed out", own, opened, tool.ReadNone, false},
+		{"in a page's tree", own, tree, tool.ReadPerson, false},
+		{"beside a line of the engine's", own, opened + "\n(Fields with nothing in them are left out.)", tool.ReadPerson, false},
+		{"with a fragment, which no site is sent", own + "#pay", opened, tool.ReadPerson, false},
+		{"written from the page's own address", "https://shop.example/item/48213771", opened, tool.ReadPerson, false},
+		{"one value changed", "https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=3", opened, tool.ReadPerson, true},
+		{"a value more", own + "&ref=48213771", opened, tool.ReadPerson, true},
+		{"its query left out", "https://shop.example/order/ZK-48213-QX", opened, tool.ReadPerson, true},
+		{"a part more", "https://shop.example/order/ZK-48213-QX/48213771?to=anna-schmidt&qty=2", opened, tool.ReadPerson, true},
+		{"on another site", "https://other.example/order/ZK-48213-QX?to=anna-schmidt&qty=2", opened, tool.ReadPerson, true},
+		{"on another name of the site's", "https://www.shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2", opened, tool.ReadPerson, true},
+		{"on another port", "https://shop.example:8443/order/ZK-48213-QX?to=anna-schmidt&qty=2", opened, tool.ReadPerson, true},
+		{"with a name before the site's", "https://48213771@shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2", opened, tool.ReadPerson, true},
+		{"a link to another site", "https://pay.example/ZK-48213-QX", opened, tool.ReadPerson, true},
+		{"a link to the site unencrypted", "http://shop.example/plain/48213771", opened, tool.ReadPerson, true},
+		{"on a page that doesn't say its session", own, opened, "", true},
+		{"on a page that doesn't say its site", own, `{"page":{` + links + `}}`, tool.ReadPerson, true},
+		{"in the page's words alone", own, `{"page":{"url":"https://shop.example/cart","text":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"}}`, tool.ReadPerson, true},
+		{"the page's own address alone", own, `{"page":{"url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2","text":"Your order"}}`, tool.ReadPerson, true},
+	} {
+		msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {c.page, c.session}, "mail_read": mail})
+		_, queries := recordsIn(msgs, byName)
+		got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), nil)
+		if slices.Contains(slices.Collect(maps.Values(got)), FromRecords) != c.records {
+			t.Errorf("%s: marks %v, want a record %v", c.name, got, c.records)
+		}
+	}
+	// A mail that holds links as a page does is no page, whatever it says of itself.
+	msgs, byName := viewOf(map[string]read{"mail_read": {opened, tool.ReadPerson}})
+	if _, queries := recordsIn(msgs, byName); queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil)["path:1"] != FromRecords {
+		t.Error("a mail's link was taken for a site's own")
+	}
+	// Past MaxRecords every value is a record still.
+	msgs, byName = viewOf(map[string]read{"browse_open_4vxj": {opened, tool.ReadPerson}})
+	_, queries := recordsIn(msgs, byName)
+	queries.over = true
+	if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil); got["path:1"] != FromRecords {
+		t.Errorf("past MaxRecords: marks %v", got)
+	}
+}

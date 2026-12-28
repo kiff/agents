@@ -164,6 +164,7 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 		return nil
 	}
 	var marks map[string]string
+	linked := r.linked(u)
 	n := 0
 	for seg := range strings.SplitSeq(u.EscapedPath(), "/") {
 		if seg == "" {
@@ -181,8 +182,9 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 		// A path word read on the person's page is a record only when it holds a digit or an "@" (a reference, a
 		// code, an address), and only on that page's own site: a site's own "orders" is on every signed-in page,
 		// and as records each link inside an account would ask. Anywhere else the word stays records, so a name
-		// read signed in never leaves for another site unasked. Past MaxRecords every value stays records.
-		if m == FromRecords && !r.over && !recordShaped(v) && r.onSite(v, said, u.Hostname()) {
+		// read signed in never leaves for another site unasked. An address that stands whole as a link on a
+		// page of that very site is the site's own, whatever it holds (linked). Past MaxRecords every value stays records.
+		if m == FromRecords && !r.over && (linked || !recordShaped(v) && r.onSite(v, said, u.Hostname())) {
 			m = FromUnknown
 		}
 		marks = stricter(marks, key, m)
@@ -199,7 +201,11 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 			if v == "" {
 				continue
 			}
-			marks = stricter(marks, QueryMark+name, r.mark(v, said))
+			m := r.mark(v, said)
+			if m == FromRecords && !r.over && linked {
+				m = FromUnknown
+			}
+			marks = stricter(marks, QueryMark+name, m)
 		}
 	}
 	return marks
@@ -242,6 +248,76 @@ type records struct {
 	// pages are an open's results with the site each holds ("" where the result names none), so a path word
 	// read on the person's page is lowered only on that page's own site (onSite).
 	pages []seen
+	// links are the addresses that stand as a link on a page of their own site (siteLinks).
+	links []*url.URL
+}
+
+// siteLinks are the links on the page a browser's result holds that stay on that page's own host: "url" of each of its links,
+// as an open answers them, and of each node of its tree, as a read does. An address the site wrote itself, opened as it
+// stands, sends that site nothing it didn't have. The page's own address is none of them: a call may have written it.
+func siteLinks(result string) []*url.URL {
+	type page struct {
+		URL   string            `json:"url"`
+		Links []json.RawMessage `json:"links"`
+		Tree  json.RawMessage   `json:"tree"`
+	}
+	var out struct {
+		page
+		Page page `json:"page"`
+	}
+	if json.NewDecoder(strings.NewReader(result)).Decode(&out) != nil {
+		return nil
+	}
+	p := out.page
+	if p.URL == "" {
+		p = out.Page
+	}
+	at, err := url.Parse(p.URL)
+	if err != nil || at.Hostname() == "" {
+		return nil
+	}
+	var links []*url.URL
+	var walk func(raw json.RawMessage)
+	walk = func(raw json.RawMessage) {
+		var nodes []json.RawMessage
+		if json.Unmarshal(raw, &nodes) == nil {
+			for _, n := range nodes {
+				walk(n)
+			}
+			return
+		}
+		var n struct {
+			URL      string            `json:"url"`
+			Children []json.RawMessage `json:"children"`
+		}
+		if json.Unmarshal(raw, &n) != nil {
+			return
+		}
+		if u, err := at.Parse(n.URL); err == nil && n.URL != "" && sameSite(u, at) {
+			links = append(links, u)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, l := range p.Links {
+		walk(l)
+	}
+	walk(p.Tree)
+	return links
+}
+
+// sameSite reports whether a and b are on one host, by one scheme and port.
+func sameSite(a, b *url.URL) bool {
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
+}
+
+// linked reports whether u stands whole as a link on a page of its own site. One that differs anywhere, but for a fragment,
+// which no site is sent, isn't it.
+func (r records) linked(u *url.URL) bool {
+	return u.User == nil && slices.ContainsFunc(r.links, func(l *url.URL) bool {
+		return sameSite(l, u) && l.EscapedPath() == u.EscapedPath() && l.RawQuery == u.RawQuery
+	})
 }
 
 // seen is a result's text and the host of the page it holds: its own url, "" with none.
@@ -429,14 +505,7 @@ func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) ||
 // answers ("" for a call not in msgs): what the run has in view that a typed value may have come from (a result
 // already cleared from view is a line saying so, and matches nothing).
 func seenIn(msgs []model.Message, keep func(name string, b model.Block) bool) []string {
-	called := map[string]string{}
-	for _, m := range msgs {
-		for _, b := range m.Blocks {
-			if b.Kind == model.ToolUse {
-				called[b.CallID] = b.Tool
-			}
-		}
-	}
+	called := calledIn(msgs)
 	var all []string
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
@@ -454,14 +523,7 @@ func seenIn(msgs []model.Message, keep func(name string, b model.Block) bool) []
 // url is a field of its data (a contact's website, a record's link), never a page read there, and a page with
 // no session mark is the careful side. A result with no host has nothing read in it lowered (onSite).
 func pagesIn(msgs []model.Message, keep func(name string, b model.Block) bool, signedIn func(name string, b model.Block) bool) []seen {
-	called := map[string]string{}
-	for _, m := range msgs {
-		for _, b := range m.Blocks {
-			if b.Kind == model.ToolUse {
-				called[b.CallID] = b.Tool
-			}
-		}
-	}
+	called := calledIn(msgs)
 	var all []seen
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
@@ -475,6 +537,19 @@ func pagesIn(msgs []model.Message, keep func(name string, b model.Block) bool, s
 		}
 	}
 	return all
+}
+
+// calledIn is the tool each call of msgs is to, by the call's id.
+func calledIn(msgs []model.Message) map[string]string {
+	called := map[string]string{}
+	for _, m := range msgs {
+		for _, b := range m.Blocks {
+			if b.Kind == model.ToolUse {
+				called[b.CallID] = b.Tool
+			}
+		}
+	}
+	return called
 }
 
 // pageHost is the host of the page a browser's result holds, "" when it names none: its own url, or its page's, as planque
@@ -531,5 +606,14 @@ func recordsIn(msgs []model.Message, byName map[string]tool.Tool) (fills, querie
 	queries.pages = pagesIn(msgs, keep, func(name string, b model.Block) bool {
 		return b.ReadSession == tool.ReadPerson && browserRead(byName[name], name)
 	})
+	called := calledIn(msgs)
+	for _, m := range msgs {
+		for _, b := range m.Blocks {
+			// Only of a page planque said whose session it was read with: any other answer's links are its data.
+			if b.Kind == model.ToolResult && (b.ReadSession == tool.ReadPerson || b.ReadSession == tool.ReadNone) && browserRead(byName[called[b.CallID]], called[b.CallID]) {
+				queries.links = append(queries.links, siteLinks(b.Result)...)
+			}
+		}
+	}
 	return fills, queries
 }
