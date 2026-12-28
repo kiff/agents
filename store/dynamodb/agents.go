@@ -175,15 +175,11 @@ func (a *Agents) Versions(ctx context.Context, tenant, id string) ([]registry.Ve
 	if err != nil {
 		return nil, err
 	}
-	return a.VersionsOf(ctx, live)
-}
-
-func (a *Agents) VersionsOf(ctx context.Context, live registry.Definition) ([]registry.Version, error) {
 	var out []registry.Version
 	in := &ddb.QueryInput{
 		TableName:                 &a.table,
 		KeyConditionExpression:    aws.String("pk = :pk"),
-		ExpressionAttributeValues: map[string]types.AttributeValue{":pk": s(versionsPK(live.Tenant, live.ID))},
+		ExpressionAttributeValues: map[string]types.AttributeValue{":pk": s(versionsPK(tenant, id))},
 		ProjectionExpression:      aws.String("pk, sk, ver"),
 		ConsistentRead:            aws.Bool(true),
 	}
@@ -399,59 +395,12 @@ func (a *Agents) switching(ctx context.Context, tenant, id string) (registry.Swi
 	if err != nil || out.Item == nil {
 		return registry.Switching{}, "", false, err
 	}
-	sw, err := decodeSwitch(out.Item)
-	if err != nil {
-		return registry.Switching{}, "", false, err
-	}
-	return sw, getS(out.Item, "sw"), true, nil
-}
-
-func decodeSwitch(item map[string]types.AttributeValue) (registry.Switching, error) {
+	stored := getS(out.Item, "sw")
 	var sw registry.Switching
-	if err := json.Unmarshal([]byte(getS(item, "sw")), &sw); err != nil {
-		return registry.Switching{}, fmt.Errorf("dynamodb: switch of %q: %w", getS(item, "sk"), err)
+	if err := json.Unmarshal([]byte(stored), &sw); err != nil {
+		return registry.Switching{}, "", false, fmt.Errorf("dynamodb: switch of %q: %w", id, err)
 	}
-	return sw, nil
-}
-
-func (a *Agents) TenantSwitching(ctx context.Context, tenant string) (map[string]registry.Switching, error) {
-	out := map[string]registry.Switching{}
-	err := a.each(ctx, switchPK(tenant), "", func(item map[string]types.AttributeValue) error {
-		sw, err := decodeSwitch(item)
-		out[getS(item, "sk")] = sw
-		return err
-	})
-	return out, err
-}
-
-// each reads the partition pk as it stands now, or the part of it whose sort
-// keys begin with prefix, and gives fn every item.
-func (a *Agents) each(ctx context.Context, pk, prefix string, fn func(map[string]types.AttributeValue) error) error {
-	in := &ddb.QueryInput{
-		TableName:                 &a.table,
-		KeyConditionExpression:    aws.String("pk = :pk"),
-		ExpressionAttributeValues: map[string]types.AttributeValue{":pk": s(pk)},
-		ConsistentRead:            aws.Bool(true),
-	}
-	if prefix != "" {
-		in.KeyConditionExpression = aws.String("pk = :pk AND begins_with(sk, :prefix)")
-		in.ExpressionAttributeValues[":prefix"] = s(prefix)
-	}
-	for {
-		page, err := a.db.Query(ctx, in)
-		if err != nil {
-			return err
-		}
-		for _, item := range page.Items {
-			if err := fn(item); err != nil {
-				return err
-			}
-		}
-		if page.LastEvaluatedKey == nil {
-			return nil
-		}
-		in.ExclusiveStartKey = page.LastEvaluatedKey
-	}
+	return sw, stored, true, nil
 }
 
 func (a *Agents) EndSwitch(ctx context.Context, tenant, id string) error {
@@ -556,17 +505,6 @@ func (a *Agents) Trial(ctx context.Context, tenant, id string) (registry.Trial, 
 	}
 	t, err := decodeTrial(out.Item)
 	return t, err == nil, err
-}
-
-func (a *Agents) TenantTrials(ctx context.Context, tenant string) (map[string]registry.Trial, error) {
-	out := map[string]registry.Trial{}
-	// Each part of a key carries its length, so no other tenant's begins so.
-	err := a.each(ctx, trialPK, key("", tenant)+"|", func(item map[string]types.AttributeValue) error {
-		t, err := decodeTrial(item)
-		out[t.Agent] = t
-		return err
-	})
-	return out, err
 }
 
 func (a *Agents) Trials(ctx context.Context) ([]registry.Trial, error) {
@@ -738,20 +676,6 @@ func (a *Agents) writeHalt(ctx context.Context, tenant, id string, h registry.Ha
 func (a *Agents) Halted(ctx context.Context, tenant, id string) (registry.Halt, error) {
 	h, _, err := a.readHalt(ctx, tenant, id)
 	return h, err
-}
-
-func (a *Agents) TenantHalts(ctx context.Context, tenant string) (map[string]registry.Halt, error) {
-	out := map[string]registry.Halt{}
-	err := a.each(ctx, haltPK(tenant), "", func(item map[string]types.AttributeValue) error {
-		id := getS(item, "sk")
-		if id == haltSK(registry.Tenant) {
-			id = registry.Tenant
-		}
-		h, err := decodeHalt(item, id)
-		out[id] = h
-		return err
-	})
-	return out, err
 }
 
 func decodeHalt(item map[string]types.AttributeValue, id string) (registry.Halt, error) {

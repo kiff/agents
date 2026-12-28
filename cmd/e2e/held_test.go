@@ -23,7 +23,7 @@ import (
 // eight lines of kiff.answer.v1, no next step or note, base64 DER ECDSA over
 // their SHA-256 with the phone's P-256 key.
 func TestTheOwnersAnswerIsSignedAsTheAppSignsIt(t *testing.T) {
-	msg := answerMessage("t_01", "exc_9", "approve-once", 3, "2026-10-18T14:00:00Z", "")
+	msg := answerMessage("t_01", "exc_9", "approve-once", 3, "2026-10-18T14:00:00Z")
 	if want := "kiff.answer.v1\nt_01\nexc_9\napprove-once\n\n\n3\n2026-10-18T14:00:00Z"; string(msg) != want {
 		t.Fatalf("message %q, want %q", msg, want)
 	}
@@ -43,7 +43,7 @@ func TestTheOwnersAnswerIsSignedAsTheAppSignsIt(t *testing.T) {
 	if !ecdsa.VerifyASN1(&key.PublicKey, digest[:], der) {
 		t.Fatal("KIFF's check would refuse the signature")
 	}
-	other := sha256.Sum256(answerMessage("t_01", "exc_9", "reject", 3, "2026-10-18T14:00:00Z", ""))
+	other := sha256.Sum256(answerMessage("t_01", "exc_9", "reject", 3, "2026-10-18T14:00:00Z"))
 	if ecdsa.VerifyASN1(&key.PublicKey, other[:], der) {
 		t.Fatal("an approval's signature verifies as a rejection")
 	}

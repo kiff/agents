@@ -24,9 +24,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -91,11 +89,7 @@ type Client struct {
 	// asked (HoldCapability). A call that asks for a hold goes to a gateway
 	// that said so, or nowhere: one that didn't would send it.
 	holds bool
-	// unwaited is whether the gateway said it opens no card for a call that
-	// nobody waits for (NobodyWaitsCapability). To one that didn't, such a
-	// call goes as any other.
-	unwaited bool
-	next     atomic.Int64
+	next  atomic.Int64
 
 	smu     sync.Mutex
 	session string // Mcp-Session-Id, once the gateway gives one
@@ -116,13 +110,8 @@ func (c *Client) fail(err error) error {
 }
 
 // New returns a client for the gateway at url, as the agent whose KIFF key is
-// key. A nil hc uses http.DefaultClient. A client with no address could make
-// no call, so New panics where url is empty: it's a mistake of its caller's,
-// found as the client is made and not at its first call.
+// key. A nil hc uses http.DefaultClient.
 func New(url, key string, hc *http.Client) *Client {
-	if url == "" {
-		panic("kiff: a client needs the gateway's address")
-	}
 	if hc == nil {
 		hc = http.DefaultClient
 	}
@@ -522,9 +511,6 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 	if code := str(m.ConnectionRefusal); res.IsError && tool.IsCode(code) {
 		out.Code = code
 	}
-	if res.IsError && out.Code == "" {
-		out.AppSaid, out.NoAnswer = appSaid(res.Structured)
-	}
 	// What the call is on: the argument KIFF's Card scopes on, where KIFF
 	// says it is in the call's arguments (never a guess), and only a string.
 	if name := str(m.ResourceArgument); name != "" {
@@ -536,12 +522,6 @@ func (t *gatewayTool) callMeta(ctx context.Context, input json.RawMessage) (tool
 	}
 	if m.busy > 0 {
 		out.State = tool.StateBusy
-	}
-	if m.State == tool.StateRefused && run.NobodyWaitsFrom(ctx) {
-		var codes []string
-		if json.Unmarshal(m.Reasons, &codes) == nil && len(codes) == 1 {
-			out.NotMade = codes[0]
-		}
 	}
 	if _, trial := run.TrialFrom(ctx); trial {
 		// A trial never pauses: KIFF answers its writes with a decision. It
@@ -625,7 +605,7 @@ func str(raw json.RawMessage) string {
 
 // MetaProvenance is the call's _meta key for where each value a browser act types came from, by the ref of the
 // field it fills, or each value a browser open's address carries in its query, by "query:" and the parameter's
-// name, after a "#", by "fragment:", and in its path, by "path:" and the segment's index: "request", "records" or "unknown" (tool.WithProvenance). KIFF reads a fill as staying on the site only
+// name, and in its path, by "path:" and the segment's index: "request", "records" or "unknown" (tool.WithProvenance). KIFF reads a fill as staying on the site only
 // under an exact "request"; a call without it is unknown.
 const MetaProvenance = "dev.kiff/provenance"
 
@@ -651,9 +631,6 @@ func readSession(raw json.RawMessage) string {
 // meta is what this client reads at MetaKey.
 type meta struct {
 	State string `json:"state"`
-	// Reasons are KIFF's codes for a call it refused, read only on a call
-	// that nobody waits for.
-	Reasons json.RawMessage `json:"reasons"`
 	// busy is the seconds a connection busy with another call (planque's
 	// browser_busy, nothing sent) said to wait: 0 for any other answer.
 	busy int
@@ -734,8 +711,6 @@ func (c *Client) init(ctx context.Context) error {
 	c.trials = json.Unmarshal(res.Capabilities.Experimental[TrialCapability], &trials) == nil && trials
 	var holds bool
 	c.holds = json.Unmarshal(res.Capabilities.Experimental[HoldCapability], &holds) == nil && holds
-	var unwaited bool
-	c.unwaited = json.Unmarshal(res.Capabilities.Experimental[NobodyWaitsCapability], &unwaited) == nil && unwaited
 	if err := c.read(ctx, "notifications/initialized", nil, false, nil); err != nil {
 		return err
 	}
@@ -822,17 +797,6 @@ const HoldHeader = "KIFF-Hold"
 // the agent; who answers is never the header's to say.
 const HoldOwner = "owner"
 
-// NobodyWaitsCapability is the experimental capability a gateway that honours
-// NobodyWaitsHeader declares in its initialize answer, as true.
-const NobodyWaitsCapability = "dev.kiff/nobody-waits"
-
-// NobodyWaitsHeader tells KIFF that nobody waits for a call's answer: KIFF
-// makes it only where the Cards let it go with nobody asked and none of their
-// owner's count used, else it answers a code and opens no card
-// (tool.Result.NotMade). Set from the runtime's mark only
-// (run.NobodyWaitsFrom), never from anything the model wrote.
-const NobodyWaitsHeader = "KIFF-Nobody-Waits"
-
 // Error is a JSON-RPC error the gateway answered with.
 type Error struct {
 	Method  string
@@ -891,9 +855,6 @@ func (c *Client) post(ctx context.Context, method string, params any, withID boo
 	}
 	if run.HoldFrom(ctx) {
 		req.Header.Set(HoldHeader, HoldOwner)
-	}
-	if method == "tools/call" && c.unwaited && run.NobodyWaitsFrom(ctx) {
-		req.Header.Set(NobodyWaitsHeader, "1")
 	}
 	if ref, ok := run.RefFrom(ctx); ok && ref.Run != "" {
 		req.Header.Set(RunHeader, ref.Run)
@@ -997,12 +958,6 @@ func (e *AnswerError) Error() string {
 	return fmt.Sprintf("kiff: %s: %d %s: %s", e.Op, e.Status, http.StatusText(e.Status), e.Words)
 }
 
-// Is makes a 401 or a 403 to a run's start tool.ErrKeyRefused: KIFF said no,
-// where any other status is a fault or a wait, and no answer.
-func (e *AnswerError) Is(target error) bool {
-	return target == tool.ErrKeyRefused && e.Op == "allowance" && (e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden)
-}
-
 // HTTPStatusCode is KIFF's status.
 func (e *AnswerError) HTTPStatusCode() int { return e.Status }
 
@@ -1050,40 +1005,6 @@ func busyOf(structured json.RawMessage) int {
 	}
 	return sc.RetryAfter
 }
-
-// appSaid is what an error's structured content says of how the app answered (Result.AppSaid), or why its connection has
-// no answer of the app's to pass on (Result.NoAnswer). planque writes both, in one form for every way it reaches an app. A
-// server of the person's own may write them of itself, so they're told, and decide nothing.
-func appSaid(structured json.RawMessage) (said, noAnswer string) {
-	var sc struct {
-		RefusedBy string `json:"refused_by"`
-		Status    int    `json:"status"`
-		Code      string `json:"code"`
-	}
-	if json.Unmarshal(structured, &sc) != nil {
-		return "", ""
-	}
-	switch sc.RefusedBy {
-	case "connection":
-		if tool.IsCode(sc.Code) {
-			return "", sc.Code
-		}
-	case "app":
-		var parts []string
-		if sc.Status >= 100 && sc.Status <= 599 {
-			parts = append(parts, strconv.Itoa(sc.Status))
-		}
-		if appCode.MatchString(sc.Code) {
-			parts = append(parts, sc.Code)
-		}
-		return strings.Join(parts, " "), ""
-	}
-	return "", ""
-}
-
-// appCode is the shape of an app's own error code ("FAILED_PRECONDITION", "ErrorAccessDenied", "resource_missing"): one
-// word, never a sentence, which could quote what the call was about.
-var appCode = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{1,63}$`)
 
 // BusyUnit is what a connection's retry_after counts in: a second (a
 // variable for tests).

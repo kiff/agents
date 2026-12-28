@@ -65,9 +65,9 @@ func TestA5WhatTheConnectToolSendsPlanqueIsPinned(t *testing.T) {
 		// A chat's session on a reviewed entry and on the browser's.
 		`{"action":"request","entry":"stripe","name":"Refunds","taf_name":"Refunds"}`,
 		`{"action":"request","entry":"browser@1","name":"Buyer","taf_name":"Buyer","browser":{"sites":["shop.example"],"currency":"EUR"},"tools":[{"tool":"browse_open","title":"Open a page"}]}`,
-		// An app's operations, whose answer has its guide, and a request in the chat that was sent it.
+		// An app's operations, whose answer has its guide, and a request with the guide's mark.
 		`{"action":"describe","api":{"url":"https://desk.example/openapi.json","auth":{"in":"header","name":"X-Desk-Key"}}}`,
-		`{"action":"request","api":{"url":"https://desk.example/openapi.json","base":"https://desk.example/v1","auth":{"in":"header","name":"X-Desk-Key"}},"agent":"support-k7q3x9xz","tools":[{"tool":"searchTickets","title":"Search tickets"}]}`,
+		`{"action":"request","api":{"url":"https://desk.example/openapi.json","base":"https://desk.example/v1","auth":{"in":"header","name":"X-Desk-Key"},"guide":"0a1b2c3d"},"agent":"support-k7q3x9xz","tools":[{"tool":"searchTickets","title":"Search tickets"}]}`,
 	} {
 		if _, err := tl.Call(inChat, json.RawMessage(in)); err != nil {
 			t.Fatal(err)
