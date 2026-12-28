@@ -167,7 +167,7 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	if first {
 		return tool.Result{Text: string(b) + where}, nil
 	}
-	return tool.Result{Text: string(b) + onEach(rules, actions) + where + t.next(ctx, d, nil, len(conns.named) > 0) + conns.left}, nil
+	return tool.Result{Text: string(b) + onEach(rules, actions) + where + t.next(ctx, d, nil, covered, len(conns.named) > 0) + conns.left}, nil
 }
 
 // asWritten is d with each sum of money that KIFF says back in a rule's words written as a rule writes one: amount, as a person
@@ -250,25 +250,36 @@ type action struct {
 
 // actionsFor pairs each rule with the taf's own tools, by planque's list of its connections, and names the rules that are for
 // none. A connection that's over gives no tool. Each goes by its connection's name, planque's own, so KIFF can say which one to
-// choose; one rule for the same tool of two connections is for both, unless it says on.
+// choose; one rule for the same tool of two connections is for both, unless it says on. A tool that the agent looks with too is a
+// rule's only where it's on no connection as the taf's alone: a look on another account isn't given with it.
 func actionsFor(rules []rule, grants []tool.GrantTools) (out []action, bare []rule) {
 	for _, r := range rules {
-		found := false
+		own, looks := []action{}, []action{}
 		for _, g := range grants {
 			if !gives(g) || r.On != "" && r.On != g.Title {
 				continue
 			}
 			for _, tl := range g.Tools {
-				if named(r.Tool, tl, g.ID) {
-					if a := (action{Tool: r.Tool, On: g.Title, Action: tl.Name}); !slices.Contains(out, a) {
-						out = append(out, a)
-					}
-					found = true
+				a := action{Tool: r.Tool, On: g.Title, Action: tl.Name}
+				switch {
+				case !named(r.Tool, tl, g.ID):
+				case tl.Look:
+					looks = append(looks, a)
+				default:
+					own = append(own, a)
 				}
 			}
 		}
-		if !found {
+		if len(own) == 0 {
+			own = looks
+		}
+		if len(own) == 0 {
 			bare = append(bare, r)
+		}
+		for _, a := range own {
+			if !slices.Contains(out, a) {
+				out = append(out, a)
+			}
 		}
 	}
 	return out, bare
@@ -300,6 +311,12 @@ func noTool(bare []rule, grants []tool.GrantTools, agent, id string) (says strin
 		case !gives(g):
 		case len(g.Names) > 0:
 			has = append(has, strconv.Quote(g.Title)+": "+strings.Join(g.Names, ", "))
+		case g.Status == "pending" && len(g.Tools) > 0: // chosen, each one a look too: a look alone is never asked for by itself
+			var all []string
+			for _, tl := range g.Tools {
+				all = append(all, tl.Name)
+			}
+			has = append(has, strconv.Quote(g.Title)+": "+strings.Join(all, ", "))
 		default:
 			unset = append(unset, fmt.Sprintf("%q (grant %s) %s", g.Title, g.ID, lacks(g.Status)))
 		}

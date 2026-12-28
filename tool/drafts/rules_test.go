@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -378,5 +379,89 @@ func TestEachRefusalOfADraftHasItsCode(t *testing.T) {
 				t.Errorf("%s: %q isn't in a code's shape", why, code)
 			}
 		}
+	}
+}
+
+// A job that does one read is set up although the agent looked with that read first, on a sign-in that stood: planque marks the
+// tool as the agent's look, and it's the taf's all the same, since its rule names it. It was once left off the list, so each draft
+// was refused with no tool named, and no taf was made. A look that no rule names stays the agent's: KIFF isn't told of it.
+func TestAToolThatTheAgentLookedWithIsTheTafsWhereARuleNamesIt(t *testing.T) {
+	look := tool.GrantTool{Tool: "LIST_MESSAGES", Name: "list_messages_aaaa", Look: true}
+	folders := tool.GrantTool{Tool: "LIST_FOLDERS", Name: "list_folders_aaaa", Look: true}
+	send := tool.GrantTool{Tool: "SEND_MAIL", Name: "send_mail_aaaa"}
+	mail := func(status string, names []string, tools ...tool.GrantTool) tool.GrantTools {
+		return tool.GrantTools{ID: "grt_aaaa1", Vendor: "Mail", Title: "Mail", Status: status, Names: names, Tools: tools}
+	}
+	shop := tool.GrantTools{ID: "grt_bbbb1", Vendor: "Mail", Title: "Mail · Shop", Status: "pending", Names: []string{"list_messages_bbbb"},
+		Tools: []tool.GrantTool{{Tool: "LIST_MESSAGES", Name: "list_messages_bbbb"}}}
+	reads := `[{"tool":"list_messages","each_call":"runs"}]`
+	draft := func(actions ...string) string {
+		var holds, grants []string
+		for _, a := range actions {
+			holds = append(holds, `{"action":"`+a+`","each_call":"runs","limits":[]}`)
+			grants = append(grants, `{"action":"`+a+`"}`)
+		}
+		return `{"id":"drf_1","agent_id":"refunds","status":"draft","claim_secret":"kiff_claim_x","cards":[{"id":"c1","grants":[` + strings.Join(grants, ",") + `]}],"holds":[` + strings.Join(holds, ",") + `]}`
+	}
+	for _, tc := range []struct {
+		name, rules string
+		grants      []tool.GrantTools
+		actions     string
+		says        []string
+	}{
+		{"the look is the whole job", reads, []tool.GrantTools{mail("pending", nil, look)},
+			`[{"tool":"list_messages","on":"Mail","action":"list_messages_aaaa"}]`, []string{`approval {grant: "grt_aaaa1", draft: "drf_1"}`}},
+		{"it's connected already", reads, []tool.GrantTools{mail("connected", nil, look)},
+			`[{"tool":"list_messages","on":"Mail","action":"list_messages_aaaa"}]`, []string{`approval {grant: "grt_aaaa1", draft: "drf_1"}`}},
+		{"beside a look that no rule names", reads, []tool.GrantTools{mail("pending", nil, folders, look)},
+			`[{"tool":"list_messages","on":"Mail","action":"list_messages_aaaa"}]`, []string{`approval {grant: "grt_aaaa1", draft: "drf_1"}`}},
+		{"beside a tool of its own", `[{"tool":"list_messages","each_call":"runs"},{"tool":"send_mail","each_call":"asks"}]`, []tool.GrantTools{mail("pending", []string{"send_mail_aaaa"}, look, send)},
+			`[{"tool":"list_messages","on":"Mail","action":"list_messages_aaaa"},{"tool":"send_mail","on":"Mail","action":"send_mail_aaaa"}]`, []string{`approval {grant: "grt_aaaa1", draft: "drf_1"}`}},
+		{"the taf has it itself on another account", reads, []tool.GrantTools{mail("connected", nil, look), shop},
+			`[{"tool":"list_messages","on":"Mail · Shop","action":"list_messages_bbbb"}]`, nil},
+		{"the account of the look is said", `[{"tool":"list_messages","on":"Mail","each_call":"runs"}]`, []tool.GrantTools{mail("connected", nil, look), shop},
+			`[{"tool":"list_messages","on":"Mail","action":"list_messages_aaaa"}]`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var actions []string
+			for _, g := range tc.grants {
+				for _, tl := range g.Tools {
+					if strings.Contains(tc.actions, `"`+tl.Name+`"`) {
+						actions = append(actions, tl.Name)
+					}
+				}
+			}
+			tl, sent := kiffSays(t, lists{all: tc.grants}, 201, draft(actions...))
+			r, err := tl.Call(chat("rules-1", tc.rules), json.RawMessage(submitNotice))
+			if err != nil || r.IsError || len(*sent) == 0 {
+				t.Fatalf("no draft was made: %+v %v", r, err)
+			}
+			if got := string((*sent)[len(*sent)-1]["actions"]); got != tc.actions {
+				t.Errorf("KIFF got the tools\n%s\nwant\n%s", got, tc.actions)
+			}
+			for _, w := range tc.says {
+				if !strings.Contains(r.Text, w) || strings.Contains(r.Text, "Not ready") {
+					t.Errorf("want %s in: %s", w, r.Text)
+				}
+			}
+		})
+	}
+	// What the look can't do is said beside what was chosen, and never as a connection with nothing chosen.
+	tl, sent := kiffSays(t, lists{all: []tool.GrantTools{mail("pending", nil, look)}}, 201, taken)
+	r, err := tl.Call(chat("rules-1", `[{"tool":"send_mail","each_call":"asks"}]`), json.RawMessage(submitNotice))
+	if err != nil || !r.IsError || len(*sent) != 0 || !strings.Contains(r.Text, `Its tools are, on "Mail": list_messages_aaaa.`) || !slices.Equal(r.Refused, []string{"rule_no_tool"}) {
+		t.Errorf("a tool that wasn't chosen: %+v %v %v", r, *sent, err)
+	}
+}
+
+// A connection that holds only what the agent looked with, for a draft that names none of it, is still one with no tools of the
+// taf's: it's said so, and never offered for approval as if it were the job's.
+func TestALookThatNoDraftNamesIsSaidOfNobody(t *testing.T) {
+	grants := lists{all: append([]tool.GrantTools{{ID: "grt_aaaa1", Vendor: "Mail", Title: "Mail", Status: "pending",
+		Tools: []tool.GrantTool{{Tool: "LIST_FOLDERS", Name: "list_folders_aaaa", Look: true}}}}, stripe.all...)}
+	tl, _ := kiffSays(t, grants, 201, taken)
+	r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
+	if err != nil || r.IsError || !strings.Contains(r.Text, "grt_aaaa1 Mail has no tools yet") || strings.Contains(r.Text, `approval {grant: "grt_aaaa1"`) {
+		t.Errorf("%+v %v", r, err)
 	}
 }

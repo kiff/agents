@@ -1043,9 +1043,9 @@ func (t *Tool) AgentHolds(ctx context.Context, agent string) (bool, error) {
 }
 
 // AgentGrantTools is each of agent's grants in every state, with the KIFF
-// name of each of its tools, leaving out its own reads (setup_reads) and any
-// tool listed with no KIFF name: what a Card may name once the grant is
-// connected (tool.GrantTools).
+// name of each of its tools but any listed with none: what a Card may name once
+// the grant is connected (tool.GrantTools). One that the setup agent looks with
+// (setup_reads) is marked, and isn't among the taf's own by itself.
 func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantTools, error) {
 	if !pathSafe(agent) {
 		return nil, fmt.Errorf("planque: an agent id that can't be in a path")
@@ -1066,7 +1066,7 @@ func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantT
 			Tools  []struct {
 				Name       string `json:"name"`
 				Tool       string `json:"tool"`
-				SetupReads *bool  `json:"setup_reads"`
+				SetupReads bool   `json:"setup_reads"`
 			} `json:"tools"`
 			JobConnection json.RawMessage `json:"job_connection"`
 		} `json:"grants"`
@@ -1078,11 +1078,13 @@ func (t *Tool) AgentGrantTools(ctx context.Context, agent string) ([]tool.GrantT
 	for _, g := range list.Grants {
 		gt := tool.GrantTools{ID: g.ID, Vendor: g.Vendor, Status: g.Status, Connection: g.JobConnection, Title: cmp.Or(g.Title, g.Vendor)}
 		for _, tl := range g.Tools {
-			if (tl.SetupReads != nil && *tl.SetupReads) || tl.Name == "" || slices.Contains(gt.Names, tl.Name) {
+			if tl.Name == "" || slices.ContainsFunc(gt.Tools, func(t tool.GrantTool) bool { return t.Name == tl.Name }) {
 				continue
 			}
-			gt.Names = append(gt.Names, tl.Name)
-			gt.Tools = append(gt.Tools, tool.GrantTool{Tool: tl.Tool, Name: tl.Name})
+			gt.Tools = append(gt.Tools, tool.GrantTool{Tool: tl.Tool, Name: tl.Name, Look: tl.SetupReads})
+			if !tl.SetupReads {
+				gt.Names = append(gt.Names, tl.Name)
+			}
 		}
 		out = append(out, gt)
 	}

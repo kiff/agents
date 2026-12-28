@@ -195,14 +195,31 @@ func liveGrants(grants []tool.GrantTools) (connected, waiting []tool.GrantTools)
 	return connected, waiting
 }
 
-// next is what follows a draft KIFF took, for its answer to the model: nothing when planque can't say.
-func (t *Tool) next(ctx context.Context, d drafts.Draft, cards []contract.Card, connects bool) string {
+// namedOn is grants where a tool that the agent looks with too, and that a draft is for (on), is among the taf's own
+// (tool.GrantTool.Look). One that no draft names stays the agent's.
+func namedOn(grants []tool.GrantTools, on map[string]bool) []tool.GrantTools {
+	out := slices.Clone(grants)
+	for i, g := range out {
+		out[i].Names = slices.Clone(g.Names)
+		for _, tl := range g.Tools {
+			if tl.Look && on[tl.Name] {
+				out[i].Names = append(out[i].Names, tl.Name)
+			}
+		}
+	}
+	return out
+}
+
+// next is what follows a draft KIFF took, for its answer to the model: nothing when planque can't say. on are the tools it's for,
+// whether Cards or rules name them.
+func (t *Tool) next(ctx context.Context, d drafts.Draft, cards []contract.Card, on map[string]bool, connects bool) string {
 	var grants []tool.GrantTools
 	l, read := t.granted.(grantLister)
 	if read {
 		var err error
 		grants, err = l.AgentGrantTools(ctx, d.AgentID)
 		read = err == nil
+		grants = namedOn(grants, on)
 	}
 	if d.Revision {
 		return revisionHint(grants)
@@ -576,7 +593,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			text := ke.Error()
 			if l, ok := t.granted.(grantLister); ok && ke.Status == http.StatusBadRequest {
 				if grants, err := l.AgentGrantTools(ctx, in.AgentID); err == nil {
-					text += undeclaredHint(grants, cards)
+					text += undeclaredHint(namedOn(grants, actionsOn(cards)), cards)
 				}
 				if len(connects) > 0 {
 					text += conns.bare
@@ -594,7 +611,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				"a new Card, not a revision of that one.", strings.Join(renamed, ", "), in.AgentID)
 		}
 		text += delivers
-		text += t.next(ctx, d, cards, len(connects) > 0)
+		text += t.next(ctx, d, cards, actionsOn(cards), len(connects) > 0)
 		if !d.Revision {
 			text += conns.left
 		}
@@ -732,7 +749,7 @@ func (t *Tool) submitNoTools(ctx context.Context, agentID, label string, cards [
 		return tool.Result{}, err
 	}
 	b, _ := json.Marshal(d)
-	return tool.Result{Text: string(b) + t.next(ctx, d, cards, false)}, nil
+	return tool.Result{Text: string(b) + t.next(ctx, d, cards, actionsOn(cards), false)}, nil
 }
 
 // itemCardActions are tafs cloud's two item Cards (draft-the-card), by id, with the actions each may grant: a taf's own
