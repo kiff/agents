@@ -548,6 +548,15 @@ const (
 	// (CeilingOf). No run, nothing handed: a check's cursor stays, so the
 	// next day's first firing hands the same items. Not a failure.
 	FiredCeiling = "skipped_ceiling"
+	// FiredCountSpent: the number of looks its person set on its check's read
+	// is used up, so its run couldn't look either. No run, a check's cursor
+	// stays, and it isn't a failure.
+	FiredCountSpent = "skipped_count_spent"
+	// FiredHourly: its check's read isn't made where nobody waits for it
+	// (ReasonAsksFirst), and its timetable has one before it in the same hour,
+	// the one whose run begins without it.
+	// No run, a check's cursor stays, and it isn't a failure.
+	FiredHourly = "skipped_hourly"
 	// FiredHeldSignIn: the saved sign-in of its hosted-browser connection
 	// (SignIn) stopped working at a site, as planque's check read it just
 	// before: no run starts, nothing is handed (a check's cursor stays), and
@@ -669,6 +678,9 @@ func (f Firing) Key() string {
 // Service keeps the stored schedules and the Scheduler in step, and starts a
 // run for each firing.
 type Service struct {
+	// byHand: this service fires once, asked by hand (TriggerNow), outside
+	// the timetable.
+	byHand    bool
 	Store     Schedules
 	Scheduler Scheduler
 	// Live reports whether the tenant has the agent. Fire deletes the
@@ -1156,6 +1168,19 @@ func (s Schedule) dueIn(from, to time.Time) int {
 	return n
 }
 
+// firstOfHour reports whether s has no firing due earlier in the clock hour
+// due falls in: the one whose run begins while a check's read isn't made
+// (ReasonAsksFirst), since a run costs its person what a read doesn't.
+func (s Schedule) firstOfHour(due time.Time) bool {
+	loc, err := s.Location()
+	if err != nil {
+		loc = time.UTC
+	}
+	d := due.In(loc)
+	into := time.Duration(d.Minute())*time.Minute + time.Duration(d.Second())*time.Second + time.Duration(d.Nanosecond())
+	return s.dueIn(due.Add(-into), due) == 0
+}
+
 // CeilingOf is an agent's ceiling on the day from..to, from its schedules.
 func CeilingOf(schedules []Schedule, from, to time.Time) int {
 	n := CeilingFollowUps
@@ -1235,6 +1260,7 @@ func (sv *Service) TriggerNow(ctx context.Context, tenant, id, runID string, sta
 		return FiredRun, nil
 	}
 	once := *sv
+	once.byHand = true
 	once.History = keptOutcome{History: sv.History, outcome: &outcome}
 	once.Start = func(ctx context.Context, f Firing) error {
 		err := start(ctx, f)
@@ -1253,6 +1279,9 @@ func (sv *Service) TriggerNow(ctx context.Context, tenant, id, runID string, sta
 		// the next firing can hand it again if that run ends having done
 		// nothing.
 		if stored, gerr := sv.Store.Get(ctx, tenant, id); gerr == nil && stored.AppCheck != nil {
+			if stored.AppCheck.Unlooked.Equal(f.Due) {
+				return outcome, nil // begun without its read: nothing was handed
+			}
 			stored.AppCheck.Handed = &Handed{Run: f.Key(), Last: prev.Last, Partial: prev.Partial}
 			if perr := sv.Store.Put(ctx, stored); perr != nil {
 				return outcome, perr
@@ -1320,6 +1349,10 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		}
 		s = settled
 	}
+	if c := s.AppCheck; c != nil && c.Unlooked.Equal(f.Due) {
+		// Begun without its read already: a repeated delivery begins that run again.
+		return sv.startUnlooked(ctx, s, f, now)
+	}
 	if c := s.AppCheck; c != nil && !c.Due.Equal(f.Due) {
 		if sv.Probe == nil {
 			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredDropped})
@@ -1335,6 +1368,13 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 			// Nobody read the app: no fault of the check's, so it isn't
 			// counted toward failing.
 			return notBegunError{err}
+		case err != nil && reasonOf(err) == ReasonCountSpent:
+			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredCountSpent})
+		case err != nil && reasonOf(err) == ReasonAsksFirst:
+			if !sv.byHand && !s.firstOfHour(f.Due) {
+				return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredHourly})
+			}
+			return sv.startUnlooked(ctx, s, f, now)
 		case err != nil:
 			return sv.checkFailed(ctx, s, f, now, err)
 		}
@@ -1428,6 +1468,30 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		}
 		return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredRun, Run: f.Key()})
 	}
+	return sv.startPlain(ctx, s, f, now)
+}
+
+// startUnlooked begins the firing's run without its check's read: its person
+// is asked before that read, or counted it, so it's made in the run, where
+// somebody waits for it. The firing is kept on the check before the run, so
+// one that lasts an hour doesn't hide it from the next firing.
+func (sv *Service) startUnlooked(ctx context.Context, s Schedule, f Firing, now time.Time) error {
+	if c := *s.AppCheck; !c.Unlooked.Equal(f.Due) {
+		c.Unlooked = f.Due
+		s.AppCheck = &c
+		if err := sv.Store.Put(ctx, s); err != nil {
+			return err
+		}
+	}
+	f.Input += unlookedNote
+	return sv.startPlain(ctx, s, f, now)
+}
+
+// startPlain runs a firing that hands its run nothing new: a plain
+// schedule's, a repeated delivery of a check's, or one begun without its
+// check's read.
+func (sv *Service) startPlain(ctx context.Context, s Schedule, f Firing, now time.Time) error {
+	handed := s.AppCheck != nil && s.AppCheck.Due.Equal(f.Due)
 	if err := sv.Start(ctx, f); err != nil {
 		var credits *CreditsError
 		started := false
@@ -1444,7 +1508,7 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 			// Outgrew its context: counted toward failing, a plain
 			// schedule's too, and once however often it's delivered.
 			return sv.failed(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredContextOverflow, Run: f.Key()})
-		case (errors.Is(err, ErrUnfinished) || errors.Is(err, ErrNotAgain)) && s.AppCheck != nil:
+		case (errors.Is(err, ErrUnfinished) || errors.Is(err, ErrNotAgain)) && handed:
 			// A repeated delivery of a check's firing whose run didn't
 			// finish: kept as the first delivery kept it, and counted once.
 			if errors.Is(err, ErrUnfinished) && s.AppCheck.Tries < MaxCheckTries {

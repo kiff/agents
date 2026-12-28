@@ -658,7 +658,8 @@ const busyLook = 20
 // probe makes a check's read: the agent's tool named c.Tool, called with
 // c.Arguments through its gateway, which records and counts it on the
 // agent's Card like any read. A tool that isn't a read, or a read KIFF
-// didn't allow, is an error the firing reports, never a run.
+// didn't allow, is an error the firing reports, never a run. Nobody waits for
+// it, so KIFF is told so, and asks nobody.
 func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c schedule.Check) (string, error) {
 	t, err := checkTool(ctx, b, tenant, agent, c.Tool)
 	if err != nil {
@@ -668,9 +669,18 @@ func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c sch
 	if len(in) == 0 {
 		in = json.RawMessage(`{}`)
 	}
-	res, err := t.Call(ctx, in)
+	res, err := t.Call(run.WithNobodyWaiting(ctx), in)
 	if err != nil {
 		return "", unanswered(err)
+	}
+	// KIFF's code for a read it doesn't make where nobody waits for it: the
+	// person is asked first, or counted it. No card is open and nothing was
+	// counted, so it's no fault of the check's.
+	switch res.NotMade {
+	case tool.NotMadeAsksFirst:
+		return "", &schedule.CheckError{Reason: schedule.ReasonAsksFirst, Err: fmt.Errorf("lambda: %s", readStopped(c.Tool, tool.StateHeld, &schedule.CheckError{}))}
+	case tool.NotMadeCountSpent:
+		return "", &schedule.CheckError{Reason: schedule.ReasonCountSpent, Err: fmt.Errorf("lambda: the check's read %s wasn't made: the number of looks its person set is used up for now", c.Tool)}
 	}
 	// KIFF's gateway says "forwarded" of a call it sent, or nothing:
 	// either is the read made. Any other state (held, refused, failed,

@@ -145,6 +145,22 @@ untrusted data.
 - **A halted or switching agent's check reads nothing.** The firing is
   `skipped_halted` or `skipped_switching`, and the cursor stays, so the first
   firing afterwards hands over what came meanwhile.
+- **Nobody waits for a check's read, and KIFF is told so** (`KIFF-Nobody-Waits`,
+  where its gateway says it honours it: `dev.kiff/nobody-waits`). KIFF makes it
+  only where the Card lets it go with nobody asked and none of its person's own
+  count used, and opens no card for it. Otherwise it answers a code alone:
+  - **`asks_first`:** its person is asked before each such read, or counted it.
+    The run begins at its hour without the check, told that nothing was looked at
+    before it, and looks for itself, where somebody waits for the answer. That's
+    one run an hour at most, at the hour's first firing; the others are
+    `skipped_hourly`. Fired by hand, it always begins. The cursor stays
+    (`unlooked` is the last such firing), so once the check reads again its items
+    are handed with a word that some of them may be done.
+  - **`count_spent`:** the count its person set is used up, so the run couldn't
+    look either: none begins (`skipped_count_spent`).
+
+  Neither is a failure. A set-up's first look is asked the same way, and answers
+  `looked: false` with that code.
 
 ## Follow-ups the agent sets itself
 
@@ -188,6 +204,8 @@ schedule and due time, so a repeated delivery replaces it.
 | `failed_check` | its check was answered and couldn't read the app: no run, a check's cursor stays, and it counts toward `failing` |
 | `skipped_credits` | the account's tafs wait for credits (runs.md): no run, and what it was handed waits, as a check's cursor stays, for the next firing that runs; `failing` stays as it was, and `waited` says why |
 | `skipped_slowed` | its schedule keeps failing (below): it fires at half its rate, so this one starts nothing, hands nothing, and isn't a failure |
+| `skipped_hourly` | its check's read isn't made where nobody waits for it, and this isn't the hour's first firing, whose run begins without it: no run, a check's cursor stays, and it isn't a failure |
+| `skipped_count_spent` | the count its person set on its check's read is used up: no run, a check's cursor stays, and it isn't a failure |
 | `skipped_ceiling` | its agent's scheduled runs reached the day's ceiling (below): no run, nothing handed, a check's cursor stays, and it isn't a failure |
 
 A `failed_check` also logs one line at the source, so why a check fails can be
@@ -212,7 +230,8 @@ A check's read is asked before it's set, from the same list a firing reads with
 - **With `look: true` and `arguments?`** it makes that read too, once, through the
   agent's own Card and without the model: a new taf's first look, so whoever set it
   up hears whether its app answers, and with what. `{tool, looked: true, holds}`, or
-  `{tool, looked: false, reason, refused?, vendor?}`: `reason` is one of the reasons above, `halted`, or `not_looked`
+  `{tool, looked: false, reason, refused?, vendor?}`: `reason` is one of the reasons above, `halted`, `asks_first` or
+  `count_spent` when KIFF doesn't make a read that nobody waits for (above), or `not_looked`
   when KIFF doesn't make this read before the taf's Start, so nobody knows yet how the
   app answers. `refused: true` says the read went out and an error came back, and
   `vendor` which, when it gave one, such as `400 FAILED_PRECONDITION`.
