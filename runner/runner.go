@@ -1189,7 +1189,7 @@ func failed(err error, turns int) string {
 		return FailedAILimitAccount
 	case errors.Is(err, model.ErrBackupCapped):
 		return FailedAILimitService
-	case errors.Is(err, model.ErrProviderBalance), errors.Is(err, model.ErrBackupOff):
+	case errors.Is(err, model.ErrProviderBalance), errors.Is(err, model.ErrProviderLimit), errors.Is(err, model.ErrBackupOff):
 		return FailedAIUnavailable
 	case turns > 0:
 		return FailedRun

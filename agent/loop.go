@@ -89,6 +89,9 @@ func shapeOf(name string, input json.RawMessage, prev string, was map[string]any
 func (p *pages) see(byName map[string]tool.Tool, calls []ToolResultBody, inputs []json.RawMessage) (int, bool) {
 	at := -1
 	for i, r := range calls {
+		if r.NotMade { // it read nothing, so the list goes on where it was
+			continue
+		}
 		t := byName[r.Tool]
 		if t != nil && !t.Gateway() {
 			// The run's own tools (its notes, its cards) never reach a
