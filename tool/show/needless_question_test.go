@@ -27,7 +27,7 @@ func TestNobodyIsAskedForWordsThatOnlyDescribeTheWork(t *testing.T) {
 		{"a taf that can't ask, of what it writes", mute.Description, "is part of the job: if you can't find it, go on, and say in your answer that it's missing."},
 		{"a taf that can't ask, of what it stops at", mute.Description, neverGuessed + "do nothing with it, and say in your answer what's missing."},
 		{"Coach, of what a draft needs", coach.Description, "stays a draft that they send or finish themselves, anything else it needs isn't asked, here or at each job"},
-		{"Coach, of what a usual value never is", coach.Description, "That's never so of how much, to whom, which one or a date of theirs;"},
+		{"Coach, of what a usual value never is", coach.Description, "That's never so of how much, to whom, which one or a date of theirs."},
 		{"Coach, of instructions that make a draft", string(coach.InputSchema), "How much, to whom and which one it never guesses. Where what it makes stays a draft that they send or finish themselves, it takes a usual value for anything else it needs, but for a date of theirs, and says which it took"},
 		{"a taf, of a draft", taf.Description, draft},
 		{"a taf that can't ask, of a draft", mute.Description, draft},
