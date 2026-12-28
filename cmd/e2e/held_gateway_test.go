@@ -104,15 +104,17 @@ func TestAHeldStepReachesTheGateway(t *testing.T) {
 func TestAPageIsReadForWordsThatStandOnIt(t *testing.T) {
 	const words = "1 EUR 5.3484"
 	whole, bare := map[string]any{"page": map[string]any{"text": "Rates " + words}}, map[string]any{"page": map[string]any{"text": "Rates"}, "loading": "Still loading."}
+	// A page read as text is the answer itself, with no "page" around it.
+	read, short := map[string]any{"title": "Rates", "text": "Rates " + words}, map[string]any{"title": "Rates", "text": "Rates", "not_asked": "Not sent."}
 	for name, c := range map[string]struct {
 		open, read any
 		says       []string
 		wrong      string
 	}{
-		"both hold them":       {whole, whole, []string{"browse_open: 18 characters, the words asked for stand in it: true, still loading: false", "browse_read: 18"}, ""},
-		"only the read does":   {bare, whole, []string{"browse_open: 5 characters, the words asked for stand in it: false, still loading: true"}, ""},
-		"neither does":         {bare, bare, []string{"browse_read: 5"}, "stand in neither answer"},
-		"an answer of no page": {map[string]any{"error": "closed"}, bare, nil, "stand in neither answer"},
+		"both hold them":       {whole, read, []string{"browse_open: 18 characters, the words asked for stand in it: true, still loading: false", "browse_read: 18 characters, the words asked for stand in it: true"}, ""},
+		"only the read does":   {bare, read, []string{"browse_open: 5 characters, the words asked for stand in it: false, still loading: true"}, ""},
+		"neither does":         {bare, short, []string{"browse_read: 5 characters, the words asked for stand in it: false, still loading: false, a request of its own not asked: true"}, "stand in neither answer"},
+		"an answer of no page": {map[string]any{"error": "closed"}, short, nil, "stand in neither answer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
