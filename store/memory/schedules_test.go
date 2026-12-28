@@ -15,3 +15,7 @@ func TestSchedules(t *testing.T) {
 func TestWaitings(t *testing.T) {
 	scheduletest.RunWaitings(t, func(*testing.T) schedule.Waitings { return memory.NewWaitings() })
 }
+
+func TestHelds(t *testing.T) {
+	scheduletest.RunHelds(t, func(*testing.T) schedule.Helds { return memory.NewHelds() })
+}

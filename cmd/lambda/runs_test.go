@@ -661,7 +661,7 @@ func TestAFiringOfAHaltedAgentIsSkipped(t *testing.T) {
 // A firing while the account's tafs wait for credits is skipped, not
 // retried: KIFF answered, and what the firing was handed waits for the next
 // one that runs (skipped_credits). KIFF not answering is an error, so the
-// firing is tried again.
+// firing is held (TestTheSweepTriesAFiringKIFFDidntAnswerFor).
 func TestAFiringWhileTheTafsWaitIsSkipped(t *testing.T) {
 	f, _, agents, runs := newFunctionWith(t, &replies{}, &invocations{})
 	_ = agents.Put(ctx, registrytest.Definition("t1", "payouts"))

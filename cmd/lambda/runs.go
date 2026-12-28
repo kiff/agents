@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -21,9 +24,11 @@ import (
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/runner"
 	"github.com/kiff/agents/schedule"
+	"github.com/kiff/agents/schedule/eventbridge"
 	"github.com/kiff/agents/server"
 	"github.com/kiff/agents/server/reqlog"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/kiff"
 )
 
 // runEvent is what a background invocation is sent: the run to execute. The
@@ -59,19 +64,38 @@ func background(api invoker, function string) func(ctx context.Context, tenant, 
 		if err != nil {
 			return err
 		}
-		out, err := api.Invoke(ctx, &lambdasvc.InvokeInput{
-			FunctionName:   &function,
-			InvocationType: lambdatypes.InvocationTypeEvent,
-			Payload:        payload,
-		})
-		if err != nil {
-			return fmt.Errorf("lambda: queueing a background run: %w", err)
-		}
-		if out.StatusCode != 202 {
-			return fmt.Errorf("lambda: queueing a background run: status %d", out.StatusCode)
-		}
-		return nil
+		return queue(ctx, api, function, "a background run", payload)
 	}
+}
+
+// again has another invocation of function try a held firing
+// (schedule.Service.Again), with the event EventBridge sent for it: a run may
+// take as long as an invocation does, so the sweep never makes one itself.
+func again(api invoker, function string) func(ctx context.Context, tenant, id string, due time.Time) error {
+	return func(ctx context.Context, tenant, id string, due time.Time) error {
+		payload, err := eventbridge.Again(tenant, id, due)
+		if err != nil {
+			return err
+		}
+		return queue(ctx, api, function, "a held firing", payload)
+	}
+}
+
+// queue invokes function with payload and doesn't wait for it: it returns
+// once Lambda has queued the event.
+func queue(ctx context.Context, api invoker, function, what string, payload []byte) error {
+	out, err := api.Invoke(ctx, &lambdasvc.InvokeInput{
+		FunctionName:   &function,
+		InvocationType: lambdatypes.InvocationTypeEvent,
+		Payload:        payload,
+	})
+	if err != nil {
+		return fmt.Errorf("lambda: queueing %s: %w", what, err)
+	}
+	if out.StatusCode != 202 {
+		return fmt.Errorf("lambda: queueing %s: status %d", what, out.StatusCode)
+	}
+	return nil
 }
 
 // execute runs a background run to its next stop. Whatever happens, the run's
@@ -255,7 +279,7 @@ func (f *function) fire(ctx context.Context, fi schedule.Firing) error {
 		// Skipped, not retried: KIFF answered, and the account's tafs wait
 		// for credits. What the firing was handed waits for the next one
 		// that runs (skipped_credits). KIFF not answering is an error, and
-		// the firing is tried again.
+		// the firing is held for the sweep to try again (schedule.Helds).
 		f.log.InfoContext(ctx, "firing skipped: the account's tafs wait for credits", "tenant", fi.Tenant, "schedule", fi.Schedule, "agent", fi.Agent, "why", credits.Why)
 		return &schedule.CreditsError{Why: credits.Why}
 	case err != nil:
@@ -423,6 +447,13 @@ func (f *function) sweep(ctx context.Context) error {
 	// A waiting firing whose agent's run ended where nobody freed it (a
 	// chat, a run this sweep ended) runs now; one still busy keeps waiting.
 	if f.schedules != nil {
+		// A firing whose run couldn't begin, KIFF not answering say, is
+		// tried again.
+		if n, err := f.schedules.FireHeld(ctx, sweepLimit); err != nil {
+			f.log.ErrorContext(ctx, "trying held firings again", "tried", n, logsafe.Attr(err))
+		} else if n > 0 {
+			f.log.InfoContext(ctx, "trying held firings again", "tried", n)
+		}
 		if err := f.schedules.FreeAll(ctx, sweepLimit); err != nil {
 			f.log.ErrorContext(ctx, "freeing waiting firings", logsafe.Attr(err))
 		}
@@ -631,7 +662,7 @@ const busyLook = 20
 func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c schedule.Check) (string, error) {
 	t, err := checkTool(ctx, b, tenant, agent, c.Tool)
 	if err != nil {
-		return "", err
+		return "", unanswered(err)
 	}
 	in := c.Arguments
 	if len(in) == 0 {
@@ -639,7 +670,7 @@ func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c sch
 	}
 	res, err := t.Call(ctx, in)
 	if err != nil {
-		return "", err
+		return "", unanswered(err)
 	}
 	// KIFF's gateway says "forwarded" of a call it sent, or nothing:
 	// either is the read made. Any other state (held, refused, failed,
@@ -655,10 +686,43 @@ func probe(ctx context.Context, b *registry.Builder, tenant, agent string, c sch
 			no.Vendor = schedule.VendorAnswer(res.Text)
 		}
 		no.Err = fmt.Errorf("lambda: %s", readStopped(c.Tool, res.State, no))
+		if res.State == tool.StateFailed || res.State == tool.StateBusy {
+			// KIFF or the connection couldn't take it, so nothing was sent
+			// and nobody said no: that's no fault of the check's.
+			no.Err = unansweredError{no.Err}
+		}
 		return "", no
 	}
 	return res.Text, nil
 }
+
+// unanswered marks err (schedule.ErrUnanswered) when KIFF's gateway gave no
+// answer: none came, or it was one of a server that can't answer now. A
+// refusal is an answer, and stays as it is.
+func unanswered(err error) error {
+	var status *kiff.HTTPError
+	var answer *kiff.Error
+	var none net.Error
+	switch {
+	case errors.As(err, &status):
+		if status.Status < 500 && status.Status != http.StatusTooManyRequests {
+			return err
+		}
+	case errors.As(err, &answer):
+		return err
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, io.ErrUnexpectedEOF), errors.As(err, &none):
+	default:
+		return err
+	}
+	return unansweredError{err}
+}
+
+// unansweredError is an error that is schedule.ErrUnanswered too, in its own
+// words alone: whoever sets a check reads them.
+type unansweredError struct{ error }
+
+func (e unansweredError) Unwrap() error   { return e.error }
+func (unansweredError) Is(err error) bool { return err == schedule.ErrUnanswered }
 
 // readStopped is why a check has no answer to its read, in words for whoever tells the taf's person: the message goes to Coach
 // as it is, so it never names a state of ours. A read wasn't made only where KIFF or the connection kept it back.

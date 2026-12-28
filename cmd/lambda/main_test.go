@@ -426,15 +426,16 @@ func TestProbeTakesAForwardedRead(t *testing.T) {
 		res    tool.Result
 		vendor string
 		says   string
+		again  bool // nobody said no and nothing was sent: the firing is tried again
 	}{
-		{tool.Result{State: tool.StateHeld}, "", "the check's read list_disputes wasn't made: KIFF asks the taf's person first, and a check waits for nobody"},
-		{tool.Result{State: tool.StateRefused}, "", "the check's read list_disputes wasn't made: KIFF refused it"},
-		{tool.Result{State: tool.StateFailed, IsError: true}, "", "the check's read list_disputes wasn't made: it couldn't be sent"},
-		{tool.Result{State: tool.StateBusy, IsError: true}, "", "the check's read list_disputes wasn't made: it couldn't be sent"},
-		{tool.Result{State: "deciding"}, "", "the check's read list_disputes gave no answer in time"},
-		{tool.Result{Text: "the vendor said no", IsError: true, State: tool.StateForwarded}, "", "the app refused the check's read list_disputes, and gave no reason"},
-		{tool.Result{Text: "api.shop.example refused it (403): {}", IsError: true, State: tool.StateForwarded}, "403", "the app refused the check's read list_disputes: it answered 403"},
-		{tool.Result{Text: "api.shop.example refused it (401): {}", IsError: true}, "401", "the app refused the check's read list_disputes: it answered 401"},
+		{tool.Result{State: tool.StateHeld}, "", "the check's read list_disputes wasn't made: KIFF asks the taf's person first, and a check waits for nobody", false},
+		{tool.Result{State: tool.StateRefused}, "", "the check's read list_disputes wasn't made: KIFF refused it", false},
+		{tool.Result{State: tool.StateFailed, IsError: true}, "", "the check's read list_disputes wasn't made: it couldn't be sent", true},
+		{tool.Result{State: tool.StateBusy, IsError: true}, "", "the check's read list_disputes wasn't made: it couldn't be sent", true},
+		{tool.Result{State: "deciding"}, "", "the check's read list_disputes gave no answer in time", false},
+		{tool.Result{Text: "the vendor said no", IsError: true, State: tool.StateForwarded}, "", "the app refused the check's read list_disputes, and gave no reason", false},
+		{tool.Result{Text: "api.shop.example refused it (403): {}", IsError: true, State: tool.StateForwarded}, "403", "the app refused the check's read list_disputes: it answered 403", false},
+		{tool.Result{Text: "api.shop.example refused it (401): {}", IsError: true}, "401", "the app refused the check's read list_disputes: it answered 401", false},
 	} {
 		list.res = &c.res
 		_, err := probe(ctx, b, "t1", "disputes", check)
@@ -442,6 +443,9 @@ func TestProbeTakesAForwardedRead(t *testing.T) {
 		app := strings.HasPrefix(c.says, "the app")
 		if !errors.As(err, &ce) || ce.Reason != schedule.ReasonReadNotMade || ce.App != app || ce.Vendor != c.vendor || err.Error() != "lambda: "+c.says {
 			t.Fatalf("%+v: %+v, %v", c.res, ce, err)
+		}
+		if again := errors.Is(err, schedule.ErrUnanswered); again != c.again {
+			t.Fatalf("%+v: tried again %v, want %v", c.res, again, c.again)
 		}
 	}
 	// Decided and not made, since the taf waits for its person's Start: how the app answers isn't known.

@@ -384,7 +384,11 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 		History: scheduleStore,
 		Busy:    agentAtWork(runs),
 		// busy: latest keeps one firing per agent waiting until it is free.
-		Waitings:  dynamodb.NewWaitings(db, table),
+		Waitings: dynamodb.NewWaitings(db, table),
+		// A firing whose run couldn't begin is held for the sweep, which
+		// hands it to an invocation of its own.
+		Helds:     dynamodb.NewHelds(db, table),
+		Again:     again(lambdasvc.NewFromConfig(cfg), self),
 		Scheduler: eventbridge.New(sch.NewFromConfig(cfg), group, target, role),
 		// The registry's Get is a consistent read, as Fire needs: it deletes
 		// the schedules of an agent Live reports gone.
@@ -667,7 +671,7 @@ const usageTimeout = 5 * time.Second
 
 // allowanceTimeout bounds asking KIFF whether a run may start: a chat's
 // first words wait on it, when no answer is kept. One not answered in time
-// fails the start, and a firing is tried again.
+// fails the start, and a firing is held for the sweep (schedule.Helds).
 const allowanceTimeout = 3 * time.Second
 
 func split(s string) []string {

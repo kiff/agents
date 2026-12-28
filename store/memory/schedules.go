@@ -150,3 +150,40 @@ func (m *Waitings) List(_ context.Context, limit int) ([]schedule.Waiting, error
 	})
 	return out[:min(limit, len(out))], nil
 }
+
+// Helds is a schedule.Helds held in memory.
+type Helds struct {
+	mu  sync.Mutex
+	all []schedule.Held
+}
+
+// NewHelds returns an empty store of held firings.
+func NewHelds() *Helds { return &Helds{} }
+
+var _ schedule.Helds = (*Helds)(nil)
+
+func (m *Helds) Hold(_ context.Context, h schedule.Held) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.all = append(slices.DeleteFunc(m.all, func(o schedule.Held) bool { return sameFiring(o, h) }), h)
+	return nil
+}
+
+func (m *Helds) LetGo(_ context.Context, h schedule.Held) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.all = slices.DeleteFunc(m.all, func(o schedule.Held) bool { return sameFiring(o, h) && o.Mark == h.Mark })
+	return nil
+}
+
+func (m *Helds) List(_ context.Context, limit int) ([]schedule.Held, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := slices.Clone(m.all)
+	slices.SortStableFunc(out, func(x, y schedule.Held) int { return x.Due.Compare(y.Due) })
+	return out[:min(limit, len(out))], nil
+}
+
+func sameFiring(x, y schedule.Held) bool {
+	return x.Tenant == y.Tenant && x.Schedule == y.Schedule && x.Due.Equal(y.Due)
+}

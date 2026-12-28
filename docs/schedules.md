@@ -50,6 +50,14 @@ its time.
   - `within_1h` (the default) still runs it, once, if it is less than an hour
     late.
   - `skip` skips every missed firing.
+- **A firing whose run couldn't begin** because a server of ours gave no answer
+  (KIFF, asked whether a run may start; the gateway, asked for a check's read,
+  or saying that it couldn't send it)
+  is held, and the sweep tries it again each minute, for as long as `missed`
+  lets a late firing run: under an hour, or 5 minutes with `skip`. Then it was
+  missed, and `reason` says why. Of one schedule's held firings the latest
+  runs. It never counts toward `failing`, and a `once` schedule stays on until
+  its firing has ended one way or the other.
 - **`busy`**: a firing that comes while the agent is still at work (a run
   pending or running, whatever started it; one paused for its owner isn't).
   - `skip` (the default) skips it.
@@ -162,7 +170,8 @@ schedule and due time, so a repeated delivery replaces it.
 | `outcome` | Meaning |
 |---|---|
 | `run` | it started `run` |
-| `skipped_missed` | it came too late (`missed`) |
+| `not_begun` | its run couldn't begin, since a server of ours gave no answer: it's held and tried again each minute, and what comes of it replaces this |
+| `skipped_missed` | it came too late (`missed`); with `reason: not_begun` it came on time, and its run couldn't begin before it was too late |
 | `skipped_busy` | the agent was at work (`busy: skip`) |
 | `waiting` | it waits for the agent to be free (`busy: latest`) |
 | `skipped_replaced` | a later firing took its place while it waited |
@@ -176,7 +185,7 @@ schedule and due time, so a repeated delivery replaces it.
 | `failed_context_overflow` | its run did some work, then failed because what it had to read outgrew the model's context window (the run's `stop` is `context_overflow`): it counts toward `failing`, a plain schedule's too; a check's cursor follows the rule for a run that didn't finish (below) |
 | `skipped_halted` | its agent, or the whole account, was halted: no run, and the firing isn't tried again; a check reads nothing and its cursor stays, so what came meanwhile goes to the first firing after the halt; `failing` stays as it was |
 | `skipped_switching` | its agent was switching versions: no run, nothing used up, so a check's cursor stays and the next firing hands the same items to the new version; `failing` stays as it was |
-| `failed_check` | its check couldn't read the app: no run, a check's cursor stays, and it counts toward `failing` |
+| `failed_check` | its check was answered and couldn't read the app: no run, a check's cursor stays, and it counts toward `failing` |
 | `skipped_credits` | the account's tafs wait for credits (runs.md): no run, and what it was handed waits, as a check's cursor stays, for the next firing that runs; `failing` stays as it was, and `waited` says why |
 | `skipped_slowed` | its schedule keeps failing (below): it fires at half its rate, so this one starts nothing, hands nothing, and isn't a failure |
 | `skipped_ceiling` | its agent's scheduled runs reached the day's ceiling (below): no run, nothing handed, a check's cursor stays, and it isn't a failure |
@@ -184,7 +193,7 @@ schedule and due time, so a repeated delivery replaces it.
 A `failed_check` also logs one line at the source, so why a check fails can be
 read from the service's logs: `{"msg": "check_failed", "agent", "tool",
 "reason"}`. `reason` is a fixed word:
-- `read_failed`: the read's call failed;
+- `read_failed`: the read's call failed (one that nobody of ours answered is `not_begun`, above);
 - `read_not_made`: KIFF didn't let the read through, or the tool answered with an error;
 - `not_a_read`: the check's tool isn't a read through the gateway;
 - `no_tool`: the agent has no tool by that name;

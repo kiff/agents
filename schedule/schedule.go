@@ -12,6 +12,7 @@ package schedule
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -460,7 +461,9 @@ type Fired struct {
 	Outcome string    `json:"outcome"`
 	// Run is the run it started (Outcome FiredRun).
 	Run string `json:"run,omitempty"`
-	// Reason is why its check couldn't be used (Outcome FiredCheckFailed), a CheckReason, and Vendor
+	// Reason is FiredNotBegun on a firing that was missed though it came on time (Outcome FiredMissed):
+	// its run couldn't begin for as long as it was tried. On a FiredCheckFailed it is why the
+	// check couldn't be used, a CheckReason, and Vendor
 	// how the app answered a read it refused ("400 FAILED_PRECONDITION"), so the taf can say why it
 	// didn't run. Never the read's text or the app's words.
 	Reason string `json:"reason,omitempty"`
@@ -476,6 +479,12 @@ const (
 	FiredRun    = "run"
 	FiredMissed = "skipped_missed"
 	FiredBusy   = "skipped_busy"
+	// FiredNotBegun: it came, and its run couldn't begin, since something of
+	// ours didn't answer (KIFF, asked whether it may). It's tried again each
+	// minute (Service.FireHeld), and becomes what that comes to: FiredRun, or
+	// FiredMissed with this as its Reason once the schedule's rule for a late
+	// firing lets it run no more.
+	FiredNotBegun = "not_begun"
 	// FiredWaiting waits for the agent to be free (BusyLatest); it becomes
 	// FiredRun when it runs, or FiredReplaced, FiredDropped.
 	FiredWaiting  = "waiting"
@@ -578,6 +587,29 @@ type Waitings interface {
 	// List returns up to limit waiting firings, across tenants, for the
 	// sweep that frees agents whose runs ended without a word.
 	List(ctx context.Context, limit int) ([]Waiting, error)
+}
+
+// Held is a firing that came and couldn't be carried through, since something
+// of ours didn't answer: it's tried again.
+type Held struct {
+	Tenant   string    `json:"tenant"`
+	Schedule string    `json:"schedule"`
+	Due      time.Time `json:"due"`
+	// Mark is new each time the firing is held, so letting go of one that
+	// was tried never lets go of what that try held.
+	Mark string `json:"mark"`
+}
+
+// Helds keeps the firings to try again, across tenants.
+type Helds interface {
+	// Hold keeps h, one for each schedule and due time: held again, it has
+	// h's Mark.
+	Hold(ctx context.Context, h Held) error
+	// LetGo removes h, unless it was held again since (another Mark). One
+	// that isn't there is not an error.
+	LetGo(ctx context.Context, h Held) error
+	// List returns up to limit held firings, the longest due first.
+	List(ctx context.Context, limit int) ([]Held, error)
 }
 
 // MaxHistory is how many firings a schedule's history keeps, newest first.
@@ -688,6 +720,12 @@ type Service struct {
 	// Waitings keeps the firings BusyLatest holds; without it, BusyLatest
 	// skips as BusySkip does.
 	Waitings Waitings
+	// Helds keeps the firings that couldn't be carried through, for FireHeld
+	// to try again. Without it, Fire's error is the last word on one.
+	Helds Helds
+	// Again hands a held firing to an invocation of its own, which calls
+	// Fire. Without it, FireHeld calls Fire itself, one after the other.
+	Again func(ctx context.Context, tenant, id string, due time.Time) error
 	// Now is the clock a firing's lateness is read by; nil is time.Now.
 	Now func() time.Time
 }
@@ -869,10 +907,112 @@ func (sv *Service) DeleteAgent(ctx context.Context, tenant, agent string) error 
 //   - A firing the stored schedule doesn't name (it is off, or its cron
 //     doesn't fire then) sets the stored schedule again.
 //
-// Starting nothing is not an error. A failure to put the Scheduler back in
-// line is, so whatever retries the invocation tries again; failing that, the
-// next mismatched firing does.
+// Starting nothing is not an error. What couldn't be carried through is, a
+// run KIFF gave no answer about and a failure to put the Scheduler back in
+// line among them: the firing is held (Helds), and FireHeld tries it again.
+// Nothing else does. A check that couldn't read is an error too, and settled:
+// its history says so, and its next firing reads the same items.
 func (sv *Service) Fire(ctx context.Context, tenant, id string, due time.Time) error {
+	err := sv.fire(ctx, tenant, id, due)
+	var settled settledError
+	if err == nil || errors.As(err, &settled) || sv.Helds == nil {
+		return err
+	}
+	if held := sv.Helds.Hold(ctx, Held{Tenant: tenant, Schedule: id, Due: due.UTC(), Mark: rand.Text()}); held != nil {
+		return errors.Join(err, held)
+	}
+	var not notBegunError
+	if errors.As(err, &not) {
+		return errors.Join(err, sv.keepAs(ctx, Firing{Tenant: tenant, Schedule: id}, Fired{Due: due, At: sv.now(), Outcome: FiredNotBegun}))
+	}
+	return err
+}
+
+// FireHeld tries up to limit held firings again, and returns how many it
+// handed on. Each is judged as any firing is: against its schedule as it is
+// now, and by its rule for a late one, so none is tried for longer than that
+// rule lets it run. A run is its firing's (Firing.Key), so trying twice starts
+// it once.
+func (sv *Service) FireHeld(ctx context.Context, limit int) (int, error) {
+	if sv.Helds == nil {
+		return 0, nil
+	}
+	all, err := sv.Helds.List(ctx, limit)
+	if err != nil {
+		return 0, err
+	}
+	again := sv.Again
+	if again == nil {
+		again = sv.Fire
+	}
+	// One schedule's firings held together are one run, the latest: a timetable
+	// of each quarter of an hour isn't made up for in four runs at once.
+	latest := map[[2]string]time.Time{}
+	for _, h := range all {
+		if k := [2]string{h.Tenant, h.Schedule}; h.Due.After(latest[k]) {
+			latest[k] = h.Due
+		}
+	}
+	n := 0
+	var errs []error
+	for _, h := range all {
+		if !h.Due.Equal(latest[[2]string{h.Tenant, h.Schedule}]) {
+			if err := sv.keepAs(ctx, Firing{Tenant: h.Tenant, Schedule: h.Schedule}, Fired{Due: h.Due, At: sv.now(), Outcome: FiredReplaced}); err != nil {
+				errs = append(errs, err) // still held
+				continue
+			}
+			errs = append(errs, sv.Helds.LetGo(ctx, h))
+			continue
+		}
+		// Handed on first, and then let go: a sweep that dies in between
+		// hands it on once more, to the same run. From here it's trusted as
+		// one that EventBridge delivers: held again if it can't begin, and
+		// lost only with an invocation that dies before it could say so.
+		if err := again(ctx, h.Tenant, h.Schedule, h.Due); err != nil {
+			errs = append(errs, err) // still held
+			continue
+		}
+		n++
+		errs = append(errs, sv.Helds.LetGo(ctx, h))
+	}
+	return n, errors.Join(errs...)
+}
+
+// ErrUnanswered is wrapped by a Probe whose read got no answer from a server
+// of ours: whether the app would have answered isn't known.
+var ErrUnanswered = errors.New("schedule: a server of ours didn't answer")
+
+// notBegunError is a firing whose run couldn't begin, and nobody said no.
+type notBegunError struct{ error }
+
+func (e notBegunError) Unwrap() error { return e.error }
+
+// settledError is an error whose firing is over: its history says what came
+// of it, and trying it again isn't due.
+type settledError struct{ error }
+
+func (e settledError) Unwrap() error { return e.error }
+
+// missed keeps a firing that came too late to run. One held until then, whose
+// run couldn't begin, says so.
+func (sv *Service) missed(ctx context.Context, s Schedule, f Firing, now time.Time) error {
+	fired := Fired{Due: f.Due, At: now, Outcome: FiredMissed}
+	if sv.History != nil {
+		h, err := sv.History.Firings(ctx, f.Tenant, f.Schedule, MaxHistory)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(h, func(o Fired) bool {
+			return o.Due.Equal(f.Due) && (o.Outcome == FiredNotBegun || o.Reason == FiredNotBegun)
+		}) {
+			fired.Reason = FiredNotBegun
+		}
+	}
+	return sv.keep(ctx, s, f, fired)
+}
+
+// fire is Fire, but for holding what couldn't be carried through.
+func (sv *Service) fire(ctx context.Context, tenant, id string, due time.Time) error {
 	s, err := sv.Store.Get(ctx, tenant, id)
 	if errors.Is(err, ErrNotFound) {
 		return sv.Scheduler.Remove(ctx, tenant, id)
@@ -882,7 +1022,7 @@ func (sv *Service) Fire(ctx context.Context, tenant, id string, due time.Time) e
 	}
 	live, err := sv.Live(ctx, tenant, s.Agent)
 	if err != nil {
-		return err
+		return notBegunError{err}
 	}
 	if !live {
 		return sv.Delete(ctx, tenant, id)
@@ -909,7 +1049,7 @@ func (sv *Service) Fire(ctx context.Context, tenant, id string, due time.Time) e
 	if s.FollowUp && sv.Version != nil {
 		v, err := sv.Version(ctx, tenant, s.Agent)
 		if err != nil {
-			return err
+			return notBegunError{err}
 		}
 		if v != s.Version {
 			return sv.keep(ctx, s, f, Fired{Due: due, At: now, Outcome: FiredDropped})
@@ -917,7 +1057,7 @@ func (sv *Service) Fire(ctx context.Context, tenant, id string, due time.Time) e
 	}
 	// Missed: later than a Scheduler's own delay, and past what the rule runs.
 	if late := now.Sub(due); late > MissedAfter && (s.MissedRule() == MissedSkip || late > MissedWithin) {
-		return sv.keep(ctx, s, f, Fired{Due: due, At: now, Outcome: FiredMissed})
+		return sv.missed(ctx, s, f, now)
 	}
 	if s.slowed(due) {
 		if sv.Log != nil {
@@ -928,7 +1068,7 @@ func (sv *Service) Fire(ctx context.Context, tenant, id string, due time.Time) e
 	if sv.Busy != nil {
 		busy, err := sv.Busy(ctx, f)
 		if err != nil {
-			return err
+			return notBegunError{err}
 		}
 		if busy && s.Busy == BusyLatest && sv.Waitings != nil {
 			prev, replaced, err := sv.Waitings.Swap(ctx, Waiting{Tenant: tenant, Agent: s.Agent, Schedule: id, Due: due})
@@ -950,7 +1090,7 @@ func (sv *Service) Fire(ctx context.Context, tenant, id string, due time.Time) e
 		}
 	}
 	if over, err := sv.overCeiling(ctx, s, due); err != nil {
-		return err
+		return notBegunError{err}
 	} else if over {
 		return sv.keep(ctx, s, f, Fired{Due: due, At: now, Outcome: FiredCeiling})
 	}
@@ -1191,6 +1331,10 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredHalted})
 		case errors.Is(err, ErrSwitching):
 			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredSwitching})
+		case errors.Is(err, ErrUnanswered):
+			// Nobody read the app: no fault of the check's, so it isn't
+			// counted toward failing.
+			return notBegunError{err}
 		case err != nil:
 			return sv.checkFailed(ctx, s, f, now, err)
 		}
@@ -1264,7 +1408,7 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 				// twice. The cursor moves on.
 				unfinished, next.Tries = true, 0
 			default:
-				return err
+				return notBegunError{err}
 			}
 		} else {
 			next.Tries = 0
@@ -1313,7 +1457,7 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 			started = true
 		}
 		if !started {
-			return err
+			return notBegunError{err}
 		}
 	}
 	if s.Failing != nil || s.Waited != nil {
@@ -1408,7 +1552,7 @@ func (sv *Service) checkFailed(ctx context.Context, s Schedule, f Firing, now ti
 	if err := sv.failed(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredCheckFailed, Reason: reason, Vendor: vendor}); err != nil {
 		return errors.Join(read, err)
 	}
-	return fmt.Errorf("schedule: the check couldn't read the app (kept as %s): %w", FiredCheckFailed, read)
+	return settledError{fmt.Errorf("schedule: the check couldn't read the app (kept as %s): %w", FiredCheckFailed, read)}
 }
 
 // failed keeps fired, a firing that did no work, and counts it toward the
@@ -1486,10 +1630,12 @@ func (sv *Service) Free(ctx context.Context, tenant, agent string) error {
 			return sv.putBack(ctx, w, nil)
 		}
 	}
-	if err := sv.start(ctx, s, f, now); err != nil {
-		return sv.putBack(ctx, w, err)
+	err = sv.start(ctx, s, f, now)
+	var settled settledError
+	if err == nil || errors.As(err, &settled) {
+		return err // over: its history says what came of it
 	}
-	return nil
+	return sv.putBack(ctx, w, err)
 }
 
 // FreeAll frees up to limit agents with a waiting firing, for the sweep: a

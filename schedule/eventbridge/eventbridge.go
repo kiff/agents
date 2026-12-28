@@ -33,10 +33,10 @@ type API interface {
 }
 
 // Retries: EventBridge tries again, for up to an hour, to deliver a firing it
-// couldn't hand to the target. That covers delivery only: an error the
-// target's Service.Fire returns is retried, or not, by the target's own
-// asynchronous invocation settings, set with the function. Service.Fire is
-// safe to repeat (Firing.Key), so no retry starts a second run.
+// couldn't hand to the target. That covers delivery only: a firing whose
+// Service.Fire returned an error was delivered, and it's held and tried again
+// by Service.FireHeld. Service.Fire is safe to repeat (Firing.Key), so no
+// retry starts a second run.
 const (
 	maxAttempts = 3
 	maxAge      = time.Hour
@@ -89,6 +89,12 @@ func input(tenant, id string) (string, error) {
 		return "", err
 	}
 	return string(bytes.TrimSpace(buf.Bytes())), nil
+}
+
+// Again is the event of a firing that's tried again: the one EventBridge sent,
+// with the time it was due then.
+func Again(tenant, id string, due time.Time) ([]byte, error) {
+	return json.Marshal(Event{Tenant: tenant, Schedule: id, Due: due.UTC().Format(time.RFC3339)})
 }
 
 // ParseEvent reads a firing's event: the tenant, the schedule and when it was
