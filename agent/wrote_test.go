@@ -145,6 +145,31 @@ func TestWhereAFigureOfTheirsMayStand(t *testing.T) {
 	}
 }
 
+// The opening of an improvement as kiff/tafs writes it, letter for letter (runtime/test/fixtures/improve-opening.txt there, held by its
+// own test): the sums of each Card its person signed are theirs, in the currency's own digits, and so is what they typed.
+func TestTheSumsInTheOpeningThatTafsCloudWrites(t *testing.T) {
+	raw, err := os.ReadFile("testdata/improve-opening.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opens := strings.TrimSpace(string(raw))
+	msgs := []model.Message{{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: opens, Theirs: Said(opens)}}}}
+	got := gaveIn(msgs)
+	for _, theirs := range []string{"€50", "€100.50", "¥5,000", "¥60,500", "KWD 5 ", "KWD 12.750", "Make it 200 a day."} {
+		if !strings.Contains(got, theirs) {
+			t.Errorf("%q isn't among them: %q", theirs, got)
+		}
+	}
+	for _, not := range []string{"10050", "12750", "gw_euro_refund", "It has made no calls yet"} {
+		if strings.Contains(got, not) {
+			t.Errorf("%s counts as theirs: %q", not, got)
+		}
+	}
+	if typed := strings.TrimSpace(typedIn(msgs)); typed != "Make it 200 a day." {
+		t.Errorf("typed %q", typed)
+	}
+}
+
 // The way they picked is theirs where more than one was offered, its words as they were sent; a confirm offers none.
 func TestTheWordsOfTheWayTheyPicked(t *testing.T) {
 	const two = `{"type":"questions","questions":[{"id":"mail","multi":true,"options":[{"value":"go","label":"Send it by itself","description":"once a week at most"},{"value":"ask","label":"Ask me each time"}]}]}`
