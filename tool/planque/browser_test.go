@@ -2,6 +2,7 @@ package planque_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kiff/agents/tool/planque"
+	"github.com/kiff/agents/tool/show"
 )
 
 // A website taf is asked for on planque's browser entry with the sites the
@@ -279,5 +281,67 @@ func TestAChromeJobUnderTheCardLimitsNamesItsWriteSitesAndNeverAScope(t *testing
 	spec := planque.New("http://planque.invalid", "tnt_1", "k_setup", nil).Spec()
 	if !strings.Contains(spec.Description, "never a scope") || !strings.Contains(string(spec.InputSchema), `"acts":{"type":"object"`) {
 		t.Errorf("the description or the schema doesn't name acts")
+	}
+}
+
+// How to buy comes with each answer about a connection that pays, a taf's that buys already among them, and with no other: not
+// with a browser that only reads, not with a list of everybody's, and not in what everybody reads.
+func TestHowToBuyComesWithAConnectionThatPays(t *testing.T) {
+	// As planque answers: what was asked stands in the grant's request, inside "grant" on its catalog's entry and flat at a look,
+	// and a taf's list names each connection's tools.
+	const wasAsked = `[{"tool":"browse_open","name":"browse_open"},{"tool":"browse_pay","name":"browse_pay_ab12"}]`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tools := json.RawMessage(wasAsked)
+		if strings.Contains(r.URL.Path, "grt_reads") || strings.Contains(r.URL.Path, "/agents/reads/") {
+			tools = json.RawMessage(`[{"tool":"browse_open"}]`)
+		}
+		if r.Method == http.MethodPost {
+			var ask struct{ Tools json.RawMessage }
+			_ = json.NewDecoder(r.Body).Decode(&ask)
+			tools = ask.Tools
+		}
+		switch grant := fmt.Sprintf(`{"id":"grt_web","status":"pending","request":{"tools":%s}}`, tools); {
+		case strings.Contains(r.URL.Path, "/catalog/"):
+			fmt.Fprintf(w, `{"grant":%s}`, grant)
+		case strings.HasSuffix(r.URL.Path, "/grants") || strings.HasSuffix(r.URL.Path, "/asked-grants"):
+			fmt.Fprintf(w, `{"grants":[{"id":"grt_web","tools":%s}]}`, tools)
+		default:
+			fmt.Fprint(w, grant)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+	const (
+		looks = `{"tool":"browse_open","title":"Open a page"},{"tool":"browse_checkout","title":"Read the checkout"}`
+		pays  = looks + `,{"tool":"browse_pay","title":"Pay"}`
+	)
+	ask := func(tools string) string {
+		return `{"action":"request","entry":"browser@1","agent":"a1","taf_name":"T","browser":{"sites":["shop.example"],"currency":"EUR"},"tools":[` + tools + `]}`
+	}
+	for _, c := range []struct {
+		who, call string
+		told      bool
+	}{
+		{"a connection that pays", ask(pays), true},
+		{"one that only looks", ask(looks), false},
+		{"one given its pay later", `{"action":"tools","grant":"grt_web","tools":[` + pays + `]}`, true},
+		{"one given looks later", `{"action":"tools","grant":"grt_web","tools":[` + looks + `]}`, false},
+		{"a look at one that pays, in any chat", `{"action":"status","grant":"grt_web"}`, true},
+		{"a look at one that only looks", `{"action":"status","grant":"grt_reads"}`, false},
+		{"the connections of a taf that buys", `{"action":"grants","agent":"buys"}`, true},
+		{"those of a taf that doesn't", `{"action":"grants","agent":"reads"}`, false},
+		{"everybody's connections, one that pays among them", `{"action":"grants"}`, false},
+	} {
+		text, isErr := call(t, tl, c.call)
+		var g struct{ Buying string }
+		if err := json.Unmarshal([]byte(text), &g); isErr || err != nil {
+			t.Fatalf("%s: %s", c.who, text)
+		}
+		if told := g.Buying == show.Buying; told != c.told || !told && g.Buying != "" {
+			t.Errorf("%s: told %v, want %v: %.200s", c.who, told, c.told, g.Buying)
+		}
+	}
+	if spec := tl.Spec(); strings.Contains(spec.Description+string(spec.InputSchema), show.Buying[:60]) {
+		t.Error("everybody reads how to buy")
 	}
 }
