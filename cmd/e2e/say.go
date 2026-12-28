@@ -1287,7 +1287,7 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		}
 		left -= th.Spent
 		if plan.Yes {
-			yes := heldCalls{list: t.held, answer: t.answerHold, goOn: func(ctx context.Context, exception string) error {
+			yes := heldCalls{list: t.held, answer: t.answerHold, goOn: func(ctx context.Context, exception string) (bool, error) {
 				return taf.goOnHeld(ctx, id, exception)
 			}}
 			n, err := yes.approve(ctx, r.Taf, madeWait, pollWait(5*time.Second))
@@ -1296,6 +1296,8 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 			}
 			if errors.Is(err, errNotMade) && ctx.Err() == nil {
 				fmt.Fprintf(stdout, "  NOT SEEN: the call after that yes, in %s\n", madeWait)
+			} else if errors.Is(err, errNotHeard) && ctx.Err() == nil {
+				fmt.Fprintf(stdout, "  NOT TOLD: the run that waits for that yes, in %s; the call was never let go\n", madeWait)
 			} else if err != nil {
 				return left, fmt.Errorf("the yes to a held call of %q: %w", ask, err)
 			}

@@ -18,7 +18,8 @@ import (
 var Answerable = []string{"confirm", "questions", "approval", "sign_in", "result", "drive", AskOwner}
 
 // ByService are the types a service answers in the owner's place, naming
-// itself (Answered.AnsweredBy); the owner answers the others.
+// itself (Answered.AnsweredBy); the owner answers the others. An approval that
+// holds its taf takes either (TakesFrom).
 var ByService = []string{"result"}
 
 // Outcome is a result's answer: what came of handing the owner over. Exactly
@@ -42,6 +43,9 @@ type Outcome struct {
 	// Hours, beside Version, is the line the version's card says of when the taf works once it's installed: its new hours, or
 	// that they stay. The run reads it before it writes to the person.
 	Hours string `json:"hours,omitempty"`
+	// ByColleague is that somebody else of the account said yes to an approval that holds its taf, and not whoever asked for it:
+	// so the run never tells them that they did.
+	ByColleague bool `json:"by_colleague,omitempty"`
 }
 
 // MaxOwn bounds the owner's own words in an answer.
@@ -56,7 +60,7 @@ type Answered struct {
 	Words  string          `json:"words"`
 	Wrote  string          `json:"wrote,omitempty"`
 	// AnsweredBy names the service that answered in the owner's place (a
-	// result, ByService); empty when the owner answered.
+	// result, or an approval that holds its taf: TakesFrom); empty when the owner answered.
 	AnsweredBy string `json:"answered_by,omitempty"`
 	// Plan, on a result, is which steps of the plan the owner still sees aren't finished (Unfinished), so the run's closing
 	// message doesn't stand beside a plan that says otherwise.
@@ -99,7 +103,7 @@ type QuestionAnswer struct {
 //   - approval: "approved", "declined", "already approved: <why>" (nothing
 //     was signed now: the connection and its Card were approved before, with
 //     their own signature), or "failed: <why>" (the phone's approval didn't
-//     go through);
+//     go through); one that holds its taf also takes a new taf's Outcome, from the service that made it (TakesFrom);
 //   - sign_in: "signed in", "not now", or "failed: <why>";
 //   - result: an Outcome, {"taf_id": …, "check"?: "<why its first check couldn't read>", "look"?: "<what its first look's answer holds>",
 //     "first_run"?: "<what became of the run its owner approved for as soon as it was set up>"} | {"version": n} |
@@ -117,6 +121,10 @@ func Answer(c Component, answer json.RawMessage) (Answered, error) {
 		return answerAskOwner(c, answer)
 	case "result":
 		return answerResult(c, answer)
+	case "approval":
+		if c.Taf != nil && isOutcome(answer) {
+			return answerResult(c, answer)
+		}
 	}
 	var s string
 	if err := json.Unmarshal(answer, &s); err != nil {
@@ -189,6 +197,10 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 			set++
 		}
 	}
+	onWhoseYes := ""
+	if o.ByColleague {
+		onWhoseYes = ", on a colleague's yes"
+	}
 	check, look, firstRun, hours := strings.TrimSpace(o.Check), strings.TrimSpace(o.Look), strings.TrimSpace(o.FirstRun), strings.TrimSpace(o.Hours)
 	switch {
 	case set != 1:
@@ -209,6 +221,8 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 		return Answered{}, errors.New("hours goes only with version: when the taf works once that version is installed")
 	case o.Hours != "" && (hours == "" || utf8.RuneCountInString(hours) > MaxOwn):
 		return Answered{}, errors.New("hours says when it works, at most 2000 characters")
+	case o.ByColleague && (c.Type != "approval" || o.Version != 0):
+		return Answered{}, errors.New("by_colleague goes only on an approval that holds its taf: who said yes to it")
 	case o.TafID != "":
 		if c.Taf.Improves != "" {
 			return Answered{}, errors.New("this result improves a taf: its answer is {version} or {failed}")
@@ -217,9 +231,9 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 			return Answered{}, errors.New("taf_id is the new taf's tafs id")
 		}
 		if check != "" {
-			return Answered{Answer: answer, Words: c.Taf.Name + " is set up, but its first check couldn't read its work: " + check}, nil
+			return Answered{Answer: answer, Words: c.Taf.Name + " is set up" + onWhoseYes + ", but its first check couldn't read its work: " + check}, nil
 		}
-		return Answered{Answer: answer, Words: c.Taf.Name + " is set up"}, nil
+		return Answered{Answer: answer, Words: c.Taf.Name + " is set up" + onWhoseYes}, nil
 	case o.Version != 0:
 		if c.Taf.Improves == "" {
 			return Answered{}, errors.New("this result sets up a new taf: its answer is {taf_id} or {failed}")
@@ -233,7 +247,7 @@ func answerResult(c Component, answer json.RawMessage) (Answered, error) {
 	if why == "" || utf8.RuneCountInString(why) > MaxOwn {
 		return Answered{}, errors.New("failed says why, at most 2000 characters")
 	}
-	return Answered{Answer: answer, Words: "It didn't go through: " + why}, nil
+	return Answered{Answer: answer, Words: "It didn't go through" + onWhoseYes + ": " + why}, nil
 }
 
 func answerQuestions(c Component, answer json.RawMessage) (Answered, error) {

@@ -570,7 +570,7 @@ func startsAsApproved(c Component) error {
 		return fmt.Errorf("the approval says when the taf comes back, and has to say whether it works before that as well: at_setup {runs: true, on, asked or suggested} for once as soon as it's set up, or {runs: false} where nothing runs until its hour. Somebody who asks for this week's and then each Monday's asked for both")
 	case c.AtSetup != nil && c.AtSetup.Runs && worksOn(c.AtSetup.On) == "":
 		return fmt.Errorf("at_setup.on is what that first run works on, in the owner's language, one line of at most %d characters, such as this week's orders, with no emoji or other mark that a card can't draw: the owner reads it before they sign", MaxAtSetupOn)
-	case c.Type == "result" && c.Taf != nil && c.Taf.Check != nil && c.Taf.Check.First != "":
+	case (c.Type == "result" || c.Type == "approval") && c.Taf != nil && c.Taf.Check != nil && c.Taf.Check.First != "":
 		return fmt.Errorf("leave taf.check.first out: whether a new taf works on what's there already is at_setup's, on the approval its owner signed")
 	}
 	return nil
@@ -700,7 +700,7 @@ var fields = map[string][]string{
 	"notice":    {"tone", "title", "text", "rules", "lang", "deliver_to"},
 	"confirm":   {"text", "options", "agrees"},
 	"questions": {"text", "questions"},
-	"approval":  {"grant", "draft", "hands_off", "once", "cron", "asked", "suggested", "at_setup"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
+	"approval":  {"grant", "draft", "hands_off", "once", "cron", "asked", "suggested", "at_setup", "taf", "tools"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
 	"sign_in":   {"grant", "service", "title", "text", "yes", "no", "note"},
 	"result":    {"taf", "text", "tools", "yes"},
 	"knob":      {"taf_id", "version"},  // no agent words: the app draws the dial's draft as tafs cloud words it
@@ -883,8 +883,8 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	if !slices.Contains(t.allowed(), c.Type) {
 		return tool.Result{Text: "type must be one of " + strings.Join(t.allowed(), ", "), IsError: true}, nil
 	}
-	// A new taf's result only once the owner approved its draft (approved.go).
-	if err := approvedFirst(c, approvedFrom(ctx)); err != nil {
+	// A new taf's result only once the owner approved its draft (approved.go), and none for one that its approval made (whole.go).
+	if err := cmp.Or(drawnFrom(ctx).madeAlready(c), approvedFirst(c, approvedFrom(ctx))); err != nil {
 		return tool.Result{Text: err.Error(), IsError: true}, nil
 	}
 	if err := namesItsOwn(ctx, c); err != nil {
@@ -895,6 +895,9 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 	}
 	if c.Agrees != "" {
 		return tool.Result{Text: agreesNoMore, IsError: true}, nil
+	}
+	if err := drawnFrom(ctx).stand(c); err != nil {
+		return tool.Result{Text: err.Error(), IsError: true}, nil
 	}
 	c.Waits = waitsOn(c.Type)
 	c.Questions = forApps(c.Questions)
@@ -1221,7 +1224,7 @@ func (c Component) check() error {
 		case c.Cron != "" && !cronPattern.MatchString(c.Cron):
 			return fmt.Errorf("cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\"")
 		}
-		return checkAtSetup(c)
+		return cmp.Or(checkAtSetup(c), c.checkWhole())
 	case "knob":
 		if !refPattern.MatchString(c.TafID) {
 			return fmt.Errorf("taf_id is the taf's tafs id")
