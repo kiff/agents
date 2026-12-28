@@ -531,7 +531,6 @@ func TestAPagesSiteIsKnownInEachOfTheBrowsersAnswers(t *testing.T) {
 func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
 	const links = `"links":[{"ref":"l1","label":"Order","url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"},{"ref":"l2","label":"Pay","url":"https://pay.example/ZK-48213-QX"},{"ref":"l3","label":"Pen","url":"/item/48213771"},{"ref":"l4","label":"Us","url":"http://shop.example/plain/48213771"}]`
 	opened := `{"site":"shop.example","read":"r1","page":{"url":"https://shop.example/cart","text":"Your order",` + links + `}}`
-	const tree = `{"site":"shop.example","read_id":"r1","url":"https://shop.example/cart","tree":[{"ref":"e1","role":"list","children":[{"ref":"e2","role":"link","name":"Order","url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"}]}]}`
 	const own = "https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"
 	mail := read{`{"text":"Order ZK-48213-QX for anna-schmidt, account 48213771: https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"}`, ""}
 	for _, c := range []struct {
@@ -541,7 +540,6 @@ func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
 	}{
 		{"as it stands", own, opened, tool.ReadPerson, false},
 		{"on a page read signed out", own, opened, tool.ReadNone, false},
-		{"in a page's tree", own, tree, tool.ReadPerson, false},
 		{"beside a line of the engine's", own, opened + "\n(Fields with nothing in them are left out.)", tool.ReadPerson, false},
 		{"with a fragment, which no site is sent", own + "#pay", opened, tool.ReadPerson, false},
 		{"written from the page's own address", "https://shop.example/item/48213771", opened, tool.ReadPerson, false},
@@ -567,13 +565,32 @@ func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
 			t.Errorf("%s: marks %v, want a record %v", c.name, got, c.records)
 		}
 	}
-	// A mail that holds links as a page does is no page, whatever it says of itself.
-	msgs, byName := viewOf(map[string]read{"mail_read": {opened, tool.ReadPerson}})
-	if _, queries := recordsIn(msgs, byName); queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil)["path:1"] != FromRecords {
-		t.Error("a mail's link was taken for a site's own")
+	// Only what an open or an act answered is such a page: a mail that holds links as a page does isn't, nor is another read's.
+	for name, records := range map[string]bool{"browse_open_4vxj": false, "browse_act_4vxj": false, "browse_read_4vxj": true, "mail_read": true} {
+		msgs, byName := viewOf(map[string]read{name: {opened, tool.ReadPerson}})
+		_, queries := recordsIn(msgs, byName)
+		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil); (got["path:1"] == FromRecords) != records {
+			t.Errorf("%s: marks %v, want a record %v", name, got, records)
+		}
+	}
+	// As the browser really answers, in each of its two forms, with a number and a value after "?" in the shop's link.
+	const review = "https://shop.example/order/48213771?to=anna-schmidt"
+	for _, name := range []string{"hosted", "chrome"} {
+		answer, err := os.ReadFile("testdata/pages/" + name + ".txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := strings.ReplaceAll(string(answer), `"https://shop.example/order"`, `"`+review+`"`)
+		msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {page, tool.ReadPerson}, "mail_read": mail})
+		_, queries := recordsIn(msgs, byName)
+		for url, want := range map[string]string{review: FromUnknown, review + "&qty=48213771": FromRecords} {
+			if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)), nil); got["path:1"] != want {
+				t.Errorf("%s: %s: marks %v, want %s", name, url, got, want)
+			}
+		}
 	}
 	// Past MaxRecords every value is a record still.
-	msgs, byName = viewOf(map[string]read{"browse_open_4vxj": {opened, tool.ReadPerson}})
+	msgs, byName := viewOf(map[string]read{"browse_open_4vxj": {opened, tool.ReadPerson}})
 	_, queries := recordsIn(msgs, byName)
 	queries.over = true
 	if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil); got["path:1"] != FromRecords {

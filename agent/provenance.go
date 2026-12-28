@@ -252,58 +252,21 @@ type records struct {
 	links []*url.URL
 }
 
-// siteLinks are the links on the page a browser's result holds that stay on that page's own host: "url" of each of its links,
-// as an open answers them, and of each node of its tree, as a read does. An address the site wrote itself, opened as it
-// stands, sends that site nothing it didn't have. The page's own address is none of them: a call may have written it.
+// siteLinks are the links on the page a browser's result holds that stay on that page's own site. An address the site wrote
+// itself, opened as it stands, sends that site nothing it didn't have. The page's own address is none of them: a call may have
+// written it.
 func siteLinks(result string) []*url.URL {
-	type page struct {
-		URL   string            `json:"url"`
-		Links []json.RawMessage `json:"links"`
-		Tree  json.RawMessage   `json:"tree"`
-	}
-	var out struct {
-		page
-		Page page `json:"page"`
-	}
-	if json.NewDecoder(strings.NewReader(result)).Decode(&out) != nil {
-		return nil
-	}
-	p := out.page
-	if p.URL == "" {
-		p = out.Page
-	}
+	p := pageIn(result)
 	at, err := url.Parse(p.URL)
 	if err != nil || at.Hostname() == "" {
 		return nil
 	}
 	var links []*url.URL
-	var walk func(raw json.RawMessage)
-	walk = func(raw json.RawMessage) {
-		var nodes []json.RawMessage
-		if json.Unmarshal(raw, &nodes) == nil {
-			for _, n := range nodes {
-				walk(n)
-			}
-			return
-		}
-		var n struct {
-			URL      string            `json:"url"`
-			Children []json.RawMessage `json:"children"`
-		}
-		if json.Unmarshal(raw, &n) != nil {
-			return
-		}
-		if u, err := at.Parse(n.URL); err == nil && n.URL != "" && sameSite(u, at) {
+	for _, l := range p.Links {
+		if u, err := at.Parse(l.URL); err == nil && l.URL != "" && sameSite(u, at) {
 			links = append(links, u)
 		}
-		for _, c := range n.Children {
-			walk(c)
-		}
 	}
-	for _, l := range p.Links {
-		walk(l)
-	}
-	walk(p.Tree)
 	return links
 }
 
@@ -552,29 +515,36 @@ func calledIn(msgs []model.Message) map[string]string {
 	return called
 }
 
-// pageHost is the host of the page a browser's result holds, "" when it names none: its own url, or its page's, as planque
-// answers an open and an act.
-func pageHost(result string) string {
+// aPage is what's read of the page that a browser's result holds: where it is, and where its links go.
+type aPage struct {
+	URL   string `json:"url"`
+	Links []struct {
+		URL string `json:"url"`
+	} `json:"links"`
+}
+
+// pageIn is the page a browser's result holds, in each form planque answers one: at the top, as a read does, or as its
+// "page", as an open and an act do. An empty one where the result holds none that can be read whole.
+func pageIn(result string) aPage {
 	var out struct {
-		URL  string `json:"url"`
-		Page struct {
-			URL string `json:"url"`
-		} `json:"page"`
+		aPage
+		Page aPage `json:"page"`
 	}
 	// The answer may have lines of planque's before it (a page of the person's own Chrome, fenced), and one of ours after it
 	// (wholeRecords): it's the first object that begins a line. No word of the page's stands before it.
 	i := strings.Index("\n"+result, "\n{")
 	if i < 0 || json.NewDecoder(strings.NewReader(result[i:])).Decode(&out) != nil {
-		return ""
+		return aPage{}
 	}
-	at := out.URL
-	if at == "" {
-		at = out.Page.URL
+	if out.URL != "" {
+		return out.aPage
 	}
-	if at == "" {
-		return ""
-	}
-	u, err := url.Parse(at)
+	return out.Page
+}
+
+// pageHost is the host of the page a browser's result holds, "" when it names none.
+func pageHost(result string) string {
+	u, err := url.Parse(pageIn(result).URL)
 	if err != nil {
 		return ""
 	}
@@ -611,8 +581,10 @@ func recordsIn(msgs []model.Message, byName map[string]tool.Tool) (fills, querie
 	called := calledIn(msgs)
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
-			// Only of a page planque said whose session it was read with: any other answer's links are its data.
-			if b.Kind == model.ToolResult && (b.ReadSession == tool.ReadPerson || b.ReadSession == tool.ReadNone) && browserRead(byName[called[b.CallID]], called[b.CallID]) {
+			// Only of a page that an open or an act answered, and that planque said whose session it was read with: any other
+			// answer's links are its data.
+			name := called[b.CallID]
+			if b.Kind == model.ToolResult && (b.ReadSession == tool.ReadPerson || b.ReadSession == tool.ReadNone) && (browserOpen(byName[name], name) || browserAct(byName[name], name)) {
 				queries.links = append(queries.links, siteLinks(b.Result)...)
 			}
 		}
