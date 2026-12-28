@@ -374,7 +374,12 @@ func TestAnOverviewTooLongNamesTheRest(t *testing.T) {
 		id := fmt.Sprintf("a%d", i)
 		ids = append(ids, id)
 		f.putAgent("t1", id)
-		f.overviewRun("t1", id, strings.Repeat("x", 3<<20))
+		// The first is past an answer's end all by itself, and is answered.
+		size := 3 << 20
+		if i == 0 {
+			size = 5 << 20
+		}
+		f.overviewRun("t1", id, strings.Repeat("x", size))
 	}
 	var got []string
 	for left := ids; len(left) > 0; {
@@ -382,7 +387,7 @@ func TestAnOverviewTooLongNamesTheRest(t *testing.T) {
 		f.want(200, code, body, "overview")
 		names, _ := overviewOf(t, body)
 		if len(names) != 1 {
-			t.Fatalf("%d agents of 3 MB in one answer", len(names))
+			t.Fatalf("%d agents of 3 MB or more in one answer", len(names))
 		}
 		got, left = append(got, names...), nil
 		if rest, ok := body["rest"].([]any); ok {
