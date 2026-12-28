@@ -124,9 +124,6 @@ func (t *Tool) Spec() model.ToolSpec {
 			"Read before you fix: before a fixed_arguments or arguments path goes in a request, read that operation's fields (catalog {grant, tool} in full, or the vendor's describing tool); never leave out a limit the owner agreed because you didn't read them. " +
 			"Where the owner said who alone gets a message, themselves or somebody else, fix that recipient at an address they typed or picked in this chat, and every other field that could add one (a copy, a hidden copy, a group) empty, or leave it out of arguments: " +
 			"nothing then goes to anybody else, and the approval says so where it can. An owner who didn't say that isn't asked about it. " +
-			"A mail to the person themselves goes to an address they typed or picked in this chat, or to the grant's mailbox: its account_name only says how they sign in. " +
-			"With neither, ask for it among the job's other questions, and where an account_name is one of the choices, say beside it that tafs can't tell whether mail sent there reaches them. " +
-			"So for an address you write into the taf's instructions. " +
 			"A limit on what a write touches or who it reaches (one sheet, one column, one folder, one address) is fixed only on a path you read; one you can't fix is said in the rules notice as \"in its instructions\", never as kept by the connection or the Card. " +
 			"unit_lookup {tool, argument, path} names, for a tool that moves money, the read that says its unit: " +
 			"the read's name (not its vendor tool), its argument that takes the same id, and where the unit is in its answer; KIFF refuses a call in another unit than the Card's. " +
@@ -204,7 +201,7 @@ func (t *Tool) Spec() model.ToolSpec {
 			`"setup_reads":{"type":"array","items":{"type":"string"},"maxItems":10,"description":"with a first request that connects first, {entry} or {server} with tools []: your own setup reads, by the vendor's tool names; the owner approves them with the sign-in. With reads_again {grant}: the closed reads the owner said yes to"},` +
 			`"arguments":{"type":"object","description":"the read's arguments (read)"},` +
 			`"profile":{"type":"object","description":"a managed app's drafted profile, kiff.profile.v1, sent with its tools (tools)"},` +
-			`"open_to":{"type":"object","additionalProperties":{"type":"string"},"description":"who a tool that sends mail writes to, where the person gave an address and their job writes to others too: the tool's name → the reason (tools; request with reuse). Where the job writes to that address alone, fix it in fixed_arguments and leave this out"}},` +
+			`"open_to":{"type":"object","additionalProperties":{"type":"string"},"description":"why a tool that sends mail is fixed to nobody: the tool's name → who it writes to (tools; request with reuse). Where the job writes to one address alone, fix it in fixed_arguments and leave this out"}},` +
 			`"required":["action"]}`),
 	}
 }
@@ -315,6 +312,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		if inChat {
 			return tool.Result{Text: whoAsked(raw)}, nil
 		}
+		if in.Agent != "" {
+			return tool.Result{Text: withHowToBuy(raw)}, nil
+		}
 		return tool.Result{Text: string(raw)}, nil
 	case "request":
 		byKey := len(in.API) > 0 && string(in.API) != "null"
@@ -400,7 +400,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 					return tool.Result{}, fmt.Errorf("planque: an answer that isn't a grant")
 				}
 			}
-			made.Grant.Agent, made.Grant.Buying = agent, howToBuy(in.Tools)
+			made.Grant.Agent = agent
 			b2, _ := json.Marshal(made.Grant)
 			return tool.Result{Text: string(b2)}, nil
 		}
@@ -943,7 +943,7 @@ type grantView struct {
 	Chrome string `json:"chrome_name,omitempty"`
 	// Next is what follows, said where Coach is when it needs it (nextStep), and never by planque.
 	Next string `json:"next,omitempty"`
-	// Buying is how a purchase's rule is written (show.Buying), where a connection that can pay is asked for, and on no other.
+	// Buying is how a purchase's rule is written (show.Buying), on each answer about a connection that can pay, and on no other.
 	Buying string `json:"buying,omitempty"`
 }
 
@@ -998,18 +998,37 @@ func nextStep(raw []byte) string {
 	return ""
 }
 
-// howToBuy is show.Buying where one of the tools asked for is a checkout's pay, and nothing for any other.
-func howToBuy(asked json.RawMessage) string {
-	var tools []struct {
-		Tool string `json:"tool"`
-	}
-	_ = json.Unmarshal(asked, &tools)
-	for _, t := range tools {
-		if show.Pays(t.Tool) {
-			return show.Buying
-		}
+// grantTool is one tool of a grant, as planque's view and its lists name it.
+type grantTool struct {
+	Tool string `json:"tool"`
+}
+
+// howToBuy is show.Buying where one of a grant's tools is a checkout's pay, and nothing for any other.
+func howToBuy(tools []grantTool) string {
+	if slices.ContainsFunc(tools, func(t grantTool) bool { return show.Pays(t.Tool) }) {
+		return show.Buying
 	}
 	return ""
+}
+
+// withHowToBuy is a taf's list of connections, with how to buy once beside them where one of them pays: a taf that buys already
+// is changed in a chat that asked for no connection.
+func withHowToBuy(raw []byte) string {
+	var list map[string]json.RawMessage
+	var grants []struct {
+		Tools []grantTool `json:"tools"`
+	}
+	if json.Unmarshal(raw, &list) != nil || json.Unmarshal(list["grants"], &grants) != nil {
+		return string(raw)
+	}
+	for _, g := range grants {
+		if how := howToBuy(g.Tools); how != "" {
+			list["buying"], _ = json.Marshal(how)
+			out, _ := json.Marshal(list)
+			return string(out)
+		}
+	}
+	return string(raw)
 }
 
 // UnmarshalJSON reads planque's grant, with its connector's usual_access and
@@ -1019,6 +1038,7 @@ func (g *grantView) UnmarshalJSON(b []byte) error {
 	var v struct {
 		plain
 		Request struct {
+			Tools     []grantTool `json:"tools"`
 			Connector struct {
 				UsualAccess bool `json:"usual_access"`
 			} `json:"connector"`
@@ -1033,6 +1053,9 @@ func (g *grantView) UnmarshalJSON(b []byte) error {
 	}
 	*g = grantView(v.plain)
 	g.UsualAccess = g.UsualAccess || v.Request.Connector.UsualAccess
+	if how := howToBuy(v.Request.Tools); how != "" {
+		g.Buying = how
+	}
 	if br := v.Request.Browser; br != nil {
 		g.Way, g.Chrome = WayHosted, ""
 		if br.Driver == DriverExtension {
@@ -1142,14 +1165,6 @@ func (t *Tool) setTools(ctx context.Context, path string, body []byte, tools jso
 			res.Text += "\nWhat the person gave in this chat: " + strings.Join(gave, ", ") + "."
 		}
 		res.Text += "\nYour tools, as you sent them. Change only what's named above, and send the rest as it stands here: " + string(tools) + "\n"
-	}
-	if how := howToBuy(tools); how != "" && err == nil && !res.IsError {
-		var g grantView
-		if json.Unmarshal([]byte(res.Text), &g) == nil {
-			g.Buying = how
-			said, _ := json.Marshal(g)
-			res.Text = string(said)
-		}
 	}
 	return res, err
 }
