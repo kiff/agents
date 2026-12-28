@@ -620,7 +620,7 @@ func str(raw json.RawMessage) string {
 
 // MetaProvenance is the call's _meta key for where each value a browser act types came from, by the ref of the
 // field it fills, or each value a browser open's address carries in its query, by "query:" and the parameter's
-// name, and in its path, by "path:" and the segment's index: "request", "records" or "unknown" (tool.WithProvenance). KIFF reads a fill as staying on the site only
+// name, after a "#", by "fragment:", and in its path, by "path:" and the segment's index: "request", "records" or "unknown" (tool.WithProvenance). KIFF reads a fill as staying on the site only
 // under an exact "request"; a call without it is unknown.
 const MetaProvenance = "dev.kiff/provenance"
 

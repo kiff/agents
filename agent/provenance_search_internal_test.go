@@ -524,12 +524,84 @@ func TestAPagesSiteIsKnownInEachOfTheBrowsersAnswers(t *testing.T) {
 	}
 }
 
+// What stands after a "#" is in no request, and the page's own script reads it and may send it on: a value from the
+// person's records counts there as it does after a "?", in whatever form it's written.
+func TestAValueAfterAHashIsJudgedAsOneAfterAQuestionMark(t *testing.T) {
+	msgs, byName := viewOf(map[string]read{
+		"mail_read":        {`{"text":"Order 48213771 for anna-schmidt, 12 rue Haute"}`, ""},
+		"browse_open_4vxj": {`{"page":{"url":"https://shop.example/","text":"Reviews delivery, customer 77120934"}}`, tool.ReadPerson},
+	})
+	_, queries := recordsIn(msgs, byName)
+	for _, c := range []struct {
+		rest string // what stands after the "?" or the "#"
+		key  string
+		want string
+	}{
+		{"ref=48213771", "ref", FromRecords},
+		{"tab=2&ref=48213771", "ref", FromRecords},
+		{"ref=pen&ref=48213771", "ref", FromRecords},
+		{"for=rue+Haute", "for", FromRecords},
+		{"for=rue%20Haute", "for", FromRecords},
+		{"48213771", "", FromRecords},
+		{"anna-schmidt", "", FromRecords},
+		{"xx48213771yy", "", FromRecords},
+		{"/orders/48213771", "", FromRecords},
+		{"/orders/48213771?tab=2", "", FromRecords},
+		{"48213771=", "", FromRecords},
+		{"48213771%zz", "", FromRecords},
+		{"ref=pen;48213771", "", FromRecords},
+		{"tab=2;x", "", FromUnknown},
+		{"colour=green", "colour", FromUnknown},
+		{"colour=blue+pens", "colour", FromRequest},
+		{"reviews", "", FromUnknown},        // a place on the site's own page
+		{"77120934", "", FromRecords},       // and a number there is a record
+		{"tab=reviews", "tab", FromRecords}, // a value, as a query's is
+	} {
+		for sign, mark := range map[string]string{"?": QueryMark, "#": FragmentMark} {
+			u := "https://shop.example/pens" + sign + c.rest
+			got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, u)), []string{"look for blue pens"})
+			if strings.Contains(c.rest, "%zz") && sign == "#" {
+				if got != nil {
+					t.Errorf("%s: marks %v of an address that isn't one", u, got)
+				}
+				continue
+			}
+			if got[mark+c.key] != c.want {
+				t.Errorf("%s: marks %v, want %s%s %s", u, got, mark, c.key, c.want)
+			}
+			for key := range got {
+				if strings.Contains(key, "48213771") {
+					t.Errorf("%s: the mark %q carries a value", u, key)
+				}
+			}
+		}
+	}
+	for _, u := range []string{"https://shop.example/#reviews", "https://other.example/#reviews"} {
+		got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, u)), nil)
+		if want := u != "https://shop.example/#reviews"; (got[FragmentMark] == FromRecords) != want {
+			t.Errorf("%s: marks %v, want a record %v", u, got, want)
+		}
+	}
+	// planque takes an address with spaces around it as the address.
+	for _, u := range []string{" https://shop.example/#48213771", "https://shop.example/#48213771\n"} {
+		in, _ := json.Marshal(map[string]string{"url": u})
+		if got := queries.open(in, nil); got[FragmentMark] != FromRecords {
+			t.Errorf("%q: marks %v, want a record", u, got)
+		}
+	}
+	for _, u := range []string{"https://shop.example/", "https://shop.example/#", "https://shop.example/?", "https://shop.example/?q=#&"} {
+		if got := queries.open(json.RawMessage(fmt.Sprintf(`{"url":%q}`, u)), nil); got != nil {
+			t.Errorf("%s types nothing: marks %v", u, got)
+		}
+	}
+}
+
 // A link that a site's own page holds, opened as it stands, sends that site nothing it didn't write itself: none of its parts
 // is a record there, one with a digit, one after "?" and one that another answer holds too among them. An address changed
 // anywhere, one on another site, one that stood in any other answer, and one on a page whose site or session isn't known,
 // are told by where their values came from, as any address is.
 func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
-	const links = `"links":[{"ref":"l1","label":"Order","url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"},{"ref":"l2","label":"Pay","url":"https://pay.example/ZK-48213-QX"},{"ref":"l3","label":"Pen","url":"/item/48213771"},{"ref":"l4","label":"Us","url":"http://shop.example/plain/48213771"}]`
+	const links = `"links":[{"ref":"l1","label":"Order","url":"https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"},{"ref":"l2","label":"Pay","url":"https://pay.example/ZK-48213-QX"},{"ref":"l3","label":"Pen","url":"/item/48213771"},{"ref":"l4","label":"Us","url":"http://shop.example/plain/48213771"},{"ref":"l5","label":"Part","url":"/part/48213771#ref=48213771"}]`
 	opened := `{"site":"shop.example","read":"r1","page":{"url":"https://shop.example/cart","text":"Your order",` + links + `}}`
 	const own = "https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"
 	mail := read{`{"text":"Order ZK-48213-QX for anna-schmidt, account 48213771: https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=2"}`, ""}
@@ -541,7 +613,10 @@ func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
 		{"as it stands", own, opened, tool.ReadPerson, false},
 		{"on a page read signed out", own, opened, tool.ReadNone, false},
 		{"beside a line of the engine's", own, opened + "\n(Fields with nothing in them are left out.)", tool.ReadPerson, false},
-		{"with a fragment, which no site is sent", own + "#pay", opened, tool.ReadPerson, false},
+		{"with a fragment that isn't the link's, which the page's script reads", own + "#pay", opened, tool.ReadPerson, true},
+		{"with a value after a \"#\"", own + "#ref=48213771", opened, tool.ReadPerson, true},
+		{"with its own fragment", "https://shop.example/part/48213771#ref=48213771", opened, tool.ReadPerson, false},
+		{"with its own fragment changed", "https://shop.example/part/48213771#ref=48213772", opened, tool.ReadPerson, true},
 		{"written from the page's own address", "https://shop.example/item/48213771", opened, tool.ReadPerson, false},
 		{"one value changed", "https://shop.example/order/ZK-48213-QX?to=anna-schmidt&qty=3", opened, tool.ReadPerson, true},
 		{"a value more", own + "&ref=48213771", opened, tool.ReadPerson, true},
