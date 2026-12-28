@@ -101,6 +101,24 @@ func TestWithoutItsReadACheckBeginsOneRunAnHour(t *testing.T) {
 	}
 }
 
+// The hour is the one on the person's own clock: in India it begins at half
+// past, by UTC.
+func TestTheHourIsTheOneOnItsPersonsClock(t *testing.T) {
+	u := newUnwaited(t, "*/15 * * * *")
+	s := u.stored(t)
+	s.TimeZone = "Asia/Kolkata"
+	if err := u.store.Put(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	u.no = asksFirst()
+	for i := range 8 {
+		u.fire(t, time.Duration(i)*15*time.Minute)
+	}
+	if len(u.started) != 2 || !u.started[0].Due.Equal(heldDue.Add(30*time.Minute)) || !u.started[1].Due.Equal(heldDue.Add(90*time.Minute)) {
+		t.Fatalf("started %+v, want 14:00 and 15:00 in India", u.started)
+	}
+}
+
 // A run asked by hand takes nothing from the timetable, and the hour holds
 // nobody who asks by hand.
 func TestARunByHandTakesNoPlaceInTheTimetable(t *testing.T) {

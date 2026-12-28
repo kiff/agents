@@ -33,7 +33,9 @@ import (
 // what a model's own run would meet is what this one meets.
 //
 // It says what each answer held and what its person was asked. The shop's own log
-// is the result: one cart, and one paid order. It pays with test money alone.
+// is the result: one cart, and one order. KIFF lets few accounts buy: on one that
+// may, the order is paid, with test money alone; on any other the run ends at the
+// checkout, and says that no pay was tried.
 
 const (
 	// orderWords are the person's, and hold no number: the figure that goes
@@ -175,12 +177,12 @@ func (o *order) fills(at, press string, fields [][2]string) (map[string]any, err
 	return map[string]any{"url": at, "read": o.readID, "steps": append(steps, click)}, nil
 }
 
-// orderSteps are the steps to a paid order. The first one types, so the browser has done something of its person's before
+// orderSteps are the steps to an order's checkout, and to its pay where the account may buy. The first one types, so the browser has done something of its person's before
 // the shop's own links are opened: from then on what a page holds may be a person's record. The shop sells 99 at most, so the
 // number in its link is shorter than any that the engine takes for a record: the link's words are what this run tries.
-func orderSteps() []orderStep {
+func orderSteps(pays bool) []orderStep {
 	opened := func(o *order, answer string) (string, error) { return "opened", o.keeps(answer) }
-	return []orderStep{
+	steps := []orderStep{
 		{name: "the pen's page", tool: "browse_open", read: opened,
 			write: func(o *order) (map[string]any, error) { return map[string]any{"url": o.shop + "/item/pen"}, nil }},
 		{name: "into the cart", tool: "browse_act", asks: 1,
@@ -224,7 +226,12 @@ func orderSteps() []orderStep {
 				}
 				return "a total of " + orderTotal, nil
 			}},
-		{name: "the pay", tool: "browse_pay", asks: 1,
+	}
+	if !pays {
+		return steps
+	}
+	return append(steps,
+		orderStep{name: "the pay", tool: "browse_pay", asks: 1,
 			write: func(o *order) (map[string]any, error) {
 				button := part(o.page, "controls", "Place order")
 				if button == nil {
@@ -242,12 +249,13 @@ func orderSteps() []orderStep {
 					return "", err
 				}
 				return fmt.Sprintf("paid %s, and the page after it says that the order is placed: %t", orderTotal, strings.Contains(string(raw), "placed")), nil
-			}},
-	}
+			}})
 }
 
 // buyer is what an order's run is made of: tests give their own.
 type buyer struct {
+	// pays says that the account may buy: the order goes on to its pay.
+	pays    bool
 	shop    string
 	names   map[string]string
 	connect func(ctx context.Context) ([]tool.Tool, error)
@@ -261,7 +269,7 @@ type buyer struct {
 
 // buys runs the order to its end, and says what each step's answer held and how often its person was asked for it.
 func (b buyer) buys(ctx context.Context, out io.Writer) error {
-	o := &order{shop: b.shop, names: b.names, steps: orderSteps()}
+	o := &order{shop: b.shop, names: b.names, steps: orderSteps(b.pays)}
 	d := registry.Definition{Tenant: "e2e", ID: "buyer", Instructions: "You buy at the practice shop.", Model: "written-steps", Price: model.Price{Input: 1, Output: 1},
 		MaxTokens: 1024, Gateway: kiff.URL, KeyRef: "agent", Keep: session.DefaultPolicy(24 * time.Hour), MaxCost: 1_000_000}
 	agents := memory.NewAgents()
@@ -311,11 +319,11 @@ func (b buyer) buys(ctx context.Context, out io.Writer) error {
 			}
 		}
 	}
-	return o.says(out, asked, r)
+	return o.says(out, asked, r, b.pays)
 }
 
 // says writes what the run read, and is an error where a step went wrong or asked more than it may.
-func (o *order) says(out io.Writer, asked map[string]int, r runctx.Run) error {
+func (o *order) says(out io.Writer, asked map[string]int, r runctx.Run, pays bool) error {
 	wrong := o.wrong
 	for i, line := range o.lines {
 		n := asked[fmt.Sprint("step-", i+1)]
@@ -331,7 +339,12 @@ func (o *order) says(out io.Writer, asked map[string]int, r runctx.Run) error {
 	} else if o.at < len(o.steps) || r.Status != runctx.Completed {
 		wrong = errors.Join(wrong, fmt.Errorf("the run is %s (%s) after %d of %d steps", r.Status, r.Stop, o.at, len(o.steps)))
 	}
-	fmt.Fprintf(out, "For the minutes of this run the shop's own log has to show one cart of %s sent (POST) and one order paid, %s EUR, and no other.\n", orderQty, orderTotal)
+	ends := fmt.Sprintf("one order paid, %s EUR", orderTotal)
+	if !pays {
+		fmt.Fprintln(out, "not tried: the pay, since KIFF has no purchases for this account")
+		ends = "one order written and none paid"
+	}
+	fmt.Fprintf(out, "For the minutes of this run the shop's own log has to show one cart of %s sent (POST) and %s, and no other.\n", orderQty, ends)
 	return wrong
 }
 
@@ -360,7 +373,8 @@ func runOrder(ctx context.Context, env func(string) string, out *redacting) (err
 	}
 	t.kiff, t.phone = owner.KIFF, owner.Phone
 	hideAccount(out, t.phone)
-	if err := t.saysBuying(ctx, out); err != nil {
+	pays, err := t.saysBuying(ctx, out)
+	if err != nil {
 		return err
 	}
 	id := "order-" + t.run
@@ -388,12 +402,10 @@ func runOrder(ctx context.Context, env func(string) string, out *redacting) (err
 		return err
 	}
 	fmt.Fprintln(out, handsOver(names))
-	for _, need := range []string{"browse_checkout", "browse_pay"} {
-		if names[need] == "" {
-			return fmt.Errorf("the browser serves no %s: planque's test stack doesn't pay for this account", need)
-		}
+	if pays && names["browse_pay"] == "" {
+		return errors.New("the browser serves no browse_pay: planque's test stack doesn't pay for this account")
 	}
-	if err := t.signs(ctx, id, "Order (e2e)", orderCards(id, names)); err != nil {
+	if err := t.signs(ctx, id, "Order (e2e)", orderCards(id, names, pays)); err != nil {
 		return err
 	}
 	g, err := t.kiff.Do(ctx, http.MethodPost, "/v1/me/run-grants", map[string]any{"agent": id})
@@ -403,7 +415,7 @@ func runOrder(ctx context.Context, env func(string) string, out *redacting) (err
 	runGrant, _ := g.Body["grant"].(string)
 	out.hide(runGrant, "<run grant>")
 	gateway := kiff.New(kiff.URL, key, t.hc)
-	return buyer{shop: "https://" + host, names: names, connect: gateway.Tools, collect: kiff.Collect, grant: runGrant, key: key, wait: 3 * time.Second,
+	return buyer{pays: pays, shop: "https://" + host, names: names, connect: gateway.Tools, collect: kiff.Collect, grant: runGrant, key: key, wait: 3 * time.Second,
 		yes: func(ctx context.Context, exception string, pays bool) error {
 			if pays {
 				if err := t.showsTotal(ctx, exception, orderTotal, out); err != nil {
@@ -414,19 +426,20 @@ func runOrder(ctx context.Context, env func(string) string, out *redacting) (err
 		}}.buys(ctx, out)
 }
 
-// saysBuying writes how the account buys: a try says which settings it ran with. One that can't buy stops here.
-func (t *test) saysBuying(ctx context.Context, out io.Writer) error {
+// saysBuying is whether the account may buy, and writes how: a try says which settings it ran with.
+func (t *test) saysBuying(ctx context.Context, out io.Writer) (bool, error) {
 	me, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me", nil)
 	if err != nil || me.Err() != nil {
-		return fmt.Errorf("reading how the account buys: %v %v", err, me.Err())
+		return false, fmt.Errorf("reading how the account buys: %v %v", err, me.Err())
 	}
 	p, _ := me.Body["purchases"].(map[string]any)
 	if p["available"] != true {
-		return errors.New("KIFF has no purchases for this account: nothing was started")
+		fmt.Fprintln(out, "KIFF has no purchases for this account: the run ends at the checkout.")
+		return false, nil
 	}
 	alone, _ := p["card_pays"].([]any)
 	fmt.Fprintf(out, "KIFF has purchases for this account; currencies in which a Card may buy by itself: %d. The Card of this run asks for each purchase.\n", len(alone))
-	return nil
+	return true, nil
 }
 
 // showsTotal is an error unless the purchase that waits shows its person this total: no other is said yes to.
@@ -438,7 +451,8 @@ func (t *test) showsTotal(ctx context.Context, exception, total string, out io.W
 	p, _ := e.Body["purchase"].(map[string]any)
 	words, _ := p["words"].(map[string]any)
 	shown, _ := words["total"].(string)
-	if !strings.Contains(shown, total) {
+	// Whole: 115.00 isn't 15.00.
+	if !slices.Contains(strings.FieldsFunc(shown, func(c rune) bool { return !strings.ContainsRune("0123456789.,", c) }), total) {
 		return fmt.Errorf("the phone shows a total of %q, not %s: nothing is said yes to", shown, total)
 	}
 	fmt.Fprintf(out, "the phone shows a purchase of %s\n", shown)
@@ -446,8 +460,8 @@ func (t *test) showsTotal(ctx context.Context, exception, total string, out io.W
 }
 
 // orderCards are the agent's Cards: it opens pages and reads a checkout by itself, each step on a page asks its person, and
-// so does each purchase, at a shop of this kind, sent to this address alone.
-func orderCards(id string, names map[string]string) []any {
+// so does each purchase where the account may buy, at a shop of this kind, sent to this address alone.
+func orderCards(id string, names map[string]string, pays bool) []any {
 	card := func(suffix string, limit int, grants ...any) map[string]any {
 		c := map[string]any{"id": id + suffix, "subject": id, "domain": "gateway", "on_exceed": "owner", "grants": grants}
 		if limit >= 0 {
@@ -456,11 +470,15 @@ func orderCards(id string, names map[string]string) []any {
 		return c
 	}
 	opens := func(class string) []any { return []any{map[string]any{"class": class}} }
-	return []any{
+	cards := []any{
 		card("", 0, map[string]any{"action": names["browse_act"], "opens": opens("irreversible")}),
 		card("-reads", -1, map[string]any{"action": names["browse_open"]}, map[string]any{"action": names["browse_read"]}, map[string]any{"action": names["browse_checkout"]}),
+	}
+	if !pays {
+		return cards
+	}
+	return append(cards,
 		card("-buys", 10, map[string]any{"action": names["browse_pay"], "opens": opens("money"), "purchase": map[string]any{
 			"mode": "ask_each_time", "currency": "EUR", "per_purchase": 3000, "per_day": 10000, "purchases_per_hour": 5, "purchases_per_day": 10,
-			"deliver_to": maps.Clone(orderAddress), "categories": []any{"stationery_stores_office_and_school_supply_stores"}, "ways": []any{"card_on_page"}}}),
-	}
+			"deliver_to": maps.Clone(orderAddress), "categories": []any{"stationery_stores_office_and_school_supply_stores"}, "ways": []any{"card_on_page"}}}))
 }

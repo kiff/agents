@@ -2,16 +2,22 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kiff/agents/agent"
+	"github.com/kiff/agents/cmd/internal/testaccount"
 	"github.com/kiff/agents/model"
 	runctx "github.com/kiff/agents/run"
 	"github.com/kiff/agents/tool"
@@ -127,7 +133,7 @@ func (s *orderShop) buyer() buyer {
 		names[n] = n + "_x7k2"
 		tools = append(tools, orderTool{s, names[n]})
 	}
-	return buyer{shop: "https://shop.test", names: names, key: "k", wait: time.Millisecond,
+	return buyer{pays: true, shop: "https://shop.test", names: names, key: "k", wait: time.Millisecond,
 		connect: func(context.Context) ([]tool.Tool, error) { return tools, nil },
 		yes: func(_ context.Context, exception string, pays bool) error {
 			s.held[exception] = true
@@ -179,6 +185,63 @@ func TestAnOrderGoesThroughTheEngineToItsPay(t *testing.T) {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("slow %t: the run doesn't say %q:\n%s", slow, want, out.String())
 			}
+		}
+	}
+}
+
+// KIFF lets few accounts buy. On any other the run goes to the checkout, pays nothing, and says so.
+func TestAnOrderOnAnAccountThatMayNotBuyEndsAtItsCheckout(t *testing.T) {
+	s := &orderShop{}
+	b := s.buyer()
+	b.pays = false
+	var out strings.Builder
+	if err := b.buys(context.Background(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if got := strings.Join(s.yeses, ", "); s.paid != 0 || len(s.carts) != 1 || got != "exc_1 false, exc_2 false" {
+		t.Fatalf("%d orders paid, carts %v, its person said yes to %s", s.paid, s.carts, got)
+	}
+	for _, want := range []string{"read: the checkout read: a total of 15.00; its person was asked 0 times\n",
+		"not tried: the pay, since KIFF has no purchases for this account\n", "one cart of 12 sent (POST) and one order written and none paid"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the run doesn't say %q:\n%s", want, out.String())
+		}
+	}
+	if cards := says(orderCards("a", b.names, false)); strings.Contains(cards, "browse_pay") || strings.Contains(cards, "money") {
+		t.Errorf("its Cards let it pay: %s", cards)
+	}
+}
+
+// kiffSays is a test whose KIFF answers body at path, and nothing else.
+func kiffSays(t *testing.T, path, body string) *test {
+	pk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	return &test{kiff: testaccount.KIFFSession(srv.URL, "session", "t_01", pk, srv.Client())}
+}
+
+// Whether the account may buy is KIFF's to say, and the total that its phone shows is held whole.
+func TestTheRunAsksKIFFWhoMayBuyAndWhatThePhoneShows(t *testing.T) {
+	for body, want := range map[string]bool{`{"purchases":{"available":true}}`: true, `{"purchases":{"available":false}}`: false, `{}`: false} {
+		tt := kiffSays(t, "/v1/me", body)
+		if got, err := tt.saysBuying(context.Background(), io.Discard); err != nil || got != want {
+			t.Errorf("%s: %t %v", body, got, err)
+		}
+	}
+	for shown, right := range map[string]bool{"15.00 EUR": true, "€15.00": true, "115.00 EUR": false, "15.000 EUR": false, "": false} {
+		tt := kiffSays(t, "/v1/me/card-exceptions/e1", says(map[string]any{"purchase": map[string]any{"words": map[string]any{"total": shown}}}))
+		if err := tt.showsTotal(context.Background(), "e1", orderTotal, io.Discard); (err == nil) != right {
+			t.Errorf("%q: %v", shown, err)
 		}
 	}
 }
