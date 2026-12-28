@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,11 +63,53 @@ func TestAResumedRunKeepsItsPageCount(t *testing.T) {
 	}
 }
 
-type budgetTool struct{ name string }
+// A resumed run knows from its own messages that an answer came to it cut, and whether it was told to read on, so what it
+// writes after its pause waits for the rest as before, and once.
+func TestAResumedRunKnowsWhatWasCut(t *testing.T) {
+	inbox, send := &budgetTool{name: "list_mails", reads: true}, &budgetTool{name: "send_mail"}
+	byName := map[string]tool.Tool{inbox.name: inbox, send.name: send}
+	turn := func(id, name, result string, isError bool) []model.Message {
+		return []model.Message{
+			{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: id, Tool: name, Input: json.RawMessage(`{}`)}}},
+			{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: id, Result: result, IsError: isError}}}}
+	}
+	a := Agent{KeepSends: true, MaxToolResult: 256}
+	next := func(msgs []model.Message) string {
+		got := a.stopped(context.Background(), send, model.Block{CallID: "s", Tool: send.name}, a.stopIn(msgs, byName))
+		if got == nil {
+			return ""
+		}
+		return got.Result.Text
+	}
+	cut := turn("r1", inbox.name, capResult(strings.Repeat("a line of a mail. ", 40), 256), false)
+	if got := next(cut); got != ReadOnFirst {
+		t.Errorf("after a cut answer: %q", got)
+	}
+	if got := next(append(slices.Clone(cut), turn("s1", send.name, ReadOnFirst, true)...)); got != KeptText {
+		t.Errorf("told already: %q", got)
+	}
+	if got := next(append(slices.Clone(cut), turn("r2", inbox.name, "the last two", false)...)); got != KeptText {
+		t.Errorf("read on already: %q", got)
+	}
+	// A read that failed says nothing of what's left: the answer is still known as cut.
+	if s := a.stopIn(append(slices.Clone(cut), turn("r2", inbox.name, "the app is down", true)...), byName); !s.cut[inbox.name] {
+		t.Error("a failed read lifted it")
+	}
+}
+
+type budgetTool struct {
+	name  string
+	reads bool
+}
 
 func (b *budgetTool) Spec() model.ToolSpec { return model.ToolSpec{Name: b.name} }
-func (b *budgetTool) Access() tool.Access  { return tool.Write }
-func (b *budgetTool) Gateway() bool        { return true }
+func (b *budgetTool) Access() tool.Access {
+	if b.reads {
+		return tool.Read
+	}
+	return tool.Write
+}
+func (b *budgetTool) Gateway() bool { return true }
 func (b *budgetTool) Call(context.Context, json.RawMessage) (tool.Result, error) {
 	return tool.Result{Text: "page"}, nil
 }
