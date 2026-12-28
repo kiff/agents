@@ -620,7 +620,10 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   public words, which its own address carries back. A page with no mark (read before planque marked it), any
   other word, and any tool's result but a browser's, whatever it carries, count: the careful side. A query or
   path value is found whole in a result only at 4 runes or more: a site's own `page=2`, echoed from its page, is
-  no record (`agent.recordsIn`). A fill's value is matched against every result in view, as before. The names
+  no record (`agent.recordsIn`). A path word with neither a digit nor an "@" that stands on a page read with their
+  session is no record on that page's own site, and stays one on any other: a shop's own `/order` opens on the shop. The
+  site is the page's own address, in each form planque answers one (`agent.pageHost`; kept answers of both browsers in
+  `agent/testdata/pages`). A fill's value is matched against every result in view, as before. The names
   are those of kiff/tafs `vectors/protect-categories.json`:
   - `request`: the whole value is in the person's own words in this run, on token edges (case, runs of white
     space and Unicode's composed form aside; "dune" isn't in "dunes");
