@@ -1369,11 +1369,13 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 			// counted toward failing.
 			return notBegunError{err}
 		case err != nil && reasonOf(err) == ReasonCountSpent:
+			sv.sayNotMade(ctx, s, ReasonCountSpent)
 			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredCountSpent})
 		case err != nil && reasonOf(err) == ReasonAsksFirst:
 			if !sv.byHand && !s.firstOfHour(f.Due) {
 				return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredHourly})
 			}
+			sv.sayNotMade(ctx, s, ReasonAsksFirst)
 			return sv.startUnlooked(ctx, s, f, now)
 		case err != nil:
 			return sv.checkFailed(ctx, s, f, now, err)
@@ -1469,6 +1471,14 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredRun, Run: f.Key()})
 	}
 	return sv.startPlain(ctx, s, f, now)
+}
+
+// sayNotMade logs that KIFF didn't make a check's read, since nobody waits for
+// it: the agent, the check's tool and KIFF's code, never the tenant.
+func (sv *Service) sayNotMade(ctx context.Context, s Schedule, why CheckReason) {
+	if sv.Log != nil {
+		sv.Log.InfoContext(ctx, "check_not_made", "agent", s.Agent, "tool", s.AppCheck.Tool, "reason", string(why))
+	}
 }
 
 // startUnlooked begins the firing's run without its check's read: its person

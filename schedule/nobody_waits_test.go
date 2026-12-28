@@ -1,8 +1,10 @@
 package schedule_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -61,8 +63,13 @@ func asksFirst() error {
 func TestARunBeginsWithoutTheReadThatNobodyWaitsFor(t *testing.T) {
 	u := newUnwaited(t, "0 9 * * *")
 	u.no = asksFirst()
+	var log bytes.Buffer
+	u.sv.Log = slog.New(slog.NewJSONHandler(&log, nil))
 	u.fire(t, 0)
 	u.want(t, heldDue, schedule.FiredRun, "", 0)
+	if out := log.String(); !strings.Contains(out, `"msg":"check_not_made"`) || !strings.Contains(out, `"reason":"asks_first"`) || strings.Contains(out, `"t1"`) {
+		t.Fatalf("log %s", out)
+	}
 	if len(u.started) != 1 || !strings.Contains(u.started[0].Input, "Nothing was looked at before this run") {
 		t.Fatalf("started %+v, want one run that's told to look", u.started)
 	}
@@ -99,8 +106,9 @@ func TestWithoutItsReadACheckBeginsOneRunAnHour(t *testing.T) {
 func TestARunByHandTakesNoPlaceInTheTimetable(t *testing.T) {
 	u := newUnwaited(t, "15 9 * * *")
 	u.no = asksFirst()
-	u.now = heldDue.Add(5 * time.Minute)
-	for range 2 {
+	byHand := func(late time.Duration) {
+		t.Helper()
+		u.now = heldDue.Add(late)
 		outcome, err := u.sv.TriggerNow(ctx, "t1", "morning", "", u.sv.Start)
 		if err != nil || outcome != schedule.FiredRun {
 			t.Fatalf("by hand: %s, %v", outcome, err)
@@ -108,12 +116,14 @@ func TestARunByHandTakesNoPlaceInTheTimetable(t *testing.T) {
 		if s := u.stored(t); s.AppCheck.Handed != nil {
 			t.Fatalf("handed %+v, though nothing was", s.AppCheck.Handed)
 		}
-		u.now = u.now.Add(2 * time.Minute)
 	}
+	byHand(5 * time.Minute)
+	byHand(7 * time.Minute)
 	u.fire(t, 15*time.Minute)
 	u.want(t, heldDue.Add(15*time.Minute), schedule.FiredRun, "", 0)
-	if len(u.started) != 3 {
-		t.Fatalf("started %+v, want the two by hand and the timetable's", u.started)
+	byHand(20 * time.Minute)
+	if len(u.started) != 4 {
+		t.Fatalf("started %+v, want the three by hand and the timetable's", u.started)
 	}
 }
 

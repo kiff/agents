@@ -159,7 +159,8 @@ untrusted data.
   - **`count_spent`:** the count its person set is used up, so the run couldn't
     look either: none begins (`skipped_count_spent`).
 
-  Neither is a failure. A set-up's first look is asked the same way, and answers
+  Neither is a failure, and each logs one line at the source:
+  `{"msg": "check_not_made", "agent", "tool", "reason"}`. A set-up's first look is asked the same way, and answers
   `looked: false` with that code.
 
 ## Follow-ups the agent sets itself
