@@ -1550,8 +1550,9 @@ const ClearAfter = 4 * DefaultMaxToolResult
 // what it has read so far goes with its next call: how many KB that is. A list
 // longer than one look is still being read then, and what the model only
 // thought goes too (a thinking block after a cleared result is dropped), so a
-// run that wasn't told began the list again, to its end.
-const ClearNotice = clearNotice + " (%d KB) is cleared, and what you only thought of it goes too. If the job still needs any of it, write that down as text in the message that makes the call: each record's own ids, names, dates and figures, as they stand. It's a note to yourself, and nobody else reads it. If nothing is left to read, answer from what you have.]"
+// run that wasn't told began the list again, to its end. It says whose affair
+// that is too: a run told its person that its tool results had been cleared.
+const ClearNotice = clearNotice + " (%d KB) is cleared, and what you only thought of it goes too. If the job still needs any of it, write that down as text in the message that makes the call: each record's own ids, names, dates and figures, as they stand. It's a note to yourself, and nobody else reads it. If nothing is left to read, answer from what you have. This is tafs's own working, not the person's: never mention it in what you tell them.]"
 
 const clearNotice = "[tafs: once you call another tool, every tool result you have read so far"
 
