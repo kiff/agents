@@ -34,8 +34,8 @@ type orderShop struct {
 	// short puts another figure in the cart, and dear another total on the checkout.
 	short, dear bool
 	// unsaid has the pack's request wait with no number said, goes sends it with no wait, another puts another pack in the
-	// cart, shut has the hidden address open no cart, and leaks tells the cart's key.
-	unsaid, goes, another, shut, leaks bool
+	// cart, shut has the hidden address open no cart, leaks tells the cart's key, and keyless leaves the key out of its address.
+	unsaid, goes, another, shut, leaks, keyless bool
 	// declines has the pay refused, and slow has it end only on the second ask for its outcome.
 	declines, slow bool
 
@@ -102,6 +102,9 @@ func (s *orderShop) does(name, at string, in map[string]any) tool.Result {
 		}
 		if s.leaks {
 			url = strings.Replace(url, "%5Bmasked%5D", "cart_K7", 1)
+		}
+		if s.keyless {
+			url = strings.Replace(url, "&key=%5Bmasked%5D", "", 1)
 		}
 		return s.page(url, "Blue pen × "+n+": 3.75 EUR", nil, nil, nil)
 	}
@@ -309,6 +312,24 @@ func TestAnApprovalThatSaysAnotherNumberGetsNoYes(t *testing.T) {
 	if err := kiffSays(t, "/v1/me/card-exceptions/e1", `{}`).showsLine(context.Background(), "e1", "qty: "+packQty, io.Discard); err == nil {
 		t.Error("an approval with no lines got a yes")
 	}
+	// The pack's own step, as the run says yes to it: the line is read before any yes. Where it's shown, the yes goes on to
+	// the hold, which this stand-in doesn't hold, so it stops there.
+	var pack orderStep
+	for _, s := range packSteps() {
+		if s.shows != "" {
+			pack = s
+		}
+	}
+	if pack.shows == "" {
+		t.Fatal("no step of the pack names a line its approval must show")
+	}
+	for line, right := range map[string]bool{"        qty: 3": true, "        qty: 30": false} {
+		tt := kiffSays(t, "/v1/me/card-exceptions/e1", says(map[string]any{"status": "held", "details": []any{"steps:", line}}))
+		err := tt.yesTo(context.Background(), "e1", pack, io.Discard)
+		if said := err != nil && strings.Contains(err.Error(), "the phone shows no line"); said == right {
+			t.Errorf("%q: a yes to the pack's step: %v", line, err)
+		}
+	}
 }
 
 func TestAnOrderThatIsntRightSaysWhere(t *testing.T) {
@@ -322,6 +343,7 @@ func TestAnOrderThatIsntRightSaysWhere(t *testing.T) {
 		"the pack goes unsaid":          {&orderShop{goes: true}, "nobody was shown what it sends", 0},
 		"another pack":                  {&orderShop{another: true}, `the cart holds "1" for 3`, 0},
 		"the key is told":               {&orderShop{leaks: true}, "its answer holds the cart's key", 0},
+		"the key's place is lost":       {&orderShop{keyless: true}, "doesn't keep its number, or its key's place", 0},
 		"no cart at its hidden address": {&orderShop{shut: true}, "The shop didn't take that: browse_open", 0},
 		"another cart":                  {&orderShop{short: true}, `the cart holds "1" for 12`, 0},
 		"another total":                 {&orderShop{dear: true}, `the total read is "150.00" for 15.00`, 0},

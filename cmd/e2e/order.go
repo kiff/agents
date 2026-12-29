@@ -493,19 +493,23 @@ func runOrder(ctx context.Context, env func(string) string, out *redacting) (err
 	out.hide(runGrant, "<run grant>")
 	gateway := kiff.New(kiff.URL, key, t.hc)
 	return buyer{pays: pays, shop: "https://" + host, names: names, connect: gateway.Tools, collect: kiff.Collect, grant: runGrant, key: key, wait: 3 * time.Second,
-		yes: func(ctx context.Context, exception string, s orderStep) error {
-			if s.tool == "browse_pay" {
-				if err := t.showsTotal(ctx, exception, orderTotal, out); err != nil {
-					return err
-				}
-			}
-			if s.shows != "" {
-				if err := t.showsLine(ctx, exception, s.shows, out); err != nil {
-					return err
-				}
-			}
-			return t.answerHold(ctx, exception, "approve-once")
-		}}.buys(ctx, out)
+		yes: func(ctx context.Context, exception string, s orderStep) error { return t.yesTo(ctx, exception, s, out) }}.buys(ctx, out)
+}
+
+// yesTo says yes once to step s's held call, as its person would, once the phone shows what the step sends: a pay's total, and
+// the line a step names (shows). One that doesn't show it is said no yes.
+func (t *test) yesTo(ctx context.Context, exception string, s orderStep, out io.Writer) error {
+	if s.tool == "browse_pay" {
+		if err := t.showsTotal(ctx, exception, orderTotal, out); err != nil {
+			return err
+		}
+	}
+	if s.shows != "" {
+		if err := t.showsLine(ctx, exception, s.shows, out); err != nil {
+			return err
+		}
+	}
+	return t.answerHold(ctx, exception, "approve-once")
 }
 
 // saysBuying is whether the account may buy, and writes how: a try says which settings it ran with.
