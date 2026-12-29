@@ -122,11 +122,12 @@ func (g *mailbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": *msg.ID, "result": result})
 }
 
-// mails is an app's answer: n mails, each with two hours as the app gives them, one of which only its tool's schema says is one.
+// mails is an app's answer: n mails, each with two hours as the app gives them, one of which only its tool's schema says is one,
+// and a text of its own.
 func mails(n, words int) string {
 	var b strings.Builder
 	for i := range n {
-		fmt.Fprintf(&b, `%s{"id":"m%d","received_at":%d,"slot":%d,"body":"%s"}`, strings.Repeat(",", min(i, 1)), i, 1766800000+i*3600, 1766900000+i, strings.Repeat("word ", words))
+		fmt.Fprintf(&b, `%s{"id":"m%d","received_at":%d,"slot":%d,"body":"%d: %s"}`, strings.Repeat(",", min(i, 1)), i, 1766800000+i*3600, 1766900000+i, i, strings.Repeat("word ", words))
 	}
 	return `{"messages": [` + b.String() + `]}`
 }

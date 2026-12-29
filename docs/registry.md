@@ -40,7 +40,10 @@ of its eight kinds):
 - `max_tool_result_bytes` bounds what one tool result puts in the model's
   context, after a result that is wholly JSON is compacted: 0 or left out is
   32 KB, up to 256 KB. A longer result is cut with a note to call again with a
-  filter or a smaller limit. A list that an app answers has how many records
+  filter or a smaller limit. A list from an app is shortened by whole records:
+  its fields with nothing in them go, what every record that came has the same
+  is said once, below the list, and then come the first records that fit, with
+  how many were left out and where to go on (`agent/records.go`). A list that an app answers has how many records
   came beside it, counted by the engine in a field of its own
   (`"messages (counted)": 17`); whether the app has more is in the app's own
   fields, as they came. The turn that reads a result writes all of it to
