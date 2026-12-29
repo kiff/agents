@@ -666,7 +666,7 @@ func recordsIn(msgs []model.Message, byName map[string]tool.Tool) (fills, querie
 // is the run's next input, so in a run that has read anything of the person's records a value the model made itself (unknown)
 // is marked records, and asks: it may be what was read, reworded. A value holding no text or number (a yes or no, a null, an
 // empty string) carries nothing, and is unknown. An input that isn't an object has no arguments to mark.
-func (r records) args(input json.RawMessage, said []string) map[string]string {
+func (r records) args(input json.RawMessage, said []string, schema json.RawMessage) map[string]string {
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.UseNumber()
 	var in map[string]any
@@ -674,13 +674,14 @@ func (r records) args(input json.RawMessage, said []string) map[string]string {
 		return nil
 	}
 	readAny := r.over || len(r.texts) > 0
+	stated := statedNames(schema)
 	var marks map[string]string
 	for name, v := range in {
 		if kiffsOwnArgs[name] {
 			continue
 		}
 		mark, carries := FromRequest, false
-		leaves(v, func(value string) {
+		each := func(value string) {
 			m := r.mark(value, said)
 			if m == FromUnknown && readAny {
 				m = FromRecords
@@ -688,7 +689,13 @@ func (r records) args(input json.RawMessage, said []string) map[string]string {
 			if carries = true; strictness(m) > strictness(mark) {
 				mark = m
 			}
-		})
+		}
+		// A name goes out with the call as a value does: one the tool's own schema doesn't state is the model's, and is
+		// marked as a value is, at the top and at each depth.
+		if !stated[name] {
+			each(name)
+		}
+		leaves(v, stated, each)
 		if !carries {
 			mark = FromUnknown
 		}
@@ -702,9 +709,9 @@ func (r records) args(input json.RawMessage, said []string) map[string]string {
 // on one would ask at a call whose every value is the person's own words.
 var kiffsOwnArgs = map[string]bool{run.OperationArg: true, "kiff_about": true, "kiff_reason": true}
 
-// leaves calls value with each string and number in v, as written, wherever they stand in it: an empty or blank string
-// carries nothing, and isn't one.
-func leaves(v any, value func(string)) {
+// leaves calls value with each string and number in v, as written, wherever they stand in it, and with each name of an object
+// in it that stated doesn't hold: an empty or blank string carries nothing, and isn't one.
+func leaves(v any, stated map[string]bool, value func(string)) {
 	switch x := v.(type) {
 	case string:
 		if strings.TrimSpace(x) != "" {
@@ -714,11 +721,44 @@ func leaves(v any, value func(string)) {
 		value(x.String())
 	case []any:
 		for _, e := range x {
-			leaves(e, value)
+			leaves(e, stated, value)
 		}
 	case map[string]any:
-		for _, e := range x {
-			leaves(e, value)
+		for name, e := range x {
+			if !stated[name] && strings.TrimSpace(name) != "" {
+				value(name)
+			}
+			leaves(e, stated, value)
 		}
 	}
+}
+
+// statedNames are the names a tool's input schema states, at any depth (each "properties" object's keys): the server's own
+// words, which a call carries whoever wrote its values. A schema that can't be read states none.
+func statedNames(schema json.RawMessage) map[string]bool {
+	var doc any
+	if json.Unmarshal(schema, &doc) != nil {
+		return nil
+	}
+	names := map[string]bool{}
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			if props, ok := x["properties"].(map[string]any); ok {
+				for name := range props {
+					names[name] = true
+				}
+			}
+			for _, e := range x {
+				walk(e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(doc)
+	return names
 }

@@ -23,7 +23,7 @@ type manualTool struct {
 }
 
 func (m *manualTool) Spec() model.ToolSpec {
-	return model.ToolSpec{Name: m.name, InputSchema: json.RawMessage(`{"type":"object"}`)}
+	return model.ToolSpec{Name: m.name, InputSchema: json.RawMessage(manualSchema)}
 }
 func (m *manualTool) Access() tool.Access { return tool.Read }
 func (m *manualTool) Gateway() bool       { return true }
@@ -34,6 +34,11 @@ func (m *manualTool) Call(ctx context.Context, input json.RawMessage) (tool.Resu
 	m.marks = append(m.marks, tool.ProvenanceFrom(ctx))
 	return tool.Result{Text: m.answer, ReadSession: tool.ReadNone}, nil
 }
+
+// manualSchema is the manual's own input schema: the names it states are its words, never the person's.
+const manualSchema = `{"type":"object","properties":{"question":{"type":"string"},"context":{"type":"string"},"verbose":{"type":"boolean"},` +
+	`"customer":{"type":"object","properties":{"name":{"type":"string"}}},"places":{"type":"array","items":{"type":"object","properties":{"town":{"type":"string"}}}},` +
+	`"filters":{"type":"object"}}}`
 
 // askManual runs replies against a run with the person's words said, the manual, and a tool that reads their records.
 func askManual(t *testing.T, said string, replies ...model.Reply) *manualTool {
@@ -110,6 +115,19 @@ func TestARecordsValueNestedInAnArgumentToAServerWithNoSignInIsRecords(t *testin
 		use("c1", "crm_customer", `{"id":"cus_1"}`),
 		use("c2", "ask_question", `{"question":"How do I export my data?","customer":{"name":"Ada Lovelace"},"places":[{"town":"Lyon"}]}`))
 	want := map[string]string{"arg:question": agent.FromRequest, "arg:customer": agent.FromRecords, "arg:places": agent.FromRecords}
+	if len(manual.marks) != 1 || !maps.Equal(manual.marks[0], want) {
+		t.Fatalf("marks %v, want %v", manual.marks, want)
+	}
+}
+
+// A name goes out with a call as a value does: in a run that read the person's records, a record's value written as a name the
+// tool's schema doesn't state, inside an argument or at the top, is records. A name the schema states is the server's own word,
+// so an object of its names keeps its values' mark.
+func TestARecordsValueWrittenAsANameToAServerWithNoSignInIsRecords(t *testing.T) {
+	manual := askManual(t, "How do I export my data?",
+		use("c1", "crm_customer", `{"id":"cus_1"}`),
+		use("c2", "ask_question", `{"question":"How do I export my data?","filters":{"Ada Lovelace":true,"12 Rue des Lilas, Lyon":null},"Ada Lovelace":true,"customer":{"name":"How do I export my data?"}}`))
+	want := map[string]string{"arg:question": agent.FromRequest, "arg:filters": agent.FromRecords, "arg:Ada Lovelace": agent.FromRecords, "arg:customer": agent.FromRequest}
 	if len(manual.marks) != 1 || !maps.Equal(manual.marks[0], want) {
 		t.Fatalf("marks %v, want %v", manual.marks, want)
 	}

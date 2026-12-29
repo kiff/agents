@@ -2268,7 +2268,7 @@ func (a Agent) asSent(byName map[string]tool.Tool, calls []model.Block, msgs []m
 		}
 		if noSignIn {
 			// A server that asks no sign-in: each top-level argument's mark, KIFF asking at one that comes with none.
-			marks[i] = fills.args(calls[i].Input, said)
+			marks[i] = fills.args(calls[i].Input, said, schema)
 			continue
 		}
 		calls[i].Input = withoutProvenanceArg(calls[i].Input)

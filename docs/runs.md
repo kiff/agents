@@ -677,7 +677,8 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     `"dev.kiff/no_sign_in": true` in its `_meta` (`kiff.MetaNoSignIn`, `tool.NoSignIn`); any other value, or none, is
     a tool like any other. Nobody vouches for such a server, so each top-level argument of a call to it is marked, under
     `arg:` and its name (`agent.ArgMark`, `arg:question`): the strictest mark of the strings and numbers it holds,
-    wherever they stand in it. In a run that has read anything of the person's records, a value the model made itself
+    wherever they stand in it, and of each name in it that the tool's own input schema doesn't state, since a name goes out
+    with the call as a value does. In a run that has read anything of the person's records, a value the model made itself
     is `records`, since it may be what was read, reworded; in a run that read none, it's `unknown`. An argument that
     holds no text or number (a yes or no, a null, an empty string) carries nothing, and is `unknown`. KIFF asks at an
     argument marked `records` and at one with no mark. KIFF's own arguments (`kiff_operation_id`, `kiff_about`,
@@ -686,7 +687,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     for the second. An older KIFF lists no such mark, and nothing is marked. Tests:
     `TestAValueRewordedFromARecordToAServerWithNoSignInIsRecords`,
     `TestAValueTheModelMadeInARunThatReadNothingIsUnknown`, `TestTwoQuestionsToAServerWithNoSignInDontAsk`,
-    `TestAToolOnAServerWithNoSignInIsToldByKIFFsListing`, `TestKIFFsOwnArgumentsToAServerWithNoSignInAreNotMarked`, `TestARecordsValueNestedInAnArgumentToAServerWithNoSignInIsRecords`.
+    `TestAToolOnAServerWithNoSignInIsToldByKIFFsListing`, `TestKIFFsOwnArgumentsToAServerWithNoSignInAreNotMarked`, `TestARecordsValueNestedInAnArgumentToAServerWithNoSignInIsRecords`, `TestARecordsValueWrittenAsANameToAServerWithNoSignInIsRecords`.
   - **The person's own words are `said`, never the input.** tafs cloud sends, with a member's own chat message,
     the words they typed as its shared masker leaves them (`POST /agents/{id}/runs` and `/steer` with `said`, at most
     `server.MaxSaid` bytes), taken before anything tafs cloud adds to the input (Coach's lines, the reply's
