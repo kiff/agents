@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -50,8 +52,112 @@ func TestALongListIsReadByWholeRecords(t *testing.T) {
 		}
 	}
 	// One more wouldn't have fitted.
-	if more, _ := wholeRecords(payments(100), 2000+len(`,{"id":"pi_000","amount":100,"card":{"brand":"visa"},"tries":[null,1]}`), same); !strings.Contains(more, fmt.Sprintf("the first %d ", n+1)) {
+	if more, _ := wholeRecords(payments(100), 2000+len(`,{"id":"pi_000","amount":100}`), same); !strings.Contains(more, fmt.Sprintf("the first %d ", n+1)) {
 		t.Errorf("a record that fits was left out: %d", n)
+	}
+}
+
+// merged is a record whole again: what its list said once, with its own.
+func merged(shared, own map[string]any) map[string]any {
+	out := maps.Clone(shared)
+	for k, v := range own {
+		in, both := shared[k].(map[string]any)
+		if o, ok := v.(map[string]any); ok && both {
+			v = merged(in, o)
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// What every record has the same is said once, at any depth, and nothing is lost by it: each record can be written whole again.
+func TestWhatEveryRecordHasTheSameIsSaidOnce(t *testing.T) {
+	for name, c := range map[string]struct{ records, shared, rest string }{
+		"two apps' shapes, a payment": {`[{"id":"a","currency":"eur","card":{"brand":"visa","checks":{"cvc":"pass"}}},{"id":"b","currency":"eur","card":{"brand":"amex","checks":{"cvc":"pass"}}}]`,
+			`{"currency":"eur","card":{"checks":{"cvc":"pass"}}}`, `[{"id":"a","card":{"brand":"visa"}},{"id":"b","card":{"brand":"amex"}}]`},
+		"and a ticket": {`[{"labels":["x","y"],"team":{"id":7,"name":"Ops"},"title":"One"},{"labels":["x","y"],"team":{"id":7,"name":"Ops"},"title":"Two"}]`,
+			`{"labels":["x","y"],"team":{"id":7,"name":"Ops"}}`, `[{"title":"One"},{"title":"Two"}]`},
+		"one that lacks it":              {`[{"a":1,"b":2},{"a":1}]`, `{"a":1}`, `[{"b":2},{}]`},
+		"one with more in it":            {`[{"m":{"a":1}},{"m":{"a":1,"b":2}}]`, `{"m":{"a":1}}`, `[{},{"m":{"b":2}}]`},
+		"one with an object of its kind": {`[{"i":1,"m":{}},{"i":1,"m":{"b":2}}]`, `{"i":1}`, `[{"m":{}},{"m":{"b":2}}]`},
+		"a text beside a number":         {`[{"a":"1"},{"a":1}]`, ``, ``},
+		"no field the same":              {`[{"a":1},{"a":2}]`, ``, ``},
+		"a field named twice":            {`[{"a":1,"a":2},{"a":1,"a":2}]`, ``, ``},
+		"not all objects":                {`[{"a":1},3]`, ``, ``},
+	} {
+		var records []json.RawMessage
+		if err := json.Unmarshal([]byte(c.records), &records); err != nil {
+			t.Fatal(err)
+		}
+		shared, rest := saidOnce(records)
+		if c.shared == "" {
+			if shared != nil || string(array(rest)) != c.records {
+				t.Errorf("%s: %s apart from %s", name, shared, array(rest))
+			}
+			continue
+		}
+		if string(shared) != c.shared || string(array(rest)) != c.rest {
+			t.Errorf("%s:\n got %s and %s\nwant %s and %s", name, shared, array(rest), c.shared, c.rest)
+		}
+		var of map[string]any
+		var own, want []map[string]any
+		if json.Unmarshal(shared, &of) != nil || json.Unmarshal(array(rest), &own) != nil || json.Unmarshal([]byte(c.records), &want) != nil {
+			t.Fatalf("%s: not JSON", name)
+		}
+		for i := range own {
+			if got := merged(of, own[i]); !reflect.DeepEqual(got, want[i]) {
+				t.Errorf("%s: record %d is %v, was %v", name, i, got, want[i])
+			}
+		}
+	}
+}
+
+// A list whose records are alike fits where it didn't, whole, and says what each record has; in a list by itself too. One
+// record that differs is read as it is.
+func TestAListOfLikeRecordsFits(t *testing.T) {
+	list := func(odd int) string {
+		var rs []string
+		for i := range 50 {
+			state := "succeeded"
+			if i == odd {
+				state = "failed"
+			}
+			rs = append(rs, fmt.Sprintf(`{"id":"pi_%03d","terms":"%s","state":"%s"}`, i, strings.Repeat("as agreed ", 10), state))
+		}
+		return "[" + strings.Join(rs, ",") + "]"
+	}
+	for name, c := range map[string]struct{ text, says string }{
+		"in an answer": {`{"data":` + list(-1) + `,"has_more":false}`, `Every one of "data", of all 50 that came`},
+		"by itself":    {list(-1), "Every one, of all 50 that came"},
+	} {
+		got, ok := wholeRecords(c.text, 2000, same)
+		body, note, _ := strings.Cut(got, "\n")
+		if !ok || len(got) > 2400 || !json.Valid([]byte(body)) || strings.Count(body, `"id"`) != 50 || strings.Contains(body, "agreed") ||
+			!strings.Contains(note, c.says) || strings.Count(note, "as agreed") != 10 || !strings.Contains(note, `"state":"succeeded"`) || strings.Contains(note, "This is the first") {
+			t.Errorf("%s: %v %s", name, ok, got)
+		}
+	}
+	got, ok := wholeRecords(list(49), 1000, same)
+	body, note, _ := strings.Cut(got, "\n…(")
+	if !ok || !strings.Contains(body, `"state":"succeeded"`) || strings.Contains(note, `"state"`) || !strings.Contains(note, "as agreed") {
+		t.Errorf("with one that failed: %v %s", ok, got)
+	}
+	if len(body)+strings.Count(note, "as agreed ")*10 > 1000 {
+		t.Errorf("what's said once isn't counted in what fits: %d bytes", len(got))
+	}
+}
+
+// What's said once is still a value that the run read.
+func TestWhatIsSaidOnceIsARecordStill(t *testing.T) {
+	text := `{"data":[{"id":"QX77-1204","to":"ana.lopez@school.example","n":1},{"id":"QX77-1205","to":"ana.lopez@school.example","n":2}]}`
+	got, ok := wholeRecords(text, len(text)-20, same)
+	if !ok || strings.Count(got, "ana.lopez") != 1 {
+		t.Fatalf("%v: %s", ok, got)
+	}
+	for _, v := range []string{"ana.lopez@school.example", "QX77-1205"} {
+		if mark := recordsOf([]string{got}).mark(v, nil); mark != FromRecords {
+			t.Errorf("%s is %s", v, mark)
+		}
 	}
 }
 
@@ -88,8 +194,8 @@ func TestOtherLongAnswersAreCutAsBefore(t *testing.T) {
 		}
 	}
 	whole := `[{"a":1},{"a":2}]`
-	if rs, _, first := longestList(json.RawMessage(whole)); len(rs) != 2 || string(first(1)) != `[{"a":1}]` {
-		t.Errorf("a list by itself: %s", first(1))
+	if rs, _, with := longestList(json.RawMessage(whole)); len(rs) != 2 || string(with(rs[:1])) != `[{"a":1}]` {
+		t.Errorf("a list by itself: %s", with(rs[:1]))
 	}
 }
 
