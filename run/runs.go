@@ -1326,21 +1326,29 @@ func RecordAnswers(ctx context.Context, runs Runs, r Run, answers map[string]str
 		if q.Exception == "" || a == "" || q.Hand() {
 			continue
 		}
-		for try := 1; ; try++ {
-			stored, err := runs.Get(ctx, r.Tenant, r.ID)
-			if err == nil {
-				stored, err = answered(ctx, runs, stored, q.Exception, a, now)
-			}
-			if err == nil {
-				next = stored
-				break
-			}
-			if !errors.Is(err, ErrConflict) || try == SaveTries {
-				return r, fmt.Errorf("recording KIFF's answer on held call %s: %w", q.CallID, err)
-			}
+		stored, err := AnswerOwn(ctx, runs, r.Tenant, r.ID, q.Exception, a, now)
+		if err != nil {
+			return r, fmt.Errorf("recording KIFF's answer on held call %s: %w", q.CallID, err)
 		}
+		next = stored
 	}
 	return next, nil
+}
+
+// AnswerOwn is Answer on the run id itself, whichever run the hold names:
+// what becomes of one run's wait is recorded on that run, and never on
+// another that waits on the same hold.
+func AnswerOwn(ctx context.Context, runs Runs, tenant, id, exception, answer string, now time.Time) (Run, error) {
+	for try := 1; ; try++ {
+		r, err := runs.Get(ctx, tenant, id)
+		if err != nil {
+			return r, err
+		}
+		next, err := answered(ctx, runs, r, exception, answer, now)
+		if !errors.Is(err, ErrConflict) || try == SaveTries {
+			return next, err
+		}
+	}
 }
 
 // answered is r with answer recorded on each of its requirements that waits

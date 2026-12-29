@@ -724,7 +724,7 @@ func (s *Server) cancelPaused(ctx context.Context, rn run.Run) (run.Run, error) 
 		if status == "" {
 			continue // KIFF holds nothing for this key to withdraw: its answer is KIFF's to send
 		}
-		if _, err := run.Answer(ctx, s.Runs, rn.Tenant, q.Exception, status, s.now()); err != nil {
+		if _, err := run.AnswerOwn(ctx, s.Runs, rn.Tenant, rn.ID, q.Exception, status, s.now()); err != nil {
 			return run.Run{}, fmt.Errorf("recording held call %s withdrawn: %w", q.CallID, err)
 		}
 	}

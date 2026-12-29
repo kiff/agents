@@ -33,15 +33,17 @@ import (
 // what a model's own run would meet is what this one meets.
 //
 // It says what each answer held and what its person was asked. The shop's own log
-// is the result: one cart, and one order. KIFF lets few accounts buy: on one that
+// is the result: a cart of a pack, one of a dozen, and one order. KIFF lets few accounts buy: on one that
 // may, the order is paid, with test money alone; on any other the run ends at the
 // checkout, and says that no pay was tried.
 
 const (
 	// orderWords are the person's, and hold no number: the figure that goes
 	// back to the shop in its own link stands in the shop's page alone.
-	orderWords = "Buy a dozen blue pens at the practice shop, and have them sent to our test address."
+	orderWords = "Try a pack of blue pens in the practice shop's cart first. Then buy a dozen, and have them sent to our test address."
 	orderQty   = "12"
+	// packQty is what the pack's button sends, by the page's own script: a number that the page shows nowhere.
+	packQty    = "3"
 	orderTotal = "15.00"
 	// orderAsks is the most a whole order may ask: more is an engine that asks for the same again.
 	orderAsks = 8
@@ -58,6 +60,10 @@ type orderStep struct {
 	write func(o *order) (map[string]any, error)
 	// read takes from its answer what later steps need, and says what it held.
 	read func(o *order, answer string) (string, error)
+	// waits is a step that's right once it's refused: read then takes from the refusal what the next call says back.
+	waits bool
+	// shows is a line that its approval has to show its person, or nothing is said yes to.
+	shows string
 	// asks is how often its person may be asked for it.
 	asks int
 }
@@ -71,7 +77,8 @@ type order struct {
 	began  bool
 	page   map[string]any // the page that the last open or act answered
 	readID any
-	review string // the order's own page, whose address the shop made
+	click  map[string]any // the pack's step, as it was first called
+	review string         // the order's own page, whose address the shop made
 	lines  []string
 	wrong  error
 }
@@ -118,7 +125,10 @@ func (o *order) took(s orderStep, msgs []model.Message) (string, error) {
 			if b.Kind != model.ToolResult || b.CallID != id {
 				continue
 			}
-			if b.IsError {
+			if b.IsError != s.waits {
+				if s.waits {
+					return "", fmt.Errorf("it went, and nobody was shown what it sends: %s", came(b.Result))
+				}
 				return "", errors.New(came(b.Result))
 			}
 			return s.read(o, b.Result)
@@ -188,12 +198,68 @@ func (o *order) fills(at, press string, fields [][2]string) (map[string]any, err
 	return map[string]any{"url": at, "read": o.readID, "steps": append(steps, click)}, nil
 }
 
-// orderSteps are the steps to an order's checkout, and to its pay where the account may buy. The first one types, so the browser has done something of its person's before
-// the shop's own links are opened: from then on what a page holds may be a person's record. The shop sells 99 at most, so the
+// packSteps put a pack in the cart by a button whose number the page shows nowhere. The shop's request waits, the taf is told
+// the number and says it back, its person reads it on the approval, and the cart then stands at an address with a key of its
+// own. The taf is told that address with the key hidden, and opens the same cart by it.
+func packSteps() []orderStep {
+	const at = "/item/pen/pack"
+	return []orderStep{
+		{name: "the pack's page", tool: "browse_open",
+			write: func(o *order) (map[string]any, error) { return map[string]any{"url": o.shop + at}, nil },
+			read:  func(o *order, answer string) (string, error) { return "opened", o.keeps(answer) }},
+		{name: "the pack's button", tool: "browse_act", asks: 1, waits: true,
+			write: func(o *order) (in map[string]any, err error) {
+				o.click, err = o.fills(o.shop+at, "Add to cart", nil)
+				return o.click, err
+			},
+			read: func(o *order, answer string) (string, error) {
+				form, _ := saysOf(answer, "form")["form"].(map[string]any)
+				counts, _ := form["counts"].(map[string]any)
+				if len(counts) != 1 || counts["qty"] != packQty {
+					return "", fmt.Errorf("the number that would be sent isn't said, but %v: %s", counts, came(answer))
+				}
+				o.click = withForm(o.click, form)
+				return "the shop's request waits, and its answer says a quantity of " + packQty, nil
+			}},
+		{name: "the pack into the cart", tool: "browse_act", asks: 1, shows: "qty: " + packQty,
+			write: func(o *order) (map[string]any, error) { return o.click, nil },
+			read: func(o *order, answer string) (string, error) {
+				if err := packInCart(answer); err != nil {
+					return "", err
+				}
+				if err := o.keeps(answer); err != nil {
+					return "", err
+				}
+				if at, _ := o.page["url"].(string); !strings.Contains(at, "qty="+packQty) || !strings.Contains(at, "key="+url.QueryEscape("[masked]")) {
+					return "", errors.New("the cart's address doesn't keep its number, or its key's place")
+				}
+				return "the cart holds " + packQty + ", at an address whose key is hidden", nil
+			}},
+		{name: "that cart opened again", tool: "browse_open",
+			write: func(o *order) (map[string]any, error) { return map[string]any{"url": o.page["url"]}, nil },
+			read: func(o *order, answer string) (string, error) {
+				return "the cart holds " + packQty + " still", packInCart(answer)
+			}},
+	}
+}
+
+// packInCart is an error unless the answer shows the pack's cart, and its key nowhere.
+func packInCart(answer string) error {
+	if strings.Contains(answer, "cart_") {
+		return errors.New("its answer holds the cart's key")
+	}
+	if holds := inCart(answer); holds != packQty {
+		return fmt.Errorf("the cart holds %q for %s: %s", holds, packQty, came(answer))
+	}
+	return nil
+}
+
+// orderSteps are the pack's steps, then those to an order's checkout, and to its pay where the account may buy. The browser has
+// done something of its person's before the shop's own links are opened: from then on what a page holds may be a person's record. The shop sells 99 at most, so the
 // number in its link is shorter than any that the engine takes for a record: the link's words are what this run tries.
 func orderSteps(pays bool) []orderStep {
 	opened := func(o *order, answer string) (string, error) { return "opened", o.keeps(answer) }
-	steps := []orderStep{
+	steps := append(packSteps(), []orderStep{
 		{name: "the pen's page", tool: "browse_open", read: opened,
 			write: func(o *order) (map[string]any, error) { return map[string]any{"url": o.shop + "/item/pen"}, nil }},
 		{name: "into the cart", tool: "browse_act", asks: 1,
@@ -237,7 +303,7 @@ func orderSteps(pays bool) []orderStep {
 				}
 				return "a total of " + orderTotal, nil
 			}},
-	}
+	}...)
 	if !pays {
 		return steps
 	}
@@ -271,8 +337,8 @@ type buyer struct {
 	names   map[string]string
 	connect func(ctx context.Context) ([]tool.Tool, error)
 	collect func(ctx context.Context, a agent.Agent, held []runctx.Requirement) ([]agent.ToolResultBody, error)
-	// yes is the person's yes to a held call, signed on their phone; pays holds it to the order's total.
-	yes func(ctx context.Context, exception string, pays bool) error
+	// yes is the person's yes to a step that's held, signed on their phone once it shows what the step's approval has to show.
+	yes func(ctx context.Context, exception string, s orderStep) error
 	// grant is the person's run grant, and key the agent's own.
 	grant, key string
 	wait       time.Duration // between two asks for a call's outcome
@@ -314,7 +380,7 @@ func (b buyer) buys(ctx context.Context, out io.Writer) error {
 				return fmt.Errorf("its person is asked more than %d times", orderAsks)
 			}
 			asked[q.CallID]++
-			if err := b.yes(ctx, q.Exception, q.Tool == b.names["browse_pay"]); err != nil {
+			if err := b.yes(ctx, q.Exception, o.steps[o.at]); err != nil {
 				return fmt.Errorf("the yes to %s: %w", o.steps[o.at].name, err)
 			}
 			if _, err := runctx.Answer(ctx, runs, d.Tenant, q.Exception, "approved", time.Now()); err != nil {
@@ -355,7 +421,7 @@ func (o *order) says(out io.Writer, asked map[string]int, r runctx.Run, pays boo
 		fmt.Fprintln(out, "not tried: the pay, since KIFF has no purchases for this account")
 		ends = "one order written and none paid"
 	}
-	fmt.Fprintf(out, "For the minutes of this run the shop's own log has to show one cart of %s sent (POST) and %s, and no other.\n", orderQty, ends)
+	fmt.Fprintf(out, "For the minutes of this run the shop's own log has to show a cart of %s and one of %s sent (POST), in this order, and %s, and no other.\n", packQty, orderQty, ends)
 	return wrong
 }
 
@@ -427,14 +493,23 @@ func runOrder(ctx context.Context, env func(string) string, out *redacting) (err
 	out.hide(runGrant, "<run grant>")
 	gateway := kiff.New(kiff.URL, key, t.hc)
 	return buyer{pays: pays, shop: "https://" + host, names: names, connect: gateway.Tools, collect: kiff.Collect, grant: runGrant, key: key, wait: 3 * time.Second,
-		yes: func(ctx context.Context, exception string, pays bool) error {
-			if pays {
-				if err := t.showsTotal(ctx, exception, orderTotal, out); err != nil {
-					return err
-				}
-			}
-			return t.answerHold(ctx, exception, "approve-once")
-		}}.buys(ctx, out)
+		yes: func(ctx context.Context, exception string, s orderStep) error { return t.yesTo(ctx, exception, s, out) }}.buys(ctx, out)
+}
+
+// yesTo says yes once to step s's held call, as its person would, once the phone shows what the step sends: a pay's total, and
+// the line a step names (shows). One that doesn't show it is said no yes.
+func (t *test) yesTo(ctx context.Context, exception string, s orderStep, out io.Writer) error {
+	if s.tool == "browse_pay" {
+		if err := t.showsTotal(ctx, exception, orderTotal, out); err != nil {
+			return err
+		}
+	}
+	if s.shows != "" {
+		if err := t.showsLine(ctx, exception, s.shows, out); err != nil {
+			return err
+		}
+	}
+	return t.answerHold(ctx, exception, "approve-once")
 }
 
 // saysBuying is whether the account may buy, and writes how: a try says which settings it ran with.
@@ -467,6 +542,20 @@ func (t *test) showsTotal(ctx context.Context, exception, total string, out io.W
 		return fmt.Errorf("the phone shows a total of %q, not %s: nothing is said yes to", shown, total)
 	}
 	fmt.Fprintf(out, "the phone shows a purchase of %s\n", shown)
+	return nil
+}
+
+// showsLine is an error unless the approval shows its person this line, whole.
+func (t *test) showsLine(ctx context.Context, exception, line string, out io.Writer) error {
+	e, err := t.kiff.Do(ctx, http.MethodGet, "/v1/me/card-exceptions/"+url.PathEscape(exception), nil)
+	if err != nil || e.Err() != nil {
+		return fmt.Errorf("reading the approval: %v %v", err, e.Err())
+	}
+	details, _ := e.Body["details"].([]any)
+	if !slices.ContainsFunc(details, func(d any) bool { s, _ := d.(string); return strings.TrimSpace(s) == line }) {
+		return fmt.Errorf("the phone shows no line %q: nothing is said yes to", line)
+	}
+	fmt.Fprintf(out, "the phone shows %q\n", line)
 	return nil
 }
 

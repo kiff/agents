@@ -221,8 +221,21 @@ func wholeRecords(text string, max int, show func(string) string) (string, bool)
 		return "", false
 	}
 	return show(string(with(own[:fits]))) + fmt.Sprintf("\n…(This is the first %d%s, of the %d that came: the other %d were too long to read with them, and fields with nothing in them are left out. "+
-		"To go on without missing any, start after the last one above, if the tool takes that; or ask again for at most %d at a time. The answer's own next page starts after all %d.)",
-		fits, in, len(records), len(records)-fits, fits, len(records)) + note, true
+		"To go on without missing any, start after the last one above, if the tool takes that; or ask again for at most %d at a time.%s)",
+		fits, in, len(records), len(records)-fits, fits, nextPage(raw, len(records))) + note, true
+}
+
+// notWhole is the field that planque puts first in an answer it shortened: how many records the app sent, and that the app's
+// own next page starts after those.
+const notWhole = "not_the_whole_answer"
+
+// nextPage says where the app's own next page starts, past the came records of its answer raw. Of an answer that was shortened
+// on its way here, came isn't what the app sent, and the answer says it itself.
+func nextPage(raw json.RawMessage, came int) string {
+	if ms, ok := members(raw); ok && len(ms) > 0 && string(ms[0].key) == `"`+notWhole+`"` {
+		return ""
+	}
+	return fmt.Sprintf(" The answer's own next page starts after all %d.", came)
 }
 
 // countLists is a JSON answer with, beside each of its lists of two records or more, how many are in it: a taf that says how

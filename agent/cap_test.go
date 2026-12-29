@@ -48,6 +48,9 @@ func TestReadResultsAreClearedTogetherOnceTold(t *testing.T) {
 	if want := fmt.Sprintf(ClearNotice, 60); len(told[3].Blocks) != 2 || told[3].Blocks[1].Text != want {
 		t.Fatalf("the model wasn't told: %d blocks", len(told[3].Blocks))
 	}
+	if said := told[3].Blocks[1].Text; !strings.Contains(said, "never mention it in what you tell them") {
+		t.Fatalf("the clearing isn't kept from the person: %s", said)
+	}
 	if len(msgs[3].Blocks) != 1 {
 		t.Fatal("telling changed the caller's messages")
 	}

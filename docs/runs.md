@@ -446,7 +446,8 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
 - **What a run has read goes once it was told, never before.** A run carries up to four looks' worth of what its tools
   answered (`agent.ClearAfter`, 128 KB), so a list or a mailbox of a few looks is whole before the model when it
   answers. Past that, a line after the newest results (`agent.ClearNotice`) says that all of it goes with the next call,
-  and to write down as text, beside that call, what the job still needs of it. With that call, everything the line named
+  and to write down as text, beside that call, what the job still needs of it; and that none of this is told to its
+  person. With that call, everything the line named
   is replaced by one line each (`agent.ClearedNote`), all at once, since each clearing breaks the prompt cache once.
   - What the model writes then stays, also where the provider gives it back as a progress note (`thinking: "updates"`):
     a provider drops each thinking block after a changed result, so the note is kept as text. It's recorded as a note
@@ -793,7 +794,8 @@ for _, q := range r.Requirements {
   person's words and answers and the agent's, never a call, the newest within
   `runner.CarriedTokens`. Without them it would ask again what they had answered.
 - Cancelling a paused run withdraws KIFF's held calls first
-  (`server.Server.Withdraw`), records what became of each and sets `cancel`;
+  (`server.Server.Withdraw`), records what became of each on that run alone
+  (`run.AnswerOwn`: another may wait on the same question) and sets `cancel`;
   it is then claimed again, records the outcomes and ends CANCELLED. A run
   cancelled while RUNNING that then pauses does the same once KIFF resolves it.
 
