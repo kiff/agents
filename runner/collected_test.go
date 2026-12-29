@@ -963,11 +963,11 @@ func (f *fixture) told() string {
 }
 
 // twice is one turn that asks for the same call two times, beside one that differs in an argument.
-func twice(other bool) model.Reply {
-	both := use("c1", "move_mails", `{"to":"Archive"}`)
-	both.Blocks = append(both.Blocks, use("c2", "move_mails", `{ "to": "Archive" }`).Blocks...)
+func twice(name string, other bool) model.Reply {
+	both := use("c1", name, `{"to":"Archive"}`)
+	both.Blocks = append(both.Blocks, use("c2", name, `{ "to": "Archive" }`).Blocks...)
 	if other {
-		both.Blocks = append(both.Blocks, use("c3", "move_mails", `{"to":"Later"}`).Blocks...)
+		both.Blocks = append(both.Blocks, use("c3", name, `{"to":"Later"}`).Blocks...)
 	}
 	return both
 }
@@ -976,21 +976,24 @@ func twice(other bool) model.Reply {
 // most, and the second call has the first's answer, said to be that one's and counted once.
 func TestTwoEqualCallsOfATurnGoOnByOneAnswer(t *testing.T) {
 	for _, c := range []struct {
-		what, answer string // what KIFF records, "" where the hold runs out with nobody's word
-		meets        string
-		read, tally  string
-		done         int
+		what, tool  string
+		answer      string // what KIFF records, "" where the hold runs out with nobody's word
+		meets       string
+		read, tally string
+		done        int
 	}{
-		{"a yes", "approved", "", "moved 2", "move_mails: 1 sent, 0 held, 0 refused, 0 failed", 1},
-		{"a no", "refused", "no", "The owner refused it.", "move_mails: 0 sent, 0 held, 1 refused, 0 failed", 0},
-		{"nobody's word", "", "no", "The owner refused it.", "move_mails: 0 sent, 0 held, 1 refused, 0 failed", 0},
+		{"a yes", "move_mails", "approved", "", "moved 2", "move_mails: 1 sent, 0 held, 0 refused, 0 failed", 1},
+		{"a yes to a payment", "charge_card", "approved", "", "moved 2", "charge_card: 1 sent, 0 held, 0 refused, 0 failed", 1},
+		{"a yes to a delete", "remove_mails", "approved", "", "moved 2", "remove_mails: 1 sent, 0 held, 0 refused, 0 failed", 1},
+		{"a no", "move_mails", "refused", "no", "The owner refused it.", "move_mails: 0 sent, 0 held, 1 refused, 0 failed", 0},
+		{"nobody's word", "move_mails", "", "no", "The owner refused it.", "move_mails: 0 sent, 0 held, 1 refused, 0 failed", 0},
 	} {
 		for _, cut := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, cut off: %v", c.what, cut), func(t *testing.T) {
 				look := use("c9", "list_mails", `{}`)
-				replies := []model.Reply{twice(false), say("Waiting."), look, say("Done.")}
+				replies := []model.Reply{twice(c.tool, false), say("Waiting."), look, say("Done.")}
 				if cut {
-					replies = []model.Reply{twice(false), say("Waiting."), look, look, say("Done.")}
+					replies = []model.Reply{twice(c.tool, false), say("Waiting."), look, look, say("Done.")}
 				}
 				f := newFixture(t, replies...)
 				g := &mailbox{meets: []string{"hold", "hold", c.meets}, answer: moved, expires: f.clock.now().Add(24 * time.Hour).UTC().Format(time.RFC3339)}
@@ -1048,7 +1051,7 @@ func TestTwoEqualCallsOfATurnGoOnByOneAnswer(t *testing.T) {
 
 // A call beside them that differs in an argument has a question of its own: the one answer isn't its answer, and the run waits for it.
 func TestAnotherCallOfTheTurnWaitsForItsOwnAnswer(t *testing.T) {
-	f := newFixture(t, twice(true), say("Waiting."), say("Done."))
+	f := newFixture(t, twice("move_mails", true), say("Waiting."), say("Done."))
 	g := &mailbox{meets: []string{"hold", "hold", "hold"}, answer: moved, own: true}
 	g.connected(f)
 	r := f.start(server.Start{Input: "tidy up"})
