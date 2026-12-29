@@ -1106,9 +1106,10 @@ func AnswerWait(ctx context.Context, runs Runs, tenant, id, call string, payload
 	}
 }
 
-// Answer records KIFF's answer on the requirement whose hold is exception:
-// when, and what (approved, refused, expired, invalidated). It returns the
-// run as stored. Recording an answer again changes nothing, and so does an
+// Answer records KIFF's answer on each requirement that waits on exception:
+// when, and what (approved, refused, expired, invalidated). There may be
+// several: KIFF makes one question of two equal calls, so one answer ends
+// the wait of both. It returns the run as stored. Recording an answer again changes nothing, and so does an
 // answer for a run that is no longer paused (it went on, or ended): the run
 // moved on without it. A run that hasn't paused on that hold yet is
 // ErrNotFound, so the alert is delivered again later.
@@ -1121,21 +1122,31 @@ func Answer(ctx context.Context, runs Runs, tenant, exception, answer string, no
 		if err != nil {
 			return r, err
 		}
-		i := slices.IndexFunc(r.Requirements, func(q Requirement) bool { return q.Exception == exception })
-		if i < 0 || !r.Requirements[i].Answered.IsZero() || r.Status != Paused {
-			// Nothing left to record it on: the run went on (resolved by
-			// expiry, then claimed) or ended. Only a cancel changes a
-			// running run under its claimant (Save).
-			return r, nil
-		}
-		next, err := Change(ctx, runs, r, now, func(n *Run) error {
-			n.Requirements[i].Answered, n.Requirements[i].Answer = now.UTC(), answer
-			return nil
-		})
+		next, err := answered(ctx, runs, r, exception, answer, now)
 		if !errors.Is(err, ErrConflict) || try == SaveTries {
 			return next, err
 		}
 	}
+}
+
+// answered is r with answer recorded on each of its requirements that waits
+// on exception and has none yet: never over an answer that's there.
+func answered(ctx context.Context, runs Runs, r Run, exception, answer string, now time.Time) (Run, error) {
+	waits := func(q Requirement) bool { return q.Exception == exception && q.Answered.IsZero() }
+	if r.Status != Paused || !slices.ContainsFunc(r.Requirements, waits) {
+		// Nothing left to record it on: the run went on (resolved by
+		// expiry, then claimed) or ended. Only a cancel changes a
+		// running run under its claimant (Save).
+		return r, nil
+	}
+	return Change(ctx, runs, r, now, func(n *Run) error {
+		for i, q := range n.Requirements {
+			if waits(q) {
+				n.Requirements[i].Answered, n.Requirements[i].Answer = now.UTC(), answer
+			}
+		}
+		return nil
+	})
 }
 
 // ErrOtherRun means the hold an answer names is paused on in its tenant by
@@ -1159,14 +1170,7 @@ func AnswerOn(ctx context.Context, runs Runs, tenant, id, exception, answer stri
 		if r.ID != id {
 			return Run{}, ErrOtherRun
 		}
-		i := slices.IndexFunc(r.Requirements, func(q Requirement) bool { return q.Exception == exception })
-		if i < 0 || !r.Requirements[i].Answered.IsZero() || r.Status != Paused {
-			return r, nil
-		}
-		next, err := Change(ctx, runs, r, now, func(n *Run) error {
-			n.Requirements[i].Answered, n.Requirements[i].Answer = now.UTC(), answer
-			return nil
-		})
+		next, err := answered(ctx, runs, r, exception, answer, now)
 		if !errors.Is(err, ErrConflict) || try == SaveTries {
 			return next, err
 		}

@@ -337,6 +337,10 @@ type ToolResultBody struct {
 	// Kept: the call was kept until the run ends, not made (keeps): it is
 	// made then, or held for the owner, as a call of its own.
 	Kept bool `json:"kept,omitempty"`
+	// Same: the call was asked for twice in its turn, KIFF made one question
+	// of the two, and this one has the other's answer. Nothing was sent for
+	// it, so what it did is counted with the other alone.
+	Same bool `json:"same,omitempty"`
 	// files are the call's Files as kept (Agent.KeepFile), for its result's block.
 	files []model.GivenFile
 	// kept is the call as kept, its disclosure in: only on a Kept result.
@@ -778,7 +782,7 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 		out.Text = out.stands
 		// A kept call the owner declined, or whose hold expired, wasn't sent.
 		for _, h := range held {
-			if strings.HasSuffix(h.CallID, KeptSuffix) && !wentThrough(h) && !maySend(h) {
+			if strings.HasSuffix(h.CallID, KeptSuffix) && !h.Same && !wentThrough(h) && !maySend(h) {
 				out.Withheld = append(out.Withheld, run.Done{CallID: h.CallID, Tool: h.Tool, Input: requirementInput(r, h.CallID)})
 			}
 		}
@@ -871,6 +875,9 @@ func (a Agent) recordHeld(rec *session.Recording, r run.Run, held []ToolResultBo
 // (refused), its Card changed since.
 func refusals(r run.Run, held []ToolResultBody) (refused, declined int) {
 	for _, h := range held {
+		if h.Same {
+			continue // one question, counted with the other
+		}
 		switch q, _ := requirement(r, h.CallID); {
 		case ownerRefused(q.Answer):
 			declined++
@@ -1048,7 +1055,7 @@ func (a Agent) merge(r run.Run, held []ToolResultBody) ([]model.Block, error) {
 // not refused back unmade, not held, not refused by KIFF, not failed, and not
 // still waiting for the vendor's event that says what came of it.
 func wentThrough(r ToolResultBody) bool {
-	return !r.NotMade && !r.IsError && r.State != tool.StateHeld && r.State != tool.StateRefused && r.State != tool.StateWaiting && r.Trial == nil
+	return !r.NotMade && !r.Same && !r.IsError && r.State != tool.StateHeld && r.State != tool.StateRefused && r.State != tool.StateWaiting && r.Trial == nil
 }
 
 // maySend reports whether r, the result of a call that acts, may have
@@ -1056,7 +1063,7 @@ func wentThrough(r ToolResultBody) bool {
 // (tool.Result.MaySend). Wider than wentThrough, which a call KIFF sent and
 // lost the answer of fails: that one may have paid or refunded all the same.
 func maySend(r ToolResultBody) bool {
-	return !r.NotMade && r.MaySend()
+	return !r.NotMade && !r.Same && r.MaySend()
 }
 
 // doneOf is r, a call that acted and went through, with its input and the
@@ -1168,6 +1175,9 @@ func resultBlock(r ToolResultBody) model.Block {
 	b := model.Block{Kind: model.ToolResult, CallID: r.CallID, Result: Unforged(r.Text), IsError: r.IsError, Images: r.Images, Files: r.files,
 		ReadSession: r.ReadSession}
 	switch {
+	case r.Same:
+		// It backs no claim, and a continued run doesn't count it (keptResult): the other one is there for both.
+		b.State = tool.StateSame
 	case r.State == tool.StateRefused && !r.NotMade:
 		// Kept with the run's messages, so a continued run still tells a call
 		// refused outside the Card from one that failed (stopped.go).

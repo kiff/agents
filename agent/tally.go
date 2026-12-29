@@ -51,7 +51,7 @@ func counts(t tool.Tool, input json.RawMessage, outcome string, record bool) boo
 
 // TallyOf is the count a call's outcome, as its Called event has it, adds
 // to: one of sent, held, refused, failed or unknown, and "" for a call that
-// was never made (OutcomeNotMade, OutcomeStopped, OutcomeKept, OutcomeUnsent).
+// was never made (OutcomeNotMade, OutcomeStopped, OutcomeKept, OutcomeUnsent, OutcomeSame).
 func TallyOf(outcome string) string {
 	switch {
 	case outcome == OutcomeDone, outcome == OutcomeApproved, outcome == OutcomeChanged, outcome == OutcomeCame:
@@ -62,8 +62,8 @@ func TallyOf(outcome string) string {
 		return "refused"
 	case outcome == OutcomeFailed, outcome == OutcomeBusy:
 		return "failed"
-	case outcome == OutcomeNotMade, outcome == OutcomeStopped, outcome == OutcomeKept, outcome == OutcomeUnsent:
-		// Never made: a kept call is counted as it's made at the run's end.
+	case outcome == OutcomeNotMade, outcome == OutcomeStopped, outcome == OutcomeKept, outcome == OutcomeUnsent, outcome == OutcomeSame:
+		// Never made: a kept call is counted as it's made at the run's end, and one that was asked for twice with the other.
 		return ""
 	}
 	// Sent with no word on what came of it (the vendor's event hasn't come

@@ -237,3 +237,46 @@ func TestTheContinuedModelReadsWhatHappened(t *testing.T) {
 		}
 	}
 }
+
+// Two equal calls on one question are one call: the app is asked once, and
+// the second has the first's answer, marked as the same. A call that differs
+// in anything, or that has a question of its own, is asked for by itself.
+func TestACallAskedForTwiceIsCollectedOnce(t *testing.T) {
+	on := func(id, op, exception, input string) run.Requirement {
+		return run.Requirement{CallID: id, Tool: "stripe_refund", Operation: op, Exception: exception, Input: json.RawMessage(input)}
+	}
+	const input = `{"charge": "ch_big", "amount": 90000}`
+	for _, c := range []struct {
+		what   string
+		second run.Requirement
+		first  string
+		asked  int
+		same   bool
+	}{
+		{"the same call", on("c2", "op-refund-42", "exc_1", input), "op-approved", 1, true},
+		{"the same call, refused", on("c2", "op-approved", "exc_1", input), "op-expired", 1, true},
+		{"its keys in another order", on("c2", "op-refund-42", "exc_1", `{"amount":90000,"charge":"ch_big"}`), "op-approved", 1, true},
+		{"an operation named by the model", on("c2", "op-refund-42", "exc_1", `{"charge": "ch_big", "amount": 90000, "kiff_operation_id": "again"}`), "op-approved", 1, true},
+		{"another amount", on("c2", "op-refund-42", "exc_1", `{"charge": "ch_big", "amount": 90001}`), "op-approved", 2, false},
+		{"one argument more", on("c2", "op-refund-42", "exc_1", `{"charge": "ch_big", "amount": 90000, "note": "x"}`), "op-approved", 2, false},
+		{"a question of its own", on("c2", "op-refund-42", "exc_2", input), "op-approved", 2, false},
+		{"no question named", on("c2", "op-refund-42", "", input), "op-approved", 2, false},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			a := collector(t)
+			got, err := kiff.Collect(context.Background(), a, []run.Requirement{on("c1", c.first, "exc_1", input), c.second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(calls) != c.asked {
+				t.Errorf("KIFF was asked %d times, want %d: %q", len(calls), c.asked, calls)
+			}
+			if len(got) != 2 || got[0].CallID != "c1" || got[1].CallID != "c2" || got[0].Same || got[1].Same != c.same {
+				t.Fatalf("collected %+v", got)
+			}
+			if c.same && (got[1].Text != got[0].Text || got[1].State != got[0].State || got[1].IsError != got[0].IsError || got[1].Tool != "stripe_refund") {
+				t.Errorf("the second reads %+v\nand the first %+v", got[1], got[0])
+			}
+		})
+	}
+}

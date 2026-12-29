@@ -60,7 +60,9 @@ A run KIFF holds a call of, as `Runs.Get` returns it (JSON):
   - `expires`: when the hold stops waiting; expiry means refused. A
     requirement with no expiry resolves only when answered.
   - `answered`, `answer`: when and what KIFF answered (approved, refused,
-    expired, invalidated), from its `hold_answered` alert (`run.Answer`).
+    expired, invalidated), from its `hold_answered` alert (`run.Answer`). KIFF
+    makes one question of two equal calls, so two requirements may name the
+    same exception: one answer is recorded on both.
 - `paused`: the turn the run paused in (the model's message, and the results of
   the calls KIFF didn't hold). The API never shows it; it exists to continue.
 - `done` (#249): the calls that acted and went through, over all the run's
@@ -781,6 +783,11 @@ for _, q := range r.Requirements {
   and not sent. An approved call that wasn't sent after all (its connection
   was busy, say) used up the owner's yes: the outcome says so, and that the
   owner hears why before the call is made again (`runner.SayWhyFirst`).
+- Two equal calls of one turn (the same tool, nothing in their inputs that
+  differs) are one question to the owner, and one call: `Collect` asks KIFF for
+  it once, the second has the first's outcome, opening with
+  `runner.AskedTwice`, and it's counted once (`agent.OutcomeSame`). A call that
+  differs in any argument is a call of its own.
 - In a chat, a message sent while a run waits starts a run of its own. When the
   first one goes on, it reads after its results what was said there since: the
   person's words and answers and the agent's, never a call, the newest within
