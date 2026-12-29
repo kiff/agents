@@ -128,12 +128,13 @@ func TestAStoredSaidOnAnotherWritersMessageIsNeverRead(t *testing.T) {
 	}
 }
 
-// Invariant: what the person wrote themselves at a version's set-up counts as theirs in each run of that version that is theirs (a member's, or one nobody asked for, such as its schedule), and nowhere else
+// Invariant: what the person wrote themselves at a version's set-up counts as theirs in each run of that version that is theirs (one they asked for, or one nobody asked for, such as its schedule), and nowhere else
 // Category: privacy
-// Attack: words a model wrote (the taf's instructions, Coach's version of the job), another version's, or a door's sender's run choose what goes to a site as the person's own search
-// Refused: only the version's own_words that are theirs (said, answered) count; a run of a door, a manager or an agent gets none of them
+// Attack: words a model wrote (the taf's instructions, Coach's version of the job), another version's, another member's run of a shared taf, or a door's sender's run choose what goes to a site as the person's own search
+// Refused: only the version's own_words that are theirs (said, answered) count; a run of another member, a door, a manager or an agent gets none of them
 func TestWhatThePersonWroteAtSetUpIsTheirsInEachOfTheirRuns(t *testing.T) {
 	door := run.Requester{Kind: run.ByDoor, ID: "d1"}
+	colleague := run.Requester{Kind: run.ByMember, ID: "u_colleague"}
 	for _, c := range []struct {
 		name         string
 		own          []registry.OwnWord
@@ -143,7 +144,8 @@ func TestWhatThePersonWroteAtSetUpIsTheirsInEachOfTheirRuns(t *testing.T) {
 	}{
 		{"a scheduled run, the word in what they wrote", []registry.OwnWord{{Said: "every morning look up dune"}}, "", server.Start{Input: "go"}, agent.FromRequest},
 		{"an answer they picked", []registry.OwnWord{{Asked: "Which book?", Answered: "dune"}}, "", server.Start{Input: "go"}, agent.FromRequest},
-		{"a member's run", []registry.OwnWord{{Said: "look up dune"}}, "", server.Start{Input: "go", Requester: ana}, agent.FromRequest},
+		{"their own run", []registry.OwnWord{{Said: "look up dune"}}, "", server.Start{Input: "go", Requester: ana}, agent.FromRequest},
+		{"another member's run of the shared taf", []registry.OwnWord{{Said: "look up dune"}}, "", server.Start{Input: "go", Requester: colleague}, agent.FromUnknown},
 		{"the word only in the question Coach asked", []registry.OwnWord{{Asked: "dune?", Answered: "yes"}}, "", server.Start{Input: "go"}, agent.FromUnknown},
 		{"the word only in the taf's instructions", nil, "Every morning look up dune.", server.Start{Input: "go"}, agent.FromUnknown},
 		{"a version whose words don't hold it", []registry.OwnWord{{Said: "look up a book"}}, "", server.Start{Input: "go"}, agent.FromUnknown},
@@ -152,7 +154,7 @@ func TestWhatThePersonWroteAtSetUpIsTheirsInEachOfTheirRuns(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t, use("c1", "browse_act_4vxj", typeDune), say("Typed."))
 			d := registrytest.Definition("t1", "rae")
-			d.OwnWords = c.own
+			d.OwnWords, d.OwnWordsBy = c.own, ana.ID
 			if c.instructions != "" {
 				d.Instructions = c.instructions
 			}
@@ -186,9 +188,14 @@ func TestOwnWordsAreSaidOrAnswered(t *testing.T) {
 		{"a message with a question", []registry.OwnWord{{Said: "a", Asked: "b"}}, false},
 	} {
 		d := registrytest.Definition("t1", "rae")
-		d.OwnWords = c.own
+		d.OwnWords, d.OwnWordsBy = c.own, "u_ana"
 		if err := d.Check(); (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+	d := registrytest.Definition("t1", "rae")
+	d.OwnWords = []registry.OwnWord{{Said: "look up dune"}}
+	if d.Check() == nil {
+		t.Error("own_words with nobody's name on them were taken")
 	}
 }

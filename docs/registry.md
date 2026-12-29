@@ -110,6 +110,17 @@ of its eight kinds):
   (`kiff_*`) goes to the model deferred, whatever its name. A Card that
   covers a vendor's tools mid-conversation (Setup's reads) then leaves the
   cached prefix as it was, instead of starting the cache over.
+- `own_words` (optional) and `own_words_by`: what the taf's person wrote
+  themselves while the version was set up, each `{said}` (a message they
+  typed) or `{asked, answered}` (a question and the answer they picked), at
+  most 200 and 8,000 bytes in all, and the KIFF subject of that person,
+  required with them. A value a browser act types counts as theirs when it's
+  whole in what they said or answered, never in a question asked of them, in
+  their own runs and the runs nobody asked for (its schedule); never in
+  another member's run of a shared taf, nor a door's, a manager's or an
+  agent's. It changes whose word a value is, never where it may go: the Card
+  decides that. An unknown field is refused, so a sender waits for the
+  engine that reads these.
 - `disclose` (optional): `{line, lines?, in: [{tool, fields, fallback?}]}`. The runtime
   puts `line` ("Written by an AI agent for the company.") in each call of a
   named tool, a tool KIFF names with a connection's part before or after it

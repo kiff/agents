@@ -1821,11 +1821,15 @@ func saidOf(r run.Run) []string {
 	return out
 }
 
-// ownSaid are the words d's person wrote at its set-up (registry.Definition.OwnWords), on a run of theirs: one a member
-// asked for, or one nobody asked for (its schedule, its first run). Never on a door's, a manager's or another agent's,
+// ownSaid are the words d's person wrote at its set-up (registry.Definition.OwnWords), on a run of theirs: one that
+// same person asked for (OwnWordsBy), or one nobody asked for (its schedule, its first run). Never on another member's run of a
+// shared taf, nor on a door's, a manager's or another agent's,
 // whose words are never the person's either (saidOf).
 func ownSaid(r run.Run, d registry.Definition) []string {
-	if k := r.Requester.Kind; k != "" && k != run.ByMember {
+	switch {
+	case r.Requester.Kind == "":
+	case r.Requester.Kind == run.ByMember && r.Requester.ID != "" && r.Requester.ID == d.OwnWordsBy:
+	default:
 		return nil
 	}
 	return d.TheirWords()

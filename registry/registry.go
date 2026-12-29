@@ -139,9 +139,12 @@ type Definition struct {
 	DeferredTools []string `json:"deferred_tools,omitempty"`
 	// OwnWords are what the taf's person wrote themselves while it was set up, for this version, as whoever made the
 	// version kept them from the chat: never a model's words. A value a browser act types counts as theirs (FromRequest)
-	// when it's whole in one of them, in every run of this version, as in what the run's own person said (Agent.Said). It
-	// changes whose word a value is, never where it may go: the Card still decides that.
+	// when it's whole in one of them, in that person's own runs and the runs nobody asked for (its schedule), as in what
+	// the run's own person said (Agent.Said); never in another member's run of a shared taf. It changes whose word a
+	// value is, never where it may go: the Card still decides that.
 	OwnWords []OwnWord `json:"own_words,omitempty"`
+	// OwnWordsBy is the KIFF subject of the person whose words OwnWords are. Required with them.
+	OwnWordsBy string `json:"own_words_by,omitempty"`
 	// DeferVendorTools defers every gateway tool that isn't KIFF's own
 	// (kiff_*): a vendor's tools, which KIFF's gateway lists once a Card
 	// covers them, mid-conversation for Setup's reads. Deferred, they stay
@@ -482,6 +485,9 @@ func (d Definition) Check() error {
 		if (w.Said == "") == (w.Answered == "") || w.Said != "" && w.Asked != "" {
 			return errors.New("registry: each of own_words is {said}, or {asked, answered}")
 		}
+	}
+	if len(d.OwnWords) > 0 && strings.TrimSpace(d.OwnWordsBy) == "" {
+		return errors.New("registry: own_words need own_words_by, whose words they are")
 	}
 	if len(d.OwnWords) > MaxOwnWords || n > MaxOwnWordsText {
 		return fmt.Errorf("registry: own_words are at most %d, and %d bytes in all", MaxOwnWords, MaxOwnWordsText)
