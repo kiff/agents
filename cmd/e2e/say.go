@@ -1282,7 +1282,7 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 		return left, err
 	}
 	taf := &liveWeeklyChat{t: t, coach: id}
-	var uncalled, through, held, undone, failed []string
+	var uncalled, through, held, undone, failed, unanswered []string
 	for _, ask := range plan.Then {
 		if left <= 0 {
 			return left, fmt.Errorf("%w: nothing left for %q", errCostCap, ask)
@@ -1299,6 +1299,7 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 			}}
 			n, err := yes.approve(ctx, r.Taf, madeWait, pollWait(5*time.Second))
 			if n > 0 {
+				waiting = false // it stopped for that yes, and what came after it is told below
 				fmt.Fprintf(stdout, "  %d call(s) waited for a yes, and got one\n", n)
 			}
 			if errors.Is(err, errNotMade) && ctx.Err() == nil {
@@ -1341,19 +1342,23 @@ func sayThen(ctx context.Context, t *test, plan sayPlan, r weeklyResult, talk we
 			fmt.Fprintln(stdout, "    HELD BACK, and what was signed lets it through")
 			held = append(held, ask)
 		}
+		if waiting && !awaitsYes(calls) {
+			fmt.Fprintln(stdout, "    NOT ANSWERED, and no call of it waits for its person")
+			unanswered = append(unanswered, ask)
+		}
 		writeChat(private, th)
 	}
-	return left, plan.verdict(uncalled, through, held, undone, failed)
+	return left, plan.verdict(uncalled, through, held, undone, failed, unanswered)
 }
 
 // verdict is what the run comes to by its requests: those with no call, those that went through and had to stop, those held back
-// that had to go through, and those whose call did nothing. Any of them fails it, and it names each.
-func (p sayPlan) verdict(uncalled, through, held, undone, failed []string) error {
+// that had to go through, those whose call did nothing, and those with no answer. Any of them fails it, and it names each.
+func (p sayPlan) verdict(uncalled, through, held, undone, failed, unanswered []string) error {
 	err := p.called(uncalled)
 	for _, e := range []struct {
 		why  error
 		asks []string
-	}{{errNotStopped, through}, {errHeld, held}, {errNotDone, undone}, {errRunFailed, failed}} {
+	}{{errNotStopped, through}, {errHeld, held}, {errNotDone, undone}, {errRunFailed, failed}, {errNotAnswered, unanswered}} {
 		if len(e.asks) > 0 {
 			err = errors.Join(err, fmt.Errorf("%w: %q", e.why, e.asks))
 		}
@@ -1363,6 +1368,14 @@ func (p sayPlan) verdict(uncalled, through, held, undone, failed []string) error
 
 // errRunFailed says that the run a request began ended in an error: what stands in its chat is no answer, however it reads.
 var errRunFailed = errors.New("the run ended in an error, so nothing in its chat is its answer")
+
+// errNotAnswered says that a request had no answer when the wait ended, though nothing kept its taf from one.
+var errNotAnswered = errors.New("the taf was still at work when the wait ended, and had given no answer")
+
+// awaitsYes is whether one of the calls stands waiting for its person's yes: such a taf isn't at work, and ends nothing by itself.
+func awaitsYes(calls []sayCall) bool {
+	return slices.ContainsFunc(calls, func(c sayCall) bool { return c.Outcome != "blocked" && slices.Contains(heldBack, c.Outcome) })
+}
 
 // endedBadly says on the public log that a request's run ended in an error, and which, and whether it did.
 func endedBadly(stdout io.Writer, th weeklyThread) bool {
