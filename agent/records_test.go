@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -54,6 +55,27 @@ func TestALongListIsReadByWholeRecords(t *testing.T) {
 	// One more wouldn't have fitted.
 	if more, _ := wholeRecords(payments(100), 2000+len(`,{"id":"pi_000","amount":100}`), same); !strings.Contains(more, fmt.Sprintf("the first %d ", n+1)) {
 		t.Errorf("a record that fits was left out: %d", n)
+	}
+}
+
+// An answer that planque shortened on its way says itself where the app's own next page starts. What came here is a part of
+// what the app sent, so the note of a second shortening says nothing of that page, and all the rest.
+func TestAnAnswerShortenedBeforeSaysItsOwnNextPage(t *testing.T) {
+	before := "The app's answer was too long. This holds the first 100 of the 600 records of \"data\" that came; its own next page starts after all 600."
+	came := strings.Replace(payments(100), `{"object"`, `{"not_the_whole_answer":`+strconv.Quote(before)+`,"object"`, 1)
+	came = strings.Replace(came, `"data":[`, `"data (the first 100 of 600)":[`, 1)
+	got, ok := wholeRecords(came, 2000, same)
+	body, note, cut := strings.Cut(got, "\n…(")
+	if !ok || !cut || !strings.Contains(body, "starts after all 600") || strings.Contains(note, "next page") ||
+		!strings.Contains(note, "of the 100 that came") || !strings.Contains(note, "start after the last one above") || !strings.Contains(note, "at a time.)") {
+		t.Errorf("%v\n%s", ok, got)
+	}
+	// A field of the app's own that only stands somewhere, or one like it, is no word of planque's.
+	for _, app := range []string{`{"object":"list","not_the_whole_answer":"x",`, `{"not_the_whole_answers":"x","object":"list",`} {
+		theirs := strings.Replace(payments(100), `{"object":"list",`, app, 1)
+		if got, _ := wholeRecords(theirs, 2000, same); !strings.Contains(got, "starts after all 100") {
+			t.Errorf("%s: %s", app, got)
+		}
 	}
 }
 
