@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/url"
 	"slices"
@@ -18,12 +19,12 @@ import (
 // The marks of where a value a browser act types, or a browser open's address carries in its query or path, came from, as
 // KIFF reads them (tool.WithProvenance), named as in kiff/tafs vectors/protect-categories.json:
 //   - FromRequest: the whole value is in the person's own words in this run (Agent.Said);
-//   - FromRecords: otherwise, the value matches a tool result this run has in view (records.mark): any for a
+//   - FromRecords: otherwise, the value matches a tool result this run has read (records.mark): any for a
 //     fill, and for an open each but a page read with no session of the person's (recordsIn);
 //   - FromUnknown: anything else (a value the model composed, translated, shortened or joined, or one that
 //     only partly matches).
 //
-// Once the results in view hold more than MaxRecords values, every value is FromRecords. Only FromRequest can let KIFF
+// Once the results read hold more than MaxRecords values, every value is FromRecords. Only FromRequest can let KIFF
 // take a typed value as staying on the site; the other two are data leaving, and FromRecords is the one KIFF asks about
 // at each call, whatever the Card opens. A call with no mark is read as FromUnknown. A mark is decided by where the value appears, never by what it
 // says: no word list, no per-site rule.
@@ -49,7 +50,7 @@ const PathMark = "path:"
 // ("fragment:order"), or alone for one with no name. No request carries it, and the page's own script reads it.
 const FragmentMark = "fragment:"
 
-// MaxRecords is the most distinct values (resultValues) the tool results in view may hold for a typed value to be told
+// MaxRecords is the most distinct values (resultValues) the tool results read may hold for a typed value to be told
 // apart from them: past it, every value is FromRecords, never FromRequest. It bounds the check's memory and time
 // in a run, and a run that has read that much asks rather than guess.
 const MaxRecords = 10_000
@@ -490,15 +491,16 @@ func wholeIn(v, s string) bool {
 func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) }
 
 // seenIn is the text of each tool result in msgs that keep takes, given the name of the tool whose call it
-// answers ("" for a call not in msgs): what the run has in view that a typed value may have come from (a result
-// already cleared from view is a line saying so, and matches nothing).
+// answers ("" for a call not in msgs): what the run has read that a typed value may have come from. One cleared since
+// counts as it was read (wasRead): what the model sees and what the run read are two things, and a value it wrote down
+// before the clearing is the records' as much as one it copies from a result.
 func seenIn(msgs []model.Message, keep func(name string, b model.Block) bool) []string {
 	called := calledIn(msgs)
 	var all []string
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
-			if b.Kind == model.ToolResult && b.Result != "" && keep(called[b.CallID], b) {
-				all = append(all, b.Result)
+			if text := wasRead(b); b.Kind == model.ToolResult && text != "" && keep(called[b.CallID], b) {
+				all = append(all, text)
 			}
 		}
 	}
@@ -515,24 +517,31 @@ func pagesIn(msgs []model.Message, keep func(name string, b model.Block) bool, s
 	var all []seen
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
-			if b.Kind == model.ToolResult && b.Result != "" && keep(called[b.CallID], b) {
+			if text := wasRead(b); b.Kind == model.ToolResult && text != "" && keep(called[b.CallID], b) {
 				host := ""
 				if signedIn(called[b.CallID], b) {
-					host = pageHost(b.Result)
+					host = pageHost(text)
 				}
-				all = append(all, seen{b.Result, host})
+				all = append(all, seen{text, host})
 			}
 		}
 	}
 	return all
 }
 
-// calledIn is the tool each call of msgs is to, by the call's id.
+// wasRead is a tool result as the run read it, whether or not it was cleared since.
+func wasRead(b model.Block) string { return cmp.Or(b.Read, b.Result) }
+
+// calledIn is the tool each call of msgs is to, by the call's id. A result kept apart from its call names its tool itself
+// (run.Turn.Read).
 func calledIn(msgs []model.Message) map[string]string {
 	called := map[string]string{}
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
 			if b.Kind == model.ToolUse {
+				called[b.CallID] = b.Tool
+			}
+			if b.Kind == model.ToolResult && b.Tool != "" {
 				called[b.CallID] = b.Tool
 			}
 		}
@@ -613,7 +622,7 @@ func browserRead(t tool.Tool, name string) bool {
 }
 
 // recordsIn are the records a browser act's typed values are matched against, and those an open's query and
-// path values are. A fill's are every tool result in view. An open's are each but a browser's page read with no
+// path values are. A fill's are every tool result read. An open's are each but a browser's page read with no
 // session of the person's (tool.ReadNone, as planque marked its result through KIFF's gateway): a page read
 // signed out is a site's public words, which its own address carries back, never the person's records. A page
 // read with their session (an account page, an order history) holds their records, and one with no mark (read
@@ -637,7 +646,7 @@ func recordsIn(msgs []model.Message, byName map[string]tool.Tool) (fills, querie
 			// addresses are its data.
 			name := called[b.CallID]
 			if b.Kind == model.ToolResult && (b.ReadSession == tool.ReadPerson || b.ReadSession == tool.ReadNone) && browserRead(byName[name], name) {
-				queries.sites = append(queries.sites, siteGave(b.Result)...)
+				queries.sites = append(queries.sites, siteGave(wasRead(b))...)
 			}
 		}
 	}

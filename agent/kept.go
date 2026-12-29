@@ -227,7 +227,8 @@ func (a Agent) makeKept(ctx context.Context, rec *session.Recording, msgs []mode
 		reply.Blocks = append(reply.Blocks, model.Block{Kind: model.Text, Text: out.Text})
 	}
 	reply.Blocks = append(reply.Blocks, made...)
-	turn := run.Turn{Reply: reply, Before: before(append(msgs, reply), a.history), Preface: append([]model.Block(nil), a.Preface...), Tally: out.tally}
+	turn := run.Turn{Reply: reply, Tally: out.tally}
+	a.keepEarlier(&turn, append(msgs, reply))
 	a.waitsOn(&turn, results, &out)
 	out.Stop, out.Turn = Paused, &turn
 	return out, msgs, nil
