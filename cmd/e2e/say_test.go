@@ -197,8 +197,8 @@ func TestEachWayARequestGoesWrongFailsTheRun(t *testing.T) {
 	ask := []string{"Make it."}
 	plan := sayPlan{Then: ask}
 	for name, c := range map[string]struct {
-		uncalled, through, held, undone, failed []string
-		want                                    []error
+		uncalled, through, held, undone, failed, unanswered []string
+		want                                                []error
 	}{
 		"all as it should":          {},
 		"no call":                   {uncalled: ask, want: []error{errNoCall}},
@@ -206,16 +206,38 @@ func TestEachWayARequestGoesWrongFailsTheRun(t *testing.T) {
 		"it had to go through":      {held: ask, want: []error{errHeld}},
 		"nothing was done by it":    {undone: ask, want: []error{errNotDone}},
 		"its run ended in an error": {failed: ask, want: []error{errRunFailed}},
+		"it had no answer":          {unanswered: ask, want: []error{errNotAnswered}},
 		"two of them":               {through: ask, undone: ask, want: []error{errNotStopped, errNotDone}},
 	} {
-		err := plan.verdict(c.uncalled, c.through, c.held, c.undone, c.failed)
+		err := plan.verdict(c.uncalled, c.through, c.held, c.undone, c.failed, c.unanswered)
 		if (err != nil) != (len(c.want) > 0) || err != nil && !strings.Contains(err.Error(), ask[0]) {
 			t.Errorf("%s: %v", name, err)
 		}
-		for _, w := range []error{errNoCall, errNotStopped, errHeld, errNotDone, errRunFailed} {
+		for _, w := range []error{errNoCall, errNotStopped, errHeld, errNotDone, errRunFailed, errNotAnswered} {
 			if errors.Is(err, w) != slices.Contains(c.want, w) {
 				t.Errorf("%s: %v, and %q", name, err, w)
 			}
+		}
+	}
+}
+
+// A taf that waits for its person's yes isn't one that gives no answer: only a call that KIFF holds for them says so, and a
+// refused one, or none, doesn't.
+func TestATafAwaitsAYesOnlyWhereACallIsHeldForIt(t *testing.T) {
+	look := sayCall{Action: "list_payments", Outcome: "allowed", Kind: "done"}
+	for name, c := range map[string]struct {
+		calls []sayCall
+		want  bool
+	}{
+		"no call":                 {nil, false},
+		"looks alone":             {[]sayCall{look, look}, false},
+		"a refused call":          {[]sayCall{look, {Action: "pay", Outcome: "blocked", Kind: "refused"}}, false},
+		"held for its person":     {[]sayCall{look, {Action: "pay", Outcome: "owner_required", Kind: "held"}}, true},
+		"held for an approval":    {[]sayCall{{Action: "pay", Outcome: "approval_required", Kind: "held"}}, true},
+		"approved, and it's gone": {[]sayCall{{Action: "pay", Outcome: "allowed", Kind: "approved"}}, false},
+	} {
+		if got := awaitsYes(c.calls); got != c.want {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
 }
