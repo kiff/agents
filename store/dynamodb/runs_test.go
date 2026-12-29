@@ -13,6 +13,7 @@ import (
 	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
+	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/run/runtest"
@@ -123,6 +124,35 @@ func TestRunItems(t *testing.T) {
 	}
 	if _, err := rs.Get(ctx, "t1", huge.ID); err == nil {
 		t.Fatal("part of a refused run was written")
+	}
+}
+
+// A run that goes on after a pause stores the turn it paused in and the one
+// before it acts, together. Both with all that they may keep of what the run
+// did and read, and eight results as long as a tool's may be, still save: a run
+// that couldn't would end before it acts, once its person had said yes.
+func TestBothTurnsOfARunSaveAtTheirBounds(t *testing.T) {
+	db := local(t)
+	at := now()
+	rs := dynamodb.NewRunsAt(db, table(t, db), func() time.Time { return at })
+	full := func(call string) *run.Turn {
+		turn := &run.Turn{
+			Before: []model.Message{{Role: model.Assistant, Blocks: []model.Block{{Kind: model.Text, Text: strings.Repeat("b", agent.BeforeBytes)}}}},
+			Read:   []model.Block{{Kind: model.ToolResult, CallID: call, Tool: "list", Result: strings.Repeat("r", agent.ReadBytes)}},
+		}
+		for i := range 8 {
+			turn.Results = append(turn.Results, model.Block{Kind: model.ToolResult, CallID: fmt.Sprint(call, i), Result: strings.Repeat("l", agent.DefaultMaxToolResult)})
+		}
+		return turn
+	}
+	r := run.New("t1", "refunds", "s1", run.ByOwner, "go", at)
+	r.Status, r.Paused, r.Acting = run.Running, full("p"), full("a")
+	if err := rs.Create(ctx, r); err != nil {
+		t.Fatalf("a run with both its turns at their bounds: %v", err)
+	}
+	got, err := rs.Get(ctx, "t1", r.ID)
+	if err != nil || got.Paused == nil || got.Acting == nil || len(got.Paused.Read[0].Result) != agent.ReadBytes || len(got.Acting.Results) != 8 {
+		t.Fatalf("read back: %v, paused %v, acting %v", err, got.Paused != nil, got.Acting != nil)
 	}
 }
 

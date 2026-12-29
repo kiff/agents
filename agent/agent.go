@@ -1839,9 +1839,11 @@ func (a Agent) keepEarlier(turn *run.Turn, msgs []model.Message) {
 }
 
 // ReadBytes is the most a paused run keeps, as JSON, of the results it read
-// that its messages no longer hold (run.Turn.Read), so a turn stays under what
-// a store keeps. A run that read more keeps none, and says so (ReadMore).
-const ReadBytes = 1 << 20
+// that its messages no longer hold (run.Turn.Read). A run that read more keeps
+// none, and says so (ReadMore). A run that goes on after a pause stores two
+// turns together, the paused one and the one before it acts, so this, with
+// BeforeBytes, leaves room for both in what a store keeps (3 MiB in DynamoDB).
+const ReadBytes = 512 << 10
 
 // readApart is what the run read that kept, its earlier turns as they're
 // stored, doesn't hold as it was read, and whether that's more than a turn

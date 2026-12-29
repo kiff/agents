@@ -455,7 +455,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     `TestNothingReadIsClearedUntold`)
   - **What the run read stays known as read to its end,** whether the model still sees it or not: a customer's number that
     was noted down, and then typed into a page's address, is marked `records` as if its look still stood there. A run that
-    pauses keeps those results apart from its turns (`run.Turn.Read`, `agent.ReadBytes`, 1 MB at most; past it every value
+    pauses keeps those results apart from its turns (`run.Turn.Read`, `agent.ReadBytes`, 512 KB at most; past it every value
     is `records`), only where it has a browser's tool, and they go with the turn once the run ends. The model isn't sent
     them. (`TestAValueNotedDownIsStillTheRecords`, `TestAPausedRunStillKnowsWhatItRead`)
 - **What a continued run is told of its record:** after its calls' results, a note
