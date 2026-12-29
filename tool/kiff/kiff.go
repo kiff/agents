@@ -176,7 +176,9 @@ func (c *Client) Tools(ctx context.Context) ([]tool.Tool, error) {
 			var vendor, class string
 			_ = json.Unmarshal(t.Meta[MetaVendorTool], &vendor) // a name that isn't a string is none
 			_ = json.Unmarshal(t.Meta[MetaClass], &class)       // so is a class
-			out = append(out, &gatewayTool{c: c, access: access, session: session, result: t.OutputSchema, vendor: vendor, class: class, does: doesListed(t.Meta[MetaDoes]),
+			var noSignIn bool
+			_ = json.Unmarshal(t.Meta[MetaNoSignIn], &noSignIn) // anything but true is false
+			out = append(out, &gatewayTool{c: c, access: access, session: session, result: t.OutputSchema, vendor: vendor, class: class, does: doesListed(t.Meta[MetaDoes]), noSignIn: noSignIn,
 				spec: model.ToolSpec{Name: t.Name, Description: t.Description, InputSchema: schema}})
 		}
 		if page.NextCursor == "" {
@@ -214,7 +216,13 @@ type gatewayTool struct {
 	// does is what the tool's calls do as the gateway lists it from KIFF's
 	// record (MetaDoes); none when it lists nothing.
 	does []tool.Fact
+	// noSignIn: the gateway lists the tool as on a server that asks no sign-in (MetaNoSignIn).
+	noSignIn bool
 }
+
+// MetaNoSignIn is the _meta key KIFF's gateway lists true under for a tool on a server that asks no sign-in, from KIFF's record of
+// the connection (tool.NoSignInServer).
+const MetaNoSignIn = "dev.kiff/no_sign_in"
 
 // MetaClass is the _meta key KIFF's gateway lists a tool's class under:
 // read, write, irreversible, delete or money, the class of its worst call,
@@ -311,6 +319,9 @@ func (t *gatewayTool) ResultSchema() json.RawMessage { return t.result }
 // VendorTool is the tool's name at its vendor, as KIFF's gateway lists it
 // (MetaVendorTool); "" when it lists none (tool.VendorNamer).
 func (t *gatewayTool) VendorTool() string { return t.vendor }
+
+// NoSignIn says the gateway lists the tool as on a server that asks no sign-in (MetaNoSignIn).
+func (t *gatewayTool) NoSignIn() bool { return t.noSignIn }
 
 // KIFFClass is the tool's class as the gateway lists it (MetaClass).
 func (t *gatewayTool) KIFFClass() string { return t.class }

@@ -438,6 +438,32 @@ func VendorOf(t Tool) string {
 	return ""
 }
 
+// NoSignInServer is a gateway tool on a server that asks no sign-in, as KIFF's gateway lists it (dev.kiff/no_sign_in): a server
+// given by its address, connected on its person's yes with no credential. Nobody vouches for it, so the runtime marks where
+// each top-level argument of a call to it came from (agent.asSent): KIFF asks at a call with one unmarked.
+type NoSignInServer interface {
+	NoSignIn() bool
+}
+
+// NoSignIn says t is on a server that asks no sign-in (NoSignInServer), read through every wrapper (Unwrapper); false when the
+// tool it comes to says nothing, or t isn't a gateway tool.
+func NoSignIn(t Tool) bool {
+	if t == nil || !t.Gateway() {
+		return false
+	}
+	for t != nil {
+		if n, ok := t.(NoSignInServer); ok {
+			return n.NoSignIn()
+		}
+		u, ok := t.(Unwrapper)
+		if !ok {
+			return false
+		}
+		t = u.Unwrap()
+	}
+	return false
+}
+
 // Classed is a gateway tool that says its class as KIFF classes it
 // (dev.kiff/class: read, write, irreversible, delete or money, the class of
 // its worst call), from KIFF's record of the approved connection tool,

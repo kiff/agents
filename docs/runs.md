@@ -673,6 +673,19 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   `request`. KIFF reads a fill as staying on the site only under an exact `request`; a call with no mark is `unknown`. A
   mark is decided by where the value appears, never by what it says: no word list, no per-site rule
   (`agent.records`).
+  - **A server that asks no sign-in.** KIFF's gateway lists a tool on a server connected with no sign-in with
+    `"dev.kiff/no_sign_in": true` in its `_meta` (`kiff.MetaNoSignIn`, `tool.NoSignIn`); any other value, or none, is
+    a tool like any other. Nobody vouches for such a server, so each top-level argument of a call to it is marked, under
+    `arg:` and its name (`agent.ArgMark`, `arg:question`): the strictest mark of the strings and numbers it holds,
+    wherever they stand in it. In a run that has read anything of the person's records, a value the model made itself
+    is `records`, since it may be what was read, reworded; in a run that read none, it's `unknown`. An argument that
+    holds no text or number (a yes or no, a null, an empty string) carries nothing, and is `unknown`. KIFF asks at an
+    argument marked `records` and at one with no mark. What such a server answers, marked as read with no session of
+    the person's, is no record of theirs, as a page read signed out isn't: two questions in a row to it don't ask
+    for the second. An older KIFF lists no such mark, and nothing is marked. Tests:
+    `TestAValueRewordedFromARecordToAServerWithNoSignInIsRecords`,
+    `TestAValueTheModelMadeInARunThatReadNothingIsUnknown`, `TestTwoQuestionsToAServerWithNoSignInDontAsk`,
+    `TestAToolOnAServerWithNoSignInIsToldByKIFFsListing`.
   - **The person's own words are `said`, never the input.** tafs cloud sends, with a member's own chat message,
     the words they typed as its shared masker leaves them (`POST /agents/{id}/runs` and `/steer` with `said`, at most
     `server.MaxSaid` bytes), taken before anything tafs cloud adds to the input (Coach's lines, the reply's
