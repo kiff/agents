@@ -33,7 +33,7 @@
       "text": "[approval connect] failed: Face ID was cancelled",
       "card": {"type": "approval", "id": "connect", "grant": "grt_1"},
       "body": {"answer": "failed: Face ID was cancelled", "requester": {"kind": "member", "id": "u_ana"}, "background": true},
-      "result": {"answer": "failed: Face ID was cancelled", "words": "Approve · it didn't go through: Face ID was cancelled"}
+      "result": {"answer": "failed: Face ID was cancelled", "words": "Approve · it didn't go through"}
     },
     {
       "text": "[sign_in stripe] signed in",

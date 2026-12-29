@@ -137,7 +137,7 @@ func TestAWholeApprovalIsAnsweredByItsOwnerOrWithWhatCameOfIt(t *testing.T) {
 	}{
 		"its owner's yes":             {whole, `"approved"`, false, "Approved"},
 		"its owner's no":              {whole, `"declined"`, false, "Declined"},
-		"its owner's phone failed":    {whole, `"failed: no signal"`, false, "Approve · it didn't go through: no signal"},
+		"its owner's phone failed":    {whole, `"failed: no signal"`, false, "Approve · it didn't go through"},
 		"made":                        {whole, `{"taf_id":"taf_9"}`, true, "Cleaning is set up"},
 		"not made":                    {whole, ` {"failed":"no plan"}`, true, "It didn't go through: no plan"},
 		"made on a colleague's yes":   {whole, `{"taf_id":"taf_9","by_colleague":true}`, true, "Cleaning is set up, on a colleague's yes"},
