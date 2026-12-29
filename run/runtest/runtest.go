@@ -49,6 +49,10 @@ func Run(t *testing.T, newRuns func(t *testing.T, now func() time.Time) run.Runs
 		{"SweepLeavesWhatMovedOn", sweepLeavesWhatMovedOn},
 		{"SweepContinuesAResolvedPausedRun", sweepContinuesAResolvedPausedRun},
 		{"PausedRunsNeverHoldUpCrashRecovery", pausedRunsNeverHoldUpCrashRecovery},
+		{"TheSweepAsksForAnAnswerNobodyBrought", theSweepAsksForAnAnswerNobodyBrought},
+		{"TheSweepAsksKIFFForItsOwnAnswersAlone", theSweepAsksKIFFForItsOwnAnswersAlone},
+		{"AKIFFThatsDownIsAskedAFewTimesASweep", aKIFFThatsDownIsAskedAFewTimesASweep},
+		{"ARunPausedBeforeItWasAskedForIsAskedFor", aRunPausedBeforeItWasAskedForIsAskedFor},
 		{"AGiveUpNeverEndsAContinuedRun", aGiveUpNeverEndsAContinuedRun},
 		{"AContinuedRunThatCrashesIsSwept", aContinuedRunThatCrashesIsSwept},
 		{"AFinishedRunKeepsNoTurn", aFinishedRunKeepsNoTurn},
@@ -778,6 +782,182 @@ func pausedRunsNeverHoldUpCrashRecovery(t *testing.T, s run.Runs, c *clock) {
 	}
 	if due, _ := s.Due(ctx, c.now(), 10); len(due) != 0 {
 		t.Fatalf("a paused run in the crash queue: %v", ids(due))
+	}
+}
+
+// held is a call KIFF holds as exception for a day.
+func held(call, exception string, c *clock) run.Requirement {
+	return run.Requirement{CallID: call, Tool: "send_mail", Operation: "op_" + call, Exception: exception, Expires: c.now().Add(24 * time.Hour)}
+}
+
+func pausedOn(t *testing.T, s run.Runs, c *clock, reqs ...run.Requirement) run.Run {
+	t.Helper()
+	r, err := run.Save(ctx, s, claimed(t, s, c), c.now(), func(n *run.Run) error {
+		n.Status, n.Requirements, n.Paused = run.Paused, reqs, &run.Turn{}
+		return nil
+	})
+	check(t, err)
+	return r
+}
+
+// A person's answer whose alert never came: the sweep asks KIFF 5 minutes after the run paused, then after 10, 20 and 40
+// more, and then once an hour. With an answer recorded the run goes on, a minute later, and is asked about no more.
+func theSweepAsksForAnAnswerNobodyBrought(t *testing.T, s run.Runs, c *clock) {
+	r := pausedOn(t, s, c, held("c1", "exc_1", c))
+	began, answers := c.now(), map[string]string{}
+	var asked, continued []time.Duration
+	sw := run.Sweeper{Runs: s,
+		Answers: func(_ context.Context, got run.Run) (map[string]string, error) {
+			if got.ID != r.ID {
+				t.Errorf("asked about %s", got.ID)
+			}
+			asked = append(asked, c.now().Sub(began).Round(time.Minute))
+			return answers, nil
+		},
+		Continue: func(context.Context, string, string) error {
+			continued = append(continued, c.now().Sub(began).Round(time.Minute))
+			return nil
+		},
+	}
+	sweep := func(until time.Duration) {
+		t.Helper()
+		for c.now().Sub(began) < until {
+			c.add(time.Minute)
+			_, err := sw.Sweep(ctx, c.now().Add(time.Second), 10)
+			check(t, err)
+		}
+	}
+	sweep(4 * time.Hour)
+	want := []time.Duration{5, 16, 37, 78, 139, 200} // at the first sweep past each
+	for i := range want {
+		want[i] *= time.Minute
+	}
+	if !slices.Equal(asked, want) || len(continued) != 0 {
+		t.Fatalf("asked after %v, want %v; continued %v", asked, want, continued)
+	}
+	if got := get(t, s, r); got.Paused == nil || got.Requirements[0].Resolved(c.now()) {
+		t.Fatalf("a run nobody answered: %+v", got)
+	}
+	answers["exc_1"] = "approved"
+	sweep(4*time.Hour + 20*time.Minute)
+	if len(continued) != 0 {
+		t.Fatalf("continued before anybody asked: %v", continued)
+	}
+	sweep(4*time.Hour + 24*time.Minute)
+	if got := get(t, s, r); got.Requirements[0].Answer != "approved" || !got.Ask.IsZero() || got.Asks != 0 || got.Paused == nil {
+		t.Fatalf("once answered: %+v", got)
+	}
+	if len(continued) == 0 || continued[0] > 4*time.Hour+23*time.Minute {
+		t.Fatalf("continued after %v, want at the next look", continued)
+	}
+	n := len(asked)
+	sweep(9 * time.Hour)
+	if len(asked) != n || n != len(want)+1 {
+		t.Fatalf("asked %d times, and %d once it was answered", n, len(asked)-n)
+	}
+}
+
+// A run waits on several things at once. KIFF is asked while one of them is a held call's answer: not for a card, an event
+// or a hand-over alone, and no longer once the hold ran out, though the card beside it goes on waiting. What it says of the
+// held calls is recorded on them, on the second of two equal calls whose first was answered already too.
+func theSweepAsksKIFFForItsOwnAnswersAlone(t *testing.T, s run.Runs, c *clock) {
+	card := run.Requirement{CallID: "card", Tool: "show", Kind: run.KindCard, Expires: c.now().Add(run.CardWait)}
+	hand := run.Requirement{CallID: "hand", Tool: "browse_hand", Exception: run.HandException("h1")}
+	event := run.Requirement{CallID: "event", Tool: "call_out", Kind: run.KindEvent, Expires: c.now().Add(time.Hour)}
+	for _, q := range []run.Requirement{card, hand, event} {
+		if r := pausedOn(t, s, c, q); !r.Ask.IsZero() {
+			t.Fatalf("KIFF is asked for %s's answer", q.CallID)
+		}
+	}
+	ofOne, ofTwo := held("c1", "exc_1", c), held("c2", "exc_1", c)
+	ofOne.Answered, ofOne.Answer = c.now(), "approved"
+	left := pausedOn(t, s, c, ofOne, ofTwo, held("c3", "exc_3", c), hand)
+	short := held("c4", "exc_4", c)
+	short.Expires = c.now().Add(10 * time.Minute)
+	beside := pausedOn(t, s, c, short, card)
+	asked := map[string]int{}
+	sw := run.Sweeper{Runs: s, Answers: func(_ context.Context, r run.Run) (map[string]string, error) {
+		asked[r.ID]++
+		if r.ID == left.ID {
+			return map[string]string{"exc_1": "approved", run.HandException("h1"): "approved"}, nil
+		}
+		return nil, nil
+	}}
+	c.add(run.AskAfter + time.Second)
+	if n, err := sw.Sweep(ctx, c.now(), 10); err != nil || n != 1 || len(asked) != 2 {
+		t.Fatalf("swept %d, asked %v, err = %v", n, asked, err)
+	}
+	got := get(t, s, left)
+	if q := got.Requirements; q[1].Answer != "approved" || q[2].Answer != "" || q[3].Answer != "" || !q[0].Answered.Equal(ofOne.Answered) {
+		t.Fatalf("recorded %+v", q)
+	}
+	if got.Ask.IsZero() {
+		t.Fatal("the third call's answer is asked for no more")
+	}
+	c.add(30 * time.Minute)
+	for range 2 {
+		_, err := sw.Sweep(ctx, c.now(), 10)
+		check(t, err)
+	}
+	if got := get(t, s, beside); asked[beside.ID] != 1 || !got.Ask.IsZero() || got.Status != run.Paused {
+		t.Fatalf("its hold ran out, and it was asked about %d times: %+v", asked[beside.ID], got)
+	}
+	check(t, s.Delete(ctx, left.Tenant, left.ID))
+	if due, err := s.DueAsk(ctx, c.now().Add(24*time.Hour), 10); err != nil || len(due) != 0 {
+		t.Fatalf("still to be asked about: %v, %v", ids(due), err)
+	}
+}
+
+// With KIFF down, a sweep asks AskFailures times and leaves the rest for the next. It fails nothing, and a run that can go
+// on goes on.
+func aKIFFThatsDownIsAskedAFewTimesASweep(t *testing.T, s run.Runs, c *clock) {
+	for range run.AskFailures + 2 {
+		pausedOn(t, s, c, held("c1", run.NewID(), c))
+	}
+	answered := held("c9", "exc_9", c)
+	answered.Answered, answered.Answer = c.now(), "approved"
+	on := pausedOn(t, s, c, answered)
+	asked := map[string]int{}
+	var continued []string
+	sw := run.Sweeper{Runs: s,
+		Answers: func(_ context.Context, r run.Run) (map[string]string, error) {
+			asked[r.ID]++
+			return nil, errors.New("KIFF is down")
+		},
+		Continue: func(_ context.Context, _, id string) error { continued = append(continued, id); return nil },
+	}
+	c.add(run.AskAfter + time.Second)
+	if n, err := sw.Sweep(ctx, c.now(), 10); err != nil || n != 1 || len(asked) != run.AskFailures || !slices.Equal(continued, []string{on.ID}) {
+		t.Fatalf("swept %d, asked about %d, continued %v, err = %v", n, len(asked), continued, err)
+	}
+	if n, err := sw.Sweep(ctx, c.now(), 10); err != nil || n != 0 || len(asked) != run.AskFailures+2 {
+		t.Fatalf("the next sweep: %d, asked about %d, err = %v", n, len(asked), err)
+	}
+	for id, n := range asked {
+		if n != 1 {
+			t.Errorf("%s was asked about %d times", id, n)
+		}
+	}
+}
+
+// A run that paused under a version that kept no Ask gets one, whole as it was, and no other run does.
+func aRunPausedBeforeItWasAskedForIsAskedFor(t *testing.T, s run.Runs, c *clock) {
+	r := pausedOn(t, s, c, held("c1", "exc_1", c))
+	old := r
+	old.Ask, old.Version = time.Time{}, r.Version+1
+	check(t, s.Put(ctx, r, old))
+	pausedOn(t, s, c, run.Requirement{CallID: "card", Tool: "show", Kind: run.KindCard, Expires: c.now().Add(run.CardWait)})
+	c.add(time.Hour)
+	if due, err := s.DueAsk(ctx, c.now(), 10); err != nil || len(due) != 0 {
+		t.Fatalf("asked about already: %v, %v", ids(due), err)
+	}
+	for _, want := range []int{1, 0} {
+		if n, err := run.AskStanding(ctx, s, c.now()); err != nil || n != want {
+			t.Fatalf("given to %d, want %d; err = %v", n, want, err)
+		}
+	}
+	if got := get(t, s, r); !got.Ask.Equal(c.now().Add(run.AskAfter)) || got.Paused == nil || !got.Due().Equal(old.Due()) {
+		t.Fatalf("given: %+v", got)
 	}
 }
 

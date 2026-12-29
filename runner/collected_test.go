@@ -1074,3 +1074,42 @@ func TestAnotherCallOfTheTurnWaitsForItsOwnAnswer(t *testing.T) {
 		t.Fatalf("ended as %s with %+v done, want both notebooks' one and the other", got.Status, got.Done)
 	}
 }
+
+// A yes whose alert never came, or reached the first of two equal calls alone: nobody continues the run, and the sweep asks
+// KIFF for it. The run goes on to its end, and what was approved is sent once.
+func TestAYesNobodyBroughtIsAskedForAndTheRunEnds(t *testing.T) {
+	for _, half := range []bool{false, true} {
+		t.Run(fmt.Sprintf("its first call answered: %v", half), func(t *testing.T) {
+			f := newFixture(t, twice("move_mails", false), say("Waiting."), say("Done."))
+			g := &mailbox{meets: []string{"hold", "hold", ""}, answer: moved, expires: f.clock.now().Add(24 * time.Hour).UTC().Format(time.RFC3339)}
+			fresh := g.connected(f)
+			r := f.start(server.Start{Input: "tidy up"})
+			f.goes(r.ID)
+			if half {
+				if _, err := run.Change(ctx, f.runs, f.get(r.ID), f.clock.now(), func(n *run.Run) error {
+					n.Requirements[0].Answered, n.Requirements[0].Answer = f.clock.now(), "approved"
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sw := sweeper(f, fresh)
+			sw.Answers = func(context.Context, run.Run) (map[string]string, error) {
+				return map[string]string{"exc_1": "approved"}, nil
+			}
+			for range 8 {
+				f.clock.add(time.Minute)
+				if _, err := sw.Sweep(ctx, f.clock.now(), 10); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := f.get(r.ID)
+			if got.Status != run.Completed || got.Output != "Done." || len(got.Done) != 1 {
+				t.Fatalf("ended as %s, %q, with %+v done", got.Status, got.Output, got.Done)
+			}
+			if n := g.collected("1"); n != 1 {
+				t.Errorf("collected %d times: %q", n, g.came)
+			}
+		})
+	}
+}

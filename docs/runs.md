@@ -1309,6 +1309,19 @@ minutes, up to an hour (`retries`, `retry`). A day after it resolved
 (`run.PausedGiveUp`), the sweep claims it, ends its recording and marks it
 ERROR.
 
+Last, and read apart too (`Runs.DueAsk`), PAUSED runs that still wait for a held
+call's answer: the alert that brings it can be lost, and a hold may last days.
+The sweep asks KIFF `run.AskAfter` (5 min) after the pause, then after 10, 20
+and 40 minutes more, and then once an hour (`ask`, `asks`), with the agent's own
+key, as a continue does. An answer is recorded as its alert would have recorded
+it, on every call that waits on that question, and the run goes on at the next
+look; "run answered with no alert" is logged. Once KIFF gives no answer three
+times in a sweep (`run.AskFailures`), the rest wait for the next one. A card's,
+an event's or a hand-over's answer is never asked for here. `run.Change` sets
+`ask` whenever a run is stored paused on a held call, and takes it away once
+none is left. A run that paused under a version that knew no `ask` gets one at
+a new copy's first sweep (`run.AskStanding`).
+
 ## Listing
 
 ```go
@@ -1372,6 +1385,7 @@ One table, `pk`/`sk`, TTL on `ttl`, on-demand. Key parts are length-prefixed
 | `PT\|tenant` | `created\|tenant\|id` | a tenant's PAUSED runs (`ListTenantPaused`), kept with `PA` in the same writes |
 | `W` | `due\|tenant\|id` | RUNNING and PENDING runs the sweep must look at |
 | `WP` | `due\|tenant\|id` | PAUSED runs the sweep must look at |
+| `WK` | `ask\|tenant\|id` | PAUSED runs the sweep asks KIFF about |
 | `DF\|tenant` | `id` | a file a run delivered (`files.File`), TTL a week past its expiry |
 | `DFD` | `expires\|tenant\|id` | delivered files the sweep removes |
 | `EX\|tenant` | `id` | a person's data export (`exports.Export`), TTL a week past its expiry |

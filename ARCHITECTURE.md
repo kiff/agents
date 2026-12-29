@@ -114,8 +114,10 @@ COMPLETED, ERROR and CANCELLED are final.
   drop them before the run ends: continuing never depends on what was kept.
 - **A hold that nobody answers expires** in KIFF: after the Card's hold expiry
   (10 minutes by default, 7 days at most), and expiry means refused; a held
-  call never runs on silence. Each requirement records that expiry. Once it
-  has passed with no answer recorded, the sweep asks KIFF for the call's
+  call never runs on silence. Each requirement records that expiry. Until then
+  the sweep asks KIFF for the answer some minutes after the pause, and ever more
+  seldom (`run.Run.Ask`), so an alert that's lost costs minutes and not the
+  hold. Once it has passed with no answer recorded, the sweep asks KIFF for the call's
   outcome by its operation ID, as any continue does, and continues the run
   with it: refused if the hold expired, or the owner's answer if it came in
   time and its alert was late or lost. Retention starts again once the run
