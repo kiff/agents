@@ -441,6 +441,18 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   the run keeps the whole count (`run.Run.Tally`, the API's `tally`). It's
   never recorded as an event: the `Called` lines are the record, and the count is what
   they add up to (`TestARunsActsAreCountedAfterTheirResults`).
+- **What a run has read goes once it was told, never before.** A run carries up to four looks' worth of what its tools
+  answered (`agent.ClearAfter`, 128 KB), so a list or a mailbox of a few looks is whole before the model when it
+  answers. Past that, a line after the newest results (`agent.ClearNotice`) says that all of it goes with the next call,
+  and to write down as text, beside that call, what the job still needs of it. With that call, everything the line named
+  is replaced by one line each (`agent.ClearedNote`), all at once, since each clearing breaks the prompt cache once.
+  - What the model writes then stays, also where the provider gives it back as a progress note (`thinking: "updates"`):
+    a provider drops each thinking block after a changed result, so the note is kept as text. It's recorded as a note
+    before calls (`before_calls`) and never streamed; an answer in that turn is sent whole once the turn ends.
+  - A turn that can't read on (the end of a list its owner stopped, the turn or the cost limit) has nothing cleared that
+    it wasn't told of.
+  - The answer to a card is never cleared, nor counted. (`TestAListOfThreeLooksIsWholeAtItsAnswer`,
+    `TestNothingReadIsClearedUntold`)
 - **What a continued run is told of its record:** after its calls' results, a note
   (`agent.RecordNote`) says to report what was done from the record, and that
   the look-ups before a hold were made before the owner answered. A run that

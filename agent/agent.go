@@ -1340,7 +1340,9 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 			reworded++
 			out.Text = ""
 		}
-		a.shown(out.Text, emit)
+		if noted := toldToNote(msgs[:len(msgs)-1]); !noted || len(calls) == 0 {
+			a.shown(out.Text, noted, emit)
+		}
 		if err := a.say(rec, out.Text, len(calls) == 0 && unsaid == ""); err != nil {
 			return out, msgs, err
 		}
@@ -1500,7 +1502,10 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 			blocks = append(slices.Clone(blocks), model.Block{Kind: model.Text, Text: RewordNote + unsaid})
 		}
 		msgs = append(msgs, model.Message{Role: model.User, Blocks: blocks})
-		msgs = clearRead(msgs, ClearAfter, func(name string) bool { return shows(byName[name]) })
+		msgs = clearRead(msgs, ClearAfter, func(name string) bool { return shows(byName[name]) }, !stopReading)
+		if a.Thinking == model.ThinkingUpdates {
+			msgs = keepNotes(msgs)
+		}
 		if stopReading {
 			out.Stop = Answered
 			return a.closeAtCap(ctx, rec, msgs, specs, out, emit, LoopEndNudge)
@@ -1516,27 +1521,38 @@ func attended(ctx context.Context) bool {
 	return ok && q.Kind == run.ByMember
 }
 
-// ClearAfter is how many bytes of tool results the model has already read
-// a run carries before they're cleared, all at once: a cleared result's
-// place changes what the model was sent, so each clearing breaks the
-// prompt cache once, never on every turn.
-const ClearAfter = 48 << 10
+// ClearAfter is how many bytes of tool results a run carries before the model
+// is told that they go (ClearNotice): four looks as long as a look may be, so
+// that a list of a few looks is held whole. With its next call they're cleared,
+// all at once: a cleared result's place changes what the model was sent, so
+// each clearing breaks the prompt cache once, never on every turn. What it
+// costs hardly moves with the figure: what's carried is read from the cache at
+// a small part of the price, and each clearing writes the rest to it again.
+const ClearAfter = 4 * DefaultMaxToolResult
 
-// clearRead is msgs with every tool result the model has already read (all
-// but the last message's) replaced by a one-line note, once those pass
-// after bytes. The last message's results are new: the next turn reads
-// them whole. A result of a tool keep names is never cleared, nor counted:
-// the owner's answer to a card (the show tool's result) is their decision,
-// small, and nothing the agent wrote since restates it (Eval 42141761407:
-// Coach lost the owner's "modo: test" to a clearing, then told them they
-// never chose it).
-func clearRead(msgs []model.Message, after int, keep func(tool string) bool) []model.Message {
-	if len(msgs) < 2 {
+// ClearNotice tells the model, after the results that pass ClearAfter, that
+// what it has read so far goes with its next call: how many KB that is. A list
+// longer than one look is still being read then, and what the model only
+// thought goes too (a thinking block after a cleared result is dropped), so a
+// run that wasn't told began the list again, to its end.
+const ClearNotice = clearNotice + " (%d KB) is cleared, and what you only thought of it goes too. If the job still needs any of it, write that down as text in the message that makes the call: each record's own ids, names, dates and figures, as they stand. It's a note to yourself, and nobody else reads it. If nothing is left to read, answer from what you have.]"
+
+const clearNotice = "[tafs: once you call another tool, every tool result you have read so far"
+
+// clearRead is msgs with the tool results that the model was told of
+// (ClearNotice) replaced by a one-line note, now that it has made its next
+// call; and, with tell, told of those that go next, once what stands passes
+// after bytes. So nothing goes that the model wasn't told of a turn before. A
+// result of a tool keep names is never cleared, nor counted: the owner's
+// answer to a card (the show tool's result) is their decision, small, and
+// nothing the agent wrote since restates it (Eval 42141761407: Coach lost the
+// owner's "modo: test" to a clearing, then told them they never chose it).
+func clearRead(msgs []model.Message, after int, keep func(tool string) bool, tell bool) []model.Message {
+	if len(msgs) == 0 {
 		return msgs
 	}
-	read := msgs[:len(msgs)-1]
 	tools := map[string]string{} // call id → tool
-	for _, m := range read {
+	for _, m := range msgs {
 		for _, b := range m.Blocks {
 			if b.Kind == model.ToolUse {
 				tools[b.CallID] = b.Tool
@@ -1546,38 +1562,71 @@ func clearRead(msgs []model.Message, after int, keep func(tool string) bool) []m
 	clearable := func(b model.Block) bool {
 		return b.Kind == model.ToolResult && !cleared(b.Result) && (keep == nil || !keep(tools[b.CallID]))
 	}
-	size := 0
-	for _, m := range read {
-		for _, b := range m.Blocks {
-			if clearable(b) {
+	newest := len(msgs) - 1
+	told := -1 // the message whose results, and all before, the model was told of
+	for i := range msgs[:newest] {
+		if toldToNote(msgs[:i+1]) {
+			told = i
+		}
+	}
+	out, size := slices.Clone(msgs), 0
+	for i, m := range out {
+		blocks := m.Blocks
+		for j, b := range m.Blocks {
+			switch {
+			case !clearable(b):
+			case i <= told:
+				if &blocks[0] == &m.Blocks[0] {
+					blocks = slices.Clone(m.Blocks)
+				}
+				blocks[j].Result = fmt.Sprintf(ClearedNote, tools[b.CallID], (len(b.Result)+1023)>>10)
+				// Its images go with its text, in the same clearing: one cache break, not two.
+				blocks[j].Images, blocks[j].Files = nil, nil
+			default:
 				size += len(b.Result)
 				for _, f := range b.Files {
 					size += 4 * attach.Tokens(f.MediaType, f.Bytes) // as so much text
 				}
 			}
 		}
-	}
-	if size <= after {
-		return msgs
-	}
-	out := slices.Clone(msgs)
-	for i := range out[:len(out)-1] {
-		blocks := slices.Clone(out[i].Blocks)
-		for j, b := range blocks {
-			if clearable(b) {
-				blocks[j].Result = fmt.Sprintf(ClearedNote, tools[b.CallID], (len(b.Result)+1023)>>10)
-				// Its images go with its text, in the same clearing: one cache break, not two.
-				blocks[j].Images, blocks[j].Files = nil, nil
-			}
-		}
 		out[i].Blocks = blocks
+	}
+	if tell && size > after {
+		out[newest].Blocks = append(slices.Clone(out[newest].Blocks), model.Block{Kind: model.Text, Text: fmt.Sprintf(ClearNotice, (size+1023)>>10)})
 	}
 	return out
 }
 
+// keepNotes is msgs with each progress note that the model wrote after a
+// cleared result as plain text. Under model.ThinkingUpdates what it writes
+// beside a call may come back as such a note, in a thinking block, and the
+// provider drops every thinking block after a changed result: what it was told
+// to write down (ClearNotice) would go with what it was written for.
+func keepNotes(msgs []model.Message) []model.Message {
+	out, after := slices.Clone(msgs), false
+	for i, m := range out {
+		for j, b := range m.Blocks {
+			after = after || b.Kind == model.ToolResult && cleared(b.Result)
+			if after && b.Kind == model.Thinking && strings.TrimSpace(b.Text) != "" {
+				out[i].Blocks = slices.Clone(out[i].Blocks)
+				out[i].Blocks[j] = model.Block{Kind: model.Text, Text: b.Text}
+			}
+		}
+	}
+	return out
+}
+
+// toldToNote reports whether the model's turn answers a ClearNotice: words it
+// writes beside a call are then its own notes, and nobody waits for them.
+func toldToNote(msgs []model.Message) bool {
+	return len(msgs) > 0 && slices.ContainsFunc(msgs[len(msgs)-1].Blocks, func(b model.Block) bool {
+		return b.Kind == model.Text && strings.HasPrefix(b.Text, clearNotice)
+	})
+}
+
 // ClearedNote stands for a tool result the model has read, once cleared:
 // the tool and its size in KB.
-const ClearedNote = "[cleared: the %s result (%d KB) you read earlier in this task. What you need from it is in what you wrote since; call the tool again if you need more.]"
+const ClearedNote = "[cleared: the %s result (%d KB) you read earlier in this task. What you need from it is in what you wrote with the call after it; call the tool again if you need more.]"
 
 // cleared reports whether a result is already the note.
 func cleared(result string) bool { return strings.HasPrefix(result, "[cleared: ") }
@@ -1681,7 +1730,7 @@ func (a Agent) pause(ctx context.Context, rec *session.Recording, msgs []model.M
 		return out, msgs, err
 	}
 	out.Text = said
-	a.shown(out.Text, emit)
+	a.shown(out.Text, toldToNote(asked), emit)
 	return out, msgs, a.say(rec, out.Text, true)
 }
 
@@ -1899,7 +1948,7 @@ func (a Agent) closeAtCap(ctx context.Context, rec *session.Recording, msgs []mo
 		return out, msgs, err
 	}
 	out.Text = said
-	a.shown(out.Text, emit)
+	a.shown(out.Text, toldToNote(asked), emit)
 	return out, msgs, a.say(rec, out.Text, true)
 }
 
@@ -1975,7 +2024,7 @@ func (a Agent) turn(ctx context.Context, rec *session.Recording, msgs []model.Me
 		}, Source: out.Source, Price: a.Price}
 	began := time.Now()
 	deltas := func(s string) { emit(Event{Kind: TextDelta, Text: s}) }
-	if len(a.Wording) > 0 {
+	if len(a.Wording) > 0 || toldToNote(msgs) {
 		// Held: the turn's text is shown whole once it's checked (shown).
 		deltas = func(string) {}
 	}
@@ -2107,10 +2156,11 @@ func (a Agent) worded(rec *session.Recording, text string, done map[string]bool,
 	return why, text, nil
 }
 
-// shown streams text the turn held back (Wording): whole, once checked.
-// Without rules it streamed as it came, and nothing more is sent.
-func (a Agent) shown(text string, emit func(Event)) {
-	if len(a.Wording) > 0 && text != "" {
+// shown streams text the turn held back (Wording, or held: a turn that may be
+// the model's notes, toldToNote): whole, once checked. Otherwise it streamed as
+// it came, and nothing more is sent.
+func (a Agent) shown(text string, held bool, emit func(Event)) {
+	if (len(a.Wording) > 0 || held) && text != "" {
 		emit(Event{Kind: TextDelta, Text: text})
 	}
 }

@@ -25,9 +25,10 @@ func TestALongToolResultIsCutAndSaysSo(t *testing.T) {
 	}
 }
 
-// Results the model has read are cleared all at once, past the threshold,
-// never the newest; under it, nothing changes, so the cache holds.
-func TestReadResultsAreClearedTogether(t *testing.T) {
+// What a run has read is cleared all at once, with the call after the model was
+// told of it: never before, never the newest. Under the threshold nothing
+// changes, so the cache holds.
+func TestReadResultsAreClearedTogetherOnceTold(t *testing.T) {
 	big := strings.Repeat("x", 30<<10)
 	use := func(id, tool string) model.Message {
 		return model.Message{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: id, Tool: tool}}}
@@ -35,25 +36,34 @@ func TestReadResultsAreClearedTogether(t *testing.T) {
 	result := func(id, text string) model.Message {
 		return model.Message{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: id, Result: text}}}
 	}
-	msgs := []model.Message{use("a", "list_charges"), result("a", big), use("b", "list_charges"), result("b", big)}
-	if got := clearRead(msgs, 48<<10, nil); got[1].Blocks[0].Result != big || got[3].Blocks[0].Result != big {
-		t.Fatal("cleared under the threshold: only one read result is 30 KB")
+	msgs := []model.Message{use("a", "list_charges"), result("a", big)}
+	if got := clearRead(msgs, 48<<10, nil, true); got[1].Blocks[0].Result != big || len(got[1].Blocks) != 1 {
+		t.Fatal("cleared, or told, under the threshold: only 30 KB is read")
 	}
-	msgs = append(msgs, use("c", "get_charge"), result("c", "ch_1"))
-	got := clearRead(msgs, 48<<10, nil)
+	msgs = append(msgs, use("b", "list_charges"), result("b", big))
+	told := clearRead(msgs, 48<<10, nil, true)
+	if told[1].Blocks[0].Result != big || told[3].Blocks[0].Result != big {
+		t.Fatal("cleared before the model was told")
+	}
+	if want := fmt.Sprintf(ClearNotice, 60); len(told[3].Blocks) != 2 || told[3].Blocks[1].Text != want {
+		t.Fatalf("the model wasn't told: %d blocks", len(told[3].Blocks))
+	}
+	if len(msgs[3].Blocks) != 1 {
+		t.Fatal("telling changed the caller's messages")
+	}
+	// A turn that reads nothing more isn't told: what it read stands for its answer.
+	if got := clearRead(msgs, 48<<10, nil, false); len(got[3].Blocks) != 1 || got[1].Blocks[0].Result != big {
+		t.Fatal("told, or cleared, before a closing turn")
+	}
+	got := clearRead(append(told, use("c", "get_charge"), result("c", "ch_1")), 48<<10, nil, true)
 	if want := fmt.Sprintf(ClearedNote, "list_charges", 30); got[1].Blocks[0].Result != want || got[3].Blocks[0].Result != want {
-		t.Fatalf("read results = %q, %q; want both cleared", got[1].Blocks[0].Result, got[3].Blocks[0].Result)
+		t.Fatalf("read results = %.80q, %.80q; want both cleared", got[1].Blocks[0].Result, got[3].Blocks[0].Result)
 	}
-	if got[5].Blocks[0].Result != "ch_1" {
-		t.Fatal("the newest result was cleared before the model read it")
+	if got[5].Blocks[0].Result != "ch_1" || len(got[5].Blocks) != 1 {
+		t.Fatal("the newest result was cleared, or told of, before the model read it")
 	}
-	if msgs[1].Blocks[0].Result != big {
+	if msgs[1].Blocks[0].Result != big || told[1].Blocks[0].Result != big {
 		t.Fatal("clearing changed the caller's messages")
-	}
-	// Once cleared, the notes don't count: nothing is cleared again until
-	// more is read.
-	if again := clearRead(got, 48<<10, nil); again[5].Blocks[0].Result != "ch_1" {
-		t.Fatal("cleared again with nothing new read")
 	}
 }
 
@@ -99,11 +109,11 @@ func TestAToolsImagesComeAndGoWithItsResult(t *testing.T) {
 	big := strings.Repeat("x", 49<<10)
 	msgs := []model.Message{
 		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c1", Tool: "app_look"}}},
-		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Result: big, Images: img}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Result: big, Images: img}, {Kind: model.Text, Text: fmt.Sprintf(ClearNotice, 49)}}},
 		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c2", Tool: "app_look"}}},
 		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c2", Result: "new", Images: img}}},
 	}
-	got := clearRead(msgs, 48<<10, nil)
+	got := clearRead(msgs, 48<<10, nil, true)
 	if got[1].Blocks[0].Images != nil || !cleared(got[1].Blocks[0].Result) {
 		t.Fatalf("a cleared result kept its images: %+v", got[1].Blocks[0])
 	}
@@ -126,12 +136,12 @@ func TestAnOwnersAnswerIsNeverCleared(t *testing.T) {
 		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "q1", Tool: "show"}}},
 		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "q1", Result: answer}}},
 		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c1", Tool: "planque"}}},
-		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Result: big}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Result: big}, {Kind: model.Text, Text: fmt.Sprintf(ClearNotice, 49)}}},
 		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c2", Tool: "planque"}}},
 		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c2", Result: "new"}}},
 	}
 	keep := func(name string) bool { return name == "show" }
-	got := clearRead(msgs, 48<<10, keep)
+	got := clearRead(msgs, 48<<10, keep, true)
 	if got[1].Blocks[0].Result != answer {
 		t.Fatalf("the owner's answer was cleared: %q", got[1].Blocks[0].Result)
 	}
@@ -141,7 +151,7 @@ func TestAnOwnersAnswerIsNeverCleared(t *testing.T) {
 	// A kept result never counts toward the clearing: a large answer alone clears nothing.
 	long := strings.Repeat("y", 49<<10)
 	only := []model.Message{msgs[0], {Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "q1", Result: long}}}, msgs[4], msgs[5]}
-	if again := clearRead(only, 48<<10, keep); again[1].Blocks[0].Result != long {
+	if again := clearRead(only, 48<<10, keep, true); again[1].Blocks[0].Result != long {
 		t.Fatal("a kept result was cleared, or counted toward a clearing")
 	}
 	// The show tool is the one kept: it puts components in the owner's chat.
