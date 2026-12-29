@@ -96,7 +96,8 @@ func (t *Tool) grantsOf(ctx context.Context, agent string) (grants []tool.GrantT
 }
 
 // everyAction is each tool of the taf's connections, by KIFF's name and by the one its notice has for it: as said names it, else
-// planque's own without the suffix that tells one connection's tools from another's.
+// planque's own without the suffix that tells one connection's tools from another's. A look of the agent's own is among them only
+// where said names it.
 func everyAction(said []rule, grants []tool.GrantTools) []action {
 	out, _ := actionsFor(said, grants)
 	for _, g := range grants {
@@ -104,7 +105,7 @@ func everyAction(said []rule, grants []tool.GrantTools) []action {
 			continue
 		}
 		for _, tl := range g.Tools {
-			if !slices.ContainsFunc(out, func(a action) bool { return a.Action == tl.Name }) {
+			if !tl.Look && !slices.ContainsFunc(out, func(a action) bool { return a.Action == tl.Name }) {
 				out = append(out, action{Tool: jobName(tl.Name, g.ID), On: g.Title, Action: tl.Name})
 			}
 		}

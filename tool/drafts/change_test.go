@@ -217,6 +217,21 @@ func TestKIFFIsToldEveryToolOfTheTaf(t *testing.T) {
 	}
 }
 
+// A change is told of a tool that the agent looks with too where it names that tool, and of no other look: that one isn't the taf's.
+func TestAChangeIsToldOfALookItNamesAlone(t *testing.T) {
+	grants := lists{all: append([]tool.GrantTools{{ID: "grt_Z9zzz", Vendor: "Mail", Title: "Mail", Status: "connected",
+		Tools: []tool.GrantTool{{Tool: "list_messages", Name: "list_messages_z9zz", Look: true}, {Tool: "list_folders", Name: "list_folders_z9zz", Look: true}}}}, stripe.all...)}
+	for away, told := range map[string]bool{"list_messages": true, "read_charge": false} {
+		tl, sent := kiffSays(t, grants, 200, `{"rules":[],"from":"before","stays":[]}`)
+		if _, err := tl.Preview(context.Background(), json.RawMessage(`{"agent":"refunds","away":[{"tool":"`+away+`"}]}`), false); err != nil {
+			t.Fatal(err)
+		}
+		if got := string((*sent)[0]["actions"]); strings.Contains(got, "list_messages") != told || strings.Contains(got, "list_folders") || !strings.Contains(got, "refund_charge") {
+			t.Errorf("%s: KIFF was told of %s", away, got)
+		}
+	}
+}
+
 // A page tool that asks because its owner signed it so is no slip of the agent's beside a purchase that a change lets run.
 func TestWhatStaysNeedsNoWordsOfTheirs(t *testing.T) {
 	const buys = `{"tool":"browse_pay","each_call":"runs","purchase":{"currency":"EUR","categories":["book_stores"]},"limits":[{"of":"sum(total)","most":3000,"currency":"EUR","window":"each","past":"asks"}]}`

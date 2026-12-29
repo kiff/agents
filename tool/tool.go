@@ -33,7 +33,8 @@ type GrantTools struct {
 	ID     string
 	Vendor string
 	Status string
-	Names  []string
+	// Names are the taf's own tools. A setup agent's own look isn't among them: see GrantTool.Look.
+	Names []string
 	// Title is the connection by the name its owner knows it by ("Gmail · Demo Shop"), and Tools each of its tools by both of
 	// its names: planque's own, which a rule may say, and KIFF's (Names).
 	Title string
@@ -44,7 +45,12 @@ type GrantTools struct {
 }
 
 // GrantTool is one tool of a grant: planque's name for it, and KIFF's.
-type GrantTool struct{ Tool, Name string }
+type GrantTool struct {
+	Tool, Name string
+	// Look says the setup agent looks with it too (planque's setup_reads). It doesn't say that the taf hasn't got it: a job that
+	// does one read is that read, and the agent may have looked with it first. It's the taf's where a rule or a Card names it.
+	Look bool
+}
 
 // Access is what a tool can change.
 type Access int
@@ -161,6 +167,9 @@ type Result struct {
 	// CodeCoachRequest.
 	Code  string `json:"code,omitempty"`
 	State string `json:"state,omitempty"`
+	// Refused is why an own tool refused the call, in codes of ours for the log alone (runner.Execute): nobody reads them in the
+	// chat, and they hold nothing of the call's.
+	Refused []string `json:"-"`
 	// NotMade is KIFF's code for a call it didn't make because nobody waits
 	// for its answer (NotMadeAsksFirst, NotMadeCountSpent): set only on a call
 	// marked so (run.WithNobodyWaiting), which no model makes.

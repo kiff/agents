@@ -1235,7 +1235,7 @@ func TestAgentHoldsAnyGrant(t *testing.T) {
 }
 
 // AgentGrantTools reads each of an agent's connections as planque lists it: its id and its app, which an approval names,
-// its state, and its tools, with the setup agent's own reads left out.
+// its state, and its tools. One that the setup agent looks with is marked, and never among the taf's own by itself.
 func TestAgentGrantToolsReadsEachConnection(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"grants":[{"id":"g1","vendor":"Google Drive","title":"Google Drive · Demo Shop","account":"","status":"connected","tools":[{"name":"find_file_k3f9","tool":"find_file"},{"name":"about","setup_reads":true}]},` +
@@ -1243,7 +1243,7 @@ func TestAgentGrantToolsReadsEachConnection(t *testing.T) {
 	}))
 	defer srv.Close()
 	got, err := planque.New(srv.URL, "t1", "kiff_key_setup", nil).AgentGrantTools(context.Background(), "receipts-x")
-	want := []tool.GrantTools{{ID: "g1", Vendor: "Google Drive", Status: "connected", Names: []string{"find_file_k3f9"}, Title: "Google Drive · Demo Shop", Tools: []tool.GrantTool{{Tool: "find_file", Name: "find_file_k3f9"}}},
+	want := []tool.GrantTools{{ID: "g1", Vendor: "Google Drive", Status: "connected", Names: []string{"find_file_k3f9"}, Title: "Google Drive · Demo Shop", Tools: []tool.GrantTool{{Tool: "find_file", Name: "find_file_k3f9"}, {Name: "about", Look: true}}},
 		{ID: "g2", Vendor: "Google Sheets", Status: "pending", Names: []string{"add_row"}, Title: "Google Sheets", Tools: []tool.GrantTool{{Name: "add_row"}},
 			Connection: json.RawMessage(`{"grant":"g2","tools":["add_row"]}`)}}
 	if err != nil || !reflect.DeepEqual(got, want) {
