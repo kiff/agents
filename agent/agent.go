@@ -228,6 +228,10 @@ type Agent struct {
 	// resolved is the outcome of each held call Continue carries the run on
 	// with, by call id.
 	resolved map[string]string
+	// read and readMore are what the run read before Continue that its messages
+	// no longer hold (run.Turn.Read, ReadMore): empty for a fresh run.
+	read     []model.Block
+	readMore bool
 }
 
 // clock is a.Now, or the system clock.
@@ -760,6 +764,7 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 		return base, msgs, err
 	}
 	a.resumed = true
+	a.read, a.readMore = r.Paused.Read, r.Paused.ReadMore
 	a.resolved = make(map[string]string, len(held))
 	for _, h := range held {
 		a.resolved[h.CallID] = outcome(h, requirementAnswer(r, h.CallID))
@@ -1373,7 +1378,8 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 		var acting *run.Turn
 		store := func([]*ToolResultBody) error { return nil }
 		if a.Checkpoint != nil && slices.ContainsFunc(calls, func(c model.Block) bool { return acts(byName[c.Tool], c.Input) }) {
-			acting = &run.Turn{Reply: turn.Reply, Inputs: turn.Inputs, Before: before(msgs, a.history), Preface: slices.Clone(a.Preface), Tally: out.tally}
+			acting = &run.Turn{Reply: turn.Reply, Inputs: turn.Inputs, Tally: out.tally}
+			a.keepEarlier(acting, msgs)
 			store = func(aside []*ToolResultBody) error {
 				acting.Results, acting.Kept = nil, slices.Clone(out.kept)
 				for _, r := range aside {
@@ -1579,6 +1585,7 @@ func clearRead(msgs []model.Message, after int, keep func(tool string) bool, tel
 				if &blocks[0] == &m.Blocks[0] {
 					blocks = slices.Clone(m.Blocks)
 				}
+				blocks[j].Read = b.Result
 				blocks[j].Result = fmt.Sprintf(ClearedNote, tools[b.CallID], (len(b.Result)+1023)>>10)
 				// Its images go with its text, in the same clearing: one cache break, not two.
 				blocks[j].Images, blocks[j].Files = nil, nil
@@ -1690,8 +1697,7 @@ func (a Agent) steer(ctx context.Context, rec *session.Recording, msgs *[]model.
 // tools but forbidden to call them: none where a service answers all of it.
 func (a Agent) pause(ctx context.Context, rec *session.Recording, msgs []model.Message, out Outcome, turn run.Turn, results []ToolResultBody, count string, specs []model.ToolSpec, emit func(Event)) (Outcome, []model.Message, error) {
 	turn.Results = nil
-	turn.Before = before(msgs, a.history)
-	turn.Preface = slices.Clone(a.Preface)
+	a.keepEarlier(&turn, msgs)
 	blocks, cards, waits := a.waitsOn(&turn, results, &out)
 	out.Stop, out.Turn = Paused, &turn
 	if count != "" {
@@ -1822,6 +1828,56 @@ func before(msgs []model.Message, start int) []model.Message {
 		out = out[min(2, len(out)):]
 	}
 	return pairedServer(out)
+}
+
+// keepEarlier puts in turn what the run was before it, msgs its conversation up
+// to and including the turn's reply: its start, its turns, and what it read
+// that they don't hold.
+func (a Agent) keepEarlier(turn *run.Turn, msgs []model.Message) {
+	turn.Preface, turn.Before = slices.Clone(a.Preface), before(msgs, a.history)
+	turn.Read, turn.ReadMore = a.readApart(msgs, turn.Before)
+}
+
+// ReadBytes is the most a paused run keeps, as JSON, of the results it read
+// that its messages no longer hold (run.Turn.Read), so a turn stays under what
+// a store keeps. A run that read more keeps none, and says so (ReadMore).
+const ReadBytes = 1 << 20
+
+// readApart is what the run read that kept, its earlier turns as they're
+// stored, doesn't hold as it was read, and whether that's more than a turn
+// keeps. Nothing for a run with no browser's tool: no value of its calls is
+// told by where it came from.
+func (a Agent) readApart(msgs, kept []model.Message) ([]model.Block, bool) {
+	if !slices.ContainsFunc(a.Tools, func(t tool.Tool) bool { return browserRead(t, t.Spec().Name) }) {
+		return nil, false
+	}
+	if a.readMore {
+		return nil, true
+	}
+	has := map[string]string{} // call id → its result as stored
+	for _, m := range kept {
+		for _, b := range m.Blocks {
+			if b.Kind == model.ToolResult {
+				has[b.CallID] = b.Result
+			}
+		}
+	}
+	apart, had := slices.Clone(a.read), map[string]bool{}
+	for _, b := range apart {
+		had[b.CallID] = true
+	}
+	called := calledIn(msgs)
+	for _, m := range msgs[a.history:] {
+		for _, b := range m.Blocks {
+			if text := wasRead(b); b.Kind == model.ToolResult && text != "" && text != has[b.CallID] && !had[b.CallID] {
+				apart = append(apart, model.Block{Kind: model.ToolResult, CallID: b.CallID, Tool: called[b.CallID], Result: text, ReadSession: b.ReadSession})
+			}
+		}
+	}
+	if len(apart) > 0 && jsonSize([]model.Message{{Blocks: apart}}) > ReadBytes {
+		return nil, true
+	}
+	return apart, false
 }
 
 // pairedServer is msgs with every server block whose other half isn't in
@@ -2192,7 +2248,8 @@ func (a Agent) asSent(byName map[string]tool.Tool, calls []model.Block, msgs []m
 			if a.Said != nil {
 				said = a.Said()
 			}
-			fills, queries = recordsIn(msgs, byName)
+			fills, queries = recordsIn(append([]model.Message{{Role: model.User, Blocks: a.read}}, msgs...), byName)
+			fills.over, queries.over = fills.over || a.readMore, queries.over || a.readMore
 			looked = true
 		}
 		calls[i].Input = withoutProvenanceArg(calls[i].Input)

@@ -113,11 +113,16 @@ type Block struct {
 	Kind BlockKind `json:"kind"`
 	Text string    `json:"text,omitempty"`
 	Theirs
-	CallID  string          `json:"call_id,omitempty"`
-	Tool    string          `json:"tool,omitempty"`
-	Input   json.RawMessage `json:"input,omitempty"`
-	Result  string          `json:"result,omitempty"`
-	IsError bool            `json:"is_error,omitempty"`
+	CallID string          `json:"call_id,omitempty"`
+	Tool   string          `json:"tool,omitempty"`
+	Input  json.RawMessage `json:"input,omitempty"`
+	Result string          `json:"result,omitempty"`
+	// Read belongs to a ToolResult block whose Result was cleared: the text it
+	// had, which the run goes on knowing as read (agent.recordsIn). It's never
+	// sent to a provider, nor kept in a stored message: a run that pauses keeps
+	// it apart (run.Turn.Read).
+	Read    string `json:"-"`
+	IsError bool   `json:"is_error,omitempty"`
 	// State belongs to a ToolResult block: "refused" when KIFF's gateway
 	// refused the call outside the Card; "held", "awaiting" or "waiting" when
 	// it waits inside the agent for the owner or a time; "kept" when the run

@@ -760,6 +760,15 @@ type Turn struct {
 	// (kiff/tafs, the 755 device test). Empty for a run that paused in its
 	// first turn.
 	Before []model.Message `json:"before,omitempty"`
+	// Read are the results the run read that Before doesn't hold as they were
+	// read (cleared since, cut, or of a turn left out), each with its Tool: a
+	// value from one, typed into a page after the pause, is still known as the
+	// records' (agent.recordsIn). The model isn't sent them. Only a run with a
+	// browser's tool keeps any, and they go with the turn once the run ends.
+	Read []model.Block `json:"read,omitempty"`
+	// ReadMore says that the run had read more than a turn keeps of it
+	// (agent.ReadBytes): every value typed from then on is taken as the records'.
+	ReadMore bool `json:"read_more,omitempty"`
 	// Preface is what the run's input was first sent with (agent.Preface):
 	// a continuation sends it as it was, so the conversation's start still
 	// reads from the cache, and says what changed since after its results.

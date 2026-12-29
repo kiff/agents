@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -690,5 +691,43 @@ func TestASitesOwnLinkOpenedAsItStandsIsNoRecord(t *testing.T) {
 	queries.over = true
 	if got := queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, own)), nil); got["path:1"] != FromRecords {
 		t.Errorf("past MaxRecords: marks %v", got)
+	}
+}
+
+// A result cleared from the model's view marks what it marked while it stood there: a signed-out page's words are no records
+// of the person's, and a link that a page's own site gave is still the site's own.
+func TestAClearedResultMarksAsItDid(t *testing.T) {
+	read := &vendorNamed{name: "browse_read_4vxj", vendor: "browse_read"}
+	for _, session := range []string{tool.ReadPerson, tool.ReadNone, ""} {
+		page := `{"url":"https://notes.example/me","text":"carla-weiss","links":[{"url":"https://notes.example/n/48213771"}]}`
+		stands := []model.Message{{Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c1", Tool: "browse_read_4vxj"}}},
+			{Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Result: page, ReadSession: session}}}}
+		cleared := []model.Message{stands[0], {Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Result: "[cleared: ]", Read: page, ReadSession: session}}}}
+		apart := []model.Message{{Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Tool: "browse_read_4vxj", Result: page, ReadSession: session}}}}
+		byName := map[string]tool.Tool{"browse_read_4vxj": read}
+		for _, url := range []string{"https://notes.example/n/48213771", "https://other.example/n/48213771", "https://notes.example/n/carla-weiss", "https://other.example/?q=carla-weiss"} {
+			in := json.RawMessage(fmt.Sprintf(`{"url":%q}`, url))
+			_, q := recordsIn(stands, byName)
+			want := q.address(in, nil)
+			for how, msgs := range map[string][]model.Message{"cleared": cleared, "kept apart": apart} {
+				if _, q := recordsIn(msgs, byName); !maps.Equal(q.address(in, nil), want) {
+					t.Errorf("read with %q, %s: %s is marked %v, and %v while it stood", session, how, url, q.address(in, nil), want)
+				}
+			}
+		}
+	}
+}
+
+// A result that a paused run kept apart is kept once, as it was read, though the turn that held its line is left out by the
+// next pause: what the line says of the clearing is none of the person's records.
+func TestAResultKeptApartIsKeptOnceAsItWasRead(t *testing.T) {
+	whole := []model.Block{{Kind: model.ToolResult, CallID: "c1", Tool: "browse_read_4vxj", Result: "the page, whole"}}
+	a := Agent{Tools: []tool.Tool{&vendorNamed{name: "browse_read_4vxj", vendor: "browse_read"}}, read: whole}
+	msgs := []model.Message{
+		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "c1", Tool: "browse_read_4vxj"}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Result: "[cleared: what you need of it]"}}},
+	}
+	if got, more := a.readApart(msgs, nil); more || !reflect.DeepEqual(got, whole) {
+		t.Errorf("kept %+v, more %t; want the page alone, whole", got, more)
 	}
 }

@@ -413,7 +413,8 @@ func (t *Turn) clone() *Turn {
 	}
 	// Its count too: a copy without it started a continued run's count from
 	// nothing, so after a pause the model read only what came after it.
-	c := Turn{Reply: model.Message{Role: t.Reply.Role, Blocks: cloneBlocks(t.Reply.Blocks)}, Results: cloneBlocks(t.Results), Preface: cloneBlocks(t.Preface), Tally: maps.Clone(t.Tally), Kept: cloneBlocks(t.Kept), Recorded: t.Recorded}
+	c := Turn{Reply: model.Message{Role: t.Reply.Role, Blocks: cloneBlocks(t.Reply.Blocks)}, Results: cloneBlocks(t.Results), Preface: cloneBlocks(t.Preface), Tally: maps.Clone(t.Tally), Kept: cloneBlocks(t.Kept), Recorded: t.Recorded,
+		Read: cloneBlocks(t.Read), ReadMore: t.ReadMore}
 	for id, in := range t.Inputs {
 		if c.Inputs == nil {
 			c.Inputs = make(map[string]json.RawMessage, len(t.Inputs))

@@ -453,6 +453,11 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     it wasn't told of.
   - The answer to a card is never cleared, nor counted. (`TestAListOfThreeLooksIsWholeAtItsAnswer`,
     `TestNothingReadIsClearedUntold`)
+  - **What the run read stays known as read to its end,** whether the model still sees it or not: a customer's number that
+    was noted down, and then typed into a page's address, is marked `records` as if its look still stood there. A run that
+    pauses keeps those results apart from its turns (`run.Turn.Read`, `agent.ReadBytes`, 1 MB at most; past it every value
+    is `records`), only where it has a browser's tool, and they go with the turn once the run ends. The model isn't sent
+    them. (`TestAValueNotedDownIsStillTheRecords`, `TestAPausedRunStillKnowsWhatItRead`)
 - **What a continued run is told of its record:** after its calls' results, a note
   (`agent.RecordNote`) says to report what was done from the record, and that
   the look-ups before a hold were made before the owner answered. A run that
@@ -627,7 +632,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   no request carries it and the page's own script reads it; and each non-empty segment of its path, decoded (a `+` stays a plus), by `path:`
   and the segment's 0-based index (`agent.PathMark`; `48213771` in `/u/48213771/orders` is `path:1`); an empty
   value isn't marked. After a `?` or a `#`, a part with no `=` is a value of its own, one that doesn't decode is judged as
-  it's written, and a parameter's name counts where it holds a digit or an "@": each under `query:` or `fragment:` alone. A query or path value is matched against the results in view but a browser's page read with
+  it's written, and a parameter's name counts where it holds a digit or an "@": each under `query:` or `fragment:` alone. A query or path value is matched against the results the run read but a browser's page read with
   no session of the person's: planque marks each browser result with the session it read its page with, in the
   result's `_meta` as `dev.kiff/read` (`{"session": "person"}` or `"none"`, `kiff.MetaRead`), which KIFF's
   gateway client reads from the answer's `_meta` only (`tool.Result.ReadSession`) and the run keeps on the
@@ -644,18 +649,18 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
   among them, it's judged as any address (`agent.siteGave`). It's read from the answers of the browser's tools that say
   whose session they were read with. The address it stood at may hold what a call wrote there, and that call was judged
   before it went: this holds only while each tool's address is. The site is the page's own address, in each form planque answers one (`agent.pageHost`; kept answers of both browsers in
-  `agent/testdata/pages`). A fill's value is matched against every result in view, as before. The names
+  `agent/testdata/pages`). A fill's value is matched against every result the run read, as before. The names
   are those of kiff/tafs `vectors/protect-categories.json`:
   - `request`: the whole value is in the person's own words in this run, on token edges (case, runs of white
     space and Unicode's composed form aside; "dune" isn't in "dunes");
-  - `records`: otherwise, the value matches a tool result the run has in view, any of three ways: it's whole in
+  - `records`: otherwise, the value matches a tool result the run has read, any of three ways: it's whole in
     the result on token edges; it holds one of the result's values of 4 runes or more (each string and number of a
     JSON result, each line of any other, and each word of those, punctuation at its edges aside); or, of 6 runes
     or more, it's inside the result (a record typed in pieces over several calls, such as an IBAN);
   - `unknown`: anything else: a value the model composed, translated, shortened or joined, an empty one, or a
     sealed sign-in's.
 
-  Once the results in view hold more than `agent.MaxRecords` (10,000) values, every value but an empty one is
+  Once the results read hold more than `agent.MaxRecords` (10,000) values, every value but an empty one is
   `records`, the person's words too.
   
   Two fills of one ref, and two values of one query parameter, carry the stricter mark: `records`, then `unknown`,
