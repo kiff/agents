@@ -805,21 +805,7 @@ func (s *Server) askKIFF(ctx context.Context, rn run.Run) (run.Run, error) {
 		}
 		return run.Run{}, unavailable("KIFF couldn't be asked for the held calls' answers: try again, or wait for its alert")
 	}
-	asked := false
-	for _, q := range rn.Requirements {
-		a := answers[q.Exception]
-		if q.Exception == "" || a == "" || !q.Answered.IsZero() || q.Hand() {
-			continue // a hand-over's answer is planque's signed note's, never KIFF's
-		}
-		if _, err := run.Answer(ctx, s.Runs, rn.Tenant, q.Exception, a, s.now()); err != nil {
-			return run.Run{}, fmt.Errorf("recording KIFF's answer on held call %s: %w", q.CallID, err)
-		}
-		asked = true
-	}
-	if !asked {
-		return rn, nil
-	}
-	return s.Runs.Get(ctx, rn.Tenant, rn.ID)
+	return run.RecordAnswers(ctx, s.Runs, rn, answers, s.now())
 }
 
 // resolved reports whether every requirement of r is resolved.

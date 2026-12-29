@@ -422,10 +422,20 @@ const sweepLimit = 100
 //
 // A paused run whose held calls KIFF has all resolved (cmd/kiffalerts records
 // the answers) is sent to cont, another invocation, as a background run is:
-// one sweep doesn't wait on a hundred runs.
-func sweeping(runs run.Runs, rn *runner.Runner, cont func(ctx context.Context, tenant, id string) error) func(ctx context.Context, now time.Time) (int, error) {
+// one sweep doesn't wait on a hundred runs. One whose alert never came is
+// asked for at KIFF (answers, as a continue asks).
+func sweeping(runs run.Runs, rn *runner.Runner, cont func(ctx context.Context, tenant, id string) error, answers func(ctx context.Context, r run.Run) (map[string]string, error)) func(ctx context.Context, now time.Time) (int, error) {
+	standing := false
 	return func(ctx context.Context, now time.Time) (int, error) {
-		sw := run.Sweeper{Runs: runs, Ended: rn.Ended, Continue: cont, Hold: rn.Held,
+		// Runs that paused before the sweep asked KIFF, once for each copy of
+		// the function. It goes once none is left: a hold lasts 7 days at most.
+		if !standing && answers != nil {
+			n, err := run.AskStanding(ctx, runs, now)
+			if standing = err == nil; rn.Log != nil && (n > 0 || err != nil) {
+				rn.Log.InfoContext(ctx, "runs that paused before the sweep asked KIFF", "given", n, "ok", err == nil)
+			}
+		}
+		sw := run.Sweeper{Runs: runs, Ended: rn.Ended, Continue: cont, Hold: rn.Held, Answers: answers,
 			// A note tafs cloud didn't take is sent again (run.NoteWaits), when runs keeps notes,
 			// and so is a usage report KIFF didn't take (run.UsageWaits).
 			Note:    noteAgain(runs),

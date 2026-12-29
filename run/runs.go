@@ -51,6 +51,16 @@ const ResolvedGrace = time.Minute
 // resolved PAUSED run that stays paused.
 const MaxRetryWait = time.Hour
 
+// AskAfter is how long after a run paused on a held call the sweep first asks
+// KIFF for its answer: an alert has come long before, and a run whose alert
+// came is never asked for.
+const AskAfter = 5 * time.Minute
+
+// AskFailures is how many asks of one sweep KIFF may leave without an answer:
+// past it the rest wait for the next look, so a sweep never spends its time on
+// a KIFF that's down.
+const AskFailures = 3
+
 // PausedGiveUp is how long the sweep keeps continuing a resolved PAUSED run
 // that stays paused (its agent is gone, or KIFF keeps saying "not final")
 // before it marks the run ERROR.
@@ -135,7 +145,8 @@ func (r Run) AtWork(now time.Time) bool {
 // one ResolvedGrace after its last requirement is answered or expires, or at
 // its Retry if the sweep has continued it already. A
 // paused run with an unanswered requirement that never expires is never due:
-// only an answer resolves it. A run that owes a note (NoteRetry) or its
+// only an answer resolves it, one the sweep asks KIFF for among them (Ask, a
+// queue of its own: DueAsk). A run that owes a note (NoteRetry) or its
 // usage report (UsageRetry) is due when it's to be sent again, if that's
 // sooner.
 func (r Run) Due() time.Time {
@@ -172,6 +183,20 @@ func (r Run) statusDue() time.Time {
 		return r.Retry
 	}
 	return time.Time{}
+}
+
+// waitsOnKIFF reports whether r is paused on a held call that KIFF can be asked about.
+func (r Run) waitsOnKIFF(now time.Time) bool {
+	return r.Status == Paused && slices.ContainsFunc(r.Requirements, func(q Requirement) bool { return q.AsksKIFF(now) })
+}
+
+// askWait is how long after its nth ask the sweep asks KIFF about a run
+// again: 5 minutes, 10, 20, 40, and then once an hour.
+func askWait(n int) time.Duration {
+	if n > 10 {
+		return MaxRetryWait
+	}
+	return min(AskAfter<<n, MaxRetryWait)
 }
 
 // resolved is when the last of the run's requirements was answered or
@@ -283,6 +308,9 @@ type Runs interface {
 	Due(ctx context.Context, now time.Time, limit int) ([]Run, error)
 	// DuePaused is Due for PAUSED runs.
 	DuePaused(ctx context.Context, now time.Time, limit int) ([]Run, error)
+	// DueAsk returns PAUSED runs whose Ask is before now, soonest first, at
+	// most limit, across tenants: the sweep asks KIFF for their answers.
+	DueAsk(ctx context.Context, now time.Time, limit int) ([]Run, error)
 	// CountActive returns how many of the tenant's runs are Active: what
 	// the server's per-tenant cap counts.
 	CountActive(ctx context.Context, tenant string) (int, error)
@@ -330,6 +358,12 @@ func Change(ctx context.Context, runs Runs, r Run, now time.Time, change func(*R
 		// A final run moves no more, so this is the change that ended it. What the person had open
 		// (Aside), their words as masked (Said), and their address (DeliverTo) are kept no longer than the run.
 		next.Paused, next.Ended, next.Aside, next.AsideTools, next.Said, next.DeliverTo = nil, now.UTC(), "", nil, "", nil
+	}
+	switch {
+	case !next.waitsOnKIFF(now):
+		next.Ask, next.Asks = time.Time{}, 0
+	case next.Ask.IsZero():
+		next.Ask, next.Asks = now.UTC().Add(AskAfter), 0
 	}
 	next.Holds = HoldsOf(r, next)
 	next.ID, next.Tenant, next.Agent, next.Session, next.Created = r.ID, r.Tenant, r.Agent, r.Session, r.Created
@@ -672,6 +706,11 @@ type Sweeper struct {
 	// runs are left to their alerts until PausedGiveUp. A run that stays
 	// paused is continued again, after a wait that doubles (Retry).
 	Continue func(ctx context.Context, tenant, id string) error
+	// Answers reads from KIFF, with the run's agent's own key, what it has
+	// answered on each hold the run waits for, by exception: a hold still
+	// waiting is left out. The sweep asks it for a run no alert has answered
+	// (Run.Ask). Nil: only an alert, or a continue, brings an answer.
+	Answers func(ctx context.Context, r Run) (map[string]string, error)
 	// Expires is when a run the sweep ends may go, from its agent's keep
 	// rules (nil, or zero: kept until deleted).
 	Expires func(r Run) time.Time
@@ -762,8 +801,9 @@ const CouldNotContinue = "it could not continue once KIFF resolved its held call
 // Sweep looks at every run whose Due has passed: at most limit RUNNING and
 // PENDING runs, which it marks ERROR (or CANCELLED if asked to stop), and
 // then at most limit PAUSED ones, which it continues, or past PausedGiveUp
-// marks. The two are read apart, so paused runs never keep crash recovery
-// waiting. A run that moved on meanwhile is left alone. It returns how many
+// marks. Last, it asks KIFF about at most limit PAUSED runs whose answer no
+// alert has brought (asks). The three are read apart, so paused runs never
+// keep crash recovery waiting, nor an ask a run that can go on. A run that moved on meanwhile is left alone. It returns how many
 // runs it marked or continued; errors are joined.
 func (sw Sweeper) Sweep(ctx context.Context, now time.Time, limit int) (int, error) {
 	var errs []error
@@ -800,7 +840,8 @@ func (sw Sweeper) Sweep(ctx context.Context, now time.Time, limit int) (int, err
 			}
 		}
 	}
-	return done, errors.Join(errs...)
+	answered, err := sw.asks(ctx, now, limit)
+	return done + answered, errors.Join(append(errs, err)...)
 }
 
 // errLeftForNext is a usage report the sweep didn't send, since KIFF didn't
@@ -1025,6 +1066,108 @@ func resumeOf(t Turn, now time.Time) (*Turn, []Requirement) {
 	return &t, reqs
 }
 
+// asks asks KIFF for the answers that no alert has brought, about each run
+// whose Ask has passed, at most limit of them, and says how many it brought.
+// One KIFF gives no answer about is asked again later, and past AskFailures of
+// them the rest wait for the next sweep. That's logged and no error: the alert
+// may still come, and the hold's own end does.
+func (sw Sweeper) asks(ctx context.Context, now time.Time, limit int) (int, error) {
+	if sw.Answers == nil {
+		return 0, nil
+	}
+	runs, err := sw.Runs.DueAsk(ctx, now, limit)
+	if err != nil {
+		return 0, err
+	}
+	var errs []error
+	brought, failed := 0, 0
+	for _, r := range runs {
+		if failed == AskFailures {
+			break
+		}
+		ok, err := sw.ask(ctx, r, now)
+		switch {
+		case errors.Is(err, errUnanswered):
+			failed++
+			if sw.Log != nil {
+				sw.Log.Warn("a run's answers couldn't be asked for", "asks", r.Asks+1, "trigger", string(r.Trigger), logsafe.Attr(err))
+			}
+		case err != nil:
+			errs = append(errs, fmt.Errorf("run %s: %w", r.ID, err))
+		case ok:
+			brought++
+		}
+	}
+	return brought, errors.Join(errs...)
+}
+
+// errUnanswered is an ask that KIFF gave no answer to.
+var errUnanswered = errors.New("run: KIFF couldn't be asked")
+
+// ask asks KIFF for the answers that r, PAUSED, still waits for, and records
+// what it says, as its alert would have (RecordAnswers): it says whether one
+// came. The next ask is stored first, so a run nobody has answered, or that
+// KIFF can't be asked about, waits longer each time. A run whose last answer
+// this brings goes on as any resolved one, at the sweep's next look.
+func (sw Sweeper) ask(ctx context.Context, r Run, now time.Time) (bool, error) {
+	// Read again whole: DueAsk leaves out the paused turn.
+	r, err := sw.Runs.Get(ctx, r.Tenant, r.ID)
+	if err == nil {
+		r, err = Change(ctx, sw.Runs, r, now, func(n *Run) error {
+			n.Asks++
+			n.Ask = now.UTC().Add(askWait(n.Asks))
+			return nil
+		})
+	}
+	switch {
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrConflict):
+		return false, nil // it's gone, or an alert or a cancel came meanwhile
+	case err != nil:
+		return false, err
+	case !r.waitsOnKIFF(now):
+		return false, nil // it went on, or its holds ran out: Change took its Ask away
+	}
+	answers, err := sw.Answers(ctx, r)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", errUnanswered, err)
+	}
+	next, err := RecordAnswers(ctx, sw.Runs, r, answers, now)
+	if err != nil || next.Version == r.Version {
+		return false, err
+	}
+	if sw.Log != nil {
+		sw.Log.Info("run answered with no alert", "asks", r.Asks, "trigger", string(r.Trigger))
+	}
+	return true, nil
+}
+
+// AskStanding gives an Ask to each PAUSED run that waits for KIFF and has
+// none, since the version that stored it knew of none, and says how many.
+func AskStanding(ctx context.Context, runs Runs, now time.Time) (int, error) {
+	paused, err := runs.ListPaused(ctx, 0)
+	if err != nil {
+		return 0, err
+	}
+	var errs []error
+	given := 0
+	for _, r := range paused {
+		if !r.Ask.IsZero() || !r.waitsOnKIFF(now) {
+			continue
+		}
+		r, err := runs.Get(ctx, r.Tenant, r.ID)
+		if err == nil {
+			_, err = Change(ctx, runs, r, now, func(*Run) error { return nil })
+		}
+		switch {
+		case err == nil:
+			given++
+		case !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrConflict):
+			errs = append(errs, fmt.Errorf("run %s: %w", r.ID, err))
+		}
+	}
+	return given, errors.Join(errs...)
+}
+
 // retry pushes a resolved PAUSED run's next look out, then hands it to
 // Continue. The next look is stored first: if the run stays paused, or
 // nothing continues it, it waits longer each time, and runs due after it
@@ -1127,6 +1270,25 @@ func Answer(ctx context.Context, runs Runs, tenant, exception, answer string, no
 			return next, err
 		}
 	}
+}
+
+// RecordAnswers records what KIFF was read to have answered (answers, by
+// exception) on each held call that r waits for, as its alert would (Answer),
+// and returns the run as stored. A hold with no answer among them stays as it
+// is, and so does a hand-over's, whose answer is planque's signed note.
+func RecordAnswers(ctx context.Context, runs Runs, r Run, answers map[string]string, now time.Time) (Run, error) {
+	next := r
+	for _, q := range r.Requirements {
+		a := answers[q.Exception]
+		if q.Exception == "" || a == "" || !q.Answered.IsZero() || q.Hand() {
+			continue
+		}
+		var err error
+		if next, err = Answer(ctx, runs, r.Tenant, q.Exception, a, now); err != nil {
+			return r, fmt.Errorf("recording KIFF's answer on held call %s: %w", q.CallID, err)
+		}
+	}
+	return next, nil
 }
 
 // answered is r with answer recorded on each of its requirements that waits

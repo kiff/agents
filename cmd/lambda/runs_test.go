@@ -367,7 +367,7 @@ func (failingRuns) Due(context.Context, time.Time, int) ([]run.Run, error) {
 
 func TestAFailedSweepShows(t *testing.T) {
 	f, _, _, runs := newFunctionWith(t, &replies{}, &invocations{})
-	f.sweeper = sweeping(failingRuns{runs}, f.runner.(*runner.Runner), nil)
+	f.sweeper = sweeping(failingRuns{runs}, f.runner.(*runner.Runner), nil, nil)
 	if _, err := f.handle(ctx, json.RawMessage(`{"sweep":{}}`)); err == nil {
 		t.Fatal("a sweep that read nothing succeeded")
 	}
