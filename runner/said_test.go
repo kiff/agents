@@ -7,6 +7,8 @@ import (
 
 	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/registry"
+	"github.com/kiff/agents/registry/registrytest"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/server"
 	"github.com/kiff/agents/tool"
@@ -123,5 +125,70 @@ func TestAStoredSaidOnAnotherWritersMessageIsNeverRead(t *testing.T) {
 	}
 	if len(act.got) != 1 || act.got[0] != agent.FromUnknown {
 		t.Fatalf("marks %v, want unknown", act.got)
+	}
+}
+
+// Invariant: what the person wrote themselves at a version's set-up counts as theirs in each run of that version that is theirs (a member's, or one nobody asked for, such as its schedule), and nowhere else
+// Category: privacy
+// Attack: words a model wrote (the taf's instructions, Coach's version of the job), another version's, or a door's sender's run choose what goes to a site as the person's own search
+// Refused: only the version's own_words that are theirs (said, answered) count; a run of a door, a manager or an agent gets none of them
+func TestWhatThePersonWroteAtSetUpIsTheirsInEachOfTheirRuns(t *testing.T) {
+	door := run.Requester{Kind: run.ByDoor, ID: "d1"}
+	for _, c := range []struct {
+		name         string
+		own          []registry.OwnWord
+		instructions string
+		start        server.Start
+		want         string
+	}{
+		{"a scheduled run, the word in what they wrote", []registry.OwnWord{{Said: "every morning look up dune"}}, "", server.Start{Input: "go"}, agent.FromRequest},
+		{"an answer they picked", []registry.OwnWord{{Asked: "Which book?", Answered: "dune"}}, "", server.Start{Input: "go"}, agent.FromRequest},
+		{"a member's run", []registry.OwnWord{{Said: "look up dune"}}, "", server.Start{Input: "go", Requester: ana}, agent.FromRequest},
+		{"the word only in the question Coach asked", []registry.OwnWord{{Asked: "dune?", Answered: "yes"}}, "", server.Start{Input: "go"}, agent.FromUnknown},
+		{"the word only in the taf's instructions", nil, "Every morning look up dune.", server.Start{Input: "go"}, agent.FromUnknown},
+		{"a version whose words don't hold it", []registry.OwnWord{{Said: "look up a book"}}, "", server.Start{Input: "go"}, agent.FromUnknown},
+		{"a door's run", []registry.OwnWord{{Said: "look up dune"}}, "", server.Start{Input: "go", Requester: door}, agent.FromUnknown},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, use("c1", "browse_act_4vxj", typeDune), say("Typed."))
+			d := registrytest.Definition("t1", "rae")
+			d.OwnWords = c.own
+			if c.instructions != "" {
+				d.Instructions = c.instructions
+			}
+			if err := f.agents.Put(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+			act := &markTool{}
+			f.extra = append(f.extra, act)
+			r := f.start(c.start)
+			if _, err := f.r.Execute(ctx, "t1", r.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			if len(act.got) != 1 || act.got[0] != c.want {
+				t.Fatalf("marks %v, want %q", act.got, c.want)
+			}
+		})
+	}
+}
+
+// A definition's own_words are each {said} or {asked, answered}, within a version's bounds.
+func TestOwnWordsAreSaidOrAnswered(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		own  []registry.OwnWord
+		ok   bool
+	}{
+		{"a message", []registry.OwnWord{{Said: "look up dune"}}, true},
+		{"an answer", []registry.OwnWord{{Asked: "Which?", Answered: "dune"}}, true},
+		{"neither", []registry.OwnWord{{Asked: "Which?"}}, false},
+		{"both", []registry.OwnWord{{Said: "a", Answered: "b"}}, false},
+		{"a message with a question", []registry.OwnWord{{Said: "a", Asked: "b"}}, false},
+	} {
+		d := registrytest.Definition("t1", "rae")
+		d.OwnWords = c.own
+		if err := d.Check(); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
 	}
 }

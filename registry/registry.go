@@ -137,6 +137,11 @@ type Definition struct {
 	// starts with one stays out of the prompt until the model searches for
 	// it (kiff/tafs#206), so an ordinary turn costs nothing more for it.
 	DeferredTools []string `json:"deferred_tools,omitempty"`
+	// OwnWords are what the taf's person wrote themselves while it was set up, for this version, as whoever made the
+	// version kept them from the chat: never a model's words. A value a browser act types counts as theirs (FromRequest)
+	// when it's whole in one of them, in every run of this version, as in what the run's own person said (Agent.Said). It
+	// changes whose word a value is, never where it may go: the Card still decides that.
+	OwnWords []OwnWord `json:"own_words,omitempty"`
 	// DeferVendorTools defers every gateway tool that isn't KIFF's own
 	// (kiff_*): a vendor's tools, which KIFF's gateway lists once a Card
 	// covers them, mid-conversation for Setup's reads. Deferred, they stay
@@ -443,7 +448,44 @@ func hasPrefix(prefixes []string, id string) bool {
 }
 
 // Check refuses a definition that can't be stored or run safely.
+// OwnWord is one thing the person said at set-up: a message they typed (Said), or a question's answer they picked
+// (Asked, Answered). Only Said and Answered are theirs.
+type OwnWord struct {
+	Said     string `json:"said,omitempty"`
+	Asked    string `json:"asked,omitempty"`
+	Answered string `json:"answered,omitempty"`
+}
+
+// The bounds of OwnWords: as many lines, and as much text in all, as a version keeps.
+const (
+	MaxOwnWords     = 200
+	MaxOwnWordsText = 8000
+)
+
+// TheirWords are the words of OwnWords that are the person's own: each message they typed and each answer they picked.
+func (d Definition) TheirWords() []string {
+	var out []string
+	for _, w := range d.OwnWords {
+		for _, s := range []string{w.Said, w.Answered} {
+			if strings.TrimSpace(s) != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
 func (d Definition) Check() error {
+	n := 0
+	for _, w := range d.OwnWords {
+		n += len(w.Said) + len(w.Asked) + len(w.Answered)
+		if (w.Said == "") == (w.Answered == "") || w.Said != "" && w.Asked != "" {
+			return errors.New("registry: each of own_words is {said}, or {asked, answered}")
+		}
+	}
+	if len(d.OwnWords) > MaxOwnWords || n > MaxOwnWordsText {
+		return fmt.Errorf("registry: own_words are at most %d, and %d bytes in all", MaxOwnWords, MaxOwnWordsText)
+	}
 	switch {
 	case d.Tenant == "" || len(d.Tenant) > maxTenant:
 		return fmt.Errorf("registry: a tenant is 1 to %d bytes", maxTenant)

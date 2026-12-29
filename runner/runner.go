@@ -718,7 +718,8 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	a.Cancel = x.cancelled
 	a.Steer = x.steered
 	a.SteerWaiting = x.steerWaiting
-	x.said = saidOf(r)
+	// What the person said: this run's own words, and what they wrote at the set-up of the version it runs (ownSaid).
+	x.said = append(saidOf(r), ownSaid(r, d)...)
 	a.Said = func() []string { return slices.Clone(x.said) }
 	a.Checkpoint = x.checkpoint
 	a.Recorded = x.recorded
@@ -1818,6 +1819,16 @@ func saidOf(r run.Run) []string {
 		}
 	}
 	return out
+}
+
+// ownSaid are the words d's person wrote at its set-up (registry.Definition.OwnWords), on a run of theirs: one a member
+// asked for, or one nobody asked for (its schedule, its first run). Never on a door's, a manager's or another agent's,
+// whose words are never the person's either (saidOf).
+func ownSaid(r run.Run, d registry.Definition) []string {
+	if k := r.Requester.Kind; k != "" && k != run.ByMember {
+		return nil
+	}
+	return d.TheirWords()
 }
 
 // steeredSaid is m's words as masked, when m is a member's message to a member's run, and "" otherwise.
