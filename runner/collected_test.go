@@ -38,6 +38,10 @@ type mailbox struct {
 	answer map[string]any
 	// unknown says that nobody can tell whether a call whose answer was lost took effect.
 	unknown bool
+	// own says that each call that differs has a question of its own.
+	own bool
+	// expires is when a held call's wait ends, "" where KIFF names no end.
+	expires string
 	inFlow  chan struct{}
 	gone    chan struct{}
 }
@@ -90,8 +94,14 @@ func (g *mailbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case was != nil:
 			result = was
 		case meets == "hold":
+			its := "1"
+			if g.own {
+				var args struct{ To string }
+				_ = json.Unmarshal(msg.Params.Arguments, &args)
+				its = args.To
+			}
 			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "Held."}}, "isError": true,
-				"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "held", "operation_id": "op-1", "exception_id": "exc_1", "sent": "no", "retry": "same_call"}}}
+				"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "held", "operation_id": "op-" + its, "exception_id": "exc_" + its, "hold_expires_at": g.expires, "sent": "no", "retry": "same_call"}}}
 		case meets == "no":
 			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "The owner refused it."}}, "isError": true,
 				"_meta": map[string]any{"dev.kiff/call": map[string]any{"state": "refused", "sent": "no", "retry": "new_call"}}}
@@ -907,5 +917,157 @@ func TestWhatATurnSetsAsideStaysAside(t *testing.T) {
 				t.Errorf("the record says %d times that a call was set aside, want %d: %v", unmade, want, said)
 			}
 		})
+	}
+}
+
+// collected is how many times a held call was asked for by the operation KIFF named for it.
+func (g *mailbox) collected(op string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := 0
+	for _, c := range g.came {
+		if strings.Contains(c, `"op-`+op+`"`) {
+			n++
+		}
+	}
+	return n
+}
+
+// whole is run id's result of its call as the model read it, our words with it.
+func (f *fixture) whole(id, call string) string {
+	f.t.Helper()
+	reqs := f.model.requests()
+	for _, m := range reqs[len(reqs)-1].Messages {
+		for _, b := range m.Blocks {
+			if b.Kind == model.ToolResult && b.CallID == call {
+				return b.Result
+			}
+		}
+	}
+	f.t.Fatalf("no answer to %s", call)
+	return ""
+}
+
+// told is every text the model was given in its last request.
+func (f *fixture) told() string {
+	var out strings.Builder
+	reqs := f.model.requests()
+	for _, m := range reqs[len(reqs)-1].Messages {
+		for _, b := range m.Blocks {
+			if b.Kind == model.Text {
+				out.WriteString(b.Text + "\n")
+			}
+		}
+	}
+	return out.String()
+}
+
+// twice is one turn that asks for the same call two times, beside one that differs in an argument.
+func twice(other bool) model.Reply {
+	both := use("c1", "move_mails", `{"to":"Archive"}`)
+	both.Blocks = append(both.Blocks, use("c2", "move_mails", `{ "to": "Archive" }`).Blocks...)
+	if other {
+		both.Blocks = append(both.Blocks, use("c3", "move_mails", `{"to":"Later"}`).Blocks...)
+	}
+	return both
+}
+
+// One answer to the question that two equal calls share ends the wait of both: the run goes on by it, the app gets one request at
+// most, and the second call has the first's answer, said to be that one's and counted once.
+func TestTwoEqualCallsOfATurnGoOnByOneAnswer(t *testing.T) {
+	for _, c := range []struct {
+		what, answer string // what KIFF records, "" where the hold runs out with nobody's word
+		meets        string
+		read, tally  string
+		done         int
+	}{
+		{"a yes", "approved", "", "moved 2", "move_mails: 1 sent, 0 held, 0 refused, 0 failed", 1},
+		{"a no", "refused", "no", "The owner refused it.", "move_mails: 0 sent, 0 held, 1 refused, 0 failed", 0},
+		{"nobody's word", "", "no", "The owner refused it.", "move_mails: 0 sent, 0 held, 1 refused, 0 failed", 0},
+	} {
+		for _, cut := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, cut off: %v", c.what, cut), func(t *testing.T) {
+				look := use("c9", "list_mails", `{}`)
+				replies := []model.Reply{twice(false), say("Waiting."), look, say("Done.")}
+				if cut {
+					replies = []model.Reply{twice(false), say("Waiting."), look, look, say("Done.")}
+				}
+				f := newFixture(t, replies...)
+				g := &mailbox{meets: []string{"hold", "hold", c.meets}, answer: moved, expires: f.clock.now().Add(24 * time.Hour).UTC().Format(time.RFC3339)}
+				if cut {
+					g.meets = append(g.meets, "stop")
+				}
+				fresh := g.connected(f)
+				r := f.start(server.Start{Input: "tidy up"})
+				f.goes(r.ID)
+				paused := f.get(r.ID)
+				if len(paused.Requirements) != 2 || paused.Requirements[0].Exception != paused.Requirements[1].Exception {
+					t.Fatalf("paused on %+v, want two calls on one question", paused.Requirements)
+				}
+				if c.answer == "" {
+					f.clock.add(paused.Requirements[0].Expires.Sub(f.clock.now()) + time.Minute)
+				} else if _, err := run.Answer(ctx, f.runs, "t1", "exc_1", c.answer, f.clock.now()); err != nil {
+					t.Fatal(err)
+				}
+				collected := 1
+				if cut { // before it acted again, so the answer is collected once more
+					collected = 2
+					g.restarts(t, f, fresh, r.ID)
+				} else {
+					f.goes(r.ID)
+				}
+				if n := g.collected("1"); n != collected {
+					t.Errorf("the answer was collected %d times, want %d: the second call was asked for too: %q", n, collected, g.came)
+				}
+				for _, id := range []string{"c1", "c2"} {
+					if got := f.readOf(r.ID, id); got != c.read {
+						t.Errorf("%s read %q, want %q", id, got, c.read)
+					}
+				}
+				whole := f.whole(r.ID, "c2")
+				if !strings.HasPrefix(whole, runner.AskedTwice) || strings.HasPrefix(f.whole(r.ID, "c1"), runner.AskedTwice) {
+					t.Errorf("the second reads %q", whole)
+				}
+				got := f.get(r.ID)
+				ofIt := 0
+				for _, d := range got.Done {
+					if strings.Contains(string(d.Input), "Archive") {
+						ofIt++
+					}
+				}
+				if ofIt != c.done {
+					t.Errorf("kept as done %d times, want %d: %+v", ofIt, c.done, got.Done)
+				}
+				if said := f.told(); !strings.Contains(said, c.tally) || strings.Count(said, agent.OutcomeSame) != 1 {
+					t.Errorf("counted without %q, or the second not said to be the first: %s", c.tally, said)
+				}
+			})
+		}
+	}
+}
+
+// A call beside them that differs in an argument has a question of its own: the one answer isn't its answer, and the run waits for it.
+func TestAnotherCallOfTheTurnWaitsForItsOwnAnswer(t *testing.T) {
+	f := newFixture(t, twice(true), say("Waiting."), say("Done."))
+	g := &mailbox{meets: []string{"hold", "hold", "hold"}, answer: moved, own: true}
+	g.connected(f)
+	r := f.start(server.Start{Input: "tidy up"})
+	f.goes(r.ID)
+	reqs := f.get(r.ID).Requirements
+	if len(reqs) != 3 || reqs[0].Exception != reqs[1].Exception || reqs[2].Exception == reqs[0].Exception {
+		t.Fatalf("paused on %+v", reqs)
+	}
+	if _, err := run.Answer(ctx, f.runs, "t1", reqs[0].Exception, "approved", f.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.get(r.ID); !got.Requirements[2].Answered.IsZero() || got.Requirements[2].Resolved(f.clock.now()) {
+		t.Fatalf("the other call was answered with them: %+v", got.Requirements[2])
+	}
+	if _, err := run.Answer(ctx, f.runs, "t1", reqs[2].Exception, "approved", f.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	f.goes(r.ID)
+	if got := f.get(r.ID); got.Status != run.Completed || len(got.Done) != 2 {
+		t.Fatalf("ended as %s with %+v done, want both notebooks' one and the other", got.Status, got.Done)
 	}
 }

@@ -215,9 +215,9 @@ func blocks(read, write []string) bool {
 	return false
 }
 
-// callKey is a call's tool and input, the input in one form however its keys
+// CallKey is a call's tool and input, the input in one form however its keys
 // were ordered or spaced, so the same call made twice is one key.
-func callKey(name string, input json.RawMessage) string {
+func CallKey(name string, input json.RawMessage) string {
 	var v any
 	if err := json.Unmarshal(input, &v); err != nil {
 		return name + "\x00" + strings.TrimSpace(string(input))
@@ -259,7 +259,7 @@ func (s *stop) see(t tool.Tool, name string, input json.RawMessage, r tool.Resul
 		s.refusedBy[name]++
 	case failed:
 		s.erredBy[name]++
-		s.erred[callKey(name, input)]++
+		s.erred[CallKey(name, input)]++
 	}
 	if !acts(t, input) {
 		switch {
@@ -287,7 +287,7 @@ func (s *stop) check(t tool.Tool, name string, input json.RawMessage) string {
 	if s.erredBy[name] >= FailuresPerTool {
 		return AfterToolFailures
 	}
-	if s.erred[callKey(name, input)] >= 2 {
+	if s.erred[CallKey(name, input)] >= 2 {
 		return AfterTwoFailures
 	}
 	if acts(t, input) && len(s.refused) > 0 {
@@ -324,7 +324,7 @@ func (a Agent) stopIn(msgs []model.Message, byName map[string]tool.Tool) *stop {
 					continue
 				}
 				res := keptResult(b)
-				r, notMade := res.Result, res.NotMade
+				r, notMade := res.Result, res.NotMade || res.Same
 				oc, held := a.resolved[b.CallID]
 				if !held {
 					// Refused on the Card, not failed: the state kept with the message says so.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/kiff/agents/agent"
 	"github.com/kiff/agents/run"
@@ -24,7 +25,9 @@ var ErrNotFinal = errors.New("kiff: the call has no final outcome yet")
 // An approved call is sent by KIFF once, and its result comes back; a refused,
 // expired or withdrawn one comes back refused. Repeating a call already
 // collected returns the same outcome without sending it again, so Collect
-// can be retried. Each answer comes as a run reads one given at once
+// can be retried. Where two of them are one call asked for twice, on one
+// question, the app is asked once and the second has the first's answer
+// (agent.ToolResultBody.Same). Each answer comes as a run reads one given at once
 // (agent.Read). It is runner.Runner's Collect.
 //
 // A call with no final outcome yet (retry "same_call": held, deciding or
@@ -35,9 +38,15 @@ func Collect(ctx context.Context, a agent.Agent, held []run.Requirement) ([]agen
 	add := func(q run.Requirement, res tool.Result) {
 		out = append(out, agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: a.Read(q.Tool, q.Input, res)})
 	}
-	for _, q := range held {
+	for i, q := range held {
 		if q.Operation == "" {
 			return nil, fmt.Errorf("kiff: call %s has no operation ID to collect it by", q.CallID)
+		}
+		if first := slices.IndexFunc(held[:i], func(p run.Requirement) bool { return oneCall(p, q) }); first >= 0 {
+			same := out[first]
+			same.CallID, same.Same = q.CallID, true
+			out = append(out, same)
+			continue
 		}
 		// A step handed to the owner: its answer, from KIFF's API.
 		if ys := findYourStep(a, q.Tool); ys != nil {
@@ -75,6 +84,19 @@ func Collect(ctx context.Context, a agent.Agent, held []run.Requirement) ([]agen
 		add(q, res)
 	}
 	return out, nil
+}
+
+// oneCall reports whether p and q are one call asked for twice: on one
+// question of KIFF's, by the same tool, with nothing in their inputs that
+// differs. An operation the model named isn't the app's to read, so it tells
+// no two calls apart. Where anything else differs, each is a call of its own.
+func oneCall(p, q run.Requirement) bool {
+	if q.Exception == "" || p.Exception != q.Exception || p.Tool != q.Tool {
+		return false
+	}
+	a, errA := withOperation(p.Input, "")
+	b, errB := withOperation(q.Input, "")
+	return errA == nil && errB == nil && agent.CallKey(p.Tool, a) == agent.CallKey(q.Tool, b)
 }
 
 // find is the agent's KIFF gateway tool named name, or nil.

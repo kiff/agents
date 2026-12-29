@@ -56,6 +56,7 @@ const (
 	OutcomeChanged  = "held by KIFF, its Card changed for it by the owner, then sent once: done"
 	OutcomeWaiting  = "sent; waiting for the vendor's confirmation"
 	OutcomeCame     = "sent; its outcome came later, as the vendor's event"
+	OutcomeSame     = "asked for twice in one turn: one question and one call, and its outcome is the other line's"
 	OutcomeNotCame  = "sent; its outcome didn't come in time (the wait for the vendor's event ran out)"
 )
 
@@ -113,6 +114,8 @@ func outcome(r ToolResultBody, answer string) string {
 	switch {
 	case r.Kept:
 		return OutcomeKept
+	case r.Same:
+		return OutcomeSame
 	case r.NotMade && stoppedText(r.Text):
 		return OutcomeStopped
 	case r.NotMade:
@@ -241,7 +244,7 @@ func hideMarked(p map[string]any, v any) (any, bool) {
 // CalledReasonMax; "" for a call that was done, held, or not made (its
 // outcome says why).
 func reasonOf(r ToolResultBody) string {
-	if !r.IsError || r.NotMade || r.Held() {
+	if !r.IsError || r.NotMade || r.Same || r.Held() {
 		return ""
 	}
 	return reasonIn(r.Text)
@@ -572,7 +575,7 @@ func (a Agent) recordNote(r run.Run, held []ToolResultBody) string {
 func keptResult(b model.Block) ToolResultBody {
 	kept := b.State == tool.StateKept || !b.IsError && strings.HasPrefix(b.Result, keptOpens)
 	aside := b.IsError && (b.Result == OneAtATime || b.Result == AfterPageBudget || stoppedText(b.Result))
-	return ToolResultBody{CallID: b.CallID, Result: tool.Result{Text: b.Result, IsError: b.IsError}, NotMade: kept || aside, Kept: kept}
+	return ToolResultBody{CallID: b.CallID, Result: tool.Result{Text: b.Result, IsError: b.IsError}, NotMade: kept || aside, Kept: kept, Same: b.State == tool.StateSame}
 }
 
 // unrecorded is what the paused turn's calls that were set aside got back,

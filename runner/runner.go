@@ -848,6 +848,9 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 		for _, q := range holds {
 			if q.CallID == held[i].CallID {
 				held[i].Result = HeldOutcome(q, held[i].Result)
+				if held[i].Same {
+					held[i].Text = AskedTwice + "\n\n" + held[i].Text
+				}
 			}
 		}
 	}
@@ -1058,6 +1061,10 @@ func waitResult(a agent.Agent, q run.Requirement) agent.ToolResultBody {
 	came.Text = "The outcome of this call came later, as the " + event + " event:\n" + came.Text
 	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: came}
 }
+
+// AskedTwice opens the result of a call that its turn asked for twice: the
+// answer after it is the other one's, so nobody reads two where one was made.
+const AskedTwice = "This same call was asked for twice in one turn. KIFF asked the owner once for both, and at most one was sent: what follows is that one's outcome, and not a second one's."
 
 // HeldOutcome is a collected held call's result, opening with what happened
 // to the call. The model last saw KIFF hold it, and its Card, which the call

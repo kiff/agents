@@ -94,6 +94,7 @@ func TestTallyOf(t *testing.T) {
 		agent.OutcomeStopped:                          "",
 		agent.OutcomeKept:                             "",
 		agent.OutcomeUnsent:                           "",
+		agent.OutcomeSame:                             "",
 	}
 	for outcome, want := range counted {
 		if got := agent.TallyOf(outcome); got != want {

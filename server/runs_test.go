@@ -778,6 +778,27 @@ func TestCancelAPausedRunWithdrawsItsHeldCalls(t *testing.T) {
 	f.want(200, code, body, "cancel it again")
 }
 
+// Two equal calls share one question of KIFF's: a cancel ends the wait of
+// both, and the run is handed on to end.
+func TestCancelARunWhoseTwoCallsShareAQuestion(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	w := &withdrawals{answers: map[string]string{"exc_1": "invalidated"}}
+	f.server.Withdraw = w.withdraw
+	f.restart()
+	r := f.heldOn("exc_1", "exc_1")
+
+	code, body := f.do("t1", "POST", "/agents/payouts/runs/"+r.ID+"/cancel", nil)
+	f.want(200, code, body, "cancel it")
+	got, _ := f.runs.Get(ctx, "t1", r.ID)
+	if got.Requirements[0].Answer != "invalidated" || got.Requirements[1].Answer != "invalidated" {
+		t.Fatalf("recorded %+v", got.Requirements)
+	}
+	if !slices.Equal(f.background, []string{"t1/" + r.ID}) {
+		t.Fatalf("handed on %v, want the run once", f.background)
+	}
+}
+
 // A run paused only on cards (a setup chat waiting on its owner) is
 // cancelled with nothing to ask KIFF: no card is answered, each stops
 // waiting now, and the run, resolved, is handed on to end CANCELLED. With a
@@ -1791,6 +1812,32 @@ func TestAContinueAsksKIFFForItsAnswers(t *testing.T) {
 	f.want(202, code, body, "a run already resolved")
 	if asked != before {
 		t.Fatal("asked KIFF for a run its alerts had resolved")
+	}
+}
+
+// A run whose person said yes to one question that two of its calls share,
+// and where the first call alone had the answer written on it, goes on by a
+// continue: KIFF is asked, and its answer is written on the other.
+func TestAContinueReachesACallLeftWithoutItsAnswer(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	f.server.Answers = func(context.Context, run.Run) (map[string]string, error) {
+		return map[string]string{"exc_1": "approved"}, nil
+	}
+	f.restart()
+	r := f.heldOn("exc_1", "exc_1")
+	if _, err := run.Change(ctx, f.runs, r, now, func(n *run.Run) error {
+		n.Requirements[0].Answered, n.Requirements[0].Answer = now, "approved"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, body := f.do("t1", "POST", "/agents/payouts/holds/exc_1/continue", map[string]any{"background": true})
+	f.want(202, code, body, "continue by the held call")
+	got, _ := f.runs.Get(ctx, "t1", r.ID)
+	if got.Requirements[1].Answer != "approved" || !slices.Equal(f.background, []string{"t1/" + r.ID}) {
+		t.Fatalf("stored %+v, handed on %v", got.Requirements, f.background)
 	}
 }
 

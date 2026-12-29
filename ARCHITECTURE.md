@@ -120,6 +120,9 @@ COMPLETED, ERROR and CANCELLED are final.
   with it: refused if the hold expired, or the owner's answer if it came in
   time and its alert was late or lost. Retention starts again once the run
   ends, so a paused run keeps what it holds for 7 days at most.
+- **One question, one answer.** KIFF makes one question of two equal calls of
+  a turn. Its answer resolves every requirement that names that exception, and
+  the call is collected once: the second has the first's outcome.
 - **Continue** happens once every requirement is resolved. KIFF resolves them,
   only KIFF: the server learns of an answer from KIFF's signed hold-answered
   alert, or by asking KIFF, never from a request that claims it. A continue

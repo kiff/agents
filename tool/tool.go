@@ -87,6 +87,9 @@ const (
 	StateBusy = "busy"
 	// StateKept is a call the run keeps until it ends (agent.keeps): nothing was asked of KIFF yet. It's never the gateway's word.
 	StateKept = "kept"
+	// StateSame is a call that shared its question with an equal one of its turn (agent.ToolResultBody.Same): that one was sent,
+	// or refused, and this one has its answer. It's never the gateway's word.
+	StateSame = "same"
 	// StateFailed is a call KIFF couldn't decide or send: like a held or a
 	// refused one, it never reached the vendor. Every other state
 	// (forwarded, forwarding, sending, unknown, and deciding, which is "not

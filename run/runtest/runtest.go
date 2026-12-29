@@ -61,6 +61,7 @@ func Run(t *testing.T, newRuns func(t *testing.T, now func() time.Time) run.Runs
 		{"TenantsListTheirPaused", tenantsListTheirPaused},
 		{"ARunIsFoundByItsHold", aRunIsFoundByItsHold},
 		{"AnAnswerIsRecordedOnce", anAnswerIsRecordedOnce},
+		{"OneAnswerEndsEachWaitOnItsQuestion", oneAnswerEndsEachWaitOnItsQuestion},
 		{"AnAnswerOutlivesTheRunsEnd", anAnswerOutlivesTheRunsEnd},
 		{"ARunPausedTwiceKeepsBothHolds", aRunPausedTwiceKeepsBothHolds},
 		{"WhatARunIsNeverChanges", whatARunIsNeverChanges},
@@ -1396,6 +1397,72 @@ func anAnswerIsRecordedOnce(t *testing.T, s run.Runs, c *clock) {
 	}
 	if _, err := run.Claim(ctx, s, "t1", r.ID, "i2", c.now().Add(time.Minute), c.now()); err != nil {
 		t.Fatalf("claiming it once answered: %v", err)
+	}
+}
+
+// Two equal calls of a turn are one question of KIFF's: its answer, whichever
+// it is and whoever brings it, ends the wait of both, and of no other call.
+func oneAnswerEndsEachWaitOnItsQuestion(t *testing.T, s run.Runs, c *clock) {
+	paused := func(question, other string) run.Run {
+		r, err := run.Save(ctx, s, claimed(t, s, c), c.now(), func(n *run.Run) error {
+			n.Status = run.Paused
+			for i, ex := range []string{question, other, question} {
+				id := fmt.Sprint(i + 1)
+				n.Requirements = append(n.Requirements, run.Requirement{CallID: "c" + id, Tool: "stripe_refund", Operation: "op-" + id,
+					Exception: ex, Expires: c.now().Add(24 * time.Hour)})
+			}
+			return nil
+		})
+		check(t, err)
+		return r
+	}
+	answers := func(r run.Run) (out []string) {
+		for _, q := range get(t, s, r).Requirements {
+			out = append(out, q.Answer)
+		}
+		return out
+	}
+	for i, answer := range []string{"approved", "refused", "expired", "invalidated"} {
+		question, other := fmt.Sprint("exc_q", i), fmt.Sprint("exc_o", i)
+		r := paused(question, other)
+		if _, err := run.Answer(ctx, s, "t1", question, answer, c.now()); err != nil {
+			t.Fatal(err)
+		}
+		if got := answers(r); !reflect.DeepEqual(got, []string{answer, "", answer}) {
+			t.Fatalf("%s: recorded %q", answer, got)
+		}
+		_, err := run.AnswerOn(ctx, s, "t1", r.ID, other, "approved", c.now())
+		check(t, err)
+		if got := answers(r); !reflect.DeepEqual(got, []string{answer, "approved", answer}) {
+			t.Fatalf("%s: with the other answered, recorded %q", answer, got)
+		}
+		if _, err := run.Claim(ctx, s, "t1", r.ID, "i2", c.now().Add(time.Minute), c.now()); err != nil {
+			t.Fatalf("%s: claiming it once both questions are answered: %v", answer, err)
+		}
+	}
+
+	r := paused("exc_hand", "exc_else")
+	_, err := run.AnswerOn(ctx, s, "t1", r.ID, "exc_hand", "approved", c.now())
+	check(t, err)
+	if got := answers(r); !reflect.DeepEqual(got, []string{"approved", "", "approved"}) {
+		t.Fatalf("an answer that names its run: recorded %q", got)
+	}
+
+	// A run whose first call alone had its answer goes on once KIFF is asked
+	// again, and what was recorded stays as it was.
+	r = paused("exc_left", "exc_else2")
+	first := c.now()
+	_, err = run.Change(ctx, s, r, first, func(n *run.Run) error {
+		n.Requirements[0].Answered, n.Requirements[0].Answer = first.UTC(), "approved"
+		return nil
+	})
+	check(t, err)
+	c.add(time.Minute)
+	_, err = run.Answer(ctx, s, "t1", "exc_left", "approved", c.now())
+	check(t, err)
+	got := get(t, s, r).Requirements
+	if !got[0].Answered.Equal(first) || !got[2].Answered.Equal(c.now()) || got[2].Answer != "approved" || !got[1].Answered.IsZero() {
+		t.Fatalf("a call left behind: %+v", got)
 	}
 }
 
