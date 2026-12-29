@@ -320,14 +320,15 @@ The store's keys start with their kind, so IAM can bound it:
              "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"],
   "Resource": "arn:aws:dynamodb:<region>:<account>:table/<AGENTS_TABLE>",
   "Condition": {"ForAllValues:StringLike":
-    {"dynamodb:LeadingKeys": ["R|*", "H|*", "L|*", "O|*", "W", "WP"]}}
+    {"dynamodb:LeadingKeys": ["R|*", "H|*", "L|*", "O|*", "W", "WP", "WK"]}}
 }
 ```
 
 - `R|`: the run and its turns.
 - `H|`: its holds, which find a run by the exception KIFF names.
 - `L|`, `O|`: its list items, by agent and by source.
-- `W`, `WP`: the sweep's queues.
+- `W`, `WP`, `WK`: the sweep's queues. A queue added to the store is added
+  here and to the role in `infra/aws.sh`, which a test holds to the store.
 
 `TransactWriteItems` is authorized item by item under these actions. Check
 the list at the first deploy, against a real answer.
