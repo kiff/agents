@@ -187,6 +187,49 @@ func TestDueChecksTheRunItself(t *testing.T) {
 	}
 }
 
+// An entry of the runs KIFF is asked about goes with its run, and one left behind at another time (the version before
+// moves a run and knows nothing of it) goes at the next look: the run is asked about at its own time, once.
+func TestAnEntryToAskKIFFGoesWithItsRun(t *testing.T) {
+	db := local(t)
+	name := table(t, db)
+	at := now()
+	rs := dynamodb.NewRunsAt(db, name, func() time.Time { return at })
+	r := run.New("t1", "refunds", "s1", run.ByOwner, "go", at)
+	if err := rs.Create(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	r, err := run.Claim(ctx, rs, "t1", r.ID, "i1", at.Add(15*time.Minute), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = run.Save(ctx, rs, r, at, func(n *run.Run) error {
+		n.Status, n.Requirements = run.Paused, []run.Requirement{{CallID: "c1", Tool: "pay", Exception: "exc_1", Expires: at.Add(24 * time.Hour)}}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := map[string]types.AttributeValue{
+		"pk": &types.AttributeValueMemberS{Value: "WK"}, "sk": &types.AttributeValueMemberS{Value: "00000000000000000001|x"},
+		"tenant": &types.AttributeValueMemberS{Value: "t1"}, "id": &types.AttributeValueMemberS{Value: r.ID},
+	}
+	if _, err := db.PutItem(ctx, &ddb.PutItemInput{TableName: &name, Item: stale}); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := rs.DueAsk(ctx, at.Add(time.Hour), 10); err != nil || len(due) != 1 {
+		t.Fatalf("asked about %d times, err = %v", len(due), err)
+	}
+	if by := scan(t, db, name); len(by["WK"]) != 1 {
+		t.Fatalf("%d entries for one run", len(by["WK"]))
+	}
+	if err := rs.Delete(ctx, "t1", r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if by := scan(t, db, name); len(by["WK"]) != 0 {
+		t.Fatal("the run's entry outlives it")
+	}
+}
+
 // A run removed while a claim lands on it (moving its due entry) leaves
 // nothing behind: the delete is conditional on the version it read.
 func TestARunRemovedWhileClaimedLeavesNothing(t *testing.T) {
