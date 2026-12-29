@@ -432,7 +432,7 @@ aws iam put-role-policy --role-name "$ALERTS_ROLE" --policy-name agents-kiffaler
 {"Version":"2012-10-17","Statement":[
  $LOGS,
  {"Effect":"Allow","Action":["dynamodb:GetItem","dynamodb:Query","dynamodb:PutItem","dynamodb:UpdateItem","dynamodb:DeleteItem","dynamodb:ConditionCheckItem"],
-  "Resource":"$ARN_TABLE","Condition":{"ForAllValues:StringLike":{"dynamodb:LeadingKeys":["R|*","H|*","L|*","O|*","W","WP"]}}},
+  "Resource":"$ARN_TABLE","Condition":{"ForAllValues:StringLike":{"dynamodb:LeadingKeys":["R|*","H|*","L|*","O|*","W","WP","WK"]}}},
  {"Effect":"Allow","Action":"dynamodb:GetItem",
   "Resource":"$ARN_TABLE","Condition":{"ForAllValues:StringLike":{"dynamodb:LeadingKeys":["A2|*"]}}},
  {"Effect":"Allow","Action":"kms:Decrypt","Resource":"$KEYS_KEY",

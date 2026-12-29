@@ -32,8 +32,9 @@
 //
 //   - On AGENTS_TABLE, only the run items an answer touches: GetItem, Query,
 //     PutItem, UpdateItem, DeleteItem and ConditionCheckItem, under the
-//     condition dynamodb:LeadingKeys is one of R|*, H|*, L|*, O|*, W, WP (a
-//     run and its turns, its holds, its two list items, the sweep's queues).
+//     condition dynamodb:LeadingKeys is one of R|*, H|*, L|*, O|*, W, WP, WK
+//     (a run and its turns, its holds, its two list items, the sweep's
+//     queues; held by store/dynamodb's TestTheAlertsRoleHoldsEachQueue).
 //     The table also holds every tenant's agents, sessions, notes and
 //     schedules: this role must reach none of them.
 //   - secretsmanager:GetSecretValue on KIFF_ACCOUNTS_PREFIX only.
