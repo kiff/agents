@@ -135,7 +135,8 @@ func Answer(c Component, answer json.RawMessage) (Answered, error) {
 		if why == "" || utf8.RuneCountInString(why) > MaxOwn {
 			return Answered{}, errors.New(`"failed: " is followed by why, at most 2000 characters`)
 		}
-		return Answered{Answer: answer, Words: word + " · it didn't go through: " + why}, nil
+		// Why is the app's, for the run (FailedWhy), in whatever words the app had: never the person's line.
+		return Answered{Answer: answer, Words: word + " · it didn't go through"}, nil
 	}
 	already := func() (Answered, error) {
 		why := strings.TrimSpace(strings.TrimPrefix(s, "already approved:"))

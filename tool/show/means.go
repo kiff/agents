@@ -51,6 +51,17 @@ func Means(typ string, answer json.RawMessage) string {
 	return ""
 }
 
+// FailedWhy is why an approval's or a sign-in's answer "failed: <why>" says it didn't go through, and "" for any other.
+// It's for the run alone: an app writes it in whatever words it has (a server's refusal among them), so the line the
+// person reads (Answered.Words) never carries it.
+func FailedWhy(typ string, answer json.RawMessage) string {
+	var s string
+	if typ != "approval" && typ != "sign_in" || json.Unmarshal(answer, &s) != nil || !strings.HasPrefix(s, "failed:") {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(s, "failed:"))
+}
+
 // WithMeans is result, an Answered as the run keeps it, as the model reads it
 // for the card input: beside the answer, what it means (Means). It's for the
 // model alone, so it's never in Answered, whose shape the services that read a

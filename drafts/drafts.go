@@ -132,6 +132,12 @@ type Lister interface {
 	List(ctx context.Context, tenant string) (map[string]Record, error)
 }
 
+// ToClaimLister is a Lister that can list a tenant's records whose key is still to be claimed without opening the others.
+// What it gives may still hold some that aren't: the caller keeps only those to claim.
+type ToClaimLister interface {
+	ListToClaim(ctx context.Context, tenant string) (map[string]Record, error)
+}
+
 // Unclaimed is a draft submitted on the tenant whose key no taf has
 // claimed: never its secret or key.
 type Unclaimed struct {
@@ -340,11 +346,15 @@ func (s *Service) Agent(ctx context.Context, tenant, draft string) (string, bool
 // id: neither claimed nor held back as a mismatch. ErrNoList when the store
 // can't list.
 func (s *Service) Unclaimed(ctx context.Context, tenant string) ([]Unclaimed, error) {
-	l, ok := s.Store.(Lister)
-	if !ok {
+	var recs map[string]Record
+	var err error
+	if l, ok := s.Store.(ToClaimLister); ok {
+		recs, err = l.ListToClaim(ctx, tenant)
+	} else if l, ok := s.Store.(Lister); ok {
+		recs, err = l.List(ctx, tenant)
+	} else {
 		return nil, ErrNoList
 	}
-	recs, err := l.List(ctx, tenant)
 	if err != nil {
 		return nil, err
 	}

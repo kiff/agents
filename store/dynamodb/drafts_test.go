@@ -302,3 +302,52 @@ func TestDraftRecordsList(t *testing.T) {
 		}
 	}
 }
+
+// The drafts still to be claimed are listed without opening the others: a claimed record or one held back isn't decrypted,
+// and one written before the mark is opened as List opens it, so none still to be claimed is left out. Each opened record is
+// still opened under its own tenant and draft.
+func TestDraftRecordsToClaimOpenOnlyThose(t *testing.T) {
+	d, db, name, k, _ := draftsStore(t)
+	for draft, r := range map[string]drafts.Record{
+		"drf_to_claim": {AgentID: "a", Secret: "s", Label: "A"},
+		"drf_claimed":  {AgentID: "b", Claimed: true, KeyRef: "r"},
+		"drf_held":     {AgentID: "c", Mismatch: true, Key: "kiff_key_c"},
+		"drf_before":   {AgentID: "d", Secret: "s2", Label: "D"},
+	} {
+		if err := d.Put(ctx, "t1", draft, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// drf_before was written before the mark: its item has none.
+	before := rawItem(t, db, name, "t1", "drf_before")
+	if _, ok := before["to_claim"]; !ok {
+		t.Fatal("a record is written with no mark")
+	}
+	delete(before, "to_claim")
+	if _, err := db.PutItem(ctx, &ddb.PutItemInput{TableName: &name, Item: before}); err != nil {
+		t.Fatal(err)
+	}
+	k.calls = 0
+	got, err := d.ListToClaim(ctx, "t1")
+	if err != nil || len(got) != 2 || got["drf_to_claim"].Label != "A" || got["drf_before"].Label != "D" {
+		t.Fatalf("to claim: %+v %v", got, err)
+	}
+	if k.calls != 2 {
+		t.Fatalf("%d records opened to list the two to claim", k.calls)
+	}
+	if all, err := d.List(ctx, "t1"); err != nil || len(all) != 4 {
+		t.Fatalf("every record: %+v %v", all, err)
+	}
+	// A record moved under t1 from another tenant, marked to claim, doesn't open: the list fails, never shows it.
+	if err := d.Put(ctx, "t10", "drf_moved", drafts.Record{AgentID: "e", Secret: "s3"}); err != nil {
+		t.Fatal(err)
+	}
+	moved := rawItem(t, db, name, "t10", "drf_moved")
+	moved["pk"] = rawItem(t, db, name, "t1", "drf_to_claim")["pk"]
+	if _, err := db.PutItem(ctx, &ddb.PutItemInput{TableName: &name, Item: moved}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.ListToClaim(ctx, "t1"); err == nil || got != nil {
+		t.Fatalf("a record moved under t1 was listed: %+v %v", got, err)
+	}
+}

@@ -462,6 +462,9 @@ func AnsweredLine(b AnsweredBody) string {
 		return line + Unforged(b.Words) + " (answered by " + Unforged(b.AnsweredBy) + ", not the owner)"
 	}
 	line += Unforged(b.Words)
+	if why := show.FailedWhy(b.Type, b.Answer); why != "" {
+		line += ": " + Unforged(why)
+	}
 	if means := show.Means(b.Type, b.Answer); means != "" {
 		line += " (" + means + ")"
 	}

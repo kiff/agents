@@ -358,3 +358,40 @@ func (g getOnly) Put(c context.Context, tenant, draft string, r drafts.Record) e
 func (g getOnly) Get(c context.Context, tenant, draft string) (drafts.Record, error) {
 	return g.m.Get(c, tenant, draft)
 }
+
+// toClaimOnly is a store that lists the drafts still to be claimed apart, and says which list was asked. What it gives may
+// still hold some that aren't, as a store that reads a record from before the mark does.
+type toClaimOnly struct {
+	*memory.Drafts
+	asked, all int
+}
+
+func (s *toClaimOnly) ListToClaim(ctx context.Context, tenant string) (map[string]drafts.Record, error) {
+	s.asked++
+	return s.Drafts.List(ctx, tenant)
+}
+
+func (s *toClaimOnly) List(ctx context.Context, tenant string) (map[string]drafts.Record, error) {
+	s.all++
+	return s.Drafts.List(ctx, tenant)
+}
+
+// The drafts to claim are asked of a store that lists them apart, and never every record; what it gives is still kept to those
+// neither claimed nor held back.
+func TestUnclaimedAsksOnlyForTheDraftsToClaim(t *testing.T) {
+	_, _, m := newService()
+	for id, r := range map[string]drafts.Record{
+		"drf_0":       {AgentID: "agt_summary", Secret: "kiff_claim_x", Label: "Day summary"},
+		"drf_claimed": {AgentID: "agt_done", Claimed: true, KeyRef: "ref"},
+		"drf_held":    {AgentID: "agt_bad", Mismatch: true, Key: "kiff_key_y"},
+	} {
+		if err := m.Put(ctx, "t1", id, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := &toClaimOnly{Drafts: m}
+	got, err := (&drafts.Service{Store: st}).Unclaimed(ctx, "t1")
+	if err != nil || len(got) != 1 || got[0].ID != "drf_0" || st.asked != 1 || st.all != 0 {
+		t.Fatalf("listed %+v %v: asked %d for those to claim, %d for all", got, err, st.asked, st.all)
+	}
+}

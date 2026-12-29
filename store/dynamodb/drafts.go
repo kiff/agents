@@ -26,7 +26,8 @@ type KMS interface {
 // own while it's kept and goes by itself when its time is up.
 //
 //	draft  pk=D|tenant  sk=draft  the Record, sealed in "sealed"; "until"
-//	                              and "ttl" when it expires
+//	                              and "ttl" when it expires; "to_claim",
+//	                              whether its key is still to be claimed
 //
 // A record holds credentials for a while: the claim secret until the claim,
 // and the minted KIFF key while a claim is halfway. It is sealed with
@@ -56,8 +57,9 @@ type Drafts struct {
 }
 
 var (
-	_ drafts.Store  = (*Drafts)(nil)
-	_ drafts.Lister = (*Drafts)(nil)
+	_ drafts.Store         = (*Drafts)(nil)
+	_ drafts.Lister        = (*Drafts)(nil)
+	_ drafts.ToClaimLister = (*Drafts)(nil)
 )
 
 // Kept for, by default.
@@ -108,6 +110,9 @@ func (d *Drafts) Put(ctx context.Context, tenant, draft string, r drafts.Record)
 	}
 	item := pkey(draftsPK(tenant), draft)
 	item["sealed"] = &types.AttributeValueMemberB{Value: out.CiphertextBlob}
+	// Beside the seal, in the same write, the one thing a list of the drafts to claim needs to know before it opens a record:
+	// whether it is one. It says nothing that the record's keeping time doesn't already say.
+	item["to_claim"] = &types.AttributeValueMemberBOOL{Value: toClaim(r)}
 	if keep := d.keepFor(r); keep > 0 {
 		until := d.now().Add(keep)
 		item["until"] = n(until.Unix())
@@ -155,6 +160,19 @@ func (d *Drafts) Get(ctx context.Context, tenant, draft string) (drafts.Record, 
 // does, and before its time is read, so a record moved under this tenant
 // fails the list, expired or not.
 func (d *Drafts) List(ctx context.Context, tenant string) (map[string]drafts.Record, error) {
+	return d.list(ctx, tenant, false)
+}
+
+// ListToClaim is List for the records whose key is still to be claimed: one written as claimed or held back isn't opened. A
+// record written before the mark is opened, as List does, so none still to be claimed is left out.
+func (d *Drafts) ListToClaim(ctx context.Context, tenant string) (map[string]drafts.Record, error) {
+	return d.list(ctx, tenant, true)
+}
+
+// toClaim says that r's key is still to be claimed: neither claimed nor held back as a mismatch.
+func toClaim(r drafts.Record) bool { return !r.Claimed && !r.Mismatch }
+
+func (d *Drafts) list(ctx context.Context, tenant string, onlyToClaim bool) (map[string]drafts.Record, error) {
 	if tenant == "" {
 		return nil, errors.New("dynamodb: listing drafts needs a tenant")
 	}
@@ -171,6 +189,9 @@ func (d *Drafts) List(ctx context.Context, tenant string) (map[string]drafts.Rec
 			return nil, fmt.Errorf("dynamodb: listing the tenant's drafts: %w", err)
 		}
 		for _, it := range page.Items {
+			if mark, ok := it["to_claim"].(*types.AttributeValueMemberBOOL); onlyToClaim && ok && !mark.Value {
+				continue
+			}
 			draft := getS(it, "sk")
 			sealed, _ := it["sealed"].(*types.AttributeValueMemberB)
 			if draft == "" || sealed == nil || len(sealed.Value) == 0 {

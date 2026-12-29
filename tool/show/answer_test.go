@@ -39,7 +39,8 @@ func TestACardsAnswerIsCheckedAgainstTheCard(t *testing.T) {
 		{questions, `{"mode":{"value":"test"},"days":{"values":["mon","tue"]},"cap":{"own":"300 € on weekdays"}}`, "Test mode · Monday, Tuesday · In your words: “300 € on weekdays”"},
 		{approval, `"approved"`, "Approved"},
 		{approval, `"declined"`, "Declined"},
-		{approval, `"failed: the phone couldn't sign"`, "Approve · it didn't go through: the phone couldn't sign"},
+		{approval, `"failed: the phone couldn't sign"`, "Approve · it didn't go through"},
+		{signIn, `"failed: Not connected: only the device that approved this connection may finish its sign-in"`, "Sign in · it didn't go through"},
 		{approval, `"already approved: Stripe is connected and its Card is confirmed"`, "Already approved"},
 		{signIn, `"signed in"`, "Signed in"},
 		{signIn, `"not now"`, "Later"},
@@ -301,4 +302,26 @@ func cardAnswers(t *testing.T) (map[string]answers, int) {
 		t.Fatal(err)
 	}
 	return map[string]answers{"approval": list.Approval, "sign_in": list.SignIn, "drive": list.Drive}, list.WhyMax
+}
+
+// Invariant: why an approval or a sign-in didn't go through, as the app wrote it, is the run's to read and never the line the person reads
+// Category: words
+// Attack: an app answers "failed: " with a server's refusal, in English for a log, and every app draws it to the person as the card's answer
+// Refused: the answer's words say only that it didn't go through; FailedWhy gives the run why
+func TestWhyAYesDidntGoThroughIsTheRunsAndNotThePersons(t *testing.T) {
+	signIn := card(t, `{"type":"sign_in","id":"sheets","grant":"grt_1","service":"mcp.example"}`)
+	refusal := "Not connected: only the device that approved this connection may finish its sign-in"
+	answer := json.RawMessage(`"failed: ` + refusal + `"`)
+	got, err := show.Answer(signIn, answer)
+	if err != nil || strings.Contains(got.Words, "device") || got.Words != "Sign in · it didn't go through" {
+		t.Fatalf("the person reads %q (%v)", got.Words, err)
+	}
+	if why := show.FailedWhy("sign_in", answer); why != refusal {
+		t.Fatalf("the run reads %q, want %q", why, refusal)
+	}
+	for _, c := range []struct{ typ, answer string }{{"sign_in", `"signed in"`}, {"approval", `"declined"`}, {"confirm", `"failed: x"`}} {
+		if why := show.FailedWhy(c.typ, json.RawMessage(c.answer)); why != "" {
+			t.Errorf("%s %s: why %q", c.typ, c.answer, why)
+		}
+	}
 }

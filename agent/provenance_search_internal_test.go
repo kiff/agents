@@ -300,7 +300,7 @@ func TestOnlyAGatewayBrowserToolsNoneIsHonoured(t *testing.T) {
 // person's: an order number read on their account page, put in another site's query, is records; the same read
 // on a page read signed out is a site's own words, unknown (or request, in the person's words). A page with no
 // mark counts, the careful side, and so does any other tool's result, whatever mark it carries. A fill's records
-// are every result in view, as before.
+// are the same: a search word read only on a site's public page, typed into its own box, is no record of theirs.
 func TestAnOpensQueryIsMatchedAgainstThePagesReadWithThePersonsSession(t *testing.T) {
 	const order = "https://other.example/?q=ZK-77310-AB"
 	for _, c := range []struct {
@@ -329,10 +329,15 @@ func TestAnOpensQueryIsMatchedAgainstThePagesReadWithThePersonsSession(t *testin
 			if _, queries := recordsIn(msgs, byName); !maps.Equal(queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), c.said), c.want) {
 				t.Fatalf("marks %v, want %v", queries.address(json.RawMessage(fmt.Sprintf(`{"url":%q}`, c.url)), c.said), c.want)
 			}
+			// A fill's records are the same results: a word read only on a page signed out is no record of theirs.
 			fills, _ := recordsIn(msgs, byName)
-			for _, v := range []string{"hp 302 black", "ZK-77310-AB", "QXZ", "2"} {
-				if got := fills.mark(v, nil); got != FromRecords {
-					t.Fatalf("a fill of %q = %s, want records: a fill's records are every result in view", v, got)
+			order := FromRecords
+			if c.account == tool.ReadNone {
+				order = FromUnknown
+			}
+			for v, want := range map[string]string{"hp 302 black": FromUnknown, "ZK-77310-AB": order, "QXZ": FromRecords, "ZK-48213-QX": FromRecords} {
+				if got := fills.mark(v, nil); got != want {
+					t.Fatalf("a fill of %q = %s, want %s", v, got, want)
 				}
 			}
 		})
