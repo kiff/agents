@@ -19,8 +19,8 @@ import (
 // The marks of where a value a browser act types, or a browser open's address carries in its query or path, came from, as
 // KIFF reads them (tool.WithProvenance), named as in kiff/tafs vectors/protect-categories.json:
 //   - FromRequest: the whole value is in the person's own words in this run (Agent.Said);
-//   - FromRecords: otherwise, the value matches a tool result this run has read (records.mark): any for a
-//     fill, and for an open each but a page read with no session of the person's (recordsIn);
+//   - FromRecords: otherwise, the value matches a tool result this run has read (records.mark), each but a
+//     browser's page read with no session of the person's (recordsIn);
 //   - FromUnknown: anything else (a value the model composed, translated, shortened or joined, or one that
 //     only partly matches).
 //
@@ -622,18 +622,18 @@ func browserRead(t tool.Tool, name string) bool {
 }
 
 // recordsIn are the records a browser act's typed values are matched against, and those an open's query and
-// path values are. A fill's are every tool result read. An open's are each but a browser's page read with no
-// session of the person's (tool.ReadNone, as planque marked its result through KIFF's gateway): a page read
-// signed out is a site's public words, which its own address carries back, never the person's records. A page
+// path values are: each tool result read but a browser's page read with no session of the person's (tool.ReadNone,
+// as planque marked its result through KIFF's gateway). A page read signed out is a site's public words, which its
+// own address carries back and its own search box takes, never the person's records. A page
 // read with their session (an account page, an order history) holds their records, and one with no mark (read
 // before planque marked it, or answered by a tool that doesn't say) counts too, the careful side. An open's
 // value is found whole in a result only at minHeld runes or more, so a site's own "2" or "fr" is no record.
 // byName are the run's tools by name: a result is a browser's page only when its tool is one (browserRead).
 func recordsIn(msgs []model.Message, byName map[string]tool.Tool) (fills, queries records) {
-	fills = recordsOf(seenIn(msgs, func(string, model.Block) bool { return true }))
 	keep := func(name string, b model.Block) bool {
 		return b.ReadSession != tool.ReadNone || !browserRead(byName[name], name)
 	}
+	fills = recordsOf(seenIn(msgs, keep))
 	queries = recordsOf(seenIn(msgs, keep))
 	queries.whole = minHeld
 	queries.pages = pagesIn(msgs, keep, func(name string, b model.Block) bool {
