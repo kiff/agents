@@ -1,0 +1,98 @@
+diff --git a/docs/connections.md b/docs/connections.md
+index ede65a4..26cb6d5 100644
+--- a/docs/connections.md
++++ b/docs/connections.md
+@@ -51,7 +51,8 @@ approving it connects at once, with no sign-in to open and nothing kept to
+ refresh or sign out of, so "Sign in again" is never offered. It's told by
+ that answer alone: a server that takes the call but has metadata, one whose
+ metadata can't be read, any other status, and a 401 with metadata that can't
+-be read stay errors, as before. Its tools are listed, and each call relayed,
++be read stay errors, as before. Each of its tools is registered in KIFF with `no_sign_in: true`, on the
++registration and on every update. Its tools are listed, and each call relayed,
+ with no credential, through the client every vendor's call goes through
+ (public addresses only, checked after DNS, redirects included), and nothing
+ of ours is on the request but the call's own arguments. Every answer it
+diff --git a/internal/kiff/kiff.go b/internal/kiff/kiff.go
+index 8e3139d..6a8f484 100644
+--- a/internal/kiff/kiff.go
++++ b/internal/kiff/kiff.go
+@@ -377,6 +377,10 @@ type Connection struct {
+ 	// person signs it: KIFF draws the Card by it, and lets a mail go within its count only where the signed profile says the same.
+ 	// Said when the tool is registered and never after, so one registered before goes on asking.
+ 	ReachesOnly []string `json:"reaches_only,omitempty"`
++	// NoSignIn says the tool's server asks no sign-in: it was connected by its address on its person's yes, with no
++	// credential. KIFF keeps it as a fact of the connection, and asks at a call to such a server that comes with no mark of
++	// where its values came from. Left out when false.
++	NoSignIn bool `json:"no_sign_in,omitempty"`
+ }
+ 
+ // VendorCall is where a tool's calls go at its vendor (contract.VendorCall).
+@@ -399,6 +403,8 @@ type Update struct {
+ 	// VendorArgs is Connection.VendorArgs, for a tool registered before planque
+ 	// said it. Left out, KIFF takes it as false.
+ 	VendorArgs bool `json:"vendor_args,omitempty"`
++	// NoSignIn is Connection.NoSignIn, said again on each update so it's never lost. Left out when false.
++	NoSignIn bool `json:"no_sign_in,omitempty"`
+ }
+ 
+ // UpdateConnection updates a registered tool's relay-owned fields in place,
+diff --git a/internal/planque/declare.go b/internal/planque/declare.go
+index 344cc5d..d453974 100644
+--- a/internal/planque/declare.go
++++ b/internal/planque/declare.go
+@@ -31,7 +31,7 @@ func kiffConnection(g *Grant, t GrantedTool, transport, app string) kiff.Connect
+ 		IdempotencyArg: IdempotencyArg, ReadOnly: t.ReadOnly, Mode: "relay", Audience: g.Audience, Credential: transport,
+ 		ResourceArg: cmp.Or(t.ResourceArg, t.schemaResource(), t.replyRecord()), UnitLookup: t.UnitLookup, AmountLookup: t.AmountLookup, RecipientLookup: t.RecipientLookup, VendorTool: vendorToolOf(t),
+ 		App: app, DestructiveHint: t.DestructiveHint, VendorPins: toolPins(g, t), DraftFixed: t.DraftFixed, VendorArgs: sendsAsNamed(g, t),
+-		Calls: t.Calls, ReachesOnly: reachesOnly(g.Request.Profile, t.Name)}
++		Calls: t.Calls, ReachesOnly: reachesOnly(g.Request.Profile, t.Name), NoSignIn: g.Request.NoSignIn}
+ }
+ 
+ // kiffConnection is kiffConnection with g's app, and its name for people.
+diff --git a/internal/planque/no_sign_in_test.go b/internal/planque/no_sign_in_test.go
+index 054eaec..b5267fe 100644
+--- a/internal/planque/no_sign_in_test.go
++++ b/internal/planque/no_sign_in_test.go
+@@ -69,8 +69,8 @@ func TestAServerThatAsksNoSignInConnectsOnItsYes(t *testing.T) {
+ 	if _, ok := view["sign_in_url"]; ok {
+ 		t.Errorf("a sign-in was opened for a server that asks none: %v", view["sign_in_url"])
+ 	}
+-	if _, ok := e.kiff.Connection(tenant, "list_charges"); !ok {
+-		t.Fatal("list_charges isn't in KIFF")
++	if c, ok := e.kiff.Connection(tenant, "list_charges"); !ok || !c.NoSignIn {
++		t.Fatalf("list_charges in KIFF: %v, no_sign_in %v; want it there, said to ask no sign-in", ok, c.NoSignIn)
+ 	}
+ 	res, err := e.kiff.Call(context.Background(), "k_taf", "list_charges", map[string]any{"limit": 3})
+ 	if err != nil || !strings.Contains(string(res.Result), "ch_") {
+@@ -184,3 +184,18 @@ func TestOnlyPlanqueMarksWhoseSessionAnAnswerWasReadWith(t *testing.T) {
+ 		}
+ 	}
+ }
++
++// A connection that signed in is never said to ask none: the field is left out of its registration, so what KIFF took
++// before reads the same.
++func TestASignedInConnectionIsNeverSaidToAskNoSignIn(t *testing.T) {
++	e := newEnv(t)
++	e.connect()
++	c, ok := e.kiff.Connection(tenant, "list_charges")
++	if !ok || c.NoSignIn {
++		t.Fatalf("list_charges in KIFF: %v, no_sign_in %v; want there, and false", ok, c.NoSignIn)
++	}
++	b, _ := json.Marshal(c.Connection)
++	if strings.Contains(string(b), "no_sign_in") {
++		t.Errorf("a signed-in connection's registration names no_sign_in: %s", b)
++	}
++}
+diff --git a/internal/planque/registration.go b/internal/planque/registration.go
+index 4834ddf..b682cbe 100644
+--- a/internal/planque/registration.go
++++ b/internal/planque/registration.go
+@@ -132,7 +132,7 @@ func (s *Server) refreshRegistration(ctx context.Context, g *Grant) {
+ 		// The operation is the grant's own, as the owner approved it (t.Fixed), never anything a call sent: the
+ 		// refresh runs beside a call, and reads only the stored grant.
+ 		u := kiff.Update{App: app, AppName: name, DestructiveHint: t.DestructiveHint, VendorPins: toolPins(g, t),
+-			FixedArgs: t.kiffFixedJSON(), VendorArgs: sendsAsNamed(g, t)}
++			FixedArgs: t.kiffFixedJSON(), VendorArgs: sendsAsNamed(g, t), NoSignIn: g.Request.NoSignIn}
+ 		sent[t.Name] = sentDigest(u)
+ 		// Only what differs from what KIFF took is told, where the record can say it (sentKept): a grant whose tools are as
+ 		// they were is stamped with no call to KIFF, and one KIFF refused before is told again.
