@@ -14,6 +14,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/tool"
 )
 
@@ -675,6 +676,9 @@ func (r records) args(input json.RawMessage, said []string) map[string]string {
 	readAny := r.over || len(r.texts) > 0
 	var marks map[string]string
 	for name, v := range in {
+		if kiffsOwnArgs[name] {
+			continue
+		}
 		mark, carries := FromRequest, false
 		leaves(v, func(value string) {
 			m := r.mark(value, said)
@@ -692,6 +696,11 @@ func (r records) args(input json.RawMessage, said []string) map[string]string {
 	}
 	return marks
 }
+
+// kiffsOwnArgs are the arguments KIFF's gateway takes out of a call for itself (its operation ID, and what the call is about and
+// why) before it decides and before anything is sent: no server gets them, so they carry nothing of the person's there, and a mark
+// on one would ask at a call whose every value is the person's own words.
+var kiffsOwnArgs = map[string]bool{run.OperationArg: true, "kiff_about": true, "kiff_reason": true}
 
 // leaves calls value with each string and number in v, as written, wherever they stand in it: an empty or blank string
 // carries nothing, and isn't one.

@@ -680,12 +680,13 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     wherever they stand in it. In a run that has read anything of the person's records, a value the model made itself
     is `records`, since it may be what was read, reworded; in a run that read none, it's `unknown`. An argument that
     holds no text or number (a yes or no, a null, an empty string) carries nothing, and is `unknown`. KIFF asks at an
-    argument marked `records` and at one with no mark. What such a server answers, marked as read with no session of
+    argument marked `records` and at one with no mark. KIFF's own arguments (`kiff_operation_id`, `kiff_about`,
+    `kiff_reason`), which its gateway takes out before anything is sent, aren't marked. What such a server answers, marked as read with no session of
     the person's, is no record of theirs, as a page read signed out isn't: two questions in a row to it don't ask
     for the second. An older KIFF lists no such mark, and nothing is marked. Tests:
     `TestAValueRewordedFromARecordToAServerWithNoSignInIsRecords`,
     `TestAValueTheModelMadeInARunThatReadNothingIsUnknown`, `TestTwoQuestionsToAServerWithNoSignInDontAsk`,
-    `TestAToolOnAServerWithNoSignInIsToldByKIFFsListing`.
+    `TestAToolOnAServerWithNoSignInIsToldByKIFFsListing`, `TestKIFFsOwnArgumentsToAServerWithNoSignInAreNotMarked`.
   - **The person's own words are `said`, never the input.** tafs cloud sends, with a member's own chat message,
     the words they typed as its shared masker leaves them (`POST /agents/{id}/runs` and `/steer` with `said`, at most
     `server.MaxSaid` bytes), taken before anything tafs cloud adds to the input (Coach's lines, the reply's

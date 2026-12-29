@@ -90,3 +90,15 @@ func TestTwoQuestionsToAServerWithNoSignInDontAsk(t *testing.T) {
 		t.Fatalf("the second question is %q, want %q: the server's own answer was taken for the person's records", got, agent.FromUnknown)
 	}
 }
+
+// KIFF's own arguments of a call, which its gateway takes out before anything is sent, aren't marked: in a run that read the
+// person's records, a question in their own words with the model's operation ID and reason beside it goes as their words.
+func TestKIFFsOwnArgumentsToAServerWithNoSignInAreNotMarked(t *testing.T) {
+	manual := askManual(t, "How do I export my data?",
+		use("c1", "crm_customer", `{"id":"cus_1"}`),
+		use("c2", "ask_question", `{"question":"How do I export my data?","kiff_operation_id":"op-7f3a91","kiff_about":"the export option","kiff_reason":"to answer the question asked"}`))
+	want := map[string]string{"arg:question": agent.FromRequest}
+	if len(manual.marks) != 1 || !maps.Equal(manual.marks[0], want) {
+		t.Fatalf("marks %v, want %v", manual.marks, want)
+	}
+}
