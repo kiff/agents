@@ -64,3 +64,11 @@ func (m Moving) List(ctx context.Context, tenant string) (map[string]Record, err
 	}
 	return l.List(ctx, tenant)
 }
+
+// ListToClaim lists New's records still to be claimed, as List does, without opening the others where New can.
+func (m Moving) ListToClaim(ctx context.Context, tenant string) (map[string]Record, error) {
+	if l, ok := m.New.(ToClaimLister); ok {
+		return l.ListToClaim(ctx, tenant)
+	}
+	return m.List(ctx, tenant)
+}
