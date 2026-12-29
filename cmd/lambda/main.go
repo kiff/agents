@@ -561,7 +561,7 @@ func setup(ctx context.Context, log *slog.Logger) (*function, error) {
 	}
 	// One line per request, with its W3C trace (server/reqlog).
 	f.http = reqlog.Wrap(f.api.Handler(), log)
-	f.sweeper = sweeping(runs, rn, f.cont)
+	f.sweeper = sweeping(runs, rn, f.cont, f.api.Answers)
 	// A firing starts its run and executes it in its own invocation.
 	schedules.Start = f.fire
 	// A run started by hand with a check's items, looked at by the next

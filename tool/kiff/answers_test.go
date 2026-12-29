@@ -3,12 +3,17 @@ package kiff_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/kiff/agents/registry"
+	"github.com/kiff/agents/registry/secretsmanager"
+	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/tool/kiff"
 )
 
@@ -90,3 +95,55 @@ func TestAnswersFailsWhenTheGatewayHangs(t *testing.T) {
 		t.Fatalf("took %v: the client's timeout must bound it", took)
 	}
 }
+
+// Each way an ask can fail says whether asking again can help: KIFF's no to the agent's own key, and an agent or a key
+// that's gone, can't; KIFF that couldn't check the key, is busy, breaks or can't be reached may answer the next time.
+func TestAnAskThatKIFFRefusesIsToldFromOneItDidntAnswer(t *testing.T) {
+	r := run.Run{Tenant: "t1", Agent: "rae", Requirements: []run.Requirement{{Exception: "exc_1"}}}
+	status := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "a valid agent key is required", status)
+	}))
+	defer srv.Close()
+	agents := func(gateway string) oneGateway { return oneGateway{gateway: gateway} }
+	for want, statuses := range map[bool][]int{true: {401, 403}, false: {400, 404, 429, 500, 502, 503}} {
+		for _, status = range statuses {
+			_, err := kiff.Answerer(agents(srv.URL), secrets{}, srv.Client())(context.Background(), r)
+			if err == nil || errors.Is(err, run.ErrAskRefused) != want {
+				t.Errorf("%d: %v, refused should be %v", status, err, want)
+			}
+		}
+	}
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	for name, c := range map[string]struct {
+		agents registry.Agents
+		keys   registry.Secrets
+		want   bool
+	}{
+		"nobody there":          {agents(down.URL), secrets{}, false},
+		"the agent is gone":     {oneGateway{err: registry.ErrNotFound}, secrets{}, true},
+		"the agents' store":     {oneGateway{err: errors.New("throttled")}, secrets{}, false},
+		"the key is gone":       {agents(srv.URL), noKey{fmt.Errorf("%w: it was removed", secretsmanager.ErrNotFound)}, true},
+		"the keys' store fails": {agents(srv.URL), noKey{errors.New("throttled")}, false},
+	} {
+		if _, err := kiff.Answerer(c.agents, c.keys, http.DefaultClient)(context.Background(), r); err == nil || errors.Is(err, run.ErrAskRefused) != c.want {
+			t.Errorf("%s: %v, refused should be %v", name, err, c.want)
+		}
+	}
+}
+
+// oneGateway is a store of one agent at gateway, or one that answers err.
+type oneGateway struct {
+	registry.Agents
+	gateway string
+	err     error
+}
+
+func (g oneGateway) Get(context.Context, string, string) (registry.Definition, error) {
+	return registry.Definition{Gateway: g.gateway}, g.err
+}
+
+type noKey struct{ err error }
+
+func (n noKey) Key(context.Context, string, string) (string, error) { return "", n.err }

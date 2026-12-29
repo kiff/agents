@@ -65,11 +65,16 @@ const (
 )
 
 // Runs due for the sweep: RUNNING and PENDING ones under duePK, PAUSED ones
-// under pausedPK, so the sweep reads each queue apart.
+// under pausedPK, so the sweep reads each queue apart. PAUSED ones it asks KIFF
+// about are under askPK too, by when (run.Run.Ask).
 const (
 	duePK    = "W"
 	pausedPK = "WP"
+	askPK    = "WK"
 )
+
+// askKey is r's entry among the runs KIFF is asked about.
+func askKey(r run.Run) map[string]types.AttributeValue { return pkey(askPK, queueSK(r.Ask, r)) }
 
 // dueKey is r's entry in its due queue.
 func dueKey(r run.Run) map[string]types.AttributeValue {
@@ -140,8 +145,9 @@ func sourcePK(tenant string, trigger run.Trigger, source string) string {
 }
 func turnSK(n int) string        { return fmt.Sprintf("T|%04d", n) }
 func runListSK(r run.Run) string { return fmt.Sprintf("%020d|%s", r.Created.UnixNano(), r.ID) }
-func dueSK(r run.Run) string {
-	return fmt.Sprintf("%020d|%s", r.Due().UnixNano(), key("", r.Tenant, r.ID))
+func dueSK(r run.Run) string     { return queueSK(r.Due(), r) }
+func queueSK(at time.Time, r run.Run) string {
+	return fmt.Sprintf("%020d|%s", at.UnixNano(), key("", r.Tenant, r.ID))
 }
 
 // stored is a run as its items hold it.
@@ -266,8 +272,10 @@ func (rs *Runs) listItems(r run.Run, t types.AttributeValue) []types.TransactWri
 	return out
 }
 
-func (rs *Runs) dueItem(r run.Run) map[string]types.AttributeValue {
-	item := dueKey(r)
+func (rs *Runs) dueItem(r run.Run) map[string]types.AttributeValue { return queued(dueKey(r), r) }
+
+// queued is r's entry in a queue of the sweep's, at the key item.
+func queued(item map[string]types.AttributeValue, r run.Run) map[string]types.AttributeValue {
 	item["tenant"], item["id"] = s(r.Tenant), s(r.ID)
 	return item
 }
@@ -510,6 +518,14 @@ func (rs *Runs) Put(ctx context.Context, prev, next run.Run) error {
 			items = append(items, rs.put(rs.dueItem(next), ""))
 		}
 	}
+	if !prev.Ask.Equal(next.Ask) {
+		if !prev.Ask.IsZero() {
+			items = append(items, rs.del(askKey(prev)))
+		}
+		if !next.Ask.IsZero() {
+			items = append(items, rs.put(queued(askKey(next), next), ""))
+		}
+	}
 	switch {
 	case !prev.Active() && next.Active():
 		items = append(items, rs.put(activeKey(next), ""))
@@ -534,9 +550,14 @@ func (rs *Runs) Put(ctx context.Context, prev, next run.Run) error {
 // byKey reads runs by tenant and id, without their paused turns, gone or
 // not; a run that isn't there is left out.
 func (rs *Runs) byKey(ctx context.Context, keys [][2]string) (map[[2]string]run.Run, error) {
-	ks := make([]map[string]types.AttributeValue, len(keys))
-	for i, k := range keys {
-		ks[i] = pkey(runPK(k[0], k[1]), metaSK)
+	// Each run once: DynamoDB refuses a whole read that names a key twice, and
+	// a run has two entries in a queue where one was left behind.
+	ks, named := make([]map[string]types.AttributeValue, 0, len(keys)), map[[2]string]bool{}
+	for _, k := range keys {
+		if !named[k] {
+			named[k] = true
+			ks = append(ks, pkey(runPK(k[0], k[1]), metaSK))
+		}
 	}
 	items, err := (&Store{db: rs.db, table: rs.table}).batchGet(ctx, ks)
 	if err != nil {
@@ -669,7 +690,7 @@ func (rs *Runs) listBelow(ctx context.Context, tenant, pk, below string, limit i
 
 // Due leaves out the runs' paused turns: the runs it returns have none.
 func (rs *Runs) Due(ctx context.Context, now time.Time, limit int) ([]run.Run, error) {
-	return rs.due(ctx, duePK, now, limit)
+	return rs.due(ctx, duePK, run.Run.Due, now, limit)
 }
 
 // CountActive counts the tenant's active items, through query, so the read
@@ -691,10 +712,16 @@ func (rs *Runs) CountActive(ctx context.Context, tenant string) (int, error) {
 
 // DuePaused leaves out the runs' paused turns, as Due does.
 func (rs *Runs) DuePaused(ctx context.Context, now time.Time, limit int) ([]run.Run, error) {
-	return rs.due(ctx, pausedPK, now, limit)
+	return rs.due(ctx, pausedPK, run.Run.Due, now, limit)
 }
 
-func (rs *Runs) due(ctx context.Context, pk string, now time.Time, limit int) ([]run.Run, error) {
+// DueAsk leaves out the runs' paused turns, as Due does.
+func (rs *Runs) DueAsk(ctx context.Context, now time.Time, limit int) ([]run.Run, error) {
+	return rs.due(ctx, askPK, func(r run.Run) time.Time { return r.Ask }, now, limit)
+}
+
+// due reads the queue pk, whose runs are due at at.
+func (rs *Runs) due(ctx context.Context, pk string, at func(run.Run) time.Time, now time.Time, limit int) ([]run.Run, error) {
 	var out []run.Run
 	in := &ddb.QueryInput{
 		KeyConditionExpression:    aws.String("pk = :pk AND sk < :now"),
@@ -716,12 +743,12 @@ func (rs *Runs) due(ctx context.Context, pk string, now time.Time, limit int) ([
 		for i, item := range items {
 			r, ok := byKey[keys[i]]
 			switch {
-			case !ok || r.Due().IsZero() || dueSK(r) != getS(item, "sk") || getS(dueKey(r), "pk") != pk:
+			case !ok || at(r).IsZero() || queueSK(at(r), r) != getS(item, "sk") || pk != askPK && getS(dueKey(r), "pk") != pk:
 				// its run is gone, or due at another time or in the other
 				// queue: an entry left behind (read after the run's own
 				// write, which is newer)
 				stale = append(stale, pkey(pk, getS(item, "sk")))
-			case !rs.gone(r) && r.Due().Before(now):
+			case !rs.gone(r) && at(r).Before(now):
 				out = append(out, r)
 			}
 		}
@@ -787,6 +814,9 @@ func (rs *Runs) removeAt(ctx context.Context, r run.Run) error {
 	}
 	if !r.Due().IsZero() {
 		items = append(items, rs.del(dueKey(r)))
+	}
+	if !r.Ask.IsZero() {
+		items = append(items, rs.del(askKey(r)))
 	}
 	if r.Active() {
 		items = append(items, rs.del(activeKey(r)))

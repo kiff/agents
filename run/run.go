@@ -475,6 +475,14 @@ type Run struct {
 	Retries int       `json:"retries,omitempty"`
 	Retry   time.Time `json:"retry,omitzero"`
 
+	// Ask is when the sweep asks KIFF for the answers a PAUSED run still
+	// waits for, since the alert that should bring one can be lost, and Asks
+	// counts the times it did: each waits longer than the one before
+	// (askWait). Change sets both, so no pause is stored without them. Zero
+	// while nothing of the run waits for KIFF.
+	Ask  time.Time `json:"ask,omitzero"`
+	Asks int       `json:"asks,omitempty"`
+
 	Created time.Time `json:"created"`
 	Updated time.Time `json:"updated"`
 	// Ended is when the run ended (Change sets it as it moves to a final
@@ -711,6 +719,13 @@ func (r Requirement) Card() bool { return r.Kind == KindCard }
 // expiry was recorded waits, visibly, rather than continuing unanswered.
 func (r Requirement) Resolved(now time.Time) bool {
 	return !r.Answered.IsZero() || (!r.Expires.IsZero() && !now.Before(r.Expires))
+}
+
+// AsksKIFF reports whether KIFF can be asked for the answer the requirement
+// still waits for as of now: a held call's, and not a card's, an event's, or a
+// hand-over's, whose answer planque signs.
+func (r Requirement) AsksKIFF(now time.Time) bool {
+	return r.Exception != "" && !r.Hand() && !r.Resolved(now)
 }
 
 // Steering is one message the owner wrote to a run while it went.
