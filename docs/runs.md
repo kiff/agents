@@ -794,7 +794,8 @@ for _, q := range r.Requirements {
   person's words and answers and the agent's, never a call, the newest within
   `runner.CarriedTokens`. Without them it would ask again what they had answered.
 - Cancelling a paused run withdraws KIFF's held calls first
-  (`server.Server.Withdraw`), records what became of each and sets `cancel`;
+  (`server.Server.Withdraw`), records what became of each on that run alone
+  (`run.AnswerOwn`: another may wait on the same question) and sets `cancel`;
   it is then claimed again, records the outcomes and ends CANCELLED. A run
   cancelled while RUNNING that then pauses does the same once KIFF resolves it.
 

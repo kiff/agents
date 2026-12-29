@@ -799,6 +799,33 @@ func TestCancelARunWhoseTwoCallsShareAQuestion(t *testing.T) {
 	}
 }
 
+// KIFF makes one question of two equal calls, those of two runs too, and the
+// hold names the run that paused on it last. Cancelling the first records the
+// withdrawal on the first and hands that one on: the other isn't touched, and
+// goes on waiting for its own answer.
+func TestCancelARunLeavesAnotherOnTheSameQuestion(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	w := &withdrawals{answers: map[string]string{"exc_1": "invalidated"}}
+	f.server.Withdraw = w.withdraw
+	f.restart()
+	first, second := f.heldOn("exc_1"), f.heldOn("exc_1")
+
+	code, body := f.do("t1", "POST", "/agents/payouts/runs/"+first.ID+"/cancel", nil)
+	f.want(200, code, body, "cancel the first")
+	got, err := f.runs.Get(ctx, "t1", first.ID)
+	if err != nil || !got.Cancel || got.Requirements[0].Answer != "invalidated" {
+		t.Fatalf("the first: cancel %v, %+v, %v", got.Cancel, got.Requirements, err)
+	}
+	if !slices.Equal(f.background, []string{"t1/" + first.ID}) {
+		t.Fatalf("handed on %v, want %s alone", f.background, first.ID)
+	}
+	other, err := f.runs.Get(ctx, "t1", second.ID)
+	if err != nil || other.Cancel || other.Status != run.Paused || !other.Requirements[0].Answered.IsZero() {
+		t.Fatalf("the second: cancel %v, %s, %+v, %v", other.Cancel, other.Status, other.Requirements, err)
+	}
+}
+
 // A run paused only on cards (a setup chat waiting on its owner) is
 // cancelled with nothing to ask KIFF: no card is answered, each stops
 // waiting now, and the run, resolved, is handed on to end CANCELLED. With a
