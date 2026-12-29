@@ -358,6 +358,38 @@ func TestTheSweepContinuesAResolvedPausedRun(t *testing.T) {
 	}
 }
 
+// The function's sweep asks KIFF about a run no alert has answered, one that paused before it did so among them.
+func TestTheSweepAsksKIFFForAnAnswer(t *testing.T) {
+	f, _, _, runs := newFunctionWith(t, &replies{}, &invocations{})
+	now := time.Now().UTC()
+	r := run.New("t1", "payouts", "s1", run.ByOwner, "Pay", now)
+	if err := runs.Create(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	r, err := run.Claim(ctx, runs, "t1", r.ID, "i1", now.Add(time.Minute), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := r
+	next.Status, next.Claim, next.Lease, next.Version = run.Paused, "", time.Time{}, r.Version+1
+	next.Requirements = []run.Requirement{{CallID: "c1", Tool: "pay", Exception: "exc_1", Expires: now.Add(24 * time.Hour)}}
+	if err := runs.Put(ctx, r, next); err != nil {
+		t.Fatal(err)
+	}
+	f.sweeper = sweeping(runs, f.runner.(*runner.Runner), nil, func(_ context.Context, r run.Run) (map[string]string, error) {
+		return map[string]string{"exc_1": "approved"}, nil
+	})
+	for _, at := range []time.Duration{time.Hour, time.Hour + run.AskAfter + time.Second} {
+		f.now = func() time.Time { return now.Add(at) }
+		if _, err := f.handle(ctx, json.RawMessage(`{"sweep":{}}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := runs.Get(ctx, "t1", r.ID); got.Requirements[0].Answer != "approved" {
+		t.Fatalf("still waits: %+v", got)
+	}
+}
+
 // failingRuns is a run store whose Due fails.
 type failingRuns struct{ run.Runs }
 
@@ -367,7 +399,7 @@ func (failingRuns) Due(context.Context, time.Time, int) ([]run.Run, error) {
 
 func TestAFailedSweepShows(t *testing.T) {
 	f, _, _, runs := newFunctionWith(t, &replies{}, &invocations{})
-	f.sweeper = sweeping(failingRuns{runs}, f.runner.(*runner.Runner), nil)
+	f.sweeper = sweeping(failingRuns{runs}, f.runner.(*runner.Runner), nil, nil)
 	if _, err := f.handle(ctx, json.RawMessage(`{"sweep":{}}`)); err == nil {
 		t.Fatal("a sweep that read nothing succeeded")
 	}

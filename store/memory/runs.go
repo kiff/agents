@@ -251,6 +251,14 @@ func (m *Runs) DuePaused(_ context.Context, now time.Time, limit int) ([]run.Run
 	return m.due(now, true, limit), nil
 }
 
+func (m *Runs) DueAsk(_ context.Context, now time.Time, limit int) ([]run.Run, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := m.all(func(r run.Run) bool { return !r.Ask.IsZero() && r.Ask.Before(now) })
+	slices.SortFunc(out, func(a, b run.Run) int { return cmp.Or(a.Ask.Compare(b.Ask), cmp.Compare(a.ID, b.ID)) })
+	return limitTo(out, limit), nil
+}
+
 func (m *Runs) due(now time.Time, paused bool, limit int) []run.Run {
 	m.mu.Lock()
 	defer m.mu.Unlock()
