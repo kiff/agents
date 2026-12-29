@@ -87,13 +87,13 @@ func (m *Runs) create(r run.Run) error {
 		return run.ErrExists
 	}
 	m.runs[[2]string{r.Tenant, r.ID}] = raw
-	m.index(r)
+	m.index(r, run.HoldsOf(r))
 	return nil
 }
 
-// index records r's holds. Called with mu held.
-func (m *Runs) index(r run.Run) {
-	for _, ex := range run.HoldsOf(r) {
+// index has each of holds name r. Called with mu held.
+func (m *Runs) index(r run.Run, holds []string) {
+	for _, ex := range holds {
 		m.holds[[2]string{r.Tenant, ex}] = r.ID
 	}
 }
@@ -153,7 +153,9 @@ func (m *Runs) Put(_ context.Context, prev, next run.Run) error {
 		return run.ErrConflict
 	}
 	m.runs[[2]string{prev.Tenant, prev.ID}] = raw
-	m.index(next)
+	// A hold names the last run to pause on it, and not the last to change: only one that's new to the run is written.
+	had := run.HoldsOf(stored)
+	m.index(next, slices.DeleteFunc(run.HoldsOf(next), func(ex string) bool { return slices.Contains(had, ex) }))
 	return nil
 }
 

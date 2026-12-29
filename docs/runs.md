@@ -1316,7 +1316,10 @@ and 40 minutes more, and then once an hour (`ask`, `asks`), with the agent's own
 key, as a continue does. An answer is recorded as its alert would have recorded
 it, on every call that waits on that question, and the run goes on at the next
 look; "run answered with no alert" is logged. Once KIFF gives no answer three
-times in a sweep (`run.AskFailures`), the rest wait for the next one. A card's,
+times in a sweep (`run.AskFailures`), the rest wait for the next one. Where KIFF
+refuses the agent's key (401, 403), or the agent or its key is gone here, that's
+an answer about this run alone (`run.ErrAskRefused`): it isn't one of the three,
+and the run isn't asked about again before its holds have run out. A card's,
 an event's or a hand-over's answer is never asked for here. `run.Change` sets
 `ask` whenever a run is stored paused on a held call, and takes it away once
 none is left. A run that paused under a version that knew no `ask` gets one at

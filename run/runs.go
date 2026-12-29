@@ -190,6 +190,25 @@ func (r Run) waitsOnKIFF(now time.Time) bool {
 	return r.Status == Paused && slices.ContainsFunc(r.Requirements, func(q Requirement) bool { return q.AsksKIFF(now) })
 }
 
+// holdsEnd is when the last held call that r waits on KIFF for runs out, or a
+// day from now for one whose end nobody recorded.
+func (r Run) holdsEnd(now time.Time) time.Time {
+	var end time.Time
+	for _, q := range r.Requirements {
+		if !q.AsksKIFF(now) {
+			continue
+		}
+		at := q.Expires
+		if at.IsZero() {
+			at = now.Add(PausedGiveUp)
+		}
+		if at.After(end) {
+			end = at
+		}
+	}
+	return end.UTC()
+}
+
 // askWait is how long after its nth ask the sweep asks KIFF about a run
 // again: 5 minutes, 10, 20, 40, and then once an hour.
 func askWait(n int) time.Duration {
@@ -1070,8 +1089,9 @@ func resumeOf(t Turn, now time.Time) (*Turn, []Requirement) {
 // asks asks KIFF for the answers that no alert has brought, about each run
 // whose Ask has passed, at most limit of them, and says how many it brought.
 // One KIFF gives no answer about is asked again later, and past AskFailures of
-// them the rest wait for the next sweep. That's logged and no error: the alert
-// may still come, and the hold's own end does.
+// them the rest wait for the next sweep. One KIFF refuses to be asked about is
+// an answer about that run alone: it isn't counted, nor asked about again. Both
+// are logged and no error: the alert may still come, and the hold's own end does.
 func (sw Sweeper) asks(ctx context.Context, now time.Time, limit int) (int, error) {
 	if sw.Answers == nil {
 		return 0, nil
@@ -1088,6 +1108,10 @@ func (sw Sweeper) asks(ctx context.Context, now time.Time, limit int) (int, erro
 		}
 		ok, err := sw.ask(ctx, r, now)
 		switch {
+		case errors.Is(err, ErrAskRefused):
+			if sw.Log != nil {
+				sw.Log.Warn("a run's answers may not be asked for", "asks", r.Asks+1, "trigger", string(r.Trigger), logsafe.Attr(err))
+			}
 		case errors.Is(err, errUnanswered):
 			failed++
 			if sw.Log != nil {
@@ -1102,6 +1126,10 @@ func (sw Sweeper) asks(ctx context.Context, now time.Time, limit int) (int, erro
 	return brought, errors.Join(errs...)
 }
 
+// ErrAskRefused is an Answers that asking again won't change: KIFF refused the
+// agent's own key, or the agent or its key is gone.
+var ErrAskRefused = logsafe.Register(errors.New("run: KIFF may not be asked for this run's answers"), "run.ask_refused")
+
 // errUnanswered is an ask that KIFF gave no answer to.
 var errUnanswered = errors.New("run: KIFF couldn't be asked")
 
@@ -1109,7 +1137,9 @@ var errUnanswered = errors.New("run: KIFF couldn't be asked")
 // what it says, as its alert would have (RecordAnswers): it says whether one
 // came. The next ask is stored first, so a run nobody has answered, or that
 // KIFF can't be asked about, waits longer each time. A run whose last answer
-// this brings goes on as any resolved one, at the sweep's next look.
+// this brings goes on as any resolved one, at the sweep's next look. One that
+// ErrAskRefused answers is next asked about when its holds have run out, so
+// never.
 func (sw Sweeper) ask(ctx context.Context, r Run, now time.Time) (bool, error) {
 	// Read again whole: DueAsk leaves out the paused turn.
 	r, err := sw.Runs.Get(ctx, r.Tenant, r.ID)
@@ -1129,7 +1159,16 @@ func (sw Sweeper) ask(ctx context.Context, r Run, now time.Time) (bool, error) {
 		return false, nil // it went on, or its holds ran out: Change took its Ask away
 	}
 	answers, err := sw.Answers(ctx, r)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrAskRefused):
+		if _, kept := Change(ctx, sw.Runs, r, now, func(n *Run) error {
+			n.Ask = r.holdsEnd(now)
+			return nil
+		}); kept != nil && !errors.Is(kept, ErrConflict) {
+			return false, kept
+		}
+		return false, err
+	case err != nil:
 		return false, fmt.Errorf("%w: %w", errUnanswered, err)
 	}
 	next, err := RecordAnswers(ctx, sw.Runs, r, answers, now)
@@ -1274,19 +1313,31 @@ func Answer(ctx context.Context, runs Runs, tenant, exception, answer string, no
 }
 
 // RecordAnswers records what KIFF was read to have answered (answers, by
-// exception) on each held call that r waits for, as its alert would (Answer),
-// and returns the run as stored. A hold with no answer among them stays as it
-// is, and so does a hand-over's, whose answer is planque's signed note.
+// exception) on each held call that r itself waits for, as its alert would,
+// and returns r as stored. Another run may wait on the same hold, since KIFF
+// joins a call to an equal one that's still held, and a hold names one run
+// alone (ByHold): so r is read by its own ID, and never by its holds. A hold
+// with no answer among them stays as it is, and so does a hand-over's, whose
+// answer is planque's signed note.
 func RecordAnswers(ctx context.Context, runs Runs, r Run, answers map[string]string, now time.Time) (Run, error) {
 	next := r
 	for _, q := range r.Requirements {
 		a := answers[q.Exception]
-		if q.Exception == "" || a == "" || !q.Answered.IsZero() || q.Hand() {
+		if q.Exception == "" || a == "" || q.Hand() {
 			continue
 		}
-		var err error
-		if next, err = Answer(ctx, runs, r.Tenant, q.Exception, a, now); err != nil {
-			return r, fmt.Errorf("recording KIFF's answer on held call %s: %w", q.CallID, err)
+		for try := 1; ; try++ {
+			stored, err := runs.Get(ctx, r.Tenant, r.ID)
+			if err == nil {
+				stored, err = answered(ctx, runs, stored, q.Exception, a, now)
+			}
+			if err == nil {
+				next = stored
+				break
+			}
+			if !errors.Is(err, ErrConflict) || try == SaveTries {
+				return r, fmt.Errorf("recording KIFF's answer on held call %s: %w", q.CallID, err)
+			}
 		}
 	}
 	return next, nil

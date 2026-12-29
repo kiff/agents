@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/kiff/agents/registry"
+	"github.com/kiff/agents/registry/secretsmanager"
 	"github.com/kiff/agents/run"
 )
 
@@ -87,15 +88,24 @@ func heldAnswer(answer string) string {
 // gateway of the run's agent, with that agent's own KIFF key: what a
 // continue asks for when no alert has said yet (kiff/tafs#206). hc bounds
 // how long KIFF is waited for: give it a timeout, so a gateway that hangs
-// fails the continue (503) rather than holding it.
+// fails the continue (503) rather than holding it. The error is
+// run.ErrAskRefused where asking again won't help: the agent or its key is
+// gone, or KIFF refuses that key (401, 403). Where KIFF couldn't check the key
+// (503), is busy or gives no answer, it isn't.
 func Answerer(agents registry.Agents, secrets registry.Secrets, hc *http.Client) func(ctx context.Context, r run.Run) (map[string]string, error) {
 	return func(ctx context.Context, r run.Run) (map[string]string, error) {
 		d, err := agents.Get(ctx, r.Tenant, r.Agent)
-		if err != nil {
+		switch {
+		case errors.Is(err, registry.ErrNotFound):
+			return nil, fmt.Errorf("%w: its agent is gone", run.ErrAskRefused)
+		case err != nil:
 			return nil, fmt.Errorf("kiff: answers: the run's agent: %v", err)
 		}
 		key, err := secrets.Key(ctx, r.Tenant, d.KeyRef)
-		if err != nil {
+		switch {
+		case errors.Is(err, secretsmanager.ErrNotFound):
+			return nil, fmt.Errorf("%w: its agent's key is gone", run.ErrAskRefused)
+		case err != nil:
 			return nil, fmt.Errorf("kiff: answers: the agent's KIFF key: %v", err)
 		}
 		var exceptions []string
@@ -104,6 +114,11 @@ func Answerer(agents registry.Agents, secrets registry.Secrets, hc *http.Client)
 				exceptions = append(exceptions, q.Exception)
 			}
 		}
-		return New(d.Gateway, key, hc).Answers(ctx, exceptions)
+		answers, err := New(d.Gateway, key, hc).Answers(ctx, exceptions)
+		var said *HTTPError
+		if errors.As(err, &said) && (said.Status == http.StatusUnauthorized || said.Status == http.StatusForbidden) {
+			return nil, fmt.Errorf("%w: %w", run.ErrAskRefused, err)
+		}
+		return answers, err
 	}
 }

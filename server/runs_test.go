@@ -1748,6 +1748,26 @@ func TestARefusedRunShowsWhy(t *testing.T) {
 	}
 }
 
+// Two runs that wait on one hold: a continue of the first records the answer on the first and hands on the first, though
+// the hold names the second.
+func TestAContinueHandsOnItsOwnRunAndNotAnotherOnTheSameHold(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	f.server.Answers = func(context.Context, run.Run) (map[string]string, error) {
+		return map[string]string{"exc_1": "approved"}, nil
+	}
+	f.restart()
+	first, second := f.heldOn("exc_1"), f.heldOn("exc_1")
+	code, body := f.do("t1", "POST", "/agents/payouts/runs/"+first.ID+"/continue", map[string]any{"background": true})
+	f.want(202, code, body, "the first, answered in KIFF")
+	if len(f.background) != 1 || f.background[0] != "t1/"+first.ID {
+		t.Fatalf("handed on %v, want %s alone", f.background, first.ID)
+	}
+	if other, err := f.runs.Get(ctx, "t1", second.ID); err != nil || other.Status != run.Paused || !other.Requirements[0].Answered.IsZero() {
+		t.Fatalf("the second: %+v, %v", other.Requirements, err)
+	}
+}
+
 // A continue asks KIFF for the answers no alert has brought yet (kiff/tafs#206):
 // what KIFF answered is recorded as an alert records it, and the run goes on
 // once every hold is answered. A hold KIFF still holds keeps it waiting (409),
