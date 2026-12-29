@@ -2254,7 +2254,8 @@ func (a Agent) asSent(byName map[string]tool.Tool, calls []model.Block, msgs []m
 			schema = t.Spec().InputSchema
 		}
 		calls[i].Input = a.Disclose.First(calls[i].Tool, vendorOf(byName[calls[i].Tool]), schema, calls[i].Input)
-		if !browserRead(byName[calls[i].Tool], calls[i].Tool) {
+		noSignIn := tool.NoSignIn(byName[calls[i].Tool])
+		if !browserRead(byName[calls[i].Tool], calls[i].Tool) && !noSignIn {
 			continue
 		}
 		if !looked {
@@ -2264,6 +2265,11 @@ func (a Agent) asSent(byName map[string]tool.Tool, calls []model.Block, msgs []m
 			fills, queries = recordsIn(append([]model.Message{{Role: model.User, Blocks: a.read}}, msgs...), byName)
 			fills.over, queries.over = fills.over || a.readMore, queries.over || a.readMore
 			looked = true
+		}
+		if noSignIn {
+			// A server that asks no sign-in: each top-level argument's mark, KIFF asking at one that comes with none.
+			marks[i] = fills.args(calls[i].Input, said)
+			continue
 		}
 		calls[i].Input = withoutProvenanceArg(calls[i].Input)
 		// planque opens the address that each of the browser's tools is given, before anything else it does.

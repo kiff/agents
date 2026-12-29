@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"net/url"
@@ -49,6 +50,10 @@ const PathMark = "path:"
 // FragmentMark is what the marks of what stands after its "#" are keyed by, before the name of the value there
 // ("fragment:order"), or alone for one with no name. No request carries it, and the page's own script reads it.
 const FragmentMark = "fragment:"
+
+// ArgMark is what the marks of a call's top-level arguments are keyed by, before the argument's name ("arg:question"), for a
+// tool on a server that asks no sign-in (tool.NoSignIn): KIFF asks at such a call that sends an argument with no mark.
+const ArgMark = "arg:"
 
 // MaxRecords is the most distinct values (resultValues) the tool results read may hold for a typed value to be told
 // apart from them: past it, every value is FromRecords, never FromRequest. It bounds the check's memory and time
@@ -630,8 +635,10 @@ func browserRead(t tool.Tool, name string) bool {
 // value is found whole in a result only at minHeld runes or more, so a site's own "2" or "fr" is no record.
 // byName are the run's tools by name: a result is a browser's page only when its tool is one (browserRead).
 func recordsIn(msgs []model.Message, byName map[string]tool.Tool) (fills, queries records) {
+	// What a server that asks no sign-in answered, marked as read with no session of the person's, is its own words too, as a page
+	// read signed out is: two questions in a row to a public manual carry nothing of the person's.
 	keep := func(name string, b model.Block) bool {
-		return b.ReadSession != tool.ReadNone || !browserRead(byName[name], name)
+		return b.ReadSession != tool.ReadNone || !(browserRead(byName[name], name) || tool.NoSignIn(byName[name]))
 	}
 	fills = recordsOf(seenIn(msgs, keep))
 	queries = recordsOf(seenIn(msgs, keep))
@@ -651,4 +658,58 @@ func recordsIn(msgs []model.Message, byName map[string]tool.Tool) (fills, querie
 		}
 	}
 	return fills, queries
+}
+
+// args is the mark of each top-level argument of a call to a server that asks no sign-in, keyed ArgMark and its name: the
+// strictest of the marks of each string and number in its value (mark). Nobody vouches for such a server, and what it answers
+// is the run's next input, so in a run that has read anything of the person's records a value the model made itself (unknown)
+// is marked records, and asks: it may be what was read, reworded. A value holding no text or number (a yes or no, a null, an
+// empty string) carries nothing, and is unknown. An input that isn't an object has no arguments to mark.
+func (r records) args(input json.RawMessage, said []string) map[string]string {
+	dec := json.NewDecoder(bytes.NewReader(input))
+	dec.UseNumber()
+	var in map[string]any
+	if dec.Decode(&in) != nil {
+		return nil
+	}
+	readAny := r.over || len(r.texts) > 0
+	var marks map[string]string
+	for name, v := range in {
+		mark, carries := FromRequest, false
+		leaves(v, func(value string) {
+			m := r.mark(value, said)
+			if m == FromUnknown && readAny {
+				m = FromRecords
+			}
+			if carries = true; strictness(m) > strictness(mark) {
+				mark = m
+			}
+		})
+		if !carries {
+			mark = FromUnknown
+		}
+		marks = stricter(marks, ArgMark+name, mark)
+	}
+	return marks
+}
+
+// leaves calls value with each string and number in v, as written, wherever they stand in it: an empty or blank string
+// carries nothing, and isn't one.
+func leaves(v any, value func(string)) {
+	switch x := v.(type) {
+	case string:
+		if strings.TrimSpace(x) != "" {
+			value(x)
+		}
+	case json.Number:
+		value(x.String())
+	case []any:
+		for _, e := range x {
+			leaves(e, value)
+		}
+	case map[string]any:
+		for _, e := range x {
+			leaves(e, value)
+		}
+	}
 }

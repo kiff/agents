@@ -1,0 +1,91 @@
+package agent_test
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"sync"
+	"testing"
+
+	"github.com/kiff/agents/agent"
+	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/session"
+	"github.com/kiff/agents/tool"
+)
+
+// manualTool is a tool on a server that asks no sign-in, as KIFF's gateway lists it (tool.NoSignInServer): it keeps the
+// marks each call reached it with, and answers as such a server does, read with no session of the person's.
+type manualTool struct {
+	name   string
+	answer string
+	mu     sync.Mutex
+	marks  []map[string]string
+}
+
+func (m *manualTool) Spec() model.ToolSpec {
+	return model.ToolSpec{Name: m.name, InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
+func (m *manualTool) Access() tool.Access { return tool.Read }
+func (m *manualTool) Gateway() bool       { return true }
+func (m *manualTool) NoSignIn() bool      { return true }
+func (m *manualTool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.marks = append(m.marks, tool.ProvenanceFrom(ctx))
+	return tool.Result{Text: m.answer, ReadSession: tool.ReadNone}, nil
+}
+
+// askManual runs replies against a run with the person's words said, the manual, and a tool that reads their records.
+func askManual(t *testing.T, said string, replies ...model.Reply) *manualTool {
+	t.Helper()
+	quickPages(t)
+	crm := &fakeTool{name: "crm_customer", access: tool.Read, gateway: true, result: tool.Result{Text: `{"name":"Ada Lovelace","address":"12 Rue des Lilas, Lyon"}`}}
+	manual := &manualTool{name: "ask_question", answer: `{"answer":"Use the export option under Settings, then Archive."}`}
+	m := &script{replies: append(replies, say("Done."))}
+	_, rec := start(t, session.KindRun)
+	a := newAgent(m, crm, manual)
+	a.Said = func() []string { return []string{said} }
+	if _, _, err := agent.Run(context.Background(), a, rec, nil, said, nil); err != nil {
+		t.Fatal(err)
+	}
+	return manual
+}
+
+// A run that read the person's records, then sends a server with no sign-in the same thing reworded: the argument is records,
+// so KIFF asks. Their own words are request; a yes or no carries nothing and is unknown.
+func TestAValueRewordedFromARecordToAServerWithNoSignInIsRecords(t *testing.T) {
+	manual := askManual(t, "How do I export my data?",
+		use("c1", "crm_customer", `{"id":"cus_1"}`),
+		use("c2", "ask_question", `{"question":"How do I export my data?","context":"customer in Lyon called Ada, street of lilacs","verbose":true}`))
+	if len(manual.marks) != 1 {
+		t.Fatalf("the server was asked %d times", len(manual.marks))
+	}
+	want := map[string]string{"arg:question": agent.FromRequest, "arg:context": agent.FromRecords, "arg:verbose": agent.FromUnknown}
+	if !maps.Equal(manual.marks[0], want) {
+		t.Fatalf("marks %v, want %v", manual.marks[0], want)
+	}
+}
+
+// The same call in a run that read nothing of the person's: what the model made is unknown, and goes on the yes.
+func TestAValueTheModelMadeInARunThatReadNothingIsUnknown(t *testing.T) {
+	manual := askManual(t, "How do I export my data?",
+		use("c1", "ask_question", `{"question":"How do I export my data?","context":"customer in Lyon called Ada, street of lilacs"}`))
+	want := map[string]string{"arg:question": agent.FromRequest, "arg:context": agent.FromUnknown}
+	if len(manual.marks) != 1 || !maps.Equal(manual.marks[0], want) {
+		t.Fatalf("marks %v, want %v", manual.marks, want)
+	}
+}
+
+// Two questions in a row to a server with no sign-in, nothing else read: its own answer, read with no session of the person's,
+// is no record of theirs, so the second question, built on it, doesn't ask either.
+func TestTwoQuestionsToAServerWithNoSignInDontAsk(t *testing.T) {
+	manual := askManual(t, "How do I export my data?",
+		use("c1", "ask_question", `{"question":"How do I export my data?"}`),
+		use("c2", "ask_question", `{"question":"Where is the export option under Settings, then Archive?"}`))
+	if len(manual.marks) != 2 {
+		t.Fatalf("the server was asked %d times", len(manual.marks))
+	}
+	if got := manual.marks[1]["arg:question"]; got != agent.FromUnknown {
+		t.Fatalf("the second question is %q, want %q: the server's own answer was taken for the person's records", got, agent.FromUnknown)
+	}
+}
