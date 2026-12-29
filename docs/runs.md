@@ -686,7 +686,7 @@ fmt.Println(r.Status, r.Stop, r.Turns)  // COMPLETED answered 2
     for the second. An older KIFF lists no such mark, and nothing is marked. Tests:
     `TestAValueRewordedFromARecordToAServerWithNoSignInIsRecords`,
     `TestAValueTheModelMadeInARunThatReadNothingIsUnknown`, `TestTwoQuestionsToAServerWithNoSignInDontAsk`,
-    `TestAToolOnAServerWithNoSignInIsToldByKIFFsListing`, `TestKIFFsOwnArgumentsToAServerWithNoSignInAreNotMarked`.
+    `TestAToolOnAServerWithNoSignInIsToldByKIFFsListing`, `TestKIFFsOwnArgumentsToAServerWithNoSignInAreNotMarked`, `TestARecordsValueNestedInAnArgumentToAServerWithNoSignInIsRecords`.
   - **The person's own words are `said`, never the input.** tafs cloud sends, with a member's own chat message,
     the words they typed as its shared masker leaves them (`POST /agents/{id}/runs` and `/steer` with `said`, at most
     `server.MaxSaid` bytes), taken before anything tafs cloud adds to the input (Coach's lines, the reply's

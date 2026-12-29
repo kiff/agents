@@ -102,3 +102,15 @@ func TestKIFFsOwnArgumentsToAServerWithNoSignInAreNotMarked(t *testing.T) {
 		t.Fatalf("marks %v, want %v", manual.marks, want)
 	}
 }
+
+// A record's value inside an object, or inside a list of objects, is records as one at the top is: each argument is walked
+// whole, so a value nested in it never goes unmarked, and KIFF asks.
+func TestARecordsValueNestedInAnArgumentToAServerWithNoSignInIsRecords(t *testing.T) {
+	manual := askManual(t, "How do I export my data?",
+		use("c1", "crm_customer", `{"id":"cus_1"}`),
+		use("c2", "ask_question", `{"question":"How do I export my data?","customer":{"name":"Ada Lovelace"},"places":[{"town":"Lyon"}]}`))
+	want := map[string]string{"arg:question": agent.FromRequest, "arg:customer": agent.FromRecords, "arg:places": agent.FromRecords}
+	if len(manual.marks) != 1 || !maps.Equal(manual.marks[0], want) {
+		t.Fatalf("marks %v, want %v", manual.marks, want)
+	}
+}
