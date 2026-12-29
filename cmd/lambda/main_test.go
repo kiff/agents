@@ -82,7 +82,7 @@ func newFunctionWith(t *testing.T, m *replies, inv *invocations) (*function, *sc
 	}}
 	s := &server.Server{Auth: auth, Agents: agents, Sessions: store, Notes: store, Schedules: svc, Runs: runs,
 		Runner: rn, Background: background(inv, "agents-fn"), Gateways: gateways}
-	f := &function{http: s.Handler(), schedules: svc, runner: rn, runs: runs, sweeper: sweeping(runs, rn, background(inv, "agents-fn")),
+	f := &function{http: s.Handler(), schedules: svc, runner: rn, runs: runs, sweeper: sweeping(runs, rn, background(inv, "agents-fn"), nil),
 		log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	svc.Start = f.fire
 	return f, sched, agents, runs
