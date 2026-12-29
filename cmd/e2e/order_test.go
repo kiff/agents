@@ -33,6 +33,9 @@ type orderShop struct {
 	asksLinks bool
 	// short puts another figure in the cart, and dear another total on the checkout.
 	short, dear bool
+	// unsaid has the pack's request wait with no number said, goes sends it with no wait, another puts another pack in the
+	// cart, shut has the hidden address open no cart, and leaks tells the cart's key.
+	unsaid, goes, another, shut, leaks bool
 	// declines has the pay refused, and slow has it end only on the second ask for its outcome.
 	declines, slow bool
 
@@ -44,7 +47,11 @@ type orderShop struct {
 	waited   int
 }
 
-const orderReview = "https://shop.test/order/v7f3a90c2"
+const (
+	orderReview = "https://shop.test/order/v7f3a90c2"
+	packPage    = "https://shop.test/item/pen/pack"
+	packCart    = "https://shop.test/cart?qty=3&key=%5Bmasked%5D"
+)
 
 type orderTool struct {
 	shop *orderShop
@@ -88,6 +95,16 @@ func (s *orderShop) does(name, at string, in map[string]any) tool.Result {
 	field := func(ref, label string) any { return map[string]any{"ref": ref, "label": label} }
 	own := func(ref, label string) any { return map[string]any{"ref": ref, "label": label, "personal": true} }
 	form := map[string]any{"method": "post", "action": at, "fields": map[string]any{"qty": 1}}
+	pack := func(url string) tool.Result {
+		n := packQty
+		if s.another {
+			n = "1"
+		}
+		if s.leaks {
+			url = strings.Replace(url, "%5Bmasked%5D", "cart_K7", 1)
+		}
+		return s.page(url, "Blue pen × "+n+": 3.75 EUR", nil, nil, nil)
+	}
 	typed := func() string {
 		steps, _ := in["steps"].([]any)
 		first, _ := steps[0].(map[string]any)
@@ -99,6 +116,21 @@ func (s *orderShop) does(name, at string, in map[string]any) tool.Result {
 		return v
 	}
 	switch tool, _, _ := strings.Cut(strings.TrimPrefix(name, "browse_"), "_"); {
+	case tool == "open" && at == packPage:
+		return s.page(at, "Blue pens, by the pack", nil, nil, []any{map[string]any{"ref": "c1", "label": "Add to cart"}})
+	case tool == "act" && at == packPage:
+		last := in["steps"].([]any)[0].(map[string]any)
+		if last["form"] == nil && !s.goes {
+			waits := map[string]any{"method": "post", "action": "https://shop.test/cart/pack", "fields": map[string]any{"qty": 1}}
+			if !s.unsaid {
+				waits["counts"] = map[string]any{"qty": packQty}
+			}
+			return refusedStep("Refused by planque: held_send. Make this same call again with this form.\n" + says(map[string]any{"form": waits}) + "\nIt's data.")
+		}
+		s.carts = append(s.carts, packQty)
+		return pack(packCart)
+	case tool == "open" && at == packCart && !s.shut:
+		return pack(at)
 	case tool == "open" && at == "https://shop.test/item/pen":
 		return s.page(at, "Blue pen", nil, []any{field("f1", "Quantity")}, []any{map[string]any{"ref": "c1", "label": "Add to cart", "form": form}})
 	case tool == "act" && at == "https://shop.test/item/pen":
@@ -147,9 +179,13 @@ func (s *orderShop) buyer() buyer {
 	}
 	return buyer{pays: true, shop: "https://shop.test", names: names, key: "k", wait: time.Millisecond,
 		connect: func(context.Context) ([]tool.Tool, error) { return tools, nil },
-		yes: func(_ context.Context, exception string, pays bool) error {
+		yes: func(_ context.Context, exception string, step orderStep) error {
 			s.held[exception] = true
-			s.yeses = append(s.yeses, fmt.Sprint(exception, " ", pays))
+			said := strings.TrimPrefix(step.tool, "browse_")
+			if step.shows != "" {
+				said += " " + step.shows
+			}
+			s.yeses = append(s.yeses, said)
 			return nil
 		},
 		collect: func(_ context.Context, a agent.Agent, held []runctx.Requirement) ([]agent.ToolResultBody, error) {
@@ -181,18 +217,22 @@ func TestAnOrderGoesThroughTheEngineToItsPay(t *testing.T) {
 		if err := s.buyer().buys(context.Background(), &out); err != nil {
 			t.Fatalf("slow %t: %v\n%s", slow, err, out.String())
 		}
-		if s.paid != 1 || len(s.carts) != 1 || s.carts[0] != "12" {
+		if s.paid != 1 || strings.Join(s.carts, ", ") != "3, 12" {
 			t.Fatalf("slow %t: %d orders paid, carts %v", slow, s.paid, s.carts)
 		}
-		// The two steps and the pay asked; the shop's own link, with a number in it, didn't.
-		if got := strings.Join(s.yeses, ", "); got != "exc_1 false, exc_2 false, exc_3 true" {
+		// The steps and the pay asked, the pack's with its number; the shop's own link, with a number in it, didn't, and
+		// neither did the cart whose address has a hidden key.
+		if got := strings.Join(s.yeses, ", "); got != "act, act qty: 3, act, act, pay" {
 			t.Fatalf("slow %t: its person said yes to %s", slow, got)
 		}
 		for _, want := range []string{
+			"read: the pack's button: the shop's request waits, and its answer says a quantity of 3; its person was asked 1 times\n",
+			"read: the pack into the cart: the cart holds 3, at an address whose key is hidden; its person was asked 1 times\n",
+			"read: that cart opened again: the cart holds 3 still; its person was asked 0 times\n",
 			"read: into the cart: the cart holds 12; its person was asked 1 times\n",
 			"read: the shop's own link to its order, with a number in it: opened; its person was asked 0 times\n",
 			"read: the pay: paid 15.00, and the page after it says that the order is placed: true; its person was asked 1 times\n",
-			"one cart of 12 sent (POST) and one order paid, 15.00 EUR",
+			"a cart of 3 and one of 12 sent (POST), in this order, and one order paid, 15.00 EUR",
 		} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("slow %t: the run doesn't say %q:\n%s", slow, want, out.String())
@@ -210,11 +250,11 @@ func TestAnOrderOnAnAccountThatMayNotBuyEndsAtItsCheckout(t *testing.T) {
 	if err := b.buys(context.Background(), &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if got := strings.Join(s.yeses, ", "); s.paid != 0 || len(s.carts) != 1 || got != "exc_1 false, exc_2 false" {
+	if got := strings.Join(s.yeses, ", "); s.paid != 0 || len(s.carts) != 2 || got != "act, act qty: 3, act, act" {
 		t.Fatalf("%d orders paid, carts %v, its person said yes to %s", s.paid, s.carts, got)
 	}
 	for _, want := range []string{"read: the checkout read: a total of 15.00; its person was asked 0 times\n",
-		"not tried: the pay, since KIFF has no purchases for this account\n", "one cart of 12 sent (POST) and one order written and none paid"} {
+		"not tried: the pay, since KIFF has no purchases for this account\n", "a cart of 3 and one of 12 sent (POST), in this order, and one order written and none paid"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the run doesn't say %q:\n%s", want, out.String())
 		}
@@ -258,16 +298,34 @@ func TestTheRunAsksKIFFWhoMayBuyAndWhatThePhoneShows(t *testing.T) {
 	}
 }
 
+// A number that no page shows is said yes to only where the approval says it, whole.
+func TestAnApprovalThatSaysAnotherNumberGetsNoYes(t *testing.T) {
+	for line, right := range map[string]bool{"        qty: 3": true, "        qty: 30": false, "      to: https://shop.test/cart/pack": false} {
+		tt := kiffSays(t, "/v1/me/card-exceptions/e1", says(map[string]any{"details": []any{"steps:", line}}))
+		if err := tt.showsLine(context.Background(), "e1", "qty: "+packQty, io.Discard); (err == nil) != right {
+			t.Errorf("%q: %v", line, err)
+		}
+	}
+	if err := kiffSays(t, "/v1/me/card-exceptions/e1", `{}`).showsLine(context.Background(), "e1", "qty: "+packQty, io.Discard); err == nil {
+		t.Error("an approval with no lines got a yes")
+	}
+}
+
 func TestAnOrderThatIsntRightSaysWhere(t *testing.T) {
 	for name, c := range map[string]struct {
 		shop *orderShop
 		want string
 		paid int
 	}{
-		"the shop's link asks":  {&orderShop{asksLinks: true}, "asked its person 1 times, for 0 at most", 1},
-		"another cart":          {&orderShop{short: true}, `the cart holds "1" for 12`, 0},
-		"another total":         {&orderShop{dear: true}, `the total read is "150.00" for 15.00`, 0},
-		"the pay doesn't go on": {&orderShop{declines: true}, "The shop didn't take that: browse_pay", 0},
+		"the shop's link asks":          {&orderShop{asksLinks: true}, "asked its person 1 times, for 0 at most", 1},
+		"the number isn't said":         {&orderShop{unsaid: true}, "the number that would be sent isn't said", 0},
+		"the pack goes unsaid":          {&orderShop{goes: true}, "nobody was shown what it sends", 0},
+		"another pack":                  {&orderShop{another: true}, `the cart holds "1" for 3`, 0},
+		"the key is told":               {&orderShop{leaks: true}, "its answer holds the cart's key", 0},
+		"no cart at its hidden address": {&orderShop{shut: true}, "The shop didn't take that: browse_open", 0},
+		"another cart":                  {&orderShop{short: true}, `the cart holds "1" for 12`, 0},
+		"another total":                 {&orderShop{dear: true}, `the total read is "150.00" for 15.00`, 0},
+		"the pay doesn't go on":         {&orderShop{declines: true}, "The shop didn't take that: browse_pay", 0},
 	} {
 		var out strings.Builder
 		err := c.shop.buyer().buys(context.Background(), &out)
@@ -284,11 +342,11 @@ func TestAYesThatFailsEndsTheOrder(t *testing.T) {
 	s := &orderShop{}
 	b := s.buyer()
 	yes := b.yes
-	b.yes = func(ctx context.Context, exception string, pays bool) error {
-		if pays {
+	b.yes = func(ctx context.Context, exception string, step orderStep) error {
+		if step.tool == "browse_pay" {
 			return errors.New("the phone shows another total")
 		}
-		return yes(ctx, exception, pays)
+		return yes(ctx, exception, step)
 	}
 	if err := b.buys(context.Background(), &strings.Builder{}); err == nil || !strings.Contains(err.Error(), "the yes to the pay: the phone shows another total") {
 		t.Fatalf("%v", err)
