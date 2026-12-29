@@ -33,19 +33,19 @@ const (
 	FromUnknown = "unknown"
 )
 
-// ProvenanceArg is the argument a model may write into a browser act's or open's input that the runtime takes
+// ProvenanceArg is the argument a model may write into a browser tool's input that the runtime takes
 // out: the mark is the runtime's, sent beside the arguments, never in them.
 const ProvenanceArg = "provenance"
 
-// QueryMark is what a browser open's marks of its query are keyed by, before the name of the query parameter
-// whose values they mark ("query:q"): an open fills no field, so it has no ref to key them by.
+// QueryMark is what the marks of the query in an address that a browser tool is given are keyed by, before the name of the
+// parameter whose values they mark ("query:q"): an address fills no field, so it has no ref to key them by.
 const QueryMark = "query:"
 
-// PathMark is what a browser open's marks of its path are keyed by, before the 0-based index of the non-empty
+// PathMark is what the marks of that address's path are keyed by, before the 0-based index of the non-empty
 // segment it marks ("path:1" for 48213771 in /u/48213771/orders).
 const PathMark = "path:"
 
-// FragmentMark is what a browser open's marks of what stands after "#" are keyed by, before the name of the value there
+// FragmentMark is what the marks of what stands after its "#" are keyed by, before the name of the value there
 // ("fragment:order"), or alone for one with no name. No request carries it, and the page's own script reads it.
 const FragmentMark = "fragment:"
 
@@ -75,15 +75,6 @@ func browserAct(t tool.Tool, name string) bool {
 		return false
 	}
 	return tool.VendorOf(t) == "browse_act" || strings.HasPrefix(name, "browse_act_")
-}
-
-// browserOpen reports whether t, called as name, is a browser open through KIFF (planque's browse_open, on any
-// connection): an address it opens sends its query's values to the site, as a search typed into a box would.
-func browserOpen(t tool.Tool, name string) bool {
-	if t == nil || !t.Gateway() {
-		return false
-	}
-	return tool.VendorOf(t) == "browse_open" || strings.HasPrefix(name, "browse_open_")
 }
 
 // withoutProvenanceArg is input without a top-level ProvenanceArg the model wrote, decoded, so a key written
@@ -150,7 +141,7 @@ func recordShaped(v string) bool {
 	return strings.ContainsFunc(v, func(c rune) bool { return c == '@' || unicode.IsDigit(c) })
 }
 
-// open is the mark of each value a browser open's address carries: nil when it carries none.
+// address is the mark of each value that the address a browser tool is given carries, in its "url": nil when it carries none.
 //   - Its query, decoded as the site reads it ("+" a space), by QueryMark and the parameter's name.
 //   - What stands after "#", read the same way, by FragmentMark: no request carries it, and the page's script reads it.
 //   - Each non-empty segment of its path, decoded, by PathMark and the segment's index. One that doesn't decode is unknown.
@@ -159,7 +150,7 @@ func recordShaped(v string) bool {
 // the person's words, and a parameter's name counts where it holds a digit or an "@": each under QueryMark or FragmentMark
 // alone. An empty value types nothing and isn't marked. Two values of one name carry the stricter mark (strictness). Past
 // MaxRecords, every value is records, the person's words too, so KIFF asks (records.mark).
-func (r records) open(input json.RawMessage, said []string) map[string]string {
+func (r records) address(input json.RawMessage, said []string) map[string]string {
 	var in struct {
 		URL string `json:"url"`
 	}
@@ -171,7 +162,7 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 		return nil
 	}
 	var marks map[string]string
-	linked := r.linked(u)
+	given := r.given(u)
 	n := 0
 	for seg := range strings.SplitSeq(u.EscapedPath(), "/") {
 		if seg == "" {
@@ -189,9 +180,9 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 		// A path word read on the person's page is a record only when it holds a digit or an "@" (a reference, a
 		// code, an address), and only on that page's own site: a site's own "orders" is on every signed-in page,
 		// and as records each link inside an account would ask. Anywhere else the word stays records, so a name
-		// read signed in never leaves for another site unasked. An address that stands whole as a link on a
-		// page of that very site is the site's own, whatever it holds (linked). Past MaxRecords every value stays records.
-		if m == FromRecords && !r.over && (linked || !recordShaped(v) && r.onSite(v, said, u.Hostname())) {
+		// read signed in never leaves for another site unasked. An address that this very site gave,
+		// whole, is the site's own, whatever it holds (given). Past MaxRecords every value stays records.
+		if m == FromRecords && !r.over && (given || !recordShaped(v) && r.onSite(v, said, u.Hostname())) {
 			m = FromUnknown
 		}
 		marks = stricter(marks, key, m)
@@ -199,7 +190,7 @@ func (r records) open(input json.RawMessage, said []string) map[string]string {
 	judge := func(key, v string, said []string, place bool) {
 		m := r.mark(v, said)
 		// A word that only the site's own pages hold names a place on one of them, as a path's word does.
-		if m == FromRecords && !r.over && (linked || place && !recordShaped(v) && r.onSite(v, said, u.Hostname())) {
+		if m == FromRecords && !r.over && (given || place && !recordShaped(v) && r.onSite(v, said, u.Hostname())) {
 			m = FromUnknown
 		}
 		marks = stricter(marks, key, m)
@@ -268,26 +259,39 @@ type records struct {
 	// pages are an open's results with the site each holds ("" where the result names none), so a path word
 	// read on the person's page is lowered only on that page's own site (onSite).
 	pages []seen
-	// links are the addresses that stand as a link on a page of their own site (siteLinks).
-	links []*url.URL
+	// sites are the addresses that a page's own site gave: where it stands, and its links that stay there (siteGave).
+	sites []*url.URL
 }
 
-// siteLinks are the links on the page a browser's result holds that stay on that page's own site. An address the site wrote
-// itself, opened as it stands, sends that site nothing it didn't have. The page's own address is none of them: a call may have
-// written it.
-func siteLinks(result string) []*url.URL {
+// siteGave are the addresses that the page a browser's result holds has from its own site: the one where the browser stood when
+// it answered, wherever the site had sent it, and each of its links that stay on that site. One of them, opened as it stands,
+// sends that site nothing it didn't have: a call that wrote a value into the first was judged before it went.
+func siteGave(result string) []*url.URL {
 	p := pageIn(result)
 	at, err := url.Parse(p.URL)
 	if err != nil || at.Hostname() == "" {
 		return nil
 	}
-	var links []*url.URL
-	for _, l := range p.Links {
-		if u, err := at.Parse(l.URL); err == nil && l.URL != "" && sameSite(u, at) {
-			links = append(links, u)
+	gave := []*url.URL{at}
+	link := func(raw string) {
+		if u, err := at.Parse(raw); err == nil && raw != "" && sameSite(u, at) {
+			gave = append(gave, u)
 		}
 	}
-	return links
+	for _, l := range p.Links {
+		link(l.URL)
+	}
+	var walk func([]aNode)
+	walk = func(nodes []aNode) {
+		for _, n := range nodes {
+			if n.Role == "link" {
+				link(n.URL)
+			}
+			walk(n.Children)
+		}
+	}
+	walk(p.Tree)
+	return gave
 }
 
 // sameSite reports whether a and b are on one host, by one scheme and port.
@@ -295,10 +299,10 @@ func sameSite(a, b *url.URL) bool {
 	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
 }
 
-// linked reports whether u stands whole as a link on a page of its own site. One that differs anywhere isn't it, but for a
-// link's own fragment left out: another one is a value that the page's script reads.
-func (r records) linked(u *url.URL) bool {
-	return u.User == nil && slices.ContainsFunc(r.links, func(l *url.URL) bool {
+// given reports whether u is whole one of the addresses that its own site gave. One that differs anywhere isn't it, but for its
+// own fragment left out: another one is a value that the page's script reads.
+func (r records) given(u *url.URL) bool {
+	return u.User == nil && slices.ContainsFunc(r.sites, func(l *url.URL) bool {
 		return sameSite(l, u) && l.EscapedPath() == u.EscapedPath() && l.RawQuery == u.RawQuery &&
 			(u.Fragment == "" || l.EscapedFragment() == u.EscapedFragment())
 	})
@@ -542,6 +546,32 @@ type aPage struct {
 	Links []struct {
 		URL string `json:"url"`
 	} `json:"links"`
+	Tree aTree `json:"tree"`
+}
+
+// aTree is a page's elements: a list, as a read answers them, or an object with that list, as an open has it beside its page.
+// In any other form it holds none, and the page still counts.
+type aTree []aNode
+
+func (t *aTree) UnmarshalJSON(b []byte) error {
+	var nodes []aNode
+	if json.Unmarshal(b, &nodes) != nil {
+		var in struct {
+			Tree []aNode `json:"tree"`
+		}
+		if json.Unmarshal(b, &in) == nil {
+			nodes = in.Tree
+		}
+	}
+	*t = nodes
+	return nil
+}
+
+// aNode is one element of a page read as a tree, by what it is and where it goes.
+type aNode struct {
+	Role     string  `json:"role"`
+	URL      string  `json:"url"`
+	Children []aNode `json:"children"`
 }
 
 // pageIn is the page a browser's result holds, in each form planque answers one: at the top, as a read does, or as its
@@ -560,6 +590,7 @@ func pageIn(result string) aPage {
 	if out.URL != "" {
 		return out.aPage
 	}
+	out.Page.Tree = append(out.Page.Tree, out.Tree...)
 	return out.Page
 }
 
@@ -602,11 +633,11 @@ func recordsIn(msgs []model.Message, byName map[string]tool.Tool) (fills, querie
 	called := calledIn(msgs)
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
-			// Only of a page that an open or an act answered, and that planque said whose session it was read with: any other
-			// answer's links are its data.
+			// Only of a page that the browser answered, and that planque said whose session it was read with: any other answer's
+			// addresses are its data.
 			name := called[b.CallID]
-			if b.Kind == model.ToolResult && (b.ReadSession == tool.ReadPerson || b.ReadSession == tool.ReadNone) && (browserOpen(byName[name], name) || browserAct(byName[name], name)) {
-				queries.links = append(queries.links, siteLinks(b.Result)...)
+			if b.Kind == model.ToolResult && (b.ReadSession == tool.ReadPerson || b.ReadSession == tool.ReadNone) && browserRead(byName[name], name) {
+				queries.sites = append(queries.sites, siteGave(b.Result)...)
 			}
 		}
 	}

@@ -309,10 +309,10 @@ type ToolCallBody struct {
 	// Absent for the agent's own tools and in records made before it.
 	Acts *bool `json:"acts,omitempty"`
 	// Provenance is where each value a browser act types came from, by the
-	// ref of the field it fills, or each value a browser open's address
-	// carries in its query, by QueryMark and its name (FromRequest,
-	// FromRecords, FromUnknown), as the call went to KIFF. Absent on every
-	// other call.
+	// ref of the field it fills, and each value that the address given to
+	// any of the browser's tools carries, by QueryMark and its name, PathMark
+	// or FragmentMark (FromRequest, FromRecords, FromUnknown), as the call
+	// went to KIFF. Absent on every other call.
 	Provenance map[string]string `json:"provenance,omitempty"`
 }
 
@@ -2120,10 +2120,10 @@ func (a Agent) shown(text string, emit func(Event)) {
 func (a Agent) asSent(byName map[string]tool.Tool, calls []model.Block, msgs []model.Message) ([]model.Block, []map[string]string) {
 	// The disclosure goes in before anything sees the call: its record, KIFF, a
 	// hold's stored input, the turn a crashed run carries on from, and so a
-	// retry, all carry the same input. So does a browser act's mark of where
-	// each typed value came from, and a browser open's of each value its
-	// address's query and path carry: the runtime's, from the run's own record,
-	// never the model's (a provenance argument it wrote is taken out first).
+	// retry, all carry the same input. So does the mark of where each value came
+	// from that a browser act types, or that the address any of the browser's
+	// tools is given carries: the runtime's, from the run's own record, never
+	// the model's (a provenance argument it wrote is taken out first).
 	calls = slices.Clone(calls)
 	marks := make([]map[string]string, len(calls))
 	var said []string
@@ -2135,8 +2135,7 @@ func (a Agent) asSent(byName map[string]tool.Tool, calls []model.Block, msgs []m
 			schema = t.Spec().InputSchema
 		}
 		calls[i].Input = a.Disclose.First(calls[i].Tool, vendorOf(byName[calls[i].Tool]), schema, calls[i].Input)
-		act, open := browserAct(byName[calls[i].Tool], calls[i].Tool), browserOpen(byName[calls[i].Tool], calls[i].Tool)
-		if !act && !open {
+		if !browserRead(byName[calls[i].Tool], calls[i].Tool) {
 			continue
 		}
 		if !looked {
@@ -2147,10 +2146,12 @@ func (a Agent) asSent(byName map[string]tool.Tool, calls []model.Block, msgs []m
 			looked = true
 		}
 		calls[i].Input = withoutProvenanceArg(calls[i].Input)
-		if act {
-			marks[i] = fills.act(calls[i].Input, said)
-		} else {
-			marks[i] = queries.open(calls[i].Input, said)
+		// planque opens the address that each of the browser's tools is given, before anything else it does.
+		marks[i] = queries.address(calls[i].Input, said)
+		if browserAct(byName[calls[i].Tool], calls[i].Tool) {
+			for ref, m := range fills.act(calls[i].Input, said) {
+				marks[i] = stricter(marks[i], ref, m)
+			}
 		}
 	}
 	return calls, marks

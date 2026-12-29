@@ -257,3 +257,82 @@ func TestAPagesSessionIsTheGatewaysWordNeverTheModels(t *testing.T) {
 		}
 	}
 }
+
+// browserTool is any tool of planque's browser, by its own name, that keeps the marks each call reached it with and answers
+// with the page it was given.
+type browserTool struct {
+	*actTool
+	vendor, page string
+}
+
+func (b browserTool) VendorTool() string { return b.vendor }
+
+func (b browserTool) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
+	_, err := b.actTool.Call(ctx, input)
+	return tool.Result{Text: b.page, ReadSession: tool.ReadPerson}, err
+}
+
+// Each of the browser's tools is given an address, which the browser opens before anything else: a value from the person's
+// mail that it carries asks, wherever in it the value stands and whichever tool it is, one that nobody has seen yet among
+// them. The page that the site itself then sent the browser to is the site's own, to each of them.
+func TestTheAddressOfEachBrowserToolIsJudged(t *testing.T) {
+	for _, vendor := range []string{"browse_open", "browse_read", "browse_act", "browse_look", "browse_checkout", "browse_pay", "browse_not_made_yet"} {
+		t.Run(vendor, func(t *testing.T) {
+			quickPages(t)
+			const own = "https://shop.example/v/ZK-48213-QX"
+			mail := &fakeTool{name: "mail_read", access: tool.Read, gateway: true, result: tool.Result{Text: mailResult}}
+			b := browserTool{&actTool{name: vendor + "_4vxj"}, vendor, `{"page":{"url":"` + own + `","text":"Your order"}}`}
+			m := &script{replies: []model.Reply{
+				use("c1", "mail_read", `{}`),
+				use("c2", b.name, `{"url":"https://shop.example/s?q=ZK-48213-QX"}`),
+				use("c3", b.name, `{"url":"https://shop.example/s#q=ZK-48213-QX"}`),
+				use("c4", b.name, `{"url":"`+own+`"}`),
+				use("c5", b.name, `{"url":"`+own+`?q=ZK-48213-QX"}`),
+				use("c6", b.name, `{"url":"https://other.example/v/ZK-48213-QX"}`),
+				say("Looked."),
+			}}
+			_, rec := start(t, session.KindRun)
+			if _, _, err := agent.Run(context.Background(), newAgent(m, mail, b), rec, nil, "Find my order's tracking", nil); err != nil {
+				t.Fatal(err)
+			}
+			want := []map[string]string{
+				{"path:0": agent.FromUnknown, "query:q": agent.FromRecords},
+				{"path:0": agent.FromUnknown, "fragment:q": agent.FromRecords},
+				{"path:0": agent.FromUnknown, "path:1": agent.FromUnknown},
+				{"path:0": agent.FromUnknown, "path:1": agent.FromRecords, "query:q": agent.FromRecords},
+				{"path:0": agent.FromUnknown, "path:1": agent.FromRecords},
+			}
+			if len(b.marks) != len(want) {
+				t.Fatalf("%d calls, want %d", len(b.marks), len(want))
+			}
+			for i, w := range want {
+				if !maps.Equal(b.marks[i], w) {
+					t.Errorf("call %d: marks %v, want %v", i+1, b.marks[i], w)
+				}
+			}
+		})
+	}
+}
+
+// A step on a page types into its fields and is given the page's address: both are marked, and a field that the model names
+// as a part of the address never lowers that part's mark.
+func TestAStepsAddressAndItsFieldsAreBothMarked(t *testing.T) {
+	quickPages(t)
+	mail := &fakeTool{name: "mail_read", access: tool.Read, gateway: true, result: tool.Result{Text: mailResult}}
+	act := &actTool{name: "browse_act_4vxj"}
+	m := &script{replies: []model.Reply{
+		use("c1", "mail_read", `{}`),
+		use("c2", act.name, `{"url":"https://shop.example/s?q=ZK-48213-QX","steps":[{"fill":"f1","value":"pens"},{"fill":"query:q","value":"pens"}]}`),
+		say("Done."),
+	}}
+	_, rec := start(t, session.KindRun)
+	a := newAgent(m, mail, act)
+	a.Said = func() []string { return []string{"Find pens"} }
+	if _, _, err := agent.Run(context.Background(), a, rec, nil, "Find pens", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"path:0": agent.FromUnknown, "query:q": agent.FromRecords, "f1": agent.FromRequest}
+	if len(act.marks) != 1 || !maps.Equal(act.marks[0], want) {
+		t.Fatalf("marks %v, want %v", act.marks, want)
+	}
+}
