@@ -232,6 +232,13 @@ type Agent struct {
 	// no longer hold (run.Turn.Read, ReadMore): empty for a fresh run.
 	read     []model.Block
 	readMore bool
+	// stood are the cards that stand as a turn its person's message began goes on (standing), and takeBack its tool over
+	// them: set by Continue, for that run alone.
+	stood    []run.Requirement
+	takeBack *takeBack
+	// TakeBack keeps on the run that its card of call was taken back (run.TakeBack): from then on nobody answers it.
+	// Nil: no card is taken back.
+	TakeBack func(ctx context.Context, call string) error
 }
 
 // clock is a.Now, or the system clock.
@@ -664,7 +671,7 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	if len(r.Requirements) == 0 && len(r.Paused.Reply.Blocks) == 0 {
 		return a.restart(ctx, rec, history, r, emit)
 	}
-	held, stopReading := loopAnswers(r, held)
+	held, stopReading := loopAnswers(r, held, a.clock())
 	budget := int64(attach.TurnBudget)
 	for i, h := range held {
 		held[i] = a.keepFiles(ctx, h, &budget)
@@ -798,7 +805,9 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 		out, msgs, err := a.closeAtCap(ctx, rec, msgs, specs, out, emit, LoopNudge)
 		return a.settle(ctx, rec, msgs, out, emit, err)
 	}
-	return a.loop(ctx, rec, msgs, out, emit)
+	a = a.withStanding(r)
+	out, msgs, err = a.loop(ctx, rec, msgs, out, emit)
+	return a.standStill(ctx, rec, r, msgs, out, err)
 }
 
 // loopAnswers is held with each loop card's result said for the run: LoopRead
@@ -806,12 +815,13 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 // included (stopReading). Only the answer recorded on the run counts, which
 // only the person gives (run.AnswerCard): never a tool's result or the
 // model's words.
-func loopAnswers(r run.Run, held []ToolResultBody) ([]ToolResultBody, bool) {
+func loopAnswers(r run.Run, held []ToolResultBody, now time.Time) ([]ToolResultBody, bool) {
 	stop := false
 	out := slices.Clone(held)
 	for i, h := range out {
 		q, ok := requirement(r, h.CallID)
-		if !ok || !q.Card() || !isLoopCard(q.Input) {
+		// A loop card that stands while the run answers its person's message is no stop: they haven't answered it.
+		if !ok || !q.Card() || !isLoopCard(q.Input) || q.Stands(now) {
 			continue
 		}
 		var answer struct {
@@ -830,7 +840,31 @@ func loopAnswers(r run.Run, held []ToolResultBody) ([]ToolResultBody, bool) {
 // recordHeld records what each call the paused run r waited for came to: its
 // result, its trace, and its line on the record, or a card's answer.
 func (a Agent) recordHeld(rec *session.Recording, r run.Run, held []ToolResultBody) error {
+	now := a.clock()
+	inReply := map[string]bool{}
+	if r.Paused != nil {
+		for _, b := range r.Paused.Reply.Blocks {
+			if b.Kind == model.ToolUse {
+				inReply[b.CallID] = true
+			}
+		}
+	}
 	for _, h := range held {
+		// A card that stood has its call's result on the record from the turn it was shown in, and its answer is recorded
+		// once it has one: while it stands, it has none.
+		if q, ok := requirement(r, h.CallID); ok && q.Card() && !q.Standing.IsZero() && (!inReply[h.CallID] || q.Stands(now)) {
+			if inReply[h.CallID] {
+				if err := rec.Record(session.ToolResult, h); err != nil {
+					return err
+				}
+			}
+			if !q.Stands(now) && q.TakenBack.IsZero() {
+				if err := recordAnswered(rec, q); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if err := rec.Record(session.ToolResult, h); err != nil {
 			return err
 		}
@@ -1038,15 +1072,32 @@ func (a Agent) merge(r run.Run, held []ToolResultBody) ([]model.Block, error) {
 		return nil, fmt.Errorf("%w: no result for %q", ErrResults, id)
 	}
 	var out []model.Block
+	inReply := map[string]bool{}
 	for _, b := range r.Paused.Reply.Blocks {
 		if b.Kind != model.ToolUse {
 			continue
 		}
+		inReply[b.CallID] = true
 		res, ok := byCall[b.CallID]
 		if !ok {
 			return nil, fmt.Errorf("%w: run %s: call %q has no result", ErrResults, r.ID, b.CallID)
 		}
 		out = append(out, res)
+	}
+	// A card that stood from an earlier turn has its call's result already: answered since, its answer is an entry of its
+	// own after the results, and one whose wait ran out says that; still standing, or taken back by the run, it has
+	// nothing new to say.
+	now := a.clock()
+	for _, h := range held {
+		q, ok := requirement(r, h.CallID)
+		if !ok || inReply[h.CallID] || !q.Card() || q.Standing.IsZero() || q.Stands(now) || !q.TakenBack.IsZero() {
+			continue
+		}
+		if q.Answered.IsZero() {
+			out = append(out, stoodLapsed(q))
+			continue
+		}
+		out = append(out, stoodAnswered(q, h))
 	}
 	return out, nil
 }
@@ -2314,6 +2365,12 @@ func (a Agent) setAside(ctx context.Context, byName map[string]tool.Tool, calls 
 		if reads && acts(t, c.Input) {
 			aside[i] = notMade(c, OneAtATime)
 			continue
+		}
+		if c.Tool == show.Name && len(a.stood) > 0 {
+			if s, ok := standsFor(a.stood, c.Input, a.takeBack); ok {
+				aside[i] = notMade(c, StandsAlready(s))
+				continue
+			}
 		}
 		if aside[i] = a.stopped(ctx, t, c, stops); aside[i] == nil && alone && takesOut(t, c.Input) {
 			aside[i], last = keptBack(c), append(last, i)

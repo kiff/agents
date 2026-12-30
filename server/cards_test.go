@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -71,10 +73,10 @@ func TestACardIsAnsweredByItsOwnerAsData(t *testing.T) {
 	f.want(409, code, body, "a second answer")
 }
 
-// The owner writing while a card of theirs waits answers it in their words,
-// and that run goes on: no second run starts beside it. A door's message
-// starts a run as before, and answers nothing.
-func TestWritingWhileACardWaitsAnswersIt(t *testing.T) {
+// The owner writing while a card of theirs waits is answered, and the card stands: their message is kept on the run as
+// their own, never as the card's answer, and that run goes on for it, with no second run beside it. A door's message
+// starts a run as before, and touches no card.
+func TestWritingWhileACardWaitsIsAnsweredAndTheCardStands(t *testing.T) {
 	f := newRunFixture(t)
 	f.putAgent("t1", "payouts")
 	r := f.waitingOnCard()
@@ -83,28 +85,57 @@ func TestWritingWhileACardWaitsAnswersIt(t *testing.T) {
 			"requester": map[string]any{"kind": kind, "id": id}}
 	}
 	// Whatever a door's message does (here, refused: it has no grant to this
-	// chat), it never answers the card.
+	// chat), it never touches the card.
 	code, body := f.do("t1", "POST", "/agents/payouts/runs", msg("door", "email:x@y.test"))
 	if code == 202 && body["id"] == r.ID {
-		t.Fatalf("a door's message answered the card: %v", body)
+		t.Fatalf("a door's message went to the waiting run: %v", body)
 	}
-	if got, _ := f.runs.Get(ctx, "t1", r.ID); !got.Requirements[0].Answered.IsZero() {
-		t.Fatalf("a door's message answered the card: %+v", got.Requirements[0])
+	if got, _ := f.runs.Get(ctx, "t1", r.ID); !got.Requirements[0].Answered.IsZero() || !got.Requirements[0].Standing.IsZero() {
+		t.Fatalf("a door's message touched the card: %+v", got.Requirements[0])
 	}
 
 	code, body = f.do("t1", "POST", "/agents/payouts/runs", msg("member", "ana"))
-	f.want(202, code, body, "ana writes instead")
+	f.want(202, code, body, "ana writes while the card waits")
 	if body["id"] != r.ID {
 		t.Fatalf("ana's message started run %v; want the waiting run %s to go on", body["id"], r.ID)
 	}
 	got, _ := f.runs.Get(ctx, "t1", r.ID)
-	var res struct {
-		Answer json.RawMessage `json:"answer"`
-		Words  string          `json:"words"`
-		Wrote  string          `json:"wrote"`
+	q := got.Requirements[0]
+	if !q.Answered.IsZero() || len(q.Result) > 0 || !q.Stands(now) {
+		t.Fatalf("the card didn't stand: %+v", q)
 	}
-	if err := json.Unmarshal(got.Requirements[0].Result, &res); err != nil || res.Wrote != "Use the live account, please" || string(res.Answer) != "null" {
-		t.Fatalf("recorded %s", got.Requirements[0].Result)
+	if len(got.Steering) != 1 || !got.Steering[0].Woke || got.Steering[0].Text != "Use the live account, please" || !got.Woken(now) {
+		t.Fatalf("the message isn't the run's own, to answer: %+v", got.Steering)
+	}
+}
+
+// A taf's own question is answered by what its person writes, as before; and a run that waits on a held call too can't
+// go on for a message, so the card it waits on is set aside by it, as before.
+func TestWritingStillAnswersATafsQuestionAndACardBesideAHold(t *testing.T) {
+	for name, reqs := range map[string][]run.Requirement{
+		"a taf's question": {{CallID: "s1", Tool: "show", Input: json.RawMessage(`{"type":"ask_owner","id":"which","text":"Which account?"}`), Kind: run.KindCard, Reply: true, Expires: now.Add(run.ReplyWait)}},
+		"a card beside a hold": {
+			{CallID: "s1", Tool: "show", Input: json.RawMessage(confirmCard), Kind: run.KindCard, Expires: now.Add(run.CardWait)},
+			{CallID: "c1", Tool: "stripe_refund", Operation: "op1", Exception: "exc_1", Expires: now.Add(time.Hour)},
+		},
+	} {
+		f := newRunFixture(t)
+		f.putAgent("t1", "payouts")
+		r := f.waitingOnCard()
+		got, _ := f.runs.Get(ctx, "t1", r.ID)
+		if _, err := run.Change(ctx, f.runs, got, now, func(n *run.Run) error { n.Requirements = reqs; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		code, body := f.do("t1", "POST", "/agents/payouts/runs", map[string]any{"input": "The live one", "session_id": "s-card", "background": true,
+			"requester": map[string]any{"kind": "member", "id": "ana"}})
+		f.want(202, code, body, name)
+		got, _ = f.runs.Get(ctx, "t1", r.ID)
+		var res struct {
+			Wrote string `json:"wrote"`
+		}
+		if err := json.Unmarshal(got.Requirements[0].Result, &res); err != nil || res.Wrote != "The live one" || !got.Requirements[0].Standing.IsZero() {
+			t.Errorf("%s: the card recorded %s, standing %v", name, got.Requirements[0].Result, got.Requirements[0].Standing)
+		}
 	}
 }
 
@@ -339,5 +370,95 @@ func TestWritingInAnotherChatDoesntAnswerAQuestion(t *testing.T) {
 	f.want(202, code, body, "ana writes in the question's chat")
 	if body["id"] != r.ID {
 		t.Fatalf("ana's message started run %v; want the waiting run %s to go on", body["id"], r.ID)
+	}
+}
+
+// staleOnce answers the first look at id with stale: the run as it was read before something moved it.
+type staleOnce struct {
+	run.Runs
+	id    string
+	stale *run.Run
+}
+
+func (s *staleOnce) Get(ctx context.Context, tenant, id string) (run.Run, error) {
+	if s.stale != nil && id == s.id {
+		r := *s.stale
+		s.stale = nil
+		return r, nil
+	}
+	return s.Runs.Get(ctx, tenant, id)
+}
+
+// A second message, read while the first was waking the run, isn't taken as the answer of the card that stands: the
+// card is answered by nobody, and the message is a run's message as any other.
+func TestASecondMessageInARaceAnswersNoCard(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	r := f.waitingOnCard()
+	stale, _ := f.runs.Get(ctx, "t1", r.ID)
+	if _, _, err := run.Stand(ctx, f.runs, "t1", r.ID, "is it done?", "", run.Requester{Kind: run.ByMember, ID: "ana"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Claim(ctx, f.runs, "t1", r.ID, "claim-1", now.Add(time.Minute), now); err != nil {
+		t.Fatal(err)
+	}
+	f.server.Runs = &staleOnce{Runs: f.runs, id: r.ID, stale: &stale}
+	code, body := f.do("t1", "POST", "/agents/payouts/runs", map[string]any{"input": "and the other one?", "session_id": "s-card", "background": true,
+		"requester": map[string]any{"kind": "member", "id": "ana"}})
+	if code >= 500 {
+		t.Fatalf("the second message: %d %v", code, body)
+	}
+	got, _ := f.runs.Get(ctx, "t1", r.ID)
+	if q := got.Requirements[0]; !q.Answered.IsZero() || len(q.Result) > 0 {
+		t.Errorf("the second message answered the card: %+v", q)
+	}
+}
+
+// A run whose messages are full says so to the next one: it's never a run of its own, and the card stands as it was.
+func TestAMessageToAFullRunIsRefused(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	r := f.waitingOnCard()
+	got, _ := f.runs.Get(ctx, "t1", r.ID)
+	if _, err := run.Change(ctx, f.runs, got, now, func(n *run.Run) error {
+		for i := range run.MaxSteering {
+			n.Steering = append(n.Steering, run.Steering{Text: fmt.Sprint("note ", i), At: now})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := f.do("t1", "POST", "/agents/payouts/runs", map[string]any{"input": "is it done?", "session_id": "s-card", "background": true,
+		"requester": map[string]any{"kind": "member", "id": "ana"}})
+	f.want(409, code, body, "a full run")
+	if body["error"] != "steering_full" || len(f.runner.starts) != 0 {
+		t.Errorf("a full run: %v, starts %d", body, len(f.runner.starts))
+	}
+	if got, _ := f.runs.Get(ctx, "t1", r.ID); !got.Requirements[0].Standing.IsZero() || !got.Requirements[0].Answered.IsZero() {
+		t.Errorf("the card: %+v", got.Requirements[0])
+	}
+}
+
+// A taf's own question is answered by what its person writes, though another card of the run came first.
+func TestATafsQuestionIsAnsweredThoughACardCameFirst(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	r := f.waitingOnCard()
+	got, _ := f.runs.Get(ctx, "t1", r.ID)
+	if _, err := run.Change(ctx, f.runs, got, now, func(n *run.Run) error {
+		n.Requirements = append(n.Requirements, run.Requirement{CallID: "s2", Tool: "show", Input: json.RawMessage(`{"type":"ask_owner","id":"which","text":"Which account?"}`), Kind: run.KindCard, Reply: true, Expires: now.Add(run.ReplyWait)})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := f.do("t1", "POST", "/agents/payouts/runs", map[string]any{"input": "The live one", "session_id": "s-card", "background": true,
+		"requester": map[string]any{"kind": "member", "id": "ana"}})
+	f.want(202, code, body, "the answer to the question")
+	got, _ = f.runs.Get(ctx, "t1", r.ID)
+	var res struct {
+		Wrote string `json:"wrote"`
+	}
+	if err := json.Unmarshal(got.Requirements[1].Result, &res); err != nil || res.Wrote != "The live one" || !got.Requirements[0].Answered.IsZero() {
+		t.Errorf("the question recorded %s; the first card %+v", got.Requirements[1].Result, got.Requirements[0])
 	}
 }

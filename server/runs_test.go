@@ -3124,10 +3124,9 @@ func TestASteeredMessageSentAgainIsKeptOnce(t *testing.T) {
 	}
 }
 
-// The owner's message that answers a waiting card (in their words), sent
-// again with its dedup key, is that answer: the same run answered, nothing
-// started, no second message. Another text under the key is 409.
-func TestWritingWhileACardWaitsSentAgainAnswersOnce(t *testing.T) {
+// The owner's message written while a card waits, sent again with its dedup key, is that message: kept once on the
+// same run, nothing started, no second message, and the card still stands. Another text under the key is 409.
+func TestWritingWhileACardWaitsSentAgainIsKeptOnce(t *testing.T) {
 	f := newRunFixture(t)
 	f.putAgent("t1", "payouts")
 	r := f.waitingOnCard()
@@ -3136,18 +3135,19 @@ func TestWritingWhileACardWaitsSentAgainAnswersOnce(t *testing.T) {
 			"requester": map[string]any{"kind": "member", "id": "ana"}}
 	}
 	code, body := f.do("t1", "POST", "/agents/payouts/runs", msg("Use the live account, please"))
-	f.want(202, code, body, "ana writes instead")
+	f.want(202, code, body, "ana writes while the card waits")
 	if body["id"] != r.ID {
-		t.Fatalf("the first send answered %v; want %s", body["id"], r.ID)
+		t.Fatalf("the first send went to %v; want %s", body["id"], r.ID)
 	}
 	got, _ := f.runs.Get(ctx, "t1", r.ID)
-	if got.Requirements[0].Key != "write-1" {
-		t.Fatalf("the card keeps key %q", got.Requirements[0].Key)
+	if len(got.Steering) != 1 || got.Steering[0].Key != "write-1" {
+		t.Fatalf("the run keeps %+v", got.Steering)
 	}
 	code, body = f.do("t1", "POST", "/agents/payouts/runs", msg("Use the live account, please"))
 	f.want(202, code, body, "sent again")
-	if body["id"] != r.ID || len(f.runner.starts) != 0 {
-		t.Fatalf("sent again: run %v, starts %d; want the same run and nothing started", body["id"], len(f.runner.starts))
+	got, _ = f.runs.Get(ctx, "t1", r.ID)
+	if body["id"] != r.ID || len(f.runner.starts) != 0 || len(got.Steering) != 1 || !got.Requirements[0].Answered.IsZero() {
+		t.Fatalf("sent again: run %v, starts %d, %d messages; want the same run, nothing started, one message", body["id"], len(f.runner.starts), len(got.Steering))
 	}
 	code, body = f.do("t1", "POST", "/agents/payouts/runs", msg("Use the test account"))
 	f.want(409, code, body, "another text, the same key")
