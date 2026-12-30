@@ -523,7 +523,7 @@ func (rn *Runner) notHalted(ctx context.Context, tenant, agent string, created t
 // run.ErrTransition once it has moved on.
 func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agent.Event)) (run.Run, error) {
 	var worked atomic.Int64
-	r, err := rn.execute(ctx, tenant, id, func(e agent.Event) {
+	count := func(e agent.Event) {
 		if e.Kind == agent.CallResult && e.Tool == workout.Name && e.Result != nil && !e.Result.IsError {
 			worked.Add(1)
 		}
@@ -534,13 +534,33 @@ func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agen
 		if emit != nil {
 			emit(e)
 		}
-	})
+	}
+	r, err := rn.execute(ctx, tenant, id, count)
+	// A card that stood, answered while the run answered its person's message, leaves the run paused with nothing to
+	// wait for: nobody else goes on with it, so it goes on here, once.
+	if err == nil && answeredWhileItWorked(r, rn.now()) {
+		r, err = rn.execute(ctx, tenant, id, count)
+	}
 	// A run another invocation claimed, or one that had already ended, ended there: logged
 	// there, never twice.
 	if !errors.Is(err, run.ErrConflict) && !errors.Is(err, run.ErrTransition) {
 		rn.logEnd(r, worked.Load())
 	}
 	return r, err
+}
+
+// answeredWhileItWorked reports whether r, paused, waits for nothing, one of its cards having stood and been answered
+// while it went on for its person's message.
+func answeredWhileItWorked(r run.Run, now time.Time) bool {
+	if r.Status != run.Paused || len(r.Requirements) == 0 {
+		return false
+	}
+	for _, q := range r.Requirements {
+		if !q.Resolved(now) {
+			return false
+		}
+	}
+	return slices.ContainsFunc(r.Requirements, func(q run.Requirement) bool { return !q.Standing.IsZero() && !q.Answered.IsZero() })
 }
 
 // logEnd writes a run's end to Log, when set and the run is final: what
@@ -896,6 +916,10 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	if p.later.Text != "" {
 		a.Since = append(a.Since, p.later)
 	}
+	a.TakeBack = func(ctx context.Context, call string) error {
+		_, err := run.TakeBack(ctx, rn.Runs, r.Tenant, r.ID, call, rn.now())
+		return err
+	}
 	out, msgs, err := agent.Continue(loop, a, recording, history, r, held, emit)
 	out, err = x.more(loop, a, recording, msgs, out, err, emit)
 	return x.stop(ctx, recording, d.Keep, out, err)
@@ -906,13 +930,6 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 // answer it while the run answers their message (run.AnswerCard), and that
 // answer is theirs, kept.
 func answeredMeanwhile(n run.Run, reqs []run.Requirement) []run.Requirement {
-	// A card that stood and that the turn took back, answered before it was: the yes came first, so it's kept, and the
-	// run reads it when it goes on.
-	for _, s := range n.Requirements {
-		if s.Card() && !s.Standing.IsZero() && !s.Answered.IsZero() && !slices.ContainsFunc(reqs, func(q run.Requirement) bool { return q.CallID == s.CallID }) {
-			reqs = append(reqs, s)
-		}
-	}
 	for i, q := range reqs {
 		if q.Standing.IsZero() || !q.Answered.IsZero() {
 			continue

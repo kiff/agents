@@ -2384,6 +2384,11 @@ func (s *Server) wroteInstead(w http.ResponseWriter, r *http.Request, c Caller, 
 			case !errors.Is(err, run.ErrNotOpen):
 				continue // changed meanwhile: the message starts a run as any other
 			}
+			// What a person writes answers a card only beside a held call, which no message goes on past. A run that
+			// waits on cards alone, and that went on for another message since it was read, isn't answered by this one.
+			if !slices.ContainsFunc(rn.Requirements, func(h run.Requirement) bool { return !h.Card() && !h.Resolved(s.now()) }) {
+				continue
+			}
 		}
 		result, _ := json.Marshal(show.Answered{Answer: json.RawMessage("null"), Words: "In your words: “" + text + "”", Wrote: text})
 		next, err := run.AnswerCardKeyed(ctx, s.Runs, c.Tenant, rn.ID, card.CallID, result, key, s.now())

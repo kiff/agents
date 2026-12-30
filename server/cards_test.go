@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -368,5 +369,46 @@ func TestWritingInAnotherChatDoesntAnswerAQuestion(t *testing.T) {
 	f.want(202, code, body, "ana writes in the question's chat")
 	if body["id"] != r.ID {
 		t.Fatalf("ana's message started run %v; want the waiting run %s to go on", body["id"], r.ID)
+	}
+}
+
+// staleOnce answers the first look at id with stale: the run as it was read before something moved it.
+type staleOnce struct {
+	run.Runs
+	id    string
+	stale *run.Run
+}
+
+func (s *staleOnce) Get(ctx context.Context, tenant, id string) (run.Run, error) {
+	if s.stale != nil && id == s.id {
+		r := *s.stale
+		s.stale = nil
+		return r, nil
+	}
+	return s.Runs.Get(ctx, tenant, id)
+}
+
+// A second message, read while the first was waking the run, isn't taken as the answer of the card that stands: the
+// card is answered by nobody, and the message is a run's message as any other.
+func TestASecondMessageInARaceAnswersNoCard(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	r := f.waitingOnCard()
+	stale, _ := f.runs.Get(ctx, "t1", r.ID)
+	if _, _, err := run.Stand(ctx, f.runs, "t1", r.ID, "is it done?", "", run.Requester{Kind: run.ByMember, ID: "ana"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Claim(ctx, f.runs, "t1", r.ID, "claim-1", now.Add(time.Minute), now); err != nil {
+		t.Fatal(err)
+	}
+	f.server.Runs = &staleOnce{Runs: f.runs, id: r.ID, stale: &stale}
+	code, body := f.do("t1", "POST", "/agents/payouts/runs", map[string]any{"input": "and the other one?", "session_id": "s-card", "background": true,
+		"requester": map[string]any{"kind": "member", "id": "ana"}})
+	if code >= 500 {
+		t.Fatalf("the second message: %d %v", code, body)
+	}
+	got, _ := f.runs.Get(ctx, "t1", r.ID)
+	if q := got.Requirements[0]; !q.Answered.IsZero() || len(q.Result) > 0 {
+		t.Errorf("the second message answered the card: %+v", q)
 	}
 }

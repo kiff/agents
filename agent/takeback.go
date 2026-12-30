@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -52,15 +54,17 @@ func (c cardOf) sameThing(o cardOf) bool {
 	return c.ID != "" && c.ID == o.ID
 }
 
-// takeBack is the tool, over the cards that stand as the turn begins; taken is what it took back, by call id.
+// takeBack is the tool, over the cards that stand as the turn begins; save keeps each take-back on the run
+// (Agent.TakeBack), and taken is what it took back, by call id.
 type takeBack struct {
 	cards []run.Requirement
+	save  func(ctx context.Context, call string) error
 	mu    sync.Mutex
 	taken map[string]bool
 }
 
-func newTakeBack(cards []run.Requirement) *takeBack {
-	return &takeBack{cards: cards, taken: map[string]bool{}}
+func newTakeBack(cards []run.Requirement, save func(ctx context.Context, call string) error) *takeBack {
+	return &takeBack{cards: cards, save: save, taken: map[string]bool{}}
 }
 
 func (t *takeBack) Spec() model.ToolSpec {
@@ -86,7 +90,7 @@ func mustJSON(v any) string {
 func (t *takeBack) Access() tool.Access { return tool.Own }
 func (t *takeBack) Gateway() bool       { return false }
 
-func (t *takeBack) Call(_ context.Context, input json.RawMessage) (tool.Result, error) {
+func (t *takeBack) Call(ctx context.Context, input json.RawMessage) (tool.Result, error) {
 	var in struct {
 		Card string `json:"card"`
 	}
@@ -100,6 +104,17 @@ func (t *takeBack) Call(_ context.Context, input json.RawMessage) (tool.Result, 
 		}
 		if c.grants() {
 			return tool.Result{Text: "This card is an approval: it isn't taken back here, and it stands until it's answered or runs out. Say so, if it no longer fits.", IsError: true}, nil
+		}
+		if t.save == nil {
+			return tool.Result{Text: "This card can't be taken back here: it stands until it's answered or runs out.", IsError: true}, nil
+		}
+		switch err := t.save(ctx, q.CallID); {
+		case errors.Is(err, run.ErrAnsweredFirst):
+			return tool.Result{Text: "Not taken back: your owner answered the card " + c.ID + " first. Their answer comes to you on its own."}, nil
+		case errors.Is(err, run.ErrNotOpen):
+			return tool.Result{Text: "Not taken back: the card " + c.ID + " doesn't wait any more.", IsError: true}, nil
+		case err != nil:
+			return tool.Result{}, fmt.Errorf("taking back card %s: %w", c.ID, err)
 		}
 		t.mu.Lock()
 		t.taken[q.CallID] = true

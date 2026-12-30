@@ -101,3 +101,66 @@ func TestACardThatStandsIsAnsweredWhileItsRunWorks(t *testing.T) {
 		t.Errorf("a card that doesn't stand was answered while its run worked: %v", err)
 	}
 }
+
+// A run woken by its person's message, whose hand-off was lost, goes on from the sweep once the message has waited past
+// ResolvedGrace, while its cards still stand; one with no message waits for its cards as before.
+func TestTheSweepGoesOnWithAWokenRun(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC)
+	runs := memory.NewRunsAt(func() time.Time { return now })
+	woken := paused(t, runs, now, card("c1", false, now))
+	quiet := paused(t, runs, now, card("c2", false, now))
+	if _, _, err := run.Stand(ctx, runs, "t1", woken.ID, "is it done?", "", run.Requester{Kind: run.ByMember, ID: "ana"}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := runs.Get(ctx, "t1", woken.ID)
+	if due := got.Due(); due.IsZero() || due.After(now.Add(run.ResolvedGrace)) {
+		t.Fatalf("a woken run is due at %v", due)
+	}
+	var continued []string
+	sw := run.Sweeper{Runs: runs, Continue: func(_ context.Context, _, id string) error { continued = append(continued, id); return nil }}
+	if _, err := sw.Sweep(ctx, now.Add(run.ResolvedGrace+time.Second), 10); err != nil {
+		t.Fatal(err)
+	}
+	if len(continued) != 1 || continued[0] != woken.ID {
+		t.Errorf("the sweep went on with %v; want the woken run alone (%s, not %s)", continued, woken.ID, quiet.ID)
+	}
+	if got, _ := runs.Get(ctx, "t1", woken.ID); got.Status != run.Paused || !got.Requirements[0].Stands(now) {
+		t.Errorf("the sweep changed the woken run: %s, %+v", got.Status, got.Requirements[0])
+	}
+}
+
+// A card that stands is taken back while its run works, and can't be answered after that; a card answered first stays
+// answered, and the take-back says so; a run that isn't working takes nothing back.
+func TestACardTakenBackCantBeAnswered(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC)
+	runs := memory.NewRuns()
+	ana := run.Requester{Kind: run.ByMember, ID: "ana"}
+	r := paused(t, runs, now, card("c1", false, now), card("c2", false, now))
+	if _, err := run.TakeBack(ctx, runs, "t1", r.ID, "c1", now); !errors.Is(err, run.ErrNotOpen) {
+		t.Errorf("a paused run's card was taken back: %v", err)
+	}
+	if _, _, err := run.Stand(ctx, runs, "t1", r.ID, "use the other one", "", ana, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Claim(ctx, runs, "t1", r.ID, "claim-1", now.Add(time.Minute), now); err != nil {
+		t.Fatal(err)
+	}
+	next, err := run.TakeBack(ctx, runs, "t1", r.ID, "c1", now)
+	if err != nil || next.Requirements[0].TakenBack.IsZero() || !next.Requirements[0].Resolved(now) || next.Requirements[0].Stands(now) {
+		t.Fatalf("taken back: %+v %v", next.Requirements[0], err)
+	}
+	if _, err := run.AnswerCardKeyed(ctx, runs, "t1", r.ID, "c1", json.RawMessage(`{"answer":"y"}`), "", now); !errors.Is(err, run.ErrNotOpen) {
+		t.Errorf("a card taken back was answered: %v", err)
+	}
+	if _, err := run.AnswerCardKeyed(ctx, runs, "t1", r.ID, "c2", json.RawMessage(`{"answer":"y"}`), "", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.TakeBack(ctx, runs, "t1", r.ID, "c2", now); !errors.Is(err, run.ErrAnsweredFirst) {
+		t.Errorf("a card answered first: %v", err)
+	}
+	if got, _ := runs.Get(ctx, "t1", r.ID); got.Requirements[1].Answered.IsZero() || !got.Requirements[1].TakenBack.IsZero() {
+		t.Errorf("the yes that came first: %+v", got.Requirements[1])
+	}
+}

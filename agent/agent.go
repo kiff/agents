@@ -236,6 +236,9 @@ type Agent struct {
 	// them: set by Continue, for that run alone.
 	stood    []run.Requirement
 	takeBack *takeBack
+	// TakeBack keeps on the run that its card of call was taken back (run.TakeBack): from then on nobody answers it.
+	// Nil: no card is taken back.
+	TakeBack func(ctx context.Context, call string) error
 }
 
 // clock is a.Now, or the system clock.
@@ -1057,12 +1060,19 @@ func (a Agent) merge(r run.Run, held []ToolResultBody) ([]model.Block, error) {
 		out = append(out, res)
 	}
 	// A card that stood from an earlier turn has its call's result already: answered since, its answer is an entry of its
-	// own after the results; still standing, it has nothing new to say.
+	// own after the results, and one whose wait ran out says that; still standing, or taken back by the run, it has
+	// nothing new to say.
 	now := a.clock()
 	for _, h := range held {
-		if q, ok := requirement(r, h.CallID); ok && !inReply[h.CallID] && q.Card() && !q.Standing.IsZero() && !q.Stands(now) {
-			out = append(out, stoodAnswered(q, h))
+		q, ok := requirement(r, h.CallID)
+		if !ok || inReply[h.CallID] || !q.Card() || q.Standing.IsZero() || q.Stands(now) || !q.TakenBack.IsZero() {
+			continue
 		}
+		if q.Answered.IsZero() {
+			out = append(out, stoodLapsed(q))
+			continue
+		}
+		out = append(out, stoodAnswered(q, h))
 	}
 	return out, nil
 }

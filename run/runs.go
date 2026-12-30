@@ -174,6 +174,10 @@ func (r Run) statusDue() time.Time {
 		return r.Created.Add(PendingTimeout)
 	case Paused:
 		at := r.resolved()
+		// A message woke it while its cards stood: it goes on for that, if what took it there didn't.
+		if w := r.woke(); !w.IsZero() && (at.IsZero() || w.Before(at)) {
+			at = w
+		}
 		if at.IsZero() {
 			return time.Time{}
 		}
@@ -220,6 +224,16 @@ func askWait(n int) time.Duration {
 
 // resolved is when the last of the run's requirements was answered or
 // expires, or zero: no requirements, or one with neither.
+// woke is when the first message that woke r, and that it hasn't taken yet, came (Steering.Woke); zero for none.
+func (r Run) woke() time.Time {
+	for _, s := range r.Steering {
+		if s.Woke && !s.Taken {
+			return s.At
+		}
+	}
+	return time.Time{}
+}
+
 func (r Run) resolved() time.Time {
 	if len(r.Requirements) == 0 && r.Resumes > 0 {
 		return r.Updated // a crashed run whose acting turn had all its results
@@ -964,6 +978,8 @@ func (sw Sweeper) mark(ctx context.Context, d Run, now time.Time) (bool, error) 
 		return sw.redispatch(ctx, r, now)
 	case r.Status == Paused && now.Before(r.resolved().Add(ResolvedGrace+PausedGiveUp)):
 		return sw.retry(ctx, r, now)
+	case r.Status == Paused && r.Woken(now) && now.Before(r.woke().Add(ResolvedGrace+PausedGiveUp)):
+		return sw.retry(ctx, r, now)
 	case r.Status == Running && !r.Cancel && sw.Hold != nil && sw.Continue != nil && r.Resumes < MaxResumes:
 		return sw.resume(ctx, r, now)
 	}
@@ -1299,6 +1315,36 @@ func (sw Sweeper) retry(ctx context.Context, r Run, now time.Time) (bool, error)
 // ErrNotOpen means no card of the run waits for an answer by that call: it
 // was answered already, it stopped waiting, or the run went on.
 var ErrNotOpen = errors.New("run: no card waits for that answer")
+
+// ErrAnsweredFirst means a card the run would take back was answered before it could be: the answer came first, and
+// stands.
+var ErrAnsweredFirst = errors.New("run: the card was answered first")
+
+// TakeBack takes back the card of call, one that stands while its run answers its person's message: from then on it can't
+// be answered, and the run doesn't wait for it. Of a yes and a take-back, whichever is stored first wins: a card answered
+// first is ErrAnsweredFirst, and any other card that doesn't stand is ErrNotOpen.
+func TakeBack(ctx context.Context, runs Runs, tenant, id, call string, now time.Time) (Run, error) {
+	for try := 1; ; try++ {
+		r, err := runs.Get(ctx, tenant, id)
+		if err != nil {
+			return r, err
+		}
+		i := slices.IndexFunc(r.Requirements, func(q Requirement) bool { return q.Card() && q.CallID == call })
+		switch {
+		case i >= 0 && !r.Requirements[i].Answered.IsZero():
+			return r, ErrAnsweredFirst
+		case i < 0 || r.Status != Running || !r.Requirements[i].Stands(now):
+			return r, ErrNotOpen
+		}
+		next, err := Change(ctx, runs, r, now, func(n *Run) error {
+			n.Requirements[i].TakenBack = now.UTC()
+			return nil
+		})
+		if !errors.Is(err, ErrConflict) || try == SaveTries {
+			return next, err
+		}
+	}
+}
 
 // AnswerCard records result as the answer to the run's card shown by call,
 // once: the card's requirement is answered, and the run, paused, can go on.

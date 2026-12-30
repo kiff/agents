@@ -25,6 +25,14 @@ func stoodAnswered(q run.Requirement, h ToolResultBody) model.Block {
 	return model.Block{Kind: model.Text, Text: StoodAnswered + q.Tool + " (" + q.CallID + "). What it came to: " + h.Result.Text}
 }
 
+// StoodLapsed opens the entry of a card that stood, whose wait ran out with no answer.
+const StoodLapsed = "[tafs] A card you showed earlier, while you went on for a message of your owner's, ran out with no answer: nothing was approved on it. The card was a call of "
+
+// stoodLapsed is the entry of a card that stood, whose wait ran out.
+func stoodLapsed(q run.Requirement) model.Block {
+	return model.Block{Kind: model.Text, Text: StoodLapsed + q.Tool + " (" + q.CallID + ")."}
+}
+
 // standing are r's cards that still stand as of the agent's clock, but for those this turn took back: the run waits for
 // each of them as before.
 func (a Agent) standing(r run.Run) []run.Requirement {
@@ -43,15 +51,15 @@ func (a Agent) standing(r run.Run) []run.Requirement {
 func (a Agent) withStanding(r run.Run) Agent {
 	a.stood = a.standing(r)
 	if slices.ContainsFunc(a.stood, func(q run.Requirement) bool { c := readCard(q.Input); return c.ID != "" && !c.grants() }) {
-		a.takeBack = newTakeBack(a.stood)
+		a.takeBack = newTakeBack(a.stood, a.TakeBack)
 		a.Tools = append(slices.Clip(a.Tools), a.takeBack)
 	}
 	return a
 }
 
-// standStill has a run that went on while some of its cards stood wait for them again: a turn that ended with an answer
-// pauses in that turn, on those cards, and a turn that paused on more waits for those as well. Any other end (a cap, a
-// cancel, a refusal, an error) ends the run as it would have, and the cards with it.
+// standStill has a run that went on while some of its cards stood wait for them again: a turn that ended with an answer,
+// or at a cap with a whole reply, pauses in that turn, on those cards, and a turn that paused on more waits for those as
+// well. A cancel, a refusal or an error ends the run as it would have, and the cards with it.
 func (a Agent) standStill(ctx context.Context, rec *session.Recording, r run.Run, msgs []model.Message, out Outcome, err error) (Outcome, []model.Message, error) {
 	still := a.standing(r)
 	if err != nil || len(still) == 0 {
@@ -64,8 +72,10 @@ func (a Agent) standStill(ctx context.Context, rec *session.Recording, r run.Run
 				out.Requirements = append(out.Requirements, q)
 			}
 		}
-	case Answered:
-		if len(msgs) == 0 || msgs[len(msgs)-1].Role != model.Assistant {
+	case Answered, CostCap, TurnCap, TooLong:
+		// A reply that called something has calls with no result yet: nothing pauses in it.
+		if len(msgs) == 0 || msgs[len(msgs)-1].Role != model.Assistant ||
+			slices.ContainsFunc(msgs[len(msgs)-1].Blocks, func(b model.Block) bool { return b.Kind == model.ToolUse }) {
 			return out, msgs, err
 		}
 		turn := run.Turn{Reply: msgs[len(msgs)-1], Tally: out.tally, Kept: slices.Clone(out.kept)}

@@ -54,6 +54,19 @@ func TestACardThatStoodIsAnsweredAsAnEntryOfItsOwn(t *testing.T) {
 			t.Errorf("a card still standing was said again: %+v", b)
 		}
 	}
+
+	// One whose wait ran out says so, and says nothing was approved; one the run took back says nothing more.
+	lapsed := standingCard("c4", false)
+	lapsed.Expires = standNow.Add(-time.Second)
+	taken := standingCard("c5", false)
+	taken.TakenBack = standNow
+	r.Requirements = append(r.Requirements, lapsed, taken)
+	held = append(held, ToolResultBody{CallID: "c4", Tool: "show", Result: tool.Result{Text: "The owner didn't answer this card."}},
+		ToolResultBody{CallID: "c5", Tool: "show", Result: tool.Result{Text: "Taken back."}})
+	out, err = a.merge(r, held)
+	if err != nil || len(out) != 3 || !strings.HasPrefix(out[2].Text, StoodLapsed) || !strings.Contains(out[2].Text, "c4") {
+		t.Errorf("a lapsed card and one taken back: %+v %v", out, err)
+	}
 }
 
 // A turn taken for a message while cards stood, and ended with an answer, pauses again in that turn on the cards that
@@ -79,10 +92,20 @@ func TestAWokenTurnPausesAgainOnTheCardsThatStand(t *testing.T) {
 		t.Errorf("a turn that paused on more: %+v", out.Requirements)
 	}
 
-	for _, stop := range []Stop{Cancelled, CostCap, TurnCap, Refused} {
+	for _, stop := range []Stop{Cancelled, Refused} {
 		if out, _, _ := a.standStill(ctx, nil, r, msgs, Outcome{Stop: stop}, nil); out.Stop != stop || len(out.Requirements) != 0 {
 			t.Errorf("%s: %+v", stop, out)
 		}
+	}
+	// At a cap, a whole reply pauses on the cards as an answer does; a reply that called something doesn't.
+	for _, stop := range []Stop{CostCap, TurnCap, TooLong} {
+		if out, _, _ := a.standStill(ctx, nil, r, msgs, Outcome{Stop: stop}, nil); out.Stop != Paused || len(out.Requirements) != 1 {
+			t.Errorf("%s: %+v", stop, out)
+		}
+	}
+	calling := append(slices.Clone(msgs[:1]), model.Message{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "x1", Tool: "read"}}})
+	if out, _, _ := a.standStill(ctx, nil, r, calling, Outcome{Stop: TurnCap}, nil); out.Stop != TurnCap {
+		t.Errorf("a reply that called something paused: %+v", out)
 	}
 	if out, _, _ := a.standStill(ctx, nil, run.Run{}, msgs, Outcome{Stop: Answered}, nil); out.Stop != Answered {
 		t.Errorf("a run with no card standing paused: %+v", out)
@@ -96,7 +119,8 @@ func shown(id, input string) run.Requirement {
 // A card that stands is taken back by its id, and the turn pauses again without it; an approval isn't taken back, and
 // stands; an id that doesn't wait is refused, naming those that do. A run where only approvals stand has no such tool.
 func TestACardThatStandsIsTakenBackByItsID(t *testing.T) {
-	a := Agent{Now: func() time.Time { return standNow }}
+	saved := map[string]bool{}
+	a := Agent{Now: func() time.Time { return standNow }, TakeBack: func(_ context.Context, call string) error { saved[call] = true; return nil }}
 	confirm := shown("c1", `{"type":"confirm","id":"which-app"}`)
 	approval := shown("c2", `{"type":"approval","id":"connect","grant":"grt_1"}`)
 	r := run.Run{ID: "r1", Requirements: []run.Requirement{confirm, approval}}
@@ -114,13 +138,22 @@ func TestACardThatStandsIsTakenBackByItsID(t *testing.T) {
 	if res, _ := a.takeBack.Call(ctx, json.RawMessage(`{"card":"nope"}`)); !res.IsError || !strings.Contains(res.Text, "which-app") {
 		t.Errorf("an unknown id: %+v", res)
 	}
-	if res, _ := a.takeBack.Call(ctx, json.RawMessage(`{"card":"which-app"}`)); res.IsError || !a.takeBack.took("c1") {
-		t.Fatalf("the question wasn't taken back: %+v", res)
+	if res, _ := a.takeBack.Call(ctx, json.RawMessage(`{"card":"which-app"}`)); res.IsError || !a.takeBack.took("c1") || !saved["c1"] {
+		t.Fatalf("the question wasn't taken back, and kept on the run: %+v", res)
 	}
 	msgs := []model.Message{{Role: model.Assistant, Blocks: []model.Block{{Kind: model.Text, Text: "Taken back; the connection still waits for you."}}}}
 	out, _, _ := a.standStill(ctx, nil, r, msgs, Outcome{Stop: Answered}, nil)
 	if out.Stop != Paused || len(out.Requirements) != 1 || out.Requirements[0].CallID != "c2" {
 		t.Errorf("paused on %+v; want the approval alone", out.Requirements)
+	}
+
+	// Answered first, on its person's device: the yes stands, the card isn't taken back, and the turn waits on it.
+	first := Agent{Now: a.Now, TakeBack: func(context.Context, string) error { return run.ErrAnsweredFirst }}.withStanding(r)
+	if res, _ := first.takeBack.Call(ctx, json.RawMessage(`{"card":"which-app"}`)); res.IsError || first.takeBack.took("c1") || !strings.Contains(res.Text, "answered the card which-app first") {
+		t.Errorf("answered first: %+v", res)
+	}
+	if out, _, _ := first.standStill(ctx, nil, r, msgs, Outcome{Stop: Answered}, nil); len(out.Requirements) != 2 {
+		t.Errorf("answered first, the turn paused on %+v", out.Requirements)
 	}
 
 	only := Agent{Now: a.Now}.withStanding(run.Run{Requirements: []run.Requirement{approval}})
@@ -132,7 +165,7 @@ func TestACardThatStandsIsTakenBackByItsID(t *testing.T) {
 // A second card for the same thing as one that stands isn't shown: the same draft, the same grant, or the same question by
 // its id; one for another thing is. Once the first is taken back, the second goes.
 func TestASecondCardForTheSameThingWaitsForTheFirst(t *testing.T) {
-	a := Agent{Now: func() time.Time { return standNow }}.withStanding(run.Run{Requirements: []run.Requirement{
+	a := Agent{Now: func() time.Time { return standNow }, TakeBack: func(context.Context, string) error { return nil }}.withStanding(run.Run{Requirements: []run.Requirement{
 		shown("c1", `{"type":"confirm","id":"which-app"}`),
 		shown("c2", `{"type":"approval","id":"connect","grant":"grt_1"}`),
 		shown("c3", `{"type":"approval","id":"job","draft":"drf_1"}`),

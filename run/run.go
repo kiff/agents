@@ -599,6 +599,9 @@ type Requirement struct {
 	// the card stands, answerable as before. Zero for a card the run never
 	// went on past.
 	Standing time.Time `json:"standing,omitzero"`
+	// TakenBack is when the run took back a card that stood (TakeBack): it no longer fits, and it can't be answered after
+	// that. Zero for any other.
+	TakenBack time.Time `json:"taken_back,omitzero"`
 	// UntilNextRun marks a question in a run a schedule started that waits
 	// until that schedule's next firing (its Expires), not ReplyWait: the
 	// job says how long it waits. Set only with Reply.
@@ -731,7 +734,7 @@ func (r Requirement) Stands(now time.Time) bool {
 // answer is not resolved: it fails closed, so a run paused before KIFF's
 // expiry was recorded waits, visibly, rather than continuing unanswered.
 func (r Requirement) Resolved(now time.Time) bool {
-	return !r.Answered.IsZero() || (!r.Expires.IsZero() && !now.Before(r.Expires))
+	return !r.Answered.IsZero() || !r.TakenBack.IsZero() || (!r.Expires.IsZero() && !now.Before(r.Expires))
 }
 
 // AsksKIFF reports whether KIFF can be asked for the answer the requirement
