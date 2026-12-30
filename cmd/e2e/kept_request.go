@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
@@ -89,7 +90,9 @@ func askEach(apps []string, held map[string]string, dry bool, ask func(entry str
 // connection's id is hidden from the log the moment planque's answer gives it, so no error after it, the read-back's
 // "planque has no grant …" among them, prints it.
 func askKept(ctx context.Context, asks *client, phone *testaccount.Phone, entry, agent string, out *redacting) (string, error) {
-	a, err := asks.Do(ctx, http.MethodPost, phone.AccountPath()+"/grants", map[string]any{"entry": entry, "agent": agent})
+	// An app is connected by its catalog entry, as Coach's own request does it (tool/planque, request {entry}): planque's
+	// plain grants route takes a server, a key or a browser, and refuses an entry as a field it doesn't read.
+	a, err := asks.Do(ctx, http.MethodPost, phone.AccountPath()+"/catalog/"+url.PathEscape(entry)+"/grants", map[string]any{"agent": agent})
 	if err != nil || a.Err() != nil {
 		return "", fmt.Errorf("asking for %s: %v %v", entry, err, a.Err())
 	}
