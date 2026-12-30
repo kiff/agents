@@ -91,7 +91,7 @@ func (t *Tool) spec() model.ToolSpec {
 		Description: "Connect a taf to the apps its job needs, and follow each connection. planque keeps the sign-in: you never see a token, and never ask for a key, a password or a code. Asking gives the taf nothing until the owner approves. " +
 			"Each answer says the rest where it matters: read its next, note, choosing and buying before your next step.\n" +
 			"A taf with no app needs no connection: never request one for it; draft it with kiff_draft submit {agent_id, label, no_tools: true, cards: []}.\n" +
-			"What's there already: grants with no agent lists every connection on the account, with its agent and its kind (vendor_sign_in, provider, key or browser), and grants {agent} a taf's own. " +
+			"What's there already: grants with no agent lists every connection on the account, with its agent and its kind (vendor_sign_in, provider, key or browser), asked_here false where another chat of this person's asked for it, and grants {agent} a taf's own. " +
 			"Someone who is signed in to an app isn't asked to sign in again: for a new taf, request {reuse: <its id>, name or agent, taf_name, tools}, a provider's app with tools: [] and nothing more; " +
 			"for a taf that has the app, tools {grant, tools} with only the tools to add, approved once, while its others keep working. A taf has one connection per vendor. " +
 			"A new sign-in or key is for when there's none, planque refuses the reuse, or the owner wants another account at the app (new_sign_in: true).\n" +
@@ -262,11 +262,8 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// a Setup that lost a taf's agent id finds it again (kiff/planque#49).
 		at := "/v1/accounts/" + url.PathEscape(t.tenant) + "/asked-grants"
 		// The runner's chat, never the model's: planque marks each grant this
-		// chat asked for (asked_here), so Setup tells the person what it asked
-		// here apart from what another chat asked.
-		inChat := false
+		// chat asked for (asked_here), a fact Coach reads as it is.
 		if ref, ok := run.RefFrom(ctx); ok && sessionShape.MatchString(ref.Session) {
-			inChat = in.Agent == ""
 			at += "?session=" + url.QueryEscape(ref.Session)
 		}
 		if in.Agent != "" {
@@ -278,11 +275,6 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		raw, refused, err := t.do(ctx, http.MethodGet, at, nil)
 		if err != nil || refused != nil {
 			return deref(refused), err
-		}
-		// With no chat named, and in a taf's own list, planque marks none as
-		// asked here, which says nothing of who asked.
-		if inChat {
-			return tool.Result{Text: thisChats(raw)}, nil
 		}
 		if in.Agent != "" {
 			return tool.Result{Text: withWhatMatters(raw)}, nil
@@ -774,36 +766,6 @@ func (t *Tool) State(ctx context.Context, shown []json.RawMessage) (string, erro
 		b.WriteString(l)
 	}
 	return b.String(), nil
-}
-
-// thisChats is planque's listing of the connections, as a chat reads it: each that another chat asked for and that still
-// waits (pending, approved or signed in, planque's asked_here false) is left out. It's that chat's, and each conversation
-// starts new, so its job never reaches this one's words; what isn't listed can't be taken over either, as one was, name
-// and all, by a chat that had asked for another job. A connection the account has stays, whoever asked: its sign-in is there to reuse. As listed
-// when it can't be read.
-func thisChats(raw []byte) string {
-	var list map[string]json.RawMessage
-	var grants []json.RawMessage
-	if json.Unmarshal(raw, &list) != nil || json.Unmarshal(list["grants"], &grants) != nil {
-		return string(raw)
-	}
-	kept := grants[:0:0]
-	for _, g := range grants {
-		var v struct {
-			Status string `json:"status"`
-			Here   *bool  `json:"asked_here"`
-		}
-		if json.Unmarshal(g, &v) == nil && v.Here != nil && !*v.Here && (v.Status == "pending" || v.Status == "approved" || v.Status == "signed_in") {
-			continue
-		}
-		kept = append(kept, g)
-	}
-	if len(kept) == len(grants) {
-		return string(raw)
-	}
-	list["grants"], _ = json.Marshal(kept)
-	out, _ := json.Marshal(list)
-	return string(out)
 }
 
 // tafName is the taf's name as planque takes it (agent_name): one line, its
