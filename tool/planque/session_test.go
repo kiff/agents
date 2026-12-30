@@ -111,9 +111,10 @@ func TestAskedGrantsNameTheRunnersChat(t *testing.T) {
 	}
 }
 
-// A connection another chat asked for, still waiting, says so to Coach: a piano teacher's taf was given the name and the
-// connection an earlier chat had left (22 Dec). One the account has stays as listed, whoever asked: its sign-in is reused.
-func TestAConnectionAnotherChatAskedForSaysSo(t *testing.T) {
+// A connection another chat asked for, still waiting, isn't in this chat's list: each conversation is new (30 Dec), and a
+// piano teacher's taf was given the name and the connection an earlier chat had left (22 Dec). One the account has stays
+// as listed, whoever asked: its sign-in is reused.
+func TestAConnectionAnotherChatLeftWaitingIsntListedHere(t *testing.T) {
 	grant := func(id, status, here string) string {
 		return `{"id":"` + id + `","agent":"a-` + id + `","agent_name":"Job deposits","vendor":"Stripe","status":"` + status + `","tools":[{"tool":"charge","amount_scale":2}]` + here + `}`
 	}
@@ -127,7 +128,7 @@ func TestAConnectionAnotherChatAskedForSaysSo(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
-	marked := func(ctx context.Context, in string) (ids []string, text string) {
+	listed := func(ctx context.Context, in string) (ids []string, text string) {
 		t.Helper()
 		res, err := tl.Call(ctx, json.RawMessage(in))
 		if err != nil || res.IsError {
@@ -135,18 +136,15 @@ func TestAConnectionAnotherChatAskedForSaysSo(t *testing.T) {
 		}
 		var got struct {
 			Grants []struct {
-				ID        string           `json:"id"`
-				Elsewhere string           `json:"asked_elsewhere"`
-				Tools     []map[string]any `json:"tools"`
+				ID    string           `json:"id"`
+				Tools []map[string]any `json:"tools"`
 			} `json:"grants"`
 		}
-		if err := json.Unmarshal([]byte(res.Text), &got); err != nil || len(got.Grants) != 6 {
+		if err := json.Unmarshal([]byte(res.Text), &got); err != nil {
 			t.Fatalf("%v: %s", err, res.Text)
 		}
 		for _, g := range got.Grants {
-			if g.Elsewhere == planque.AskedElsewhere {
-				ids = append(ids, g.ID)
-			}
+			ids = append(ids, g.ID)
 			if len(g.Tools) != 1 || g.Tools[0]["amount_scale"] != 2.0 {
 				t.Errorf("%s lost what planque said of it: %s", g.ID, res.Text)
 			}
@@ -154,14 +152,14 @@ func TestAConnectionAnotherChatAskedForSaysSo(t *testing.T) {
 		return ids, res.Text
 	}
 	inChat := run.WithRef(context.Background(), run.Ref{Session: "ses_chat01", Run: "run_1"})
-	if ids, _ := marked(inChat, `{"action":"grants"}`); strings.Join(ids, ",") != "g_wait,g_signed" {
-		t.Errorf("said to be another chat's: %v", ids)
+	if ids, text := listed(inChat, `{"action":"grants"}`); strings.Join(ids, ",") != "g_here,g_has,g_listed,g_unmarked" || strings.Contains(text, "another chat") {
+		t.Errorf("listed in a new chat: %v %s", ids, text)
 	}
 	// With no chat named, and in a taf's own list, planque marks every grant as not asked here: that says nothing.
-	if ids, text := marked(context.Background(), `{"action":"grants"}`); len(ids) != 0 || text != list {
+	if ids, text := listed(context.Background(), `{"action":"grants"}`); len(ids) != 6 || text != list {
 		t.Errorf("no chat: %v", ids)
 	}
-	if ids, text := marked(inChat, `{"action":"grants","agent":"refunds-a1"}`); len(ids) != 0 || text != list {
+	if ids, text := listed(inChat, `{"action":"grants","agent":"refunds-a1"}`); len(ids) != 6 || text != list {
 		t.Errorf("a taf's own list: %v", ids)
 	}
 }

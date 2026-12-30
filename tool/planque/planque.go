@@ -282,7 +282,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// With no chat named, and in a taf's own list, planque marks none as
 		// asked here, which says nothing of who asked.
 		if inChat {
-			return tool.Result{Text: whoAsked(raw)}, nil
+			return tool.Result{Text: thisChats(raw)}, nil
 		}
 		if in.Agent != "" {
 			return tool.Result{Text: withWhatMatters(raw)}, nil
@@ -776,38 +776,32 @@ func (t *Tool) State(ctx context.Context, shown []json.RawMessage) (string, erro
 	return b.String(), nil
 }
 
-// AskedElsewhere is what a listed connection says when another chat asked for it
-// and nobody has given it yet: it's that chat's taf, under that taf's name. Coach
-// went on with one, name and all, for somebody who had asked for another job (22
-// Dec). planque marks them (asked_here); said here as what it means.
-const AskedElsewhere = "another chat asked for this, for the taf it names, and the owner hasn't given it yet. It isn't this chat's: say it's waiting and ask whether they want to go on with it, or ask for this job's own connection, under this job's own name"
-
-// whoAsked is planque's listing of the connections asked for, each that another
-// chat asked for and that still waits saying so (AskedElsewhere). A connection the
-// account has is left as it is: its sign-in is there to reuse, whoever asked. As
-// listed when it can't be read.
-func whoAsked(raw []byte) string {
-	var list, grant map[string]json.RawMessage
+// thisChats is planque's listing of the connections, as a chat reads it: each that another chat asked for and that still
+// waits (pending, approved or signed in, planque's asked_here false) is left out. It's that chat's, and each conversation
+// starts new, so its job never reaches this one's words; what isn't listed can't be taken over either, as one was, name
+// and all, by a chat that had asked for another job. A connection the account has stays, whoever asked: its sign-in is there to reuse. As listed
+// when it can't be read.
+func thisChats(raw []byte) string {
+	var list map[string]json.RawMessage
 	var grants []json.RawMessage
 	if json.Unmarshal(raw, &list) != nil || json.Unmarshal(list["grants"], &grants) != nil {
 		return string(raw)
 	}
-	elsewhere, _ := json.Marshal(AskedElsewhere)
-	for i, g := range grants {
+	kept := grants[:0:0]
+	for _, g := range grants {
 		var v struct {
 			Status string `json:"status"`
 			Here   *bool  `json:"asked_here"`
 		}
-		grant = nil
-		if json.Unmarshal(g, &v) != nil || json.Unmarshal(g, &grant) != nil || v.Here == nil || *v.Here {
+		if json.Unmarshal(g, &v) == nil && v.Here != nil && !*v.Here && (v.Status == "pending" || v.Status == "approved" || v.Status == "signed_in") {
 			continue
 		}
-		if v.Status == "pending" || v.Status == "approved" || v.Status == "signed_in" {
-			grant["asked_elsewhere"] = elsewhere
-			grants[i], _ = json.Marshal(grant)
-		}
+		kept = append(kept, g)
 	}
-	list["grants"], _ = json.Marshal(grants)
+	if len(kept) == len(grants) {
+		return string(raw)
+	}
+	list["grants"], _ = json.Marshal(kept)
 	out, _ := json.Marshal(list)
 	return string(out)
 }
