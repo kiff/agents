@@ -93,8 +93,11 @@ func runKeptConfirm(ctx context.Context, entries string, links string, env func(
 }
 
 // approveKept gives the phone's yes to the judge's ask for each app that waits for it, and writes "<entry>\t<link>" to sealed
-// for each sign-in planque opens. One connected already, or not asked yet, is said and left.
+// for each sign-in planque opens. One connected already, or not asked yet, is said and left. One whose yes fails is said, and
+// the next app is still approved, so the links sealed before it are never lost: an ask approved is never approved again, and
+// its link is in no other place. The run fails at the end, naming how many weren't approved.
 func approveKept(ctx context.Context, phone *testaccount.Phone, kept []testaccount.Grant, apps []string, sealed io.Writer, out *redacting) error {
+	failed := 0
 	for _, entry := range apps {
 		i := slices.IndexFunc(kept, func(g testaccount.Grant) bool {
 			return strings.EqualFold(keptGrantEntry(g), entry) && g.Status != "disconnected" && g.Status != "failed"
@@ -111,20 +114,27 @@ func approveKept(ctx context.Context, phone *testaccount.Phone, kept []testaccou
 		}
 		connected, link, err := phone.Approve(ctx, g)
 		if err != nil {
-			return fmt.Errorf("approving %s as the account's phone: %w", entry, err)
+			fmt.Fprintf(out, "%s: not approved as the account's phone: %v\n", entry, err)
+			failed++
+			continue
 		}
 		if connected {
 			fmt.Fprintf(out, "%s: approved as the account's phone: connected, with no sign-in\n", entry)
 			continue
 		}
 		if link == "" {
-			return fmt.Errorf("approving %s: planque gave no sign-in link", entry)
+			fmt.Fprintf(out, "%s: approved, and planque gave no sign-in link\n", entry)
+			failed++
+			continue
 		}
 		out.hide(link, "<its sign-in link>")
 		if _, err := fmt.Fprintf(sealed, "%s\t%s\n", entry, link); err != nil {
 			return fmt.Errorf("sealing %s's sign-in link: %w", entry, err)
 		}
 		fmt.Fprintf(out, "%s: approved as the account's phone: its sign-in link is sealed, and waits for its person\n", entry)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d app(s) not approved, or with no link; what was sealed is kept", failed)
 	}
 	return nil
 }

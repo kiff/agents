@@ -26,6 +26,7 @@ type keptPlanque struct {
 	toolkit   map[string]string // id → its app
 	approved  []string
 	confirmed []string
+	refuse    map[string]bool // ids whose yes planque refuses
 }
 
 func (k *keptPlanque) view(id string) map[string]any {
@@ -41,7 +42,7 @@ func (k *keptPlanque) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == at:
 		var gs []any
-		for _, id := range []string{"grt_out", "grt_gm", "grt_other"} {
+		for _, id := range []string{"grt_out", "grt_gm", "grt_cal", "grt_other"} {
 			if _, ok := k.status[id]; ok {
 				gs = append(gs, k.view(id))
 			}
@@ -49,6 +50,10 @@ func (k *keptPlanque) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"grants": gs})
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, at+"/") && strings.HasSuffix(r.URL.Path, "/approve"):
 		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, at+"/"), "/approve")
+		if k.refuse[id] {
+			http.Error(w, `{"error":"not now"}`, http.StatusServiceUnavailable)
+			return
+		}
 		k.approved = append(k.approved, id)
 		k.status[id] = "approved"
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "approved", "sign_in_url": "https://vendor.example/oauth?state=s_" + id})
@@ -149,5 +154,31 @@ func TestASignInIsConfirmedOnlyForOneOfTheJudgesAsks(t *testing.T) {
 		if strings.Contains(log.String(), never) {
 			t.Errorf("the log holds %q: %s", never, log.String())
 		}
+	}
+}
+
+// One app whose yes fails doesn't lose what was sealed before it, nor stop the apps after it: each ask approved has its link
+// in no other place, and isn't approved again. The run fails at the end, naming how many weren't.
+func TestAYesThatFailsKeepsTheLinksSealedAroundIt(t *testing.T) {
+	k := &keptPlanque{
+		status:  map[string]string{"grt_out": "pending", "grt_gm": "pending", "grt_cal": "pending"},
+		agent:   map[string]string{"grt_out": "agt_judge", "grt_gm": "agt_judge", "grt_cal": "agt_judge"},
+		toolkit: map[string]string{"grt_out": "outlook", "grt_gm": "gmail", "grt_cal": "googlecalendar"},
+		refuse:  map[string]bool{"grt_gm": true},
+	}
+	phone, kept := keptPhone(t, k)
+	var sealed, log strings.Builder
+	apps := []string{"connector:composio:outlook", "connector:composio:gmail", "connector:composio:googlecalendar"}
+	err := approveKept(context.Background(), phone, kept, apps, &sealed, &redacting{w: &log})
+	if err == nil || !strings.Contains(err.Error(), "1 app(s) not approved") {
+		t.Fatalf("one refused: %v", err)
+	}
+	want := "connector:composio:outlook\thttps://vendor.example/oauth?state=s_grt_out\n" +
+		"connector:composio:googlecalendar\thttps://vendor.example/oauth?state=s_grt_cal\n"
+	if sealed.String() != want {
+		t.Fatalf("sealed %q, want %q", sealed.String(), want)
+	}
+	if !strings.Contains(log.String(), "connector:composio:gmail: not approved as the account's phone") || strings.Contains(log.String(), "vendor.example") {
+		t.Fatalf("the log: %s", log.String())
 	}
 }
