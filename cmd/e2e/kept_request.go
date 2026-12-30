@@ -17,10 +17,11 @@ import (
 // holds, connected or waiting, isn't asked for again. The log may be public: it names each app by the entry it was given
 // and says what came of it, never an id, an address or an account.
 
-// keptEntry says entry is an app of the catalog as the request takes it.
+// keptEntry says entry is a managed app's catalog entry, connector:<provider>:<toolkit>, as keptGrantEntry reads one back.
 func keptEntry(entry string) bool {
 	rest, ok := strings.CutPrefix(entry, "connector:")
-	return ok && rest != "" && !strings.ContainsAny(rest, " /?#")
+	p, t, two := strings.Cut(rest, ":")
+	return ok && two && p != "" && t != "" && !strings.ContainsAny(t, ":") && !strings.ContainsAny(rest, " /?#")
 }
 
 func runKeptRequest(ctx context.Context, entries string, env func(string) string, out *redacting) error {
@@ -54,13 +55,13 @@ func runKeptRequest(ctx context.Context, entries string, env func(string) string
 	held := map[string]string{}
 	for _, g := range keptOf(gs, agent) {
 		if g.Status != "disconnected" && g.Status != "failed" {
-			held[keptGrantEntry(g)] = g.Status
+			held[strings.ToLower(keptGrantEntry(g))] = g.Status
 		}
 	}
 	asks := &client{Base: strings.TrimRight(t.cfg.planque, "/"), HTTP: t.hc,
 		Auth: func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer "+key) }}
 	for _, entry := range apps {
-		if status, ok := held[entry]; ok {
+		if status, ok := held[strings.ToLower(entry)]; ok {
 			fmt.Fprintf(out, "%s: the judge holds it already, %s\n", entry, status)
 			continue
 		}
@@ -69,6 +70,9 @@ func runKeptRequest(ctx context.Context, entries string, env func(string) string
 			return fmt.Errorf("asking for %s: %v %v", entry, err, a.Err())
 		}
 		id, _ := a.Body["id"].(string)
+		if id == "" {
+			return fmt.Errorf("asking for %s: planque's answer names no connection, so it can't be read back", entry)
+		}
 		g, err := t.phone.Grant(ctx, id)
 		if err != nil {
 			return fmt.Errorf("reading %s's connection back: %w", entry, err)

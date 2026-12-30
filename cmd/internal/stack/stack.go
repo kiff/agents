@@ -28,13 +28,24 @@ const KIFF = "https://api.kiff.dev"
 // it, as the test stack's guard has it for every host it reaches.
 const productionDomain = "kiff.dev"
 
-// KIFFAPI is the KIFF API a run reaches: the test stack's own, E2E_KIFF_API, as https and its host alone, or production's.
-// Check has refused any other.
+// KIFFAPI is the KIFF API a run reaches: the test stack's own, E2E_KIFF_API, as https and its host (and port) alone, or
+// production's. Check has refused any other.
 func KIFFAPI(env func(string) string) string {
 	if a := strings.TrimSpace(env("E2E_KIFF_API")); a != "" {
-		return "https://" + hostOf(a)
+		if u, err := url.Parse(a); err == nil {
+			return "https://" + strings.ToLower(u.Host)
+		}
 	}
 	return KIFF
+}
+
+// KIFFGateway is the gateway of the test stack's own KIFF, E2E_KIFF_GATEWAY, which Check asks for with E2E_KIFF_API; ""
+// when a run reaches production's KIFF, whose gateway its caller knows.
+func KIFFGateway(env func(string) string) string {
+	if strings.TrimSpace(env("E2E_KIFF_API")) == "" {
+		return ""
+	}
+	return strings.TrimSpace(env("E2E_KIFF_GATEWAY"))
 }
 
 // plainHTTPS says addr is https and a host, with nothing after it but one slash.
@@ -58,8 +69,8 @@ func onKIFF(addr string) bool {
 // production host: a run hands a stand-in its own word. Anything else is refused. It says which setting is wrong, never its value.
 //
 // A KIFF of the test stack's own, E2E_KIFF_API, is taken on the test stack alone, as https and its host, never under
-// production's domain or as an IP literal; with it, the judge's and the seeder's gateway (E2E_KIFF_GATEWAY), where set, is never
-// production's either. Unset, a run reaches production's KIFF, as before.
+// production's domain or as an IP literal; with it, its gateway (E2E_KIFF_GATEWAY) is set too, every call to a gateway
+// goes there, and it's https and never production's either. Unset, a run reaches production's KIFF, as before.
 func Check(env func(string) string) error {
 	api := strings.TrimSpace(env("E2E_KIFF_API"))
 	switch s := env("E2E_STACK"); s {
@@ -94,7 +105,11 @@ func Check(env func(string) string) error {
 		if onKIFF(api) {
 			return fmt.Errorf("a test run's E2E_KIFF_API is under production's domain, or no name")
 		}
-		if gw := strings.TrimSpace(env("E2E_KIFF_GATEWAY")); gw != "" && onKIFF(gw) {
+		gw := strings.TrimSpace(env("E2E_KIFF_GATEWAY"))
+		if u, err := url.Parse(gw); err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			return fmt.Errorf("a test run with a KIFF of its own needs E2E_KIFF_GATEWAY, an https address: otherwise its calls would go to production's gateway")
+		}
+		if onKIFF(gw) {
 			return fmt.Errorf("a test run's E2E_KIFF_GATEWAY is under production's domain, or no name, with a KIFF of the test stack's own")
 		}
 	}

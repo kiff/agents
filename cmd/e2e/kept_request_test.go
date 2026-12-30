@@ -20,6 +20,8 @@ func TestAKeptSignInIsAskedAsTheJudgeOnTheTestStackAlone(t *testing.T) {
 		"no judge's key": {map[string]string{"E2E_STACK": "test", judgeAgentEnv: "agt_judge"}, "connector:composio:gmail", "asks as the judge"},
 		"not an entry":   {judge, "gmail", "takes catalog entries"},
 		"a path in it":   {judge, "connector:composio:gmail/../x", "takes catalog entries"},
+		"no toolkit":     {judge, "connector:gmail", "takes catalog entries"},
+		"three parts":    {judge, "connector:composio:gmail:x", "takes catalog entries"},
 		"nothing to ask": {judge, " , ", "needs one entry or more"},
 	} {
 		env := func(k string) string { return c.env[k] }

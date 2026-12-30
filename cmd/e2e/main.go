@@ -40,6 +40,7 @@ import (
 
 	"github.com/kiff/agents/cmd/internal/stack"
 	"github.com/kiff/agents/store/memory"
+	"github.com/kiff/agents/tool/kiff"
 )
 
 // runLimit is how long the process may run.
@@ -96,15 +97,19 @@ func (r *redacting) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// kiffAPI is the KIFF API this run reaches: production's, or the test stack's own (stack.KIFFAPI), set before anything else.
-var kiffAPI = stack.KIFF
+// kiffAPI and kiffGateway are the KIFF this run reaches, its API and its gateway: production's, or the test stack's own
+// (stack.KIFFAPI, stack.KIFFGateway), set before anything else.
+var (
+	kiffAPI     = stack.KIFF
+	kiffGateway = kiff.URL
+)
 
 func run(ctx context.Context, args []string, stdout *redacting, env func(string) string) error {
 	// Before anything else: a test run reads the test stack's hosts alone, or nothing starts.
 	if err := stack.Check(env); err != nil {
 		return err
 	}
-	kiffAPI = stack.KIFFAPI(env)
+	kiffAPI, kiffGateway = stack.KIFFAPI(env), cmp.Or(stack.KIFFGateway(env), kiff.URL)
 	fs := flag.NewFlagSet("e2e", flag.ContinueOnError)
 	stdout.ci = env("CI") == "true"
 	cfg := config{log: stdout}
