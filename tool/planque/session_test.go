@@ -111,9 +111,10 @@ func TestAskedGrantsNameTheRunnersChat(t *testing.T) {
 	}
 }
 
-// A connection another chat asked for, still waiting, says so to Coach: a piano teacher's taf was given the name and the
-// connection an earlier chat had left (22 Dec). One the account has stays as listed, whoever asked: its sign-in is reused.
-func TestAConnectionAnotherChatAskedForSaysSo(t *testing.T) {
+// A connection another chat asked for is listed in a new chat as planque gives it, its asked_here false the one fact of
+// it, and nothing that tells Coach to raise it: each conversation starts new. Left out, it would be asked for, or signed
+// in to, a second time. A piano teacher's taf was once given the name and connection an earlier chat had left.
+func TestAConnectionAnotherChatAskedForIsListedAsPlanqueSaysIt(t *testing.T) {
 	grant := func(id, status, here string) string {
 		return `{"id":"` + id + `","agent":"a-` + id + `","agent_name":"Job deposits","vendor":"Stripe","status":"` + status + `","tools":[{"tool":"charge","amount_scale":2}]` + here + `}`
 	}
@@ -127,41 +128,28 @@ func TestAConnectionAnotherChatAskedForSaysSo(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
-	marked := func(ctx context.Context, in string) (ids []string, text string) {
-		t.Helper()
-		res, err := tl.Call(ctx, json.RawMessage(in))
-		if err != nil || res.IsError {
-			t.Fatal(err, res.Text)
-		}
-		var got struct {
-			Grants []struct {
-				ID        string           `json:"id"`
-				Elsewhere string           `json:"asked_elsewhere"`
-				Tools     []map[string]any `json:"tools"`
-			} `json:"grants"`
-		}
-		if err := json.Unmarshal([]byte(res.Text), &got); err != nil || len(got.Grants) != 6 {
-			t.Fatalf("%v: %s", err, res.Text)
-		}
-		for _, g := range got.Grants {
-			if g.Elsewhere == planque.AskedElsewhere {
-				ids = append(ids, g.ID)
-			}
-			if len(g.Tools) != 1 || g.Tools[0]["amount_scale"] != 2.0 {
-				t.Errorf("%s lost what planque said of it: %s", g.ID, res.Text)
-			}
-		}
-		return ids, res.Text
-	}
 	inChat := run.WithRef(context.Background(), run.Ref{Session: "ses_chat01", Run: "run_1"})
-	if ids, _ := marked(inChat, `{"action":"grants"}`); strings.Join(ids, ",") != "g_wait,g_signed" {
-		t.Errorf("said to be another chat's: %v", ids)
+	if res, err := tl.Call(inChat, json.RawMessage(`{"action":"grants"}`)); err != nil || res.IsError || res.Text != list {
+		t.Errorf("in a chat: listed as %s (%v)", res.Text, err)
 	}
-	// With no chat named, and in a taf's own list, planque marks every grant as not asked here: that says nothing.
-	if ids, text := marked(context.Background(), `{"action":"grants"}`); len(ids) != 0 || text != list {
-		t.Errorf("no chat: %v", ids)
+	// With no chat named, planque marks every grant as not asked here: that says nothing, so nothing of it goes on.
+	for name, ctx := range map[string]context.Context{
+		"no chat":                   context.Background(),
+		"a session planque refuses": run.WithRef(context.Background(), run.Ref{Session: "not an id", Run: "run_2"}),
+	} {
+		for _, ask := range []string{`{"action":"grants"}`, `{"action":"grants","agent":"a-g_wait"}`} {
+			res, err := tl.Call(ctx, json.RawMessage(ask))
+			if err != nil || res.IsError || strings.Contains(res.Text, "asked_here") || strings.Count(res.Text, `"id":`) != 6 || !strings.Contains(res.Text, `"amount_scale":2`) {
+				t.Errorf("%s, %s: listed as %s (%v)", name, ask, res.Text, err)
+			}
+		}
 	}
-	if ids, text := marked(inChat, `{"action":"grants","agent":"refunds-a1"}`); len(ids) != 0 || text != list {
-		t.Errorf("a taf's own list: %v", ids)
+	// A taf's own list, in a chat, keeps it as planque gives it.
+	if res, err := tl.Call(inChat, json.RawMessage(`{"action":"grants","agent":"a-g_wait"}`)); err != nil || res.IsError || strings.Count(res.Text, `"asked_here":false`) != 4 {
+		t.Errorf("a taf's own list in a chat: %s (%v)", res.Text, err)
+	}
+	// What the field is, the tool says once, as a fact.
+	if d := tl.Spec().Description; !strings.Contains(d, "asked_here false where another chat of this person's asked for it") || strings.Contains(d, "ask whether they want to go on") {
+		t.Errorf("the grants list's words: %s", d)
 	}
 }

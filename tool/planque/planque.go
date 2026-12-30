@@ -91,7 +91,7 @@ func (t *Tool) spec() model.ToolSpec {
 		Description: "Connect a taf to the apps its job needs, and follow each connection. planque keeps the sign-in: you never see a token, and never ask for a key, a password or a code. Asking gives the taf nothing until the owner approves. " +
 			"Each answer says the rest where it matters: read its next, note, choosing and buying before your next step.\n" +
 			"A taf with no app needs no connection: never request one for it; draft it with kiff_draft submit {agent_id, label, no_tools: true, cards: []}.\n" +
-			"What's there already: grants with no agent lists every connection on the account, with its agent and its kind (vendor_sign_in, provider, key or browser), and grants {agent} a taf's own. " +
+			"What's there already: grants with no agent lists every connection on the account, with its agent and its kind (vendor_sign_in, provider, key or browser), asked_here false where another chat of this person's asked for it, and grants {agent} a taf's own. " +
 			"Someone who is signed in to an app isn't asked to sign in again: for a new taf, request {reuse: <its id>, name or agent, taf_name, tools}, a provider's app with tools: [] and nothing more; " +
 			"for a taf that has the app, tools {grant, tools} with only the tools to add, approved once, while its others keep working. A taf has one connection per vendor. " +
 			"A new sign-in or key is for when there's none, planque refuses the reuse, or the owner wants another account at the app (new_sign_in: true).\n" +
@@ -262,11 +262,12 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// a Setup that lost a taf's agent id finds it again (kiff/planque#49).
 		at := "/v1/accounts/" + url.PathEscape(t.tenant) + "/asked-grants"
 		// The runner's chat, never the model's: planque marks each grant this
-		// chat asked for (asked_here), so Setup tells the person what it asked
-		// here apart from what another chat asked.
+		// chat asked for (asked_here), a fact Coach reads as it is. With no chat
+		// named, planque marks none as asked here, which says nothing of who
+		// asked, so it isn't passed on (withoutWhoAsked).
 		inChat := false
 		if ref, ok := run.RefFrom(ctx); ok && sessionShape.MatchString(ref.Session) {
-			inChat = in.Agent == ""
+			inChat = true
 			at += "?session=" + url.QueryEscape(ref.Session)
 		}
 		if in.Agent != "" {
@@ -279,10 +280,8 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		if err != nil || refused != nil {
 			return deref(refused), err
 		}
-		// With no chat named, and in a taf's own list, planque marks none as
-		// asked here, which says nothing of who asked.
-		if inChat {
-			return tool.Result{Text: whoAsked(raw)}, nil
+		if !inChat {
+			raw = []byte(withoutWhoAsked(raw))
 		}
 		if in.Agent != "" {
 			return tool.Result{Text: withWhatMatters(raw)}, nil
@@ -776,36 +775,16 @@ func (t *Tool) State(ctx context.Context, shown []json.RawMessage) (string, erro
 	return b.String(), nil
 }
 
-// AskedElsewhere is what a listed connection says when another chat asked for it
-// and nobody has given it yet: it's that chat's taf, under that taf's name. Coach
-// went on with one, name and all, for somebody who had asked for another job (22
-// Dec). planque marks them (asked_here); said here as what it means.
-const AskedElsewhere = "another chat asked for this, for the taf it names, and the owner hasn't given it yet. It isn't this chat's: say it's waiting and ask whether they want to go on with it, or ask for this job's own connection, under this job's own name"
-
-// whoAsked is planque's listing of the connections asked for, each that another
-// chat asked for and that still waits saying so (AskedElsewhere). A connection the
-// account has is left as it is: its sign-in is there to reuse, whoever asked. As
-// listed when it can't be read.
-func whoAsked(raw []byte) string {
-	var list, grant map[string]json.RawMessage
-	var grants []json.RawMessage
+// withoutWhoAsked is planque's listing with no asked_here on any grant: asked with no chat named, every grant reads as not
+// asked here, which would say every connection was another chat's. As listed when it can't be read.
+func withoutWhoAsked(raw []byte) string {
+	var list map[string]json.RawMessage
+	var grants []map[string]json.RawMessage
 	if json.Unmarshal(raw, &list) != nil || json.Unmarshal(list["grants"], &grants) != nil {
 		return string(raw)
 	}
-	elsewhere, _ := json.Marshal(AskedElsewhere)
-	for i, g := range grants {
-		var v struct {
-			Status string `json:"status"`
-			Here   *bool  `json:"asked_here"`
-		}
-		grant = nil
-		if json.Unmarshal(g, &v) != nil || json.Unmarshal(g, &grant) != nil || v.Here == nil || *v.Here {
-			continue
-		}
-		if v.Status == "pending" || v.Status == "approved" || v.Status == "signed_in" {
-			grant["asked_elsewhere"] = elsewhere
-			grants[i], _ = json.Marshal(grant)
-		}
+	for _, g := range grants {
+		delete(g, "asked_here")
 	}
 	list["grants"], _ = json.Marshal(grants)
 	out, _ := json.Marshal(list)
