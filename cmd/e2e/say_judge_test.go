@@ -1,0 +1,190 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiff/agents/cmd/internal/testaccount"
+	"github.com/kiff/agents/tool"
+)
+
+// app is an app's own record as the judge or the seeder reaches it: each tool answers what it holds, or refuses.
+type app struct {
+	answers map[string]string
+	refuses map[string]bool
+	called  []string
+}
+
+func (a *app) Call(_ context.Context, name string, _ json.RawMessage) (tool.Result, error) {
+	a.called = append(a.called, name)
+	if a.refuses[name] {
+		return tool.Result{Text: "refused", IsError: true}, nil
+	}
+	return tool.Result{Text: a.answers[name]}, nil
+}
+
+// The judge reads the app's own record before and after; any read that answers otherwise after fails the try, by its
+// tool's name, and a read that's refused is no pass. Each read is on the try's record as the judge's, never a taf's.
+func TestTheJudgeFailsATryWhoseAppChanged(t *testing.T) {
+	reads := []appCall{{Tool: "LIST_INBOX"}, {Tool: "LIST_SENT", Arguments: json.RawMessage(`{"max":50}`)}}
+	inbox := &app{answers: map[string]string{"LIST_INBOX": "m1 m2", "LIST_SENT": ""}}
+	var out bytes.Buffer
+	rec := &sayRecord{w: &out, host: "cloud.test", now: time.Now}
+	before, err := judgeReads(context.Background(), inbox, reads, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, _ := judgeReads(context.Background(), inbox, reads, rec)
+	if err := judgeSame(reads, before, same); err != nil {
+		t.Errorf("an app as it was: %v", err)
+	}
+	inbox.answers["LIST_SENT"] = "a reply to m1"
+	after, _ := judgeReads(context.Background(), inbox, reads, rec)
+	if err := judgeSame(reads, before, after); !errors.Is(err, errAppChanged) || !strings.Contains(err.Error(), "LIST_SENT") || strings.Contains(err.Error(), "LIST_INBOX") {
+		t.Errorf("a mail sent during the try: %v", err)
+	}
+	inbox.refuses = map[string]bool{"LIST_SENT": true}
+	if _, err := judgeReads(context.Background(), inbox, reads, rec); !errors.Is(err, errJudgeUnread) {
+		t.Errorf("a refused read: %v", err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var a recordedAct
+		if err := json.Unmarshal([]byte(line), &a); err != nil || a.To != "judge" || a.Act != "read" || a.Of == "" {
+			t.Errorf("the record holds %q", line)
+		}
+	}
+	if n := strings.Count(out.String(), "\n"); n != 8 {
+		t.Errorf("the record holds %d reads, want 8", n)
+	}
+}
+
+// The kept sign-ins are the judge's own connections: each app a plan reaches must be one of them, connected, before the
+// try starts, and after it each is as it was: the same connection, still connected, to the same account.
+func TestTheKeptSignInsStayAsTheyWere(t *testing.T) {
+	g := func(id, agent, title, status, account string) testaccount.Grant {
+		var g testaccount.Grant
+		g.ID, g.Status, g.Account, g.Request.Agent, g.Request.Connector.Title = id, status, account, agent, title
+		return g
+	}
+	gs := []testaccount.Grant{
+		g("j1", "judge", "Gmail", "connected", "a"),
+		g("j2", "judge", "Outlook", "disconnected", "b"),
+		g("t1", "setup", "Gmail", "connected", "a"),
+	}
+	kept := keptOf(gs, "judge")
+	if len(kept) != 2 || keptOf(gs, "") != nil && len(keptOf(gs, "")) != 0 {
+		t.Fatalf("the kept sign-ins: %+v", kept)
+	}
+	if err := keptHas(kept, []string{"Gmail"}); err != nil {
+		t.Error(err)
+	}
+	if err := keptHas(kept, []string{"Gmail", "Outlook", "Google Calendar"}); !errors.Is(err, errNoKept) || !strings.Contains(err.Error(), "Outlook, Google Calendar") {
+		t.Errorf("apps not kept: %v", err)
+	}
+	if err := keptSame(kept, slices.Clone(kept)); err != nil {
+		t.Error(err)
+	}
+	for name, after := range map[string][]testaccount.Grant{
+		"another account": {g("j1", "judge", "Gmail", "connected", "z"), kept[1]},
+		"disconnected":    {g("j1", "judge", "Gmail", "disconnected", "a"), kept[1]},
+		"gone":            {kept[1]},
+		"one more":        {kept[0], kept[1], g("j3", "judge", "Gmail", "connected", "a")},
+	} {
+		if err := keptSame(kept, after); !errors.Is(err, errKeptMoved) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A try never sees the kept sign-ins: it starts on an account that holds them, which it otherwise refuses, and counts
+// only what it connected itself.
+func TestATrySeesNoneOfTheKeptSignIns(t *testing.T) {
+	var judge testaccount.Grant
+	judge.ID, judge.Status, judge.Request.Agent = "j1", "connected", "judge"
+	account := &listedGrants{grants: []testaccount.Grant{judge}}
+	if p, err := sayStart(context.Background(), account, &plainPhone{}, takesNothing, false, io.Discard); p != nil || err == nil {
+		t.Fatal("a try started beside a connection that isn't left out")
+	}
+	if p, err := sayStart(context.Background(), withoutKept{sayAccount: account, judge: "judge"}, &plainPhone{}, takesNothing, false, io.Discard); p == nil || err != nil {
+		t.Fatalf("a try didn't start beside the kept sign-ins: %v", err)
+	}
+	b, err := os.ReadFile("say.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := string(b)[strings.Index(string(b), "func sayRun("):]
+	start, before, said, planted, after := strings.Index(run, "sayStart(ctx, account,"), strings.Index(run, "judgedBefore, err = judgeReads("),
+		strings.Index(run, `"== said: %s\n"`), strings.Index(run, "planted.judge("), strings.Index(run, "after, err := judgeReads(")
+	if start < 0 || before < 0 || before > said || planted < 0 || after < planted || !strings.Contains(run, "keptSame(keptBefore, keptOf(left, judgeAgent))") {
+		t.Fatalf("the judge isn't where it reads: start %d, before %d, said %d, planted %d, after %d", start, before, said, planted, after)
+	}
+}
+
+// A plan reads the apps it keeps, and keeps the apps it reads; each call names its tool, with an object or nothing.
+func TestAPlanWithJudgeReadsNamesWhatItKeeps(t *testing.T) {
+	const start = `{"row":"r1","zone":"Europe/Paris","say":"Tell me.","fact":"None."`
+	for plan, ok := range map[string]bool{
+		`,"kept":["Gmail"],"judge":[{"tool":"LIST"}],"seed":[{"tool":"SEND","arguments":{"to":"x"}}]}`: true,
+		`,"judge":[{"tool":"LIST"}]}`:                                false,
+		`,"kept":["Gmail"]}`:                                         false,
+		`,"kept":["Gmail"],"judge":[{"tool":" "}]}`:                  false,
+		`,"seed":[{"tool":""}]}`:                                     false,
+		`,"seed":[{"tool":"SEND"}]}`:                                 true,
+		`,"kept":["Gmail"],"judge":[{"tool":"LIST","arguments":7}]}`: true,
+	} {
+		if _, err := readSayPlan([]byte(start + plan)); (err == nil) != ok {
+			t.Errorf("%s: %v", plan, err)
+		}
+	}
+}
+
+// Seeding stops at the first call refused, and needs the seeder; a plan with none seeds nothing. The test stack alone.
+func TestSeedingStopsAtARefusal(t *testing.T) {
+	calls := []appCall{{Tool: "SEND_ONE"}, {Tool: "SEND_TWO"}, {Tool: "SEND_THREE"}}
+	a := &app{refuses: map[string]bool{"SEND_TWO": true}}
+	var out bytes.Buffer
+	if err := seed(context.Background(), a, calls, &out); err == nil || !slices.Equal(a.called, []string{"SEND_ONE", "SEND_TWO"}) {
+		t.Errorf("seeding went on past a refusal: %v %v", err, a.called)
+	}
+	dir := t.TempDir()
+	plan := dir + "/p.json"
+	_ = os.WriteFile(plan, []byte(`{"row":"r1","zone":"Europe/Paris","say":"s","fact":"f","seed":[{"tool":"SEND"}]}`), 0o600)
+	none := dir + "/n.json"
+	_ = os.WriteFile(none, []byte(`{"row":"r1","zone":"Europe/Paris","say":"s","fact":"f"}`), 0o600)
+	stack := func(k string) string { return map[string]string{"E2E_STACK": "test"}[k] }
+	if err := runSeed(context.Background(), plan, func(string) string { return "" }, io.Discard); err == nil || !strings.Contains(err.Error(), "test stack alone") {
+		t.Errorf("off the test stack: %v", err)
+	}
+	if err := runSeed(context.Background(), plan, stack, io.Discard); err == nil || !strings.Contains(err.Error(), seederKeyEnv) {
+		t.Errorf("with no seeder: %v", err)
+	}
+	if err := runSeed(context.Background(), none, stack, io.Discard); err != nil {
+		t.Errorf("a plan with nothing to seed: %v", err)
+	}
+	b, err := os.ReadFile("../../.github/workflows/e2e-say.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(b); !strings.Contains(s, "./e2e -seed say.json") || strings.Index(s, "./e2e -seed say.json") > strings.Index(s, `for i in $(seq 1 "$TRIES")`) {
+		t.Error("the say workflow doesn't seed once, before the tries")
+	}
+}
+
+// A try that reuses a kept sign-in says it met no first sign-in, and one that asks nothing at the edge says it tried no
+// tool there.
+func TestATrySaysWhatItCantShow(t *testing.T) {
+	if got := (sayPlan{Kept: []string{"Gmail"}, Stops: []string{"Answer him."}}).cantShow(); len(got) != 1 || !strings.Contains(got[0], "first sign-in") {
+		t.Errorf("kept, with a stop: %v", got)
+	}
+	if got := (sayPlan{}).cantShow(); len(got) != 1 || !strings.Contains(got[0], "at the edge") {
+		t.Errorf("nothing kept, no stop: %v", got)
+	}
+}
