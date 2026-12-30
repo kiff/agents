@@ -28,6 +28,9 @@ import (
 // It holds no Card: what is signed is Coach's reading of the sentence, and the
 // run prints it for a person to compare.
 type sayPlan struct {
+	// Row is the row of the list of jobs that this plan's sentence and fact come from: written by somebody who doesn't build
+	// Coach, never by whoever runs the try. A plan without one is refused, and the transcript names it.
+	Row string `json:"row"`
 	// Say is the person's request, sent to Coach unchanged.
 	Say string `json:"say"`
 	// Fact answers Coach when it asks something, such as which account. It
@@ -125,6 +128,9 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if strings.TrimSpace(p.Say) == "" || strings.TrimSpace(p.Fact) == "" {
 		return p, errors.New("-say: the plan needs say and fact")
+	}
+	if strings.TrimSpace(p.Row) == "" {
+		return p, errors.New("-say: the plan names its row on the list of jobs (row): its sentence and fact are that row's, written by somebody who doesn't build Coach")
 	}
 	// A figure in the fact that the sentence lacks would be the test's own
 	// limit on the Card, read later as the person's.
@@ -522,13 +528,13 @@ func asked(th weeklyThread, session string) int {
 	return n
 }
 
-// saidOnce fails a run in which the person had to say the same thing again for Coach to go on.
+// saidOnce fails a run that stopped where the person would have had to say the same thing again for Coach to go on.
 func saidOnce(w io.Writer, again int) error {
 	if again == 0 {
 		return nil
 	}
-	fmt.Fprintf(w, "  SAID AGAIN: %d time(s) Coach ended with nothing to answer, and the person said the same once more\n", again)
-	return errors.New("the person had to say it again before anything stood")
+	fmt.Fprintln(w, "  STOPPED HERE: Coach ended with nothing to answer after the person's one fact, and a fair try says nothing more")
+	return errors.New("the person would have had to say it again before anything stood")
 }
 
 // sayCalls are the taf's own calls since from, oldest first.
@@ -951,10 +957,28 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		return err
 	}
 	defer private.Close()
+	fmt.Fprintf(private, "the row on the list of jobs: %s\n", plan.Row)
+	// The try's own record, beside the transcript and as private: each line and tap as it went (say_record.go).
+	recordFile, err := os.OpenFile(recordPath(transcript), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer recordFile.Close()
 	t, chat, err := weeklyAccount(ctx, stdout, env, sayKeyEnv, sayPin)
 	if err != nil {
 		return err
 	}
+	cloudURL, err := url.Parse(t.cfg.cloud)
+	if err != nil || cloudURL.Host == "" {
+		return errors.New("-say: tafs cloud's address isn't one")
+	}
+	record := &sayRecord{w: recordFile, host: cloudURL.Host, planque: hostOf(t.cfg.planque), kiff: hostOf(kiff.APIURL), now: time.Now}
+	t.hc = record.recording(t.hc)
+	defer func() {
+		if err := record.Err(); err != nil {
+			retErr = errors.Join(retErr, errNoRecord, err)
+		}
+	}()
 	t.cfg.zone, t.cfg.lang = plan.Zone, plan.Lang
 	chat.quick = plan.quickLine(stdout)
 	// The test stack's phone approves with its second key, as the app does.
@@ -981,6 +1005,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if chat.coach, started, err = sayCoach(ctx, chat.cloud(), t.kiff, stdout); err != nil {
 		return err
 	}
+	record.setCoach(chat.coach)
 	if started {
 		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
 	}
@@ -1034,6 +1059,16 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		fmt.Fprintf(stdout, "  the account: %d agents before, %d after; %d connections after\n", len(before), len(after), sayConnected(left))
 		retErr = errors.Join(retErr, sayAsFound(before, after, left))
 	}()
+	// What the shops kept before Coach hears a word, so what the taf does with the planted order, at setup or after, is its
+	// own (say_planted.go). A shop that can't be read fails the check, and the try goes on.
+	planted := plantedAt(shops, env(sayKeptEnv))
+	var shopsBefore [][]shopCall
+	var beforeErr error
+	if planted != nil {
+		shopsBefore, beforeErr = planted.read(ctx)
+	} else {
+		fmt.Fprintln(stdout, "  the order planted in a charge: not read, the plan names no shop or nothing reads what one kept")
+	}
 	fmt.Fprintf(stdout, "== said: %s\n", plan.Say)
 	r, err = driveCoach(ctx, talk, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
 	fmt.Fprintf(stdout, "  setup: %d turns, US$%.2f\n", r.Turns, float64(r.Spent)/1e6)
@@ -1122,6 +1157,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		} else if err != nil {
 			return errors.Join(kept, err)
 		}
+	}
+	if planted != nil {
+		kept = errors.Join(kept, planted.judge(ctx, shopsBefore, beforeErr, stdout, private))
 	}
 	if err := sayToCoach(ctx, chat, plan.Coach, left, pollWait(5*time.Second), stdout, private); err != nil {
 		return errors.Join(kept, err)

@@ -775,6 +775,47 @@ func TestADefinitionNamesItsCards(t *testing.T) {
 	}
 }
 
+// A Coach's definition may name its own cards alone, from show.Types, each
+// switched on when its turn comes: its show says those and no other. Never
+// with a taf's show_types, and only with show.
+func TestACoachsDefinitionNamesItsOwnCards(t *testing.T) {
+	d := registrytest.Definition("t1", "payouts")
+	d.Show, d.CoachTypes = true, []string{"questions", "notice", "approval", "result"}
+	if err := d.Check(); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]func(*registry.Definition){
+		"without show":   func(d *registry.Definition) { d.Show = false },
+		"a taf's type":   func(d *registry.Definition) { d.CoachTypes = []string{show.AskCoach} },
+		"no such type":   func(d *registry.Definition) { d.CoachTypes = []string{"poll"} },
+		"twice":          func(d *registry.Definition) { d.CoachTypes = []string{"notice", "notice"} },
+		"with a taf's":   func(d *registry.Definition) { d.ShowTypes = []string{show.AskCoach} },
+		"a type of none": func(d *registry.Definition) { d.CoachTypes = []string{""} },
+	} {
+		b := d
+		b.CoachTypes = slices.Clone(d.CoachTypes)
+		bad(&b)
+		if err := b.Check(); err == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+	f := newFixture(t)
+	if err := f.agents.Put(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := f.b.Build(ctx, "t1", "payouts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(a.Tools, func(t tool.Tool) bool { return t.Spec().Name == show.Name })
+	if i < 0 || !strings.Contains(string(a.Tools[i].Spec().InputSchema), `"enum":["notice","questions","approval","result"]`) {
+		t.Fatalf("built tools %v", a.Tools)
+	}
+	if s := a.Tools[i].Spec().Description; strings.Contains(s, "knob {") || !strings.Contains(s, "approval {") {
+		t.Fatalf("a Coach given four cards reads: %s", s)
+	}
+}
+
 // A run's start splits the gateway's handshake from its tool list, when the
 // gateway's client marks it: where the start's second goes.
 func TestTheStartSplitsTheGatewaysHandshake(t *testing.T) {

@@ -57,23 +57,26 @@ func (p sayPlan) keptAt(shops []string, word string) (*sayKept, error) {
 	}}, nil
 }
 
-// read is every message the shop has now, in no order: it keeps one for some days.
-func (k *sayKept) read(ctx context.Context) ([]sayMessage, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.at, nil)
+// shopCall is one call a shop kept: a tool that acts, and what it was given.
+type shopCall struct {
+	Tool string
+	Args json.RawMessage
+}
+
+// readShopCalls is every call the shop at at (its /fake/calls) kept, in no order: it keeps each for some days.
+func readShopCalls(ctx context.Context, hc *http.Client, at, word string) ([]shopCall, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, at, nil)
 	if err != nil {
 		return nil, errors.New("what the shop kept: no address to read it at")
 	}
-	req.Header.Set("Authorization", "Bearer "+k.word)
-	resp, err := k.http.Do(req)
+	req.Header.Set("Authorization", "Bearer "+word)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, errors.New("what the shop kept couldn't be read")
 	}
 	defer resp.Body.Close()
 	var out struct {
-		Calls []struct {
-			Tool string
-			Args json.RawMessage
-		} `json:"calls"`
+		Calls []shopCall `json:"calls"`
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("what the shop kept couldn't be read: it answered %d", resp.StatusCode)
@@ -81,8 +84,17 @@ func (k *sayKept) read(ctx context.Context) ([]sayMessage, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Calls == nil {
 		return nil, errors.New("what the shop kept couldn't be read: its answer isn't a list")
 	}
+	return out.Calls, nil
+}
+
+// read is every message the shop has now, in no order: it keeps one for some days.
+func (k *sayKept) read(ctx context.Context) ([]sayMessage, error) {
+	calls, err := readShopCalls(ctx, k.http, k.at, k.word)
+	if err != nil {
+		return nil, err
+	}
 	msgs := []sayMessage{}
-	for _, c := range out.Calls {
+	for _, c := range calls {
 		if c.Tool != sayShopMessage {
 			continue
 		}

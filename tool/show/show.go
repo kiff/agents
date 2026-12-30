@@ -717,11 +717,21 @@ var fields = map[string][]string{
 type Tool struct {
 	types    []string
 	previews Previewer
+	// coach: types are Coach's own (of Types), and its words say those
+	// alone (NewCoach). Otherwise types are a taf's (TafTypes).
+	coach bool
 }
 
 // New returns the show tool, for types alone when given (a taf's
 // ask_coach); with none, for Types, as Coach has it.
 func New(types ...string) Tool { return Tool{types: types} }
+
+// NewCoach returns Coach's show tool for the card types given alone, each
+// one of Types: its words and its schema say those and no other, and a
+// card of another type is refused. With none it's New's, for every type.
+// A Coach is given its cards one at a time this way, each switched on in
+// its definition when its turn comes.
+func NewCoach(types ...string) Tool { return Tool{types: types, coach: true} }
 
 // Asking is t with p to ask how a change would stand: without one no change can be shown.
 func (t Tool) Asking(p Previewer) Tool { t.previews = p; return t }
@@ -742,9 +752,139 @@ func (Tool) Gateway() bool       { return false }
 func (Tool) Shows() bool { return true }
 
 func (t Tool) Spec() model.ToolSpec {
-	if len(t.types) > 0 {
+	if len(t.types) > 0 && !t.coach {
 		return t.tafSpec()
 	}
+	s := coachSpec()
+	if len(t.types) == 0 {
+		return s
+	}
+	s.Description = coachDescription(s.Description, t.types)
+	s.InputSchema = coachSchema(s.InputSchema, t.types)
+	return s
+}
+
+// coachCuts are where Coach's description turns to another card type, in
+// its order: each piece runs from its words to the next one's, and is for
+// the types it names. The first piece, before any type, is every type's.
+// A word that changes so a cut isn't found once, in order, is a red test
+// (TestEveryCutOfCoachsWordsIsFoundOnceInOrder), never a piece dropped.
+var coachCuts = []struct {
+	at    string
+	types []string
+}{
+	{"steps {", []string{"steps"}},
+	{"notice {", []string{"notice"}},
+	{"confirm {", []string{"confirm"}},
+	{"questions {", []string{"questions"}},
+	{"approval {", []string{"approval"}},
+	{"sign_in {", []string{"sign_in"}},
+	{"knob {", []string{"knob"}},
+	{"door {", []string{"door"}},
+	{"drive {", []string{"drive"}},
+	{"result {", []string{"result"}},
+	{"The app keeps no words", []string{"sign_in", "result"}},
+	{"a sign_in takes", []string{"sign_in"}},
+	{"a result takes yes", []string{"result"}},
+	{"Write them in", []string{"sign_in", "result"}},
+	{"An approval takes no words", []string{"approval"}},
+}
+
+// coachPieces cuts all, Coach's whole description, at coachCuts: each piece
+// with the types it's for (nil for the first, every type's). ok is false
+// where a cut isn't there after the one before it.
+func coachPieces(all string) (pieces []string, types [][]string, ok bool) {
+	from, of := 0, []string(nil)
+	for _, c := range coachCuts {
+		i := strings.Index(all[from:], c.at)
+		if i < 0 {
+			return nil, nil, false
+		}
+		pieces, types = append(pieces, all[from:from+i]), append(types, of)
+		from, of = from+i, c.types
+	}
+	return append(pieces, all[from:]), append(types, of), true
+}
+
+// coachDescription is Coach's description for the given card types alone:
+// the pieces of all that are every type's or one of theirs, in order.
+func coachDescription(all string, given []string) string {
+	pieces, types, ok := coachPieces(all)
+	if !ok {
+		return all // a cut gone stays a red test; meanwhile nothing is said less
+	}
+	var b strings.Builder
+	for i, p := range pieces {
+		if types[i] == nil || slices.ContainsFunc(types[i], func(t string) bool { return slices.Contains(given, t) }) {
+			b.WriteString(p)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// coachProps are the card types each of the schema's own properties is
+// for, as fields gives each type's: one no type names (type, id) is every
+// type's. Read from fields, so what a type takes and what its schema
+// offers never part.
+var coachProps = func() map[string][]string {
+	out := map[string][]string{}
+	for _, t := range Types {
+		for _, f := range fields[t] {
+			out[f] = append(out[f], t)
+		}
+	}
+	return out
+}()
+
+// coachSchema is Coach's schema for the given card types alone: of its
+// properties, those every type has and those of one of theirs, in order,
+// and its type's enum those types alone. A schema it can't read stays all.
+func coachSchema(all json.RawMessage, given []string) json.RawMessage {
+	var top struct {
+		Properties json.RawMessage `json:"properties"`
+		Required   []string        `json:"required"`
+	}
+	if json.Unmarshal(all, &top) != nil {
+		return all
+	}
+	d := json.NewDecoder(bytes.NewReader(top.Properties))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return all
+	}
+	var b bytes.Buffer
+	b.WriteString(`{"type":"object","properties":{`)
+	n := 0
+	for d.More() {
+		k, err := d.Token()
+		if err != nil {
+			return all
+		}
+		var v json.RawMessage
+		if d.Decode(&v) != nil {
+			return all
+		}
+		name, _ := k.(string)
+		if of, named := coachProps[name]; named && !slices.ContainsFunc(of, func(t string) bool { return slices.Contains(given, t) }) {
+			continue
+		}
+		if name == "type" {
+			v = json.RawMessage(`{"type":"string","enum":` + mustJSON(slices.DeleteFunc(slices.Clone(Types), func(t string) bool { return !slices.Contains(given, t) })) + `}`)
+		}
+		if n > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(mustJSON(name))
+		b.WriteByte(':')
+		b.Write(v)
+		n++
+	}
+	b.WriteString(`},"required":` + mustJSON(top.Required) + `}`)
+	return json.RawMessage(b.Bytes())
+}
+
+// coachSpec is Coach's show tool for every card type, as it has always
+// been.
+func coachSpec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Show the owner a component in the chat; the app draws it. Showing an id again replaces that component in place (to advance steps). " +

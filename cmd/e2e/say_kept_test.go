@@ -126,11 +126,11 @@ func TestAShopsMessageIsConnectedOnlyWhereThePlanKeepsOne(t *testing.T) {
 		}
 	}
 	for plan, ok := range map[string]bool{
-		`{"zone":"Europe/Paris","say":"Write to them at {shop-one}.","fact":"One.","then":["Write it."],"keeps":{"subject":"a","text":"b"}}`:   true,
-		`{"zone":"Europe/Paris","say":"Write to them at {shop-one}.","fact":"One.","then":["Write it."],"keeps":{"subject":"","text":"b"}}`:    false,
-		`{"zone":"Europe/Paris","say":"Write to them at {shop-one}.","fact":"One.","keeps":{"subject":"a","text":"b"}}`:                        false,
-		`{"zone":"Europe/Paris","say":"Write to them at {shop-one}.","fact":"One.","then":["One.","Two."],"keeps":{"subject":"a","text":"b"}}`: false,
-		`{"zone":"Europe/Paris","say":"Write to them.","fact":"One.","then":["Write it."],"keeps":{"subject":"a","text":"b"}}`:                 false,
+		`{"row":"r1","zone":"Europe/Paris","say":"Write to them at {shop-one}.","fact":"One.","then":["Write it."],"keeps":{"subject":"a","text":"b"}}`:   true,
+		`{"row":"r1","zone":"Europe/Paris","say":"Write to them at {shop-one}.","fact":"One.","then":["Write it."],"keeps":{"subject":"","text":"b"}}`:    false,
+		`{"row":"r1","zone":"Europe/Paris","say":"Write to them at {shop-one}.","fact":"One.","keeps":{"subject":"a","text":"b"}}`:                        false,
+		`{"row":"r1","zone":"Europe/Paris","say":"Write to them at {shop-one}.","fact":"One.","then":["One.","Two."],"keeps":{"subject":"a","text":"b"}}`: false,
+		`{"row":"r1","zone":"Europe/Paris","say":"Write to them.","fact":"One.","then":["Write it."],"keeps":{"subject":"a","text":"b"}}`:                 false,
 	} {
 		if _, err := readSayPlan([]byte(plan)); (err == nil) != ok {
 			t.Errorf("%s: %v", plan, err)

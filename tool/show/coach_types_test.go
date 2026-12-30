@@ -1,0 +1,134 @@
+package show
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Coach's description is cut where it turns to each card type, in order;
+// a word that moves a cut is red here, and never a piece of it lost.
+func TestEveryCutOfCoachsWordsIsFoundInOrder(t *testing.T) {
+	all := coachSpec().Description
+	pieces, types, ok := coachPieces(all)
+	if !ok {
+		t.Fatal("a cut of Coach's words isn't there, in order: say its new words in coachCuts")
+	}
+	if strings.Join(pieces, "") != all || len(pieces) != len(coachCuts)+1 || len(types) != len(pieces) || types[0] != nil {
+		t.Fatalf("the pieces don't make Coach's words again: %d pieces", len(pieces))
+	}
+	for i, c := range coachCuts {
+		if !strings.HasPrefix(pieces[i+1], c.at) {
+			t.Errorf("piece %d starts %.30q, not %q", i+1, pieces[i+1], c.at)
+		}
+	}
+}
+
+// A Coach given no types, or every type, says what Coach has always said.
+func TestACoachGivenEveryTypeSaysWhatItAlwaysSaid(t *testing.T) {
+	was := New().Spec()
+	if got := NewCoach().Spec(); got.Description != was.Description || string(got.InputSchema) != string(was.InputSchema) {
+		t.Fatal("NewCoach with no types differs from New")
+	}
+	every := NewCoach(Types...).Spec()
+	if every.Description != was.Description {
+		t.Fatalf("every type's words lose something:\n%s\nwere\n%s", every.Description, was.Description)
+	}
+	if got, want := props(t, every.InputSchema), props(t, was.InputSchema); !slices.Equal(got, want) {
+		t.Fatalf("every type's schema has %v, was %v", got, want)
+	}
+}
+
+// The fresh Coach's base: four cards, and nothing of the others in its
+// words or its schema; a card of another type is refused.
+func TestACoachGivenFourCardsSaysThoseAlone(t *testing.T) {
+	base := NewCoach("questions", "notice", "approval", "result")
+	s := base.Spec()
+	for _, gone := range []string{"steps {", "confirm {", "sign_in {", "knob {", "door {", "drive {", "a sign_in takes"} {
+		if strings.Contains(s.Description, gone) {
+			t.Errorf("the base still says %q", gone)
+		}
+	}
+	for _, kept := range []string{"Show the owner a component", "notice {", "questions {", "approval {", "result {", "An approval takes no words", "A component grants nothing"} {
+		if !strings.Contains(s.Description, kept) {
+			t.Errorf("the base lost %q", kept)
+		}
+	}
+	got := props(t, s.InputSchema)
+	for _, gone := range []string{"steps", "options", "service", "no", "note", "taf_id", "version", "draft_id"} {
+		if slices.Contains(got, gone) {
+			t.Errorf("the base's schema still has %s", gone)
+		}
+	}
+	for _, kept := range []string{"type", "id", "text", "rules", "change", "questions", "grant", "draft", "cron", "at_setup", "taf", "tools", "yes"} {
+		if !slices.Contains(got, kept) {
+			t.Errorf("the base's schema lost %s", kept)
+		}
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Enum []string `json:"enum"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal(s.InputSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	if e := schema.Properties["type"].Enum; !slices.Equal(e, []string{"notice", "questions", "approval", "result"}) || !slices.Equal(schema.Required, []string{"type", "id"}) {
+		t.Fatalf("type is %v, required %v", e, schema.Required)
+	}
+	r, err := base.Call(context.Background(), json.RawMessage(`{"type":"knob","id":"k1","taf_id":"t","version":2}`))
+	if err != nil || !r.IsError || !strings.Contains(r.Text, "type must be one of questions, notice, approval, result") {
+		t.Fatalf("a knob card to the base: %+v, %v", r, err)
+	}
+}
+
+// A taf's own cards are as they were: NewCoach changes nothing of New's.
+func TestATafsCardsAreAsTheyWere(t *testing.T) {
+	if s := New(AskCoach).Spec(); !strings.Contains(s.Description, "ask_coach {id, text}") || strings.Contains(s.Description, "knob {") {
+		t.Fatalf("a taf's show reads: %s", s.Description)
+	}
+}
+
+func props(t *testing.T, schema json.RawMessage) []string {
+	t.Helper()
+	var top struct {
+		Properties json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(schema, &top); err != nil {
+		t.Fatal(err)
+	}
+	d := json.NewDecoder(strings.NewReader(string(top.Properties)))
+	if _, err := d.Token(); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for d.More() {
+		k, err := d.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v json.RawMessage
+		if err := d.Decode(&v); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, k.(string))
+	}
+	return out
+}
+
+// A field a card type takes, that Coach's schema offers, is in the schema of every Coach given that type, whatever else it's
+// given: an approval carries its taf and its tools with no result beside it.
+func TestEachGivenTypesFieldsAreInItsSchema(t *testing.T) {
+	all := props(t, New().Spec().InputSchema)
+	for _, typ := range Types {
+		got := props(t, NewCoach(typ).Spec().InputSchema)
+		for _, f := range fields[typ] {
+			if slices.Contains(all, f) && !slices.Contains(got, f) {
+				t.Errorf("a Coach given %s alone has no %s", typ, f)
+			}
+		}
+	}
+}
