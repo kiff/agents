@@ -1,0 +1,48 @@
+name: E2E kept request (test stack)
+# Asks planque, with the judge's own key, for a connection to each app named, for the judge's own agent (cmd/e2e
+# -kept-request): the sign-ins a try's judge reads the app's own record by. Each then waits in the test account's app
+# for its person's yes and sign-in; nothing here approves one, signs in or sees a password. An app the judge holds
+# already isn't asked for again. By hand, on main.
+#
+# This log is public: it names each app by the entry it was given and what came of it, never an id, an address or an
+# account, and every error goes through the runner's redacting writer.
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "the apps, as the catalog names them, separated by commas, e.g. connector:composio:gmail,connector:composio:outlook"
+        type: string
+        required: true
+permissions:
+  contents: read
+# The test account's group: it never runs beside a try, whose judge would see a sign-in move.
+concurrency:
+  group: test-account-2
+  queue: max
+jobs:
+  kept:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: test
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: The judge's sign-ins, asked for
+        env:
+          E2E_STACK: test
+          # Secrets, masked in the public log: the test stack's addresses are never printed.
+          E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
+          PROOF_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
+          PROOF_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
+          E2E_JUDGE_AGENT: ${{ secrets.TEST_E2E_JUDGE_AGENT }}
+          E2E_JUDGE_KEY: ${{ secrets.TEST_E2E_JUDGE_KEY }}
+          APPS: ${{ inputs.apps }}
+        run: |
+          set -euo pipefail
+          go run ./cmd/e2e -kept-request "$APPS"
