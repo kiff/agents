@@ -25,7 +25,7 @@ var baseWords = map[string]string{
 		"with options [] takes their own words alone. The answers come back as one message: [questions <id>] then a JSON object from " +
 		"each question's id to {value}, {values} (multi) or {own} (their own words).",
 	"approval": "approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services word them, and the owner " +
-		"approves with Face ID. A taf with no app (submit with no_tools) has no grant: {draft} alone. A new taf's approval says when " +
+		"approves it on their own device. A taf with no app (submit with no_tools) has no grant: {draft} alone. A new taf's approval says when " +
 		"it works, once or cron, as its result will, whose idea that time was, asked or suggested, and at_setup when it works once as " +
 		"soon as it's set up; with no time, it starts nothing by itself and its result is unscheduled. An approval takes no words of " +
 		"yours: what it grants, and its buttons, are planque's, KIFF's and the app's.",
@@ -40,7 +40,7 @@ var baseWords = map[string]string{
 }
 
 // baseClosing closes the base's words.
-const baseClosing = "A card's words are in the owner's language. A component grants nothing: a grant's status is planque's."
+const baseClosing = "A component grants nothing: a grant's status is planque's."
 
 // baseDescription is the base's words for given, or false where a type given has none written yet.
 func baseDescription(given []string) (string, bool) {

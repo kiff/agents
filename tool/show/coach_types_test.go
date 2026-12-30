@@ -146,7 +146,7 @@ func TestACoachGivenItsCardsIsToldTheBasesWords(t *testing.T) {
 	if cut := coachDescription(coachSpec().Description, base); len(got) >= len(cut) {
 		t.Errorf("the base's words are %d characters, today's cut of the same cards %d", len(got), len(cut))
 	}
-	for _, never := range []string{"Stripe", "Gmail", "Wikipedia", "€", "$", "usual value", "Ask only", "never that it's working"} {
+	for _, never := range []string{"Stripe", "Gmail", "Wikipedia", "€", "$", "usual value", "Ask only", "never that it's working", "Face ID", "Touch ID"} {
 		if strings.Contains(got, never) {
 			t.Errorf("the base's words hold %q", never)
 		}
