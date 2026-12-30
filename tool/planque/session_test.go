@@ -128,12 +128,17 @@ func TestAConnectionAnotherChatAskedForIsListedAsPlanqueSaysIt(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+	inChat := run.WithRef(context.Background(), run.Ref{Session: "ses_chat01", Run: "run_1"})
+	if res, err := tl.Call(inChat, json.RawMessage(`{"action":"grants"}`)); err != nil || res.IsError || res.Text != list {
+		t.Errorf("in a chat: listed as %s (%v)", res.Text, err)
+	}
+	// With no chat named, planque marks every grant as not asked here: that says nothing, so nothing of it goes on.
 	for name, ctx := range map[string]context.Context{
-		"in a chat": run.WithRef(context.Background(), run.Ref{Session: "ses_chat01", Run: "run_1"}),
-		"no chat":   context.Background(),
+		"no chat":                   context.Background(),
+		"a session planque refuses": run.WithRef(context.Background(), run.Ref{Session: "not an id", Run: "run_2"}),
 	} {
 		res, err := tl.Call(ctx, json.RawMessage(`{"action":"grants"}`))
-		if err != nil || res.IsError || res.Text != list {
+		if err != nil || res.IsError || strings.Contains(res.Text, "asked_here") || strings.Count(res.Text, `"id":`) != 6 || !strings.Contains(res.Text, `"amount_scale":2`) {
 			t.Errorf("%s: listed as %s (%v)", name, res.Text, err)
 		}
 	}

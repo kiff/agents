@@ -262,8 +262,12 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// a Setup that lost a taf's agent id finds it again (kiff/planque#49).
 		at := "/v1/accounts/" + url.PathEscape(t.tenant) + "/asked-grants"
 		// The runner's chat, never the model's: planque marks each grant this
-		// chat asked for (asked_here), a fact Coach reads as it is.
+		// chat asked for (asked_here), a fact Coach reads as it is. With no chat
+		// named, planque marks none as asked here, which says nothing of who
+		// asked, so it isn't passed on (withoutWhoAsked).
+		inChat := false
 		if ref, ok := run.RefFrom(ctx); ok && sessionShape.MatchString(ref.Session) {
+			inChat = true
 			at += "?session=" + url.QueryEscape(ref.Session)
 		}
 		if in.Agent != "" {
@@ -278,6 +282,9 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		}
 		if in.Agent != "" {
 			return tool.Result{Text: withWhatMatters(raw)}, nil
+		}
+		if !inChat {
+			return tool.Result{Text: withoutWhoAsked(raw)}, nil
 		}
 		return tool.Result{Text: string(raw)}, nil
 	case "request":
@@ -766,6 +773,22 @@ func (t *Tool) State(ctx context.Context, shown []json.RawMessage) (string, erro
 		b.WriteString(l)
 	}
 	return b.String(), nil
+}
+
+// withoutWhoAsked is planque's listing with no asked_here on any grant: asked with no chat named, every grant reads as not
+// asked here, which would say every connection was another chat's. As listed when it can't be read.
+func withoutWhoAsked(raw []byte) string {
+	var list map[string]json.RawMessage
+	var grants []map[string]json.RawMessage
+	if json.Unmarshal(raw, &list) != nil || json.Unmarshal(list["grants"], &grants) != nil {
+		return string(raw)
+	}
+	for _, g := range grants {
+		delete(g, "asked_here")
+	}
+	list["grants"], _ = json.Marshal(grants)
+	out, _ := json.Marshal(list)
+	return string(out)
 }
 
 // tafName is the taf's name as planque takes it (agent_name): one line, its
