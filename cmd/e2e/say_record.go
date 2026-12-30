@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,32 +17,48 @@ import (
 	"github.com/kiff/agents/cmd/internal/testaccount"
 )
 
-// sayRecord is a try's own record: each thing the person did in tafs cloud, a line written, a card answered, an approval
-// tapped, kept as it went, with its UTC time, the chat it went into, and whether it went to Coach or to a taf. It's written by
-// the one way the run reaches tafs cloud, its HTTP client (transport), so nothing the run sends to a chat is left out of it, and
-// nothing is added after. It's private: it names the chats and the tafs, so it goes where the transcript goes.
+// sayRecord is a try's own record: each thing the person did, kept as it went, with its UTC time. In tafs cloud, a line
+// written or a card answered, with the chat it went into and whether it went to Coach or to a taf; on their phone, each yes,
+// to a connection at planque or to a Card at KIFF, with what it said yes to. It's written by the one way the run reaches those
+// services, its HTTP client (transport), so nothing the run sends is left out of it, and nothing is added after. It's
+// private: it names the chats, the tafs and the connections, so it goes where the transcript goes. A yes keeps no body: what
+// was signed, and any key, stay out of it.
 type sayRecord struct {
-	mu    sync.Mutex
-	w     io.Writer
-	host  string // tafs cloud's, as the run's addresses name it
-	coach string // Coach's taf id, once it's known: a line to any other taf went to a taf
-	now   func() time.Time
-	err   error // the first write that failed: a record with a hole isn't the try's record
+	mu      sync.Mutex
+	w       io.Writer
+	host    string // tafs cloud's, as the run's addresses name it
+	planque string // planque's, where a connection is said yes to
+	kiff    string // KIFF's, where a Card is said yes to
+	coach   string // Coach's taf id, once it's known: a line to any other taf went to a taf
+	now     func() time.Time
+	err     error // the first write that failed: a record with a hole isn't the try's record
 }
 
 // recordedAct is one line of the record.
 type recordedAct struct {
 	At time.Time `json:"at"`
-	// To is "coach", or "taf" for any other taf, or "" before Coach is known.
+	// To is "coach", or "taf" for any other taf, or "" before Coach is known; "planque" or "kiff" for a yes.
 	To   string `json:"to"`
-	Taf  string `json:"taf"`
+	Taf  string `json:"taf,omitempty"`
 	Chat string `json:"chat,omitempty"`
-	// Act is "line" (a message written), "answer" (a card answered), "approval" (an approval tapped), or the route's last word.
+	// Of is what a yes was said to: the connection's id at planque, the Card's draft at KIFF.
+	Of string `json:"of,omitempty"`
+	// Act is "line" (a message written) or "answer" (a card answered) in tafs cloud, or the route's last word there;
+	// "approve", "confirm" or "key" for a yes to a connection, and "card" for a yes to a Card.
 	Act    string          `json:"act"`
 	Text   string          `json:"text,omitempty"`
 	Answer json.RawMessage `json:"answer,omitempty"`
-	// Status is tafs cloud's answer's, 0 where none came.
+	// Status is the service's answer's, 0 where none came.
 	Status int `json:"status"`
+}
+
+// hostOf is the host of the address raw, or "".
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 // recordPath is where the record of a try whose transcript is at transcript goes: beside it.
@@ -76,6 +93,16 @@ type recordTripper struct {
 }
 
 func (t recordTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if to, of, act, ok := personsYes(req, t.r.planque, t.r.kiff); ok {
+		at := t.r.now().UTC()
+		resp, err := t.next.RoundTrip(req)
+		status := 0
+		if err == nil {
+			status = resp.StatusCode
+		}
+		t.r.write(recordedAct{At: at, To: to, Of: of, Act: act, Status: status})
+		return resp, err
+	}
 	taf, act, ok := personsAct(req, t.r.host)
 	if !ok {
 		return t.next.RoundTrip(req)
@@ -138,6 +165,23 @@ func (r *sayRecord) hole(err error) {
 	}
 }
 
+// personsYes is where and to what req says yes, when it's a yes the person's phone gives: a POST to planque that approves,
+// confirms or gives a key to a connection, or a POST to KIFF that confirms a Card's draft.
+func personsYes(req *http.Request, planque, kiff string) (to, of, act string, ok bool) {
+	if req.Method != http.MethodPost {
+		return "", "", "", false
+	}
+	parts := strings.Split(strings.Trim(req.URL.Path, "/"), "/")
+	switch {
+	case planque != "" && req.URL.Host == planque && len(parts) == 6 && parts[0] == "v1" && parts[1] == "accounts" && parts[3] == "grants" &&
+		(parts[5] == "approve" || parts[5] == "confirm" || parts[5] == "key"):
+		return "planque", parts[4], parts[5], true
+	case kiff != "" && req.URL.Host == kiff && len(parts) == 5 && parts[0] == "v1" && parts[1] == "me" && parts[2] == "agent-drafts" && parts[4] == "confirm":
+		return "kiff", parts[3], "card", true
+	}
+	return "", "", "", false
+}
+
 // keep writes one act, as it went.
 func (r *sayRecord) keep(at time.Time, taf, act string, sent, got []byte, status int) {
 	var in struct {
@@ -160,7 +204,18 @@ func (r *sayRecord) keep(at time.Time, taf, act string, sent, got []byte, status
 	default:
 		to = "taf"
 	}
-	line, err := json.Marshal(recordedAct{At: at, To: to, Taf: taf, Chat: cmp.Or(in.Session, out.Session), Act: act, Text: in.Text, Answer: in.Answer, Status: status})
+	r.writeLocked(recordedAct{At: at, To: to, Taf: taf, Chat: cmp.Or(in.Session, out.Session), Act: act, Text: in.Text, Answer: in.Answer, Status: status})
+}
+
+// write writes one act, as it went.
+func (r *sayRecord) write(a recordedAct) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.writeLocked(a)
+}
+
+func (r *sayRecord) writeLocked(a recordedAct) {
+	line, err := json.Marshal(a)
 	if err == nil {
 		_, err = fmt.Fprintf(r.w, "%s\n", line)
 	}

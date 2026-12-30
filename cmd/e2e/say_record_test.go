@@ -84,6 +84,60 @@ func TestEachActOfThePersonIsInTheTrysRecordAsItWent(t *testing.T) {
 	}
 }
 
+// Each yes the person's phone gives is in the try's record as it went: to a connection at planque, by approving it, confirming
+// it or giving its key, and to a Card at KIFF. It says what it said yes to and how the service answered, and keeps no body: what
+// was signed, and a key above all, never reach the record. Any other call to those services isn't a yes.
+func TestATrysRecordHoldsItsYeses(t *testing.T) {
+	answer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) })
+	planque, kiff := httptest.NewServer(answer), httptest.NewServer(answer)
+	defer planque.Close()
+	defer kiff.Close()
+	var out bytes.Buffer
+	rec := &sayRecord{w: &out, host: "cloud.test", planque: hostOf(planque.URL), kiff: hostOf(kiff.URL), now: time.Now}
+	hc := rec.recording(http.DefaultClient)
+	ctx := context.Background()
+	at := &client{Base: planque.URL, HTTP: hc}
+	card := &client{Base: kiff.URL, HTTP: hc}
+	for _, step := range []struct {
+		c    *client
+		path string
+		body any
+	}{
+		{at, "/v1/accounts/ten_1/grants/g1/approve", map[string]string{"digest": "the-signed-digest"}},
+		{at, "/v1/accounts/ten_1/grants/g1/key", map[string]string{"key_sha256": "the-key-sha"}},
+		{at, "/v1/accounts/ten_1/grants/g1/confirm", map[string]string{"confirm": "123456"}},
+		{at, "/v1/accounts/ten_1/grants", map[string]string{"asked": "not a yes"}},
+		{card, "/v1/me/agent-drafts/d1/confirm", map[string]string{"signature": "the-signature"}},
+		{card, "/v1/me/device/approval-key", map[string]string{"key": "not a yes"}},
+	} {
+		if _, err := step.c.Do(ctx, http.MethodPost, step.path, step.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []recordedAct
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var a recordedAct
+		if err := json.Unmarshal([]byte(line), &a); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		got = append(got, a)
+	}
+	want := []recordedAct{{To: "planque", Of: "g1", Act: "approve"}, {To: "planque", Of: "g1", Act: "key"}, {To: "planque", Of: "g1", Act: "confirm"}, {To: "kiff", Of: "d1", Act: "card"}}
+	if len(got) != len(want) {
+		t.Fatalf("recorded %d yeses, want %d:\n%s", len(got), len(want), out.String())
+	}
+	for i, w := range want {
+		if g := got[i]; g.To != w.To || g.Of != w.Of || g.Act != w.Act || g.Status != 200 || g.At.IsZero() {
+			t.Errorf("yes %d: %+v, want %+v", i, g, w)
+		}
+	}
+	for _, never := range []string{"the-signed-digest", "the-key-sha", "123456", "the-signature"} {
+		if strings.Contains(out.String(), never) {
+			t.Errorf("the record kept %q", never)
+		}
+	}
+}
+
 // A record that can't be written isn't the try's record, and says so.
 func TestARecordWithAHoleSaysSo(t *testing.T) {
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) }))

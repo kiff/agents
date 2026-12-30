@@ -972,7 +972,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil || cloudURL.Host == "" {
 		return errors.New("-say: tafs cloud's address isn't one")
 	}
-	record := &sayRecord{w: recordFile, host: cloudURL.Host, now: time.Now}
+	record := &sayRecord{w: recordFile, host: cloudURL.Host, planque: hostOf(t.cfg.planque), kiff: hostOf(kiff.APIURL), now: time.Now}
 	t.hc = record.recording(t.hc)
 	defer func() {
 		if err := record.Err(); err != nil {
