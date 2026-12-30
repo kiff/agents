@@ -119,6 +119,12 @@ type Definition struct {
 	// own (show.TafTypes: ask_coach, to send a setting to Coach;
 	// kiff/tafs#476, gap 15). It needs Show.
 	ShowTypes []string `json:"show_types,omitempty"`
+	// CoachTypes are Coach's own cards, when it's given some of show.Types
+	// alone, each switched on when its turn comes: its show tool says
+	// those and refuses any other (show.NewCoach). None is every type, as
+	// Coach has always had them. It needs Show, and never goes with
+	// ShowTypes, which are a taf's.
+	CoachTypes []string `json:"coach_types,omitempty"`
 	// Wording are the claims the agent may make only once its run did them (show.Wording).
 	Wording []show.Wording `json:"wording,omitempty"`
 	// Drafts gives the agent the kiff_draft tool: submit a taf's KIFF draft,
@@ -565,6 +571,17 @@ func (d Definition) Check() error {
 			return fmt.Errorf("registry: show_types names each of %s at most once, not %q", strings.Join(show.TafTypes, ", "), t)
 		}
 	}
+	if len(d.CoachTypes) > 0 && !d.Show {
+		return errors.New("registry: coach_types needs show")
+	}
+	if len(d.CoachTypes) > 0 && len(d.ShowTypes) > 0 {
+		return errors.New("registry: coach_types are Coach's cards and show_types a taf's: never both")
+	}
+	for i, t := range d.CoachTypes {
+		if !slices.Contains(show.Types, t) || slices.Contains(d.CoachTypes[:i], t) {
+			return fmt.Errorf("registry: coach_types names each of %s at most once, not %q", strings.Join(show.Types, ", "), t)
+		}
+	}
 	if err := show.CheckWording(d.Wording); err != nil {
 		return fmt.Errorf("registry: %w", err)
 	}
@@ -1003,6 +1020,9 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 	}
 	if d.Show {
 		s := show.New(d.ShowTypes...)
+		if len(d.CoachTypes) > 0 {
+			s = show.NewCoach(d.CoachTypes...)
+		}
 		if p, ok := draftTool.(show.Previewer); ok {
 			s = s.Asking(p) // a change to a taf's rules is shown as KIFF says they'd stand
 		}
