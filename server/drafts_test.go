@@ -12,6 +12,7 @@ import (
 
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/server"
+	"github.com/kiff/agents/store/memory"
 )
 
 // claims answers a claim by draft id, and records who asked.
@@ -280,5 +281,32 @@ func TestDraftListRoute(t *testing.T) {
 	defer plain.Close()
 	if st, _ := get(plain, "t1", "?claimed=false"); st != 404 {
 		t.Errorf("a store that can't list: %d, want 404", st)
+	}
+}
+
+// A draft its agent withdrew says so on the read route, and no other draft carries the word.
+func TestDraftReadRouteSaysWithdrawn(t *testing.T) {
+	m := memory.NewDrafts()
+	ctx := context.Background()
+	_ = m.Put(ctx, "t1", "drf_wait", drafts.Record{AgentID: "agt_refunds", Secret: "kiff_claim_s"})
+	_ = m.Put(ctx, "t1", "drf_gone", drafts.Record{AgentID: "agt_refunds", Withdrawn: true})
+	s := &server.Server{Drafts: &drafts.Service{Store: m, Keys: m}, Auth: func(*http.Request) (server.Caller, error) {
+		return server.Caller{Tenant: "t1"}, nil
+	}}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	for draft, want := range map[string]string{
+		"drf_wait": `{"agent_id":"agt_refunds","claimed":false}`,
+		"drf_gone": `{"agent_id":"agt_refunds","claimed":false,"withdrawn":true}`,
+	} {
+		resp, err := http.Get(srv.URL + "/drafts/" + draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || strings.TrimSpace(string(b)) != want {
+			t.Errorf("%s: %d %s, want %s", draft, resp.StatusCode, b, want)
+		}
 	}
 }

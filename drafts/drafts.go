@@ -375,6 +375,15 @@ func (s *Service) Agent(ctx context.Context, tenant, draft string) (string, bool
 	return rec.AgentID, rec.Claimed, nil
 }
 
+// Withdrawn says whether the agent that submitted draft took it back in KIFF (Withdraw): such a draft is never claimed.
+func (s *Service) Withdrawn(ctx context.Context, tenant, draft string) (bool, error) {
+	rec, err := s.Store.Get(ctx, tenant, draft)
+	if err != nil {
+		return false, err
+	}
+	return rec.Withdrawn, nil
+}
+
 // Unclaimed are the tenant's drafts whose key no taf has claimed, by draft
 // id: neither claimed nor held back as a mismatch. ErrNoList when the store
 // can't list.
