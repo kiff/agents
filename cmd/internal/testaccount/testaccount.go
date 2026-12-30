@@ -389,36 +389,23 @@ func (p *Phone) ApproveSeen(ctx context.Context, g Grant) (status string, askedS
 	if err := g.Signable(); err != nil {
 		return "", false, err
 	}
-	body := map[string]any{"digest": g.Digest}
-	// A grant with a profile is approved with KIFF's words for it, which this
-	// phone doesn't read: planque would refuse the digest alone.
-	if len(g.Request.Profile) > 0 && string(g.Request.Profile) != "null" {
-		return "", false, errors.New("approve: the grant has a profile, and this phone reads no KIFF words to approve it with")
-	}
-	a, err := p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/approve", body)
+	connected, link, err := p.Approve(ctx, g)
 	if err != nil {
-		return "", askedSignIn, err
+		return "", false, err
 	}
-	if err := a.Err(); err != nil {
-		return "", askedSignIn, fmt.Errorf("approve: %w", err)
-	}
-	if st, _ := a.Body["status"].(string); st == "connected" {
+	if connected {
 		return "connected, with no second sign-in", false, nil
 	}
-	link, _ := a.Body["sign_in_url"].(string)
 	askedSignIn = link != ""
 	code, err := p.SignIn(ctx, link)
 	if err != nil {
 		return "", askedSignIn, err
 	}
-	a, err = p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/confirm", map[string]string{"confirm": code})
+	st, err := p.Confirm(ctx, g.ID, code)
 	if err != nil {
 		return "", askedSignIn, err
 	}
-	if err := a.Err(); err != nil {
-		return "", askedSignIn, fmt.Errorf("confirm: %w", err)
-	}
-	switch st, _ := a.Body["status"].(string); st {
+	switch st {
 	case "connected":
 		return "signed in at the vendor, confirmed: connected", true, nil
 	case "listed":
@@ -426,6 +413,45 @@ func (p *Phone) ApproveSeen(ctx context.Context, g Grant) (status string, askedS
 	default:
 		return "", askedSignIn, fmt.Errorf("after confirm the grant is %q", st)
 	}
+}
+
+// Approve is the owner's yes on g, signed by this phone, and what planque answers: connected, where it holds the sign-in
+// already, or the vendor's sign-in link, which a browser finishes and Confirm closes. Nothing is followed here.
+func (p *Phone) Approve(ctx context.Context, g Grant) (connected bool, link string, err error) {
+	if err := g.Signable(); err != nil {
+		return false, "", err
+	}
+	// A grant with a profile is approved with KIFF's words for it, which this
+	// phone doesn't read: planque would refuse the digest alone.
+	if len(g.Request.Profile) > 0 && string(g.Request.Profile) != "null" {
+		return false, "", errors.New("approve: the grant has a profile, and this phone reads no KIFF words to approve it with")
+	}
+	a, err := p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/approve", map[string]any{"digest": g.Digest})
+	if err != nil {
+		return false, "", err
+	}
+	if err := a.Err(); err != nil {
+		return false, "", fmt.Errorf("approve: %w", err)
+	}
+	if st, _ := a.Body["status"].(string); st == "connected" {
+		return true, "", nil
+	}
+	link, _ = a.Body["sign_in_url"].(string)
+	return false, link, nil
+}
+
+// Confirm closes the sign-in of the grant id with the code planque's return link carried, signed by this phone, as its
+// app does, and gives the grant's status after it.
+func (p *Phone) Confirm(ctx context.Context, id, code string) (string, error) {
+	a, err := p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(id)+"/confirm", map[string]string{"confirm": code})
+	if err != nil {
+		return "", err
+	}
+	if err := a.Err(); err != nil {
+		return "", fmt.Errorf("confirm: %w", err)
+	}
+	st, _ := a.Body["status"].(string)
+	return st, nil
 }
 
 // signIn follows a vendor sign-in link as a browser would, until planque

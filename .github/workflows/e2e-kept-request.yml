@@ -1,8 +1,16 @@
 name: E2E kept request (test stack)
 # Asks planque, with the judge's own key, for a connection to each app named, for the judge's own agent (cmd/e2e
-# -kept-request): the sign-ins a try's judge reads the app's own record by. Each then waits in the test account's app
-# for its person's yes and sign-in; nothing here approves one, signs in or sees a password. An app the judge holds
-# already isn't asked for again. By hand, on main.
+# -kept-request): the sign-ins a try's judge reads the app's own record by. An app the judge holds already isn't asked for
+# again. By hand, on main, in three steps:
+# - ask (the default): each ask then waits for the account's yes and its sign-in. Nothing approves one, signs in or sees a
+#   password.
+# - approve: the test account has no app, since its phone is the key this run holds: its yes is a call signed with it, made
+#   here, for each of the judge's asks that waits. Each sign-in link planque opens leaves the run only sealed (age) to the
+#   one public key pinned in E2E_SIGNIN_RECIPIENT, as e2e-signin.yml does, as an artifact kept one day: whoever holds its
+#   private key opens each link in a browser, where its person types the app's password, and the sign-in ends on
+#   planque's page, whose button holds the app's link with a one-time code.
+# - confirm: those app links, one per line, in the test secret TEST_E2E_KEPT_SIGNED_IN (never a dispatch input, which is
+#   public), each confirmed as the account's phone, for the judge's own asks on this account alone, and read back.
 #
 # This log is public: it names each app by the entry it was given and what came of it, never an id, an address or an
 # account, and every error goes through the runner's redacting writer.
@@ -17,6 +25,11 @@ on:
         description: "a dry run first: say which apps it would ask for, and which the judge holds already, and ask for none"
         type: boolean
         default: true
+      step:
+        description: "ask (the judge's asks), approve (the account's yes, and each sign-in link sealed to E2E_SIGNIN_RECIPIENT), or confirm (the app links in TEST_E2E_KEPT_SIGNED_IN)"
+        type: choice
+        options: [ask, approve, confirm]
+        default: ask
 permissions:
   contents: read
 # The test account's group: it never runs beside a try, whose judge would see a sign-in move.
@@ -36,7 +49,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: The recipient (approve only)
+        if: inputs.step == 'approve'
+        env:
+          RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
+        run: |
+          [[ "$RECIPIENT" =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || { echo "::error::E2E_SIGNIN_RECIPIENT: one age public key (age1 and 58 more characters)"; exit 1; }
+          echo "Sealed to E2E_SIGNIN_RECIPIENT: $RECIPIENT"
+          sudo apt-get install -y -q age >/dev/null && age --version
       - name: The judge's sign-ins, asked for
+        if: inputs.step == 'ask'
         env:
           E2E_STACK: test
           # Secrets, masked in the public log: the test stack's addresses are never printed.
@@ -51,3 +73,47 @@ jobs:
         run: |
           set -euo pipefail
           go run ./cmd/e2e -kept-request "$APPS" -kept-dry="$DRY"
+      - name: The judge's asks, approved as the account's phone, their sign-in links sealed as they're written
+        if: inputs.step == 'approve'
+        env:
+          E2E_STACK: test
+          E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
+          PROOF_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
+          PROOF_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
+          E2E_JUDGE_AGENT: ${{ secrets.TEST_E2E_JUDGE_AGENT }}
+          E2E_JUDGE_KEY: ${{ secrets.TEST_E2E_JUDGE_KEY }}
+          APPS: ${{ inputs.apps }}
+          RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/out"
+          sealed="$RUNNER_TEMP/out/e2e-kept-signin.age"
+          go build -o "$RUNNER_TEMP/e2e" ./cmd/e2e
+          # The links go straight into age, and touch no file unsealed; the sealing substitution is the last, so $! is it.
+          "$RUNNER_TEMP/e2e" -kept-request "$APPS" -kept-step approve -kept-sealed >(age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
+          wait $! || { rm -f "$sealed"; echo "::error::the links weren't sealed"; exit 1; }
+          echo "Sealed. Open with: age -d -i <the key file> e2e-kept-signin.age (one line per app: its entry, a tab, its sign-in link)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.step == 'approve'
+        with:
+          name: e2e-kept-signin
+          path: ${{ runner.temp }}/out/e2e-kept-signin.age
+          retention-days: 1
+          if-no-files-found: ignore
+      - name: The judge's sign-ins, confirmed as the account's phone
+        if: inputs.step == 'confirm'
+        env:
+          E2E_STACK: test
+          E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
+          PROOF_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
+          PROOF_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
+          E2E_JUDGE_AGENT: ${{ secrets.TEST_E2E_JUDGE_AGENT }}
+          E2E_JUDGE_KEY: ${{ secrets.TEST_E2E_JUDGE_KEY }}
+          E2E_KEPT_SIGNED_IN: ${{ secrets.TEST_E2E_KEPT_SIGNED_IN }}
+          APPS: ${{ inputs.apps }}
+        run: |
+          set -euo pipefail
+          go run ./cmd/e2e -kept-request "$APPS" -kept-step confirm
