@@ -1298,6 +1298,10 @@ func (c Component) check() error {
 		if !refPattern.MatchString(c.TafID) {
 			return fmt.Errorf("taf_id is the taf's tafs id")
 		}
+		// What the person sends as their own words is what they see: nothing in it the app doesn't draw.
+		if strings.ContainsFunc(c.Text, undrawn.Is) {
+			return fmt.Errorf("text has a character the app doesn't draw: the person sends it as their own words, so they see all of it")
+		}
 		return text("text", c.Text, true, MaxAsk)
 	case AskOwner:
 		// The question, and up to MaxOptions choices; with none, the person answers in their own words.

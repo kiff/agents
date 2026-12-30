@@ -223,10 +223,15 @@ func TestACoachShowsAskTafOnlyWhereItsNamed(t *testing.T) {
 		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":""}`,
 		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"` + strings.Repeat("x", MaxAsk+1) + `"}`,
 		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"x","title":"Pens"}`,
+		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"Order 5 blue pens\u200b\udb40\udc61"}`,
 	} {
 		if r, _ := named.Call(ctx, json.RawMessage(in)); !r.IsError {
 			t.Errorf("shown: %s", in)
 		}
+	}
+	// The base's words tell it, and only a Coach named with it.
+	if !InBaseWords([]string{"questions", "notice", "approval", "result", AskTaf}) || !strings.Contains(NewCoach("notice", AskTaf).Spec().Description, "ask_taf {taf_id, text}") {
+		t.Fatal("a Coach naming ask_taf isn't told it in the base's words")
 	}
 	for _, c := range []Tool{New(), NewCoach(), NewCoach(Types...)} {
 		if r, _ := c.Call(ctx, json.RawMessage(`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"x"}`)); !r.IsError {

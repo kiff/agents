@@ -798,6 +798,7 @@ func TestACoachsDefinitionNamesItsOwnCards(t *testing.T) {
 		"with a taf's":    func(d *registry.Definition) { d.ShowTypes = []string{show.AskCoach} },
 		"a type of none":  func(d *registry.Definition) { d.CoachTypes = []string{""} },
 		"ask_taf a taf's": func(d *registry.Definition) { d.CoachTypes, d.ShowTypes = nil, []string{show.AskTaf} },
+		"ask_taf beside a card not in the base's words": func(d *registry.Definition) { d.CoachTypes = []string{"knob", show.AskTaf} },
 	} {
 		b := d
 		b.CoachTypes = slices.Clone(d.CoachTypes)
