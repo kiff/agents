@@ -40,7 +40,6 @@ import (
 
 	"github.com/kiff/agents/cmd/internal/stack"
 	"github.com/kiff/agents/store/memory"
-	"github.com/kiff/agents/tool/kiff"
 )
 
 // runLimit is how long the process may run.
@@ -97,11 +96,15 @@ func (r *redacting) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// kiffAPI is the KIFF API this run reaches: production's, or the test stack's own (stack.KIFFAPI), set before anything else.
+var kiffAPI = stack.KIFF
+
 func run(ctx context.Context, args []string, stdout *redacting, env func(string) string) error {
 	// Before anything else: a test run reads the test stack's hosts alone, or nothing starts.
 	if err := stack.Check(env); err != nil {
 		return err
 	}
+	kiffAPI = stack.KIFFAPI(env)
 	fs := flag.NewFlagSet("e2e", flag.ContinueOnError)
 	stdout.ci = env("CI") == "true"
 	cfg := config{log: stdout}
@@ -213,7 +216,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			return err
 		}
 		defer f.Close()
-		return pilotSignIn(ctx, kiff.APIURL, *account, signinKey, &http.Client{Timeout: 30 * time.Second}, f, stdout)
+		return pilotSignIn(ctx, kiffAPI, *account, signinKey, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	if *transcript != "" {
 		f, err := os.OpenFile(*transcript, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -240,11 +243,11 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			return errors.New("-enrol takes the connector key on a pipe, never typed at a terminal where it shows: copy it, then pbpaste | go run ./cmd/e2e -enrol")
 		}
 		hc := &http.Client{Timeout: 30 * time.Second}
-		owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, pl, env("E2E_KIFF_SESSION"), cfg.phone, cfg.approvalKey, hc)
+		owner, err := testaccount.SetUpOwnerPhone(ctx, kiffAPI, pl, env("E2E_KIFF_SESSION"), cfg.phone, cfg.approvalKey, hc)
 		if err != nil {
 			return err
 		}
-		return enrolWith(ctx, kiff.APIURL, owner.Phone, os.Stdin, hc, stdout)
+		return enrolWith(ctx, kiffAPI, owner.Phone, os.Stdin, hc, stdout)
 	}
 	if *setupKeyFile != "" {
 		f, err := os.OpenFile(*setupKeyFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -252,13 +255,13 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			return err
 		}
 		defer f.Close()
-		return setupKeyAgain(ctx, kiff.APIURL, env("E2E_KIFF_SESSION"), cfg.phone, setupAgentID, &http.Client{Timeout: 30 * time.Second}, f, stdout)
+		return setupKeyAgain(ctx, kiffAPI, env("E2E_KIFF_SESSION"), cfg.phone, setupAgentID, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	if *signin != "" {
 		// Before a person is asked to approve anything: with the session it replaces, where the account's setup agent
 		// stands. One that holds Cards would have Setup's draft refused after the click, so the sign-in then renews
 		// the session alone and keeps Setup's key.
-		tenant, keepSetup, err := signinStanding(ctx, kiff.APIURL, env("E2E_KIFF_SESSION"), cfg.phone, stdout)
+		tenant, keepSetup, err := signinStanding(ctx, kiffAPI, env("E2E_KIFF_SESSION"), cfg.phone, stdout)
 		if err != nil {
 			return err
 		}
@@ -278,20 +281,20 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		if err != nil {
 			return err
 		}
-		return kiffSignIn(ctx, kiff.APIURL, *account, setupAgentID, signinKey, approval, keepSetup || *sessionAlone, &http.Client{Timeout: 30 * time.Second}, f, stdout)
+		return kiffSignIn(ctx, kiffAPI, *account, setupAgentID, signinKey, approval, keepSetup || *sessionAlone, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	cfg.session, cfg.setupKey = env("E2E_KIFF_SESSION"), env("E2E_SETUP_KEY")
 	if *exportMineRead {
-		return runExportMine(ctx, kiff.APIURL, cfg, stdout)
+		return runExportMine(ctx, kiffAPI, cfg, stdout)
 	}
 	if *archive != "" {
-		return runArchive(ctx, kiff.APIURL, cfg, *archive, stdout)
+		return runArchive(ctx, kiffAPI, cfg, *archive, stdout)
 	}
 	if *finishedGrants {
-		return runFinishedGrants(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, stdout)
+		return runFinishedGrants(ctx, kiffAPI, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, stdout)
 	}
 	if *disconnect != "" {
-		return runDisconnect(ctx, kiff.APIURL, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, *disconnect, stdout)
+		return runDisconnect(ctx, kiffAPI, cmp.Or(env("E2E_PLANQUE"), "https://planque.kiff.dev"), cfg, *disconnect, stdout)
 	}
 	return errors.New("say what to run: -say, -weekly, or one of the account's own tools (-h lists them)")
 }

@@ -10,7 +10,6 @@ import (
 	"net/url"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
-	"github.com/kiff/agents/tool/kiff"
 )
 
 // tafRemoveCalls is how often a taf's Delete is asked for: tafs cloud says which of its steps are left, and goes on with them.
@@ -116,7 +115,7 @@ func runFinishedTafs(ctx context.Context, env func(string) string, most int, out
 	if err != nil {
 		return err
 	}
-	owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
+	owner, err := testaccount.SetUpOwnerPhone(ctx, kiffAPI, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
 	if err != nil {
 		return err
 	}

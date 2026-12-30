@@ -72,3 +72,41 @@ func TestOnProduction(t *testing.T) {
 		}
 	}
 }
+
+// A KIFF of the test stack's own is taken on the test stack alone, as https and its host, and never on production KIFF's
+// hosts; unset, a run reaches production's KIFF as before.
+func TestATestStacksOwnKIFFIsItsAloneAndNeverProductions(t *testing.T) {
+	test := map[string]string{"E2E_STACK": "test", "E2E_PLANQUE": "https://planque.test.example", "E2E_TAFS_CLOUD": "https://cloud.test.example"}
+	with := func(kv ...string) func(string) string {
+		m := map[string]string{}
+		for k, v := range test {
+			m[k] = v
+		}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return func(k string) string { return m[k] }
+	}
+	if err := Check(with("E2E_KIFF_API", "https://api.kiff.test.example/")); err != nil {
+		t.Fatalf("the test stack's own KIFF: %v", err)
+	}
+	if got := KIFFAPI(with("E2E_KIFF_API", "https://API.kiff.test.example/")); got != "https://api.kiff.test.example" {
+		t.Fatalf("its address: %q", got)
+	}
+	if got := KIFFAPI(with()); got != KIFF {
+		t.Fatalf("unset: %q", got)
+	}
+	for name, env := range map[string]func(string) string{
+		"production's API":            with("E2E_KIFF_API", "https://api.kiff.dev"),
+		"production's gateway as API": with("E2E_KIFF_API", "https://mcp.kiff.dev"),
+		"production's gateway beside": with("E2E_KIFF_API", "https://api.kiff.test.example", "E2E_KIFF_GATEWAY", "https://mcp.kiff.dev"),
+		"not https":                   with("E2E_KIFF_API", "http://api.kiff.test.example"),
+		"a path after it":             with("E2E_KIFF_API", "https://api.kiff.test.example/v1"),
+		"a query after it":            with("E2E_KIFF_API", "https://api.kiff.test.example?x"),
+		"on production's stack":       func(k string) string { return map[string]string{"E2E_KIFF_API": "https://api.kiff.test.example"}[k] },
+	} {
+		if err := Check(env); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}

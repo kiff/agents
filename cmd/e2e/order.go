@@ -444,7 +444,7 @@ func runOrder(ctx context.Context, env func(string) string, out *redacting) (err
 	if err != nil {
 		return err
 	}
-	owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
+	owner, err := testaccount.SetUpOwnerPhone(ctx, kiffAPI, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
 	if err != nil {
 		return err
 	}
@@ -466,7 +466,7 @@ func runOrder(ctx context.Context, env func(string) string, out *redacting) (err
 		}
 		err = errors.Join(err, end)
 	}()
-	key, err := agentKey(ctx, kiff.APIURL, t.kiff, id, t.hc)
+	key, err := agentKey(ctx, kiffAPI, t.kiff, id, t.hc)
 	if err != nil {
 		return err
 	}
