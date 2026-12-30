@@ -784,13 +784,21 @@ func TestACoachsDefinitionNamesItsOwnCards(t *testing.T) {
 	if err := d.Check(); err != nil {
 		t.Fatal(err)
 	}
+	// A card only a Coach that names it has, such as ask_taf, is named the same way.
+	named := d
+	named.CoachTypes = []string{"notice", show.AskTaf}
+	if err := named.Check(); err != nil {
+		t.Fatalf("a Coach naming ask_taf: %v", err)
+	}
 	for name, bad := range map[string]func(*registry.Definition){
-		"without show":   func(d *registry.Definition) { d.Show = false },
-		"a taf's type":   func(d *registry.Definition) { d.CoachTypes = []string{show.AskCoach} },
-		"no such type":   func(d *registry.Definition) { d.CoachTypes = []string{"poll"} },
-		"twice":          func(d *registry.Definition) { d.CoachTypes = []string{"notice", "notice"} },
-		"with a taf's":   func(d *registry.Definition) { d.ShowTypes = []string{show.AskCoach} },
-		"a type of none": func(d *registry.Definition) { d.CoachTypes = []string{""} },
+		"without show":    func(d *registry.Definition) { d.Show = false },
+		"a taf's type":    func(d *registry.Definition) { d.CoachTypes = []string{show.AskCoach} },
+		"no such type":    func(d *registry.Definition) { d.CoachTypes = []string{"poll"} },
+		"twice":           func(d *registry.Definition) { d.CoachTypes = []string{"notice", "notice"} },
+		"with a taf's":    func(d *registry.Definition) { d.ShowTypes = []string{show.AskCoach} },
+		"a type of none":  func(d *registry.Definition) { d.CoachTypes = []string{""} },
+		"ask_taf a taf's": func(d *registry.Definition) { d.CoachTypes, d.ShowTypes = nil, []string{show.AskTaf} },
+		"ask_taf beside a card not in the base's words": func(d *registry.Definition) { d.CoachTypes = []string{"knob", show.AskTaf} },
 	} {
 		b := d
 		b.CoachTypes = slices.Clone(d.CoachTypes)

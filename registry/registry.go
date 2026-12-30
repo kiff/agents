@@ -581,9 +581,14 @@ func (d Definition) Check() error {
 	if len(d.CoachTypes) > 0 && len(d.ShowTypes) > 0 {
 		return errors.New("registry: coach_types are Coach's cards and show_types a taf's: never both")
 	}
+	coachTypes := slices.Concat(show.Types, show.CoachOnlyTypes)
 	for i, t := range d.CoachTypes {
-		if !slices.Contains(show.Types, t) || slices.Contains(d.CoachTypes[:i], t) {
-			return fmt.Errorf("registry: coach_types names each of %s at most once, not %q", strings.Join(show.Types, ", "), t)
+		if !slices.Contains(coachTypes, t) || slices.Contains(d.CoachTypes[:i], t) {
+			return fmt.Errorf("registry: coach_types names each of %s at most once, not %q", strings.Join(coachTypes, ", "), t)
+		}
+		// A card only a named Coach has is told in the base's words alone: today's words never had it.
+		if slices.Contains(show.CoachOnlyTypes, t) && !show.InBaseWords(d.CoachTypes) {
+			return fmt.Errorf("registry: coach_types names %q, which a Coach is told in the base's words alone, beside cards that aren't all in them", t)
 		}
 	}
 	if len(d.PlanqueActions) > 0 && d.Planque == "" {

@@ -2,6 +2,7 @@ package show
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -37,6 +38,9 @@ var baseWords = map[string]string{
 		"its Cards, which the owner confirms when they switch to the new version. A result waits while the taf or its version is " +
 		"made, and the call's result says what came of it: {taf_id} (set up; with check, set up but its first check couldn't read " +
 		"its work), {version}, or {failed} with why. Its one button, yes, opens the taf.",
+	// A card only a Coach that names it has (CoachOnlyTypes).
+	AskTaf: "ask_taf {taf_id, text}: opens one of the owner's tafs' own chat with their request in their words " +
+		"written in its box, for them to send there; it starts nothing, and waits for nothing. taf_id is the taf's tafs id.",
 }
 
 // baseClosing closes the base's words.
@@ -45,7 +49,7 @@ const baseClosing = "A component grants nothing: a grant's status is planque's."
 // baseDescription is the base's words for given, or false where a type given has none written yet.
 func baseDescription(given []string) (string, bool) {
 	parts := []string{baseOpening}
-	for _, t := range Types {
+	for _, t := range slices.Concat(Types, CoachOnlyTypes) {
 		if !contains(given, t) {
 			continue
 		}
