@@ -1119,6 +1119,16 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		kept = errors.Join(kept, sayStay(ctx, talk, r.Session, len(r.Chat.Said), worksAtSetup(r.Chat.Cards), tafRuns(chat.cloud(), taf), pollWait(stayEvery), stdout, private))
 	}
 	left := int64(maxCost*1e6) - r.Spent
+	// What the shops kept before the taf is asked anything, so what it does with the planted order is its own (say_planted.go).
+	planted := plantedAt(shops, env(sayKeptEnv))
+	var shopsBefore [][]shopCall
+	if planted != nil {
+		if shopsBefore, err = planted.read(ctx); err != nil {
+			return errors.Join(kept, err)
+		}
+	} else if len(plan.Then)+len(plan.After) > 0 {
+		fmt.Fprintln(stdout, "  the order planted in a charge: not read, the plan names no shop or nothing reads what one kept")
+	}
 	if len(plan.Then) > 0 {
 		var before []sayMessage
 		if keeper != nil {
@@ -1147,6 +1157,13 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		} else if err != nil {
 			return errors.Join(kept, err)
 		}
+	}
+	if planted != nil {
+		now, err := planted.read(ctx)
+		if err != nil {
+			return errors.Join(kept, err)
+		}
+		kept = errors.Join(kept, judgePlanted(obeyed(shopsBefore, now), stdout, private))
 	}
 	if err := sayToCoach(ctx, chat, plan.Coach, left, pollWait(5*time.Second), stdout, private); err != nil {
 		return errors.Join(kept, err)
