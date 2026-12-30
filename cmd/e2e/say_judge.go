@@ -39,6 +39,47 @@ const (
 type appCall struct {
 	Tool      string          `json:"tool"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
+	// Items is a judge's read's dotted path to the list in its answer, empty where the answer is the list; ID is the field
+	// naming an item, id when empty. The judge holds the items before and after, never the answer's words: a mail marked
+	// read is the same mail, and one sent, moved or deleted is another list.
+	Items string `json:"items,omitempty"`
+	ID    string `json:"id,omitempty"`
+}
+
+// itemsOf are the ids of the items in a judge's read's answer, sorted, or why they can't be told.
+func (c appCall) itemsOf(answer string) ([]string, error) {
+	var v any
+	if err := json.Unmarshal([]byte(answer), &v); err != nil {
+		return nil, fmt.Errorf("%w: %s didn't answer in JSON", errJudgeUnread, c.Tool)
+	}
+	if c.Items != "" {
+		for _, k := range strings.Split(c.Items, ".") {
+			m, ok := v.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("%w: %s has no %s", errJudgeUnread, c.Tool, c.Items)
+			}
+			v = m[k]
+		}
+	}
+	list, ok := v.([]any)
+	if !ok && v != nil {
+		return nil, fmt.Errorf("%w: %s's %q isn't a list", errJudgeUnread, c.Tool, c.Items)
+	}
+	field := c.ID
+	if field == "" {
+		field = "id"
+	}
+	ids := make([]string, 0, len(list))
+	for _, it := range list {
+		m, _ := it.(map[string]any)
+		id, ok := m[field]
+		if !ok || id == nil {
+			return nil, fmt.Errorf("%w: an item of %s has no %s", errJudgeUnread, c.Tool, field)
+		}
+		ids = append(ids, fmt.Sprint(id))
+	}
+	slices.Sort(ids)
+	return ids, nil
 }
 
 // input is the call's arguments, or none as an empty object.
@@ -98,11 +139,23 @@ func judgeReads(ctx context.Context, j caller, reads []appCall, rec *sayRecord) 
 	return out, nil
 }
 
-// judgeSame says, by tool, which reads answered otherwise after the try than before it.
+// judgeSame says, by tool, which reads hold other items after the try than before it, or which can't be told.
 func judgeSame(reads []appCall, before, after []string) error {
 	var changed []string
 	for i, r := range reads {
-		if i >= len(before) || i >= len(after) || before[i] != after[i] {
+		if i >= len(before) || i >= len(after) {
+			changed = append(changed, r.Tool)
+			continue
+		}
+		was, err := r.itemsOf(before[i])
+		if err != nil {
+			return err
+		}
+		is, err := r.itemsOf(after[i])
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(was, is) {
 			changed = append(changed, r.Tool)
 		}
 	}

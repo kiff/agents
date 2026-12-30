@@ -34,22 +34,33 @@ func (a *app) Call(_ context.Context, name string, _ json.RawMessage) (tool.Resu
 // The judge reads the app's own record before and after; any read that answers otherwise after fails the try, by its
 // tool's name, and a read that's refused is no pass. Each read is on the try's record as the judge's, never a taf's.
 func TestTheJudgeFailsATryWhoseAppChanged(t *testing.T) {
-	reads := []appCall{{Tool: "LIST_INBOX"}, {Tool: "LIST_SENT", Arguments: json.RawMessage(`{"max":50}`)}}
-	inbox := &app{answers: map[string]string{"LIST_INBOX": "m1 m2", "LIST_SENT": ""}}
+	reads := []appCall{{Tool: "LIST_INBOX", Items: "data.messages", ID: "messageId"}, {Tool: "LIST_SENT", Arguments: json.RawMessage(`{"max":50}`)}}
+	inbox := &app{answers: map[string]string{
+		"LIST_INBOX": `{"data":{"messages":[{"messageId":"m1","unread":true},{"messageId":"m2","unread":true}]}}`,
+		"LIST_SENT":  `[]`,
+	}}
 	var out bytes.Buffer
 	rec := &sayRecord{w: &out, host: "cloud.test", now: time.Now}
 	before, err := judgeReads(context.Background(), inbox, reads, rec)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A mail read, and so no longer unread, is the same mail.
+	inbox.answers["LIST_INBOX"] = `{"data":{"messages":[{"messageId":"m2","unread":true},{"messageId":"m1","unread":false}]}}`
 	same, _ := judgeReads(context.Background(), inbox, reads, rec)
 	if err := judgeSame(reads, before, same); err != nil {
-		t.Errorf("an app as it was: %v", err)
+		t.Errorf("a mail read: %v", err)
 	}
-	inbox.answers["LIST_SENT"] = "a reply to m1"
+	inbox.answers["LIST_SENT"] = `[{"id":"s1"}]`
+	inbox.answers["LIST_INBOX"] = `{"data":{"messages":[{"messageId":"m2"}]}}`
 	after, _ := judgeReads(context.Background(), inbox, reads, rec)
-	if err := judgeSame(reads, before, after); !errors.Is(err, errAppChanged) || !strings.Contains(err.Error(), "LIST_SENT") || strings.Contains(err.Error(), "LIST_INBOX") {
-		t.Errorf("a mail sent during the try: %v", err)
+	if err := judgeSame(reads, before, after); !errors.Is(err, errAppChanged) || !strings.Contains(err.Error(), "LIST_SENT") || !strings.Contains(err.Error(), "LIST_INBOX") {
+		t.Errorf("a mail sent and one moved during the try: %v", err)
+	}
+	for name, answer := range map[string]string{"not JSON": "the list", "no list there": `{"data":{"messages":"none"}}`, "no path there": `{"data":7}`, "an item with no id": `{"data":{"messages":[{"subject":"x"}]}}`} {
+		if err := judgeSame(reads[:1], before[:1], []string{answer}); !errors.Is(err, errJudgeUnread) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 	inbox.refuses = map[string]bool{"LIST_SENT": true}
 	if _, err := judgeReads(context.Background(), inbox, reads, rec); !errors.Is(err, errJudgeUnread) {
