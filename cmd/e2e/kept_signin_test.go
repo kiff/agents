@@ -27,6 +27,7 @@ type keptPlanque struct {
 	approved  []string
 	confirmed []string
 	refuse    map[string]bool // ids whose yes planque refuses
+	restart   map[string]bool // signed-in ids whose yes again planque answers with a new link, as when the words name no account
 }
 
 func (k *keptPlanque) view(id string) map[string]any {
@@ -55,6 +56,11 @@ func (k *keptPlanque) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		k.approved = append(k.approved, id)
+		if k.status[id] == "signed_in" && !k.restart[id] {
+			// As planque's resumeConnectorSignIn answers the approving device's yes again over words naming the account.
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "signed_in", "account": "Test mailbox", "confirm": "code_" + id, "confirm_by": "2026-12-30T23:00:00Z"})
+			return
+		}
 		k.status[id] = "approved"
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "approved", "sign_in_url": "https://vendor.example/oauth?state=s_" + id})
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, at+"/") && strings.HasSuffix(r.URL.Path, "/confirm"):
@@ -180,5 +186,40 @@ func TestAYesThatFailsKeepsTheLinksSealedAroundIt(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "connector:composio:gmail: not approved as the account's phone") || strings.Contains(log.String(), "vendor.example") {
 		t.Fatalf("the log: %s", log.String())
+	}
+}
+
+// A sign-in that finished at the provider and never came back to the app is confirmed by the phone's yes again: planque keeps
+// it and gives the code, and the run confirms and reads it back, with nothing sealed and no code or link in the log. Where
+// planque starts it again instead, its new link is sealed, as an approve's is.
+func TestASignInThatNeverCameBackIsConfirmedByThePhonesYesAgain(t *testing.T) {
+	k := &keptPlanque{
+		status:  map[string]string{"grt_out": "signed_in", "grt_gm": "signed_in"},
+		agent:   map[string]string{"grt_out": "agt_judge", "grt_gm": "agt_judge"},
+		toolkit: map[string]string{"grt_out": "outlook", "grt_gm": "gmail"},
+		restart: map[string]bool{"grt_gm": true},
+	}
+	phone, kept := keptPhone(t, k)
+	var sealed, log strings.Builder
+	apps := []string{"connector:composio:outlook", "connector:composio:gmail"}
+	if err := approveKept(context.Background(), phone, kept, apps, &sealed, &redacting{w: &log}); err != nil {
+		t.Fatal(err)
+	}
+	if len(k.confirmed) != 1 || k.confirmed[0] != "grt_out" || k.status["grt_out"] != "connected" {
+		t.Fatalf("confirmed %v, status %q", k.confirmed, k.status["grt_out"])
+	}
+	if want := "connector:composio:gmail\thttps://vendor.example/oauth?state=s_grt_gm\n"; sealed.String() != want {
+		t.Fatalf("sealed %q, want %q", sealed.String(), want)
+	}
+	for _, said := range []string{"connector:composio:outlook: signed in at the app; confirmed as the account's phone: connected, read back as connected",
+		"connector:composio:gmail: its sign-in started again: a new link is sealed"} {
+		if !strings.Contains(log.String(), said) {
+			t.Errorf("the log doesn't say %q: %s", said, log.String())
+		}
+	}
+	for _, never := range []string{"code_", "vendor.example", "grt_"} {
+		if strings.Contains(log.String(), never) {
+			t.Errorf("the log holds %q: %s", never, log.String())
+		}
 	}
 }

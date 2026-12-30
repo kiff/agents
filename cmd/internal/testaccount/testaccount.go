@@ -418,26 +418,40 @@ func (p *Phone) ApproveSeen(ctx context.Context, g Grant) (status string, askedS
 // Approve is the owner's yes on g, signed by this phone, and what planque answers: connected, where it holds the sign-in
 // already, or the vendor's sign-in link, which a browser finishes and Confirm closes. Nothing is followed here.
 func (p *Phone) Approve(ctx context.Context, g Grant) (connected bool, link string, err error) {
+	connected, link, _, err = p.approve(ctx, g)
+	return connected, link, err
+}
+
+// Resume is this phone's yes again on g, a managed app's sign-in that finished at the provider and never came back to the
+// app: signed over its words, which name the account it's in, planque keeps the sign-in and answers a new one-use code for
+// Confirm. Other words, or another phone, and planque gives a new link instead, which Resume reports as no code.
+func (p *Phone) Resume(ctx context.Context, g Grant) (code, link string, err error) {
+	_, link, code, err = p.approve(ctx, g)
+	return code, link, err
+}
+
+func (p *Phone) approve(ctx context.Context, g Grant) (connected bool, link, code string, err error) {
 	if err := g.Signable(); err != nil {
-		return false, "", err
+		return false, "", "", err
 	}
 	// A grant with a profile is approved with KIFF's words for it, which this
 	// phone doesn't read: planque would refuse the digest alone.
 	if len(g.Request.Profile) > 0 && string(g.Request.Profile) != "null" {
-		return false, "", errors.New("approve: the grant has a profile, and this phone reads no KIFF words to approve it with")
+		return false, "", "", errors.New("approve: the grant has a profile, and this phone reads no KIFF words to approve it with")
 	}
 	a, err := p.Planque.Do(ctx, http.MethodPost, p.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/approve", map[string]any{"digest": g.Digest})
 	if err != nil {
-		return false, "", err
+		return false, "", "", err
 	}
 	if err := a.Err(); err != nil {
-		return false, "", fmt.Errorf("approve: %w", err)
+		return false, "", "", fmt.Errorf("approve: %w", err)
 	}
 	if st, _ := a.Body["status"].(string); st == "connected" {
-		return true, "", nil
+		return true, "", "", nil
 	}
 	link, _ = a.Body["sign_in_url"].(string)
-	return false, link, nil
+	code, _ = a.Body["confirm"].(string)
+	return false, link, code, nil
 }
 
 // Confirm closes the sign-in of the grant id with the code planque's return link carried, signed by this phone, as its

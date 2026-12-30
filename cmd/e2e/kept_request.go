@@ -108,6 +108,15 @@ func approveKept(ctx context.Context, phone *testaccount.Phone, kept []testaccou
 		}
 		g := kept[i]
 		out.hide(g.ID, "<the connection>")
+		if g.Status == "signed_in" {
+			// Signed in at the provider, and the way back to the app was never taken: the phone's yes again, over the words
+			// that now name its account, keeps the sign-in and gives the code its confirm takes. Nothing is sealed for it.
+			if err := resumeKept(ctx, phone, g, entry, sealed, out); err != nil {
+				fmt.Fprintf(out, "%s: not confirmed as the account's phone: %v\n", entry, err)
+				failed++
+			}
+			continue
+		}
 		if g.Status != "pending" {
 			fmt.Fprintf(out, "%s: %s, so nothing is approved\n", entry, g.Status)
 			continue
@@ -136,6 +145,38 @@ func approveKept(ctx context.Context, phone *testaccount.Phone, kept []testaccou
 	if failed > 0 {
 		return fmt.Errorf("%d app(s) not approved, or with no link; what was sealed is kept", failed)
 	}
+	return nil
+}
+
+// resumeKept confirms g, signed in at its provider and waiting for the phone, with the code planque gives the phone's yes
+// again, and reads it back. Where planque gives a new link instead (the words named no account), the link is sealed as an
+// approve's is, and the sign-in starts again.
+func resumeKept(ctx context.Context, phone *testaccount.Phone, g testaccount.Grant, entry string, sealed io.Writer, out *redacting) error {
+	code, link, err := phone.Resume(ctx, g)
+	if err != nil {
+		return err
+	}
+	out.hide(code, "<its code>")
+	if code == "" {
+		if link == "" {
+			return errors.New("planque gave neither a code nor a new link")
+		}
+		out.hide(link, "<its sign-in link>")
+		if _, err := fmt.Fprintf(sealed, "%s\t%s\n", entry, link); err != nil {
+			return fmt.Errorf("sealing its new sign-in link: %w", err)
+		}
+		fmt.Fprintf(out, "%s: its sign-in started again: a new link is sealed, and waits for its person\n", entry)
+		return nil
+	}
+	st, err := phone.Confirm(ctx, g.ID, code)
+	if err != nil {
+		return err
+	}
+	back, err := phone.Grant(ctx, g.ID)
+	if err != nil {
+		return fmt.Errorf("reading it back: %w", err)
+	}
+	fmt.Fprintf(out, "%s: signed in at the app; confirmed as the account's phone: %s, read back as %s\n", entry, st, back.Status)
 	return nil
 }
 
