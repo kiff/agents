@@ -7,6 +7,7 @@ package stack
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 )
@@ -23,9 +24,9 @@ var productionHosts = []string{hostOf(Planque), hostOf(Cloud)}
 // KIFF is production's KIFF API: what a run reaches when it names none.
 const KIFF = "https://api.kiff.dev"
 
-// kiffHosts are production KIFF's own hosts, its API's and its gateway's: a test run that names a KIFF of its own names
-// neither.
-var kiffHosts = []string{hostOf(KIFF), "mcp.kiff.dev"}
+// productionDomain is the domain of production's own hosts: the test stack's KIFF has a name of its own, never one under
+// it, as the test stack's guard has it for every host it reaches.
+const productionDomain = "kiff.dev"
 
 // KIFFAPI is the KIFF API a run reaches: the test stack's own, E2E_KIFF_API, as https and its host alone, or production's.
 // Check has refused any other.
@@ -43,15 +44,11 @@ func plainHTTPS(addr string) bool {
 		!strings.ContainsAny(addr, "?#")
 }
 
-// onKIFF says addr is on one of production KIFF's own hosts.
+// onKIFF says addr can't be the test stack's own KIFF: a host under production's domain, or an IP literal, which says no
+// name at all.
 func onKIFF(addr string) bool {
 	h := hostOf(addr)
-	for _, k := range kiffHosts {
-		if h != "" && (h == k || strings.HasSuffix(h, "."+k)) {
-			return true
-		}
-	}
-	return false
+	return h == productionDomain || strings.HasSuffix(h, "."+productionDomain) || net.ParseIP(h) != nil
 }
 
 // Check says whether a run may start on the stack it names (E2E_STACK): none,
@@ -60,8 +57,8 @@ func onKIFF(addr string) bool {
 // none of them, nor a stand-in's (the fake vendor's, E2E_VENDOR; the shops', E2E_SAY_SHOPS and E2E_SAY_PAY_SHOP), on a
 // production host: a run hands a stand-in its own word. Anything else is refused. It says which setting is wrong, never its value.
 //
-// A KIFF of the test stack's own, E2E_KIFF_API, is taken on the test stack alone, as https and its host, and never on
-// production KIFF's hosts; with it, the judge's and the seeder's gateway (E2E_KIFF_GATEWAY), where set, is never
+// A KIFF of the test stack's own, E2E_KIFF_API, is taken on the test stack alone, as https and its host, never under
+// production's domain or as an IP literal; with it, the judge's and the seeder's gateway (E2E_KIFF_GATEWAY), where set, is never
 // production's either. Unset, a run reaches production's KIFF, as before.
 func Check(env func(string) string) error {
 	api := strings.TrimSpace(env("E2E_KIFF_API"))
@@ -95,10 +92,10 @@ func Check(env func(string) string) error {
 			return fmt.Errorf("a test run's E2E_KIFF_API is https:// and a host, nothing after it")
 		}
 		if onKIFF(api) {
-			return fmt.Errorf("a test run's E2E_KIFF_API is on production KIFF's host")
+			return fmt.Errorf("a test run's E2E_KIFF_API is under production's domain, or no name")
 		}
 		if gw := strings.TrimSpace(env("E2E_KIFF_GATEWAY")); gw != "" && onKIFF(gw) {
-			return fmt.Errorf("a test run's E2E_KIFF_GATEWAY is on production KIFF's host, with a KIFF of the test stack's own")
+			return fmt.Errorf("a test run's E2E_KIFF_GATEWAY is under production's domain, or no name, with a KIFF of the test stack's own")
 		}
 	}
 	return nil

@@ -73,8 +73,8 @@ func TestOnProduction(t *testing.T) {
 	}
 }
 
-// A KIFF of the test stack's own is taken on the test stack alone, as https and its host, and never on production KIFF's
-// hosts; unset, a run reaches production's KIFF as before.
+// A KIFF of the test stack's own is taken on the test stack alone, as https and its host, never under production's domain or
+// as an IP literal; unset, a run reaches production's KIFF as before.
 func TestATestStacksOwnKIFFIsItsAloneAndNeverProductions(t *testing.T) {
 	test := map[string]string{"E2E_STACK": "test", "E2E_PLANQUE": "https://planque.test.example", "E2E_TAFS_CLOUD": "https://cloud.test.example"}
 	with := func(kv ...string) func(string) string {
@@ -100,6 +100,8 @@ func TestATestStacksOwnKIFFIsItsAloneAndNeverProductions(t *testing.T) {
 		"production's API":            with("E2E_KIFF_API", "https://api.kiff.dev"),
 		"production's gateway as API": with("E2E_KIFF_API", "https://mcp.kiff.dev"),
 		"production's gateway beside": with("E2E_KIFF_API", "https://api.kiff.test.example", "E2E_KIFF_GATEWAY", "https://mcp.kiff.dev"),
+		"another name under kiff.dev": with("E2E_KIFF_API", "https://api.test.kiff.dev"),
+		"an IP literal":               with("E2E_KIFF_API", "https://203.0.113.7"),
 		"not https":                   with("E2E_KIFF_API", "http://api.kiff.test.example"),
 		"a path after it":             with("E2E_KIFF_API", "https://api.kiff.test.example/v1"),
 		"a query after it":            with("E2E_KIFF_API", "https://api.kiff.test.example?x"),
