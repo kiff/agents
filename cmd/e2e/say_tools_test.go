@@ -46,7 +46,7 @@ func TestAChangeSaysWhetherCoachHasItsTools(t *testing.T) {
 // What Coach needs its own tools for can't be shown on the test stack: such a plan is refused as it's read, before anything is
 // paid, and a change that doesn't say whether it needs them is asked to.
 func TestAPlanSaysWhatTheTestStackCantShow(t *testing.T) {
-	const start = `{"zone":"Europe/Paris","say":"Every evening.","fact":"None."`
+	const start = `{"row":"r1","zone":"Europe/Paris","say":"Every evening.","fact":"None."`
 	for plan, want := range map[string]string{
 		`,"change":"At 9.","change_fact":"Yes.","coach_tools":true}`:                       "can't be given on the test stack",
 		`,"change":"Now another.","change_fact":"Yes.","another":true,"coach_tools":true}`: "can't be given on the test stack",

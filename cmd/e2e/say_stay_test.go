@@ -154,7 +154,7 @@ func TestWhetherATafWorksAtSetupIsItsApprovedCards(t *testing.T) {
 
 func TestStayIsSaidInThePlan(t *testing.T) {
 	plan := func(more string) error {
-		p, err := readSayPlan([]byte(`{"zone":"Europe/Paris","say":"List this week's payments.","fact":"Mine.","stay":true` + more + `}`))
+		p, err := readSayPlan([]byte(`{"row":"r1","zone":"Europe/Paris","say":"List this week's payments.","fact":"Mine.","stay":true` + more + `}`))
 		if err == nil && !p.Stay {
 			return errors.New("not read")
 		}

@@ -28,6 +28,9 @@ import (
 // It holds no Card: what is signed is Coach's reading of the sentence, and the
 // run prints it for a person to compare.
 type sayPlan struct {
+	// Row is the row of the list of jobs that this plan's sentence and fact come from: written by somebody who doesn't build
+	// Coach, never by whoever runs the try. A plan without one is refused, and the transcript names it.
+	Row string `json:"row"`
 	// Say is the person's request, sent to Coach unchanged.
 	Say string `json:"say"`
 	// Fact answers Coach when it asks something, such as which account. It
@@ -125,6 +128,9 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if strings.TrimSpace(p.Say) == "" || strings.TrimSpace(p.Fact) == "" {
 		return p, errors.New("-say: the plan needs say and fact")
+	}
+	if strings.TrimSpace(p.Row) == "" {
+		return p, errors.New("-say: the plan names its row on the list of jobs (row): its sentence and fact are that row's, written by somebody who doesn't build Coach")
 	}
 	// A figure in the fact that the sentence lacks would be the test's own
 	// limit on the Card, read later as the person's.
@@ -951,6 +957,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		return err
 	}
 	defer private.Close()
+	fmt.Fprintf(private, "the row on the list of jobs: %s\n", plan.Row)
 	t, chat, err := weeklyAccount(ctx, stdout, env, sayKeyEnv, sayPin)
 	if err != nil {
 		return err

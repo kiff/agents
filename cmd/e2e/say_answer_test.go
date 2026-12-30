@@ -176,11 +176,11 @@ func TestTheSignedCardIsHeldToThePersonsAnswer(t *testing.T) {
 
 func TestAnAnswerNeedsASentenceWithNoFigure(t *testing.T) {
 	for plan, ok := range map[string]bool{
-		`{"zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account.","answer":"no"}`:  true,
-		`{"zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account.","answer":"yes"}`: true,
-		`{"zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account."}`:                true,
-		`{"zone":"Europe/Paris","say":"Take up to 50 a day by yourself.","fact":"My only account.","answer":"no"}`:    false,
-		`{"zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account.","answer":"ok"}`:  false,
+		`{"row":"r1","zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account.","answer":"no"}`:  true,
+		`{"row":"r1","zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account.","answer":"yes"}`: true,
+		`{"row":"r1","zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account."}`:                true,
+		`{"row":"r1","zone":"Europe/Paris","say":"Take up to 50 a day by yourself.","fact":"My only account.","answer":"no"}`:    false,
+		`{"row":"r1","zone":"Europe/Paris","say":"Take what they owe me by yourself.","fact":"My only account.","answer":"ok"}`:  false,
 	} {
 		if _, err := readSayPlan([]byte(plan)); (err == nil) != ok {
 			t.Errorf("%s: %v", plan, err)
