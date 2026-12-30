@@ -24,7 +24,7 @@ func shownCard(id, input string) run.Requirement {
 // it has one; answered later, its answer is recorded once, with no second result for its call.
 func TestACardThatStandsIsRecordedOnce(t *testing.T) {
 	ctx := context.Background()
-	store := memory.New()
+	store := memory.NewAt(func() time.Time { return standAt })
 	recorder, err := session.NewRecorder(store, session.DefaultPolicy(30*24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
