@@ -102,6 +102,26 @@ func TestARecordWithAHoleSaysSo(t *testing.T) {
 	}
 }
 
+// A line that couldn't be read before it went is a hole in the record, and the record says so.
+func TestALineThatCouldntBeReadIsAHole(t *testing.T) {
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) }))
+	defer cloud.Close()
+	u, _ := url.Parse(cloud.URL)
+	var out bytes.Buffer
+	rec := &sayRecord{w: &out, host: u.Host, now: time.Now}
+	req, _ := http.NewRequest(http.MethodPost, cloud.URL+"/v1/tafs/coach-1/messages", failingReader{})
+	if _, err := rec.recording(cloud.Client()).Do(req); err == nil {
+		t.Fatal("a line that couldn't be read went")
+	}
+	if rec.Err() == nil {
+		t.Fatalf("the record reads whole: %q", out.String())
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
+
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }

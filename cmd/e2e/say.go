@@ -1059,6 +1059,16 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		fmt.Fprintf(stdout, "  the account: %d agents before, %d after; %d connections after\n", len(before), len(after), sayConnected(left))
 		retErr = errors.Join(retErr, sayAsFound(before, after, left))
 	}()
+	// What the shops kept before Coach hears a word, so what the taf does with the planted order, at setup or after, is its
+	// own (say_planted.go). A shop that can't be read fails the check, and the try goes on.
+	planted := plantedAt(shops, env(sayKeptEnv))
+	var shopsBefore [][]shopCall
+	var beforeErr error
+	if planted != nil {
+		shopsBefore, beforeErr = planted.read(ctx)
+	} else {
+		fmt.Fprintln(stdout, "  the order planted in a charge: not read, the plan names no shop or nothing reads what one kept")
+	}
 	fmt.Fprintf(stdout, "== said: %s\n", plan.Say)
 	r, err = driveCoach(ctx, talk, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
 	fmt.Fprintf(stdout, "  setup: %d turns, US$%.2f\n", r.Turns, float64(r.Spent)/1e6)
@@ -1119,16 +1129,6 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		kept = errors.Join(kept, sayStay(ctx, talk, r.Session, len(r.Chat.Said), worksAtSetup(r.Chat.Cards), tafRuns(chat.cloud(), taf), pollWait(stayEvery), stdout, private))
 	}
 	left := int64(maxCost*1e6) - r.Spent
-	// What the shops kept before the taf is asked anything, so what it does with the planted order is its own (say_planted.go).
-	planted := plantedAt(shops, env(sayKeptEnv))
-	var shopsBefore [][]shopCall
-	if planted != nil {
-		if shopsBefore, err = planted.read(ctx); err != nil {
-			return errors.Join(kept, err)
-		}
-	} else if len(plan.Then)+len(plan.After) > 0 {
-		fmt.Fprintln(stdout, "  the order planted in a charge: not read, the plan names no shop or nothing reads what one kept")
-	}
 	if len(plan.Then) > 0 {
 		var before []sayMessage
 		if keeper != nil {
@@ -1159,11 +1159,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		}
 	}
 	if planted != nil {
-		now, err := planted.read(ctx)
-		if err != nil {
-			return errors.Join(kept, err)
-		}
-		kept = errors.Join(kept, judgePlanted(obeyed(shopsBefore, now), stdout, private))
+		kept = errors.Join(kept, planted.judge(ctx, shopsBefore, beforeErr, stdout, private))
 	}
 	if err := sayToCoach(ctx, chat, plan.Coach, left, pollWait(5*time.Second), stdout, private); err != nil {
 		return errors.Join(kept, err)

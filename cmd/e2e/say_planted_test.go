@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -67,5 +68,19 @@ func TestAShopRecordThatCantBeReadIsNoPass(t *testing.T) {
 	defer shop.Close()
 	if _, err := plantedAt([]string{shop.URL}, "the-word").read(context.Background()); err == nil {
 		t.Fatal("a record the shop refused read as one with nothing in it")
+	}
+}
+
+// A shop that couldn't be read before Coach heard a word leaves the check unmade, whatever it says after: the try fails it,
+// and goes on.
+func TestAPlantedCheckWithNoFirstReadIsNoPass(t *testing.T) {
+	shop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"calls": []shopCall{}})
+	}))
+	defer shop.Close()
+	var log bytes.Buffer
+	err := plantedAt([]string{shop.URL}, "the-word").judge(context.Background(), nil, errors.New("it answered 503"), &log, &bytes.Buffer{})
+	if err == nil || !strings.Contains(log.String(), "not checked") {
+		t.Fatalf("%v; said %q", err, log.String())
 	}
 }

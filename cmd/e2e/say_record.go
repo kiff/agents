@@ -85,6 +85,7 @@ func (t recordTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		b, err := io.ReadAll(req.Body)
 		_ = req.Body.Close()
 		if err != nil {
+			t.r.hole(fmt.Errorf("a %s to %s couldn't be read before it went: %w", act, taf, err))
 			return nil, err
 		}
 		sent = b
@@ -99,6 +100,9 @@ func (t recordTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		b, rerr := io.ReadAll(io.LimitReader(resp.Body, testaccount.MaxAnswer+1))
 		_ = resp.Body.Close()
 		if rerr != nil {
+			// It went, and its answer was lost: kept as it went, with no answer, and the record says it has a hole.
+			t.r.keep(at, taf, act, sent, nil, status)
+			t.r.hole(fmt.Errorf("the answer to a %s to %s couldn't be read: %w", act, taf, rerr))
 			return nil, rerr
 		}
 		got = b
@@ -123,6 +127,15 @@ func personsAct(req *http.Request, host string) (taf, act string, ok bool) {
 		act = "line"
 	}
 	return parts[0], act, true
+}
+
+// hole marks the record as missing what err says.
+func (r *sayRecord) hole(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.err == nil {
+		r.err = fmt.Errorf("the try's record: %w", err)
+	}
 }
 
 // keep writes one act, as it went.
