@@ -751,9 +751,13 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 	results = append(results, a.Since...)
 	// What the owner wrote instead of answering a card: their own turn, last,
 	// never inside the card's result (SetAside), where it would read as data.
+	// One message sets aside every card that waited (the server's wroteInstead), so
+	// its words are given once, not once for each card.
+	given := map[string]bool{}
 	for _, h := range held {
 		if q, ok := requirement(r, h.CallID); ok {
-			if text := OwnerWrote(q); text != "" {
+			if text := OwnerWrote(q); text != "" && !given[WroteNote(q)+text] {
+				given[WroteNote(q)+text] = true
 				results = append(results, theirs(WroteNote(q), text))
 			}
 		}
@@ -830,6 +834,7 @@ func loopAnswers(r run.Run, held []ToolResultBody) ([]ToolResultBody, bool) {
 // recordHeld records what each call the paused run r waited for came to: its
 // result, its trace, and its line on the record, or a card's answer.
 func (a Agent) recordHeld(rec *session.Recording, r run.Run, held []ToolResultBody) error {
+	said := map[string]bool{}
 	for _, h := range held {
 		if err := rec.Record(session.ToolResult, h); err != nil {
 			return err
@@ -848,7 +853,7 @@ func (a Agent) recordHeld(rec *session.Recording, r run.Run, held []ToolResultBo
 		}
 		switch {
 		case ok && q.Card():
-			if err := recordAnswered(rec, q); err != nil {
+			if err := recordAnswered(rec, q, said); err != nil {
 				return err
 			}
 		case ok && q.Event():

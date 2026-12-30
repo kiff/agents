@@ -2361,14 +2361,26 @@ func (s *Server) wroteInstead(w http.ResponseWriter, r *http.Request, c Caller, 
 		if err != nil || !own(rn, q) {
 			continue
 		}
-		card, ok := firstOpenCard(rn, s.now())
-		if !ok {
+		// Every card of theirs that waits is set aside by the one message: it
+		// answers what they see waiting, and none of them is approved by it. A
+		// card the run still waited on after the first would keep the run
+		// paused on a message that was meant for all of them.
+		cards := openCards(rn, s.now())
+		if len(cards) == 0 {
 			continue
 		}
 		result, _ := json.Marshal(show.Answered{Answer: json.RawMessage("null"), Words: "In your words: “" + text + "”", Wrote: text})
-		next, err := run.AnswerCardKeyed(ctx, s.Runs, c.Tenant, rn.ID, card.CallID, result, key, s.now())
-		if err != nil {
-			continue // answered meanwhile, or the run went on
+		var next run.Run
+		answered := false
+		for _, card := range cards {
+			n, err := run.AnswerCardKeyed(ctx, s.Runs, c.Tenant, rn.ID, card.CallID, result, key, s.now())
+			if err != nil {
+				continue // answered meanwhile, or the run went on
+			}
+			next, answered = n, true
+		}
+		if !answered {
+			continue
 		}
 		if !resolved(next, s.now()) {
 			writeJSON(w, http.StatusAccepted, s.viewRun(next))
@@ -2380,17 +2392,27 @@ func (s *Server) wroteInstead(w http.ResponseWriter, r *http.Request, c Caller, 
 	return false
 }
 
-// firstOpenCard is rn's first card that still waits for an answer.
-func firstOpenCard(rn run.Run, now time.Time) (run.Requirement, bool) {
+// openCards are rn's cards that still wait for their person's answer, in
+// order: a card a service answers in their place (show.ByService) isn't
+// theirs to set aside.
+func openCards(rn run.Run, now time.Time) []run.Requirement {
 	if rn.Status != run.Paused {
-		return run.Requirement{}, false
+		return nil
 	}
+	var out []run.Requirement
 	for _, q := range rn.Requirements {
-		if q.Card() && !q.Resolved(now) {
-			return q, true
+		if !q.Card() || q.Resolved(now) {
+			continue
 		}
+		var c struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(q.Input, &c) == nil && slices.Contains(show.ByService, c.Type) {
+			continue
+		}
+		out = append(out, q)
 	}
-	return run.Requirement{}, false
+	return out
 }
 
 // threadAtWork is the last of a session's runs from source still at work

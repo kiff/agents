@@ -1254,6 +1254,15 @@ with the run in the background, or the run's stream from event 0), never a
 second message or run, and another text is 409. It's looked for among the
 agent's latest runs, as the flood guard reads them.
 
+**One message sets aside every card of theirs that waits.** A person who
+writes while two cards wait in their chat (two sign-ins, say) has written to
+both: each is set aside by the one message, none of them approved, and the
+run goes on with nothing left waiting on them. The model reads the two
+results set aside (`agent.SetAside`) and their words once, as their own turn,
+and the record keeps one message of theirs. A card a service answers in
+their place (`show.ByService`, a result) isn't theirs to set aside, and stays
+waiting for that service.
+
 **One run of its person at work in a chat.** With `joins: true`, a member's own
 message to a chat where their run is at work goes into that run, as a steer
 does, and the answer is that run with `joined: true` (streamed: `run`, then

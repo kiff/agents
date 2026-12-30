@@ -626,7 +626,7 @@ func copied(msgs []model.Message) []model.Message {
 // recordAnswered records the owner's answer to the card q waited for, as
 // recorded on the run: an Answered event, and, when they wrote a message
 // instead, that message as theirs.
-func recordAnswered(rec *session.Recording, q run.Requirement) error {
+func recordAnswered(rec *session.Recording, q run.Requirement, said map[string]bool) error {
 	var card struct {
 		ID   string `json:"id"`
 		Type string `json:"type"`
@@ -644,8 +644,12 @@ func recordAnswered(rec *session.Recording, q run.Requirement) error {
 		b.Unanswered = true
 	case res.Wrote != "":
 		b.Wrote = res.Wrote
-		if err := rec.Record(session.OwnerMessage, TextBody{Text: res.Wrote}); err != nil {
-			return err
+		// One message that set aside several cards is one message of theirs on the record.
+		if !said[res.Wrote] {
+			said[res.Wrote] = true
+			if err := rec.Record(session.OwnerMessage, TextBody{Text: res.Wrote}); err != nil {
+				return err
+			}
 		}
 	default:
 		b.Answer, b.Words, b.AnsweredBy = res.Answer, res.Words, res.AnsweredBy

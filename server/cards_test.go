@@ -341,3 +341,34 @@ func TestWritingInAnotherChatDoesntAnswerAQuestion(t *testing.T) {
 		t.Fatalf("ana's message started run %v; want the waiting run %s to go on", body["id"], r.ID)
 	}
 }
+
+// Writing while two cards of theirs wait sets both aside with the one
+// message, so the run goes on: a card left waiting would keep it paused on
+// words meant for all of them. A card a service answers stays the service's.
+func TestWritingWhileTwoCardsWaitSetsBothAsideAndGoesOn(t *testing.T) {
+	f := newRunFixture(t)
+	f.putAgent("t1", "payouts")
+	r := f.waitingOnCard()
+	got, _ := f.runs.Get(ctx, "t1", r.ID)
+	if _, err := run.Change(ctx, f.runs, got, now, func(n *run.Run) error {
+		n.Requirements = append(n.Requirements,
+			run.Requirement{CallID: "s2", Tool: "show", Input: json.RawMessage(`{"type":"sign_in","id":"cal","grant":"grt_2"}`), Kind: run.KindCard, Expires: now.Add(run.CardWait)},
+			run.Requirement{CallID: "s3", Tool: "show", Input: json.RawMessage(resultCard), Kind: run.KindCard, Expires: now.Add(run.CardWait)})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := f.do("t1", "POST", "/agents/payouts/runs", map[string]any{"input": "Use the live account", "session_id": "s-card", "background": true,
+		"requester": map[string]any{"kind": "member", "id": "ana"}})
+	f.want(202, code, body, "ana writes instead")
+	got, _ = f.runs.Get(ctx, "t1", r.ID)
+	for _, q := range got.Requirements[:2] {
+		var res show.Answered
+		if q.Answered.IsZero() || json.Unmarshal(q.Result, &res) != nil || res.Wrote != "Use the live account" || string(res.Answer) != "null" {
+			t.Fatalf("card %s recorded %s; want set aside by their words", q.CallID, q.Result)
+		}
+	}
+	if q := got.Requirements[2]; !q.Answered.IsZero() {
+		t.Fatalf("the service's card was answered by the person's words: %s", q.Result)
+	}
+}

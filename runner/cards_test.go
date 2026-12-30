@@ -311,3 +311,64 @@ func TestWritingWhileACardWaitsIsTheOwnersOwnTurn(t *testing.T) {
 		}
 	}
 }
+
+const otherCard = `{"type":"confirm","id":"second","text":"Connect the second calendar?","options":[{"value":"approve","label":"Connect"},{"value":"decline","label":"Not now"}]}`
+
+// One message written while two cards wait sets both aside, as the server
+// records it, and the model reads the person's words once: one turn of
+// theirs after both results, and one message of theirs on the record.
+func TestOneMessageThatSetsTwoCardsAsideIsReadOnce(t *testing.T) {
+	two := model.Reply{Blocks: []model.Block{
+		{Kind: model.ToolUse, CallID: "s1", Tool: "show", Input: json.RawMessage(approveCard)},
+		{Kind: model.ToolUse, CallID: "s2", Tool: "show", Input: json.RawMessage(otherCard)},
+	}, Stop: model.CallTools, Usage: model.Usage{InputTokens: 1000, OutputTokens: 100}}
+	f := newFixture(t, two, say("Using the two you have."), say("Hello."))
+	f.extra = append(f.extra, show.New())
+	r := f.start(server.Start{Input: "Set up the bookings."})
+	got, err := f.r.Execute(ctx, "t1", r.ID, nil)
+	if err != nil || got.Status != run.Paused || len(got.Requirements) != 2 {
+		t.Fatalf("ran to %s with %+v, %v; want paused on both cards", got.Status, got.Requirements, err)
+	}
+	owned := func(r run.Run) int {
+		n := 0
+		for _, k := range f.events(r) {
+			if k == session.OwnerMessage {
+				n++
+			}
+		}
+		return n
+	}
+	before := owned(got)
+	const wrote = "Use the two accounts I connected before."
+	result, _ := json.Marshal(show.Answered{Answer: json.RawMessage("null"), Words: "In your words: “" + wrote + "”", Wrote: wrote})
+	for _, q := range got.Requirements {
+		if _, err := run.AnswerCard(ctx, f.runs, "t1", r.ID, q.CallID, result, f.clock.now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err = f.r.Execute(ctx, "t1", r.ID, nil); err != nil || got.Status != run.Completed {
+		t.Fatalf("went on to %s, %v", got.Status, err)
+	}
+	reqs := f.model.requests()
+	last := reqs[len(reqs)-1].Messages
+	turn := last[len(last)-1]
+	var results []string
+	theirs := 0
+	for _, b := range turn.Blocks {
+		switch {
+		case b.Kind == model.ToolResult:
+			results = append(results, b.Result)
+		case b.Kind == model.Text && strings.Contains(b.Text, wrote):
+			theirs++
+		}
+	}
+	if !slices.Equal(results, []string{agent.SetAside, agent.SetAside}) {
+		t.Fatalf("the cards' results were %q; want both set aside", results)
+	}
+	if theirs != 1 {
+		t.Fatalf("their words were given %d times; want once", theirs)
+	}
+	if said := owned(got) - before; said != 1 {
+		t.Fatalf("recorded %d messages of theirs; want one", said)
+	}
+}
