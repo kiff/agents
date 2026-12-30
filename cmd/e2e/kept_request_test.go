@@ -70,7 +70,8 @@ func TestAKeptRequestsConnectionIsNeverNamedInTheLog(t *testing.T) {
 				return
 			}
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "status": "pending_approval"})
+			// As planque answers a catalog grant: wrapped, beside whether it needs a key.
+			_ = json.NewEncoder(w).Encode(map[string]any{"grant": map[string]any{"id": id, "status": "pending_approval"}, "needs_key": false})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/tnt/grants":
 			// Not listed yet: the read-back fails, naming what it looked for.
 			_ = json.NewEncoder(w).Encode(map[string]any{"grants": []any{}})
@@ -109,5 +110,37 @@ func TestAKeptRequestsDryRunAsksForNothing(t *testing.T) {
 	}
 	if err := askEach(apps, held, false, ask, &log); err != nil || len(asked) != 1 || asked[0] != apps[0] {
 		t.Fatalf("a run asked for %v: %v", asked, err)
+	}
+}
+
+// planque answers a catalog grant wrapped, {grant, needs_key}, as Coach reads it: the ask reads the connection's id from it, and
+// reads it back by that id, for the judge's agent. A flat answer, as a reviewed entry may give, is read too.
+func TestAKeptSignInIsReadBackFromPlanquesAnswer(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	const id = "grt_judgeKept4q2"
+	for name, made := range map[string]map[string]any{
+		"wrapped": {"grant": map[string]any{"id": id, "status": "pending_approval"}, "needs_key": false},
+		"flat":    {"id": id, "status": "pending_approval"},
+	} {
+		planque := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/tnt/catalog/connector:composio:outlook/grants":
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(made)
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/tnt/grants":
+				_ = json.NewEncoder(w).Encode(map[string]any{"grants": []any{map[string]any{"id": id, "status": "pending_approval",
+					"request": map[string]any{"agent": "agt_judge"}}}})
+			default:
+				http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+			}
+		}))
+		phone := testaccount.NewPhone(key, planque.URL, "tnt", planque.Client())
+		asks := &client{Base: planque.URL, HTTP: planque.Client(), Auth: func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer k") }}
+		var log strings.Builder
+		status, err := askKept(context.Background(), asks, phone, "connector:composio:outlook", "agt_judge", &redacting{w: &log})
+		planque.Close()
+		if err != nil || status != "pending_approval" {
+			t.Errorf("%s: %q %v", name, status, err)
+		}
 	}
 }

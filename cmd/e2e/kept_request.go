@@ -96,7 +96,14 @@ func askKept(ctx context.Context, asks *client, phone *testaccount.Phone, entry,
 	if err != nil || a.Err() != nil {
 		return "", fmt.Errorf("asking for %s: %v %v", entry, err, a.Err())
 	}
+	// planque answers a catalog grant wrapped, {grant, needs_key}, and a reviewed entry may answer it flat: either is read,
+	// as Coach's own request reads it (tool/planque).
 	id, _ := a.Body["id"].(string)
+	if made, ok := a.Body["grant"].(map[string]any); ok {
+		if wrapped, _ := made["id"].(string); wrapped != "" {
+			id = wrapped
+		}
+	}
 	if id == "" {
 		return "", fmt.Errorf("asking for %s: planque's answer names no connection, so it can't be read back", entry)
 	}
