@@ -907,16 +907,14 @@ type based struct {
 
 func (b based) Base() tool.Tool { b.base = true; return b }
 
-// A Coach that names its cards is the fresh Coach's base: its draft tool is the base's. One that names none keeps today's.
+// A Coach told the base's words for its cards is the fresh Coach's base: its draft tool is the base's. One that names
+// none, or names a card the base has no words for, keeps today's, as its show tool does.
 func TestACoachThatNamesItsCardsHasTheBasesDraftTool(t *testing.T) {
-	for _, names := range []bool{true, false} {
+	for types, names := range map[string]bool{"questions notice approval result": true, "": false, "notice steps": false} {
 		f := newFixture(t)
 		f.b.Drafts = func(tenant, key string) tool.Tool { return based{stub: stub{name: "kiff_draft", access: tool.Own}} }
 		d := registrytest.Definition("t1", "payouts")
-		d.Show, d.Drafts = true, true
-		if names {
-			d.CoachTypes = []string{"questions", "notice", "approval", "result"}
-		}
+		d.Show, d.Drafts, d.CoachTypes = true, true, strings.Fields(types)
 		if err := f.agents.Put(ctx, d); err != nil {
 			t.Fatal(err)
 		}
@@ -926,7 +924,7 @@ func TestACoachThatNamesItsCardsHasTheBasesDraftTool(t *testing.T) {
 		}
 		i := slices.IndexFunc(a.Tools, func(t tool.Tool) bool { return t.Spec().Name == "kiff_draft" })
 		if i < 0 || a.Tools[i].(based).base != names {
-			t.Errorf("naming its cards %v: the draft tool is %+v", names, a.Tools)
+			t.Errorf("cards %q: the draft tool is %+v", types, a.Tools)
 		}
 	}
 }

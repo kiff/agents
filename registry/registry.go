@@ -1035,8 +1035,9 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 			return agent.Agent{}, d, ErrNoDrafts
 		}
 		draftTool = b.Drafts(tenant, key)
-		// A Coach that names its cards is the fresh Coach's base: its draft tool is told the base's words.
-		if based, ok := draftTool.(interface{ Base() tool.Tool }); ok && len(d.CoachTypes) > 0 {
+		// A Coach told the base's words for its cards (show.InBaseWords) is the fresh Coach's base: its draft tool is told
+		// the base's words too, and never where its show tool is told today's.
+		if based, ok := draftTool.(interface{ Base() tool.Tool }); ok && show.InBaseWords(d.CoachTypes) {
 			draftTool = based.Base()
 		}
 		tools = append(tools, draftTool)

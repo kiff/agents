@@ -67,6 +67,13 @@ func contains(list []string, s string) bool {
 	return false
 }
 
+// InBaseWords says whether a Coach given these card types is told the base's words: each has words of the base's. The
+// base's other tools follow it, so a Coach is told one way or the other, never both.
+func InBaseWords(given []string) bool {
+	_, ok := baseDescription(given)
+	return ok && len(given) > 0
+}
+
 // baseSchema is schema, the base's cut of today's, with each of baseSchemaWords' old texts in it given the base's words, and
 // how many were: an old text no longer there is left as it is, and a test says so.
 func baseSchema(schema []byte) ([]byte, int) {
