@@ -549,8 +549,8 @@ func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agen
 	return r, err
 }
 
-// answeredWhileItWorked reports whether r, paused, waits for nothing, one of its cards having stood and been answered
-// while it went on for its person's message.
+// answeredWhileItWorked reports whether r, paused, waits for nothing, a card of it having stood while it went on for its
+// person's message, and been answered or run out meanwhile.
 func answeredWhileItWorked(r run.Run, now time.Time) bool {
 	if r.Status != run.Paused || len(r.Requirements) == 0 {
 		return false
@@ -560,7 +560,7 @@ func answeredWhileItWorked(r run.Run, now time.Time) bool {
 			return false
 		}
 	}
-	return slices.ContainsFunc(r.Requirements, func(q run.Requirement) bool { return !q.Standing.IsZero() && !q.Answered.IsZero() })
+	return slices.ContainsFunc(r.Requirements, func(q run.Requirement) bool { return !q.Standing.IsZero() })
 }
 
 // logEnd writes a run's end to Log, when set and the run is final: what

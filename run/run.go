@@ -761,8 +761,7 @@ type Steering struct {
 	Key string `json:"key,omitempty"`
 	// Woke marks a message that came while the run waited only on its
 	// person's cards, and woke it (Stand): the run takes it after the cards'
-	// results, and keeps it among its turns (Turn.Before), so it isn't given
-	// again after the run's input when the run goes on later.
+	// results, as it takes any message written while it goes.
 	Woke bool `json:"woke,omitempty"`
 }
 

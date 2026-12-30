@@ -92,20 +92,11 @@ func TestAWokenTurnPausesAgainOnTheCardsThatStand(t *testing.T) {
 		t.Errorf("a turn that paused on more: %+v", out.Requirements)
 	}
 
-	for _, stop := range []Stop{Cancelled, Refused} {
+	// A run at its cap or out of room takes no turn more: it ends, and its cards with it.
+	for _, stop := range []Stop{Cancelled, CostCap, TurnCap, TooLong, Refused} {
 		if out, _, _ := a.standStill(ctx, nil, r, msgs, Outcome{Stop: stop}, nil); out.Stop != stop || len(out.Requirements) != 0 {
 			t.Errorf("%s: %+v", stop, out)
 		}
-	}
-	// At a cap, a whole reply pauses on the cards as an answer does; a reply that called something doesn't.
-	for _, stop := range []Stop{CostCap, TurnCap, TooLong} {
-		if out, _, _ := a.standStill(ctx, nil, r, msgs, Outcome{Stop: stop}, nil); out.Stop != Paused || len(out.Requirements) != 1 {
-			t.Errorf("%s: %+v", stop, out)
-		}
-	}
-	calling := append(slices.Clone(msgs[:1]), model.Message{Role: model.Assistant, Blocks: []model.Block{{Kind: model.ToolUse, CallID: "x1", Tool: "read"}}})
-	if out, _, _ := a.standStill(ctx, nil, r, calling, Outcome{Stop: TurnCap}, nil); out.Stop != TurnCap {
-		t.Errorf("a reply that called something paused: %+v", out)
 	}
 	if out, _, _ := a.standStill(ctx, nil, run.Run{}, msgs, Outcome{Stop: Answered}, nil); out.Stop != Answered {
 		t.Errorf("a run with no card standing paused: %+v", out)
@@ -190,5 +181,20 @@ func TestASecondCardForTheSameThingWaitsForTheFirst(t *testing.T) {
 	aside, _ := a.setAside(context.Background(), byName, []model.Block{{Kind: model.ToolUse, CallID: "n2", Tool: "show", Input: json.RawMessage(`{"type":"confirm","id":"which-app"}`)}}, &stop{})
 	if aside[0] != nil {
 		t.Errorf("after the first was taken back, the second: %+v", aside[0])
+	}
+}
+
+// A loop card that stands while the run answers its person's message is no "stop reading": nobody answered it.
+func TestAStandingLoopCardIsNoStop(t *testing.T) {
+	q := shown("l1", `{"type":"confirm","id":"`+LoopCard+`1","loop":{"read":3}}`)
+	r := run.Run{Requirements: []run.Requirement{q}}
+	held := []ToolResultBody{{CallID: "l1", Tool: "show", Result: tool.Result{Text: "Not answered yet."}}}
+	out, stop := loopAnswers(r, held, standNow)
+	if stop || out[0].Result.Text != "Not answered yet." {
+		t.Errorf("a standing loop card: stop %v, %q", stop, out[0].Result.Text)
+	}
+	q.Standing = time.Time{}
+	if _, stop := loopAnswers(run.Run{Requirements: []run.Requirement{q}}, held, standNow); !stop {
+		t.Error("an unanswered loop card that doesn't stand is a stop, as before")
 	}
 }

@@ -57,9 +57,10 @@ func (a Agent) withStanding(r run.Run) Agent {
 	return a
 }
 
-// standStill has a run that went on while some of its cards stood wait for them again: a turn that ended with an answer,
-// or at a cap with a whole reply, pauses in that turn, on those cards, and a turn that paused on more waits for those as
-// well. A cancel, a refusal or an error ends the run as it would have, and the cards with it.
+// standStill has a run that went on while some of its cards stood wait for them again: a turn that ended with an answer
+// pauses in that turn, on those cards, and a turn that paused on more waits for those as well. Any other end (a cap, a
+// cancel, a refusal, an error) ends the run as it would have, and the cards with it: a run at its cap or out of room
+// takes no turn more, whatever is answered after.
 func (a Agent) standStill(ctx context.Context, rec *session.Recording, r run.Run, msgs []model.Message, out Outcome, err error) (Outcome, []model.Message, error) {
 	still := a.standing(r)
 	if err != nil || len(still) == 0 {
@@ -72,10 +73,8 @@ func (a Agent) standStill(ctx context.Context, rec *session.Recording, r run.Run
 				out.Requirements = append(out.Requirements, q)
 			}
 		}
-	case Answered, CostCap, TurnCap, TooLong:
-		// A reply that called something has calls with no result yet: nothing pauses in it.
-		if len(msgs) == 0 || msgs[len(msgs)-1].Role != model.Assistant ||
-			slices.ContainsFunc(msgs[len(msgs)-1].Blocks, func(b model.Block) bool { return b.Kind == model.ToolUse }) {
+	case Answered:
+		if len(msgs) == 0 || msgs[len(msgs)-1].Role != model.Assistant {
 			return out, msgs, err
 		}
 		turn := run.Turn{Reply: msgs[len(msgs)-1], Tally: out.tally, Kept: slices.Clone(out.kept)}

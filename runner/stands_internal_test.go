@@ -43,6 +43,7 @@ func TestARunAnsweredWhileItWorkedGoesOn(t *testing.T) {
 	}{
 		"answered while it worked": {run.Run{Status: run.Paused, Requirements: []run.Requirement{answered}}, true},
 		"one still stands":         {run.Run{Status: run.Paused, Requirements: []run.Requirement{answered, {CallID: "c2", Kind: run.KindCard, Standing: stood, Expires: now.Add(time.Hour)}}}, false},
+		"run out while it worked":  {run.Run{Status: run.Paused, Requirements: []run.Requirement{{CallID: "c1", Kind: run.KindCard, Standing: stood, Expires: now.Add(-time.Second)}}}, true},
 		"answered the usual way":   {run.Run{Status: run.Paused, Requirements: []run.Requirement{{CallID: "c1", Kind: run.KindCard, Answered: now}}}, false},
 		"not paused":               {run.Run{Status: run.Completed, Requirements: []run.Requirement{answered}}, false},
 		"waits for nothing":        {run.Run{Status: run.Paused}, false},

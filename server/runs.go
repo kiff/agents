@@ -2369,6 +2369,10 @@ func (s *Server) wroteInstead(w http.ResponseWriter, r *http.Request, c Caller, 
 		if !ok {
 			continue
 		}
+		// A taf's own question is answered by what its person writes, whichever card came first.
+		if q, ok := openQuestion(rn, s.now()); ok {
+			card = q
+		}
 		if !card.Reply {
 			stood, repeat, err := run.Stand(ctx, s.Runs, c.Tenant, rn.ID, text, key, q, s.now())
 			switch {
@@ -2381,8 +2385,12 @@ func (s *Server) wroteInstead(w http.ResponseWriter, r *http.Request, c Caller, 
 			case errors.Is(err, run.ErrDedupConflict):
 				s.fail(w, r, dedupConflict()) // another text under the key of the message kept
 				return true
+			case errors.Is(err, run.ErrFull):
+				s.fail(w, r, conflict("steering_full", "the run holds as many messages as it takes while it goes: wait for it to answer, or stop it"))
+				return true
 			case !errors.Is(err, run.ErrNotOpen):
-				continue // changed meanwhile: the message starts a run as any other
+				s.fail(w, r, err) // the store failed: said, never a run of its own
+				return true
 			}
 			// What a person writes answers a card only beside a held call, which no message goes on past. A run that
 			// waits on cards alone, and that went on for another message since it was read, isn't answered by this one.
@@ -2403,6 +2411,18 @@ func (s *Server) wroteInstead(w http.ResponseWriter, r *http.Request, c Caller, 
 		return true
 	}
 	return false
+}
+
+// openQuestion is rn's first question of a taf's own that still waits for an answer (Requirement.Reply), on a paused run.
+func openQuestion(rn run.Run, now time.Time) (run.Requirement, bool) {
+	if rn.Status != run.Paused {
+		return run.Requirement{}, false
+	}
+	i := slices.IndexFunc(rn.Requirements, func(q run.Requirement) bool { return q.Card() && q.Reply && !q.Resolved(now) })
+	if i < 0 {
+		return run.Requirement{}, false
+	}
+	return rn.Requirements[i], true
 }
 
 // firstOpenCard is rn's first card that still waits for an answer.
