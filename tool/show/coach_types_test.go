@@ -163,3 +163,43 @@ func TestACoachGivenItsCardsIsToldTheBasesWords(t *testing.T) {
 		t.Error("a Coach that names no cards isn't told what it always was")
 	}
 }
+
+// The base's schema gives each description that said more than a shape or a refusal the base's words: every old text is
+// found once, in its place, so a word of today's that moves is red here and never silently kept. The schema is still one,
+// with the same properties; today's, and a cut with a type the base hasn't written, are as they were.
+func TestTheBasesSchemaIsInTheBasesWords(t *testing.T) {
+	base := []string{"questions", "notice", "approval", "result"}
+	cut := coachSchema(coachSpec().InputSchema, base)
+	got, n := baseSchema(cut)
+	if n != len(baseSchemaWords) {
+		t.Fatalf("%d of %d old texts were found in the base's schema: write the others again from today's", n, len(baseSchemaWords))
+	}
+	if string(NewCoach(base...).Spec().InputSchema) != string(got) {
+		t.Fatal("a Coach given the four cards isn't given the base's schema")
+	}
+	var v map[string]any
+	if err := json.Unmarshal(got, &v); err != nil {
+		t.Fatalf("the base's schema isn't one: %v", err)
+	}
+	if !slices.Equal(props(t, got), props(t, cut)) {
+		t.Errorf("the base's schema has %v, today's cut %v", props(t, got), props(t, cut))
+	}
+	for _, w := range baseSchemaWords {
+		if strings.Contains(string(got), quoted(w.old)) || !strings.Contains(string(got), quoted(w.words)) {
+			t.Errorf("%s keeps today's words", w.at)
+		}
+		if len(w.words) >= len(w.old) {
+			t.Errorf("%s says more than it did", w.at)
+		}
+	}
+	if len(got) >= len(cut) {
+		t.Errorf("the base's schema is %d characters, today's cut %d", len(got), len(cut))
+	}
+	if string(New().Spec().InputSchema) != string(coachSpec().InputSchema) {
+		t.Error("today's Coach isn't given today's schema")
+	}
+	withOther := []string{"notice", "sign_in"}
+	if string(NewCoach(withOther...).Spec().InputSchema) != string(coachSchema(coachSpec().InputSchema, withOther)) {
+		t.Error("a type the base hasn't written takes the base's schema")
+	}
+}

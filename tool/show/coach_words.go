@@ -1,6 +1,9 @@
 package show
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // The base's words: what Coach is told of each card type when its definition names its types (NewCoach), written anew beside
 // what every other Coach is told (coachSpec), never cut from it. Each says a card's shape, what fills it and what the tool
@@ -62,4 +65,27 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// baseSchema is schema, the base's cut of today's, with each of baseSchemaWords' old texts in it given the base's words, and
+// how many were: an old text no longer there is left as it is, and a test says so.
+func baseSchema(schema []byte) ([]byte, int) {
+	out, n := string(schema), 0
+	for _, w := range baseSchemaWords {
+		old, words := quoted(w.old), quoted(w.words)
+		if strings.Count(out, old) != 1 {
+			continue
+		}
+		out, n = strings.Replace(out, old, words, 1), n+1
+	}
+	return []byte(out), n
+}
+
+// quoted is s as a JSON string, as the schema writes its texts: no HTML is escaped there.
+func quoted(s string) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	return strings.TrimSuffix(b.String(), "\n")
 }
