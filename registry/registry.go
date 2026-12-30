@@ -125,6 +125,10 @@ type Definition struct {
 	// Coach has always had them. It needs Show, and never goes with
 	// ShowTypes, which are a taf's.
 	CoachTypes []string `json:"coach_types,omitempty"`
+	// PlanqueActions are the operations of planque the agent is given, when not every one (tool.PlanqueOperations): its
+	// planque tool says those and refuses any other, a way of request's (server, api, browser) with request. None is every
+	// one, as the tool has always offered. It needs planque.
+	PlanqueActions []string `json:"planque_actions,omitempty"`
 	// Wording are the claims the agent may make only once its run did them (show.Wording).
 	Wording []show.Wording `json:"wording,omitempty"`
 	// Drafts gives the agent the kiff_draft tool: submit a taf's KIFF draft,
@@ -582,6 +586,17 @@ func (d Definition) Check() error {
 			return fmt.Errorf("registry: coach_types names each of %s at most once, not %q", strings.Join(show.Types, ", "), t)
 		}
 	}
+	if len(d.PlanqueActions) > 0 && d.Planque == "" {
+		return errors.New("registry: planque_actions needs planque")
+	}
+	for i, op := range d.PlanqueActions {
+		if !slices.Contains(tool.PlanqueOperations, op) || slices.Contains(d.PlanqueActions[:i], op) {
+			return fmt.Errorf("registry: planque_actions names each of %s at most once, not %q", strings.Join(tool.PlanqueOperations, ", "), op)
+		}
+		if slices.Contains(tool.PlanqueWays, op) && !slices.Contains(d.PlanqueActions, "request") {
+			return fmt.Errorf("registry: planque_actions gives %s, a way of request's, without request", op)
+		}
+	}
 	if err := show.CheckWording(d.Wording); err != nil {
 		return fmt.Errorf("registry: %w", err)
 	}
@@ -874,6 +889,10 @@ type Secrets interface {
 // ErrGateway means a definition names a gateway the server doesn't allow.
 var ErrGateway = errors.New("registry: the gateway is not one this server allows")
 
+// ErrPlanqueActions means a definition gives some of planque's operations alone, and this build's planque tool can't
+// offer fewer than all: it's refused, never given more than the definition says.
+var ErrPlanqueActions = errors.New("registry: the agent is given some of planque's operations, and this build's planque offers every one")
+
 // ErrNoDrafts means a definition asks for the draft tool this build can't
 // give.
 var ErrNoDrafts = errors.New("registry: the agent needs the draft tool, and this build has none")
@@ -1016,6 +1035,11 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 			return agent.Agent{}, d, ErrNoDrafts
 		}
 		draftTool = b.Drafts(tenant, key)
+		// A Coach told the base's words for its cards (show.InBaseWords) is the fresh Coach's base: its draft tool is told
+		// the base's words too, and never where its show tool is told today's.
+		if based, ok := draftTool.(interface{ Base() tool.Tool }); ok && show.InBaseWords(d.CoachTypes) {
+			draftTool = based.Base()
+		}
 		tools = append(tools, draftTool)
 	}
 	if d.Show {
@@ -1030,6 +1054,13 @@ func (b *Builder) BuildVersion(ctx context.Context, tenant, id, run string, n in
 	}
 	if d.Planque != "" {
 		pt := b.Planque(d.Planque, d.Gateway, tenant, key)
+		if len(d.PlanqueActions) > 0 {
+			only, ok := pt.(interface{ Only(...string) tool.Tool })
+			if !ok {
+				return agent.Agent{}, d, ErrPlanqueActions
+			}
+			pt = only.Only(d.PlanqueActions...)
+		}
 		tools = append(tools, pt)
 		// The draft tool checks a draft against the taf's grants, as the
 		// setup agent's planque lists them: a Card must cover every tool given.

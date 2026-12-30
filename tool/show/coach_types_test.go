@@ -132,3 +132,74 @@ func TestEachGivenTypesFieldsAreInItsSchema(t *testing.T) {
 		}
 	}
 }
+
+// A Coach whose definition names its cards is told the base's words of them, written anew beside today's: its shapes and its
+// refusals, shorter than today's cut of the same cards, and nothing of one of our tries in them. A type with no words written
+// yet keeps today's cut, and so does every type given with it; today's Coach is told what it always was.
+func TestACoachGivenItsCardsIsToldTheBasesWords(t *testing.T) {
+	base := []string{"questions", "notice", "approval", "result"}
+	got := NewCoach(base...).Spec().Description
+	want, ok := baseDescription(base)
+	if !ok || got != want {
+		t.Fatalf("the four cards read:\n%s", got)
+	}
+	if cut := coachDescription(coachSpec().Description, base); len(got) >= len(cut) {
+		t.Errorf("the base's words are %d characters, today's cut of the same cards %d", len(got), len(cut))
+	}
+	for _, never := range []string{"Stripe", "Gmail", "Wikipedia", "€", "$", "usual value", "Ask only", "never that it's working", "Face ID", "Touch ID"} {
+		if strings.Contains(got, never) {
+			t.Errorf("the base's words hold %q", never)
+		}
+	}
+	for _, typ := range base {
+		if !strings.Contains(got, typ+" {") {
+			t.Errorf("the base's words leave out %s's shape", typ)
+		}
+	}
+	if NewCoach("notice", "sign_in").Spec().Description != coachDescription(coachSpec().Description, []string{"notice", "sign_in"}) {
+		t.Error("a type with no words written yet isn't told today's cut")
+	}
+	if NewCoach().Spec().Description != New().Spec().Description {
+		t.Error("a Coach that names no cards isn't told what it always was")
+	}
+}
+
+// The base's schema gives each description that said more than a shape or a refusal the base's words: every old text is
+// found once, in its place, so a word of today's that moves is red here and never silently kept. The schema is still one,
+// with the same properties; today's, and a cut with a type the base hasn't written, are as they were.
+func TestTheBasesSchemaIsInTheBasesWords(t *testing.T) {
+	base := []string{"questions", "notice", "approval", "result"}
+	cut := coachSchema(coachSpec().InputSchema, base)
+	got, n := baseSchema(cut)
+	if n != len(baseSchemaWords) {
+		t.Fatalf("%d of %d old texts were found in the base's schema: write the others again from today's", n, len(baseSchemaWords))
+	}
+	if string(NewCoach(base...).Spec().InputSchema) != string(got) {
+		t.Fatal("a Coach given the four cards isn't given the base's schema")
+	}
+	var v map[string]any
+	if err := json.Unmarshal(got, &v); err != nil {
+		t.Fatalf("the base's schema isn't one: %v", err)
+	}
+	if !slices.Equal(props(t, got), props(t, cut)) {
+		t.Errorf("the base's schema has %v, today's cut %v", props(t, got), props(t, cut))
+	}
+	for _, w := range baseSchemaWords {
+		if strings.Contains(string(got), quoted(w.old)) || !strings.Contains(string(got), quoted(w.words)) {
+			t.Errorf("%s keeps today's words", w.at)
+		}
+		if len(w.words) >= len(w.old) {
+			t.Errorf("%s says more than it did", w.at)
+		}
+	}
+	if len(got) >= len(cut) {
+		t.Errorf("the base's schema is %d characters, today's cut %d", len(got), len(cut))
+	}
+	if string(New().Spec().InputSchema) != string(coachSpec().InputSchema) {
+		t.Error("today's Coach isn't given today's schema")
+	}
+	withOther := []string{"notice", "sign_in"}
+	if string(NewCoach(withOther...).Spec().InputSchema) != string(coachSchema(coachSpec().InputSchema, withOther)) {
+		t.Error("a type the base hasn't written takes the base's schema")
+	}
+}
