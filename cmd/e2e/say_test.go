@@ -1172,7 +1172,7 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 	wf := string(b)
 	for _, want := range []string{"  workflow_dispatch:\n", "    environment: test\n", "    if: github.ref == 'refs/heads/main'\n", "  group: test-account-2\n",
 		"E2E_STACK: test\n", "E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}",
-		"PLAN: ${{ inputs.plan }}", "-transcript say.md"} {
+		"PLAN: ${{ inputs.plan }}", "TRIES: ${{ inputs.tries }}", `-transcript "say-$i.md"`} {
 		if !strings.Contains(wf, want) {
 			t.Errorf("e2e-say.yml is missing %q", want)
 		}
@@ -1187,8 +1187,10 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 			t.Errorf("e2e-say.yml has %q", never)
 		}
 	}
-	if strings.Count(wf, "inputs.") != 1 {
-		t.Error("an input is used outside the environment")
+	for _, line := range strings.Split(wf, "\n") {
+		if strings.Contains(line, "inputs.") && !strings.HasPrefix(strings.TrimSpace(line), "PLAN: ") && !strings.HasPrefix(strings.TrimSpace(line), "TRIES: ") {
+			t.Errorf("an input is used outside the environment: %s", strings.TrimSpace(line))
+		}
 	}
 }
 
