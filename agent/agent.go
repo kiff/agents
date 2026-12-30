@@ -232,6 +232,10 @@ type Agent struct {
 	// no longer hold (run.Turn.Read, ReadMore): empty for a fresh run.
 	read     []model.Block
 	readMore bool
+	// stood are the cards that stand as a turn its person's message began goes on (standing), and takeBack its tool over
+	// them: set by Continue, for that run alone.
+	stood    []run.Requirement
+	takeBack *takeBack
 }
 
 // clock is a.Now, or the system clock.
@@ -798,6 +802,7 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 		out, msgs, err := a.closeAtCap(ctx, rec, msgs, specs, out, emit, LoopNudge)
 		return a.settle(ctx, rec, msgs, out, emit, err)
 	}
+	a = a.withStanding(r)
 	out, msgs, err = a.loop(ctx, rec, msgs, out, emit)
 	return a.standStill(ctx, rec, r, msgs, out, err)
 }
@@ -2325,6 +2330,12 @@ func (a Agent) setAside(ctx context.Context, byName map[string]tool.Tool, calls 
 		if reads && acts(t, c.Input) {
 			aside[i] = notMade(c, OneAtATime)
 			continue
+		}
+		if c.Tool == show.Name && len(a.stood) > 0 {
+			if s, ok := standsFor(a.stood, c.Input, a.takeBack); ok {
+				aside[i] = notMade(c, StandsAlready(s))
+				continue
+			}
 		}
 		if aside[i] = a.stopped(ctx, t, c, stops); aside[i] == nil && alone && takesOut(t, c.Input) {
 			aside[i], last = keptBack(c), append(last, i)

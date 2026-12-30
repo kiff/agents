@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -85,5 +86,76 @@ func TestAWokenTurnPausesAgainOnTheCardsThatStand(t *testing.T) {
 	}
 	if out, _, _ := a.standStill(ctx, nil, run.Run{}, msgs, Outcome{Stop: Answered}, nil); out.Stop != Answered {
 		t.Errorf("a run with no card standing paused: %+v", out)
+	}
+}
+
+func shown(id, input string) run.Requirement {
+	return run.Requirement{CallID: id, Tool: "show", Input: json.RawMessage(input), Kind: run.KindCard, Expires: standNow.Add(run.CardWait), Standing: standNow.Add(-time.Minute)}
+}
+
+// A card that stands is taken back by its id, and the turn pauses again without it; an approval isn't taken back, and
+// stands; an id that doesn't wait is refused, naming those that do. A run where only approvals stand has no such tool.
+func TestACardThatStandsIsTakenBackByItsID(t *testing.T) {
+	a := Agent{Now: func() time.Time { return standNow }}
+	confirm := shown("c1", `{"type":"confirm","id":"which-app"}`)
+	approval := shown("c2", `{"type":"approval","id":"connect","grant":"grt_1"}`)
+	r := run.Run{ID: "r1", Requirements: []run.Requirement{confirm, approval}}
+	a = a.withStanding(r)
+	if a.takeBack == nil || !slices.Contains(a.Tools, tool.Tool(a.takeBack)) {
+		t.Fatal("no take_back while a question stands")
+	}
+	if s := string(a.takeBack.Spec().InputSchema); !strings.Contains(s, `["which-app"]`) {
+		t.Errorf("take_back offers %s; want the question alone", s)
+	}
+	ctx := context.Background()
+	if res, _ := a.takeBack.Call(ctx, json.RawMessage(`{"card":"connect"}`)); !res.IsError || a.takeBack.took("c2") {
+		t.Errorf("an approval was taken back: %+v", res)
+	}
+	if res, _ := a.takeBack.Call(ctx, json.RawMessage(`{"card":"nope"}`)); !res.IsError || !strings.Contains(res.Text, "which-app") {
+		t.Errorf("an unknown id: %+v", res)
+	}
+	if res, _ := a.takeBack.Call(ctx, json.RawMessage(`{"card":"which-app"}`)); res.IsError || !a.takeBack.took("c1") {
+		t.Fatalf("the question wasn't taken back: %+v", res)
+	}
+	msgs := []model.Message{{Role: model.Assistant, Blocks: []model.Block{{Kind: model.Text, Text: "Taken back; the connection still waits for you."}}}}
+	out, _, _ := a.standStill(ctx, nil, r, msgs, Outcome{Stop: Answered}, nil)
+	if out.Stop != Paused || len(out.Requirements) != 1 || out.Requirements[0].CallID != "c2" {
+		t.Errorf("paused on %+v; want the approval alone", out.Requirements)
+	}
+
+	only := Agent{Now: a.Now}.withStanding(run.Run{Requirements: []run.Requirement{approval}})
+	if only.takeBack != nil || len(only.stood) != 1 {
+		t.Errorf("a run where only an approval stands: %+v", only.takeBack)
+	}
+}
+
+// A second card for the same thing as one that stands isn't shown: the same draft, the same grant, or the same question by
+// its id; one for another thing is. Once the first is taken back, the second goes.
+func TestASecondCardForTheSameThingWaitsForTheFirst(t *testing.T) {
+	a := Agent{Now: func() time.Time { return standNow }}.withStanding(run.Run{Requirements: []run.Requirement{
+		shown("c1", `{"type":"confirm","id":"which-app"}`),
+		shown("c2", `{"type":"approval","id":"connect","grant":"grt_1"}`),
+		shown("c3", `{"type":"approval","id":"job","draft":"drf_1"}`),
+	}})
+	byName := map[string]tool.Tool{}
+	for in, refused := range map[string]bool{
+		`{"type":"confirm","id":"which-app","text":"Other words"}`: true,
+		`{"type":"approval","id":"connect-again","grant":"grt_1"}`: true,
+		`{"type":"approval","id":"job-2","draft":"drf_1"}`:         true,
+		`{"type":"approval","id":"other","grant":"grt_2"}`:         false,
+		`{"type":"questions","id":"which-app"}`:                    false,
+		`{"type":"confirm","id":"another"}`:                        false,
+	} {
+		aside, _ := a.setAside(context.Background(), byName, []model.Block{{Kind: model.ToolUse, CallID: "n1", Tool: "show", Input: json.RawMessage(in)}}, &stop{})
+		if got := aside[0] != nil && strings.HasPrefix(aside[0].Result.Text, "Not shown: the card"); got != refused {
+			t.Errorf("%s: refused %v, want %v", in, got, refused)
+		}
+	}
+	if _, err := a.takeBack.Call(context.Background(), json.RawMessage(`{"card":"which-app"}`)); err != nil {
+		t.Fatal(err)
+	}
+	aside, _ := a.setAside(context.Background(), byName, []model.Block{{Kind: model.ToolUse, CallID: "n2", Tool: "show", Input: json.RawMessage(`{"type":"confirm","id":"which-app"}`)}}, &stop{})
+	if aside[0] != nil {
+		t.Errorf("after the first was taken back, the second: %+v", aside[0])
 	}
 }

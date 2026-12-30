@@ -906,6 +906,13 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 // answer it while the run answers their message (run.AnswerCard), and that
 // answer is theirs, kept.
 func answeredMeanwhile(n run.Run, reqs []run.Requirement) []run.Requirement {
+	// A card that stood and that the turn took back, answered before it was: the yes came first, so it's kept, and the
+	// run reads it when it goes on.
+	for _, s := range n.Requirements {
+		if s.Card() && !s.Standing.IsZero() && !s.Answered.IsZero() && !slices.ContainsFunc(reqs, func(q run.Requirement) bool { return q.CallID == s.CallID }) {
+			reqs = append(reqs, s)
+		}
+	}
 	for i, q := range reqs {
 		if q.Standing.IsZero() || !q.Answered.IsZero() {
 			continue

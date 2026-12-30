@@ -25,16 +25,28 @@ func stoodAnswered(q run.Requirement, h ToolResultBody) model.Block {
 	return model.Block{Kind: model.Text, Text: StoodAnswered + q.Tool + " (" + q.CallID + "). What it came to: " + h.Result.Text}
 }
 
-// standing are r's cards that still stand as of the agent's clock: the run waits for each of them as before.
+// standing are r's cards that still stand as of the agent's clock, but for those this turn took back: the run waits for
+// each of them as before.
 func (a Agent) standing(r run.Run) []run.Requirement {
 	now := a.clock()
 	var out []run.Requirement
 	for _, q := range r.Requirements {
-		if q.Stands(now) {
+		if q.Stands(now) && !a.takeBack.took(q.CallID) {
 			out = append(out, q)
 		}
 	}
 	return out
+}
+
+// withStanding is a with the cards of r that stand, for a turn its person's message began: a card shown again for the
+// same thing is refused while one stands (setAside), and a card that may be taken back is offered to take_back.
+func (a Agent) withStanding(r run.Run) Agent {
+	a.stood = a.standing(r)
+	if slices.ContainsFunc(a.stood, func(q run.Requirement) bool { c := readCard(q.Input); return c.ID != "" && !c.grants() }) {
+		a.takeBack = newTakeBack(a.stood)
+		a.Tools = append(slices.Clip(a.Tools), a.takeBack)
+	}
+	return a
 }
 
 // standStill has a run that went on while some of its cards stood wait for them again: a turn that ended with an answer
