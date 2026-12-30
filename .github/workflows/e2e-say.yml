@@ -13,6 +13,11 @@ on:
         description: 'JSON: {"row": "its row on the list of jobs, which its sentence and fact come from", "say": "the sentence", "fact": "what Coach may be told, with no figure the sentence lacks", "zone": "where the person is, such as Europe/Paris", "stay": true to stay in the chat after the yes and see what it began, "then": ["a request to the taf"], "coach": ["a question to Coach after it"], "no": "what they want instead, said once they have declined the first approval card", "may_decline": true if a request may rightly end with no call, "stops": ["a request that what they signed has to stop; every other one then has to go through"], "tap": true to sign in to the shops by a tap, as a computer does, "change": "what they then have Coach change about the taf", "change_fact": "what they answer when Coach asks about it, with no figure the change lacks", "another": true if that change is a taf of its own, "coach_tools": said with each change: false, or true if Coach has to read or change what a taf that is there is told, or its hour, which cannot be shown on the test stack and is refused before anything is paid, "after": ["a request to the changed taf"], "quick": "a second line, written while Coach is at work on the first", "quick_after": the seconds between the two, 2 without it, "quick_photo": true to send a photo with it, "keeps": {"subject": "…", "text": "…"}, the one message that then asks for, which {shop-one} keeps and sends to nobody}'
         type: string
         required: true
+      tries:
+        description: "how many times the same sentence is tried, one after another, each from an account with nothing connected: 3 for a feature's tries"
+        type: choice
+        options: ["1", "3"]
+        default: "1"
 permissions:
   contents: read
   id-token: write
@@ -28,7 +33,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: test
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,10 +59,19 @@ jobs:
           # planque's stand-in shop to buy from, on the test stack: a plan names it {pay-shop}. A run never says yes to a purchase there.
           E2E_SAY_PAY_SHOP: ${{ secrets.TEST_E2E_SHOP }}
           PLAN: ${{ inputs.plan }}
+          TRIES: ${{ inputs.tries }}
         run: |
           set -euo pipefail
           printf '%s' "$PLAN" > say.json
-          go run ./cmd/e2e -say say.json -max-cost 2 -transcript say.md
+          # Each try is a new person's: the one before has taken away what it connected, so none sees another's.
+          # Every try runs, and the job fails if any one did.
+          go build -o e2e ./cmd/e2e
+          failed=0
+          for i in $(seq 1 "$TRIES"); do
+            echo "== try $i of $TRIES"
+            ./e2e -say say.json -max-cost 2 -transcript "say-$i.md" || failed=1
+          done
+          exit "$failed"
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         if: always()
         with:
@@ -69,8 +83,8 @@ jobs:
           REPORTS: ${{ vars.EVAL_REPORTS }}
         run: |
           set -euo pipefail
-          [ -f say.md ] || exit 0
-          aws s3 cp --only-show-errors say.md "s3://$REPORTS/reports/e2e-say-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}/say.md"
-          # The try's own record, each line and tap as it went: as private as the transcript.
-          [ -f say.record.jsonl ] || exit 0
-          aws s3 cp --only-show-errors say.record.jsonl "s3://$REPORTS/reports/e2e-say-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}/say.record.jsonl"
+          # Each try's transcript and its own record, each line and tap as it went: as private as each other.
+          for f in say-*.md say-*.record.jsonl; do
+            [ -f "$f" ] || continue
+            aws s3 cp --only-show-errors "$f" "s3://$REPORTS/reports/e2e-say-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}/$f"
+          done
