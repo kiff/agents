@@ -118,3 +118,17 @@ func props(t *testing.T, schema json.RawMessage) []string {
 	}
 	return out
 }
+
+// A field a card type takes, that Coach's schema offers, is in the schema of every Coach given that type, whatever else it's
+// given: an approval carries its taf and its tools with no result beside it.
+func TestEachGivenTypesFieldsAreInItsSchema(t *testing.T) {
+	all := props(t, New().Spec().InputSchema)
+	for _, typ := range Types {
+		got := props(t, NewCoach(typ).Spec().InputSchema)
+		for _, f := range fields[typ] {
+			if slices.Contains(all, f) && !slices.Contains(got, f) {
+				t.Errorf("a Coach given %s alone has no %s", typ, f)
+			}
+		}
+	}
+}

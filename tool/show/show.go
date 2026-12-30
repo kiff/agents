@@ -823,17 +823,18 @@ func coachDescription(all string, given []string) string {
 }
 
 // coachProps are the card types each of the schema's own properties is
-// for; one not named here (type, id) is every type's.
-var coachProps = map[string][]string{
-	"title": {"steps", "notice", "sign_in"}, "text": {"notice", "confirm", "questions", "sign_in", "result", "drive"},
-	"tone": {"notice"}, "rules": {"notice"}, "change": {"notice"}, "deliver_to": {"notice"}, "lang": {"notice"},
-	"steps": {"steps"}, "options": {"confirm"}, "questions": {"questions"},
-	"grant": {"approval", "sign_in"}, "draft": {"approval"}, "hands_off": {"approval"}, "once": {"approval"}, "cron": {"approval"},
-	"asked": {"approval"}, "suggested": {"approval"}, "at_setup": {"approval"},
-	"service": {"sign_in"}, "taf": {"result"}, "tools": {"result"},
-	"yes": {"sign_in", "result"}, "no": {"sign_in"}, "note": {"sign_in"},
-	"taf_id": {"knob", "door"}, "version": {"knob"}, "draft_id": {"door"},
-}
+// for, as fields gives each type's: one no type names (type, id) is every
+// type's. Read from fields, so what a type takes and what its schema
+// offers never part.
+var coachProps = func() map[string][]string {
+	out := map[string][]string{}
+	for _, t := range Types {
+		for _, f := range fields[t] {
+			out[f] = append(out[f], t)
+		}
+	}
+	return out
+}()
 
 // coachSchema is Coach's schema for the given card types alone: of its
 // properties, those every type has and those of one of theirs, in order,
