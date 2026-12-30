@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/tool"
@@ -198,3 +199,54 @@ func TestAStandingLoopCardIsNoStop(t *testing.T) {
 		t.Error("an unanswered loop card that doesn't stand is a stop, as before")
 	}
 }
+
+// An approval of a draft is taken back once its draft is withdrawn in KIFF, and never before: KIFF's yes that came first
+// keeps the card, a draft that isn't this agent's keeps it too, and an answer that met the take-back approves nothing.
+// A connection's approval isn't offered, nor is any approval where nothing withdraws drafts.
+func TestAnApprovalIsTakenBackOnceItsDraftIsWithdrawn(t *testing.T) {
+	ctx := context.Background()
+	draft := shown("c1", `{"type":"approval","id":"job","draft":"drf_1"}`)
+	conn := shown("c2", `{"type":"approval","id":"connect","grant":"grt_1"}`)
+	r := run.Run{Requirements: []run.Requirement{draft, conn}}
+	for name, c := range map[string]struct {
+		withdrawn, saved error
+		taken, isErr     bool
+		says             string
+	}{
+		"withdrawn, then taken back":   {nil, nil, true, false, "Taken back: the card job"},
+		"the yes came first in KIFF":   {drafts.ErrAnsweredFirst, nil, false, false, "approved the card job first"},
+		"not this agent's draft":       {drafts.ErrNotWithdrawn, nil, false, true, "no draft of yours"},
+		"answered as it was withdrawn": {nil, run.ErrAnsweredFirst, false, false, "approves nothing"},
+	} {
+		var order []string
+		withdraw := func(_ context.Context, d string) error { order = append(order, "withdraw "+d); return c.withdrawn }
+		save := func(_ context.Context, call string) error { order = append(order, "save "+call); return c.saved }
+		tb := newTakeBack(r.Requirements, save, withdraw)
+		if s := string(tb.Spec().InputSchema); !strings.Contains(s, `["job"]`) {
+			t.Errorf("%s: offered %s; want the draft's approval alone", name, s)
+		}
+		res, err := tb.Call(ctx, json.RawMessage(`{"card":"job"}`))
+		if err != nil || res.IsError != c.isErr || !strings.Contains(res.Text, c.says) || tb.took("c1") != c.taken {
+			t.Errorf("%s: %+v %v, taken %v", name, res, err, tb.took("c1"))
+		}
+		if len(order) == 0 || order[0] != "withdraw drf_1" || c.withdrawn != nil && len(order) != 1 {
+			t.Errorf("%s: asked %v; the draft is withdrawn first, and the card kept where it wasn't", name, order)
+		}
+		if res, _ := tb.Call(ctx, json.RawMessage(`{"card":"connect"}`)); !res.IsError {
+			t.Errorf("%s: a connection's approval was taken back: %+v", name, res)
+		}
+	}
+	if tb := newTakeBack(r.Requirements, func(context.Context, string) error { return nil }, nil); strings.Contains(string(tb.Spec().InputSchema), "job") {
+		t.Error("an approval was offered where nothing withdraws drafts")
+	}
+	withTool := Agent{Now: func() time.Time { return standNow }, TakeBack: func(context.Context, string) error { return nil },
+		Tools: []tool.Tool{withdrawerTool{}}}.withStanding(r)
+	if withTool.takeBack == nil || withTool.takeBack.withdraw == nil {
+		t.Error("the agent's draft tool wasn't found to withdraw with")
+	}
+}
+
+// withdrawerTool is a tool that withdraws drafts, as the draft tool does.
+type withdrawerTool struct{ tool.Tool }
+
+func (withdrawerTool) WithdrawDraft(context.Context, string) error { return nil }

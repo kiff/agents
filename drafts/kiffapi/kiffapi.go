@@ -82,6 +82,9 @@ func (c *Client) do(ctx context.Context, method, path, bearer string, body []byt
 		}
 		return &Error{Status: resp.StatusCode, Message: msg, Code: code, Problems: e.Problems}
 	}
+	if out == nil {
+		return nil // an answer with no body to read, as a 204
+	}
 	return json.Unmarshal(raw, out)
 }
 
@@ -127,6 +130,21 @@ func (c *Client) Claim(ctx context.Context, draft, secret string) (drafts.Claime
 		return drafts.Claimed{}, errors.New("kiffapi: KIFF's claim answer has no key or agent")
 	}
 	return drafts.Claimed{AgentID: out.AgentID, Key: out.Plaintext, KeyID: out.KeyID}, nil
+}
+
+// Discard takes back the draft that key's agent submitted (DELETE /v1/me/agent-drafts/{id}), while nobody has said yes to
+// it: KIFF's 204, again for one sent again, is done; its 409 (a yes confirmed it, or is on its way) is drafts.ErrAnsweredFirst,
+// and its 404 (not this agent's draft) drafts.ErrNotWithdrawn.
+func (c *Client) Discard(ctx context.Context, key, draft string) error {
+	err := c.do(ctx, http.MethodDelete, "/v1/me/agent-drafts/"+url.PathEscape(draft), key, nil, nil)
+	var e *Error
+	switch {
+	case errors.As(err, &e) && e.Status == http.StatusConflict:
+		return fmt.Errorf("%w: %s", drafts.ErrAnsweredFirst, e.Message)
+	case errors.As(err, &e) && e.Status == http.StatusNotFound:
+		return fmt.Errorf("%w: %s", drafts.ErrNotWithdrawn, e.Message)
+	}
+	return err
 }
 
 // Me says who key speaks for (GET /v1/me).

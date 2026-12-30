@@ -958,3 +958,26 @@ func TestTheBasesDraftToolIsToldTheBasesWords(t *testing.T) {
 		}
 	}
 }
+
+// The draft tool takes back a draft with its own agent's key, its base as well: so an approval it asked for is withdrawn
+// in KIFF as its agent's, and no other key is ever sent for it.
+func TestTheDraftToolWithdrawsWithItsOwnKey(t *testing.T) {
+	var asked, auth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked, auth = append(asked, r.Method+" "+r.URL.Path), append(auth, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	m := memory.NewDrafts()
+	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m, KIFF: kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))}, "t1", "kiff_key_setup")
+	for _, w := range []interface {
+		WithdrawDraft(context.Context, string) error
+	}{tl, tl.Base().(*tooldrafts.Tool)} {
+		if err := w.WithdrawDraft(context.Background(), "drf_1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(asked, []string{"DELETE /v1/me/agent-drafts/drf_1", "DELETE /v1/me/agent-drafts/drf_1"}) || !slices.Equal(auth, []string{"Bearer kiff_key_setup", "Bearer kiff_key_setup"}) {
+		t.Errorf("asked %v with %v", asked, auth)
+	}
+}

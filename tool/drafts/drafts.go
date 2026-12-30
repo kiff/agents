@@ -350,6 +350,16 @@ func (t *Tool) Access() tool.Access { return tool.Own }
 func (t *Tool) Gateway() bool       { return false }
 
 // Base is t as the fresh Coach's base has it: the same tool, told in the base's words (BaseDescription).
+// WithdrawDraft takes back a draft this agent submitted, while nobody has said yes to it (drafts.Service.Withdraw), so an
+// approval it asked for can be taken back: drafts.ErrAnsweredFirst where the yes came first, drafts.ErrNotWithdrawn where
+// KIFF has no draft of this agent's by that id.
+func (t *Tool) WithdrawDraft(ctx context.Context, draft string) error {
+	if t.svc == nil {
+		return drafts.ErrNotWithdrawn
+	}
+	return t.svc.Withdraw(ctx, t.key, draft)
+}
+
 func (t *Tool) Base() tool.Tool {
 	b := *t
 	b.base = true

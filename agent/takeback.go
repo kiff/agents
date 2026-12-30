@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/tool"
@@ -36,8 +37,36 @@ func readCard(in json.RawMessage) cardOf {
 }
 
 // grants reports whether a card's yes grants something on its own (an approval, a drive): taking it back is withdrawing
-// that, which isn't this tool's to do.
+// that first, where what it would grant is withdrawn (withdrawable).
 func (c cardOf) grants() bool { return c.Type == "approval" || c.Type == "drive" }
+
+// DraftWithdrawer is a tool that takes back a KIFF draft its agent submitted, while nobody has said yes to it: an approval
+// that shows that draft is taken back once the draft is withdrawn, never before.
+type DraftWithdrawer interface {
+	WithdrawDraft(ctx context.Context, draft string) error
+}
+
+// withdrawable reports whether c may be taken back with withdraw: a card that grants nothing, or an approval of a draft
+// alone, which withdraw takes back first. A connection's approval and a drive stand until they're answered or run out.
+func (c cardOf) withdrawable(withdraw func(context.Context, string) error) bool {
+	if c.ID == "" {
+		return false
+	}
+	if !c.grants() {
+		return true
+	}
+	return c.Type == "approval" && c.Draft != "" && c.Grant == "" && withdraw != nil
+}
+
+// draftWithdrawer is the first of tools that withdraws its agent's drafts; nil for none.
+func draftWithdrawer(tools []tool.Tool) func(context.Context, string) error {
+	for _, t := range tools {
+		if w, ok := t.(DraftWithdrawer); ok {
+			return w.WithdrawDraft
+		}
+	}
+	return nil
+}
 
 // sameThing reports whether c and o are shown for the same thing: the same type, and the same draft, grant or question,
 // by id. Never by their words.
@@ -57,27 +86,28 @@ func (c cardOf) sameThing(o cardOf) bool {
 // takeBack is the tool, over the cards that stand as the turn begins; save keeps each take-back on the run
 // (Agent.TakeBack), and taken is what it took back, by call id.
 type takeBack struct {
-	cards []run.Requirement
-	save  func(ctx context.Context, call string) error
-	mu    sync.Mutex
-	taken map[string]bool
+	cards    []run.Requirement
+	save     func(ctx context.Context, call string) error
+	withdraw func(ctx context.Context, draft string) error
+	mu       sync.Mutex
+	taken    map[string]bool
 }
 
-func newTakeBack(cards []run.Requirement, save func(ctx context.Context, call string) error) *takeBack {
-	return &takeBack{cards: cards, save: save, taken: map[string]bool{}}
+func newTakeBack(cards []run.Requirement, save, withdraw func(ctx context.Context, id string) error) *takeBack {
+	return &takeBack{cards: cards, save: save, withdraw: withdraw, taken: map[string]bool{}}
 }
 
 func (t *takeBack) Spec() model.ToolSpec {
 	ids := make([]string, 0, len(t.cards))
 	for _, q := range t.cards {
-		if c := readCard(q.Input); c.ID != "" && !c.grants() {
+		if c := readCard(q.Input); c.withdrawable(t.withdraw) {
 			ids = append(ids, c.ID)
 		}
 	}
 	return model.ToolSpec{
 		Name: TakeBackName,
 		Description: "Takes back a card you showed that still waits, by its id, when it no longer fits: it can't be answered " +
-			"on any device after that. An approval isn't taken back here: it stands until it's answered or runs out.",
+			"on any device after that. An approval of a draft is withdrawn in KIFF first; any other approval stands until it's answered or runs out.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"card":{"type":"string","enum":` + mustJSON(ids) + `}},"required":["card"]}`),
 	}
 }
@@ -102,13 +132,27 @@ func (t *takeBack) Call(ctx context.Context, input json.RawMessage) (tool.Result
 		if c.ID != in.Card {
 			continue
 		}
-		if c.grants() {
+		if !c.withdrawable(t.withdraw) {
 			return tool.Result{Text: "This card is an approval: it isn't taken back here, and it stands until it's answered or runs out. Say so, if it no longer fits.", IsError: true}, nil
 		}
 		if t.save == nil {
 			return tool.Result{Text: "This card can't be taken back here: it stands until it's answered or runs out.", IsError: true}, nil
 		}
+		// What an approval would grant is withdrawn first, and only then is its card gone: KIFF says which came first.
+		if c.grants() {
+			switch err := t.withdraw(ctx, c.Draft); {
+			case errors.Is(err, drafts.ErrAnsweredFirst):
+				return tool.Result{Text: "Not taken back: your owner approved the card " + c.ID + " first. Their answer comes to you on its own."}, nil
+			case errors.Is(err, drafts.ErrNotWithdrawn):
+				return tool.Result{Text: "This approval can't be taken back: KIFF has no draft of yours by its id. It stands until it's answered or runs out. Say so, if it no longer fits.", IsError: true}, nil
+			case err != nil:
+				return tool.Result{}, fmt.Errorf("withdrawing card %s's draft: %w", c.ID, err)
+			}
+		}
 		switch err := t.save(ctx, q.CallID); {
+		case errors.Is(err, run.ErrAnsweredFirst) && c.grants():
+			// Its draft is withdrawn already, so the answer that came beside it approves nothing.
+			return tool.Result{Text: "Taken back: the card " + c.ID + "'s draft is withdrawn in KIFF, so the answer your owner gave it at the same moment approves nothing. It comes to you on its own."}, nil
 		case errors.Is(err, run.ErrAnsweredFirst):
 			return tool.Result{Text: "Not taken back: your owner answered the card " + c.ID + " first. Their answer comes to you on its own."}, nil
 		case errors.Is(err, run.ErrNotOpen):

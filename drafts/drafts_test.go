@@ -57,6 +57,8 @@ func (k *kiff) Claim(_ context.Context, draft, secret string) (drafts.Claimed, e
 	return drafts.Claimed{AgentID: "agt_refunds", Key: "kiff_key_taf", KeyID: "k_taf"}, nil
 }
 
+func (k *kiff) Discard(context.Context, string, string) error { return errors.New("not asked here") }
+
 func (k *kiff) Me(_ context.Context, key string) (drafts.Me, error) {
 	if k.meFails > 0 {
 		k.meFails--

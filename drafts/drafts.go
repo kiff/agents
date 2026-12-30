@@ -192,6 +192,9 @@ type KIFF interface {
 	Claim(ctx context.Context, draft, secret string) (Claimed, error)
 	// Me says who key speaks for.
 	Me(ctx context.Context, key string) (Me, error)
+	// Discard takes back the draft that key's own agent submitted, while nobody has said yes to it: ErrAnsweredFirst where
+	// its person's yes came first, ErrNotWithdrawn where KIFF has no draft of that agent's by that id.
+	Discard(ctx context.Context, key, draft string) error
 }
 
 var (
@@ -204,6 +207,12 @@ var (
 	ErrNotClaimable = errors.New("drafts: KIFF can't give the draft's key now: not confirmed yet, or already claimed or discarded")
 	// ErrExpired: the draft expired in KIFF before it was claimed.
 	ErrExpired = errors.New("drafts: the draft expired; it must be submitted again")
+	// ErrAnsweredFirst means KIFF keeps a draft that its person said yes to, or whose yes is on its way: the yes came first,
+	// and the draft stands.
+	ErrAnsweredFirst = errors.New("drafts: its person's yes came first, so the draft stands")
+	// ErrNotWithdrawn means KIFF has no draft by that id that the asking agent submitted: another agent's, a person's, or one
+	// from before KIFF kept who submitted it. Nothing was taken back.
+	ErrNotWithdrawn = errors.New("drafts: KIFF has no draft of this agent's by that id to take back")
 	// ErrTaken: a key is already stored under that reference.
 	ErrTaken = errors.New("drafts: a key is already stored under that reference")
 	// ErrOtherRef: the draft was claimed into another reference.
@@ -261,6 +270,12 @@ func (s *Service) Submit(ctx context.Context, tenant, key string, body json.RawM
 // key is then held in the draft's record before anything else can fail, so
 // a retry finishes the claim from there: it is checked to be the draft's
 // agent's on this tenant, created under keyRef, and dropped from the record.
+// Withdraw takes back draft, submitted with key, while nobody has said yes to it (KIFF.Discard). It only takes away: a
+// draft grants nothing until it's confirmed.
+func (s *Service) Withdraw(ctx context.Context, key, draft string) error {
+	return s.KIFF.Discard(ctx, key, draft)
+}
+
 func (s *Service) Claim(ctx context.Context, tenant, draft, keyRef string) (string, error) {
 	rec, err := s.Store.Get(ctx, tenant, draft)
 	if err != nil {
