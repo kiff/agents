@@ -137,10 +137,16 @@ func TestAConnectionAnotherChatAskedForIsListedAsPlanqueSaysIt(t *testing.T) {
 		"no chat":                   context.Background(),
 		"a session planque refuses": run.WithRef(context.Background(), run.Ref{Session: "not an id", Run: "run_2"}),
 	} {
-		res, err := tl.Call(ctx, json.RawMessage(`{"action":"grants"}`))
-		if err != nil || res.IsError || strings.Contains(res.Text, "asked_here") || strings.Count(res.Text, `"id":`) != 6 || !strings.Contains(res.Text, `"amount_scale":2`) {
-			t.Errorf("%s: listed as %s (%v)", name, res.Text, err)
+		for _, ask := range []string{`{"action":"grants"}`, `{"action":"grants","agent":"a-g_wait"}`} {
+			res, err := tl.Call(ctx, json.RawMessage(ask))
+			if err != nil || res.IsError || strings.Contains(res.Text, "asked_here") || strings.Count(res.Text, `"id":`) != 6 || !strings.Contains(res.Text, `"amount_scale":2`) {
+				t.Errorf("%s, %s: listed as %s (%v)", name, ask, res.Text, err)
+			}
 		}
+	}
+	// A taf's own list, in a chat, keeps it as planque gives it.
+	if res, err := tl.Call(inChat, json.RawMessage(`{"action":"grants","agent":"a-g_wait"}`)); err != nil || res.IsError || strings.Count(res.Text, `"asked_here":false`) != 4 {
+		t.Errorf("a taf's own list in a chat: %s (%v)", res.Text, err)
 	}
 	// What the field is, the tool says once, as a fact.
 	if d := tl.Spec().Description; !strings.Contains(d, "asked_here false where another chat of this person's asked for it") || strings.Contains(d, "ask whether they want to go on") {

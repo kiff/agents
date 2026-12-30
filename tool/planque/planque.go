@@ -280,11 +280,11 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		if err != nil || refused != nil {
 			return deref(refused), err
 		}
+		if !inChat {
+			raw = []byte(withoutWhoAsked(raw))
+		}
 		if in.Agent != "" {
 			return tool.Result{Text: withWhatMatters(raw)}, nil
-		}
-		if !inChat {
-			return tool.Result{Text: withoutWhoAsked(raw)}, nil
 		}
 		return tool.Result{Text: string(raw)}, nil
 	case "request":
