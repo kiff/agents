@@ -179,3 +179,32 @@ func TestAPlanqueGivenItsOperationsIsToldTheBasesWords(t *testing.T) {
 		}
 	}
 }
+
+// A reuse is refused, with nothing asked of planque but its list, where that list can't be read, where it answers
+// something that isn't the list, and where the connection is of a kind the tool can't tell.
+func TestAReuseThatCantBeToldIsRefused(t *testing.T) {
+	for name, answer := range map[string]func(w http.ResponseWriter){
+		"an error":     func(w http.ResponseWriter) { http.Error(w, `{"error":"down"}`, http.StatusInternalServerError) },
+		"not the list": func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"status":"ok"}`)) },
+		"not JSON":     func(w http.ResponseWriter) { _, _ = w.Write([]byte(`the list`)) },
+		"an unknown kind": func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"grants":[{"id":"g1","kind":"a_kind_from_later"}]}`))
+		},
+	} {
+		var posts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				posts.Add(1)
+				_, _ = w.Write([]byte(`{"id":"g_new","status":"pending"}`))
+				return
+			}
+			answer(w)
+		}))
+		p := New(srv.URL, "t1", "k", srv.Client()).Only(feature1...)
+		r, err := p.Call(context.Background(), json.RawMessage(`{"action":"request","reuse":"g1","name":"a","taf_name":"A","tools":[]}`))
+		srv.Close()
+		if err != nil || !r.IsError || posts.Load() != 0 {
+			t.Errorf("%s: %+v %v, %d requests sent", name, r, err, posts.Load())
+		}
+	}
+}

@@ -120,9 +120,10 @@ func must(b []byte, err error) []byte {
 	return b
 }
 
-// wayOfKind is the operation a connection of each kind (planque's list) was made by, beyond an app found by search:
-// a provider's app is none.
-var wayOfKind = map[string]string{"vendor_sign_in": "server", "key": "api", "browser": "browser"}
+// wayOfKind is the operation a connection of each kind (planque's list) was made by, beyond an app found by search: a
+// provider's app is none. A kind with no entry here can't be told, and a reuse of it is refused: one planque adds later
+// fails closed until it has its way.
+var wayOfKind = map[string]string{"provider": "", "vendor_sign_in": "server", "key": "api", "browser": "browser"}
 
 // reusedWay is the operation the account's connection id was made by, as planque lists it, so a reuse is held to the ways
 // the agent was given: "" for a provider's app. A connection the list doesn't hold, or a list that can't be read, is refused.
@@ -137,13 +138,18 @@ func (t *Tool) reusedWay(ctx context.Context, path, id string) (string, *tool.Re
 			Kind string `json:"kind"`
 		} `json:"grants"`
 	}
-	if err != nil || json.Unmarshal(raw, &list) != nil {
+	if err != nil || json.Unmarshal(raw, &list) != nil || list.Grants == nil {
 		return "", &tool.Result{Text: "the account's connections couldn't be read, so the sign-in to reuse can't be told: nothing was sent", IsError: true}
 	}
 	for _, g := range list.Grants {
-		if g.ID == id {
-			return wayOfKind[g.Kind], nil
+		if g.ID != id {
+			continue
 		}
+		way, known := wayOfKind[g.Kind]
+		if !known {
+			return "", &tool.Result{Text: "the sign-in to reuse is of a kind this tool can't tell, so it isn't reused: nothing was sent", IsError: true}
+		}
+		return way, nil
 	}
 	return "", &tool.Result{Text: "reuse names no connection on the account's list: grants lists them", IsError: true, Code: tool.CodeCoachRequest}
 }
