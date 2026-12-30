@@ -44,7 +44,8 @@ type recordedAct struct {
 	// Of is what a yes was said to: the connection's id at planque, the Card's draft at KIFF, or the Card that was ended.
 	Of string `json:"of,omitempty"`
 	// Act is "line" (a message written) or "answer" (a card answered) in tafs cloud, or the route's last word there;
-	// "approve", "confirm" or "key" for a yes to a connection, "card" for a yes to a Card, and "end" for a Card ended.
+	// "approve", "confirm" or "key" for a yes to a connection, "sign-in open" and "sign-in confirm" for one given by a
+	// tap, "card" for a yes to a Card, and "end" for a Card ended.
 	Act    string          `json:"act"`
 	Text   string          `json:"text,omitempty"`
 	Answer json.RawMessage `json:"answer,omitempty"`
@@ -176,6 +177,10 @@ func personsYes(req *http.Request, planque, kiff string) (to, of, act string, ok
 	case planque != "" && req.URL.Host == planque && len(parts) == 6 && parts[0] == "v1" && parts[1] == "accounts" && parts[3] == "grants" &&
 		(parts[5] == "approve" || parts[5] == "confirm" || parts[5] == "key"):
 		return "planque", parts[4], parts[5], true
+	case planque != "" && req.URL.Host == planque && len(parts) == 7 && parts[0] == "v1" && parts[1] == "accounts" && parts[3] == "grants" &&
+		parts[5] == "sign-in" && (parts[6] == "open" || parts[6] == "confirm"):
+		// A tap opens a sign-in and confirms it: two yeses of the person's, as a signature's approve is one.
+		return "planque", parts[4], "sign-in " + parts[6], true
 	case kiff != "" && req.URL.Host == kiff && len(parts) == 5 && parts[0] == "v1" && parts[1] == "me" && parts[2] == "agent-drafts" && parts[4] == "confirm":
 		return "kiff", parts[3], "card", true
 	case kiff != "" && req.URL.Host == kiff && len(parts) == 5 && parts[0] == "v1" && parts[1] == "me" && parts[2] == "mandates" && parts[4] == "revoke":
