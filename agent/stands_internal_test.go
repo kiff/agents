@@ -260,3 +260,23 @@ func (w wrapped) Unwrap() tool.Tool { return w.Tool }
 type withdrawerTool struct{ tool.Tool }
 
 func (withdrawerTool) WithdrawDraft(context.Context, string) error { return nil }
+
+// An approval that names a grant stands until it's answered or runs out, with or without a draft beside it: take_back
+// never offers it, refuses it by its id, and withdraws nothing for it.
+func TestAnApprovalThatNamesAGrantIsNeverTakenBack(t *testing.T) {
+	for name, input := range map[string]string{
+		"a grant alone":       `{"type":"approval","id":"connect","grant":"grt_1"}`,
+		"a grant and a draft": `{"type":"approval","id":"connect","grant":"grt_1","draft":"drf_1"}`,
+	} {
+		var withdrawn []string
+		withdraw := func(_ context.Context, d string) error { withdrawn = append(withdrawn, d); return nil }
+		tb := newTakeBack([]run.Requirement{shown("c1", input)}, func(context.Context, string) error { return nil }, withdraw)
+		if strings.Contains(string(tb.Spec().InputSchema), "connect") {
+			t.Errorf("%s: offered: %s", name, tb.Spec().InputSchema)
+		}
+		res, err := tb.Call(context.Background(), json.RawMessage(`{"card":"connect"}`))
+		if err != nil || !res.IsError || tb.took("c1") || len(withdrawn) != 0 {
+			t.Errorf("%s: %+v %v, taken %v, withdrawn %v", name, res, err, tb.took("c1"), withdrawn)
+		}
+	}
+}
