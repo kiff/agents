@@ -930,3 +930,63 @@ func TestACoachThatNamesItsCardsHasTheBasesDraftTool(t *testing.T) {
 		}
 	}
 }
+
+// cut is a planque tool that can be given some operations alone: Only says which.
+type cut struct {
+	stub
+	only []string
+}
+
+func (c cut) Only(ops ...string) tool.Tool { c.only = ops; return c }
+
+// A definition gives its agent some of planque's operations, each one of them once, a way of request's only with request,
+// and only with planque. It's built with those alone; a build whose planque can't offer fewer refuses it, never giving more.
+func TestADefinitionGivesItsAgentSomeOfPlanquesOperations(t *testing.T) {
+	feature1 := []string{"search", "guide", "request", "grants", "status", "catalog", "tools", "read", "withdraw"}
+	d := registrytest.Definition("t1", "payouts")
+	d.Planque, d.PlanqueActions = "https://planque.test", feature1
+	if err := d.Check(); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]func(*registry.Definition){
+		"without planque":       func(d *registry.Definition) { d.Planque = "" },
+		"no such operation":     func(d *registry.Definition) { d.PlanqueActions = []string{"call"} },
+		"twice":                 func(d *registry.Definition) { d.PlanqueActions = []string{"search", "search"} },
+		"a way without request": func(d *registry.Definition) { d.PlanqueActions = []string{"search", "server"} },
+		"one of none":           func(d *registry.Definition) { d.PlanqueActions = []string{""} },
+	} {
+		b := d
+		b.PlanqueActions = slices.Clone(d.PlanqueActions)
+		bad(&b)
+		if err := b.Check(); err == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+	for _, cuts := range []bool{true, false} {
+		f := newFixture(t)
+		f.b.Planques = []string{"https://planque.test"}
+		f.b.Planque = func(base, gateway, tenant, key string) tool.Tool {
+			if cuts {
+				return cut{stub: stub{name: "planque", access: tool.Own}}
+			}
+			return stub{name: "planque", access: tool.Own}
+		}
+		if err := f.agents.Put(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		a, _, err := f.b.Build(ctx, "t1", "payouts")
+		if !cuts {
+			if !errors.Is(err, registry.ErrPlanqueActions) {
+				t.Errorf("a planque that offers every operation was built: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(a.Tools, func(t tool.Tool) bool { return t.Spec().Name == "planque" })
+		if c, ok := a.Tools[i].(cut); i < 0 || !ok || !slices.Equal(c.only, feature1) {
+			t.Errorf("planque was built with %+v", a.Tools[i])
+		}
+	}
+}

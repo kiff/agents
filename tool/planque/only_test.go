@@ -1,0 +1,118 @@
+package planque
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/kiff/agents/tool"
+)
+
+// feature1 are the operations the fresh Coach's first feature gives it.
+var feature1 = []string{"search", "guide", "request", "grants", "status", "catalog", "tools", "read", "withdraw"}
+
+func schemaOf(t *testing.T, raw json.RawMessage) (props map[string]json.RawMessage, actions []string) {
+	t.Helper()
+	var s struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatalf("the schema isn't one: %v", err)
+	}
+	var a struct {
+		Enum []string `json:"enum"`
+	}
+	_ = json.Unmarshal(s.Properties["action"], &a)
+	return s.Properties, a.Enum
+}
+
+// An agent given some of planque's operations is offered those alone: their actions and the fields they take, and nothing
+// of request's other ways. One given none is offered what it always was, byte for byte.
+func TestAPlanqueGivenItsOperationsOffersThoseAlone(t *testing.T) {
+	all := New("https://planque.test", "t1", "k", nil)
+	if string(all.Spec().InputSchema) != string(all.spec().InputSchema) || all.Spec().Description != all.spec().Description {
+		t.Fatal("a planque given every operation isn't offered what it always was")
+	}
+	cut := all.Only(feature1...).Spec()
+	props, actions := schemaOf(t, cut.InputSchema)
+	want := slices.Clone(feature1)
+	slices.Sort(want)
+	slices.Sort(actions)
+	if !slices.Equal(actions, want) {
+		t.Errorf("the actions offered are %v, want %v", actions, want)
+	}
+	for _, gone := range []string{"server", "api", "browser"} {
+		if _, ok := props[gone]; ok {
+			t.Errorf("%s is offered", gone)
+		}
+	}
+	for _, kept := range []string{"action", "entry", "reuse", "uses", "q", "grant", "tool", "arguments", "tools", "taf_name", "name", "agent"} {
+		if _, ok := props[kept]; !ok {
+			t.Errorf("%s isn't offered", kept)
+		}
+	}
+	if len(cut.InputSchema) >= len(all.Spec().InputSchema) {
+		t.Errorf("the cut's schema is %d characters, every operation's %d", len(cut.InputSchema), len(all.Spec().InputSchema))
+	}
+}
+
+// Every field of planque's schema says which operations it is for, so one added later can't stay in every cut unseen.
+func TestEachOfPlanquesFieldsSaysWhichOperationsItsFor(t *testing.T) {
+	props, actions := schemaOf(t, New("https://planque.test", "t1", "k", nil).spec().InputSchema)
+	for name := range props {
+		if _, ok := fieldOps[name]; !ok && name != "action" {
+			t.Errorf("%s says no operation it's for", name)
+		}
+	}
+	for name, ops := range fieldOps {
+		for _, op := range ops {
+			if !slices.Contains(Operations, op) {
+				t.Errorf("%s is for %s, which is no operation", name, op)
+			}
+		}
+	}
+	for _, a := range actions {
+		if !slices.Contains(Operations, a) {
+			t.Errorf("the action %s is no operation", a)
+		}
+	}
+	if !slices.Equal(Operations, tool.PlanqueOperations) {
+		t.Error("planque's operations aren't the definition's")
+	}
+}
+
+// An operation the agent wasn't given is refused before anything reaches planque, a way of request's as much as an action;
+// one it was given goes.
+func TestAPlanqueRefusesWhatItWasntGivenAndSendsNothing(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"grants":[]}`))
+	}))
+	defer srv.Close()
+	p := New(srv.URL, "t1", "k", srv.Client()).Only(feature1...)
+	for _, in := range []string{
+		`{"action":"describe","api":{"url":"https://x.test/openapi.json"}}`,
+		`{"action":"events","entry":"connector:composio:gmail"}`,
+		`{"action":"reads_again","grant":"g1"}`,
+		`{"action":"request","server":"https://mcp.example.test","name":"a","taf_name":"A"}`,
+		`{"action":"request","api":{"url":"https://x.test/openapi.json"},"name":"a","taf_name":"A"}`,
+		`{"action":"request","entry":"browser@1","browser":{"sites":["shop.test"]},"name":"a","taf_name":"A"}`,
+	} {
+		r, err := p.Call(context.Background(), json.RawMessage(in))
+		if err != nil || !r.IsError || !strings.Contains(r.Text, "isn't offered here") || r.Code != tool.CodeCoachRequest {
+			t.Errorf("%s: %+v %v", in, r, err)
+		}
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("%d calls reached planque", n)
+	}
+	if r, err := p.Call(context.Background(), json.RawMessage(`{"action":"grants"}`)); err != nil || hits.Load() == 0 {
+		t.Errorf("an operation given didn't go: %+v %v", r, err)
+	}
+}

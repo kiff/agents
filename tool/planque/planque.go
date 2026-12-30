@@ -42,6 +42,8 @@ type Tool struct {
 	// reads calls a setup_reads tool through KIFF's gateway, with the
 	// agent's own key (kiff/tafs#138, gate A). Nil: no read is made.
 	reads Reader
+	// only are the operations a definition gave its agent (Only). Nil: every one.
+	only []string
 }
 
 // Reader calls one of the account's tools through KIFF's gateway, as the
@@ -81,7 +83,9 @@ func (t *Tool) Reads(input json.RawMessage) bool {
 	return in.Action == "status" || in.Action == "catalog" || in.Action == "read" || in.Action == "grants" || in.Action == "search" || in.Action == "events" || in.Action == "guide"
 }
 
-func (t *Tool) Spec() model.ToolSpec {
+func (t *Tool) Spec() model.ToolSpec { return t.onlySpec(t.spec()) }
+
+func (t *Tool) spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Connect a taf to the apps its job needs, and follow each connection. planque keeps the sign-in: you never see a token, and never ask for a key, a password or a code. Asking gives the taf nothing until the owner approves. " +
@@ -218,6 +222,26 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return tool.Result{Text: "the input must be {action, …}", IsError: true}, nil
+	}
+	// An operation the agent wasn't given is refused before anything is sent, a way of request's as much as an action.
+	if t.only != nil {
+		ops := []string{in.Action}
+		if in.Action == "request" {
+			if in.Server != "" {
+				ops = append(ops, "server")
+			}
+			if len(in.API) > 0 && string(in.API) != "null" {
+				ops = append(ops, "api")
+			}
+			if len(in.Browser) > 0 && string(in.Browser) != "null" || in.Entry == BrowserEntry {
+				ops = append(ops, "browser")
+			}
+		}
+		for _, op := range ops {
+			if why := t.notOffered(op); why != "" {
+				return tool.Result{Text: why, IsError: true, Code: tool.CodeCoachRequest}, nil
+			}
+		}
 	}
 	path := "/v1/accounts/" + url.PathEscape(t.tenant) + "/grants"
 	switch in.Action {
