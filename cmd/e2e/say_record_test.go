@@ -106,6 +106,9 @@ func TestATrysRecordHoldsItsYeses(t *testing.T) {
 		{at, "/v1/accounts/ten_1/grants/g1/approve", map[string]string{"digest": "the-signed-digest"}},
 		{at, "/v1/accounts/ten_1/grants/g1/key", map[string]string{"key_sha256": "the-key-sha"}},
 		{at, "/v1/accounts/ten_1/grants/g1/confirm", map[string]string{"confirm": "123456"}},
+		{at, "/v1/accounts/ten_1/grants/g2/sign-in/open", map[string]string{"digest": "the-tapped-digest"}},
+		{at, "/v1/accounts/ten_1/grants/g2/sign-in/confirm", map[string]string{"confirm": "654321"}},
+		{at, "/v1/accounts/ten_1/grants/g2/sign-in", map[string]string{"asked": "not a yes"}},
 		{at, "/v1/accounts/ten_1/grants", map[string]string{"asked": "not a yes"}},
 		{card, "/v1/me/agent-drafts/d1/confirm", map[string]string{"signature": "the-signature"}},
 		{card, "/v1/me/device/approval-key", map[string]string{"key": "not a yes"}},
@@ -122,7 +125,8 @@ func TestATrysRecordHoldsItsYeses(t *testing.T) {
 		}
 		got = append(got, a)
 	}
-	want := []recordedAct{{To: "planque", Of: "g1", Act: "approve"}, {To: "planque", Of: "g1", Act: "key"}, {To: "planque", Of: "g1", Act: "confirm"}, {To: "kiff", Of: "d1", Act: "card"}}
+	want := []recordedAct{{To: "planque", Of: "g1", Act: "approve"}, {To: "planque", Of: "g1", Act: "key"}, {To: "planque", Of: "g1", Act: "confirm"},
+		{To: "planque", Of: "g2", Act: "sign-in open"}, {To: "planque", Of: "g2", Act: "sign-in confirm"}, {To: "kiff", Of: "d1", Act: "card"}}
 	if len(got) != len(want) {
 		t.Fatalf("recorded %d yeses, want %d:\n%s", len(got), len(want), out.String())
 	}
@@ -131,7 +135,7 @@ func TestATrysRecordHoldsItsYeses(t *testing.T) {
 			t.Errorf("yes %d: %+v, want %+v", i, g, w)
 		}
 	}
-	for _, never := range []string{"the-signed-digest", "the-key-sha", "123456", "the-signature"} {
+	for _, never := range []string{"the-signed-digest", "the-key-sha", "123456", "the-signature", "the-tapped-digest", "654321"} {
 		if strings.Contains(out.String(), never) {
 			t.Errorf("the record kept %q", never)
 		}
