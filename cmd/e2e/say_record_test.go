@@ -1,0 +1,107 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Each thing the person does in tafs cloud is in the try's record as it went, by the one way the run reaches tafs cloud: a line
+// to Coach that starts a chat, with the chat tafs cloud gave it; a card answered; an approval tapped; a line to a taf. A read
+// isn't an act, and nothing sent to another service is the person's in tafs cloud.
+func TestEachActOfThePersonIsInTheTrysRecordAsItWent(t *testing.T) {
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/messages") && strings.Contains(r.URL.Path, "coach-1") {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"session":"chat-1","run":"run-1"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer cloud.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) }))
+	defer other.Close()
+	u, _ := url.Parse(cloud.URL)
+	var out bytes.Buffer
+	clock := time.Date(2026, 12, 30, 2, 40, 0, 0, time.UTC)
+	rec := &sayRecord{w: &out, host: u.Host, now: func() time.Time { clock = clock.Add(time.Second); return clock }}
+	rec.setCoach("coach-1")
+	hc := rec.recording(cloud.Client())
+	tafs := &client{Base: cloud.URL, HTTP: hc}
+	elsewhere := &client{Base: other.URL, HTTP: hc}
+	ctx := context.Background()
+	for _, step := range []struct {
+		c          *client
+		method, at string
+		body       any
+	}{
+		{tafs, http.MethodPost, "/v1/tafs/coach-1/messages", map[string]any{"text": "Tell me each morning what's due today.", "new_chat": true}},
+		{tafs, http.MethodGet, "/v1/tafs/coach-1/conversation/chat-1", nil},
+		{tafs, http.MethodPost, "/v1/tafs/coach-1/components/q1/answer", map[string]any{"answer": map[string]string{"which": "Mine."}, "session": "chat-1"}},
+		{tafs, http.MethodPost, "/v1/tafs/coach-1/components/a1/approval", map[string]any{"session": "chat-1"}},
+		{elsewhere, http.MethodPost, "/v1/tafs/coach-1/messages", map[string]any{"text": "not tafs cloud"}},
+		{tafs, http.MethodPost, "/v1/tafs/taf-9/messages", map[string]any{"text": "What's due today?", "session": "chat-2"}},
+	} {
+		if _, err := step.c.Do(ctx, step.method, step.at, step.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := rec.Err(); err != nil {
+		t.Fatal(err)
+	}
+	var got []recordedAct
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var a recordedAct
+		if err := json.Unmarshal([]byte(line), &a); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		got = append(got, a)
+	}
+	want := []recordedAct{
+		{To: "coach", Taf: "coach-1", Chat: "chat-1", Act: "line", Text: "Tell me each morning what's due today.", Status: 201},
+		{To: "coach", Taf: "coach-1", Chat: "chat-1", Act: "answer", Answer: json.RawMessage(`{"which":"Mine."}`), Status: 200},
+		{To: "coach", Taf: "coach-1", Chat: "chat-1", Act: "approval", Status: 200},
+		{To: "taf", Taf: "taf-9", Chat: "chat-2", Act: "line", Text: "What's due today?", Status: 200},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("recorded %d acts, want %d:\n%s", len(got), len(want), out.String())
+	}
+	for i, w := range want {
+		g := got[i]
+		if g.To != w.To || g.Taf != w.Taf || g.Chat != w.Chat || g.Act != w.Act || g.Text != w.Text || g.Status != w.Status || string(g.Answer) != string(w.Answer) {
+			t.Errorf("act %d: %+v, want %+v", i, g, w)
+		}
+		if g.At.IsZero() || g.At.Location() != time.UTC || i > 0 && !g.At.After(got[i-1].At) {
+			t.Errorf("act %d at %v: each is kept as it went, in UTC", i, g.At)
+		}
+	}
+}
+
+// A record that can't be written isn't the try's record, and says so.
+func TestARecordWithAHoleSaysSo(t *testing.T) {
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) }))
+	defer cloud.Close()
+	u, _ := url.Parse(cloud.URL)
+	rec := &sayRecord{w: failingWriter{}, host: u.Host, now: time.Now}
+	tafs := &client{Base: cloud.URL, HTTP: rec.recording(cloud.Client())}
+	if _, err := tafs.Do(context.Background(), http.MethodPost, "/v1/tafs/coach-1/messages", map[string]any{"text": "Hello."}); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Err() == nil {
+		t.Fatal("a record that couldn't be written read as whole")
+	}
+	if got := recordPath("out/say.md"); got != "out/say.record.jsonl" {
+		t.Fatalf("the record of out/say.md goes to %s", got)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }

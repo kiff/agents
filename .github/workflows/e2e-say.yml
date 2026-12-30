@@ -63,7 +63,7 @@ jobs:
         with:
           role-to-assume: ${{ secrets.TEST_AWS_EVAL_ROLE }}
           aws-region: eu-west-1
-      - name: What was signed, to the private bucket
+      - name: What was signed, and the try's record, to the private bucket
         if: always()
         env:
           REPORTS: ${{ vars.EVAL_REPORTS }}
@@ -71,3 +71,6 @@ jobs:
           set -euo pipefail
           [ -f say.md ] || exit 0
           aws s3 cp --only-show-errors say.md "s3://$REPORTS/reports/e2e-say-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}/say.md"
+          # The try's own record, each line and tap as it went: as private as the transcript.
+          [ -f say.record.jsonl ] || exit 0
+          aws s3 cp --only-show-errors say.record.jsonl "s3://$REPORTS/reports/e2e-say-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}/say.record.jsonl"

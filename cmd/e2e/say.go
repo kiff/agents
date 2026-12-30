@@ -958,10 +958,27 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	defer private.Close()
 	fmt.Fprintf(private, "the row on the list of jobs: %s\n", plan.Row)
+	// The try's own record, beside the transcript and as private: each line and tap as it went (say_record.go).
+	recordFile, err := os.OpenFile(recordPath(transcript), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer recordFile.Close()
 	t, chat, err := weeklyAccount(ctx, stdout, env, sayKeyEnv, sayPin)
 	if err != nil {
 		return err
 	}
+	cloudURL, err := url.Parse(t.cfg.cloud)
+	if err != nil || cloudURL.Host == "" {
+		return errors.New("-say: tafs cloud's address isn't one")
+	}
+	record := &sayRecord{w: recordFile, host: cloudURL.Host, now: time.Now}
+	t.hc = record.recording(t.hc)
+	defer func() {
+		if err := record.Err(); err != nil {
+			retErr = errors.Join(retErr, errNoRecord, err)
+		}
+	}()
 	t.cfg.zone, t.cfg.lang = plan.Zone, plan.Lang
 	chat.quick = plan.quickLine(stdout)
 	// The test stack's phone approves with its second key, as the app does.
@@ -988,6 +1005,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if chat.coach, started, err = sayCoach(ctx, chat.cloud(), t.kiff, stdout); err != nil {
 		return err
 	}
+	record.setCoach(chat.coach)
 	if started {
 		fmt.Fprintln(stdout, "  Coach started, as the app does on an account's first message")
 	}
