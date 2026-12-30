@@ -111,6 +111,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	disconnect := fs.String("disconnect", "", "only this: disconnect the test account's one grant whose id starts with this (grt_ and at least 4 more), as the owner's phone "+
 		"(disconnect.go), a one-off for a grant an earlier run left. Needs E2E_KIFF_SESSION and E2E_PHONE_KEY")
 	seedFile := fs.String("seed", "", "only this, on the test stack: the plan's seeding calls, made once before its tries, as the seeder (E2E_SEEDER_KEY), through KIFF's gateway (say_judge.go)")
+	keptRequest := fs.String("kept-request", "", "only this, on the test stack: ask for each catalog entry named (comma-separated, such as connector:composio:gmail) as the judge's own connection, its kept sign-in, which then waits in the account's app for its person's yes and sign-in, with nothing approved here (kept_request.go). Needs E2E_JUDGE_AGENT and E2E_JUDGE_KEY")
 	connections := fs.Bool("connections", false, "only this, on the test stack: how many of the account's connections there are of each app in each state, from planque's own list, with nothing written (connections.go)")
 	appReadsOnly := fs.Bool("app-reads", false, "only this, on the test stack: the reads an app makes for Home and Connect apps, side by side and twice, with nothing written (app_reads.go)")
 	heldSend := fs.Bool("held-send", false, "only this, on the test stack: one approved step on each cart page of the practice shop, with no model, sent once and as it was read")
@@ -151,6 +152,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	}
 	if *connections {
 		return runConnections(ctx, env, stdout)
+	}
+	if *keptRequest != "" {
+		return runKeptRequest(ctx, *keptRequest, env, stdout)
 	}
 	if *seedFile != "" {
 		return runSeed(ctx, *seedFile, env, stdout)

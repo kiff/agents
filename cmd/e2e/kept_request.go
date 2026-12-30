@@ -1,0 +1,90 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/kiff/agents/cmd/internal/testaccount"
+)
+
+// -kept-request asks planque, with the judge's own key, for a connection to each app named, for the judge's own agent: the
+// judge's kept sign-ins (say_judge.go). A try reads them by the agent their request names, so a sign-in made from Coach,
+// which names a taf's, is never one. Each then waits in the account's app for its person's yes and sign-in, as any
+// connection an agent asks for does: nothing here approves one, signs in, or sees a password. An app the judge already
+// holds, connected or waiting, isn't asked for again. The log may be public: it names each app by the entry it was given
+// and says what came of it, never an id, an address or an account.
+
+// keptEntry says entry is an app of the catalog as the request takes it.
+func keptEntry(entry string) bool {
+	rest, ok := strings.CutPrefix(entry, "connector:")
+	return ok && rest != "" && !strings.ContainsAny(rest, " /?#")
+}
+
+func runKeptRequest(ctx context.Context, entries string, env func(string) string, out *redacting) error {
+	if env("E2E_STACK") != "test" {
+		return errors.New("-kept-request runs on the test stack alone: E2E_STACK=test")
+	}
+	agent, key := env(judgeAgentEnv), env(judgeKeyEnv)
+	if agent == "" || key == "" {
+		return fmt.Errorf("-kept-request asks as the judge: it needs %s and %s", judgeAgentEnv, judgeKeyEnv)
+	}
+	var apps []string
+	for _, e := range strings.Split(entries, ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			if !keptEntry(e) {
+				return fmt.Errorf("-kept-request takes catalog entries, such as connector:composio:gmail, not %q", e)
+			}
+			apps = append(apps, e)
+		}
+	}
+	if len(apps) == 0 {
+		return errors.New("-kept-request needs one entry or more, separated by commas")
+	}
+	t, _, err := weeklyAccount(ctx, out, env, "", sayPin)
+	if err != nil {
+		return err
+	}
+	gs, err := t.phone.Grants(ctx)
+	if err != nil {
+		return fmt.Errorf("the account's connections couldn't be read, so nothing was asked: %w", err)
+	}
+	held := map[string]string{}
+	for _, g := range keptOf(gs, agent) {
+		if g.Status != "disconnected" && g.Status != "failed" {
+			held[keptGrantEntry(g)] = g.Status
+		}
+	}
+	asks := &client{Base: strings.TrimRight(t.cfg.planque, "/"), HTTP: t.hc,
+		Auth: func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer "+key) }}
+	for _, entry := range apps {
+		if status, ok := held[entry]; ok {
+			fmt.Fprintf(out, "%s: the judge holds it already, %s\n", entry, status)
+			continue
+		}
+		a, err := asks.Do(ctx, http.MethodPost, t.phone.AccountPath()+"/grants", map[string]any{"entry": entry, "agent": agent})
+		if err != nil || a.Err() != nil {
+			return fmt.Errorf("asking for %s: %v %v", entry, err, a.Err())
+		}
+		id, _ := a.Body["id"].(string)
+		g, err := t.phone.Grant(ctx, id)
+		if err != nil {
+			return fmt.Errorf("reading %s's connection back: %w", entry, err)
+		}
+		if g.Request.Agent != agent {
+			return fmt.Errorf("%s's connection names another agent than the judge's: nothing more is asked", entry)
+		}
+		fmt.Fprintf(out, "%s: asked for the judge, %s: it waits in the account's app for its person's yes and sign-in\n", entry, g.Status)
+	}
+	return nil
+}
+
+// keptGrantEntry is the catalog entry of a managed app's connection, as -kept-request is given it, or "".
+func keptGrantEntry(g testaccount.Grant) string {
+	if c := g.Request.Connector; c.Provider != "" && c.Toolkit != "" {
+		return "connector:" + c.Provider + ":" + c.Toolkit
+	}
+	return ""
+}
