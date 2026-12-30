@@ -1,0 +1,36 @@
+name: E2E the account's connections (test stack)
+# How many of the test stack's account's connections there are of each app in each state (cmd/e2e -connections,
+# connections.go), from planque's own list, as its person's phone reads it. Nothing is written, and no model is asked.
+#
+# By hand only, and never beside a proof or a sentence. The log is public: it names an app by its provider's title, and a
+# server, a key or the browser by its kind alone, never an address, an account or an id.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+# The test account's group: it never runs beside a proof or a sentence.
+concurrency:
+  group: test-account-2
+  # Each waiting run keeps its place, a deploy to the test server among them.
+  queue: max
+jobs:
+  connections:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: test
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Count the connections, as the person's phone reads them
+        env:
+          E2E_STACK: test
+          E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
+          PROOF_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
+          PROOF_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
+        run: go run ./cmd/e2e -connections
