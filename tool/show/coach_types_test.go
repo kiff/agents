@@ -132,3 +132,34 @@ func TestEachGivenTypesFieldsAreInItsSchema(t *testing.T) {
 		}
 	}
 }
+
+// A Coach whose definition names its cards is told the base's words of them, written anew beside today's: its shapes and its
+// refusals, shorter than today's cut of the same cards, and nothing of one of our tries in them. A type with no words written
+// yet keeps today's cut, and so does every type given with it; today's Coach is told what it always was.
+func TestACoachGivenItsCardsIsToldTheBasesWords(t *testing.T) {
+	base := []string{"questions", "notice", "approval", "result"}
+	got := NewCoach(base...).Spec().Description
+	want, ok := baseDescription(base)
+	if !ok || got != want {
+		t.Fatalf("the four cards read:\n%s", got)
+	}
+	if cut := coachDescription(coachSpec().Description, base); len(got) >= len(cut) {
+		t.Errorf("the base's words are %d characters, today's cut of the same cards %d", len(got), len(cut))
+	}
+	for _, never := range []string{"Stripe", "Gmail", "Wikipedia", "€", "$", "usual value", "Ask only", "never that it's working"} {
+		if strings.Contains(got, never) {
+			t.Errorf("the base's words hold %q", never)
+		}
+	}
+	for _, typ := range base {
+		if !strings.Contains(got, typ+" {") {
+			t.Errorf("the base's words leave out %s's shape", typ)
+		}
+	}
+	if NewCoach("notice", "sign_in").Spec().Description != coachDescription(coachSpec().Description, []string{"notice", "sign_in"}) {
+		t.Error("a type with no words written yet isn't told today's cut")
+	}
+	if NewCoach().Spec().Description != New().Spec().Description {
+		t.Error("a Coach that names no cards isn't told what it always was")
+	}
+}

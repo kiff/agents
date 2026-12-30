@@ -759,7 +759,11 @@ func (t Tool) Spec() model.ToolSpec {
 	if len(t.types) == 0 {
 		return s
 	}
-	s.Description = coachDescription(s.Description, t.types)
+	if words, ok := baseDescription(t.types); ok {
+		s.Description = words
+	} else {
+		s.Description = coachDescription(s.Description, t.types)
+	}
 	s.InputSchema = coachSchema(s.InputSchema, t.types)
 	return s
 }
