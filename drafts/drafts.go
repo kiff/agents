@@ -111,6 +111,9 @@ type Record struct {
 	// neither.
 	Label     string     `json:"label,omitempty"`
 	Requester *Requester `json:"requester,omitempty"`
+	// Withdrawn: the agent that submitted it took it back in KIFF (Service.Withdraw) before anybody said yes to it. It's
+	// never claimed, nor listed as still to be claimed.
+	Withdrawn bool `json:"withdrawn,omitempty"`
 }
 
 // Requester is who a run was for, as the run names it: a member by their
@@ -270,10 +273,25 @@ func (s *Service) Submit(ctx context.Context, tenant, key string, body json.RawM
 // key is then held in the draft's record before anything else can fail, so
 // a retry finishes the claim from there: it is checked to be the draft's
 // agent's on this tenant, created under keyRef, and dropped from the record.
-// Withdraw takes back draft, submitted with key, while nobody has said yes to it (KIFF.Discard). It only takes away: a
-// draft grants nothing until it's confirmed.
-func (s *Service) Withdraw(ctx context.Context, key, draft string) error {
-	return s.KIFF.Discard(ctx, key, draft)
+// Withdraw takes back draft, submitted with key, while nobody has said yes to it (KIFF.Discard), and marks what's kept of
+// it here as withdrawn, its claim secret dropped. It only takes away: a draft grants nothing until it's confirmed. A
+// record that can't be marked leaves the draft withdrawn in KIFF all the same, which refuses its claim.
+func (s *Service) Withdraw(ctx context.Context, tenant, key, draft string) error {
+	if err := s.KIFF.Discard(ctx, key, draft); err != nil {
+		return err
+	}
+	rec, err := s.Store.Get(ctx, tenant, draft)
+	if errors.Is(err, ErrNotFound) {
+		return nil // a revision, or a draft not submitted here: nothing kept of it
+	}
+	if err != nil {
+		return fmt.Errorf("drafts: %s is withdrawn in KIFF, and what's kept of it here couldn't be read: %w", draft, err)
+	}
+	rec.Withdrawn, rec.Secret = true, ""
+	if err := s.Store.Put(ctx, tenant, draft, rec); err != nil {
+		return fmt.Errorf("drafts: %s is withdrawn in KIFF, and couldn't be marked so here: %w", draft, err)
+	}
+	return nil
 }
 
 func (s *Service) Claim(ctx context.Context, tenant, draft, keyRef string) (string, error) {
@@ -375,7 +393,7 @@ func (s *Service) Unclaimed(ctx context.Context, tenant string) ([]Unclaimed, er
 	}
 	out := []Unclaimed{}
 	for id, r := range recs {
-		if r.Claimed || r.Mismatch || r.AgentID == "" {
+		if r.Claimed || r.Mismatch || r.Withdrawn || r.AgentID == "" {
 			continue
 		}
 		out = append(out, Unclaimed{ID: id, AgentID: r.AgentID, Label: r.Label, Requester: r.Requester})

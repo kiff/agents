@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -217,6 +218,7 @@ func TestAnApprovalIsTakenBackOnceItsDraftIsWithdrawn(t *testing.T) {
 		"the yes came first in KIFF":   {drafts.ErrAnsweredFirst, nil, false, false, "approved the card job first"},
 		"not this agent's draft":       {drafts.ErrNotWithdrawn, nil, false, true, "no draft of yours"},
 		"answered as it was withdrawn": {nil, run.ErrAnsweredFirst, false, false, "approves nothing"},
+		"withdrawn, the run unsaved":   {nil, errors.New("the store is busy"), true, false, "nothing can be approved on it"},
 	} {
 		var order []string
 		withdraw := func(_ context.Context, d string) error { order = append(order, "withdraw "+d); return c.withdrawn }
@@ -239,12 +241,20 @@ func TestAnApprovalIsTakenBackOnceItsDraftIsWithdrawn(t *testing.T) {
 	if tb := newTakeBack(r.Requirements, func(context.Context, string) error { return nil }, nil); strings.Contains(string(tb.Spec().InputSchema), "job") {
 		t.Error("an approval was offered where nothing withdraws drafts")
 	}
-	withTool := Agent{Now: func() time.Time { return standNow }, TakeBack: func(context.Context, string) error { return nil },
-		Tools: []tool.Tool{withdrawerTool{}}}.withStanding(r)
-	if withTool.takeBack == nil || withTool.takeBack.withdraw == nil {
-		t.Error("the agent's draft tool wasn't found to withdraw with")
+	// Found through a wrapper a run puts on a tool, as on one its owner refused a call of.
+	for name, tl := range map[string]tool.Tool{"as it is": withdrawerTool{}, "wrapped": wrapped{withdrawerTool{}}, "wrapped twice": wrapped{wrapped{withdrawerTool{}}}} {
+		withTool := Agent{Now: func() time.Time { return standNow }, TakeBack: func(context.Context, string) error { return nil },
+			Tools: []tool.Tool{tl}}.withStanding(r)
+		if withTool.takeBack == nil || withTool.takeBack.withdraw == nil {
+			t.Errorf("%s: the agent's draft tool wasn't found to withdraw with", name)
+		}
 	}
 }
+
+// wrapped is a tool wrapped as a run wraps one (tool.Unwrapper), hiding what the tool inside it does.
+type wrapped struct{ tool.Tool }
+
+func (w wrapped) Unwrap() tool.Tool { return w.Tool }
 
 // withdrawerTool is a tool that withdraws drafts, as the draft tool does.
 type withdrawerTool struct{ tool.Tool }

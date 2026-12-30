@@ -357,7 +357,7 @@ func (t *Tool) WithdrawDraft(ctx context.Context, draft string) error {
 	if t.svc == nil {
 		return drafts.ErrNotWithdrawn
 	}
-	return t.svc.Withdraw(ctx, t.key, draft)
+	return t.svc.Withdraw(ctx, t.tenant, t.key, draft)
 }
 
 func (t *Tool) Base() tool.Tool {
@@ -426,6 +426,8 @@ func (t *Tool) State(ctx context.Context, shown []json.RawMessage) (string, erro
 			lines[i] = fmt.Sprintf("- %s: couldn't be read now\n", id)
 		case rec.Claimed:
 			lines[i] = fmt.Sprintf("- %s, for agent %s: confirmed by the owner, and the taf has its key\n", id, rec.AgentID)
+		case rec.Withdrawn:
+			lines[i] = fmt.Sprintf("- %s, for agent %s: taken back by this agent before anybody said yes to it; it can't be confirmed\n", id, rec.AgentID)
 		case rec.Mismatch:
 			lines[i] = fmt.Sprintf("- %s, for agent %s: confirmed, but KIFF's key wasn't this agent's, so it wasn't kept\n", id, rec.AgentID)
 		default:

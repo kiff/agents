@@ -252,14 +252,17 @@ func TestStateSaysWhatIsKeptOfEachShownDraft(t *testing.T) {
 	ctx := context.Background()
 	_ = m.Put(ctx, "t1", "drf_1", drafts.Record{AgentID: "refunds-a1", Secret: "kiff_claim_s3cret"})
 	_ = m.Put(ctx, "t1", "drf_2", drafts.Record{AgentID: "refunds-a1", KeyRef: "kiff/refunds-a1", Claimed: true})
+	_ = m.Put(ctx, "t1", "drf_3", drafts.Record{AgentID: "refunds-a1", Withdrawn: true})
 	tl := tooldrafts.New(&drafts.Service{Store: m, Keys: m}, "t1", "kiff_key_setup")
 	text, err := tl.State(ctx, []json.RawMessage{
 		json.RawMessage(`{"type":"approval","draft":"drf_1"}`), json.RawMessage(`{"type":"approval","draft":"drf_2"}`), json.RawMessage(`{"type":"approval","draft":"drf_x"}`),
+		json.RawMessage(`{"type":"approval","draft":"drf_3"}`),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"drf_1, for agent refunds-a1: submitted; not claimed yet", "drf_2, for agent refunds-a1: confirmed by the owner", "drf_x: nothing kept of it here"} {
+	for _, want := range []string{"drf_1, for agent refunds-a1: submitted; not claimed yet", "drf_2, for agent refunds-a1: confirmed by the owner", "drf_x: nothing kept of it here",
+		"drf_3, for agent refunds-a1: taken back by this agent"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("State said %q, want %q in it", text, want)
 		}

@@ -58,11 +58,19 @@ func (c cardOf) withdrawable(withdraw func(context.Context, string) error) bool 
 	return c.Type == "approval" && c.Draft != "" && c.Grant == "" && withdraw != nil
 }
 
-// draftWithdrawer is the first of tools that withdraws its agent's drafts; nil for none.
+// draftWithdrawer is the first of tools that withdraws its agent's drafts, read through every wrapper a run puts on a tool
+// (tool.Unwrapper); nil for none.
 func draftWithdrawer(tools []tool.Tool) func(context.Context, string) error {
 	for _, t := range tools {
-		if w, ok := t.(DraftWithdrawer); ok {
-			return w.WithdrawDraft
+		for t != nil {
+			if w, ok := t.(DraftWithdrawer); ok {
+				return w.WithdrawDraft
+			}
+			u, ok := t.(tool.Unwrapper)
+			if !ok {
+				break
+			}
+			t = u.Unwrap()
 		}
 	}
 	return nil
@@ -151,8 +159,16 @@ func (t *takeBack) Call(ctx context.Context, input json.RawMessage) (tool.Result
 		}
 		switch err := t.save(ctx, q.CallID); {
 		case errors.Is(err, run.ErrAnsweredFirst) && c.grants():
-			// Its draft is withdrawn already, so the answer that came beside it approves nothing.
-			return tool.Result{Text: "Taken back: the card " + c.ID + "'s draft is withdrawn in KIFF, so the answer your owner gave it at the same moment approves nothing. It comes to you on its own."}, nil
+			// Its draft is withdrawn already, so the answer that came beside it approves nothing; the card is answered, not
+			// taken back, and that answer comes on its own.
+			return tool.Result{Text: "The card " + c.ID + "'s draft is withdrawn in KIFF, and your owner answered the card at the same moment: that answer approves nothing, since its draft is gone. It comes to you on its own."}, nil
+		case err != nil && c.grants():
+			// Its draft is withdrawn: nothing can be approved on the card, so the run doesn't wait for it, and it's closed
+			// when the run pauses.
+			t.mu.Lock()
+			t.taken[q.CallID] = true
+			t.mu.Unlock()
+			return tool.Result{Text: "Taken back: the card " + c.ID + "'s draft is withdrawn in KIFF, so nothing can be approved on it; the card itself closes when you've answered."}, nil
 		case errors.Is(err, run.ErrAnsweredFirst):
 			return tool.Result{Text: "Not taken back: your owner answered the card " + c.ID + " first. Their answer comes to you on its own."}, nil
 		case errors.Is(err, run.ErrNotOpen):

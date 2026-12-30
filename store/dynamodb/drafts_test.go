@@ -312,6 +312,7 @@ func TestDraftRecordsToClaimOpenOnlyThose(t *testing.T) {
 		"drf_to_claim": {AgentID: "a", Secret: "s", Label: "A"},
 		"drf_claimed":  {AgentID: "b", Claimed: true, KeyRef: "r"},
 		"drf_held":     {AgentID: "c", Mismatch: true, Key: "kiff_key_c"},
+		"drf_taken":    {AgentID: "e", Withdrawn: true, Label: "E"},
 		"drf_before":   {AgentID: "d", Secret: "s2", Label: "D"},
 	} {
 		if err := d.Put(ctx, "t1", draft, r); err != nil {

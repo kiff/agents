@@ -26,7 +26,7 @@ func stoodAnswered(q run.Requirement, h ToolResultBody) model.Block {
 }
 
 // StoodLapsed opens the entry of a card that stood, whose wait ran out with no answer.
-const StoodLapsed = "[tafs] A card you showed earlier, while you went on for a message of your owner's, ran out with no answer: nothing was approved on it. The card was a call of "
+const StoodLapsed = "[tafs] A card you showed earlier, while you went on for a message of your owner's, ran out with no answer reaching this run; what the services it named hold is theirs to say. The card was a call of "
 
 // stoodLapsed is the entry of a card that stood, whose wait ran out.
 func stoodLapsed(q run.Requirement) model.Block {
