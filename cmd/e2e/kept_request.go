@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -24,7 +25,7 @@ func keptEntry(entry string) bool {
 	return ok && two && p != "" && t != "" && !strings.ContainsAny(t, ":") && !strings.ContainsAny(rest, " /?#")
 }
 
-func runKeptRequest(ctx context.Context, entries string, env func(string) string, out *redacting) error {
+func runKeptRequest(ctx context.Context, entries string, dry bool, env func(string) string, out *redacting) error {
 	if env("E2E_STACK") != "test" {
 		return errors.New("-kept-request runs on the test stack alone: E2E_STACK=test")
 	}
@@ -60,29 +61,51 @@ func runKeptRequest(ctx context.Context, entries string, env func(string) string
 	}
 	asks := &client{Base: strings.TrimRight(t.cfg.planque, "/"), HTTP: t.hc,
 		Auth: func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer "+key) }}
+	return askEach(apps, held, dry, func(entry string) (string, error) { return askKept(ctx, asks, t.phone, entry, agent, out) }, out)
+}
+
+// askEach asks, by ask, for each app the judge doesn't hold yet, and says what came of each. A dry run asks for none: it
+// says which it would ask for, and which the judge holds already.
+func askEach(apps []string, held map[string]string, dry bool, ask func(entry string) (string, error), out io.Writer) error {
 	for _, entry := range apps {
 		if status, ok := held[strings.ToLower(entry)]; ok {
 			fmt.Fprintf(out, "%s: the judge holds it already, %s\n", entry, status)
 			continue
 		}
-		a, err := asks.Do(ctx, http.MethodPost, t.phone.AccountPath()+"/grants", map[string]any{"entry": entry, "agent": agent})
-		if err != nil || a.Err() != nil {
-			return fmt.Errorf("asking for %s: %v %v", entry, err, a.Err())
+		if dry {
+			fmt.Fprintf(out, "%s: would be asked for the judge (a dry run: nothing asked)\n", entry)
+			continue
 		}
-		id, _ := a.Body["id"].(string)
-		if id == "" {
-			return fmt.Errorf("asking for %s: planque's answer names no connection, so it can't be read back", entry)
-		}
-		g, err := t.phone.Grant(ctx, id)
+		status, err := ask(entry)
 		if err != nil {
-			return fmt.Errorf("reading %s's connection back: %w", entry, err)
+			return err
 		}
-		if g.Request.Agent != agent {
-			return fmt.Errorf("%s's connection names another agent than the judge's: nothing more is asked", entry)
-		}
-		fmt.Fprintf(out, "%s: asked for the judge, %s: it waits in the account's app for its person's yes and sign-in\n", entry, g.Status)
+		fmt.Fprintf(out, "%s: asked for the judge, %s: it waits in the account's app for its person's yes and sign-in\n", entry, status)
 	}
 	return nil
+}
+
+// askKept asks planque, as the judge, for entry's connection for agent, and reads it back: its status, or why not. The
+// connection's id is hidden from the log the moment planque's answer gives it, so no error after it, the read-back's
+// "planque has no grant …" among them, prints it.
+func askKept(ctx context.Context, asks *client, phone *testaccount.Phone, entry, agent string, out *redacting) (string, error) {
+	a, err := asks.Do(ctx, http.MethodPost, phone.AccountPath()+"/grants", map[string]any{"entry": entry, "agent": agent})
+	if err != nil || a.Err() != nil {
+		return "", fmt.Errorf("asking for %s: %v %v", entry, err, a.Err())
+	}
+	id, _ := a.Body["id"].(string)
+	if id == "" {
+		return "", fmt.Errorf("asking for %s: planque's answer names no connection, so it can't be read back", entry)
+	}
+	out.hide(id, "<the connection>")
+	g, err := phone.Grant(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("reading %s's connection back: %w", entry, err)
+	}
+	if g.Request.Agent != agent {
+		return "", fmt.Errorf("%s's connection names another agent than the judge's: nothing more is asked", entry)
+	}
+	return g.Status, nil
 }
 
 // keptGrantEntry is the catalog entry of a managed app's connection, as -kept-request is given it, or "".
