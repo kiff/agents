@@ -1586,7 +1586,9 @@ func (s *Server) answerCard(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if !resolved(next, s.now()) {
+	// A card that stood, answered while its run answers its person's message, is read once that turn ends: the run is
+	// at work, and goes on from it.
+	if next.Status != run.Paused || !resolved(next, s.now()) {
 		writeJSON(w, http.StatusAccepted, s.viewRun(next)) // it waits for KIFF, or another card, too
 		return
 	}
@@ -1646,11 +1648,12 @@ func (s *Server) requesterAccess(ctx context.Context, c Caller, r *http.Request)
 
 // openCard is rn's card shown with id that still waits for an answer.
 func openCard(rn run.Run, id string, now time.Time) (run.Requirement, bool) {
-	if rn.Status != run.Paused {
+	if rn.Status != run.Paused && rn.Status != run.Running {
 		return run.Requirement{}, false
 	}
 	for _, q := range rn.Requirements {
-		if !q.Card() || q.Resolved(now) {
+		// While the run is at work, only a card that stands for its person's message waits: it's answered as before.
+		if !q.Card() || q.Resolved(now) || rn.Status == run.Running && !q.Stands(now) {
 			continue
 		}
 		var c struct {
@@ -2346,10 +2349,11 @@ func (s *Server) granted(ctx context.Context, tenant, agent string, q run.Reques
 	return granted, nil
 }
 
-// wroteInstead answers the card a run of the session waits on with what the
-// owner wrote, and goes on with that run; it reports whether it answered the
-// request. With no card waiting, or one answered meanwhile, it does nothing,
-// and the message starts a run as any other.
+// wroteInstead takes what the owner wrote to a run of the session that waits on a card, and goes on with that run; it
+// reports whether it answered the request. A run that waits only on cards its person answers, none a taf's own question,
+// goes on for the message while its cards stand (run.Stand): the message is never a card's answer. A taf's question is
+// answered by what they wrote, and a run that waits on a held call too has the card set aside by it, as before. With no
+// card waiting, or one answered meanwhile, it does nothing, and the message starts a run as any other.
 func (s *Server) wroteInstead(w http.ResponseWriter, r *http.Request, c Caller, sessionID string, q run.Requester, text, key string, background bool) bool {
 	ctx := r.Context()
 	sess, _, err := s.Sessions.Read(ctx, c.Tenant, sessionID)
@@ -2364,6 +2368,22 @@ func (s *Server) wroteInstead(w http.ResponseWriter, r *http.Request, c Caller, 
 		card, ok := firstOpenCard(rn, s.now())
 		if !ok {
 			continue
+		}
+		if !card.Reply {
+			stood, repeat, err := run.Stand(ctx, s.Runs, c.Tenant, rn.ID, text, key, q, s.now())
+			switch {
+			case err == nil && repeat:
+				writeJSON(w, http.StatusAccepted, s.viewRun(stood)) // the same message again, kept once
+				return true
+			case err == nil:
+				s.goOn(w, r, c, stood, background)
+				return true
+			case errors.Is(err, run.ErrDedupConflict):
+				s.fail(w, r, dedupConflict()) // another text under the key of the message kept
+				return true
+			case !errors.Is(err, run.ErrNotOpen):
+				continue // changed meanwhile: the message starts a run as any other
+			}
 		}
 		result, _ := json.Marshal(show.Answered{Answer: json.RawMessage("null"), Words: "In your words: “" + text + "”", Wrote: text})
 		next, err := run.AnswerCardKeyed(ctx, s.Runs, c.Tenant, rn.ID, card.CallID, result, key, s.now())

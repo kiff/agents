@@ -340,8 +340,9 @@ func TestJoiningGivesALineAndNothingMore(t *testing.T) {
 	}
 }
 
-// "yes" typed while a card waits goes to the run that waits, as before, and as words: under a question it goes on and the
-// agent reads it, and under an approval it approves nothing.
+// "yes" typed while a card waits goes to the run that waits, as before, and as words of the person's own: never the card's
+// answer. Under a question or an approval the card stands, answered by nobody, and the run goes on for the message: a
+// message is never an answer to an approval, whatever it says.
 func TestAYesTypedUnderACardIsWords(t *testing.T) {
 	for typ, input := range map[string]string{
 		"a question":  `{"type":"confirm","id":"c","text":"Go on?","options":[{"value":"y","label":"Yes"},{"value":"n","label":"No"}]}`,
@@ -356,12 +357,9 @@ func TestAYesTypedUnderACardIsWords(t *testing.T) {
 		code, body := f.do("t1", "POST", "/agents/payouts/runs", member("ana", "yes", r.Session, nil))
 		f.want(202, code, body, typ)
 		got, _ := f.runs.Get(ctx, "t1", r.ID)
-		var res struct {
-			Answer json.RawMessage `json:"answer"`
-			Wrote  string          `json:"wrote"`
-		}
-		if err := json.Unmarshal(got.Requirements[0].Result, &res); err != nil || body["id"] != r.ID || res.Wrote != "yes" || string(res.Answer) != "null" {
-			t.Errorf("under %s: into %v, recorded %s", typ, body["id"], got.Requirements[0].Result)
+		if q := got.Requirements[0]; body["id"] != r.ID || !q.Answered.IsZero() || len(q.Result) > 0 || !q.Stands(now) ||
+			len(got.Steering) != 1 || got.Steering[0].Text != "yes" || !got.Steering[0].Woke {
+			t.Errorf("under %s: into %v, the card %+v, the messages %+v", typ, body["id"], q, got.Steering)
 		}
 	}
 }

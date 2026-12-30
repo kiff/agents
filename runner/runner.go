@@ -866,6 +866,10 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 			held = append(held, waitResult(a, q))
 			continue
 		}
+		if q.Stands(rn.now()) {
+			held = append(held, StandsResult(q, rn.now()))
+			continue
+		}
 		held = append(held, CardResult(q))
 	}
 	resumed, err := rn.resumed(ctx, a, r, resumes, x.halted || x.noAccess || x.lapsed)
@@ -895,6 +899,24 @@ func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agen
 	out, msgs, err := agent.Continue(loop, a, recording, history, r, held, emit)
 	out, err = x.more(loop, a, recording, msgs, out, err, emit)
 	return x.stop(ctx, recording, d.Keep, out, err)
+}
+
+// answeredMeanwhile is reqs, a pause's requirements, with each card that
+// stood answered as stored on n, the run before the pause: its person may
+// answer it while the run answers their message (run.AnswerCard), and that
+// answer is theirs, kept.
+func answeredMeanwhile(n run.Run, reqs []run.Requirement) []run.Requirement {
+	for i, q := range reqs {
+		if q.Standing.IsZero() || !q.Answered.IsZero() {
+			continue
+		}
+		for _, s := range n.Requirements {
+			if s.CallID == q.CallID && s.Card() && !s.Answered.IsZero() {
+				reqs[i].Answered, reqs[i].Answer, reqs[i].Result, reqs[i].Key = s.Answered, s.Answer, s.Result, s.Key
+			}
+		}
+	}
+	return reqs
 }
 
 // NotCollected is a held call's result when the run's agent was halted before
@@ -1023,6 +1045,24 @@ func ResumedOutcome(res tool.Result) tool.Result {
 // NoAnswer is a card's result when it stopped waiting (run.CardWait) with
 // no answer.
 const NoAnswer = "The owner didn't answer this card: that's neither a yes nor a no, and nothing was approved by it. Don't assume an answer: ask again only if it's still needed."
+
+// StandsOpen is a card's call's result as the model reads it when the run
+// went on before its person answered it, for a message they wrote meanwhile
+// (run.Requirement.Standing). It isn't an answer: the card stays open, and
+// its answer comes later on its own.
+const StandsOpen = "Not answered yet: the owner wrote to you while this card waited, and their message follows, as their own. The card stays open for them to answer, and approves nothing until they do; their answer comes to you later, on its own."
+
+// StandsResult is q's call's result while its card stands: StandsOpen, and
+// how long ago it was shown, as of now.
+func StandsResult(q run.Requirement, now time.Time) agent.ToolResultBody {
+	text := StandsOpen
+	if !q.Expires.IsZero() {
+		if ago := now.Sub(q.Expires.Add(-run.CardWait)).Round(time.Minute); ago >= time.Minute {
+			text += " It was shown " + ago.String() + " ago."
+		}
+	}
+	return agent.ToolResultBody{CallID: q.CallID, Tool: q.Tool, Result: tool.Result{Text: text}}
+}
 
 // CardResult is a card's answer as the show call's result: what the owner
 // chose, as recorded on the run (run.AnswerCard), with what it means
@@ -1589,7 +1629,7 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 		r, err := x.saveStop(ctx, func(n *run.Run) error {
 			before = *n
 			n.Status, n.Stop, n.Output, n.Error = run.Paused, string(out.Stop), out.Text, ""
-			n.Cost, n.Turns, n.Tokens, n.Requirements, n.Paused = out.Cost, out.Turns, out.Tokens, x.rn.untilNextRun(ctx, *n, out.Requirements, now), out.Turn
+			n.Cost, n.Turns, n.Tokens, n.Requirements, n.Paused = out.Cost, out.Turns, out.Tokens, answeredMeanwhile(*n, x.rn.untilNextRun(ctx, *n, out.Requirements, now)), out.Turn
 			ranOn(n, out.Source, out.Region)
 			n.Retries, n.Retry = 0, time.Time{} // a new pause: the sweep's backoff starts again
 			n.Done, n.Sent = run.AddDone(n.Done, out.Done...), n.Sent+out.Sent

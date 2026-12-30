@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -592,6 +593,12 @@ type Requirement struct {
 	// stops, saying it stopped waiting, rather than going on without one
 	// (Lapsed).
 	Reply bool `json:"reply,omitempty"`
+	// Standing is when the run went on with this card still open, on a message
+	// its person wrote while it waited (Stand): the card's call was answered
+	// as still waiting (its answer comes later, as a message of its own), and
+	// the card stands, answerable as before. Zero for a card the run never
+	// went on past.
+	Standing time.Time `json:"standing,omitzero"`
 	// UntilNextRun marks a question in a run a schedule started that waits
 	// until that schedule's next firing (its Expires), not ReplyWait: the
 	// job says how long it waits. Set only with Reply.
@@ -713,6 +720,12 @@ func (r Requirement) Hand() bool { return strings.HasPrefix(r.Exception, HandExc
 // Card reports whether the requirement is a card's, not a held call's.
 func (r Requirement) Card() bool { return r.Kind == KindCard }
 
+// Stands reports whether r is a card the run went on past, on its person's
+// message, that still waits for its answer as of now (Standing).
+func (r Requirement) Stands(now time.Time) bool {
+	return r.Card() && !r.Standing.IsZero() && !r.Resolved(now)
+}
+
 // Resolved reports whether KIFF has resolved the requirement as of now: it
 // was answered, or its hold has expired. A requirement with no expiry and no
 // answer is not resolved: it fails closed, so a run paused before KIFF's
@@ -743,10 +756,31 @@ type Steering struct {
 	// Key is the client's id for this message (dedup_key), if it gave one:
 	// the same key sent again to the run is the same message, kept once.
 	Key string `json:"key,omitempty"`
+	// Woke marks a message that came while the run waited only on its
+	// person's cards, and woke it (Stand): the run takes it after the cards'
+	// results, and keeps it among its turns (Turn.Before), so it isn't given
+	// again after the run's input when the run goes on later.
+	Woke bool `json:"woke,omitempty"`
 }
 
 // Taken is each message the run has taken, in order.
 func (r Run) Taken() []Steering { return r.steering(true) }
+
+// Woken reports whether r, paused, has a message to answer that came while it
+// waited only on cards (Steering.Woke), and every requirement it still waits
+// on is such a card, standing: it may go on for that message, and its cards
+// stand.
+func (r Run) Woken(now time.Time) bool {
+	if r.Status != Paused || !slices.ContainsFunc(r.Steering, func(s Steering) bool { return s.Woke && !s.Taken }) {
+		return false
+	}
+	for _, q := range r.Requirements {
+		if !q.Resolved(now) && !q.Stands(now) {
+			return false
+		}
+	}
+	return true
+}
 
 // Untaken is each message the run hasn't taken (yet), in order.
 func (r Run) Untaken() []Steering { return r.steering(false) }

@@ -798,7 +798,8 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 		out, msgs, err := a.closeAtCap(ctx, rec, msgs, specs, out, emit, LoopNudge)
 		return a.settle(ctx, rec, msgs, out, emit, err)
 	}
-	return a.loop(ctx, rec, msgs, out, emit)
+	out, msgs, err = a.loop(ctx, rec, msgs, out, emit)
+	return a.standStill(ctx, rec, r, msgs, out, err)
 }
 
 // loopAnswers is held with each loop card's result said for the run: LoopRead
@@ -1038,15 +1039,25 @@ func (a Agent) merge(r run.Run, held []ToolResultBody) ([]model.Block, error) {
 		return nil, fmt.Errorf("%w: no result for %q", ErrResults, id)
 	}
 	var out []model.Block
+	inReply := map[string]bool{}
 	for _, b := range r.Paused.Reply.Blocks {
 		if b.Kind != model.ToolUse {
 			continue
 		}
+		inReply[b.CallID] = true
 		res, ok := byCall[b.CallID]
 		if !ok {
 			return nil, fmt.Errorf("%w: run %s: call %q has no result", ErrResults, r.ID, b.CallID)
 		}
 		out = append(out, res)
+	}
+	// A card that stood from an earlier turn has its call's result already: answered since, its answer is an entry of its
+	// own after the results; still standing, it has nothing new to say.
+	now := a.clock()
+	for _, h := range held {
+		if q, ok := requirement(r, h.CallID); ok && !inReply[h.CallID] && q.Card() && !q.Standing.IsZero() && !q.Stands(now) {
+			out = append(out, stoodAnswered(q, h))
+		}
 	}
 	return out, nil
 }

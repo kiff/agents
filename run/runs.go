@@ -534,7 +534,7 @@ func claimOnce(ctx context.Context, runs Runs, tenant, id, claim string, deadlin
 	if err != nil {
 		return Run{}, err
 	}
-	if r.Status == Paused {
+	if r.Status == Paused && !r.Woken(now) {
 		for _, q := range r.Requirements {
 			if !q.Resolved(now) {
 				return r, ErrNotReady
@@ -674,6 +674,70 @@ func SteerSaid(ctx context.Context, runs Runs, tenant, id, text, said, key strin
 		}
 		return next, false, err
 	}
+}
+
+// Stand keeps text, its person's message, on r, a run paused only on cards
+// they answer that aren't a taf's question (Requirement.Reply), and has the
+// run go on for it while those cards stand (Requirement.Standing): the run
+// may be claimed for one turn on it (Woken), and each card keeps its id, its
+// call and its wait, answerable as before. The message is the run's to take
+// (Steering.Woke), never a card's answer. key is the client's id for it: the
+// same key again is that message, kept once (repeat). A run that doesn't
+// wait that way is ErrNotOpen, and its message starts a run of its own.
+func Stand(ctx context.Context, runs Runs, tenant, id, text, key string, q Requester, now time.Time) (next Run, repeat bool, err error) {
+	for try := 1; ; try++ {
+		r, err := runs.Get(ctx, tenant, id)
+		if err != nil {
+			return r, false, err
+		}
+		if m, ok := r.SteeredWith(key); ok {
+			if m.Text != text || m.Requester != q {
+				return r, false, ErrDedupConflict
+			}
+			return r, true, nil
+		}
+		if !onCards(r, now) {
+			return r, false, ErrNotOpen
+		}
+		next, err := Change(ctx, runs, r, now, func(n *Run) error {
+			if !onCards(*n, now) {
+				return ErrNotOpen
+			}
+			if len(n.Steering) >= MaxSteering || steeringBytes(n.Steering)+len(text) > MaxSteeringBytes {
+				return ErrFull
+			}
+			for i, c := range n.Requirements {
+				if !c.Resolved(now) && c.Standing.IsZero() {
+					n.Requirements[i].Standing = now.UTC()
+				}
+			}
+			n.Steering = append(n.Steering, Steering{Text: text, At: now.UTC(), Requester: q, Key: key, Woke: true})
+			return nil
+		})
+		if errors.Is(err, ErrConflict) && try < SaveTries {
+			continue
+		}
+		return next, false, err
+	}
+}
+
+// onCards reports whether r is paused, not asked to stop, and waits only on
+// cards its person answers that aren't a taf's question: at least one.
+func onCards(r Run, now time.Time) bool {
+	if r.Status != Paused || r.Cancel {
+		return false
+	}
+	waits := false
+	for _, q := range r.Requirements {
+		if q.Resolved(now) {
+			continue
+		}
+		if !q.Card() || q.Reply {
+			return false
+		}
+		waits = true
+	}
+	return waits
 }
 
 // MaxDoneBytes bounds the inputs a run keeps with what it did (Done), all
@@ -1252,7 +1316,9 @@ func AnswerCardKeyed(ctx context.Context, runs Runs, tenant, id, call string, re
 			return r, err
 		}
 		i := slices.IndexFunc(r.Requirements, func(q Requirement) bool { return q.Card() && q.CallID == call })
-		if i < 0 || r.Status != Paused || r.Requirements[i].Resolved(now) {
+		// A card that stands is answered while the run answers its person's
+		// message too: kept now, and the run reads it once that turn ends.
+		if i < 0 || r.Requirements[i].Resolved(now) || r.Status != Paused && (r.Status != Running || !r.Requirements[i].Stands(now)) {
 			return r, ErrNotOpen
 		}
 		next, err := Change(ctx, runs, r, now, func(n *Run) error {
