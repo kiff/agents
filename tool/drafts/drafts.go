@@ -35,6 +35,8 @@ type Tool struct {
 	// granted, when set, says which agents planque holds a grant for, so a
 	// draft for an agent with none is refused before KIFF sees it.
 	granted tool.Granted
+	// base is set for the fresh Coach's base: told BaseDescription, and the rest as it is.
+	base bool
 }
 
 // CheckGrants has the tool refuse a draft for an agent planque holds no
@@ -347,7 +349,31 @@ func New(svc *drafts.Service, tenant, key string) *Tool {
 func (t *Tool) Access() tool.Access { return tool.Own }
 func (t *Tool) Gateway() bool       { return false }
 
+// Base is t as the fresh Coach's base has it: the same tool, told in the base's words (BaseDescription).
+func (t *Tool) Base() tool.Tool {
+	b := *t
+	b.base = true
+	return &b
+}
+
+// BaseDescription is what the base's Coach is told of the tool: what it takes, what it does and what it refuses, beside
+// what every other agent is told, never cut from it.
+const BaseDescription = "Submit a taf's KIFF draft, made from the rules notice the owner was shown: submit {agent_id, label, notice}, " +
+	"with the notice's id. KIFF writes the taf's Cards from those rules, which are the whole of what the taf may do: for a taf " +
+	"that has rules already, the notice has a change, and KIFF keeps every other rule from its own copy. The draft grants " +
+	"nothing until the owner confirms it on their own device. Its answer says what KIFF will do with each tool and what to show " +
+	"next: for a new taf, the approval it names; for a change to a taf at work, its result. A rule KIFF can't hold is refused " +
+	"with every one named and what KIFF can hold. A taf with no app has rules [] on its notice. You never get the taf's key."
+
 func (t *Tool) Spec() model.ToolSpec {
+	s := t.spec()
+	if t.base {
+		s.Description = BaseDescription
+	}
+	return s
+}
+
+func (t *Tool) spec() model.ToolSpec {
 	return model.ToolSpec{
 		Name: Name,
 		Description: "Submit a taf's KIFF draft, made from the rules notice the owner was shown: submit {agent_id, label, notice}, with the notice's id. KIFF writes the taf's Cards from those rules, and you write none. " +

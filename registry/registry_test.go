@@ -898,3 +898,35 @@ func TestAChangeIsShownByTheAgentsOwnDraftTool(t *testing.T) {
 		t.Errorf("KIFF was asked %d times", asked)
 	}
 }
+
+// based is a draft tool that has the base's words: Base gives one told them.
+type based struct {
+	stub
+	base bool
+}
+
+func (b based) Base() tool.Tool { b.base = true; return b }
+
+// A Coach that names its cards is the fresh Coach's base: its draft tool is the base's. One that names none keeps today's.
+func TestACoachThatNamesItsCardsHasTheBasesDraftTool(t *testing.T) {
+	for _, names := range []bool{true, false} {
+		f := newFixture(t)
+		f.b.Drafts = func(tenant, key string) tool.Tool { return based{stub: stub{name: "kiff_draft", access: tool.Own}} }
+		d := registrytest.Definition("t1", "payouts")
+		d.Show, d.Drafts = true, true
+		if names {
+			d.CoachTypes = []string{"questions", "notice", "approval", "result"}
+		}
+		if err := f.agents.Put(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		a, _, err := f.b.Build(ctx, "t1", "payouts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(a.Tools, func(t tool.Tool) bool { return t.Spec().Name == "kiff_draft" })
+		if i < 0 || a.Tools[i].(based).base != names {
+			t.Errorf("naming its cards %v: the draft tool is %+v", names, a.Tools)
+		}
+	}
+}
