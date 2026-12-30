@@ -69,6 +69,7 @@ var Answers = map[string]string{
 	"done":    "planque:done",
 	"skipped": "planque:skipped",
 	"expired": "planque:expired",
+	"unknown": "planque:unknown",
 }
 
 // NotPausedYet is the 404's body for a note no run has paused on yet: the

@@ -47,7 +47,8 @@ const HandExpired = `{"state":"expired","next":"The person didn't do this step i
 
 // collectHand is the answer to a hand-over a run paused on, once planque's
 // signed note said it was answered, or HandWait passed. Answered done or
-// skipped, or HandWait passed with no note (one lost on its way: planque
+// skipped, said unknown (a step sent whose end planque can't tell), or
+// HandWait passed with no note (one lost on its way: planque
 // keeps the person's answer, and says expired when there is none), the
 // person's answer is read from planque again: as a new operation (the paused
 // call's own answered "waiting", and KIFF gives an operation's first answer
@@ -55,7 +56,7 @@ const HandExpired = `{"state":"expired","next":"The person didn't do this step i
 // planque's note said expired, the run was cancelled, or any other answer:
 // HandExpired, with nothing read.
 func collectHand(ctx context.Context, t *gatewayTool, q run.Requirement) (tool.Result, error) {
-	if q.Answer != "planque:done" && q.Answer != "planque:skipped" && q.Answer != "" {
+	if q.Answer != "planque:done" && q.Answer != "planque:skipped" && q.Answer != "planque:unknown" && q.Answer != "" {
 		return tool.Result{Text: HandExpired}, nil
 	}
 	input, err := withOperation(q.Input, q.Operation+".answered")
