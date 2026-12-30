@@ -1,0 +1,80 @@
+# E2E judge key: makes the judge on the test stack's account (cmd/e2e -judge-key), the agent whose reads judge a try by
+# the app's own record (cmd/e2e/say_judge.go): a new agent with no Card, its draft signed by the test phone's approval
+# key, and its key claimed. It's made once; an account that has a judge is left as it is, and a person revokes the old
+# key before a new one is made. The judge calls nothing until its sign-ins bring Cards, each its person's yes (E2E kept
+# request).
+#
+# The agent and its key leave the run only sealed (age) to the one public key pinned in the repository variable
+# E2E_SIGNIN_RECIPIENT, never one named at dispatch, as an artifact kept one day: whoever holds its private key opens
+# it and sets the test environment's TEST_E2E_JUDGE_AGENT and TEST_E2E_JUDGE_KEY. They go from cmd/e2e to age through a
+# pipe and touch no file unsealed. No token here may write secrets, and nothing secret is printed.
+#
+# Only a login named in the repository variable E2E_SIGNIN_ACTORS (space-separated) may run it, or re-run it; with
+# none named, no one may. With no E2E_SIGNIN_RECIPIENT, or one that isn't an age public key, it doesn't run.
+name: E2E judge key (test stack)
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+# The test account's group: it never runs beside a try, whose judge it makes.
+concurrency:
+  group: test-account-2
+  queue: max
+
+jobs:
+  judge:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: test
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Who may run it, and the recipient
+        env:
+          ACTORS: ${{ vars.E2E_SIGNIN_ACTORS }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING: ${{ github.triggering_actor }}
+          RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
+        run: |
+          # Both who dispatched it and who started this attempt: a re-run keeps the dispatcher as actor.
+          [[ -n "${ACTORS// }" && " $ACTORS " == *" $ACTOR "* && " $ACTORS " == *" $TRIGGERING "* ]] || { echo "::error::only a login in E2E_SIGNIN_ACTORS makes the judge"; exit 1; }
+          [[ "$RECIPIENT" =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || { echo "::error::E2E_SIGNIN_RECIPIENT: one age public key (age1 and 58 more characters)"; exit 1; }
+          echo "Sealed to E2E_SIGNIN_RECIPIENT: $RECIPIENT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: age
+        run: sudo apt-get install -y -q age >/dev/null && age --version
+      - name: The judge, made and sealed as it's written
+        env:
+          E2E_STACK: test
+          # Secrets, masked in the public log: the test stack's addresses are never printed.
+          E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
+          E2E_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
+          E2E_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
+          RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/out"
+          sealed="$RUNNER_TEMP/out/e2e-judge-key.age"
+          go build -o "$RUNNER_TEMP/e2e" ./cmd/e2e
+          # Its two lines (the agent, its key) go straight into age; anything but two lines fails. The sealing
+          # substitution comes last, so $! is its process and wait gives its status.
+          "$RUNNER_TEMP/e2e" -judge-key >(set -o pipefail; awk '{print} END {exit NR==2 ? 0 : 1}' | age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
+          wait $! || { rm -f "$sealed"; echo "::error::the judge's mint wrote no agent and key"; exit 1; }
+          echo "Sealed. Open with: age -d -i <the key file> e2e-judge-key.age (line 1: TEST_E2E_JUDGE_AGENT; line 2: TEST_E2E_JUDGE_KEY)." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-judge-key
+          path: ${{ runner.temp }}/out/e2e-judge-key.age
+          retention-days: 1
+          if-no-files-found: error
