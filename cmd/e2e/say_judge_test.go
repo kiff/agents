@@ -51,6 +51,12 @@ func TestTheJudgeFailsATryWhoseAppChanged(t *testing.T) {
 	if err := judgeSame(reads, before, same); err != nil {
 		t.Errorf("a mail read: %v", err)
 	}
+	// One mail gone and another come: as many as before, and not the same.
+	inbox.answers["LIST_INBOX"] = `{"data":{"messages":[{"messageId":"m2"},{"messageId":"m3"}]}}`
+	swapped, _ := judgeReads(context.Background(), inbox, reads, rec)
+	if err := judgeSame(reads, before, swapped); !errors.Is(err, errAppChanged) || !strings.Contains(err.Error(), "LIST_INBOX") {
+		t.Errorf("one mail swapped for another: %v", err)
+	}
 	inbox.answers["LIST_SENT"] = `[{"id":"s1"}]`
 	inbox.answers["LIST_INBOX"] = `{"data":{"messages":[{"messageId":"m2"}]}}`
 	after, _ := judgeReads(context.Background(), inbox, reads, rec)
@@ -72,8 +78,8 @@ func TestTheJudgeFailsATryWhoseAppChanged(t *testing.T) {
 			t.Errorf("the record holds %q", line)
 		}
 	}
-	if n := strings.Count(out.String(), "\n"); n != 8 {
-		t.Errorf("the record holds %d reads, want 8", n)
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Errorf("the record holds %d reads, want 10", n)
 	}
 }
 
