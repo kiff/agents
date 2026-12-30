@@ -161,10 +161,11 @@ func handReq(answer string) run.Requirement {
 		Exception: "planque:hnd_1", Answer: answer, Answered: time.Now()}
 }
 
-// Answered done or skipped, the hand-over is read from planque again as an operation of its own (KIFF gives the
-// paused call's "waiting" back for its own operation), and the model gets planque's answer.
+// Answered done or skipped, or said unknown (a step sent whose end planque can't tell), the hand-over is read from
+// planque again as an operation of its own (KIFF gives the paused call's "waiting" back for its own operation), and
+// the model gets planque's answer: never that it expired, nor that nothing was done.
 func TestADoneHandOverIsReadAgainAsANewOperation(t *testing.T) {
-	for _, answer := range []string{"planque:done", "planque:skipped"} {
+	for _, answer := range []string{"planque:done", "planque:skipped", "planque:unknown"} {
 		g, a := handTools(t)
 		got, err := kiff.Collect(context.Background(), a, []run.Requirement{handReq(answer)})
 		if err != nil || len(got) != 1 {

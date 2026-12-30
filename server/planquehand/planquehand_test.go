@@ -212,7 +212,7 @@ func TestADoneNoteLeavesTheRunReadyAndNamesItsTenant(t *testing.T) {
 }
 
 func TestEachAnswerIsRecordedInPlanquesWords(t *testing.T) {
-	for answer, want := range map[string]string{"done": "planque:done", "skipped": "planque:skipped", "expired": "planque:expired"} {
+	for answer, want := range map[string]string{"done": "planque:done", "skipped": "planque:skipped", "expired": "planque:expired", "unknown": "planque:unknown"} {
 		e := setup(t)
 		if w := e.signed(t, e.note(answer, "hnd_1", e.run, e.now)); w.Code != http.StatusOK {
 			t.Fatalf("%s: %d", answer, w.Code)
