@@ -31,6 +31,9 @@ type sayPlan struct {
 	// Row is the row of the list of jobs that this plan's sentence and fact come from: written by somebody who doesn't build
 	// Coach, never by whoever runs the try. A plan without one is refused, and the transcript names it.
 	Row string `json:"row"`
+	// FreshCoach is a try of the fresh Coach: each of Coach's Cards in force but coach-reads is ended before its first line
+	// (say_fresh.go).
+	FreshCoach bool `json:"fresh_coach,omitempty"`
 	// Say is the person's request, sent to Coach unchanged.
 	Say string `json:"say"`
 	// Fact answers Coach when it asks something, such as which account. It
@@ -1059,6 +1062,13 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		fmt.Fprintf(stdout, "  the account: %d agents before, %d after; %d connections after\n", len(before), len(after), sayConnected(left))
 		retErr = errors.Join(retErr, sayAsFound(before, after, left))
 	}()
+	if plan.FreshCoach {
+		n, err := endCoachsCards(ctx, t.kiff, coachReads)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "  a fresh Coach: %d of its Cards ended, %s kept\n", n, coachReads)
+	}
 	// What the shops kept before Coach hears a word, so what the taf does with the planted order, at setup or after, is its
 	// own (say_planted.go). A shop that can't be read fails the check, and the try goes on.
 	planted := plantedAt(shops, env(sayKeptEnv))

@@ -41,10 +41,10 @@ type recordedAct struct {
 	To   string `json:"to"`
 	Taf  string `json:"taf,omitempty"`
 	Chat string `json:"chat,omitempty"`
-	// Of is what a yes was said to: the connection's id at planque, the Card's draft at KIFF.
+	// Of is what a yes was said to: the connection's id at planque, the Card's draft at KIFF, or the Card that was ended.
 	Of string `json:"of,omitempty"`
 	// Act is "line" (a message written) or "answer" (a card answered) in tafs cloud, or the route's last word there;
-	// "approve", "confirm" or "key" for a yes to a connection, and "card" for a yes to a Card.
+	// "approve", "confirm" or "key" for a yes to a connection, "card" for a yes to a Card, and "end" for a Card ended.
 	Act    string          `json:"act"`
 	Text   string          `json:"text,omitempty"`
 	Answer json.RawMessage `json:"answer,omitempty"`
@@ -178,6 +178,9 @@ func personsYes(req *http.Request, planque, kiff string) (to, of, act string, ok
 		return "planque", parts[4], parts[5], true
 	case kiff != "" && req.URL.Host == kiff && len(parts) == 5 && parts[0] == "v1" && parts[1] == "me" && parts[2] == "agent-drafts" && parts[4] == "confirm":
 		return "kiff", parts[3], "card", true
+	case kiff != "" && req.URL.Host == kiff && len(parts) == 5 && parts[0] == "v1" && parts[1] == "me" && parts[2] == "mandates" && parts[4] == "revoke":
+		// A Card the person ended: an act of theirs, as a yes is.
+		return "kiff", parts[3], "end", true
 	}
 	return "", "", "", false
 }
