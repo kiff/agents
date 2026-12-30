@@ -92,11 +92,15 @@ jobs:
           sealed="$RUNNER_TEMP/out/e2e-kept-signin.age"
           go build -o "$RUNNER_TEMP/e2e" ./cmd/e2e
           # The links go straight into age, and touch no file unsealed; the sealing substitution is the last, so $! is it.
-          "$RUNNER_TEMP/e2e" -kept-request "$APPS" -kept-step approve -kept-sealed >(age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
+          # An app whose yes fails leaves the run failing, and what was sealed before it is kept and uploaded: an ask approved
+          # isn't approved again, and its link is in no other place.
+          failed=0
+          "$RUNNER_TEMP/e2e" -kept-request "$APPS" -kept-step approve -kept-sealed >(age -r "$RECIPIENT" -o "$sealed") || failed=1
           wait $! || { rm -f "$sealed"; echo "::error::the links weren't sealed"; exit 1; }
-          echo "Sealed. Open with: age -d -i <the key file> e2e-kept-signin.age (one line per app: its entry, a tab, its sign-in link)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Sealed. Open with: age -d -i <the key file> e2e-kept-signin.age (one line per app: its entry, a tab, its sign-in link). Each link lives an hour from this run." >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: inputs.step == 'approve'
+        if: always() && inputs.step == 'approve'
         with:
           name: e2e-kept-signin
           path: ${{ runner.temp }}/out/e2e-kept-signin.age
