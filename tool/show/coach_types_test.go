@@ -224,6 +224,9 @@ func TestACoachShowsAskTafOnlyWhereItsNamed(t *testing.T) {
 	for _, in := range []string{
 		`{"type":"ask_taf","id":"open","taf_id":"not a taf id!","text":"x"}`,
 		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"pens\u202eright to left"}`,
+		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"pens\u2066isolated\u2069"}`,
+		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"pens\rover the line"}`,
+		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"pens\u200bhidden"}`,
 		`{"type":"ask_taf","id":"open","text":"x"}`,
 		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":""}`,
 		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"` + strings.Repeat("x", MaxAsk+1) + `"}`,
