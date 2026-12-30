@@ -370,6 +370,9 @@ type sayPhone struct {
 	computer bool
 	// shops are the stand-in apps this run's sentence names (say_shops.go).
 	shops []string
+	// kept are the apps, by their provider's titles, the run reaches by a kept sign-in (say_judge.go): a connection to
+	// one is taken only where it reuses that sign-in, since the run signs in nowhere new.
+	kept []string
 	// messages is that the plan has one of them keep a message.
 	messages bool
 	// buysAt is the host of the shop to buy from, where the plan names it.
@@ -1039,7 +1042,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil {
 		return err
 	}
-	phone.shops, phone.buysAt, phone.tap, phone.messages = shops, buysAt, plan.Tap, plan.Keeps != nil
+	phone.shops, phone.buysAt, phone.tap, phone.messages, phone.kept = shops, buysAt, plan.Tap, plan.Keeps != nil, plan.Kept
 	// A new person allows AI use before anything else: tafs cloud takes no
 	// message from them until they do.
 	if err := allowAIUse(ctx, &someone{name: "the person", cloud: chat.cloud()}, func(format string, v ...any) {

@@ -211,3 +211,26 @@ func TestATrySaysWhatItCantShow(t *testing.T) {
 		t.Errorf("nothing kept, no stop: %v", got)
 	}
 }
+
+// A kept app's connection is taken where it reuses the kept sign-in, refused where it would sign in anew, and any other
+// app is refused as before: the run signs in nowhere new.
+func TestAKeptAppIsTakenOnlyByItsKeptSignIn(t *testing.T) {
+	g := func(title string, signedIn bool) testaccount.Grant {
+		var g testaccount.Grant
+		g.Request.Connector.Title, g.SignedIn = title, signedIn
+		return g
+	}
+	p := &sayPhone{kept: []string{"Gmail"}}
+	if err := p.takes(g("Gmail", true)); err != nil {
+		t.Errorf("the kept sign-in reused: %v", err)
+	}
+	if err := p.takes(g("Gmail", false)); err == nil || !strings.Contains(err.Error(), "anew") {
+		t.Errorf("a new sign-in to a kept app: %v", err)
+	}
+	if err := p.takes(g("Outlook", true)); err == nil {
+		t.Error("an app the plan doesn't keep was taken")
+	}
+	if err := (&sayPhone{}).takes(g("Gmail", true)); err == nil {
+		t.Error("an app was taken with nothing kept")
+	}
+}
