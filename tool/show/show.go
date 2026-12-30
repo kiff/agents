@@ -68,6 +68,14 @@ const AskOwner = "ask_owner"
 // place of Types (registry Definition.ShowTypes).
 var TafTypes = []string{AskCoach, AskOwner}
 
+// AskTaf is Coach's card that opens one of its person's tafs' own chats with their words written in its box, ahead of
+// anything typed there: the person sends it, and Coach starts no run of the taf's. ask_coach's mirror; it waits for nothing.
+const AskTaf = "ask_taf"
+
+// CoachOnlyTypes are Coach's cards that a definition names (registry Definition.CoachTypes), and that no Coach given every
+// type has: what Coach has always said stays as it was, and a Coach is told one of these only where it's named.
+var CoachOnlyTypes = []string{AskTaf}
+
 // MaxAsk bounds an ask_coach card's request.
 const MaxAsk = 500
 
@@ -710,6 +718,7 @@ var fields = map[string][]string{
 	"door":      {"taf_id", "draft_id"}, // no agent words: the app draws the door's draft as tafs cloud keeps it
 	"drive":     {"text"},               // the request, in the owner's words: the app's approval prompt names it (kiff/tafs#544)
 	AskCoach:    {"text"},               // the owner's request for Coach, in their words: the app writes it into Coach's box
+	AskTaf:      {"taf_id", "text"},     // the taf's tafs id, and the person's words, which the app writes into that taf's box
 	AskOwner:    {"text", "options"},    // the taf's question, in its words, and the choices it offers, if any
 }
 
@@ -833,7 +842,7 @@ func coachDescription(all string, given []string) string {
 // offers never part.
 var coachProps = func() map[string][]string {
 	out := map[string][]string{}
-	for _, t := range Types {
+	for _, t := range slices.Concat(Types, CoachOnlyTypes) {
 		for _, f := range fields[t] {
 			out[f] = append(out[f], t)
 		}
@@ -873,7 +882,7 @@ func coachSchema(all json.RawMessage, given []string) json.RawMessage {
 			continue
 		}
 		if name == "type" {
-			v = json.RawMessage(`{"type":"string","enum":` + mustJSON(slices.DeleteFunc(slices.Clone(Types), func(t string) bool { return !slices.Contains(given, t) })) + `}`)
+			v = json.RawMessage(`{"type":"string","enum":` + mustJSON(slices.DeleteFunc(slices.Concat(Types, CoachOnlyTypes), func(t string) bool { return !slices.Contains(given, t) })) + `}`)
 		}
 		if n > 0 {
 			b.WriteByte(',')
@@ -1179,7 +1188,7 @@ func parse(input json.RawMessage) (Component, faults, error) {
 		}
 		return Component{}, nil, err
 	}
-	if !slices.Contains(Types, c.Type) && !slices.Contains(TafTypes, c.Type) {
+	if !slices.Contains(Types, c.Type) && !slices.Contains(TafTypes, c.Type) && !slices.Contains(CoachOnlyTypes, c.Type) {
 		return Component{}, nil, fmt.Errorf("type must be one of %s", strings.Join(Types, ", "))
 	}
 	if !idPattern.MatchString(c.ID) {
@@ -1283,6 +1292,12 @@ func (c Component) check() error {
 		return text("text", c.Text, true, MaxLabel)
 	case AskCoach:
 		// The owner's request for Coach, in their words: the app writes it into Coach's box.
+		return text("text", c.Text, true, MaxAsk)
+	case AskTaf:
+		// The person's words for one of their tafs, which the app writes into that taf's box; the person sends them.
+		if !refPattern.MatchString(c.TafID) {
+			return fmt.Errorf("taf_id is the taf's tafs id")
+		}
 		return text("text", c.Text, true, MaxAsk)
 	case AskOwner:
 		// The question, and up to MaxOptions choices; with none, the person answers in their own words.

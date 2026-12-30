@@ -203,3 +203,37 @@ func TestTheBasesSchemaIsInTheBasesWords(t *testing.T) {
 		t.Error("a type the base hasn't written takes the base's schema")
 	}
 }
+
+// ask_taf, Coach's card that opens one of the person's tafs' chats with their words in its box, is shown only by a Coach
+// whose definition names it: one given every type, or none, says and shows what Coach always has.
+func TestACoachShowsAskTafOnlyWhereItsNamed(t *testing.T) {
+	ctx := context.Background()
+	named := NewCoach("notice", AskTaf)
+	s := named.Spec()
+	if !strings.Contains(string(s.InputSchema), `"enum":["notice","ask_taf"]`) || !strings.Contains(string(s.InputSchema), `"taf_id"`) {
+		t.Fatalf("its schema: %s", s.InputSchema)
+	}
+	r, err := named.Call(ctx, json.RawMessage(`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"Order 5 blue pens for the office"}`))
+	if err != nil || r.IsError || r.State != "" || !strings.Contains(string(r.Component), `"taf_id":"taf_7Kq2"`) || !strings.Contains(string(r.Component), `"text":"Order 5 blue pens for the office"`) {
+		t.Fatalf("ask_taf: %+v %v", r, err)
+	}
+	for _, in := range []string{
+		`{"type":"ask_taf","id":"open","taf_id":"not a taf id!","text":"x"}`,
+		`{"type":"ask_taf","id":"open","text":"x"}`,
+		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":""}`,
+		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"` + strings.Repeat("x", MaxAsk+1) + `"}`,
+		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"x","title":"Pens"}`,
+	} {
+		if r, _ := named.Call(ctx, json.RawMessage(in)); !r.IsError {
+			t.Errorf("shown: %s", in)
+		}
+	}
+	for _, c := range []Tool{New(), NewCoach(), NewCoach(Types...)} {
+		if r, _ := c.Call(ctx, json.RawMessage(`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"x"}`)); !r.IsError {
+			t.Fatal("a Coach that doesn't name ask_taf showed it")
+		}
+		if s := c.Spec(); strings.Contains(s.Description, "ask_taf") || strings.Contains(string(s.InputSchema), "ask_taf") {
+			t.Fatal("a Coach that doesn't name ask_taf is told of it")
+		}
+	}
+}

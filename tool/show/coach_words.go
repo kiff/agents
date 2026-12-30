@@ -2,6 +2,7 @@ package show
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -45,7 +46,7 @@ const baseClosing = "A component grants nothing: a grant's status is planque's."
 // baseDescription is the base's words for given, or false where a type given has none written yet.
 func baseDescription(given []string) (string, bool) {
 	parts := []string{baseOpening}
-	for _, t := range Types {
+	for _, t := range slices.Concat(Types, CoachOnlyTypes) {
 		if !contains(given, t) {
 			continue
 		}
