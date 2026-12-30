@@ -127,8 +127,8 @@ func (p *sayPhone) takesBrowser(g testaccount.Grant) error {
 }
 
 // takes refuses any connection but the Stripe sandbox's (sayConnection), one of
-// this run's shops, signed in to, for its one look, and planque's browser on the
-// shop to buy from. A shop is signed in to first and its tools are asked for
+// this run's shops, signed in to, for its one look, planque's browser on the
+// shop to buy from, and a kept app's, reusing its kept sign-in. A shop is signed in to first and its tools are asked for
 // after, so it may name none yet. What a refused one said to its person is kept: a run that ends there has nothing else to read.
 func (p *sayPhone) takes(g testaccount.Grant) error {
 	err := p.onlyOurs(g)
@@ -139,6 +139,14 @@ func (p *sayPhone) takes(g testaccount.Grant) error {
 }
 
 func (p *sayPhone) onlyOurs(g testaccount.Grant) error {
+	// A kept app's connection is taken where it reuses the kept sign-in, and refused where it would sign in anew: the
+	// run signs in nowhere new. What the person agrees to on it is the plan's written answer, as on any card.
+	if title := g.Request.Connector.Title; title != "" && slices.Contains(p.kept, title) {
+		if !g.SignedIn {
+			return fmt.Errorf("-say reaches %s by its kept sign-in alone, and this connection would sign in anew: nothing was approved", title)
+		}
+		return nil
+	}
 	if g.Request.Kind == "browser" {
 		return p.takesBrowser(g)
 	}

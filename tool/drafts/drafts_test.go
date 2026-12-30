@@ -940,3 +940,21 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 		})
 	}
 }
+
+// The base's draft tool is told the base's words, shorter and naming no device; everything else of it is today's, and every
+// other agent's is told what it always was.
+func TestTheBasesDraftToolIsToldTheBasesWords(t *testing.T) {
+	today := tooldrafts.New(nil, "t1", "k").Spec()
+	base := tooldrafts.New(nil, "t1", "k").Base().Spec()
+	if today.Description == tooldrafts.BaseDescription || base.Description != tooldrafts.BaseDescription || len(base.Description) >= len(today.Description) {
+		t.Fatalf("today's %d characters, the base's %d", len(today.Description), len(base.Description))
+	}
+	if string(base.InputSchema) != string(today.InputSchema) || base.Name != today.Name {
+		t.Error("the base's draft tool takes another input than today's")
+	}
+	for _, never := range []string{"phone", "Face ID", "door"} {
+		if strings.Contains(base.Description, never) {
+			t.Errorf("the base's words name %q", never)
+		}
+	}
+}

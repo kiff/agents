@@ -1188,7 +1188,7 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 		}
 	}
 	for _, line := range strings.Split(wf, "\n") {
-		if strings.Contains(line, "inputs.") && !strings.HasPrefix(strings.TrimSpace(line), "PLAN: ") && !strings.HasPrefix(strings.TrimSpace(line), "TRIES: ") {
+		if strings.Contains(line, "inputs.") && !strings.HasPrefix(strings.TrimSpace(line), "PLAN: ") && !strings.HasPrefix(strings.TrimSpace(line), "TRIES: ") && !strings.HasPrefix(strings.TrimSpace(line), "SEED: ") {
 			t.Errorf("an input is used outside the environment: %s", strings.TrimSpace(line))
 		}
 	}

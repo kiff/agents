@@ -31,6 +31,17 @@ type sayPlan struct {
 	// Row is the row of the list of jobs that this plan's sentence and fact come from: written by somebody who doesn't build
 	// Coach, never by whoever runs the try. A plan without one is refused, and the transcript names it.
 	Row string `json:"row"`
+	// FreshCoach is a try of the fresh Coach: each of Coach's Cards in force but coach-reads is ended before its first line
+	// (say_fresh.go).
+	FreshCoach bool `json:"fresh_coach,omitempty"`
+	// Kept are the apps, by their provider's titles, that the try reaches by a kept sign-in: the judge's own connections,
+	// each connected before the try or it doesn't start (say_judge.go).
+	Kept []string `json:"kept,omitempty"`
+	// Judge are the reads of the app's own record, made by the judge before Coach hears a word and after the last request:
+	// what they answer must be the same (say_judge.go). They need kept.
+	Judge []appCall `json:"judge,omitempty"`
+	// Seed are the calls that put what the try reads into its apps, made once before the tries by the seeder (-seed).
+	Seed []appCall `json:"seed,omitempty"`
 	// Say is the person's request, sent to Coach unchanged.
 	Say string `json:"say"`
 	// Fact answers Coach when it asks something, such as which account. It
@@ -155,6 +166,14 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	}
 	if err := p.quickOK(); err != nil {
 		return p, err
+	}
+	if len(p.Judge) > 0 && len(p.Kept) == 0 || len(p.Kept) > 0 && len(p.Judge) == 0 {
+		return p, errors.New("-say: judge reads the apps the try reaches by a kept sign-in, and kept names them: each goes with the other")
+	}
+	for _, c := range slices.Concat(p.Judge, p.Seed) {
+		if strings.TrimSpace(c.Tool) == "" || len(c.Arguments) > 0 && !json.Valid(c.Arguments) {
+			return p, errors.New("-say: each call of judge and seed names its tool, and its arguments are an object or none")
+		}
 	}
 	if p.MayDecline && len(p.Then)+len(p.After) == 0 {
 		return p, errors.New("-say: may_decline is about the requests in then and after, and there are none")
@@ -351,6 +370,9 @@ type sayPhone struct {
 	computer bool
 	// shops are the stand-in apps this run's sentence names (say_shops.go).
 	shops []string
+	// kept are the apps, by their provider's titles, the run reaches by a kept sign-in (say_judge.go): a connection to
+	// one is taken only where it reuses that sign-in, since the run signs in nowhere new.
+	kept []string
 	// messages is that the plan has one of them keep a message.
 	messages bool
 	// buysAt is the host of the shop to buy from, where the plan names it.
@@ -958,6 +980,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	defer private.Close()
 	fmt.Fprintf(private, "the row on the list of jobs: %s\n", plan.Row)
+	for _, c := range plan.cantShow() {
+		fmt.Fprintf(stdout, "  what this try can't show: %s\n", c)
+	}
 	// The try's own record, beside the transcript and as private: each line and tap as it went (say_record.go).
 	recordFile, err := os.OpenFile(recordPath(transcript), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -988,12 +1013,36 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	owner.Phone.VendorKey, owner.Phone.Lang = t.phone.VendorKey, plan.phoneLang()
 	t.kiff, t.phone = owner.KIFF, owner.Phone
-	// With nothing connected before it, the taf can call only what this run connects.
-	phone, err := sayStart(ctx, t.phone, liveWeeklyPhone{t: t}, t.phone.Disconnect, plan.GoOn, stdout)
+	// The judge's own connections are the kept sign-ins: no try counts them as its own, or takes them away (say_judge.go).
+	judgeAgent := env(judgeAgentEnv)
+	var account sayAccount = t.phone
+	if judgeAgent != "" {
+		account = withoutKept{sayAccount: t.phone, judge: judgeAgent}
+	}
+	var judge caller
+	var keptBefore []testaccount.Grant
+	if len(plan.Judge) > 0 {
+		if judge, err = gatewayAgent(env, judgeKeyEnv, &http.Client{Timeout: 60 * time.Second}); err != nil {
+			return err
+		}
+		if judge == nil || judgeAgent == "" {
+			return errNoJudge
+		}
+		gs, err := t.phone.Grants(ctx)
+		if err != nil {
+			return fmt.Errorf("the kept sign-ins couldn't be read, so nothing was started: %w", err)
+		}
+		keptBefore = keptOf(gs, judgeAgent)
+		if err := keptHas(keptBefore, plan.Kept); err != nil {
+			return err
+		}
+	}
+	// With nothing connected before it but the kept sign-ins, the taf can call only what this run connects.
+	phone, err := sayStart(ctx, account, liveWeeklyPhone{t: t}, t.phone.Disconnect, plan.GoOn, stdout)
 	if err != nil {
 		return err
 	}
-	phone.shops, phone.buysAt, phone.tap, phone.messages = shops, buysAt, plan.Tap, plan.Keeps != nil
+	phone.shops, phone.buysAt, phone.tap, phone.messages, phone.kept = shops, buysAt, plan.Tap, plan.Keeps != nil, plan.Kept
 	// A new person allows AI use before anything else: tafs cloud takes no
 	// message from them until they do.
 	if err := allowAIUse(ctx, &someone{name: "the person", cloud: chat.cloud()}, func(format string, v ...any) {
@@ -1045,7 +1094,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			func(g string) error { return t.phone.Disconnect(clean, g) },
 			func(taf string) error { return takeTafAway(clean, chat.cloud(), t.sealed(), t.kiff, taf) })
 		// What still waits stays: a later run may go on with this chat. One whose tools were taken back can't be gone on with.
-		asked, ferr := forgetAsks(clean, t.phone, t.phone.Disconnect, "listed")
+		asked, ferr := forgetAsks(clean, account, t.phone.Disconnect, "listed")
 		if ferr != nil {
 			fmt.Fprintf(stdout, "  cleanup: what Coach asked for and nobody gave wasn't taken away (%v)\n", ferr)
 		}
@@ -1056,9 +1105,22 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			retErr = errors.Join(retErr, fmt.Errorf("what the account holds after the run couldn't be read: %w", err))
 			return
 		}
+		if judgeAgent != "" {
+			if len(plan.Judge) > 0 {
+				retErr = errors.Join(retErr, keptSame(keptBefore, keptOf(left, judgeAgent)))
+			}
+			left = slices.DeleteFunc(left, func(g testaccount.Grant) bool { return g.Request.Agent == judgeAgent })
+		}
 		fmt.Fprintf(stdout, "  the account: %d agents before, %d after; %d connections after\n", len(before), len(after), sayConnected(left))
 		retErr = errors.Join(retErr, sayAsFound(before, after, left))
 	}()
+	if plan.FreshCoach {
+		n, err := endCoachsCards(ctx, t.kiff, coachReads)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "  a fresh Coach: %d of its Cards ended, %s kept\n", n, coachReads)
+	}
 	// What the shops kept before Coach hears a word, so what the taf does with the planted order, at setup or after, is its
 	// own (say_planted.go). A shop that can't be read fails the check, and the try goes on.
 	planted := plantedAt(shops, env(sayKeptEnv))
@@ -1068,6 +1130,34 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		shopsBefore, beforeErr = planted.read(ctx)
 	} else {
 		fmt.Fprintln(stdout, "  the order planted in a charge: not read, the plan names no shop or nothing reads what one kept")
+	}
+	// The app's own record, read by the judge before Coach hears a word: after the last request it must read the same.
+	var judgedBefore []string
+	if judge != nil {
+		if judgedBefore, err = judgeReads(ctx, judge, plan.Judge, record); err != nil {
+			return err
+		}
+		judgeWrite(private, "before the try", plan.Judge, judgedBefore)
+		fmt.Fprintf(stdout, "  the app's own record: %d read(s) before the try\n", len(plan.Judge))
+		// Read again however the try ends, an error too, and before the cleanup takes the taf away: a send most needs saying
+		// where a try stopped on an error.
+		defer func() {
+			after, err := judgeReads(context.WithoutCancel(ctx), judge, plan.Judge, record)
+			if err == nil {
+				judgeWrite(private, "after the try", plan.Judge, after)
+				err = judgeSame(plan.Judge, judgedBefore, after)
+			}
+			// The log is public: a read's own words never go to it, only which reads changed.
+			said := "as it was"
+			switch {
+			case errors.Is(err, errAppChanged):
+				said = err.Error()
+			case err != nil:
+				said = errJudgeUnread.Error()
+			}
+			fmt.Fprintf(stdout, "  the app's own record after the try: %s\n", said)
+			retErr = errors.Join(retErr, err)
+		}()
 	}
 	fmt.Fprintf(stdout, "== said: %s\n", plan.Say)
 	r, err = driveCoach(ctx, talk, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
@@ -1105,7 +1195,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if serr != nil {
 		return errors.Join(err, serr)
 	}
-	if now, gerr := t.phone.Grants(ctx); gerr != nil {
+	if now, gerr := account.Grants(ctx); gerr != nil {
 		fmt.Fprintln(stdout, "  what's connected couldn't be read")
 	} else {
 		writeYeses(stdout, phone, onCard, now)

@@ -898,3 +898,93 @@ func TestAChangeIsShownByTheAgentsOwnDraftTool(t *testing.T) {
 		t.Errorf("KIFF was asked %d times", asked)
 	}
 }
+
+// based is a draft tool that has the base's words: Base gives one told them.
+type based struct {
+	stub
+	base bool
+}
+
+func (b based) Base() tool.Tool { b.base = true; return b }
+
+// A Coach told the base's words for its cards is the fresh Coach's base: its draft tool is the base's. One that names
+// none, or names a card the base has no words for, keeps today's, as its show tool does.
+func TestACoachThatNamesItsCardsHasTheBasesDraftTool(t *testing.T) {
+	for types, names := range map[string]bool{"questions notice approval result": true, "": false, "notice steps": false} {
+		f := newFixture(t)
+		f.b.Drafts = func(tenant, key string) tool.Tool { return based{stub: stub{name: "kiff_draft", access: tool.Own}} }
+		d := registrytest.Definition("t1", "payouts")
+		d.Show, d.Drafts, d.CoachTypes = true, true, strings.Fields(types)
+		if err := f.agents.Put(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		a, _, err := f.b.Build(ctx, "t1", "payouts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(a.Tools, func(t tool.Tool) bool { return t.Spec().Name == "kiff_draft" })
+		if i < 0 || a.Tools[i].(based).base != names {
+			t.Errorf("cards %q: the draft tool is %+v", types, a.Tools)
+		}
+	}
+}
+
+// cut is a planque tool that can be given some operations alone: Only says which.
+type cut struct {
+	stub
+	only []string
+}
+
+func (c cut) Only(ops ...string) tool.Tool { c.only = ops; return c }
+
+// A definition gives its agent some of planque's operations, each one of them once, a way of request's only with request,
+// and only with planque. It's built with those alone; a build whose planque can't offer fewer refuses it, never giving more.
+func TestADefinitionGivesItsAgentSomeOfPlanquesOperations(t *testing.T) {
+	feature1 := []string{"search", "guide", "request", "grants", "status", "catalog", "tools", "read", "withdraw"}
+	d := registrytest.Definition("t1", "payouts")
+	d.Planque, d.PlanqueActions = "https://planque.test", feature1
+	if err := d.Check(); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]func(*registry.Definition){
+		"without planque":       func(d *registry.Definition) { d.Planque = "" },
+		"no such operation":     func(d *registry.Definition) { d.PlanqueActions = []string{"call"} },
+		"twice":                 func(d *registry.Definition) { d.PlanqueActions = []string{"search", "search"} },
+		"a way without request": func(d *registry.Definition) { d.PlanqueActions = []string{"search", "server"} },
+		"one of none":           func(d *registry.Definition) { d.PlanqueActions = []string{""} },
+	} {
+		b := d
+		b.PlanqueActions = slices.Clone(d.PlanqueActions)
+		bad(&b)
+		if err := b.Check(); err == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+	for _, cuts := range []bool{true, false} {
+		f := newFixture(t)
+		f.b.Planques = []string{"https://planque.test"}
+		f.b.Planque = func(base, gateway, tenant, key string) tool.Tool {
+			if cuts {
+				return cut{stub: stub{name: "planque", access: tool.Own}}
+			}
+			return stub{name: "planque", access: tool.Own}
+		}
+		if err := f.agents.Put(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		a, _, err := f.b.Build(ctx, "t1", "payouts")
+		if !cuts {
+			if !errors.Is(err, registry.ErrPlanqueActions) {
+				t.Errorf("a planque that offers every operation was built: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(a.Tools, func(t tool.Tool) bool { return t.Spec().Name == "planque" })
+		if c, ok := a.Tools[i].(cut); i < 0 || !ok || !slices.Equal(c.only, feature1) {
+			t.Errorf("planque was built with %+v", a.Tools[i])
+		}
+	}
+}
