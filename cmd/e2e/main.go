@@ -16,6 +16,8 @@
 //	E2E_SETUP_KEY       the setup agent's KIFF key (from -setup-key, or -signin): agent setup, with no tools
 //	E2E_APPROVAL_KEY    base64 PKCS#8 P-256: the phone's approval key, a second key (from -approval-key, in the E2E sign-in
 //	                    workflow); its fingerprint goes on KIFF_PROOF_TEST_KEYS before the e2e registers it
+//	E2E_JUDGE_AGENT     the judge's agent, and E2E_JUDGE_KEY its key (from -judge-key, in the E2E judge key workflow, on
+//	                    the test stack): the agent whose reads judge a try by the app's own record (say_judge.go)
 //	E2E_PLANQUE         planque, https://planque.kiff.dev by default
 //	E2E_TAFS_CLOUD      tafs cloud, https://cloud.tafs.kiff.dev by default
 package main
@@ -146,6 +148,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	sessionAlone := fs.Bool("session-alone", false, "with -signin: sign in and nothing else, no setup agent and no key for it, for an account whose Coach the app is to start (-say)")
 	phoneKeyFile := fs.String("phone-key", "", "for an account that's already a proof test account, first: make a new phone key, write it to this new file (0600), "+
 		"and print its fingerprints for KIFF_PROOF_TEST_KEYS; then, once KIFF is deployed with them, -signin or -pilot-signin with -key")
+	judgeKeyFile := fs.String("judge-key", "", "only this, on the test stack: make the judge (say_judge.go), a new agent with no Card on the account the session is on, "+
+		"its draft signed by the approval key (E2E_KIFF_SESSION, E2E_PHONE_KEY, E2E_APPROVAL_KEY), and write its agent and key, two lines, to this file (0600) "+
+		"for E2E_JUDGE_AGENT and E2E_JUDGE_KEY; the E2E judge key workflow seals them with age as they're written. An account that has a judge is left as it is")
 	approvalKeyFile := fs.String("approval-key", "", "only this: make the test phone's approval key (a second key, never the phone key), write it to this file (0600) "+
 		"and print its fingerprints for KIFF_PROOF_TEST_KEYS; the E2E sign-in workflow seals it with age as it's written. Needs nothing else")
 	pilotSignin := fs.String("pilot-signin", "", "once, on the machine that runs a robot test user, before its account is a proof test account: make a phone key, print its "+
@@ -183,6 +188,18 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	var cancel context.CancelFunc
 	ctx, cancel = context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
+	if *judgeKeyFile != "" {
+		if env("E2E_STACK") != "test" {
+			return errors.New("-judge-key makes the judge on the test stack alone: set E2E_STACK=test")
+		}
+		// Written through, never kept: the workflow hands a pipe to age (e2e-judge-key.yml).
+		f, err := os.OpenFile(*judgeKeyFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return judgeKey(ctx, kiffAPI, env("E2E_KIFF_SESSION"), env("E2E_PHONE_KEY"), env("E2E_APPROVAL_KEY"), &http.Client{Timeout: 30 * time.Second}, f, stdout)
+	}
 	if *approvalKeyFile != "" {
 		// Written through, never kept: the workflow hands a pipe to age (e2e-signin.yml), so the file may already exist.
 		f, err := os.OpenFile(*approvalKeyFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
