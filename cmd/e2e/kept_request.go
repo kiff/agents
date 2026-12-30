@@ -65,24 +65,36 @@ func runKeptRequest(ctx context.Context, entries string, env func(string) string
 			fmt.Fprintf(out, "%s: the judge holds it already, %s\n", entry, status)
 			continue
 		}
-		a, err := asks.Do(ctx, http.MethodPost, t.phone.AccountPath()+"/grants", map[string]any{"entry": entry, "agent": agent})
-		if err != nil || a.Err() != nil {
-			return fmt.Errorf("asking for %s: %v %v", entry, err, a.Err())
-		}
-		id, _ := a.Body["id"].(string)
-		if id == "" {
-			return fmt.Errorf("asking for %s: planque's answer names no connection, so it can't be read back", entry)
-		}
-		g, err := t.phone.Grant(ctx, id)
+		status, err := askKept(ctx, asks, t.phone, entry, agent, out)
 		if err != nil {
-			return fmt.Errorf("reading %s's connection back: %w", entry, err)
+			return err
 		}
-		if g.Request.Agent != agent {
-			return fmt.Errorf("%s's connection names another agent than the judge's: nothing more is asked", entry)
-		}
-		fmt.Fprintf(out, "%s: asked for the judge, %s: it waits in the account's app for its person's yes and sign-in\n", entry, g.Status)
+		fmt.Fprintf(out, "%s: asked for the judge, %s: it waits in the account's app for its person's yes and sign-in\n", entry, status)
 	}
 	return nil
+}
+
+// askKept asks planque, as the judge, for entry's connection for agent, and reads it back: its status, or why not. The
+// connection's id is hidden from the log the moment planque's answer gives it, so no error after it, the read-back's
+// "planque has no grant …" among them, prints it.
+func askKept(ctx context.Context, asks *client, phone *testaccount.Phone, entry, agent string, out *redacting) (string, error) {
+	a, err := asks.Do(ctx, http.MethodPost, phone.AccountPath()+"/grants", map[string]any{"entry": entry, "agent": agent})
+	if err != nil || a.Err() != nil {
+		return "", fmt.Errorf("asking for %s: %v %v", entry, err, a.Err())
+	}
+	id, _ := a.Body["id"].(string)
+	if id == "" {
+		return "", fmt.Errorf("asking for %s: planque's answer names no connection, so it can't be read back", entry)
+	}
+	out.hide(id, "<the connection>")
+	g, err := phone.Grant(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("reading %s's connection back: %w", entry, err)
+	}
+	if g.Request.Agent != agent {
+		return "", fmt.Errorf("%s's connection names another agent than the judge's: nothing more is asked", entry)
+	}
+	return g.Status, nil
 }
 
 // keptGrantEntry is the catalog entry of a managed app's connection, as -kept-request is given it, or "".

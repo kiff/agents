@@ -2,6 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -41,5 +48,37 @@ func TestAKeptSignInIsKnownByItsEntry(t *testing.T) {
 	}
 	if got := keptGrantEntry(testaccount.Grant{}); got != "" {
 		t.Fatalf("a connection with no app named %q", got)
+	}
+}
+
+// A connection planque made is never named in the log, which may be public: a read-back that fails prints the entry, and
+// its id only as the runner's mark for it.
+func TestAKeptRequestsConnectionIsNeverNamedInTheLog(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	const id = "grt_judgeKept9x7"
+	planque := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/tnt/grants":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "status": "pending_approval"})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/tnt/grants":
+			// Not listed yet: the read-back fails, naming what it looked for.
+			_ = json.NewEncoder(w).Encode(map[string]any{"grants": []any{}})
+		default:
+			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		}
+	}))
+	defer planque.Close()
+	phone := testaccount.NewPhone(key, planque.URL, "tnt", planque.Client())
+	asks := &client{Base: planque.URL, HTTP: planque.Client(), Auth: func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer k") }}
+	var log strings.Builder
+	out := &redacting{w: &log}
+	_, err := askKept(context.Background(), asks, phone, "connector:composio:gmail", "agt_judge", out)
+	if err == nil {
+		t.Fatal("a read-back that found nothing was taken")
+	}
+	fmt.Fprintln(out, "FAIL:", err)
+	if strings.Contains(log.String(), id) || !strings.Contains(log.String(), "<the connection>") {
+		t.Fatalf("the log: %s", log.String())
 	}
 }
