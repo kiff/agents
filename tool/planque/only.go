@@ -107,6 +107,9 @@ func (t *Tool) onlySpec(s model.ToolSpec) model.ToolSpec {
 	}
 	b.WriteString(`},"required":` + string(must(json.Marshal(top.Required))) + `}`)
 	s.InputSchema = json.RawMessage(b.Bytes())
+	if words, ok := baseDescription(t.only); ok {
+		s.Description = words
+	}
 	return s
 }
 
@@ -143,4 +146,49 @@ func (t *Tool) reusedWay(ctx context.Context, path, id string) (string, *tool.Re
 		}
 	}
 	return "", &tool.Result{Text: "reuse names no connection on the account's list: grants lists them", IsError: true, Code: tool.CodeCoachRequest}
+}
+
+// The base's words: what an agent given some of planque's operations is told of the tool, written anew beside what every
+// other agent is told (spec), never cut from it. Each says an operation's shape, what its answer holds and what the tool
+// refuses: nothing a capable model would do right without, no job, app or sentence of a try, and nothing KIFF holds. An
+// agent given an operation with none written here is told today's words whole.
+
+// baseOpening opens the base's words.
+const baseOpening = "Connect a taf to the apps its job needs, and follow each connection. planque keeps the sign-in: you never see a " +
+	"token, and never ask for a key, a password or a code. Asking gives the taf nothing until the owner approves. Each " +
+	"answer says the rest where it matters: read its next, note, choosing and buying before your next step."
+
+// baseWords are each operation's.
+var baseWords = map[string]string{
+	"grants": "grants with no agent lists every connection on the account, with its agent and its kind; grants {agent} a taf's own.",
+	"search": "search {q} finds tools across apps, with each app's state and the guides of the first ones. needs_setup can't be connected yet.",
+	"guide":  "guide {entry} reads an app's guide.",
+	"request": "request {entry} (as search gave it, with uses) or {reuse} (a connected grant's id), with taf_name and name (a new taf's; " +
+		"the answer's agent is its id from then on) or agent (an id already made). A taf has one connection per vendor, and someone " +
+		"signed in to an app reuses it; new_sign_in: true asks for another account at the app. The owner is shown nothing for the " +
+		"tools yet: the taf's draft comes next, and its one approval connects every app of the job.",
+	"catalog":  "catalog {grant} lists a connected app's tools, and {grant, q} searches them.",
+	"tools":    "tools {grant, tools} sets the taf's tools: for a taf that has the app, only those to add.",
+	"read":     "read {grant, tool, arguments} is one of the setup_reads, read-only, once the owner approved it.",
+	"status":   "status {grant}: pending, approved, signed_in, listed (signed in, no tools given yet), connected (the tools are in KIFF), failed (with a reason) or disconnected. Only connected means the taf can use the tools. declared: true means they wait in KIFF for the approval of the taf's draft.",
+	"withdraw": "withdraw {grant} ends a request the owner turned down in words.",
+}
+
+// baseClosing closes the base's words.
+const baseClosing = "A refusal says what the request lacks."
+
+// baseDescription is the base's words for the operations given, in the tool's order, or false where any has none.
+func baseDescription(given []string) (string, bool) {
+	parts := []string{baseOpening}
+	for _, op := range Operations {
+		if !slices.Contains(given, op) {
+			continue
+		}
+		w, ok := baseWords[op]
+		if !ok {
+			return "", false
+		}
+		parts = append(parts, w)
+	}
+	return strings.Join(append(parts, baseClosing), "\n"), true
 }

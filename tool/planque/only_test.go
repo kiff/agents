@@ -146,3 +146,36 @@ func TestAReusedSignInIsHeldToTheWaysGiven(t *testing.T) {
 		t.Errorf("reusing a provider's app didn't go: %+v %v", r, err)
 	}
 }
+
+// An agent given feature 1's nine is told the base's words: each operation's, shorter than today's, and nothing of an
+// operation it wasn't given. One given an operation the base hasn't written words for, or given every one, is told
+// today's words whole.
+func TestAPlanqueGivenItsOperationsIsToldTheBasesWords(t *testing.T) {
+	all := New("https://planque.test", "t1", "k", nil)
+	today := all.spec().Description
+	base := all.Only(feature1...).Spec().Description
+	if base == today || len(base) >= len(today) {
+		t.Fatalf("feature 1's words are %d characters, today's %d", len(base), len(today))
+	}
+	for _, op := range feature1 {
+		if !strings.Contains(base, baseWords[op]) {
+			t.Errorf("%s's words aren't said", op)
+		}
+	}
+	for _, never := range []string{"describe", "browser", "events", "server", "reads_again", "kiff_draft", "no_tools", "Wikipedia", "€"} {
+		if strings.Contains(base, never) {
+			t.Errorf("the base's words name %q", never)
+		}
+	}
+	if got := all.Only(append(slices.Clone(feature1), "events")...).Spec().Description; got != today {
+		t.Error("an operation with no base words doesn't keep today's words")
+	}
+	if all.Spec().Description != today {
+		t.Error("every operation isn't told today's words")
+	}
+	for op := range baseWords {
+		if !slices.Contains(Operations, op) {
+			t.Errorf("%s has words and is no operation", op)
+		}
+	}
+}
