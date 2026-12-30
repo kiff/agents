@@ -522,13 +522,13 @@ func asked(th weeklyThread, session string) int {
 	return n
 }
 
-// saidOnce fails a run in which the person had to say the same thing again for Coach to go on.
+// saidOnce fails a run that stopped where the person would have had to say the same thing again for Coach to go on.
 func saidOnce(w io.Writer, again int) error {
 	if again == 0 {
 		return nil
 	}
-	fmt.Fprintf(w, "  SAID AGAIN: %d time(s) Coach ended with nothing to answer, and the person said the same once more\n", again)
-	return errors.New("the person had to say it again before anything stood")
+	fmt.Fprintln(w, "  STOPPED HERE: Coach ended with nothing to answer after the person's one fact, and a fair try says nothing more")
+	return errors.New("the person would have had to say it again before anything stood")
 }
 
 // sayCalls are the taf's own calls since from, oldest first.
