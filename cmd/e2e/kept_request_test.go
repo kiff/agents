@@ -58,7 +58,17 @@ func TestAKeptRequestsConnectionIsNeverNamedInTheLog(t *testing.T) {
 	const id = "grt_judgeKept9x7"
 	planque := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/tnt/grants":
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/tnt/catalog/connector:composio:gmail/grants":
+			// As planque reads a request: a field it doesn't know is refused, naming it.
+			var ask struct {
+				Agent string `json:"agent"`
+			}
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&ask); err != nil || ask.Agent != "agt_judge" {
+				http.Error(w, fmt.Sprintf(`{"error":"the body must be a JSON object with the documented fields: %v"}`, err), http.StatusBadRequest)
+				return
+			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "status": "pending_approval"})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/tnt/grants":
