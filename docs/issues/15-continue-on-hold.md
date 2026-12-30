@@ -243,11 +243,13 @@ Planque-Signature: <ECDSA P-256 over "planque/hand_answered/v1" ‖ 0x00 ‖ bod
 
 `server/planquehand.Handler` checks the signature against the one or two
 pinned keys first, then the body (exactly these five fields, canonical,
-`answer` one of done, skipped and expired), then `at` within 5 minutes,
+`answer` one of done, skipped, expired and unknown), then `at` within 5 minutes,
 and only then looks up the pause: the run paused on that hand-over in that
 tenant must be the run the note names. It records the answer as
-`planque:done`, `planque:skipped` or `planque:expired` (never words the
-runner reads as a refusal), once. A run left waiting for nothing more is
+`planque:done`, `planque:skipped`, `planque:expired` or `planque:unknown`
+(never words the runner reads as a refusal), once. On `unknown`, a step
+sent whose end planque can't tell, the run reads planque again at once,
+as on done and skipped, and never says the step expired. A run left waiting for nothing more is
 named, `{"run":{"id","agent","tenant"}}`, for tafs cloud to continue through
 the API. Collected, done or skipped reads planque's answer again as the
 operation `<op>.answered`, and so does a half hour with no note (one lost
