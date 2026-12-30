@@ -27,6 +27,12 @@ type DraftReader interface {
 	Agent(ctx context.Context, tenant, draft string) (agentID string, claimed bool, err error)
 }
 
+// DraftWithdrawn says whether a draft was taken back by the agent that submitted it. A DraftReader that is one says so
+// on GET /drafts/{draft_id}, as "withdrawn": true; it's left out for every other draft, as before.
+type DraftWithdrawn interface {
+	Withdrawn(ctx context.Context, tenant, draft string) (bool, error)
+}
+
 // DraftLister lists the caller's drafts no taf has claimed. A Drafts that is
 // one serves GET /drafts?claimed=false.
 type DraftLister interface {
@@ -76,7 +82,17 @@ func (s *Server) getDraft(ctx context.Context, c Caller, r *http.Request) (int, 
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, map[string]any{"agent_id": agent, "claimed": claimed}, nil
+	out := map[string]any{"agent_id": agent, "claimed": claimed}
+	if w, ok := read.(DraftWithdrawn); ok {
+		withdrawn, err := w.Withdrawn(ctx, c.Tenant, r.PathValue("draft_id"))
+		if err != nil {
+			return 0, nil, err
+		}
+		if withdrawn {
+			out["withdrawn"] = true
+		}
+	}
+	return http.StatusOK, out, nil
 }
 
 // claimDraft is tafs cloud asking for a confirmed draft's key to be claimed

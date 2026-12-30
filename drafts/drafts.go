@@ -111,6 +111,9 @@ type Record struct {
 	// neither.
 	Label     string     `json:"label,omitempty"`
 	Requester *Requester `json:"requester,omitempty"`
+	// Withdrawn: the agent that submitted it took it back in KIFF (Service.Withdraw) before anybody said yes to it. It's
+	// never claimed, nor listed as still to be claimed.
+	Withdrawn bool `json:"withdrawn,omitempty"`
 }
 
 // Requester is who a run was for, as the run names it: a member by their
@@ -192,6 +195,9 @@ type KIFF interface {
 	Claim(ctx context.Context, draft, secret string) (Claimed, error)
 	// Me says who key speaks for.
 	Me(ctx context.Context, key string) (Me, error)
+	// Discard takes back the draft that key's own agent submitted, while nobody has said yes to it: ErrAnsweredFirst where
+	// its person's yes came first, ErrNotWithdrawn where KIFF has no draft of that agent's by that id.
+	Discard(ctx context.Context, key, draft string) error
 }
 
 var (
@@ -204,6 +210,12 @@ var (
 	ErrNotClaimable = errors.New("drafts: KIFF can't give the draft's key now: not confirmed yet, or already claimed or discarded")
 	// ErrExpired: the draft expired in KIFF before it was claimed.
 	ErrExpired = errors.New("drafts: the draft expired; it must be submitted again")
+	// ErrAnsweredFirst means KIFF keeps a draft that its person said yes to, or whose yes is on its way: the yes came first,
+	// and the draft stands.
+	ErrAnsweredFirst = errors.New("drafts: its person's yes came first, so the draft stands")
+	// ErrNotWithdrawn means KIFF has no draft by that id that the asking agent submitted: another agent's, a person's, or one
+	// from before KIFF kept who submitted it. Nothing was taken back.
+	ErrNotWithdrawn = errors.New("drafts: KIFF has no draft of this agent's by that id to take back")
 	// ErrTaken: a key is already stored under that reference.
 	ErrTaken = errors.New("drafts: a key is already stored under that reference")
 	// ErrOtherRef: the draft was claimed into another reference.
@@ -261,6 +273,27 @@ func (s *Service) Submit(ctx context.Context, tenant, key string, body json.RawM
 // key is then held in the draft's record before anything else can fail, so
 // a retry finishes the claim from there: it is checked to be the draft's
 // agent's on this tenant, created under keyRef, and dropped from the record.
+// Withdraw takes back draft, submitted with key, while nobody has said yes to it (KIFF.Discard), and marks what's kept of
+// it here as withdrawn, its claim secret dropped. It only takes away: a draft grants nothing until it's confirmed. A
+// record that can't be marked leaves the draft withdrawn in KIFF all the same, which refuses its claim.
+func (s *Service) Withdraw(ctx context.Context, tenant, key, draft string) error {
+	if err := s.KIFF.Discard(ctx, key, draft); err != nil {
+		return err
+	}
+	rec, err := s.Store.Get(ctx, tenant, draft)
+	if errors.Is(err, ErrNotFound) {
+		return nil // a revision, or a draft not submitted here: nothing kept of it
+	}
+	if err != nil {
+		return fmt.Errorf("drafts: %s is withdrawn in KIFF, and what's kept of it here couldn't be read: %w", draft, err)
+	}
+	rec.Withdrawn, rec.Secret = true, ""
+	if err := s.Store.Put(ctx, tenant, draft, rec); err != nil {
+		return fmt.Errorf("drafts: %s is withdrawn in KIFF, and couldn't be marked so here: %w", draft, err)
+	}
+	return nil
+}
+
 func (s *Service) Claim(ctx context.Context, tenant, draft, keyRef string) (string, error) {
 	rec, err := s.Store.Get(ctx, tenant, draft)
 	if err != nil {
@@ -342,6 +375,15 @@ func (s *Service) Agent(ctx context.Context, tenant, draft string) (string, bool
 	return rec.AgentID, rec.Claimed, nil
 }
 
+// Withdrawn says whether the agent that submitted draft took it back in KIFF (Withdraw): such a draft is never claimed.
+func (s *Service) Withdrawn(ctx context.Context, tenant, draft string) (bool, error) {
+	rec, err := s.Store.Get(ctx, tenant, draft)
+	if err != nil {
+		return false, err
+	}
+	return rec.Withdrawn, nil
+}
+
 // Unclaimed are the tenant's drafts whose key no taf has claimed, by draft
 // id: neither claimed nor held back as a mismatch. ErrNoList when the store
 // can't list.
@@ -360,7 +402,7 @@ func (s *Service) Unclaimed(ctx context.Context, tenant string) ([]Unclaimed, er
 	}
 	out := []Unclaimed{}
 	for id, r := range recs {
-		if r.Claimed || r.Mismatch || r.AgentID == "" {
+		if r.Claimed || r.Mismatch || r.Withdrawn || r.AgentID == "" {
 			continue
 		}
 		out = append(out, Unclaimed{ID: id, AgentID: r.AgentID, Label: r.Label, Requester: r.Requester})

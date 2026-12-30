@@ -18,12 +18,14 @@ var ctx = context.Background()
 // kiff is KIFF as a draft sees it: drafts it accepted, which the owner may
 // confirm, each claimable once with its secret.
 type kiff struct {
-	confirmed map[string]bool
-	claimed   map[string]bool
-	claims    int
-	keys      map[string]drafts.Me // key → who it speaks for
-	mint      drafts.Me            // who the next minted key speaks for
-	meFails   int                  // how many /v1/me calls fail before answering
+	confirmed  map[string]bool
+	claimed    map[string]bool
+	claims     int
+	keys       map[string]drafts.Me // key → who it speaks for
+	mint       drafts.Me            // who the next minted key speaks for
+	meFails    int                  // how many /v1/me calls fail before answering
+	discarded  []string             // "key draft" for each draft taken back
+	discardErr error                // what KIFF answers a take-back
 }
 
 func newKIFF() *kiff {
@@ -55,6 +57,11 @@ func (k *kiff) Claim(_ context.Context, draft, secret string) (drafts.Claimed, e
 	k.claims++
 	k.keys["kiff_key_taf"] = k.mint
 	return drafts.Claimed{AgentID: "agt_refunds", Key: "kiff_key_taf", KeyID: "k_taf"}, nil
+}
+
+func (k *kiff) Discard(_ context.Context, key, draft string) error {
+	k.discarded = append(k.discarded, key+" "+draft)
+	return k.discardErr
 }
 
 func (k *kiff) Me(_ context.Context, key string) (drafts.Me, error) {
@@ -393,5 +400,35 @@ func TestUnclaimedAsksOnlyForTheDraftsToClaim(t *testing.T) {
 	got, err := (&drafts.Service{Store: st}).Unclaimed(ctx, "t1")
 	if err != nil || len(got) != 1 || got[0].ID != "drf_0" || st.asked != 1 || st.all != 0 {
 		t.Fatalf("listed %+v %v: asked %d for those to claim, %d for all", got, err, st.asked, st.all)
+	}
+}
+
+// A draft taken back is taken back in KIFF with the agent's own key, and what's kept of it here is marked so: its claim
+// secret dropped, never listed as still to be claimed. One KIFF keeps, a yes having come first, stays as it was.
+func TestAWithdrawnDraftIsMarkedAndNoLongerToClaim(t *testing.T) {
+	s, k, m := newService()
+	if _, err := s.Submit(ctx, "t1", "kiff_key_setup", json.RawMessage(`{"agent_id":"agt_refunds","label":"Refunds","cards":[]}`), drafts.Submitted{Label: "Refunds"}); err != nil {
+		t.Fatal(err)
+	}
+	k.discardErr = drafts.ErrAnsweredFirst
+	if err := s.Withdraw(ctx, "t1", "kiff_key_setup", "drf_1"); !errors.Is(err, drafts.ErrAnsweredFirst) {
+		t.Fatalf("a yes first: %v", err)
+	}
+	if rec, _ := m.Get(ctx, "t1", "drf_1"); rec.Withdrawn || rec.Secret == "" {
+		t.Fatalf("a draft KIFF kept was marked: %+v", rec)
+	}
+	k.discardErr = nil
+	if err := s.Withdraw(ctx, "t1", "kiff_key_setup", "drf_1"); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := m.Get(ctx, "t1", "drf_1")
+	if !rec.Withdrawn || rec.Secret != "" || len(k.discarded) != 2 || k.discarded[1] != "kiff_key_setup drf_1" {
+		t.Fatalf("withdrawn: %+v, asked %v", rec, k.discarded)
+	}
+	if got, err := s.Unclaimed(ctx, "t1"); err != nil || len(got) != 0 {
+		t.Errorf("still to claim: %+v %v", got, err)
+	}
+	if err := s.Withdraw(ctx, "t1", "kiff_key_setup", "drf_unknown"); err != nil {
+		t.Errorf("a draft nothing is kept of here: %v", err)
 	}
 }

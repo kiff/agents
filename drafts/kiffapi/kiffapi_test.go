@@ -45,3 +45,34 @@ func TestClaim(t *testing.T) {
 		t.Fatalf("410: %v", err)
 	}
 }
+
+// A draft is taken back with Setup's own key: KIFF's 204, also for one sent again, is done; its 409 is a yes that came
+// first, and its 404 a draft that isn't this agent's to take back.
+func TestDiscard(t *testing.T) {
+	status := http.StatusNoContent
+	var asked, auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked, auth = r.Method+" "+r.URL.Path, r.Header.Get("Authorization")
+		w.WriteHeader(status)
+		if status != http.StatusNoContent {
+			w.Write([]byte(`{"error":"no draft of this agent's to take back"}`))
+		}
+	}))
+	defer srv.Close()
+	c := kiffapi.New(srv.URL, kiffapitest.Client(t, kiffapitest.Setup))
+	if err := c.Discard(context.Background(), "kiff_key_setup", "drf_1"); err != nil || asked != "DELETE /v1/me/agent-drafts/drf_1" || auth != "Bearer kiff_key_setup" {
+		t.Fatalf("204: %v (asked %q, auth %q)", err, asked, auth)
+	}
+	status = http.StatusConflict
+	if err := c.Discard(context.Background(), "kiff_key_setup", "drf_1"); !errors.Is(err, drafts.ErrAnsweredFirst) {
+		t.Fatalf("409: %v", err)
+	}
+	status = http.StatusNotFound
+	if err := c.Discard(context.Background(), "kiff_key_setup", "drf_1"); !errors.Is(err, drafts.ErrNotWithdrawn) {
+		t.Fatalf("404: %v", err)
+	}
+	status = http.StatusInternalServerError
+	if err := c.Discard(context.Background(), "kiff_key_setup", "drf_1"); err == nil || errors.Is(err, drafts.ErrAnsweredFirst) || errors.Is(err, drafts.ErrNotWithdrawn) {
+		t.Fatalf("500 read as a state: %v", err)
+	}
+}

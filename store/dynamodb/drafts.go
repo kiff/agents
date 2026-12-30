@@ -169,8 +169,8 @@ func (d *Drafts) ListToClaim(ctx context.Context, tenant string) (map[string]dra
 	return d.list(ctx, tenant, true)
 }
 
-// toClaim says that r's key is still to be claimed: neither claimed nor held back as a mismatch.
-func toClaim(r drafts.Record) bool { return !r.Claimed && !r.Mismatch }
+// toClaim says that r's key is still to be claimed: neither claimed, held back as a mismatch, nor withdrawn.
+func toClaim(r drafts.Record) bool { return !r.Claimed && !r.Mismatch && !r.Withdrawn }
 
 func (d *Drafts) list(ctx context.Context, tenant string, onlyToClaim bool) (map[string]drafts.Record, error) {
 	if tenant == "" {

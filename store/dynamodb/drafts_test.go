@@ -312,6 +312,7 @@ func TestDraftRecordsToClaimOpenOnlyThose(t *testing.T) {
 		"drf_to_claim": {AgentID: "a", Secret: "s", Label: "A"},
 		"drf_claimed":  {AgentID: "b", Claimed: true, KeyRef: "r"},
 		"drf_held":     {AgentID: "c", Mismatch: true, Key: "kiff_key_c"},
+		"drf_taken":    {AgentID: "e", Withdrawn: true, Label: "E"},
 		"drf_before":   {AgentID: "d", Secret: "s2", Label: "D"},
 	} {
 		if err := d.Put(ctx, "t1", draft, r); err != nil {
@@ -335,7 +336,8 @@ func TestDraftRecordsToClaimOpenOnlyThose(t *testing.T) {
 	if k.calls != 2 {
 		t.Fatalf("%d records opened to list the two to claim", k.calls)
 	}
-	if all, err := d.List(ctx, "t1"); err != nil || len(all) != 4 {
+	// Every record, the withdrawn one too, is still listed whole.
+	if all, err := d.List(ctx, "t1"); err != nil || len(all) != 5 || !all["drf_taken"].Withdrawn {
 		t.Fatalf("every record: %+v %v", all, err)
 	}
 	// A record moved under t1 from another tenant, marked to claim, doesn't open: the list fails, never shows it.

@@ -26,7 +26,7 @@ func stoodAnswered(q run.Requirement, h ToolResultBody) model.Block {
 }
 
 // StoodLapsed opens the entry of a card that stood, whose wait ran out with no answer.
-const StoodLapsed = "[tafs] A card you showed earlier, while you went on for a message of your owner's, ran out with no answer: nothing was approved on it. The card was a call of "
+const StoodLapsed = "[tafs] A card you showed earlier, while you went on for a message of your owner's, ran out with no answer reaching this run; what the services it named hold is theirs to say. The card was a call of "
 
 // stoodLapsed is the entry of a card that stood, whose wait ran out.
 func stoodLapsed(q run.Requirement) model.Block {
@@ -50,8 +50,9 @@ func (a Agent) standing(r run.Run) []run.Requirement {
 // same thing is refused while one stands (setAside), and a card that may be taken back is offered to take_back.
 func (a Agent) withStanding(r run.Run) Agent {
 	a.stood = a.standing(r)
-	if slices.ContainsFunc(a.stood, func(q run.Requirement) bool { c := readCard(q.Input); return c.ID != "" && !c.grants() }) {
-		a.takeBack = newTakeBack(a.stood, a.TakeBack)
+	withdraw := draftWithdrawer(a.Tools)
+	if slices.ContainsFunc(a.stood, func(q run.Requirement) bool { return readCard(q.Input).withdrawable(withdraw) }) {
+		a.takeBack = newTakeBack(a.stood, a.TakeBack, withdraw)
 		a.Tools = append(slices.Clip(a.Tools), a.takeBack)
 	}
 	return a
