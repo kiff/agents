@@ -13,6 +13,10 @@ on:
         description: "the apps, as the catalog names them, separated by commas, e.g. connector:composio:gmail,connector:composio:outlook"
         type: string
         required: true
+      dry:
+        description: "a dry run first: say which apps it would ask for, and which the judge holds already, and ask for none"
+        type: boolean
+        default: true
 permissions:
   contents: read
 # The test account's group: it never runs beside a try, whose judge would see a sign-in move.
@@ -43,6 +47,7 @@ jobs:
           E2E_JUDGE_AGENT: ${{ secrets.TEST_E2E_JUDGE_AGENT }}
           E2E_JUDGE_KEY: ${{ secrets.TEST_E2E_JUDGE_KEY }}
           APPS: ${{ inputs.apps }}
+          DRY: ${{ inputs.dry }}
         run: |
           set -euo pipefail
-          go run ./cmd/e2e -kept-request "$APPS"
+          go run ./cmd/e2e -kept-request "$APPS" -kept-dry="$DRY"

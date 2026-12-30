@@ -32,7 +32,7 @@ func TestAKeptSignInIsAskedAsTheJudgeOnTheTestStackAlone(t *testing.T) {
 		"nothing to ask": {judge, " , ", "needs one entry or more"},
 	} {
 		env := func(k string) string { return c.env[k] }
-		err := runKeptRequest(context.Background(), c.entries, env, &redacting{})
+		err := runKeptRequest(context.Background(), c.entries, false, env, &redacting{})
 		if err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -80,5 +80,24 @@ func TestAKeptRequestsConnectionIsNeverNamedInTheLog(t *testing.T) {
 	fmt.Fprintln(out, "FAIL:", err)
 	if strings.Contains(log.String(), id) || !strings.Contains(log.String(), "<the connection>") {
 		t.Fatalf("the log: %s", log.String())
+	}
+}
+
+// A dry run asks for nothing: it says which apps it would ask for, and which the judge holds already. A run that isn't dry
+// asks for each app the judge doesn't hold, and for none it does, in any case.
+func TestAKeptRequestsDryRunAsksForNothing(t *testing.T) {
+	apps := []string{"connector:composio:gmail", "connector:composio:Outlook"}
+	held := map[string]string{"connector:composio:outlook": "pending_approval"}
+	var asked []string
+	ask := func(entry string) (string, error) { asked = append(asked, entry); return "pending_approval", nil }
+	var log strings.Builder
+	if err := askEach(apps, held, true, ask, &log); err != nil || len(asked) != 0 {
+		t.Fatalf("a dry run asked for %v: %v", asked, err)
+	}
+	if !strings.Contains(log.String(), "connector:composio:gmail: would be asked") || !strings.Contains(log.String(), "connector:composio:Outlook: the judge holds it already") {
+		t.Fatalf("a dry run said: %s", log.String())
+	}
+	if err := askEach(apps, held, false, ask, &log); err != nil || len(asked) != 1 || asked[0] != apps[0] {
+		t.Fatalf("a run asked for %v: %v", asked, err)
 	}
 }

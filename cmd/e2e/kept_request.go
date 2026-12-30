@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -24,7 +25,7 @@ func keptEntry(entry string) bool {
 	return ok && two && p != "" && t != "" && !strings.ContainsAny(t, ":") && !strings.ContainsAny(rest, " /?#")
 }
 
-func runKeptRequest(ctx context.Context, entries string, env func(string) string, out *redacting) error {
+func runKeptRequest(ctx context.Context, entries string, dry bool, env func(string) string, out *redacting) error {
 	if env("E2E_STACK") != "test" {
 		return errors.New("-kept-request runs on the test stack alone: E2E_STACK=test")
 	}
@@ -60,12 +61,22 @@ func runKeptRequest(ctx context.Context, entries string, env func(string) string
 	}
 	asks := &client{Base: strings.TrimRight(t.cfg.planque, "/"), HTTP: t.hc,
 		Auth: func(req *http.Request, _ []byte) { req.Header.Set("Authorization", "Bearer "+key) }}
+	return askEach(apps, held, dry, func(entry string) (string, error) { return askKept(ctx, asks, t.phone, entry, agent, out) }, out)
+}
+
+// askEach asks, by ask, for each app the judge doesn't hold yet, and says what came of each. A dry run asks for none: it
+// says which it would ask for, and which the judge holds already.
+func askEach(apps []string, held map[string]string, dry bool, ask func(entry string) (string, error), out io.Writer) error {
 	for _, entry := range apps {
 		if status, ok := held[strings.ToLower(entry)]; ok {
 			fmt.Fprintf(out, "%s: the judge holds it already, %s\n", entry, status)
 			continue
 		}
-		status, err := askKept(ctx, asks, t.phone, entry, agent, out)
+		if dry {
+			fmt.Fprintf(out, "%s: would be asked for the judge (a dry run: nothing asked)\n", entry)
+			continue
+		}
+		status, err := ask(entry)
 		if err != nil {
 			return err
 		}
