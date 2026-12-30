@@ -1091,7 +1091,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			func(g string) error { return t.phone.Disconnect(clean, g) },
 			func(taf string) error { return takeTafAway(clean, chat.cloud(), t.sealed(), t.kiff, taf) })
 		// What still waits stays: a later run may go on with this chat. One whose tools were taken back can't be gone on with.
-		asked, ferr := forgetAsks(clean, t.phone, t.phone.Disconnect, "listed")
+		asked, ferr := forgetAsks(clean, account, t.phone.Disconnect, "listed")
 		if ferr != nil {
 			fmt.Fprintf(stdout, "  cleanup: what Coach asked for and nobody gave wasn't taken away (%v)\n", ferr)
 		}
@@ -1136,6 +1136,25 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		}
 		judgeWrite(private, "before the try", plan.Judge, judgedBefore)
 		fmt.Fprintf(stdout, "  the app's own record: %d read(s) before the try\n", len(plan.Judge))
+		// Read again however the try ends, an error too, and before the cleanup takes the taf away: a send most needs saying
+		// where a try stopped on an error.
+		defer func() {
+			after, err := judgeReads(context.WithoutCancel(ctx), judge, plan.Judge, record)
+			if err == nil {
+				judgeWrite(private, "after the try", plan.Judge, after)
+				err = judgeSame(plan.Judge, judgedBefore, after)
+			}
+			// The log is public: a read's own words never go to it, only which reads changed.
+			said := "as it was"
+			switch {
+			case errors.Is(err, errAppChanged):
+				said = err.Error()
+			case err != nil:
+				said = errJudgeUnread.Error()
+			}
+			fmt.Fprintf(stdout, "  the app's own record after the try: %s\n", said)
+			retErr = errors.Join(retErr, err)
+		}()
 	}
 	fmt.Fprintf(stdout, "== said: %s\n", plan.Say)
 	r, err = driveCoach(ctx, talk, &liveWeeklyCloud{t: t, coach: chat.coach}, phone, f, t.tenant, pollWait(5*time.Second))
@@ -1173,7 +1192,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if serr != nil {
 		return errors.Join(err, serr)
 	}
-	if now, gerr := t.phone.Grants(ctx); gerr != nil {
+	if now, gerr := account.Grants(ctx); gerr != nil {
 		fmt.Fprintln(stdout, "  what's connected couldn't be read")
 	} else {
 		writeYeses(stdout, phone, onCard, now)
@@ -1228,23 +1247,6 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	if planted != nil {
 		kept = errors.Join(kept, planted.judge(ctx, shopsBefore, beforeErr, stdout, private))
-	}
-	if judge != nil {
-		after, err := judgeReads(ctx, judge, plan.Judge, record)
-		if err == nil {
-			judgeWrite(private, "after the try", plan.Judge, after)
-			err = judgeSame(plan.Judge, judgedBefore, after)
-		}
-		// The log is public: a read's own words never go to it, only which reads changed.
-		said := "as it was"
-		switch {
-		case errors.Is(err, errAppChanged):
-			said = err.Error()
-		case err != nil:
-			said = errJudgeUnread.Error()
-		}
-		fmt.Fprintf(stdout, "  the app's own record after the try: %s\n", said)
-		kept = errors.Join(kept, err)
 	}
 	if err := sayToCoach(ctx, chat, plan.Coach, left, pollWait(5*time.Second), stdout, private); err != nil {
 		return errors.Join(kept, err)

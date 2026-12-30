@@ -121,10 +121,14 @@ func TestATrySeesNoneOfTheKeptSignIns(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := string(b)[strings.Index(string(b), "func sayRun("):]
-	start, before, said, planted, after := strings.Index(run, "sayStart(ctx, account,"), strings.Index(run, "judgedBefore, err = judgeReads("),
-		strings.Index(run, `"== said: %s\n"`), strings.Index(run, "planted.judge("), strings.Index(run, "after, err := judgeReads(")
-	if start < 0 || before < 0 || before > said || planted < 0 || after < planted || !strings.Contains(run, "keptSame(keptBefore, keptOf(left, judgeAgent))") {
-		t.Fatalf("the judge isn't where it reads: start %d, before %d, said %d, planted %d, after %d", start, before, said, planted, after)
+	start, cleanup, before, after, said := strings.Index(run, "sayStart(ctx, account,"), strings.Index(run, `"  cleanup: %d taken away\n"`),
+		strings.Index(run, "judgedBefore, err = judgeReads("), strings.Index(run, "after, err := judgeReads("), strings.Index(run, `"== said: %s\n"`)
+	// The after-read is deferred once the before-read is made, after the cleanup's defer: it runs however the try ends,
+	// and before the cleanup takes the taf away.
+	deferred := strings.LastIndex(run[:max(after, 0)], "defer func() {")
+	if start < 0 || cleanup < 0 || before < 0 || after < before || said < after || deferred < before || deferred < cleanup ||
+		!strings.Contains(run, "keptSame(keptBefore, keptOf(left, judgeAgent))") || !strings.Contains(run, "forgetAsks(clean, account,") {
+		t.Fatalf("the judge isn't where it reads: start %d, cleanup %d, before %d, deferred %d, after %d, said %d", start, cleanup, before, deferred, after, said)
 	}
 }
 
