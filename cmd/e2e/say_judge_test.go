@@ -194,9 +194,9 @@ func TestSeedingStopsAtARefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seeds := `if [ "$SEED" = yes ]; then ./e2e -seed say.json; fi`
+	seeds := `if [ "$SEED" = true ]; then ./e2e -seed say.json; fi`
 	if s := string(b); strings.Count(s, "-seed") != 1 || !strings.Contains(s, seeds) || strings.Index(s, seeds) > strings.Index(s, `for i in $(seq 1 "$TRIES")`) ||
-		!strings.Contains(s, `options: ["no", "yes"]`) || !strings.Contains(s, "SEED: ${{ inputs.seed }}") {
+		!strings.Contains(s, "type: boolean\n        default: false") || !strings.Contains(s, "SEED: ${{ inputs.seed }}") {
 		t.Error("the say workflow doesn't seed once, before the tries, and only when asked")
 	}
 }
