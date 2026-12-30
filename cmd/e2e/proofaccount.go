@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
-	"github.com/kiff/agents/tool/kiff"
 )
 
 // oursRefused is how KIFF, planque and tafs cloud refuse the runner's own
@@ -83,7 +82,7 @@ func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) stri
 		return nil, nil, err
 	}
 	t.pk = pk
-	me, err := testaccount.KIFFSession(kiff.APIURL, cfg.session, "", pk, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
+	me, err := testaccount.KIFFSession(kiffAPI, cfg.session, "", pk, hc).Do(ctx, http.MethodGet, "/v1/me", nil)
 	if err != nil || me.Err() != nil {
 		return nil, nil, fmt.Errorf("KIFF didn't take the proof phone's session: %v %v", err, me.Err())
 	}
@@ -92,7 +91,7 @@ func weeklyAccount(ctx context.Context, stdout *redacting, env func(string) stri
 	if err := pin(t.tenant); err != nil {
 		return nil, nil, fmt.Errorf("nothing was done: %w", err)
 	}
-	t.kiff = testaccount.KIFFSession(kiff.APIURL, cfg.session, t.tenant, pk, hc)
+	t.kiff = testaccount.KIFFSession(kiffAPI, cfg.session, t.tenant, pk, hc)
 	t.phone = testaccount.NewPhone(pk, cfg.planque, t.tenant, hc)
 	t.phone.VendorKey = vendorKey
 	if t.phone.Device, err = testaccount.ThisDevice(ctx, t.kiff); err != nil {

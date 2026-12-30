@@ -348,14 +348,14 @@ type buyer struct {
 func (b buyer) buys(ctx context.Context, out io.Writer) error {
 	o := &order{shop: b.shop, names: b.names, steps: orderSteps(b.pays)}
 	d := registry.Definition{Tenant: "e2e", ID: "buyer", Instructions: "You buy at the practice shop.", Model: "written-steps", Price: model.Price{Input: 1, Output: 1},
-		MaxTokens: 1024, Gateway: kiff.URL, KeyRef: "agent", Keep: session.DefaultPolicy(24 * time.Hour), MaxCost: 1_000_000}
+		MaxTokens: 1024, Gateway: kiffGateway, KeyRef: "agent", Keep: session.DefaultPolicy(24 * time.Hour), MaxCost: 1_000_000}
 	agents := memory.NewAgents()
 	if err := agents.Put(ctx, d); err != nil {
 		return err
 	}
 	runs := memory.NewRuns()
 	rn := &runner.Runner{Runs: runs, Sessions: memory.New(), Collect: b.collect,
-		Builder: &registry.Builder{Agents: agents, Secrets: orderKey(b.key), Model: o, Gateways: []string{kiff.URL},
+		Builder: &registry.Builder{Agents: agents, Secrets: orderKey(b.key), Model: o, Gateways: []string{kiffGateway},
 			Connect: func(ctx context.Context, _, _, _, _ string) ([]tool.Tool, error) { return b.connect(ctx) }}}
 	r, err := rn.Start(ctx, server.Start{Tenant: d.Tenant, Agent: d.ID, Trigger: runctx.ByOwner, Input: orderWords, Grant: b.grant})
 	if err != nil {
@@ -444,7 +444,7 @@ func runOrder(ctx context.Context, env func(string) string, out *redacting) (err
 	if err != nil {
 		return err
 	}
-	owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
+	owner, err := testaccount.SetUpOwnerPhone(ctx, kiffAPI, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
 	if err != nil {
 		return err
 	}
@@ -466,7 +466,7 @@ func runOrder(ctx context.Context, env func(string) string, out *redacting) (err
 		}
 		err = errors.Join(err, end)
 	}()
-	key, err := agentKey(ctx, kiff.APIURL, t.kiff, id, t.hc)
+	key, err := agentKey(ctx, kiffAPI, t.kiff, id, t.hc)
 	if err != nil {
 		return err
 	}
@@ -491,7 +491,7 @@ func runOrder(ctx context.Context, env func(string) string, out *redacting) (err
 	}
 	runGrant, _ := g.Body["grant"].(string)
 	out.hide(runGrant, "<run grant>")
-	gateway := kiff.New(kiff.URL, key, t.hc)
+	gateway := kiff.New(kiffGateway, key, t.hc)
 	return buyer{pays: pays, shop: "https://" + host, names: names, connect: gateway.Tools, collect: kiff.Collect, grant: runGrant, key: key, wait: 3 * time.Second,
 		yes: func(ctx context.Context, exception string, s orderStep) error { return t.yesTo(ctx, exception, s, out) }}.buys(ctx, out)
 }

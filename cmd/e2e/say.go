@@ -21,7 +21,6 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
-	"github.com/kiff/agents/tool/kiff"
 )
 
 // sayPlan is one sentence taken from what a person says to what runs (-say).
@@ -997,7 +996,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	if err != nil || cloudURL.Host == "" {
 		return errors.New("-say: tafs cloud's address isn't one")
 	}
-	record := &sayRecord{w: recordFile, host: cloudURL.Host, planque: hostOf(t.cfg.planque), kiff: hostOf(kiff.APIURL), now: time.Now}
+	record := &sayRecord{w: recordFile, host: cloudURL.Host, planque: hostOf(t.cfg.planque), kiff: hostOf(kiffAPI), now: time.Now}
 	t.hc = record.recording(t.hc)
 	defer func() {
 		if err := record.Err(); err != nil {
@@ -1007,7 +1006,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	t.cfg.zone, t.cfg.lang = plan.Zone, plan.Lang
 	chat.quick = plan.quickLine(stdout)
 	// The test stack's phone approves with its second key, as the app does.
-	owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
+	owner, err := testaccount.SetUpOwnerPhone(ctx, kiffAPI, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
 	if err != nil {
 		return err
 	}

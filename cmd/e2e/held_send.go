@@ -302,7 +302,7 @@ func runHeldSend(ctx context.Context, env func(string) string, out *redacting) (
 	if err != nil {
 		return err
 	}
-	owner, err := testaccount.SetUpOwnerPhone(ctx, kiff.APIURL, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
+	owner, err := testaccount.SetUpOwnerPhone(ctx, kiffAPI, t.cfg.planque, t.cfg.session, t.cfg.phone, env("E2E_APPROVAL_KEY"), t.hc)
 	if err != nil {
 		return err
 	}
@@ -320,7 +320,7 @@ func runHeldSend(ctx context.Context, env func(string) string, out *redacting) (
 		}
 		err = errors.Join(err, end)
 	}()
-	key, err := agentKey(ctx, kiff.APIURL, t.kiff, agent, t.hc)
+	key, err := agentKey(ctx, kiffAPI, t.kiff, agent, t.hc)
 	if err != nil {
 		return err
 	}
@@ -358,7 +358,7 @@ func runHeldSend(ctx context.Context, env func(string) string, out *redacting) (
 // throughGateway makes a sender's calls at KIFF's gateway with an agent's own
 // key, each under its operation's name. names are the tools as KIFF serves them.
 func throughGateway(key string, names map[string]string, hc *http.Client) func(context.Context, string, string, map[string]any) (tool.Result, error) {
-	gateway := kiff.New(kiff.URL, key, hc)
+	gateway := kiff.New(kiffGateway, key, hc)
 	return func(ctx context.Context, name, operation string, input map[string]any) (tool.Result, error) {
 		in := maps.Clone(input)
 		in[runctx.OperationArg] = operation
