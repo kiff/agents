@@ -242,6 +242,16 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				return tool.Result{Text: why, IsError: true, Code: tool.CodeCoachRequest}, nil
 			}
 		}
+		// A sign-in reused is held to the way it was made by: reusing a browser, a key or a server's sign-in is that way.
+		if in.Action == "request" && in.Reuse != "" && slices.ContainsFunc(ways, func(w string) bool { return !t.offers(w) }) {
+			way, refused := t.reusedWay(ctx, "/v1/accounts/"+url.PathEscape(t.tenant)+"/grants", in.Reuse)
+			if refused != nil {
+				return *refused, nil
+			}
+			if why := t.notOffered(way); way != "" && why != "" {
+				return tool.Result{Text: why, IsError: true, Code: tool.CodeCoachRequest}, nil
+			}
+		}
 	}
 	path := "/v1/accounts/" + url.PathEscape(t.tenant) + "/grants"
 	switch in.Action {

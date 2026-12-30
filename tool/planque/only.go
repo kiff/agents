@@ -2,6 +2,7 @@ package planque
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -114,4 +115,32 @@ func must(b []byte, err error) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// wayOfKind is the operation a connection of each kind (planque's list) was made by, beyond an app found by search:
+// a provider's app is none.
+var wayOfKind = map[string]string{"vendor_sign_in": "server", "key": "api", "browser": "browser"}
+
+// reusedWay is the operation the account's connection id was made by, as planque lists it, so a reuse is held to the ways
+// the agent was given: "" for a provider's app. A connection the list doesn't hold, or a list that can't be read, is refused.
+func (t *Tool) reusedWay(ctx context.Context, path, id string) (string, *tool.Result) {
+	raw, refused, err := t.do(ctx, "GET", path, nil)
+	if refused != nil {
+		return "", refused
+	}
+	var list struct {
+		Grants []struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+		} `json:"grants"`
+	}
+	if err != nil || json.Unmarshal(raw, &list) != nil {
+		return "", &tool.Result{Text: "the account's connections couldn't be read, so the sign-in to reuse can't be told: nothing was sent", IsError: true}
+	}
+	for _, g := range list.Grants {
+		if g.ID == id {
+			return wayOfKind[g.Kind], nil
+		}
+	}
+	return "", &tool.Result{Text: "reuse names no connection on the account's list: grants lists them", IsError: true, Code: tool.CodeCoachRequest}
 }

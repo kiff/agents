@@ -116,3 +116,33 @@ func TestAPlanqueRefusesWhatItWasntGivenAndSendsNothing(t *testing.T) {
 		t.Errorf("an operation given didn't go: %+v %v", r, err)
 	}
 }
+
+// A sign-in reused is held to the way it was made by: under feature 1's nine, a browser's or a key's is refused with
+// nothing asked of planque but its list, a provider's app goes, and one the list doesn't hold is refused.
+func TestAReusedSignInIsHeldToTheWaysGiven(t *testing.T) {
+	var posts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"grants":[{"id":"g_browser","kind":"browser"},{"id":"g_key","kind":"key"},{"id":"g_gmail","kind":"provider"}]}`))
+			return
+		}
+		posts.Add(1)
+		_, _ = w.Write([]byte(`{"id":"g_new","status":"pending"}`))
+	}))
+	defer srv.Close()
+	p := New(srv.URL, "t1", "k", srv.Client()).Only(feature1...)
+	ask := func(reuse string) (tool.Result, error) {
+		return p.Call(context.Background(), json.RawMessage(`{"action":"request","reuse":"`+reuse+`","name":"a","taf_name":"A","tools":[]}`))
+	}
+	for _, reuse := range []string{"g_browser", "g_key", "g_none"} {
+		if r, err := ask(reuse); err != nil || !r.IsError {
+			t.Errorf("reusing %s: %+v %v", reuse, r, err)
+		}
+	}
+	if n := posts.Load(); n != 0 {
+		t.Fatalf("%d requests reached planque", n)
+	}
+	if r, err := ask("g_gmail"); err != nil || posts.Load() == 0 {
+		t.Errorf("reusing a provider's app didn't go: %+v %v", r, err)
+	}
+}
