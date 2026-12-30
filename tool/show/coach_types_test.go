@@ -217,8 +217,13 @@ func TestACoachShowsAskTafOnlyWhereItsNamed(t *testing.T) {
 	if err != nil || r.IsError || r.State != "" || !strings.Contains(string(r.Component), `"taf_id":"taf_7Kq2"`) || !strings.Contains(string(r.Component), `"text":"Order 5 blue pens for the office"`) {
 		t.Fatalf("ask_taf: %+v %v", r, err)
 	}
+	// Their own words pass whole: a second line, and an emoji with its variation selector.
+	if r, _ := named.Call(ctx, json.RawMessage(`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"Order 5 blue pens\nand a stapler \u2764\ufe0f"}`)); r.IsError {
+		t.Fatalf("the person's own words refused: %s", r.Text)
+	}
 	for _, in := range []string{
 		`{"type":"ask_taf","id":"open","taf_id":"not a taf id!","text":"x"}`,
+		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"pens\u202eright to left"}`,
 		`{"type":"ask_taf","id":"open","text":"x"}`,
 		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":""}`,
 		`{"type":"ask_taf","id":"open","taf_id":"taf_7Kq2","text":"` + strings.Repeat("x", MaxAsk+1) + `"}`,

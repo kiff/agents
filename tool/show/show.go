@@ -1298,8 +1298,9 @@ func (c Component) check() error {
 		if !refPattern.MatchString(c.TafID) {
 			return fmt.Errorf("taf_id is the taf's tafs id")
 		}
-		// What the person sends as their own words is what they see: nothing in it the app doesn't draw.
-		if strings.ContainsFunc(c.Text, undrawn.Is) {
+		// What the person sends as their own words is what they see: nothing in it the app doesn't draw, but their own line
+		// breaks and an emoji's variation selector, which every app's box takes and draws.
+		if strings.ContainsFunc(c.Text, func(r rune) bool { return undrawn.Is(r) && r != '\n' && (r < 0xFE00 || r > 0xFE0F) }) {
 			return fmt.Errorf("text has a character the app doesn't draw: the person sends it as their own words, so they see all of it")
 		}
 		return text("text", c.Text, true, MaxAsk)
