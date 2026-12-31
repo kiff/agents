@@ -2,7 +2,7 @@
 # (cmd/e2e -judge-key), whose reads judge a try by the app's own record (cmd/e2e/say_judge.go), or the seeder
 # (-seeder-key), which puts in what a plan's tries read, once before them (-seed). Each is a new agent with no Card, its
 # draft signed by the test phone's approval key, and its key claimed. Each is made once; an account that has it is left
-# as it is, and a person revokes the old key before a new one is made. It calls nothing until its sign-ins bring Cards,
+# as it is, unless `replace`: then the agent's keys are revoked first, signed by the test phone, and a new one is minted. It calls nothing until its sign-ins bring Cards,
 # each its person's yes (E2E kept request).
 #
 # The agent and its key leave the run only sealed (age) to the one public key pinned in the repository variable
@@ -22,6 +22,10 @@ on:
         type: choice
         options: ["judge", "seeder"]
         default: "judge"
+      replace:
+        description: "where the account has that agent already: revoke each of its keys first, signed by the test phone, then mint it a new one (for a key nobody holds)"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -69,6 +73,7 @@ jobs:
           E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
           RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
           AGENT: ${{ inputs.agent }}
+          REPLACE: ${{ inputs.replace }}
         run: |
           set -euo pipefail
           umask 077
@@ -76,9 +81,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           sealed="$RUNNER_TEMP/out/e2e-key.age"
           go build -o "$RUNNER_TEMP/e2e" ./cmd/e2e
+          # Replacing revokes the agent's keys first, so two keys never stand for one agent (cmd/e2e/judgekey.go).
+          replace=(); [ "$REPLACE" = true ] && replace=(-replace)
           # Its two lines (the agent, its key) go straight into age; anything but two lines fails. The sealing
           # substitution comes last, so $! is its process and wait gives its status.
-          "$RUNNER_TEMP/e2e" "-$AGENT-key" >(set -o pipefail; awk '{print} END {exit NR==2 ? 0 : 1}' | age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
+          "$RUNNER_TEMP/e2e" "${replace[@]}" "-$AGENT-key" >(set -o pipefail; awk '{print} END {exit NR==2 ? 0 : 1}' | age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
           wait $! || { rm -f "$sealed"; echo "::error::the $AGENT's mint wrote no agent and key"; exit 1; }
           if [ "$AGENT" = judge ]; then lines="line 1: TEST_E2E_JUDGE_AGENT; line 2: TEST_E2E_JUDGE_KEY"; else lines="line 2: TEST_E2E_SEEDER_KEY"; fi
           echo "Sealed. Open with: age -d -i <the key file> e2e-key.age ($lines)." >> "$GITHUB_STEP_SUMMARY"
