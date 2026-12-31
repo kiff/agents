@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,15 +14,16 @@ import (
 	"time"
 )
 
-// A fresh Coach's try ends each Card in force whose subject is Coach's agent, its reads too, so it holds none, as a new
-// account's Coach before its first job; and no other: not one already ended, not another taf's, and not one another agent
-// holds with Coach beside it. A Coach that holds none ends nothing and says so. Each ending is on the try's record, as the
-// person's act.
+// A fresh Coach's try ends each of Coach's own Cards in force, its reads too, so it holds none, as a new account's Coach
+// before its first job; and no other: not one already ended, not Setup's reads of a sign-in, not another taf's, and not one
+// another agent holds with Coach beside it. A Coach that holds none ends nothing and says so; an account without Coach's
+// agent ends nothing and stops. Each ending is on the try's record, as the person's act.
 func TestAFreshCoachsTryEndsEachOfCoachsCards(t *testing.T) {
 	theirs := []map[string]any{
 		{"id": "setup-reads-g1", "subject": "ag_other", "subjects": []any{"ag_other", "setup"}, "active": true},
 		{"id": "refunds", "subject": "ag_taf", "active": true},
 		{"id": "coach-run-stop", "subject": "setup", "active": false},
+		{"id": "setup-reads-grt_1", "subject": "setup", "active": true},
 	}
 	coachs := []map[string]any{
 		{"id": "coach-reads", "subject": "setup", "active": true},
@@ -29,21 +31,29 @@ func TestAFreshCoachsTryEndsEachOfCoachsCards(t *testing.T) {
 		{"id": "coach-checks", "subject": "setup", "subjects": []any{"setup"}, "active": true},
 	}
 	for _, c := range []struct {
-		name  string
-		cards []map[string]any
-		ended []string
-		said  string
+		name   string
+		cards  []map[string]any
+		agents []string
+		ended  []string
+		said   string
 	}{
-		{"holding its Cards", append(slices.Clone(theirs), coachs...), []string{"coach-reads", "coach-taf-task", "coach-checks"},
+		{"holding its Cards", append(slices.Clone(theirs), coachs...), []string{"setup", "ag_taf"}, []string{"coach-reads", "coach-taf-task", "coach-checks"},
 			"a fresh Coach: 3 of its Cards ended, so it holds none, as a new account's Coach before its first job"},
-		{"holding none", theirs, nil,
+		{"holding none", theirs, []string{"setup"}, nil,
 			"a fresh Coach: it holds no Card in force, as a new account's Coach before its first job, so nothing was ended"},
+		{"on an account without Coach's agent", append(slices.Clone(theirs), coachs...), []string{"setup-acme", "ag_taf"}, nil, ""},
 	} {
 		var ended []string
 		kiff := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == "/v1/me/mandates":
 				_ = json.NewEncoder(w).Encode(map[string]any{"mandates": c.cards})
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/me/agents":
+				var agents []map[string]any
+				for _, id := range c.agents {
+					agents = append(agents, map[string]any{"id": id})
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents})
 			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/revoke"):
 				ended = append(ended, strings.Split(r.URL.Path, "/")[4])
 				_, _ = w.Write([]byte(`{}`))
@@ -55,6 +65,12 @@ func TestAFreshCoachsTryEndsEachOfCoachsCards(t *testing.T) {
 		rec := &sayRecord{w: &out, host: "cloud.test", kiff: hostOf(kiff.URL), now: time.Now}
 		e, err := endCoachsCards(context.Background(), &client{Base: kiff.URL, HTTP: rec.recording(http.DefaultClient)}, setupAgentID)
 		kiff.Close()
+		if c.said == "" {
+			if !errors.Is(err, errNoCoach) || len(ended) > 0 || !strings.Contains(err.Error(), "no agent setup") {
+				t.Errorf("%s: %v, ended %v", c.name, err, ended)
+			}
+			continue
+		}
 		if err != nil || e.ended != len(c.ended) || !slices.Equal(ended, c.ended) || e.said() != c.said {
 			t.Errorf("%s: ended %d, %v, said %q: %v", c.name, e.ended, ended, e.said(), err)
 			continue
