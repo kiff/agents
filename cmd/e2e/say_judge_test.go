@@ -212,6 +212,11 @@ func TestSeedingStopsAtARefusal(t *testing.T) {
 		!strings.Contains(s, "E2E_SEED_FROM: ${{ secrets.TEST_E2E_SEED_FROM }}") || !strings.Contains(s, "E2E_SEED_TO: ${{ secrets.TEST_E2E_SEED_TO }}") {
 		t.Error("the say workflow doesn't seed once, before the tries, and only when asked")
 	}
+	// The role's keys stop at the seed: given back after it, and before the tries.
+	back := strings.Index(s, `for k in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do echo "$k=" >> "$GITHUB_ENV"; done`)
+	if back < strings.Index(s, seeds) || back > strings.Index(s, `for i in $(seq 1 "$TRIES")`) {
+		t.Error("the role's keys aren't given back between the seed and the tries")
+	}
 }
 
 // A try that reuses a kept sign-in says it met no first sign-in, and one that asks nothing at the edge says it tried no
