@@ -2,12 +2,16 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 
 	"github.com/kiff/agents/logsafe"
+	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/drafts"
+	"github.com/kiff/agents/tool/show"
 )
 
 // ErrNothingSaid ends a run that a person waits for, when it stopped on its
@@ -62,4 +66,43 @@ func personAnswered(r run.Run, held []ToolResultBody) bool {
 		}
 		return q.Answer == "approved" || q.Answer == "refused" || wentThrough(h)
 	})
+}
+
+// answeredQuestions reports whether the run carries on from its person's answer to a questions card it showed: in their own
+// words or by a choice, or by a message that comes back as the card's answer (show.Answered.Wrote). A message that reaches
+// the run as a new turn of its own, as it does in a chat that waits on cards alone, isn't one, and sets nothing here. An
+// approval's answer isn't one either: a hand-over follows its yes.
+func answeredQuestions(r run.Run, held []ToolResultBody) bool {
+	return slices.ContainsFunc(held, func(h ToolResultBody) bool {
+		q, ok := requirement(r, h.CallID)
+		if !ok || !q.Card() || q.Answered.IsZero() {
+			return false
+		}
+		for _, b := range r.Paused.Reply.Blocks {
+			if b.Kind == model.ToolUse && b.CallID == h.CallID && b.Tool == show.Name {
+				var c struct {
+					Type string `json:"type"`
+				}
+				return json.Unmarshal(b.Input, &c) == nil && c.Type == "questions"
+			}
+		}
+		return false
+	})
+}
+
+// madeIn reports whether msgs show or draft anything that went: a card, or a draft of a taf's rules, whose call came back
+// without an error. A refused draft leaves nothing behind, so the person meets the same stop as with no call at all.
+func madeIn(msgs []model.Message) bool {
+	calls := map[string]bool{} // a card's or a draft's calls, by id
+	for _, m := range msgs {
+		for _, b := range m.Blocks {
+			switch {
+			case b.Kind == model.ToolUse && (b.Tool == show.Name || b.Tool == drafts.Name):
+				calls[b.CallID] = true
+			case b.Kind == model.ToolResult && calls[b.CallID] && !b.IsError:
+				return true
+			}
+		}
+	}
+	return false
 }

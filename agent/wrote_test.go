@@ -227,3 +227,22 @@ func TestAnOpenedMessageIsReadAsTafsCloudReadsIt(t *testing.T) {
 		}
 	}
 }
+
+// What the agent was given is every turn's input and every tool's result, a cleared one as it was read, and never its own
+// words: a host it suggested in its own turn isn't something it was given.
+func TestWhatTheAgentWasGivenLeavesOutItsOwnWords(t *testing.T) {
+	msgs := []model.Message{
+		{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: "Where is my parcel? The taf says it's on colissimo-suivi.example."}}},
+		{Role: model.Assistant, Blocks: []model.Block{{Kind: model.Text, Text: "I know laposte.example for Colissimo."}, {Kind: model.ToolUse, CallID: "c1", Tool: "mail_read", Input: json.RawMessage(`{}`)}}},
+		{Role: model.User, Blocks: []model.Block{{Kind: model.ToolResult, CallID: "c1", Result: "", Read: "follow it at https://track.example/x"}}},
+	}
+	given := givenIn(msgs)
+	for _, want := range []string{"colissimo-suivi.example", "https://track.example/x"} {
+		if !strings.Contains(given, want) {
+			t.Errorf("given lacks %q: %q", want, given)
+		}
+	}
+	if strings.Contains(given, "laposte.example") {
+		t.Errorf("the agent's own words are in what it was given: %q", given)
+	}
+}
