@@ -2,6 +2,7 @@ package agent_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,6 +48,7 @@ func TestATurnThatEndsInWordsAfterAnAnswerIsAskedOnceForItsStep(t *testing.T) {
 		"nothing to add":              {questionsCard, answer, []model.Reply{say("That's all it needs for now."), {Stop: model.EndTurn}}, 1, 0, "That's all it needs for now."},
 		"a card shown since":          {questionsCard, answer, []model.Reply{use("c2", "show", stepsCard), say("Setting it up.")}, 0, 0, "Setting it up."},
 		"a draft made since":          {questionsCard, answer, []model.Reply{use("c2", drafts.Name, `{}`), say("Its rules are drafted.")}, 0, 1, "Its rules are drafted."},
+		"a draft refused since":       {questionsCard, answer, []model.Reply{use("c2", drafts.Name, `{}`), say("Next, I'll set up the new taf's rules for you to approve."), say("The rules couldn't be drafted: the shop's tool is missing.")}, 1, 1, "The rules couldn't be drafted: the shop's tool is missing."},
 		"after an approval's yes":     {approvalCard, `{"answer":"approved","words":"Approved"}`, []model.Reply{say("It's set up.")}, 0, 0, "It's set up."},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -56,6 +58,10 @@ func TestATurnThatEndsInWordsAfterAnAnswerIsAskedOnceForItsStep(t *testing.T) {
 				t.Fatal(err)
 			}
 			draft := &fakeTool{name: drafts.Name, access: tool.Write, gateway: true, result: tool.Result{Text: `{"draft":"drf_1"}`}}
+			if strings.Contains(name, "refused") {
+				// KIFF refused the draft: nothing was made, and the person meets the same stop.
+				draft.result = tool.Result{Text: "the draft names a tool the shop doesn't have", IsError: true}
+			}
 			m := &script{replies: append([]model.Reply{use("c1", "show", c.card), say("Two things first.")}, c.after...)}
 			a := newAgent(m, show.New(), draft)
 			stored, s := paused(t, store, rec, a)

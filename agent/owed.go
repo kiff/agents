@@ -69,7 +69,9 @@ func personAnswered(r run.Run, held []ToolResultBody) bool {
 }
 
 // answeredQuestions reports whether the run carries on from its person's answer to a questions card it showed: in their own
-// words or by a choice, or by a message in its place. An approval's answer isn't one: a hand-over follows its yes.
+// words or by a choice, or by a message that comes back as the card's answer (show.Answered.Wrote). A message that reaches
+// the run as a new turn of its own, as it does in a chat that waits on cards alone, isn't one, and sets nothing here. An
+// approval's answer isn't one either: a hand-over follows its yes.
 func answeredQuestions(r run.Run, held []ToolResultBody) bool {
 	return slices.ContainsFunc(held, func(h ToolResultBody) bool {
 		q, ok := requirement(r, h.CallID)
@@ -88,11 +90,16 @@ func answeredQuestions(r run.Run, held []ToolResultBody) bool {
 	})
 }
 
-// madeIn reports whether msgs show or draft anything: a card, or a draft of a taf's rules.
+// madeIn reports whether msgs show or draft anything that went: a card, or a draft of a taf's rules, whose call came back
+// without an error. A refused draft leaves nothing behind, so the person meets the same stop as with no call at all.
 func madeIn(msgs []model.Message) bool {
+	calls := map[string]bool{} // a card's or a draft's calls, by id
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
-			if b.Kind == model.ToolUse && (b.Tool == show.Name || b.Tool == drafts.Name) {
+			switch {
+			case b.Kind == model.ToolUse && (b.Tool == show.Name || b.Tool == drafts.Name):
+				calls[b.CallID] = true
+			case b.Kind == model.ToolResult && calls[b.CallID] && !b.IsError:
 				return true
 			}
 		}
