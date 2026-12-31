@@ -22,14 +22,18 @@ on:
         type: string
         required: true
       dry:
-        description: "a dry run first: say which apps it would ask for, and which the judge holds already, and ask for none"
+        description: "a dry run first: say which apps it would ask for, or which tools it would set, and which the judge holds already, and ask for or set none"
         type: boolean
         default: true
       step:
-        description: "ask (the judge's asks), approve (the account's yes, and each sign-in link sealed to E2E_SIGNIN_RECIPIENT), or confirm (the app links in TEST_E2E_KEPT_SIGNED_IN)"
+        description: "ask (the judge's asks), reads (the judge's read tools, named on each kept connection), approve (the account's yes, and each sign-in link sealed to E2E_SIGNIN_RECIPIENT), confirm (the app links in TEST_E2E_KEPT_SIGNED_IN), or card (the judge's Card of its reads, confirmed by the account's phone)"
         type: choice
-        options: [ask, approve, confirm]
+        options: [ask, reads, approve, confirm, card]
         default: ask
+      tools:
+        description: "reads only: the judge's read tools, as each app names them, separated by commas, e.g. OUTLOOK_LIST_MESSAGES,GOOGLECALENDAR_EVENTS_LIST"
+        type: string
+        default: ""
 permissions:
   contents: read
 # The test account's group: it never runs beside a try, whose judge would see a sign-in move.
@@ -73,6 +77,37 @@ jobs:
         run: |
           set -euo pipefail
           go run ./cmd/e2e -kept-request "$APPS" -kept-dry="$DRY"
+      - name: The judge's read tools, named on its kept connections
+        if: inputs.step == 'reads'
+        env:
+          E2E_STACK: test
+          E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
+          PROOF_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
+          PROOF_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
+          E2E_JUDGE_AGENT: ${{ secrets.TEST_E2E_JUDGE_AGENT }}
+          E2E_JUDGE_KEY: ${{ secrets.TEST_E2E_JUDGE_KEY }}
+          APPS: ${{ inputs.apps }}
+          TOOLS: ${{ inputs.tools }}
+          DRY: ${{ inputs.dry }}
+        run: |
+          set -euo pipefail
+          go run ./cmd/e2e -kept-request "$APPS" -kept-step reads -kept-tools "$TOOLS" -kept-dry="$DRY"
+      - name: The judge's Card of its reads, confirmed as the account's phone
+        if: inputs.step == 'card'
+        env:
+          E2E_STACK: test
+          E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
+          PROOF_KIFF_SESSION: ${{ secrets.TEST_E2E_KIFF_SESSION }}
+          PROOF_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
+          E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
+          E2E_JUDGE_AGENT: ${{ secrets.TEST_E2E_JUDGE_AGENT }}
+          E2E_JUDGE_KEY: ${{ secrets.TEST_E2E_JUDGE_KEY }}
+          APPS: ${{ inputs.apps }}
+        run: |
+          set -euo pipefail
+          go run ./cmd/e2e -kept-request "$APPS" -kept-step card
       - name: The judge's asks, approved as the account's phone, their sign-in links sealed as they're written
         if: inputs.step == 'approve'
         env:

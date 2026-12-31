@@ -123,7 +123,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	seedFile := fs.String("seed", "", "only this, on the test stack: the plan's seeding calls, made once before its tries, as the seeder (E2E_SEEDER_KEY), through KIFF's gateway (say_judge.go)")
 	keptRequest := fs.String("kept-request", "", "only this, on the test stack: ask for each catalog entry named (comma-separated, such as connector:composio:gmail) as the judge's own connection, its kept sign-in, which then waits in the account's app for its person's yes and sign-in, with nothing approved here (kept_request.go). Needs E2E_JUDGE_AGENT and E2E_JUDGE_KEY")
 	keptDry := fs.Bool("kept-dry", false, "with -kept-request: say which apps it would ask for, and which the judge holds already, and ask for none")
-	keptStep := fs.String("kept-step", "ask", "with -kept-request: ask (the default), approve (the account's phone gives its yes to each ask that waits, and each sign-in link is written to -kept-sealed alone), or confirm (each app's link in E2E_KEPT_SIGNED_IN is confirmed as the phone, for the judge's asks alone)")
+	keptStep := fs.String("kept-step", "ask", "with -kept-request: ask (the default), reads (the judge names its read tools, -kept-tools, on each kept connection), approve (the account's phone gives its yes to each ask that waits, and each sign-in link is written to -kept-sealed alone), confirm (each app's link in E2E_KEPT_SIGNED_IN is confirmed as the phone, for the judge's asks alone), or card (the judge's Card of its reads, confirmed by the phone)")
+	keptTools := fs.String("kept-tools", "", "-kept-step reads: the read tools the judge reads by, as each app names them, separated by commas")
 	keptSealed := fs.String("kept-sealed", "", "-kept-step approve: where the sign-in links are written, the workflow's pipe to age; never the log")
 	connections := fs.Bool("connections", false, "only this, on the test stack: how many of the account's connections there are of each app in each state, from planque's own list, with nothing written (connections.go)")
 	appReadsOnly := fs.Bool("app-reads", false, "only this, on the test stack: the reads an app makes for Home and Connect apps, side by side and twice, with nothing written (app_reads.go)")
@@ -186,8 +187,12 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			return runKeptApprove(ctx, *keptRequest, f, env, stdout)
 		case "confirm":
 			return runKeptConfirm(ctx, *keptRequest, env("E2E_KEPT_SIGNED_IN"), env, stdout)
+		case "reads":
+			return runKeptReads(ctx, *keptRequest, *keptTools, *keptDry, env, stdout)
+		case "card":
+			return runKeptCard(ctx, *keptRequest, env, stdout)
 		default:
-			return fmt.Errorf("-kept-step is ask, approve or confirm, not %q", *keptStep)
+			return fmt.Errorf("-kept-step is ask, reads, approve, card or confirm, not %q", *keptStep)
 		}
 	}
 	if *seedFile != "" {
