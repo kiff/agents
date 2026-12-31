@@ -30,10 +30,17 @@ func testKeyB64(t *testing.T) string {
 	return base64.StdEncoding.EncodeToString(der)
 }
 
-// The judge is a new agent with no Card, drafted on the session the test holds and signed by the approval key, and its
-// key claimed: two lines written, nothing printed. An account whose judge exists is left as it is, and a key that isn't
-// an agent's alone is never written.
+// The judge, and the seeder the same way, is a new agent with no Card, drafted on the session the test holds and signed
+// by the approval key, and its key claimed: two lines written, nothing printed. An account where that agent exists is
+// left as it is, the other agent of the two doesn't stand for it, and a key that isn't an agent's alone is never written.
 func TestTheJudgeIsMadeWithNoCardAndItsKeyWrittenAlone(t *testing.T) {
+	for _, who := range []minted{judgeAgent, seederAgent} {
+		t.Run(who.ID, func(t *testing.T) { madeWithNoCard(t, who) })
+	}
+}
+
+func madeWithNoCard(t *testing.T, who minted) {
+	other := map[string]string{judgeAgentID: seederAgentID, seederAgentID: judgeAgentID}[who.ID]
 	phone, approval := testKeyB64(t), testKeyB64(t)
 	der, _ := base64.StdEncoding.DecodeString(approval)
 	ak, err := x509.ParsePKCS8PrivateKey(der)
@@ -50,8 +57,8 @@ func TestTheJudgeIsMadeWithNoCardAndItsKeyWrittenAlone(t *testing.T) {
 		roles  []any
 		want   string // the error's words, or "" when the key is written
 	}{
-		{"made", `[{"id":"setup"}]`, []any{"gateway_agent"}, ""},
-		{"exists", `[{"id":"setup"},{"id":"judge"}]`, []any{"gateway_agent"}, "exists already"},
+		{"made", `[{"id":"setup"},{"id":"` + other + `"}]`, []any{"gateway_agent"}, ""},
+		{"exists", `[{"id":"setup"},{"id":"` + who.ID + `"}]`, []any{"gateway_agent"}, "exists already"},
 		{"wrong role", `[{"id":"setup"}]`, []any{"setup_reader"}, "gateway_agent alone"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -84,7 +91,7 @@ func TestTheJudgeIsMadeWithNoCardAndItsKeyWrittenAlone(t *testing.T) {
 			}))
 			defer srv.Close()
 			var out, say bytes.Buffer
-			err := judgeKey(context.Background(), srv.URL, "sess-held", phone, approval, srv.Client(), &out, &say)
+			err := mintAgent(context.Background(), who, srv.URL, "sess-held", phone, approval, srv.Client(), &out, &say)
 			if strings.Contains(say.String(), "judge-key-1") || strings.Contains(say.String(), "sess-held") {
 				t.Fatalf("printed a secret: %q", say.String())
 			}
@@ -100,15 +107,15 @@ func TestTheJudgeIsMadeWithNoCardAndItsKeyWrittenAlone(t *testing.T) {
 			if err != nil || !signed {
 				t.Fatalf("err %v, draft signed %v", err, signed)
 			}
-			if drafted["agent_id"] != judgeAgentID || drafted["no_tools"] != true || len(drafted["cards"].([]any)) != 0 {
-				t.Fatalf("drafted %v; want the judge, no tools, no Cards", drafted)
+			if drafted["agent_id"] != who.ID || drafted["label"] != who.Label || drafted["no_tools"] != true || len(drafted["cards"].([]any)) != 0 {
+				t.Fatalf("drafted %v; want the %s, no tools, no Cards", drafted, who.ID)
 			}
-			if want := "judge\njudge-key-1\n"; out.String() != want {
+			if want := who.ID + "\njudge-key-1\n"; out.String() != want {
 				t.Fatalf("wrote %q, want the agent and its key", out.String())
 			}
 		})
 	}
-	if err := judgeKey(context.Background(), "http://unused.invalid", "sess", phone, "", nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+	if err := mintAgent(context.Background(), who, "http://unused.invalid", "sess", phone, "", nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 		t.Fatal("no approval key: no error")
 	}
 }

@@ -38,6 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: test
     timeout-minutes: 90
+    env:
+      SEED: ${{ inputs.seed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,6 +47,39 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The role sends the plan's mails by SES, from our test writer to the kept mailbox alone (infra/aws.sh).
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        if: env.SEED == 'true'
+        with:
+          role-to-assume: ${{ secrets.TEST_AWS_EVAL_ROLE }}
+          aws-region: eu-west-1
+      - name: What the tries read, put in once before the first
+        if: env.SEED == 'true'
+        env:
+          E2E_STACK: test
+          # The seeder that puts in what a plan reads (a Card pinned to our own test mailboxes and calendars), and the two
+          # addresses its mails go from and to: secrets, never in a plan or the log.
+          E2E_KIFF_GATEWAY: ${{ secrets.TEST_E2E_KIFF_GATEWAY }}
+          E2E_SEEDER_KEY: ${{ secrets.TEST_E2E_SEEDER_KEY }}
+          E2E_SEED_FROM: ${{ secrets.TEST_E2E_SEED_FROM }}
+          E2E_SEED_TO: ${{ secrets.TEST_E2E_SEED_TO }}
+          # The writer's SES identity, by its ARN: named in each mail, since it may be another account's.
+          E2E_SEED_IDENTITY: ${{ secrets.TEST_E2E_SEED_IDENTITY }}
+          # This round's mark on its mails' subjects: a copy from an earlier round, or an earlier attempt of this run, is
+          # never taken for this one's.
+          E2E_SEED_ROUND: ${{ github.run_id }}-${{ github.run_attempt }}
+          PLAN: ${{ inputs.plan }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$PLAN" > say.json
+          # They only read what's put in, so it stands through the last try, and nothing takes it out: once a round.
+          go build -o e2e ./cmd/e2e
+          ./e2e -seed say.json
+      # The role's keys go no further than the seed: the tries run with none.
+      - name: The role's keys, given back before the tries
+        if: env.SEED == 'true'
+        run: |
+          for k in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do echo "$k=" >> "$GITHUB_ENV"; done
       - name: The sentence, to the signature and after
         env:
           E2E_STACK: test
@@ -62,25 +97,21 @@ jobs:
           E2E_SAY_KEPT: ${{ secrets.TEST_E2E_SAY_KEPT }}
           # planque's stand-in shop to buy from, on the test stack: a plan names it {pay-shop}. A run never says yes to a purchase there.
           E2E_SAY_PAY_SHOP: ${{ secrets.TEST_E2E_SHOP }}
-          # The real apps: KIFF's gateway, the judge that reads the app's own record (its agent and its key, a Card for read
-          # tools alone), and the seeder that puts in what a plan reads, once before its tries (a Card pinned to our own test
-          # mailboxes and calendars).
+          # The real apps: KIFF's gateway, and the judge that reads the app's own record (its agent and its key, a Card for
+          # read tools alone).
           E2E_KIFF_GATEWAY: ${{ secrets.TEST_E2E_KIFF_GATEWAY }}
           E2E_JUDGE_AGENT: ${{ secrets.TEST_E2E_JUDGE_AGENT }}
           E2E_JUDGE_KEY: ${{ secrets.TEST_E2E_JUDGE_KEY }}
-          E2E_SEEDER_KEY: ${{ secrets.TEST_E2E_SEEDER_KEY }}
+          # The round whose mails a try waits for, when this run seeded them; with no seed, the plan's mails as written.
+          E2E_SEED_ROUND: ${{ env.SEED == 'true' && format('{0}-{1}', github.run_id, github.run_attempt) || '' }}
           PLAN: ${{ inputs.plan }}
           TRIES: ${{ inputs.tries }}
-          SEED: ${{ inputs.seed }}
         run: |
           set -euo pipefail
           printf '%s' "$PLAN" > say.json
           # Each try is a new person's: the one before has taken away what it connected, so none sees another's.
           # Every try runs, and the job fails if any one did.
           go build -o e2e ./cmd/e2e
-          # What the tries read is put in once, before the first, and only when asked: they only read, so it stands
-          # through the last, and nothing takes it out, so it's asked once a round.
-          if [ "$SEED" = true ]; then ./e2e -seed say.json; fi
           failed=0
           for i in $(seq 1 "$TRIES"); do
             echo "== try $i of $TRIES"
