@@ -89,27 +89,31 @@ func setKeptReads(ctx context.Context, asks *client, phone *testaccount.Phone, k
 			fmt.Fprintf(out, "%s: %s, so no tool is set: a connection takes tools once it's signed in, listed or connected\n", entry, g.Status)
 			continue
 		}
-		c, err := asks.Do(ctx, http.MethodGet, phone.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/catalog", nil)
-		if err != nil || c.Err() != nil {
-			fmt.Fprintf(out, "%s: its catalog couldn't be read, so no tool is set: %v %v\n", entry, err, c.Err())
-			failed++
-			continue
-		}
-		var cat struct {
-			Tools []keptCatalogTool `json:"tools"`
-		}
-		if err := json.Unmarshal([]byte(c.Raw), &cat); err != nil {
+		cat, err := keptCatalog(ctx, asks, phone.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/catalog")
+		if err != nil {
 			fmt.Fprintf(out, "%s: its catalog couldn't be read, so no tool is set: %v\n", entry, err)
 			failed++
 			continue
 		}
 		var set []map[string]any
 		for _, n := range names {
+			if u := slices.IndexFunc(cat.Unusable, func(ut keptUnusableTool) bool { return ut.Slug == n || ut.Name == n }); u >= 0 {
+				found[n] = true
+				fmt.Fprintf(out, "%s: %s: listed, and this sign-in can't run it: %s\n", entry, n, cat.Unusable[u].Why)
+				failed++
+				continue
+			}
 			j := slices.IndexFunc(cat.Tools, func(ct keptCatalogTool) bool { return ct.Slug == n || ct.Name == n })
 			if j < 0 {
 				continue
 			}
 			found[n] = true
+			if slices.ContainsFunc(g.Request.Tools, func(gt testaccount.GrantTool) bool {
+				return gt.Tool == cat.Tools[j].Name || gt.Tool == cat.Tools[j].Slug || gt.Name == cat.Tools[j].Name
+			}) {
+				fmt.Fprintf(out, "%s: %s: set already, so it's left as it is\n", entry, n)
+				continue
+			}
 			if !cat.Tools[j].ReadOnly {
 				fmt.Fprintf(out, "%s: %s: %v\n", entry, n, errNotARead)
 				failed++
@@ -122,7 +126,7 @@ func setKeptReads(ctx context.Context, asks *client, phone *testaccount.Phone, k
 			set = append(set, tr)
 		}
 		if len(set) == 0 {
-			fmt.Fprintf(out, "%s: no tool named is a read its catalog lists, so none is set\n", entry)
+			fmt.Fprintf(out, "%s: nothing more to set on it\n", entry)
 			continue
 		}
 		if dry {
@@ -153,6 +157,54 @@ func setKeptReads(ctx context.Context, asks *client, phone *testaccount.Phone, k
 		return fmt.Errorf("%d tool(s) or app(s) not set; what was set stands", failed)
 	}
 	return nil
+}
+
+// keptUnusableTool is a tool a connection's catalog lists apart: its sign-in's permissions don't cover it, and why.
+type keptUnusableTool struct {
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+	Why  string `json:"why"`
+}
+
+// keptCatalogPage is one page of a connection's catalog, as planque answers it: a hundred tools at most, and the cursor
+// of the next page, if any.
+type keptCatalogPage struct {
+	Tools    []keptCatalogTool  `json:"tools"`
+	Unusable []keptUnusableTool `json:"unusable"`
+	Next     string             `json:"next_cursor"`
+}
+
+// keptCatalogPages bounds how many pages of one catalog are read: past it, the catalog is said to be unread, never short.
+const keptCatalogPages = 50
+
+// keptCatalog reads a connection's whole catalog, page after page, to its last.
+func keptCatalog(ctx context.Context, asks *client, path string) (keptCatalogPage, error) {
+	var all keptCatalogPage
+	cursor := ""
+	for range keptCatalogPages {
+		p := path
+		if cursor != "" {
+			p += "?cursor=" + url.QueryEscape(cursor)
+		}
+		c, err := asks.Do(ctx, http.MethodGet, p, nil)
+		if err != nil {
+			return keptCatalogPage{}, err
+		}
+		if err := c.Err(); err != nil {
+			return keptCatalogPage{}, err
+		}
+		var page keptCatalogPage
+		if err := json.Unmarshal([]byte(c.Raw), &page); err != nil {
+			return keptCatalogPage{}, err
+		}
+		all.Tools = append(all.Tools, page.Tools...)
+		all.Unusable = append(all.Unusable, page.Unusable...)
+		if page.Next == "" {
+			return all, nil
+		}
+		cursor = page.Next
+	}
+	return keptCatalogPage{}, fmt.Errorf("more than %d pages: not read to its end", keptCatalogPages)
 }
 
 func keptToolList(set []map[string]any) string {
