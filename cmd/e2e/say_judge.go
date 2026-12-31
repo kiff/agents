@@ -324,7 +324,7 @@ func runSeed(ctx context.Context, file string, env func(string) string, out io.W
 		if env(seedFromEnv) == "" || env(seedToEnv) == "" {
 			return errors.New("-seed: the plan names mails, and sending them needs " + seedFromEnv + " and " + seedToEnv)
 		}
-		ses, err := newSESSender(ctx, &http.Client{Timeout: 30 * time.Second})
+		ses, err := newSESSender(ctx, env(seedIdentityEnv), &http.Client{Timeout: 30 * time.Second})
 		if err != nil {
 			return err
 		}

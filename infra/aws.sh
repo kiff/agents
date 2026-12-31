@@ -627,7 +627,7 @@ if [ -n "$SEED_IDENTITY$SEED_FROM$SEED_TO" ]; then
   [[ "$SEED_IDENTITY" =~ ^arn:aws:ses:[a-z0-9-]+:[0-9]{12}:identity/[A-Za-z0-9._@+-]+$ ]] || { echo "AGENTS_EVAL_SEED_IDENTITY: the writer's SES identity, by its ARN" >&2; exit 1; }
   plain_address "$SEED_FROM" && plain_address "$SEED_TO" || { echo "AGENTS_EVAL_SEED_FROM and AGENTS_EVAL_SEED_TO: one plain address each" >&2; exit 1; }
   aws iam put-role-policy --role-name "$EVAL_ROLE" --policy-name eval-seed-mail --policy-document \
-    '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"ses:SendEmail","Resource":"'"$SEED_IDENTITY"'","Condition":{"StringEquals":{"ses:FromAddress":"'"$SEED_FROM"'"},"ForAllValues:StringEquals":{"ses:Recipients":["'"$SEED_TO"'"]}}}]}'
+    '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"ses:SendEmail","Resource":"'"$SEED_IDENTITY"'","Condition":{"StringEquals":{"ses:FromAddress":"'"$SEED_FROM"'"},"ForAllValues:StringEquals":{"ses:Recipients":["'"$SEED_TO"'"]},"Null":{"ses:Recipients":"false"}}}]}'
   say "eval role: may send the seed's mails from the writer to the kept mailbox alone"
   seed_account=$(cut -d: -f5 <<<"$SEED_IDENTITY")
   [ "$seed_account" = "$ACCOUNT" ] || say "eval role: the writer's identity is another account's: its owner allows $EVAL_ROLE to send from it there (an SES sending policy on that identity), or SES refuses"

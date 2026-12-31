@@ -209,8 +209,13 @@ func TestSeedingStopsAtARefusal(t *testing.T) {
 		strings.Index(s, "        if: env.SEED == 'true'\n        with:\n          role-to-assume: ${{ secrets.TEST_AWS_EVAL_ROLE }}")
 	if strings.Count(s, "-seed") != 1 || step < 0 || role < 0 || role > step || strings.Index(s, seeds) < step || strings.Index(s, seeds) > strings.Index(s, `for i in $(seq 1 "$TRIES")`) ||
 		!strings.Contains(s, "type: boolean\n        default: false") || !strings.Contains(s, "      SEED: ${{ inputs.seed }}") ||
-		!strings.Contains(s, "E2E_SEED_FROM: ${{ secrets.TEST_E2E_SEED_FROM }}") || !strings.Contains(s, "E2E_SEED_TO: ${{ secrets.TEST_E2E_SEED_TO }}") {
+		!strings.Contains(s, "E2E_SEED_FROM: ${{ secrets.TEST_E2E_SEED_FROM }}") || !strings.Contains(s, "E2E_SEED_TO: ${{ secrets.TEST_E2E_SEED_TO }}") ||
+		!strings.Contains(s, "E2E_SEED_IDENTITY: ${{ secrets.TEST_E2E_SEED_IDENTITY }}") {
 		t.Error("the say workflow doesn't seed once, before the tries, and only when asked")
+	}
+	// Each attempt of a run is a round of its own: an attempt started again never takes an earlier one's mails.
+	if strings.Count(s, "github.run_attempt") != 2 {
+		t.Error("a run's mark doesn't name its attempt, where it seeds and where it waits")
 	}
 	// The role's keys stop at the seed: given back after it, and before the tries.
 	back := strings.Index(s, `for k in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do echo "$k=" >> "$GITHUB_ENV"; done`)

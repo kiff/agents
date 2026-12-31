@@ -88,8 +88,16 @@ func TestATryWaitsForThePlansMailsInWhatTheJudgeReads(t *testing.T) {
 	if err != nil || reads != 3 || slept != 2 || !strings.Contains(got[0], "Invoice 1 (run-7)") {
 		t.Fatalf("err %v, %d reads, %d waits, %v", err, reads, slept, got)
 	}
-	if missing := mailsLanded(mails, "run-7", []string{`{"value":[{"subject":"Invoice 1 (run-7) again"}]}`}); !slices.Equal(missing, []string{`The "tap" quote (run-7)`, "Invoice 1 (run-7)"}) {
+	if missing := mailsLanded(mails, "run-7", []string{`{"value":[{"subject":"Invoice 1 (run-7) again"}]}`, `not json, Invoice 1 (run-7)`}); !slices.Equal(missing, []string{`The "tap" quote (run-7)`, "Invoice 1 (run-7)"}) {
 		t.Fatalf("missing %v", missing)
+	}
+	// An app may write a letter or a sign escaped, or not: the same JSON text is the same subject.
+	accents := []seedMail{{"Devis à l'étage", "x"}, {"Roux & fils", "y"}}
+	for _, inbox := range []string{`{"value":[{"subject":"Devis à l'étage (run-7)"},{"subject":"Roux & fils (run-7)"}]}`,
+		`{"value":[{"subject":"Devis \u00e0 l'\u00e9tage (run-7)"},{"subject":"Roux \u0026 fils (run-7)"}]}`} {
+		if missing := mailsLanded(accents, "run-7", []string{inbox}); len(missing) != 0 {
+			t.Errorf("%s: missing %v", inbox, missing)
+		}
 	}
 	reads = 0
 	_, err = waitLanded(context.Background(), mails, "run-7", func() ([]string, error) { reads++; return []string{`{"value":[]}`}, nil }, 0, time.Second, func(time.Duration) {})
@@ -105,8 +113,9 @@ func TestATryWaitsForThePlansMailsInWhatTheJudgeReads(t *testing.T) {
 	}
 }
 
-// SES is asked once for each mail, signed with the runner's role for SES in its region, with the writer, the kept mailbox,
-// the subject and the text, and its message id read back. A refusal says SES's kind of refusal alone: SES's words can name
+// SES is asked once for each mail, signed with the runner's role for SES in its region, with the writer, its identity (which
+// SES finds only when named, where it's another account's), the kept mailbox, the subject and the text, and its message id
+// read back. A refusal says SES's kind of refusal alone: SES's words can name
 // an address, and the log is public.
 func TestSESIsAskedSignedAndItsRefusalNamesNoAddress(t *testing.T) {
 	var got map[string]any
@@ -127,7 +136,8 @@ func TestSESIsAskedSignedAndItsRefusalNamesNoAddress(t *testing.T) {
 		_, _ = w.Write([]byte(`{"MessageId":"0102-abc"}`))
 	}))
 	defer srv.Close()
-	s := &sesSender{region: "eu-west-1", endpoint: srv.URL, hc: srv.Client(), now: time.Now,
+	const identity = "arn:aws:ses:eu-west-1:111122223333:identity/test.invalid"
+	s := &sesSender{region: "eu-west-1", endpoint: srv.URL, identity: identity, hc: srv.Client(), now: time.Now,
 		creds: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 			return aws.Credentials{AccessKeyID: "AKIDTEST", SecretAccessKey: "secret"}, nil
 		})}
@@ -139,7 +149,7 @@ func TestSESIsAskedSignedAndItsRefusalNamesNoAddress(t *testing.T) {
 		t.Fatalf("signed %q", auth)
 	}
 	b, _ := json.Marshal(got)
-	for _, want := range []string{`"FromEmailAddress":"writer@test.invalid"`, `"ToAddresses":["kept@test.invalid"]`, `"Data":"Invoice 12"`, `"Data":"Attached."`} {
+	for _, want := range []string{`"FromEmailAddress":"writer@test.invalid"`, `"FromEmailAddressIdentityArn":"` + identity + `"`, `"ToAddresses":["kept@test.invalid"]`, `"Data":"Invoice 12"`, `"Data":"Attached."`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("sent %s, without %s", b, want)
 		}

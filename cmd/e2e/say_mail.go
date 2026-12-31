@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -28,9 +27,10 @@ import (
 // earlier round, which stays in the mailbox, is never taken for this one's.
 
 const (
-	seedFromEnv  = "E2E_SEED_FROM"
-	seedToEnv    = "E2E_SEED_TO"
-	seedRoundEnv = "E2E_SEED_ROUND"
+	seedFromEnv     = "E2E_SEED_FROM"
+	seedToEnv       = "E2E_SEED_TO"
+	seedRoundEnv    = "E2E_SEED_ROUND"
+	seedIdentityEnv = "E2E_SEED_IDENTITY"
 )
 
 // seedMail is one mail a plan's tries read.
@@ -75,18 +75,43 @@ func sendMails(ctx context.Context, s mailSender, from, to, round string, mails 
 	return nil
 }
 
-// mailsLanded are the round's mails whose subject no read's answer holds whole, as a JSON string of its own: an empty list
-// when each one stands in what the judge read. A subject that's only a part of another's isn't it.
+// mailsLanded are the round's mails whose subject no read's answer holds whole, as one of its strings: an empty list when
+// each one stands in what the judge read. Each answer is read as JSON, so a letter or a sign the app writes escaped is the
+// same; a subject that's only a part of another's isn't it, and an answer that isn't JSON holds none.
 func mailsLanded(mails []seedMail, round string, read []string) []string {
+	held := map[string]bool{}
+	for _, r := range read {
+		var v any
+		if json.Unmarshal([]byte(r), &v) == nil {
+			stringsOf(v, held, 0)
+		}
+	}
 	var missing []string
 	for _, m := range mails {
-		m = m.in(round)
-		b, _ := json.Marshal(m.Subject)
-		if !slices.ContainsFunc(read, func(r string) bool { return strings.Contains(r, string(b)) }) {
+		if m = m.in(round); !held[m.Subject] {
 			missing = append(missing, m.Subject)
 		}
 	}
 	return missing
+}
+
+// stringsOf puts each string value of v in held, eight levels down at most: a mailbox's answer holds its subjects there.
+func stringsOf(v any, held map[string]bool, depth int) {
+	if depth > 8 {
+		return
+	}
+	switch x := v.(type) {
+	case string:
+		held[x] = true
+	case map[string]any:
+		for _, e := range x {
+			stringsOf(e, held, depth+1)
+		}
+	case []any:
+		for _, e := range x {
+			stringsOf(e, held, depth+1)
+		}
+	}
 }
 
 // landedWait is how long a try waits for the plan's mails to stand in what the judge reads, and landedEvery how often it
@@ -118,44 +143,51 @@ func waitLanded(ctx context.Context, mails []seedMail, round string, read func()
 type sesSender struct {
 	region   string
 	endpoint string // SES's own, for the region
+	// identity is the writer's SES identity, by its ARN: named in each request, since the writer may be another account's,
+	// whose identity SES finds only when it's named.
+	identity string
 	creds    aws.CredentialsProvider
 	hc       *http.Client
 	now      func() time.Time
 }
 
-func newSESSender(ctx context.Context, hc *http.Client) (*sesSender, error) {
+func newSESSender(ctx context.Context, identity string, hc *http.Client) (*sesSender, error) {
 	cfg, err := awsconfig.LoadDefaultConfig(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("the runner's AWS role: %w", err)
 	}
 	region := cmp.Or(cfg.Region, "eu-west-1")
-	return &sesSender{region: region, endpoint: "https://email." + region + ".amazonaws.com", creds: cfg.Credentials, hc: hc, now: time.Now}, nil
+	return &sesSender{region: region, endpoint: "https://email." + region + ".amazonaws.com", identity: identity, creds: cfg.Credentials, hc: hc, now: time.Now}, nil
 }
 
 func (s *sesSender) Send(ctx context.Context, from, to string, m seedMail) (string, error) {
 	text := func(v string) map[string]string { return map[string]string{"Data": v, "Charset": "UTF-8"} }
-	body, err := json.Marshal(map[string]any{
+	req := map[string]any{
 		"FromEmailAddress": from,
 		"Destination":      map[string]any{"ToAddresses": []string{to}},
 		"Content":          map[string]any{"Simple": map[string]any{"Subject": text(m.Subject), "Body": map[string]any{"Text": text(m.Text)}}},
-	})
+	}
+	if s.identity != "" {
+		req["FromEmailAddressIdentityArn"] = s.identity
+	}
+	body, err := json.Marshal(req)
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint+"/v2/email/outbound-emails", bytes.NewReader(body))
+	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint+"/v2/email/outbound-emails", bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	hr.Header.Set("Content-Type", "application/json")
 	creds, err := s.creds.Retrieve(ctx)
 	if err != nil {
 		return "", fmt.Errorf("the runner's AWS role: %w", err)
 	}
 	sum := sha256.Sum256(body)
-	if err := v4.NewSigner().SignHTTP(ctx, creds, req, hex.EncodeToString(sum[:]), "ses", s.region, s.now()); err != nil {
+	if err := v4.NewSigner().SignHTTP(ctx, creds, hr, hex.EncodeToString(sum[:]), "ses", s.region, s.now()); err != nil {
 		return "", err
 	}
-	res, err := s.hc.Do(req)
+	res, err := s.hc.Do(hr)
 	if err != nil {
 		return "", err
 	}

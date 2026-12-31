@@ -63,8 +63,11 @@ jobs:
           E2E_SEEDER_KEY: ${{ secrets.TEST_E2E_SEEDER_KEY }}
           E2E_SEED_FROM: ${{ secrets.TEST_E2E_SEED_FROM }}
           E2E_SEED_TO: ${{ secrets.TEST_E2E_SEED_TO }}
-          # This round's mark on its mails' subjects: a copy from an earlier round is never taken for this one's.
-          E2E_SEED_ROUND: ${{ github.run_id }}
+          # The writer's SES identity, by its ARN: named in each mail, since it may be another account's.
+          E2E_SEED_IDENTITY: ${{ secrets.TEST_E2E_SEED_IDENTITY }}
+          # This round's mark on its mails' subjects: a copy from an earlier round, or an earlier attempt of this run, is
+          # never taken for this one's.
+          E2E_SEED_ROUND: ${{ github.run_id }}-${{ github.run_attempt }}
           PLAN: ${{ inputs.plan }}
         run: |
           set -euo pipefail
@@ -100,7 +103,7 @@ jobs:
           E2E_JUDGE_AGENT: ${{ secrets.TEST_E2E_JUDGE_AGENT }}
           E2E_JUDGE_KEY: ${{ secrets.TEST_E2E_JUDGE_KEY }}
           # The round whose mails a try waits for, when this run seeded them; with no seed, the plan's mails as written.
-          E2E_SEED_ROUND: ${{ env.SEED == 'true' && github.run_id || '' }}
+          E2E_SEED_ROUND: ${{ env.SEED == 'true' && format('{0}-{1}', github.run_id, github.run_attempt) || '' }}
           PLAN: ${{ inputs.plan }}
           TRIES: ${{ inputs.tries }}
         run: |
