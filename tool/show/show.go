@@ -206,7 +206,8 @@ type Taf struct {
 	Unscheduled bool `json:"unscheduled,omitempty"`
 	// Timed says a new taf's job runs at set times on its own (a reminder,
 	// a summary of what it reads) and has no work list to check: its Cron
-	// wakes it at each firing, at most hourly, with no Check.
+	// wakes it at each firing, at most hourly, with no Check, and each run
+	// reads everything that's there, told nothing of what's new.
 	// A pointer, so a false that Coach sends reaches the card as sent.
 	Timed *bool `json:"timed,omitempty"`
 	// Kickoff is what each run of a new taf is asked to do, in one or two
@@ -911,7 +912,7 @@ func coachSpec() model.ToolSpec {
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: a change that waits for its owner, by the version that a tafs tool's answer names for this card, which the app draws from tafs cloud's words, with the yes that installs it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
-			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, once, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times that reads no work list, once for a job on one date, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
+			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, once, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times whose runs read everything that's there, once for a job on one date, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
 			"to improve a taf instead, result {taf:{agent, name, job, improves, note, notes?, draft?, summary?}, text, tools}: improves is the taf's tafs id, note what changed, notes its full new instructions from the owner (omit to keep them), " +
 			"and draft the KIFF draft revising its Cards, which the owner confirms only when they switch to the new version, never in this chat. " +
 			"A result waits while the taf or its version is made for the owner; what came of it is the call's result: {taf_id} (set up; with check, set up but its first check couldn't read its work: say so and what to fix, never that it's working), {version} (the new version) or {failed} (why not): then say why, and hand over again once it's fixed. " +
@@ -982,7 +983,7 @@ func coachSpec() model.ToolSpec {
 			`"summary":{"type":"string","description":"one short line on what the taf does, never when, in the owner's language: its job line once it goes live"},` +
 			`"owner_lang":{"type":"string","description":"the language the taf writes to its owner in by itself (a tafs language code, such as es or pt-BR): the one they asked for, else the one you answer them in"},` +
 			`"unscheduled":{"type":"boolean","description":"a new taf that no hour starts: its approval said no time, or its tools can't find its work by themselves. One whose approval says that it works at setup starts there, and nothing you write of it says that it waits for a request; any other starts when its owner writes to it"},` +
-			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: with cron, at most hourly, and no check"},` +
+			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: each run reads everything that's there and is told nothing of what's new, so a job on what arrives, or on only what's new, takes a check instead; with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner. Never when it runs, nor from what day: cron or once alone says that, and every screen reads it there. A day that the work itself is about stays"},` +
 			`"instructions":{"type":"string","description":"a new taf: how it works, from what was agreed with the owner, and its never rules, and nothing of when it runs. It starts on what the owner said they give with each request, and names nothing more to wait for. Words that only describe the work (a title, a note) it writes from the request, with what the owner asked to have written there. How much, to whom and which one it never guesses. Where what it makes stays a draft that they send or finish themselves, it takes a usual value for anything else it needs, but for a date of theirs, and says which it took"},` +
 			`"cron":{"type":"string","description":"a new taf with a schedule, or an improvement that changes when it works: when it runs, five POSIX cron fields in the person's own time, as they say it, such as 0 9 * * 1-5. An improvement that leaves it out keeps its hours, whatever its note says; one that changes when it works and nothing else says it here alone"},` +
@@ -1074,9 +1075,9 @@ func (t Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, err
 		if slices.Contains(ByService, c.Type) {
 			who = "what came of the hand-over"
 		}
-		return tool.Result{Text: "shown: " + c.Type + " " + c.ID + ", waiting for " + who, Component: b, State: tool.StateAwaiting}, nil
+		return tool.Result{Text: withReadBack("shown: "+c.Type+" "+c.ID+", waiting for "+who, c), Component: b, State: tool.StateAwaiting}, nil
 	}
-	return tool.Result{Text: "shown: " + c.Type + " " + c.ID, Component: b}, nil
+	return tool.Result{Text: withReadBack("shown: "+c.Type+" "+c.ID, c), Component: b}, nil
 }
 
 // clean takes any tag of the model's format out of the words the owner reads on
@@ -1489,7 +1490,7 @@ func (c Component) check() error {
 			case !c.Taf.Unscheduled && !c.Taf.timed() && c.Taf.Check == nil:
 				// Every schedule checks first, so a firing with nothing to do
 				// wakes no AI and costs nothing.
-				return fmt.Errorf("a taf on a schedule checks its work first: add taf.check, the read that lists its open work (tool, items, cursor), or set taf.timed for a job at set times that reads no work list")
+				return fmt.Errorf("a taf on a schedule checks its work first: add taf.check, the read that lists its open work (tool, items, cursor), so each run gets only what's new since the owner's yes; or, for a job at set times with nothing to work through, set taf.timed, whose runs read everything that's there and are told nothing of what's new")
 			}
 			if c.Taf.Check != nil {
 				if err := checkCheck(c.Taf.Check, c.Tools); err != nil {

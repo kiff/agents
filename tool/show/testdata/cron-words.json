@@ -1,0 +1,20 @@
+{
+ "about": "A new taf's timetable (five POSIX cron fields, in its person's own time) as a card says it in English, and as Coach is told to say it: the engine's cronWords (tool/show/timetable.go) and tafs cloud's (runtime/src/cloud/knob.ts) read these cases byte for byte, so what Coach tells the owner is what they read on the card. words is empty where no words fit, and a card says it's on a schedule.",
+ "cases": [
+  {"cron": "*/15 * * * *", "words": "Every 15 minutes"},
+  {"cron": "*/30 9-17 * * 1-5", "words": "Every 30 minutes from 09:00 to 18:00 on weekdays"},
+  {"cron": "*/20 8-11 * * *", "words": "Every 20 minutes from 08:00 to 12:00"},
+  {"cron": "0 20 * * *", "words": "Every day at 20:00"},
+  {"cron": "5 9 * * *", "words": "Every day at 09:05"},
+  {"cron": "0 9 * * 1-5", "words": "Weekdays at 09:00"},
+  {"cron": "0 15 * * 4", "words": "Thursdays at 15:00"},
+  {"cron": "30 7 * * 1,3,5", "words": "Mondays, Wednesdays and Fridays at 07:30"},
+  {"cron": "0 8 1 * *", "words": "On day 1 of each month at 08:00"},
+  {"cron": "0 * * * *", "words": "Every hour"},
+  {"cron": "15 * * * *", "words": "Every hour at :15"},
+  {"cron": "0 20-23 * * *", "words": ""},
+  {"cron": "0 9 * 1 *", "words": ""},
+  {"cron": "0 9 1 * 1", "words": ""},
+  {"cron": "30 7,19 * * *", "words": "Every day at 07:30, 19:30"}
+ ]
+}

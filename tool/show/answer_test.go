@@ -100,6 +100,10 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 	if err != nil || !res.Waits() || !strings.Contains(res.Text, "what came of the hand-over") {
 		t.Fatalf("a result: %+v, %v; want it to wait for the hand-over", res, err)
 	}
+	// What Coach tells the owner of the new taf is read back from what it drafted, in its card's words.
+	if want := "it works every 30 minutes, in the owner's own time; its first run is as its approval said, and each run after gets only what's new since the last"; !strings.Contains(res.Text, want) {
+		t.Errorf("a new taf's result reads %q, want %q", res.Text, want)
+	}
 	for _, c := range []struct {
 		card   show.Component
 		answer string
@@ -322,6 +326,28 @@ func TestWhyAYesDidntGoThroughIsTheRunsAndNotThePersons(t *testing.T) {
 	for _, c := range []struct{ typ, answer string }{{"sign_in", `"signed in"`}, {"approval", `"declined"`}, {"confirm", `"failed: x"`}} {
 		if why := show.FailedWhy(c.typ, json.RawMessage(c.answer)); why != "" {
 			t.Errorf("%s %s: why %q", c.typ, c.answer, why)
+		}
+	}
+}
+
+// What Coach is told of a new taf on its approval follows the approval's first run: with one, its first run takes what's
+// there, and Coach never says older items stay; with none, each run gets only what's new since the yes. Through the
+// tool's own call, on cards it shows.
+func TestAnApprovalReadsBackItsFirstRun(t *testing.T) {
+	card := func(runs string) string {
+		return `{"type":"approval","id":"a","draft":"draft_11","cron":"0 20 * * *","suggested":true,"at_setup":` + runs +
+			`,"taf":{"agent":"orders","name":"Orders","kickoff":"List the new orders.","check":{"tool":"shop_list_orders","items":"data","cursor":"created"}}}`
+	}
+	for _, c := range []struct{ runs, want, never string }{
+		{`{"runs":true,"on":"this week's orders","suggested":true}`, "its first run, as soon as it's set up, gets everything its read lists then", "nothing older"},
+		{`{"runs":false}`, "each run gets only what's new since the owner's yes, and nothing older", "everything its read lists"},
+	} {
+		res, err := show.Tool{}.Call(t.Context(), json.RawMessage(card(c.runs)))
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %+v, %v", c.runs, res, err)
+		}
+		if !strings.Contains(res.Text, c.want) || strings.Contains(res.Text, c.never) {
+			t.Errorf("%s: %q, want %q and never %q", c.runs, res.Text, c.want, c.never)
 		}
 	}
 }
