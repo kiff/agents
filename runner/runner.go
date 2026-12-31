@@ -544,7 +544,7 @@ func (rn *Runner) Execute(ctx context.Context, tenant, id string, emit func(agen
 	// A run another invocation claimed, or one that had already ended, ended there: logged
 	// there, never twice.
 	if !errors.Is(err, run.ErrConflict) && !errors.Is(err, run.ErrTransition) {
-		rn.logEnd(r, worked.Load())
+		rn.logEnd(r, worked.Load(), errors.Is(err, agent.ErrNothingSaid))
 	}
 	return r, err
 }
@@ -570,13 +570,15 @@ func answeredWhileItWorked(r run.Run, now time.Time) bool {
 // can be counted from the logs. said is whether it ended in words (a failed run keeps those of its last pause). code is run.ErrorCode's: one of the AI's
 // failures (unavailable, a daily limit), empty for any other error. worked is
 // how many times the agent worked figures out with its own tool on the way to
-// this end: that it did, and never a figure.
-func (rn *Runner) logEnd(r run.Run, worked int64) {
+// this end: that it did, and never a figure. nothingSaid is whether it failed for that alone (agent.ErrNothingSaid), which
+// its stored error words don't tell apart from another failure.
+func (rn *Runner) logEnd(r run.Run, worked int64, nothingSaid bool) {
 	if rn.Log == nil || !r.Status.Final() {
 		return
 	}
 	rn.Log.Info("run ended", "trigger", string(r.Trigger), "status", string(r.Status), "stop", r.Stop,
-		"code", run.ErrorCode(r.Error), "refused", r.Refusal != "", "said", r.Status != run.Error && r.Output != "", "worked_out", worked)
+		"code", run.ErrorCode(r.Error), "refused", r.Refusal != "", "said", r.Status != run.Error && r.Output != "", "worked_out", worked,
+		"nothing_said", nothingSaid)
 }
 
 func (rn *Runner) execute(ctx context.Context, tenant, id string, emit func(agent.Event)) (run.Run, error) {
@@ -1642,6 +1644,11 @@ func ranOn(n *run.Run, source, region string) {
 func (x *execution) stop(ctx context.Context, rec *session.Recording, keep session.Policy, out agent.Outcome, runErr error) (run.Run, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), StopTimeout)
 	defer cancel()
+	// A run asked once more after a silent turn (agent.CloseNudge), and what came of it: words, or nothing again. Codes
+	// alone, like "run ended".
+	if out.Nudged > 0 && x.rn.Log != nil {
+		x.rn.Log.Info("run nudged", "nudged", out.Nudged, "said", out.Text != "", "nothing_said", errors.Is(runErr, agent.ErrNothingSaid))
+	}
 	now := x.rn.now()
 	if out.Stop == agent.Paused && out.Turn != nil {
 		if err := rec.Pause(ctx); err != nil {

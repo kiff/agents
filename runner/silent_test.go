@@ -20,7 +20,8 @@ import (
 // A person's run that looked something up after their yes, and then stopped
 // with nothing done and nothing said, isn't stored as done: it failed, with
 // nothing it did on its record, so its person hears so and may ask again. The
-// log's line for its end says that it said nothing.
+// log says it was asked once more, what came of it, and, at its end, that it
+// failed for saying nothing: codes alone.
 func TestARunThatSaidNothingIsStoredAsFailed(t *testing.T) {
 	silence := model.Reply{Stop: model.EndTurn}
 	for name, c := range map[string]struct {
@@ -58,11 +59,35 @@ func TestARunThatSaidNothingIsStoredAsFailed(t *testing.T) {
 		}
 		lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
 		var end struct {
-			Msg  string
-			Said *bool
+			Msg         string
+			Said        *bool
+			NothingSaid *bool `json:"nothing_said"`
 		}
-		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &end); err != nil || end.Msg != "run ended" || end.Said == nil || *end.Said != c.said {
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &end); err != nil || end.Msg != "run ended" || end.Said == nil || *end.Said != c.said ||
+			end.NothingSaid == nil || *end.NothingSaid == c.said {
 			t.Errorf("%s: the log's last line is %s", name, lines[len(lines)-1])
+		}
+		// Its one more turn is in the log too, with what came of it, and no words of the run's.
+		var nudged []string
+		for _, l := range lines {
+			var m struct {
+				Msg         string
+				Nudged      int
+				Said        bool
+				NothingSaid bool `json:"nothing_said"`
+			}
+			if json.Unmarshal([]byte(l), &m) == nil && m.Msg == "run nudged" {
+				nudged = append(nudged, l)
+				if m.Nudged != 1 || m.Said != c.said || m.NothingSaid == c.said {
+					t.Errorf("%s: the nudge's line is %s", name, l)
+				}
+			}
+			if strings.Contains(l, "Week 51") || strings.Contains(l, "Which weeks") {
+				t.Errorf("%s: a run's words in the log: %s", name, l)
+			}
+		}
+		if len(nudged) != 1 {
+			t.Errorf("%s: %d nudge lines, want 1: %q", name, len(nudged), nudged)
 		}
 	}
 }
