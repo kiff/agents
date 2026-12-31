@@ -239,22 +239,39 @@ func TestAKeptAppIsTakenOnlyByItsKeptSignIn(t *testing.T) {
 // and the log and the try's record keep the plan's name; a read no connected kept connection holds stops the try before
 // Coach hears a word, naming it.
 func TestTheJudgeCallsEachReadByItsServedName(t *testing.T) {
+	// As planque answers a managed app's connection: each tool under its alias, made of the toolkit and the slug (planque's
+	// own worked example for Outlook), and its name four letters more; the slug only in the connector's own list.
+	const alias = "connector_adf1f1a80dfed71385c386229385d7a8"
+	if got := testaccount.ToolAlias("outlook", "OUTLOOK_QUERY_EMAILS"); got != alias {
+		t.Fatalf("alias of (outlook, OUTLOOK_QUERY_EMAILS): %s, want planque's %s", got, alias)
+	}
 	var g testaccount.Grant
 	g.Status = "connected"
-	g.Request.Tools = []testaccount.GrantTool{{Tool: "OUTLOOK_LIST_MESSAGES", Name: "connector_0d8c"}}
-	reads := []appCall{{Tool: "OUTLOOK_LIST_MESSAGES", Items: "value"}}
+	g.Request.Connector.Toolkit = "outlook"
+	g.Request.Tools = []testaccount.GrantTool{{Tool: alias, Name: alias + "_woma"}}
+	reads := []appCall{{Tool: "OUTLOOK_QUERY_EMAILS", Items: "value"}}
 	served, err := judgeServed(reads, []testaccount.Grant{g})
-	if err != nil || served[0].served != "connector_0d8c" || served[0].Tool != "OUTLOOK_LIST_MESSAGES" || reads[0].served != "" {
+	if err != nil || served[0].served != alias+"_woma" || served[0].Tool != "OUTLOOK_QUERY_EMAILS" || reads[0].served != "" {
 		t.Fatalf("%+v %v", served, err)
 	}
-	mail := &app{answers: map[string]string{"connector_0d8c": `{"value":[{"id":"m1"}]}`}}
+	mail := &app{answers: map[string]string{alias + "_woma": `{"value":[{"id":"m1"}]}`}}
 	var out bytes.Buffer
 	rec := &sayRecord{w: &out, host: "cloud.test", now: time.Now}
-	if got, err := judgeReads(context.Background(), mail, served, rec); err != nil || len(got) != 1 || !slices.Equal(mail.called, []string{"connector_0d8c"}) {
+	if got, err := judgeReads(context.Background(), mail, served, rec); err != nil || len(got) != 1 || !slices.Equal(mail.called, []string{alias + "_woma"}) {
 		t.Fatalf("%v %v, called %v", got, err, mail.called)
 	}
-	if !strings.Contains(out.String(), "OUTLOOK_LIST_MESSAGES") || strings.Contains(out.String(), "connector_0d8c") {
+	if !strings.Contains(out.String(), "OUTLOOK_QUERY_EMAILS") || strings.Contains(out.String(), alias) {
 		t.Fatalf("the record: %s", out.String())
+	}
+	// The toolkit listed with the slug is the one its alias is made of.
+	listed := g
+	listed.Request.Connector.Toolkit = "microsoft"
+	listed.Request.Connector.Tools = append(listed.Request.Connector.Tools, struct {
+		Slug    string `json:"slug"`
+		Toolkit string `json:"toolkit"`
+	}{Slug: "OUTLOOK_QUERY_EMAILS", Toolkit: "outlook"})
+	if served, err := judgeServed(reads, []testaccount.Grant{listed}); err != nil || served[0].served != alias+"_woma" {
+		t.Fatalf("by the toolkit listed with its slug: %+v %v", served, err)
 	}
 	cal := append(reads, appCall{Tool: "GOOGLECALENDAR_EVENTS_LIST"})
 	if _, err := judgeServed(cal, []testaccount.Grant{g}); !errors.Is(err, errJudgeUnread) || !strings.Contains(err.Error(), "no kept connection holds GOOGLECALENDAR_EVENTS_LIST") {

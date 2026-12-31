@@ -62,7 +62,21 @@ func judgeServed(reads []appCall, kept []testaccount.Grant) ([]appCall, error) {
 			if g.Status != "connected" {
 				continue
 			}
-			if j := slices.IndexFunc(g.Request.Tools, func(tl testaccount.GrantTool) bool { return tl.Tool == r.Tool || tl.Name == r.Tool }); j >= 0 {
+			// A managed app's tool is kept under its alias, made of its toolkit and the slug the plan names: the toolkit
+			// listed with that slug, else the connection's own.
+			toolkit := g.Request.Connector.Toolkit
+			for _, ct := range g.Request.Connector.Tools {
+				if ct.Slug == r.Tool && ct.Toolkit != "" {
+					toolkit = ct.Toolkit
+				}
+			}
+			alias := ""
+			if toolkit != "" {
+				alias = testaccount.ToolAlias(toolkit, r.Tool)
+			}
+			if j := slices.IndexFunc(g.Request.Tools, func(tl testaccount.GrantTool) bool {
+				return tl.Tool == r.Tool || tl.Name == r.Tool || alias != "" && tl.Tool == alias
+			}); j >= 0 {
 				out[i].served, found = cmp.Or(g.Request.Tools[j].Name, r.Tool), true
 				break
 			}

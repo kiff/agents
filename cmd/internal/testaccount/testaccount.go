@@ -302,6 +302,12 @@ type Grant struct {
 			Provider string `json:"provider"`
 			Toolkit  string `json:"toolkit"`
 			Title    string `json:"title"`
+			// Tools are the app's tools as the provider names them (its slug, OUTLOOK_LIST_MESSAGES), each with its
+			// toolkit: planque serves each under an alias made of the two (ToolAlias), never by the slug.
+			Tools []struct {
+				Slug    string `json:"slug"`
+				Toolkit string `json:"toolkit"`
+			} `json:"tools"`
 		} `json:"connector"`
 	} `json:"request"`
 	// Events is the grant's record, such as "read list_accounts at …" when
@@ -806,3 +812,10 @@ func PhoneAccess(ctx context.Context, kiffc *Client) (there map[string]bool, set
 
 // Left is how many of the swept tafs are still there after the sweep.
 func (c SweepCounts) Left() int { return c.left }
+
+// ToolAlias is the name planque gives a managed app's tool, from its toolkit and the provider's slug for it: "connector_"
+// and the first 16 bytes of SHA-256 over the toolkit, a newline and the slug, in hex (planque's connector.Tool.Alias).
+func ToolAlias(toolkit, slug string) string {
+	sum := sha256.Sum256([]byte(toolkit + "\n" + slug))
+	return "connector_" + hex.EncodeToString(sum[:16])
+}

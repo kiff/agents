@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
 )
@@ -266,5 +267,14 @@ func TestAJudgesConnectionWithAProfileIsApprovedWithKIFFsWords(t *testing.T) {
 	log.Reset()
 	if err := approveKept(context.Background(), tt.phone, []testaccount.Grant{g}, apps, &sealed, nil, &redacting{w: &log}); err == nil || !strings.Contains(log.String(), "nothing here reads KIFF's words for it") {
 		t.Fatalf("no words to read: %v: %s", err, log.String())
+	}
+}
+
+// An operation's title is cut at 80 letters, never inside one: planque takes it as words a person reads.
+func TestAReadsTitleIsCutByLetters(t *testing.T) {
+	op := keptReadOperation(keptCatalogTool{Name: "connector_x", Title: strings.Repeat("é", 100)})
+	title, _ := op["title"].(string)
+	if !utf8.ValidString(title) || utf8.RuneCountInString(title) != 80 {
+		t.Fatalf("title cut to %d letters, valid %v", utf8.RuneCountInString(title), utf8.ValidString(title))
 	}
 }

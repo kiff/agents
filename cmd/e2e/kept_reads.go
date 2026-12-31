@@ -168,8 +168,8 @@ func setKeptReads(ctx context.Context, asks *client, phone *testaccount.Phone, k
 // catalog's own name for it, with its title: a read says no effect.
 func keptReadOperation(ct keptCatalogTool) map[string]any {
 	title := cmp.Or(ct.Title, ct.Slug, ct.Name)
-	if len(title) > 80 {
-		title = title[:80]
+	if r := []rune(title); len(r) > 80 {
+		title = string(r[:80])
 	}
 	return map[string]any{"tool": ct.Name, "title": title, "kind": "read", "shape": "single"}
 }
