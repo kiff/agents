@@ -898,6 +898,9 @@ type grantView struct {
 	Next string `json:"next,omitempty"`
 	// Buying is how a purchase's rule is written (show.Buying), on each answer about a connection that can pay, and on no other.
 	Buying string `json:"buying,omitempty"`
+	// LessWhenFixed is planque's word in the answer to setting tools, as planque gave it: each tool just set that KIFF's
+	// reviewed row says is less with values its request leaves unmet, which values, and the two ways to meet them.
+	LessWhenFixed json.RawMessage `json:"less_when_fixed,omitempty"`
 }
 
 // ToTheDraft, ToTheSignIn and ToItsTools are what follows a connection that a draft's one approval can carry, which planque
@@ -1256,6 +1259,13 @@ type catalogTool struct {
 	// RunsWith are the arguments the tool runs with, asking nobody, where
 	// another it takes is what it's held for: KIFF's word.
 	RunsWith []string `json:"runs_with,omitempty"`
+	// Class, Floor, Unknown and ByItself are KIFF's class of the tool, as planque's list says it: its class, the lowest a
+	// Card may sign it at, whether KIFF knows it, and whether a call may ever run by itself, and by what. KIFF's word, as
+	// the search before any sign-in says it too.
+	Class    string `json:"class,omitempty"`
+	Floor    string `json:"floor,omitempty"`
+	Unknown  bool   `json:"unknown,omitempty"`
+	ByItself string `json:"by_itself,omitempty"`
 	// Shortened: the description was cut, or the arguments left out to
 	// keep the catalog bounded; catalog {grant, tool} shows it in full.
 	Shortened bool `json:"shortened,omitempty"`
