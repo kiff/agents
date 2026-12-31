@@ -10,10 +10,11 @@
   {"cron": "0 15 * * 4", "words": "Thursdays at 15:00"},
   {"cron": "30 7 * * 1,3,5", "words": "Mondays, Wednesdays and Fridays at 07:30"},
   {"cron": "0 8 1 * *", "words": "On day 1 of each month at 08:00"},
-  {"cron": "0 * * * *", "words": ""},
+  {"cron": "0 * * * *", "words": "Every hour"},
+  {"cron": "15 * * * *", "words": "Every hour at :15"},
   {"cron": "0 20-23 * * *", "words": ""},
   {"cron": "0 9 * 1 *", "words": ""},
   {"cron": "0 9 1 * 1", "words": ""},
-  {"cron": "30 7,19 * * *", "words": ""}
+  {"cron": "30 7,19 * * *", "words": "Every day at 07:30, 19:30"}
  ]
 }

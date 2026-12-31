@@ -7,8 +7,8 @@ import (
 )
 
 // cronWords is a new taf's timetable in words, as tafs cloud's card says it in English (cronWords in runtime/src/cloud/knob.ts),
-// for the forms a card can say: every few minutes, every few minutes between two hours, every day, weekdays, some days of
-// the week, or one day of each month, at an hour. "" for any other: no words fit it, and a card never shows the five fields.
+// for the forms a card can say: every few minutes, every few minutes between two hours, every hour, every day at one hour
+// or a few, weekdays, some days of the week, or one day of each month, at an hour. "" for any other: no words fit it, and a card never shows the five fields.
 // The two read the same cases (testdata/cron-words.json, kept byte for byte with tafs cloud's), so what Coach says of a
 // timetable is what its owner reads on the card.
 func cronWords(cron string) string {
@@ -31,6 +31,19 @@ func cronWords(cron string) string {
 			}
 			return s
 		}
+	}
+	if plainField.MatchString(min) && hour == "*" && dom == "*" && mon == "*" && dow == "*" {
+		if n, _ := strconv.Atoi(min); n == 0 {
+			return "Every hour"
+		}
+		return "Every hour at :" + pad2(min)
+	}
+	if plainField.MatchString(min) && hourList.MatchString(hour) && dom == "*" && mon == "*" && dow == "*" {
+		var times []string
+		for _, h := range strings.Split(hour, ",") {
+			times = append(times, at(h, min))
+		}
+		return "Every day at " + strings.Join(times, ", ")
 	}
 	if !plainField.MatchString(min) || !plainField.MatchString(hour) || mon != "*" {
 		return ""
@@ -62,6 +75,7 @@ var (
 	everyMinutes = regexp.MustCompile(`^\*/(\d+)$`)
 	hourRange    = regexp.MustCompile(`^(\d{1,2})-(\d{1,2})$`)
 	plainField   = regexp.MustCompile(`^\d{1,2}$`)
+	hourList     = regexp.MustCompile(`^\d{1,2}(,\d{1,2})+$`)
 	weekDays     = regexp.MustCompile(`^[0-6](,[0-6])*$`)
 	dayNames     = []string{"Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"}
 )
