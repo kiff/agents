@@ -118,11 +118,15 @@ func stringsOf(v any, held map[string]bool, depth int) {
 // reads again meanwhile.
 const landedWait, landedEvery = 5 * time.Minute, 20 * time.Second
 
-// waitLanded reads until each of the plan's mails stands in what the judge reads, and gives back the last reads; past
-// landedWait it's an error naming the ones missing, and the try isn't started.
+// waitLanded reads until each of the plan's mails stands in what the judge reads, and gives back the last reads; after
+// as many reads as wait holds of every, it's an error naming the ones missing, and the try isn't started. The reads are
+// counted, not timed, so the wait ends whatever the clock says.
 func waitLanded(ctx context.Context, mails []seedMail, round string, read func() ([]string, error), wait, every time.Duration, sleep func(time.Duration)) ([]string, error) {
-	deadline := time.Now().Add(wait)
-	for {
+	reads := 1
+	if every > 0 {
+		reads += int(wait / every)
+	}
+	for i := 1; ; i++ {
 		got, err := read()
 		if err != nil {
 			return nil, err
@@ -131,7 +135,7 @@ func waitLanded(ctx context.Context, mails []seedMail, round string, read func()
 		if len(missing) == 0 {
 			return got, nil
 		}
-		if !time.Now().Before(deadline) || ctx.Err() != nil {
+		if i >= reads || ctx.Err() != nil {
 			return nil, fmt.Errorf("the seeded mails %q aren't in what the judge reads (in junk, or not arrived), so the try wasn't started", missing)
 		}
 		sleep(every)

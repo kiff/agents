@@ -111,6 +111,12 @@ func TestATryWaitsForThePlansMailsInWhatTheJudgeReads(t *testing.T) {
 	if _, err := waitLanded(context.Background(), mails, "run-7", func() ([]string, error) { return nil, errors.New("refused") }, time.Hour, time.Second, nil); err == nil {
 		t.Fatal("a read refused: no error")
 	}
+	// The wait is counted in reads: five minutes, every twenty seconds, is sixteen reads, whatever the clock says.
+	reads = 0
+	_, err = waitLanded(context.Background(), mails, "run-7", func() ([]string, error) { reads++; return []string{`{"value":[]}`}, nil }, landedWait, landedEvery, func(time.Duration) {})
+	if err == nil || reads != 16 {
+		t.Fatalf("a mail that never comes: err %v after %d reads, want 16", err, reads)
+	}
 }
 
 // SES is asked once for each mail, signed with the runner's role for SES in its region, with the writer, its identity (which
