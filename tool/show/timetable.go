@@ -88,12 +88,19 @@ func pad2(s string) string {
 }
 
 // readsBack is what Coach tells the owner a new taf will do, read from what it drafted and never from what it meant:
-// when it works, in the words its card uses, and what each run gets, from its check or its being timed. "" for a component
-// with no new taf. A timetable no words fit is said to be one, so Coach never puts its own words to it.
+// when it works, in the words its card uses, and what each run gets, from its check or its being timed, and from its
+// approval's first run (at_setup), which is what makes tafs cloud's check take what's there already. "" for a component that
+// names no new taf's time. A timetable no words fit is said to be one, so Coach never puts its own words to it.
 func readsBack(c Component) string {
-	t := c.Taf
-	if t == nil || c.Type != "approval" && c.Type != "result" {
+	if c.Type != "approval" && c.Type != "result" {
 		return ""
+	}
+	t := c.Taf
+	if t == nil {
+		t = &Taf{}
+		if c.Type != "approval" {
+			return ""
+		}
 	}
 	var when string
 	cron, once := cmpStr(t.Cron, c.Cron), cmpStr(t.Once, c.Once)
@@ -113,8 +120,10 @@ func readsBack(c Component) string {
 	gets := ""
 	switch {
 	case once != "":
-	case t.Check != nil && t.Check.First == "all":
-		gets = "; its first run gets everything its read lists then, and each run after only what's new since the last"
+	case t.Check != nil && c.Type == "result":
+		gets = "; its first run is as its approval said, and each run after gets only what's new since the last"
+	case t.Check != nil && c.AtSetup != nil && c.AtSetup.Runs:
+		gets = "; its first run, as soon as it's set up, gets everything its read lists then, and each run after only what's new since the last"
 	case t.Check != nil:
 		gets = "; each run gets only what's new since the owner's yes, and nothing older"
 	case t.timed():
