@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,35 +13,31 @@ import (
 	"time"
 )
 
-// A fresh Coach's try ends each Card in force whose subject is Coach's agent, found by its own Cards (coach-…), and no
-// other: not coach-reads, not one already ended, not another taf's, and not one another agent holds with Coach beside it.
-// Coach holding other Cards and no coach-reads ends them all; Coach holding none ends nothing and starts from there, as a
-// new account's Coach; two agents holding Coach's Cards end nothing. Each ending is on the try's record, as the person's act.
-func TestAFreshCoachsTryEndsCoachsOtherCards(t *testing.T) {
+// A fresh Coach's try ends each Card in force whose subject is Coach's agent, its reads too, so it holds none, as a new
+// account's Coach before its first job; and no other: not one already ended, not another taf's, and not one another agent
+// holds with Coach beside it. A Coach that holds none ends nothing and says so. Each ending is on the try's record, as the
+// person's act.
+func TestAFreshCoachsTryEndsEachOfCoachsCards(t *testing.T) {
 	theirs := []map[string]any{
-		{"id": "setup-reads-g1", "subject": "ag_other", "subjects": []any{"ag_other", "ag_coach"}, "active": true},
+		{"id": "setup-reads-g1", "subject": "ag_other", "subjects": []any{"ag_other", "setup"}, "active": true},
 		{"id": "refunds", "subject": "ag_taf", "active": true},
+		{"id": "coach-run-stop", "subject": "setup", "active": false},
 	}
 	coachs := []map[string]any{
-		{"id": "coach-taf-task", "subject": "ag_coach", "active": true},
-		{"id": "coach-run-stop", "subject": "ag_coach", "active": false},
-		{"id": "coach-checks", "subject": "ag_coach", "subjects": []any{"ag_coach"}, "active": true},
+		{"id": "coach-reads", "subject": "setup", "active": true},
+		{"id": "coach-taf-task", "subject": "setup", "active": true},
+		{"id": "coach-checks", "subject": "setup", "subjects": []any{"setup"}, "active": true},
 	}
-	reads := map[string]any{"id": "coach-reads", "subject": "ag_coach", "active": true}
 	for _, c := range []struct {
 		name  string
 		cards []map[string]any
 		ended []string
 		said  string
-		err   error
 	}{
-		{"with coach-reads", append(append(slices.Clone(theirs), coachs...), reads), []string{"coach-taf-task", "coach-checks"},
-			"a fresh Coach: 2 of its Cards ended, coach-reads kept", nil},
-		{"with no coach-reads", append(slices.Clone(theirs), coachs...), []string{"coach-taf-task", "coach-checks"},
-			"a fresh Coach: 2 of its Cards ended; it held no coach-reads", nil},
-		{"with none of Coach's", append(slices.Clone(theirs), map[string]any{"id": "coach-taf-task", "subject": "ag_coach", "active": false}), nil,
-			"a fresh Coach: it holds no Card in force, as a new account's Coach before its first job, so nothing was ended", nil},
-		{"with two Coaches", append(append(slices.Clone(theirs), coachs...), map[string]any{"id": "coach-reads", "subject": "ag_coach2", "active": true}), nil, "", errTwoCoaches},
+		{"holding its Cards", append(slices.Clone(theirs), coachs...), []string{"coach-reads", "coach-taf-task", "coach-checks"},
+			"a fresh Coach: 3 of its Cards ended, so it holds none, as a new account's Coach before its first job"},
+		{"holding none", theirs, nil,
+			"a fresh Coach: it holds no Card in force, as a new account's Coach before its first job, so nothing was ended"},
 	} {
 		var ended []string
 		kiff := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -58,16 +53,10 @@ func TestAFreshCoachsTryEndsCoachsOtherCards(t *testing.T) {
 		}))
 		var out bytes.Buffer
 		rec := &sayRecord{w: &out, host: "cloud.test", kiff: hostOf(kiff.URL), now: time.Now}
-		e, err := endCoachsCards(context.Background(), &client{Base: kiff.URL, HTTP: rec.recording(http.DefaultClient)}, coachReads)
+		e, err := endCoachsCards(context.Background(), &client{Base: kiff.URL, HTTP: rec.recording(http.DefaultClient)}, setupAgentID)
 		kiff.Close()
-		if c.err != nil {
-			if !errors.Is(err, c.err) || len(ended) > 0 {
-				t.Errorf("%s: %v, ended %v", c.name, err, ended)
-			}
-			continue
-		}
-		if err != nil || e.ended != len(c.ended) || !slices.Equal(ended, c.ended) || e.said(coachReads) != c.said {
-			t.Errorf("%s: ended %d, %v, said %q: %v", c.name, e.ended, ended, e.said(coachReads), err)
+		if err != nil || e.ended != len(c.ended) || !slices.Equal(ended, c.ended) || e.said() != c.said {
+			t.Errorf("%s: ended %d, %v, said %q: %v", c.name, e.ended, ended, e.said(), err)
 			continue
 		}
 		var acts []string

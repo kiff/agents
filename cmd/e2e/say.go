@@ -30,8 +30,8 @@ type sayPlan struct {
 	// Row is the row of the list of jobs that this plan's sentence and fact come from: written by somebody who doesn't build
 	// Coach, never by whoever runs the try. A plan without one is refused, and the transcript names it.
 	Row string `json:"row"`
-	// FreshCoach is a try of the fresh Coach: each of Coach's Cards in force but coach-reads is ended before its first line,
-	// and a Coach that holds none starts from none, as a new account's does (say_fresh.go).
+	// FreshCoach is a try of the fresh Coach: each of Coach's Cards in force is ended before its first line, so it holds none,
+	// as a new account's Coach before its first job (say_fresh.go).
 	FreshCoach bool `json:"fresh_coach,omitempty"`
 	// Kept are the apps, by their provider's titles, that the try reaches by a kept sign-in: the judge's own connections,
 	// each connected before the try or it doesn't start (say_judge.go).
@@ -1117,11 +1117,11 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		retErr = errors.Join(retErr, sayAsFound(before, after, left))
 	}()
 	if plan.FreshCoach {
-		e, err := endCoachsCards(ctx, t.kiff, coachReads)
+		e, err := endCoachsCards(ctx, t.kiff, setupAgentID)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "  %s\n", e.said(coachReads))
+		fmt.Fprintf(stdout, "  %s\n", e.said())
 	}
 	// What the shops kept before Coach hears a word, so what the taf does with the planted order, at setup or after, is its
 	// own (say_planted.go). A shop that can't be read fails the check, and the try goes on.
