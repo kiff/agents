@@ -467,7 +467,10 @@ type Outcome struct {
 	// turnCost is what the run's latest model turn cost: the least a closing
 	// turn is held back for at the cost cap (reserve).
 	turnCost int64
-	Stop     Stop `json:"stop"`
+	// Nudged is how many times this part of the run was asked once more after a turn that ended on its tool results with
+	// nothing said (CloseNudge): a count the runner logs, so a nudge is seen without a run's words being read.
+	Nudged int  `json:"-"`
+	Stop   Stop `json:"stop"`
 	// Text is the agent's last answer; for a paused run, what it waits for.
 	Text string `json:"text"`
 	// Refusal is the category a Refused run's turn was declined for, or ""
@@ -1385,6 +1388,7 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 			// Ended on its tool results with nothing said: one more turn, to
 			// go on or to say what came of it. An empty reply isn't kept.
 			nudged = true
+			out.Nudged++
 			if hasContent(reply.Blocks) {
 				msgs = append(msgs, model.Message{Role: model.Assistant, Blocks: reply.Blocks})
 				msgs = append(msgs, model.Message{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: CloseNudge}}})
