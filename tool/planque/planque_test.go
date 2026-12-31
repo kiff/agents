@@ -355,6 +355,13 @@ func TestTheModelReadsKIFFsClassOfATool(t *testing.T) {
 	if strings.Count(text, `"class"`) != 2 || strings.Count(text, `"by_itself"`) != 1 {
 		t.Fatalf("a row KIFF said nothing of says something: %.600s", text)
 	}
+	// by_itself is passed on as KIFF gave it, and nothing is drawn from it: within_a_total holds only once a connection
+	// names a call's amount and currency, and what a person signs is KIFF's own lines on the draft.
+	for _, said := range []string{"goes ahead", "go ahead", "without asking"} {
+		if strings.Contains(strings.ToLower(text), said) {
+			t.Errorf("the catalog says %q of a tool: %.600s", said, text)
+		}
+	}
 }
 
 // A catalog too large even for names and short descriptions keeps every
