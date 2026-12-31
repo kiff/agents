@@ -726,7 +726,7 @@ func TestATimedTafKeepsItsCronWithNoCheck(t *testing.T) {
 	}
 	for in, want := range map[string]string{
 		// Untimed, a cron still names its check.
-		timed(`"cron":"0 9 * * 1-5"`):                                                      "or set taf.timed",
+		timed(`"cron":"0 9 * * 1-5"`):                                                      "set taf.timed, whose runs read everything that's there and are told nothing of what's new",
 		timed(`"timed":true`):                                                              "at most hourly",
 		timed(`"timed":true,"cron":"*/15 * * * *"`):                                        "at most hourly",
 		timed(`"timed":true,"cron":"* 9 * * *"`):                                           "at most hourly",

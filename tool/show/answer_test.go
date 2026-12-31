@@ -100,6 +100,10 @@ func TestAResultIsAnsweredWithWhatCameOfIt(t *testing.T) {
 	if err != nil || !res.Waits() || !strings.Contains(res.Text, "what came of the hand-over") {
 		t.Fatalf("a result: %+v, %v; want it to wait for the hand-over", res, err)
 	}
+	// What Coach tells the owner of the new taf is read back from what it drafted, in its card's words.
+	if want := "it works every 30 minutes, in the owner's own time; each run gets only what's new since the owner's yes"; !strings.Contains(res.Text, want) {
+		t.Errorf("a new taf's result reads %q, want %q", res.Text, want)
+	}
 	for _, c := range []struct {
 		card   show.Component
 		answer string
