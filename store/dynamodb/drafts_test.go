@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,8 +26,10 @@ import (
 // fakeKMS seals as KMS does for these tests: what it returns can't be read
 // without it, and opens only under the same key and encryption context.
 type fakeKMS struct {
-	down  bool
-	calls int
+	mu      sync.Mutex
+	down    bool
+	calls   int
+	at, top int // opens at once now, and the most at once
 }
 
 func ecDigest(key string, ec map[string]string) []byte {
@@ -43,8 +47,11 @@ func ecDigest(key string, ec map[string]string) []byte {
 }
 
 func (f *fakeKMS) Encrypt(_ context.Context, in *kms.EncryptInput, _ ...func(*kms.Options)) (*kms.EncryptOutput, error) {
+	f.mu.Lock()
 	f.calls++
-	if f.down {
+	down := f.down
+	f.mu.Unlock()
+	if down {
 		return nil, errors.New("kms: unavailable")
 	}
 	tag := ecDigest(aws.ToString(in.KeyId), in.EncryptionContext)
@@ -56,8 +63,15 @@ func (f *fakeKMS) Encrypt(_ context.Context, in *kms.EncryptInput, _ ...func(*km
 }
 
 func (f *fakeKMS) Decrypt(_ context.Context, in *kms.DecryptInput, _ ...func(*kms.Options)) (*kms.DecryptOutput, error) {
+	f.mu.Lock()
 	f.calls++
-	if f.down {
+	f.at++
+	f.top = max(f.top, f.at)
+	down := f.down
+	f.mu.Unlock()
+	defer func() { f.mu.Lock(); f.at--; f.mu.Unlock() }()
+	time.Sleep(time.Millisecond) // a call takes a while, so opens at once overlap
+	if down {
 		return nil, errors.New("kms: unavailable")
 	}
 	tag := ecDigest(aws.ToString(in.KeyId), in.EncryptionContext)
@@ -351,5 +365,66 @@ func TestDraftRecordsToClaimOpenOnlyThose(t *testing.T) {
 	}
 	if got, err := d.ListToClaim(ctx, "t1"); err == nil || got != nil {
 		t.Fatalf("a record moved under t1 was listed: %+v %v", got, err)
+	}
+}
+
+// An account's many drafts are opened a few at a time, never one after another and never all at once, and each is still
+// opened under its own tenant and draft: one that doesn't open among many fails the list as before.
+func TestManyDraftRecordsOpenAFewAtATime(t *testing.T) {
+	d, db, name, k, _ := draftsStore(t)
+	const n = 3 * dynamodb.OpenAtOnce
+	for i := range n {
+		if err := d.Put(ctx, "t1", fmt.Sprintf("drf_%02d", i), drafts.Record{AgentID: "a", Secret: "s", Label: fmt.Sprint(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	k.mu.Lock()
+	k.top = 0
+	k.mu.Unlock()
+	got, err := d.ListToClaim(ctx, "t1")
+	if err != nil || len(got) != n || got["drf_07"].Label != "7" {
+		t.Fatalf("%d of %d listed: %v", len(got), n, err)
+	}
+	if k.top < 2 || k.top > dynamodb.OpenAtOnce {
+		t.Fatalf("%d opened at once, want 2 to %d", k.top, dynamodb.OpenAtOnce)
+	}
+	// One moved under t1 from another account, among them all, fails the list.
+	if err := d.Put(ctx, "t2", "drf_x", drafts.Record{AgentID: "x", Secret: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	moved := rawItem(t, db, name, "t2", "drf_x")
+	moved["pk"] = rawItem(t, db, name, "t1", "drf_00")["pk"]
+	if _, err := db.PutItem(ctx, &ddb.PutItemInput{TableName: &name, Item: moved}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.ListToClaim(ctx, "t1"); err == nil || got != nil {
+		t.Fatalf("a record moved in among many was listed: %d %v", len(got), err)
+	}
+}
+
+// A page with a record that isn't sealed fails before any of the page is opened: nothing is left opening once the list
+// has failed.
+func TestAnUnsealedDraftRecordFailsTheListBeforeAnyIsOpened(t *testing.T) {
+	d, db, name, k, _ := draftsStore(t)
+	for i := range 2 * dynamodb.OpenAtOnce {
+		if err := d.Put(ctx, "t1", fmt.Sprintf("drf_%02d", i), drafts.Record{AgentID: "a", Secret: "s"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := rawItem(t, db, name, "t1", fmt.Sprintf("drf_%02d", 2*dynamodb.OpenAtOnce-1))
+	delete(last, "sealed")
+	if _, err := db.PutItem(ctx, &ddb.PutItemInput{TableName: &name, Item: last}); err != nil {
+		t.Fatal(err)
+	}
+	k.mu.Lock()
+	k.calls = 0
+	k.mu.Unlock()
+	if got, err := d.ListToClaim(ctx, "t1"); err == nil || got != nil {
+		t.Fatalf("a page with an unsealed record was listed: %d %v", len(got), err)
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.calls != 0 {
+		t.Fatalf("%d records opened before the list failed", k.calls)
 	}
 }

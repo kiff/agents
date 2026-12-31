@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -188,35 +189,73 @@ func (d *Drafts) list(ctx context.Context, tenant string, onlyToClaim bool) (map
 		if err != nil {
 			return nil, fmt.Errorf("dynamodb: listing the tenant's drafts: %w", err)
 		}
+		var open []map[string]types.AttributeValue
 		for _, it := range page.Items {
 			if mark, ok := it["to_claim"].(*types.AttributeValueMemberBOOL); onlyToClaim && ok && !mark.Value {
 				continue
 			}
-			draft := getS(it, "sk")
-			sealed, _ := it["sealed"].(*types.AttributeValueMemberB)
-			if draft == "" || sealed == nil || len(sealed.Value) == 0 {
-				return nil, errors.New("dynamodb: a draft's record is not sealed")
-			}
-			opened, err := d.kms.Decrypt(ctx, &kms.DecryptInput{KeyId: &d.keyID, CiphertextBlob: sealed.Value, EncryptionContext: draftContext(tenant, draft)})
-			if err != nil {
-				return nil, fmt.Errorf("dynamodb: opening a draft's record: %w", kmsErr(err))
-			}
-			var r drafts.Record
-			if err := json.Unmarshal(opened.Plaintext, &r); err != nil {
-				return nil, errors.New("dynamodb: a draft's record is not a record")
-			}
+			open = append(open, it)
+		}
+		recs, err := d.openAll(ctx, tenant, open)
+		if err != nil {
+			return nil, err
+		}
+		for i, it := range open {
 			// Left out past its time only once it's opened: a row that doesn't
 			// open fails the list, expired or not.
 			if until := getN(it, "until"); until != 0 && !d.now().Before(time.Unix(until, 0)) {
 				continue
 			}
-			out[draft] = r
+			out[getS(it, "sk")] = recs[i]
 		}
 		if len(page.LastEvaluatedKey) == 0 {
 			return out, nil
 		}
 		in.ExclusiveStartKey = page.LastEvaluatedKey
 	}
+}
+
+// OpenAtOnce is how many of a list's draft records are opened at a time: each is a call to KMS, and one after another an
+// account's few dozen took over half a second.
+const OpenAtOnce = 8
+
+// openAll opens each of items, a page of the tenant's draft records, under its own tenant and draft, OpenAtOnce at a
+// time, in items' order: any that isn't sealed, doesn't open or isn't a record fails them all.
+func (d *Drafts) openAll(ctx context.Context, tenant string, items []map[string]types.AttributeValue) ([]drafts.Record, error) {
+	// Each is read whole before any is opened, so none is left opening once the list has failed.
+	names, seals := make([]string, len(items)), make([][]byte, len(items))
+	for i, it := range items {
+		draft := getS(it, "sk")
+		sealed, _ := it["sealed"].(*types.AttributeValueMemberB)
+		if draft == "" || sealed == nil || len(sealed.Value) == 0 {
+			return nil, errors.New("dynamodb: a draft's record is not sealed")
+		}
+		names[i], seals[i] = draft, sealed.Value
+	}
+	out := make([]drafts.Record, len(items))
+	errs := make([]error, len(items))
+	slots := make(chan struct{}, OpenAtOnce)
+	var wg sync.WaitGroup
+	for i := range items {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func(i int, draft string, sealed []byte) {
+			defer func() { <-slots; wg.Done() }()
+			opened, err := d.kms.Decrypt(ctx, &kms.DecryptInput{KeyId: &d.keyID, CiphertextBlob: sealed, EncryptionContext: draftContext(tenant, draft)})
+			if err != nil {
+				errs[i] = fmt.Errorf("dynamodb: opening a draft's record: %w", kmsErr(err))
+				return
+			}
+			if err := json.Unmarshal(opened.Plaintext, &out[i]); err != nil {
+				errs[i] = errors.New("dynamodb: a draft's record is not a record")
+			}
+		}(i, names[i], seals[i])
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Erase deletes every draft record of the tenant, when its account is deleted.
