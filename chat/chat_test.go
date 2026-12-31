@@ -337,3 +337,30 @@ func TestHistoryReadsACardsAnswerAsData(t *testing.T) {
 		t.Fatalf("history %q", lines)
 	}
 }
+
+// A card the agent took back is in the history as taken back, with no answer, after the card it showed: never as an
+// answer, and a body with no id says nothing.
+func TestHistoryReadsACardTakenBackAsNoAnswer(t *testing.T) {
+	ev := func(kind session.EventKind, body string) session.Event {
+		return session.Event{Kind: kind, Body: json.RawMessage(body)}
+	}
+	msgs := chat.Conversation([]session.Event{
+		ev(session.OwnerMessage, `{"text":"Gmail and Outlook"}`),
+		ev(session.TakenBack, `{"id":"which-apps","type":"questions"}`),
+		ev(session.TakenBack, `{"type":"questions"}`),
+		ev(session.AgentMessage, `{"text":"Connecting both."}`),
+	})
+	var lines []string
+	for _, m := range msgs {
+		for _, b := range m.Blocks {
+			lines = append(lines, b.Text)
+			if strings.Contains(strings.ToLower(b.Text), "[answered]") {
+				t.Errorf("a take-back read as an answer: %q", b.Text)
+			}
+		}
+	}
+	want := []string{"Gmail and Outlook", agent.TakenBackLine(agent.TakenBackBody{ID: "which-apps", Type: "questions"}), "Connecting both."}
+	if !slices.Equal(lines, want) || !strings.Contains(want[1], "questions which-apps") {
+		t.Fatalf("history %q", lines)
+	}
+}

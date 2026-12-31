@@ -6,12 +6,14 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kiff/agents/drafts"
 	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
+	"github.com/kiff/agents/session"
 	"github.com/kiff/agents/tool"
 )
 
@@ -279,4 +281,77 @@ func TestAnApprovalThatNamesAGrantIsNeverTakenBack(t *testing.T) {
 			t.Errorf("%s: %+v %v, taken %v, withdrawn %v", name, res, err, tb.took("c1"), withdrawn)
 		}
 	}
+}
+
+// A card taken back is recorded in the chat as taken back, with its id and type, whatever the turn does after: here it
+// pauses on another card, so the run's own requirements no longer hold the first, and the chat's record is what's left
+// to say it. A card that stood and wasn't taken back records nothing; with no recording, nothing is recorded.
+func TestACardTakenBackIsRecordedOnceItsRunPausesOnAnother(t *testing.T) {
+	ctx := context.Background()
+	store := &appended{}
+	recorder, err := session.NewRecorder(store, session.DefaultPolicy(30*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := recorder.Open(ctx, "t1", "coach", session.KindChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := recorder.Start(ctx, s, "r1", standNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	questions := shown("c1", `{"type":"questions","id":"which-apps"}`)
+	other := shown("c3", `{"type":"questions","id":"how-often"}`)
+	r := run.Run{ID: "r1", Requirements: []run.Requirement{questions, other}}
+	a := Agent{Now: func() time.Time { return standNow }, TakeBack: func(context.Context, string) error { return nil }}.withStanding(r)
+	if res, _ := a.takeBack.Call(ctx, json.RawMessage(`{"card":"which-apps"}`)); res.IsError {
+		t.Fatalf("not taken back: %+v", res)
+	}
+	connect := run.Requirement{CallID: "c2", Tool: "show", Input: json.RawMessage(`{"type":"sign_in","id":"connect","grant":"grt_1"}`), Kind: run.KindCard}
+	out, _, err := a.standStill(ctx, rec, r, nil, Outcome{Stop: Paused, Requirements: []run.Requirement{connect}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(out.Requirements, func(q run.Requirement) bool { return q.CallID == "c1" }) {
+		t.Fatalf("the taken-back card is still waited for: %+v", out.Requirements)
+	}
+	if err := rec.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var taken []TakenBackBody
+	for _, e := range store.events {
+		if e.Kind == session.TakenBack {
+			var b TakenBackBody
+			if err := json.Unmarshal(e.Body, &b); err != nil {
+				t.Fatal(err)
+			}
+			taken = append(taken, b)
+		}
+		if e.Kind == session.Answered {
+			t.Errorf("a take-back recorded as an answer: %s", e.Body)
+		}
+	}
+	if len(taken) != 1 || taken[0] != (TakenBackBody{ID: "which-apps", Type: "questions"}) {
+		t.Fatalf("recorded %+v; want the questions card alone, as taken back", taken)
+	}
+	if err := a.recordTakenBack(nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// appended is a session store that keeps what a recording appends, and nothing else it would be asked.
+type appended struct {
+	session.Store
+	mu     sync.Mutex
+	events []session.Event
+}
+
+func (s *appended) Create(context.Context, session.Session) error                  { return nil }
+func (s *appended) Begin(context.Context, string, string, string, time.Time) error { return nil }
+func (s *appended) Append(_ context.Context, _, _, _ string, events []session.Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, events...)
+	return nil
 }

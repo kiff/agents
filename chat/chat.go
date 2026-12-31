@@ -101,6 +101,13 @@ func Conversation(events []session.Event) []model.Message {
 				continue
 			}
 			role, text, theirs = model.Assistant, agent.AnsweredLine(body), agent.AnsweredTheirs(body)
+		case session.TakenBack:
+			// A card shown earlier that the agent took back: without it, the history shows the card and nothing after.
+			var body agent.TakenBackBody
+			if json.Unmarshal(e.Body, &body) != nil || body.ID == "" {
+				continue
+			}
+			role, text = model.Assistant, agent.TakenBackLine(body)
 		case session.Component:
 			// What the agent showed stays in its history, so an answer
 			// that names a component ("[approval connect-stripe] approved")

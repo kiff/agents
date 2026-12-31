@@ -208,6 +208,10 @@ const (
 	// agent's messages: what the app shows as the card's answer, and what
 	// the chat's next runs read of it. It is data, never the owner's text.
 	Answered EventKind = "answered"
+	// TakenBack is a card the agent took back while it stood (agent.TakenBackBody): no answer, and nothing approved. The
+	// run's own record of it goes once the run pauses on other cards or ends, so this one says it to every app after:
+	// the card is closed as taken back, a state of its own, never an answer.
+	TakenBack EventKind = "taken_back"
 	// OwnRefused is a call to one of the agent's own tools (a card it tried
 	// to show, a note) that the tool refused, and why (agent.OwnRefusedBody):
 	// the call's own result is dropped when its run ends, and without this a
@@ -234,9 +238,10 @@ var EventKinds = []EventKind{OwnerMessage, AgentMessage, ToolCall, ToolResult, R
 // Defaulted are kinds a Policy may leave out: each takes the rule of the kind
 // named here. A kind added later goes here, so a stored policy written before
 // it keeps working. A component, a trial's write, a call's reference and a
-// summary, a call's outcome (Called), an own tool's refusal (OwnRefused), what was worked out (WorkedOut) and a run's result are kept like the agent's messages. A KeptRead left out is not
+// summary, a call's outcome (Called), a card's answer (Answered) or its taking back (TakenBack), an own tool's refusal
+// (OwnRefused), what was worked out (WorkedOut) and a run's result are kept like the agent's messages. A KeptRead left out is not
 // written at all (Policy.Rule).
-var Defaulted = map[EventKind]EventKind{CallTrace: CallTrace, Component: AgentMessage, TrialWrite: AgentMessage, CallRef: AgentMessage, Summary: AgentMessage, KeptRead: KeptRead, Called: AgentMessage, Answered: AgentMessage, OwnRefused: AgentMessage, WorkedOut: AgentMessage, Result: AgentMessage}
+var Defaulted = map[EventKind]EventKind{CallTrace: CallTrace, Component: AgentMessage, TrialWrite: AgentMessage, CallRef: AgentMessage, Summary: AgentMessage, KeptRead: KeptRead, Called: AgentMessage, Answered: AgentMessage, TakenBack: AgentMessage, OwnRefused: AgentMessage, WorkedOut: AgentMessage, Result: AgentMessage}
 
 // Event is one thing that happened in a run. Seq numbers a run's events from
 // 1, without gaps, and is set by the Recording, the run's only writer. Expires

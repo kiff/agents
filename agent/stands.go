@@ -33,6 +33,36 @@ func stoodLapsed(q run.Requirement) model.Block {
 	return model.Block{Kind: model.Text, Text: StoodLapsed + q.Tool + " (" + q.CallID + ")."}
 }
 
+// TakenBackBody is a card the agent took back (session.TakenBack): its id and its type, as it was shown.
+type TakenBackBody struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+}
+
+// TakenBackLine is a card the agent took back as its chat's later turns read it: a card shown in the history that no
+// longer waits, with no answer.
+func TakenBackLine(b TakenBackBody) string {
+	return "[tafs] You took back your card " + Unforged(b.Type) + " " + Unforged(b.ID) + ": it has no answer, and it can't be answered any more."
+}
+
+// recordTakenBack records each card this turn took back, once, however its turn ends: the run keeps the mark only while
+// the card is among its requirements, and a run that pauses on other cards, or ends, drops it.
+func (a Agent) recordTakenBack(rec *session.Recording) error {
+	if rec == nil || a.takeBack == nil {
+		return nil
+	}
+	for _, q := range a.stood {
+		if !a.takeBack.took(q.CallID) {
+			continue
+		}
+		c := readCard(q.Input)
+		if err := rec.Record(session.TakenBack, TakenBackBody{ID: c.ID, Type: c.Type}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // standing are r's cards that still stand as of the agent's clock, but for those this turn took back: the run waits for
 // each of them as before.
 func (a Agent) standing(r run.Run) []run.Requirement {
@@ -63,6 +93,9 @@ func (a Agent) withStanding(r run.Run) Agent {
 // cancel, a refusal, an error) ends the run as it would have, and the cards with it: a run at its cap or out of room
 // takes no turn more, whatever is answered after.
 func (a Agent) standStill(ctx context.Context, rec *session.Recording, r run.Run, msgs []model.Message, out Outcome, err error) (Outcome, []model.Message, error) {
+	if terr := a.recordTakenBack(rec); terr != nil && err == nil {
+		return out, msgs, terr
+	}
 	still := a.standing(r)
 	if err != nil || len(still) == 0 {
 		return out, msgs, err
