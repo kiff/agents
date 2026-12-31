@@ -1023,11 +1023,12 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	owner.Phone.VendorKey, owner.Phone.Lang = t.phone.VendorKey, plan.phoneLang()
 	t.kiff, t.phone = owner.KIFF, owner.Phone
-	// The judge's own connections are the kept sign-ins: no try counts them as its own, or takes them away (say_judge.go).
+	// The judge's own connections are the kept sign-ins, and the seeder's are ours too: no try counts them as its own, or
+	// takes them away (say_judge.go).
 	judgeAgent := env(judgeAgentEnv)
-	var account sayAccount = t.phone
-	if judgeAgent != "" {
-		account = withoutKept{sayAccount: t.phone, judge: judgeAgent}
+	var account sayAccount = withoutKept{sayAccount: t.phone, judge: judgeAgent}
+	if len(plan.Mails) > 0 && env(seedRoundEnv) == "" {
+		return errors.New("-say: the plan's mails are waited for by the round that sent them, and " + seedRoundEnv + " names none: seed them in this run")
 	}
 	var judge caller
 	var keptBefore []testaccount.Grant
@@ -1118,12 +1119,10 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			retErr = errors.Join(retErr, fmt.Errorf("what the account holds after the run couldn't be read: %w", err))
 			return
 		}
-		if judgeAgent != "" {
-			if len(plan.Judge) > 0 {
-				retErr = errors.Join(retErr, keptSame(keptBefore, keptOf(left, judgeAgent)))
-			}
-			left = slices.DeleteFunc(left, func(g testaccount.Grant) bool { return g.Request.Agent == judgeAgent })
+		if judgeAgent != "" && len(plan.Judge) > 0 {
+			retErr = errors.Join(retErr, keptSame(keptBefore, keptOf(left, judgeAgent)))
 		}
+		left = slices.DeleteFunc(left, func(g testaccount.Grant) bool { return keptAgent(g, judgeAgent) })
 		fmt.Fprintf(stdout, "  the account: %d agents before, %d after; %d connections after\n", len(before), len(after), sayConnected(left))
 		retErr = errors.Join(retErr, sayAsFound(before, after, left))
 	}()
@@ -1148,7 +1147,7 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	var judgedBefore []string
 	if judge != nil {
 		// The plan's mails, sent once before the tries, are waited for first: a try whose mail isn't there reads nothing.
-		if judgedBefore, err = waitLanded(ctx, plan.Mails, func() ([]string, error) { return judgeReads(ctx, judge, plan.Judge, record) },
+		if judgedBefore, err = waitLanded(ctx, plan.Mails, env(seedRoundEnv), func() ([]string, error) { return judgeReads(ctx, judge, plan.Judge, record) },
 			landedWait, landedEvery, time.Sleep); err != nil {
 			return err
 		}

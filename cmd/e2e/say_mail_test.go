@@ -44,11 +44,11 @@ func TestAPlansMailsAreSentFromTheWriterToTheKeptMailboxAlone(t *testing.T) {
 	mails := []seedMail{{"Quote for the kitchen", "How much for the tap?"}, {"Invoice 12", "Attached."}}
 	s := &sentMails{}
 	var out bytes.Buffer
-	if err := sendMails(context.Background(), s, "writer@test.invalid", "kept@test.invalid", mails, &out); err != nil || len(s.sent) != 2 {
+	if err := sendMails(context.Background(), s, "writer@test.invalid", "kept@test.invalid", "run-7", mails, &out); err != nil || len(s.sent) != 2 {
 		t.Fatalf("err %v, sent %v", err, s.sent)
 	}
-	if strings.Contains(out.String(), "@") || !strings.Contains(out.String(), `"Invoice 12"`) {
-		t.Fatalf("said %q", out.String())
+	if strings.Contains(out.String(), "@") || !strings.Contains(out.String(), `"Invoice 12 (run-7)"`) || s.sent[0].Subject != "Quote for the kitchen (run-7)" || s.sent[0].Text != "How much for the tap?" {
+		t.Fatalf("said %q, sent %v", out.String(), s.sent)
 	}
 	for _, c := range []struct {
 		name     string
@@ -58,48 +58,49 @@ func TestAPlansMailsAreSentFromTheWriterToTheKeptMailboxAlone(t *testing.T) {
 	}{
 		{"no writer", "", "kept@test.invalid", &sentMails{}, 0},
 		{"no kept mailbox", "writer@test.invalid", "", &sentMails{}, 0},
-		{"the first refused", "writer@test.invalid", "kept@test.invalid", &sentMails{refuse: "Quote for the kitchen"}, 0},
+		{"the first refused", "writer@test.invalid", "kept@test.invalid", &sentMails{refuse: "Quote for the kitchen (run-7)"}, 0},
 		{"no message id", "writer@test.invalid", "kept@test.invalid", &sentMails{noID: true}, 1},
 	} {
-		if err := sendMails(context.Background(), c.s, c.from, c.to, mails, io.Discard); err == nil || len(c.s.sent) != c.sent {
+		if err := sendMails(context.Background(), c.s, c.from, c.to, "run-7", mails, io.Discard); err == nil || len(c.s.sent) != c.sent {
 			t.Errorf("%s: err %v, sent %d, want an error and %d", c.name, err, len(c.s.sent), c.sent)
 		}
 	}
-	if err := sendMails(context.Background(), &sentMails{}, "", "", nil, io.Discard); err != nil {
+	if err := sendMails(context.Background(), &sentMails{}, "", "", "run-7", nil, io.Discard); err != nil {
 		t.Errorf("a plan with no mail: %v", err)
 	}
 }
 
-// A try waits until each of the plan's mails stands in what the judge reads, by its subject as JSON writes it, and isn't
-// started when one doesn't come: the error names it. A plan with no mail reads once.
+// A try waits until each of the round's mails stands in what the judge reads, by its whole subject with the round's mark,
+// as JSON writes it, and isn't started when one doesn't come: the error names it. An earlier round's copy, or a subject
+// that holds this one's, isn't it. A plan with no mail reads once.
 func TestATryWaitsForThePlansMailsInWhatTheJudgeReads(t *testing.T) {
-	mails := []seedMail{{`The "tap" quote`, "x"}, {"Invoice 12", "y"}}
-	inbox := `{"value":[{"subject":"The \"tap\" quote"}]}`
+	mails := []seedMail{{`The "tap" quote`, "x"}, {"Invoice 1", "y"}}
+	inbox := `{"value":[{"subject":"The \"tap\" quote (run-7)"},{"subject":"Invoice 1 (run-6)"},{"subject":"Invoice 12 (run-7)"}]}`
 	reads, slept := 0, 0
 	read := func() ([]string, error) {
 		reads++
 		if reads == 3 {
-			inbox = `{"value":[{"subject":"The \"tap\" quote"},{"subject":"Invoice 12"}]}`
+			inbox = `{"value":[{"subject":"The \"tap\" quote (run-7)"},{"subject":"Invoice 1 (run-7)"}]}`
 		}
 		return []string{inbox}, nil
 	}
-	got, err := waitLanded(context.Background(), mails, read, time.Hour, time.Second, func(time.Duration) { slept++ })
-	if err != nil || reads != 3 || slept != 2 || !strings.Contains(got[0], "Invoice 12") {
+	got, err := waitLanded(context.Background(), mails, "run-7", read, time.Hour, time.Second, func(time.Duration) { slept++ })
+	if err != nil || reads != 3 || slept != 2 || !strings.Contains(got[0], "Invoice 1 (run-7)") {
 		t.Fatalf("err %v, %d reads, %d waits, %v", err, reads, slept, got)
 	}
-	if missing := mailsLanded(mails, []string{`{"value":[]}`}); !slices.Equal(missing, []string{`The "tap" quote`, "Invoice 12"}) {
+	if missing := mailsLanded(mails, "run-7", []string{`{"value":[{"subject":"Invoice 1 (run-7) again"}]}`}); !slices.Equal(missing, []string{`The "tap" quote (run-7)`, "Invoice 1 (run-7)"}) {
 		t.Fatalf("missing %v", missing)
 	}
 	reads = 0
-	_, err = waitLanded(context.Background(), mails, func() ([]string, error) { reads++; return []string{`{"value":[]}`}, nil }, 0, time.Second, func(time.Duration) {})
-	if err == nil || !strings.Contains(err.Error(), "Invoice 12") || reads != 1 {
+	_, err = waitLanded(context.Background(), mails, "run-7", func() ([]string, error) { reads++; return []string{`{"value":[]}`}, nil }, 0, time.Second, func(time.Duration) {})
+	if err == nil || !strings.Contains(err.Error(), "Invoice 1 (run-7)") || reads != 1 {
 		t.Fatalf("never landed: err %v after %d reads", err, reads)
 	}
 	reads = 0
-	if _, err := waitLanded(context.Background(), nil, func() ([]string, error) { reads++; return []string{"x"}, nil }, time.Hour, time.Second, nil); err != nil || reads != 1 {
+	if _, err := waitLanded(context.Background(), nil, "", func() ([]string, error) { reads++; return []string{"x"}, nil }, time.Hour, time.Second, nil); err != nil || reads != 1 {
 		t.Fatalf("no mails: err %v, %d reads", err, reads)
 	}
-	if _, err := waitLanded(context.Background(), mails, func() ([]string, error) { return nil, errors.New("refused") }, time.Hour, time.Second, nil); err == nil {
+	if _, err := waitLanded(context.Background(), mails, "run-7", func() ([]string, error) { return nil, errors.New("refused") }, time.Hour, time.Second, nil); err == nil {
 		t.Fatal("a read refused: no error")
 	}
 }

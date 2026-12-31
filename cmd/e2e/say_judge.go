@@ -256,8 +256,8 @@ func keptSame(before, after []testaccount.Grant) error {
 	return nil
 }
 
-// withoutKept is the account as a try sees it: the judge's own connections left out, so a try neither counts them nor takes
-// them away.
+// withoutKept is the account as a try sees it: the judge's own connections and the seeder's left out, so a try neither
+// counts them nor takes them away.
 type withoutKept struct {
 	sayAccount
 	judge string
@@ -268,7 +268,13 @@ func (w withoutKept) Grants(ctx context.Context) ([]testaccount.Grant, error) {
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(gs, func(g testaccount.Grant) bool { return g.Request.Agent == w.judge }), nil
+	return slices.DeleteFunc(gs, func(g testaccount.Grant) bool { return keptAgent(g, w.judge) }), nil
+}
+
+// keptAgent says whether a connection is one of the test's own agents', the judge's (by its agent, when there is one) or
+// the seeder's: never a try's.
+func keptAgent(g testaccount.Grant, judge string) bool {
+	return g.Request.Agent == seederAgentID || judge != "" && g.Request.Agent == judge
 }
 
 // seed makes each of the plan's seeding calls, as the seeder, and says each one's tool and how it ended. Any refused is an
@@ -304,6 +310,16 @@ func runSeed(ctx context.Context, file string, env func(string) string, out io.W
 		fmt.Fprintln(out, "  nothing to seed: the plan names no seeding and no mail")
 		return nil
 	}
+	// Whatever's missing is said before anything is sent: a mail sent twice, by a run that's redone, is one too many.
+	var s caller
+	if len(plan.Seed) > 0 {
+		if s, err = gatewayAgent(env, seederKeyEnv, &http.Client{Timeout: 60 * time.Second}); err != nil {
+			return err
+		}
+		if s == nil {
+			return errors.New("-seed needs the seeder: " + seederKeyEnv + " and " + gatewayEnv)
+		}
+	}
 	if len(plan.Mails) > 0 {
 		if env(seedFromEnv) == "" || env(seedToEnv) == "" {
 			return errors.New("-seed: the plan names mails, and sending them needs " + seedFromEnv + " and " + seedToEnv)
@@ -312,19 +328,12 @@ func runSeed(ctx context.Context, file string, env func(string) string, out io.W
 		if err != nil {
 			return err
 		}
-		if err := sendMails(ctx, ses, env(seedFromEnv), env(seedToEnv), plan.Mails, out); err != nil {
+		if err := sendMails(ctx, ses, env(seedFromEnv), env(seedToEnv), env(seedRoundEnv), plan.Mails, out); err != nil {
 			return err
 		}
 	}
-	if len(plan.Seed) == 0 {
-		return nil
-	}
-	s, err := gatewayAgent(env, seederKeyEnv, &http.Client{Timeout: 60 * time.Second})
-	if err != nil {
-		return err
-	}
 	if s == nil {
-		return errors.New("-seed needs the seeder: " + seederKeyEnv + " and " + gatewayEnv)
+		return nil
 	}
 	return seed(ctx, s, plan.Seed, out)
 }

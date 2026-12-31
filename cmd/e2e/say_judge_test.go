@@ -121,17 +121,25 @@ func TestTheKeptSignInsStayAsTheyWere(t *testing.T) {
 	}
 }
 
-// A try never sees the kept sign-ins: it starts on an account that holds them, which it otherwise refuses, and counts
-// only what it connected itself.
+// A try never sees the kept sign-ins, nor the seeder's: it starts on an account that holds them, which it otherwise refuses,
+// and counts only what it connected itself. The seeder's are left out with no judge named too; another agent's never.
 func TestATrySeesNoneOfTheKeptSignIns(t *testing.T) {
-	var judge testaccount.Grant
+	var judge, seeder, other testaccount.Grant
 	judge.ID, judge.Status, judge.Request.Agent = "j1", "connected", "judge"
-	account := &listedGrants{grants: []testaccount.Grant{judge}}
+	seeder.ID, seeder.Status, seeder.Request.Agent = "s1", "connected", seederAgentID
+	other.ID, other.Status, other.Request.Agent = "o1", "connected", "ag_other"
+	account := &listedGrants{grants: []testaccount.Grant{judge, seeder}}
 	if p, err := sayStart(context.Background(), account, &plainPhone{}, takesNothing, false, io.Discard); p != nil || err == nil {
 		t.Fatal("a try started beside a connection that isn't left out")
 	}
 	if p, err := sayStart(context.Background(), withoutKept{sayAccount: account, judge: "judge"}, &plainPhone{}, takesNothing, false, io.Discard); p == nil || err != nil {
 		t.Fatalf("a try didn't start beside the kept sign-ins: %v", err)
+	}
+	if p, err := sayStart(context.Background(), withoutKept{sayAccount: &listedGrants{grants: []testaccount.Grant{seeder}}}, &plainPhone{}, takesNothing, false, io.Discard); p == nil || err != nil {
+		t.Fatalf("with no judge named, a try didn't start beside the seeder's sign-in: %v", err)
+	}
+	if p, err := sayStart(context.Background(), withoutKept{sayAccount: &listedGrants{grants: []testaccount.Grant{seeder, other}}, judge: "judge"}, &plainPhone{}, takesNothing, false, io.Discard); p != nil || err == nil {
+		t.Fatal("a try started beside another agent's connection")
 	}
 	b, err := os.ReadFile("say.go")
 	if err != nil {
@@ -139,12 +147,13 @@ func TestATrySeesNoneOfTheKeptSignIns(t *testing.T) {
 	}
 	run := string(b)[strings.Index(string(b), "func sayRun("):]
 	start, cleanup, before, after, said := strings.Index(run, "sayStart(ctx, account,"), strings.Index(run, `"  cleanup: %d taken away\n"`),
-		strings.Index(run, "judgedBefore, err = waitLanded(ctx, plan.Mails, func() ([]string, error) { return judgeReads(ctx, judge, plan.Judge, record) }"), strings.Index(run, "after, err := judgeReads("), strings.Index(run, `"== said: %s\n"`)
+		strings.Index(run, "judgedBefore, err = waitLanded(ctx, plan.Mails, env(seedRoundEnv), func() ([]string, error) { return judgeReads(ctx, judge, plan.Judge, record) }"), strings.Index(run, "after, err := judgeReads("), strings.Index(run, `"== said: %s\n"`)
 	// The after-read is deferred once the before-read is made, after the cleanup's defer: it runs however the try ends,
 	// and before the cleanup takes the taf away.
 	deferred := strings.LastIndex(run[:max(after, 0)], "defer func() {")
 	if start < 0 || cleanup < 0 || before < 0 || after < before || said < after || deferred < before || deferred < cleanup ||
-		!strings.Contains(run, "keptSame(keptBefore, keptOf(left, judgeAgent))") || !strings.Contains(run, "forgetAsks(clean, account,") {
+		!strings.Contains(run, "keptSame(keptBefore, keptOf(left, judgeAgent))") || !strings.Contains(run, "forgetAsks(clean, account,") ||
+		!strings.Contains(run, "left = slices.DeleteFunc(left, func(g testaccount.Grant) bool { return keptAgent(g, judgeAgent) })") {
 		t.Fatalf("the judge isn't where it reads: start %d, cleanup %d, before %d, deferred %d, after %d, said %d", start, cleanup, before, deferred, after, said)
 	}
 }

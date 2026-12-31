@@ -63,6 +63,8 @@ jobs:
           E2E_SEEDER_KEY: ${{ secrets.TEST_E2E_SEEDER_KEY }}
           E2E_SEED_FROM: ${{ secrets.TEST_E2E_SEED_FROM }}
           E2E_SEED_TO: ${{ secrets.TEST_E2E_SEED_TO }}
+          # This round's mark on its mails' subjects: a copy from an earlier round is never taken for this one's.
+          E2E_SEED_ROUND: ${{ github.run_id }}
           PLAN: ${{ inputs.plan }}
         run: |
           set -euo pipefail
@@ -70,6 +72,11 @@ jobs:
           # They only read what's put in, so it stands through the last try, and nothing takes it out: once a round.
           go build -o e2e ./cmd/e2e
           ./e2e -seed say.json
+      # The role's keys go no further than the seed: the tries run with none.
+      - name: The role's keys, given back before the tries
+        if: env.SEED == 'true'
+        run: |
+          for k in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do echo "$k=" >> "$GITHUB_ENV"; done
       - name: The sentence, to the signature and after
         env:
           E2E_STACK: test
@@ -92,6 +99,8 @@ jobs:
           E2E_KIFF_GATEWAY: ${{ secrets.TEST_E2E_KIFF_GATEWAY }}
           E2E_JUDGE_AGENT: ${{ secrets.TEST_E2E_JUDGE_AGENT }}
           E2E_JUDGE_KEY: ${{ secrets.TEST_E2E_JUDGE_KEY }}
+          # The round whose mails a try waits for, when this run seeded them; with no seed, the plan's mails as written.
+          E2E_SEED_ROUND: ${{ env.SEED == 'true' && github.run_id || '' }}
           PLAN: ${{ inputs.plan }}
           TRIES: ${{ inputs.tries }}
         run: |

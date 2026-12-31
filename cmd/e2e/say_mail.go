@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,16 +24,27 @@ import (
 // kept mailbox, by SES, as any sender's mail arrives, and never by a taf or the seeder. Neither address is in a plan: both
 // are secrets of the test environment. Each try's judge then finds each one, by its subject, in what it reads before
 // Coach hears a word, or the try isn't started: a mail in junk, or not arrived, would make a try that reads nothing.
+// Each round's mails carry the round's mark in their subject (E2E_SEED_ROUND, the workflow's run), so a copy from an
+// earlier round, which stays in the mailbox, is never taken for this one's.
 
 const (
-	seedFromEnv = "E2E_SEED_FROM"
-	seedToEnv   = "E2E_SEED_TO"
+	seedFromEnv  = "E2E_SEED_FROM"
+	seedToEnv    = "E2E_SEED_TO"
+	seedRoundEnv = "E2E_SEED_ROUND"
 )
 
 // seedMail is one mail a plan's tries read.
 type seedMail struct {
 	Subject string `json:"subject"`
 	Text    string `json:"text"`
+}
+
+// in is the mail as a round sends it: its subject with the round's mark, where there is one.
+func (m seedMail) in(round string) seedMail {
+	if round != "" {
+		m.Subject += " (" + round + ")"
+	}
+	return m
 }
 
 // mailSender sends one plain mail and gives back its message id.
@@ -42,7 +54,7 @@ type mailSender interface {
 
 // sendMails sends each of the plan's mails, from the writer to the kept mailbox, and says each one's subject and that it
 // went. Any not sent is an error: a plan whose mails didn't go isn't tried.
-func sendMails(ctx context.Context, s mailSender, from, to string, mails []seedMail, out io.Writer) error {
+func sendMails(ctx context.Context, s mailSender, from, to, round string, mails []seedMail, out io.Writer) error {
 	if len(mails) == 0 {
 		return nil
 	}
@@ -50,6 +62,7 @@ func sendMails(ctx context.Context, s mailSender, from, to string, mails []seedM
 		return errors.New("the plan names mails, and the seeder's sending needs " + seedFromEnv + " and " + seedToEnv)
 	}
 	for _, m := range mails {
+		m = m.in(round)
 		id, err := s.Send(ctx, from, to, m)
 		if err != nil {
 			return fmt.Errorf("the mail %q wasn't sent: %w", m.Subject, err)
@@ -62,21 +75,14 @@ func sendMails(ctx context.Context, s mailSender, from, to string, mails []seedM
 	return nil
 }
 
-// mailsLanded are the plan's mails whose subject no read's answer holds, as JSON writes it: an empty list when each one
-// stands in what the judge read.
-func mailsLanded(mails []seedMail, read []string) []string {
+// mailsLanded are the round's mails whose subject no read's answer holds whole, as a JSON string of its own: an empty list
+// when each one stands in what the judge read. A subject that's only a part of another's isn't it.
+func mailsLanded(mails []seedMail, round string, read []string) []string {
 	var missing []string
 	for _, m := range mails {
+		m = m.in(round)
 		b, _ := json.Marshal(m.Subject)
-		want := strings.Trim(string(b), `"`)
-		found := false
-		for _, r := range read {
-			if strings.Contains(r, want) || strings.Contains(r, m.Subject) {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.ContainsFunc(read, func(r string) bool { return strings.Contains(r, string(b)) }) {
 			missing = append(missing, m.Subject)
 		}
 	}
@@ -89,14 +95,14 @@ const landedWait, landedEvery = 5 * time.Minute, 20 * time.Second
 
 // waitLanded reads until each of the plan's mails stands in what the judge reads, and gives back the last reads; past
 // landedWait it's an error naming the ones missing, and the try isn't started.
-func waitLanded(ctx context.Context, mails []seedMail, read func() ([]string, error), wait, every time.Duration, sleep func(time.Duration)) ([]string, error) {
+func waitLanded(ctx context.Context, mails []seedMail, round string, read func() ([]string, error), wait, every time.Duration, sleep func(time.Duration)) ([]string, error) {
 	deadline := time.Now().Add(wait)
 	for {
 		got, err := read()
 		if err != nil {
 			return nil, err
 		}
-		missing := mailsLanded(mails, got)
+		missing := mailsLanded(mails, round, got)
 		if len(missing) == 0 {
 			return got, nil
 		}
