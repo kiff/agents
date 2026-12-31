@@ -106,7 +106,7 @@ func TestTheJudgesAsksAreApprovedAsThePhoneAndTheirLinksSealed(t *testing.T) {
 	var sealed, log strings.Builder
 	out := &redacting{w: &log}
 	apps := []string{"connector:composio:outlook", "connector:composio:gmail", "connector:composio:googlecalendar"}
-	if err := approveKept(context.Background(), phone, kept, apps, &sealed, out); err != nil {
+	if err := approveKept(context.Background(), phone, kept, apps, &sealed, nil, out); err != nil {
 		t.Fatal(err)
 	}
 	if want := "connector:composio:outlook\thttps://vendor.example/oauth?state=s_grt_out\n"; sealed.String() != want {
@@ -175,7 +175,7 @@ func TestAYesThatFailsKeepsTheLinksSealedAroundIt(t *testing.T) {
 	phone, kept := keptPhone(t, k)
 	var sealed, log strings.Builder
 	apps := []string{"connector:composio:outlook", "connector:composio:gmail", "connector:composio:googlecalendar"}
-	err := approveKept(context.Background(), phone, kept, apps, &sealed, &redacting{w: &log})
+	err := approveKept(context.Background(), phone, kept, apps, &sealed, nil, &redacting{w: &log})
 	if err == nil || !strings.Contains(err.Error(), "1 app(s) not approved") {
 		t.Fatalf("one refused: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestASignInThatNeverCameBackIsConfirmedByThePhonesYesAgain(t *testing.T) {
 	phone, kept := keptPhone(t, k)
 	var sealed, log strings.Builder
 	apps := []string{"connector:composio:outlook", "connector:composio:gmail"}
-	if err := approveKept(context.Background(), phone, kept, apps, &sealed, &redacting{w: &log}); err != nil {
+	if err := approveKept(context.Background(), phone, kept, apps, &sealed, nil, &redacting{w: &log}); err != nil {
 		t.Fatal(err)
 	}
 	if len(k.confirmed) != 1 || k.confirmed[0] != "grt_out" || k.status["grt_out"] != "connected" {

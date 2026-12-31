@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
 )
@@ -18,9 +19,10 @@ import (
 // keptReadsPlanque is planque for the judge's kept connections: one Outlook connection, listed, whose catalog lists a read,
 // a send, and a tool nobody named; it records what tools were set, and answers a grant's read-back with its state.
 type keptReadsPlanque struct {
-	mu  sync.Mutex
-	set []string
-	had []string // the tools the connection holds already, by their vendor's name
+	mu       sync.Mutex
+	set      []string
+	had      []string // the tools the connection holds already, by their vendor's name
+	profiles int      // the tool requests that came with their profile
 }
 
 func (p *keptReadsPlanque) server(t *testing.T) *httptest.Server {
@@ -55,6 +57,18 @@ func (p *keptReadsPlanque) server(t *testing.T) *httptest.Server {
 					Tool  string `json:"tool"`
 					Title string `json:"title"`
 				} `json:"tools"`
+				Profile *struct {
+					V          string                `json:"v"`
+					Vendor     string                `json:"vendor"`
+					Transport  string                `json:"transport"`
+					Pin        struct{ Kind string } `json:"pin"`
+					Source     string                `json:"source"`
+					TestProven bool                  `json:"test_proven"`
+					Operations []struct {
+						Tool, Title, Kind, Shape string
+						Effect                   string `json:"effect"`
+					} `json:"operations"`
+				} `json:"profile"`
 			}
 			dec := json.NewDecoder(r.Body)
 			dec.DisallowUnknownFields()
@@ -62,6 +76,20 @@ func (p *keptReadsPlanque) server(t *testing.T) *httptest.Server {
 				http.Error(w, `{"error":"the body must be a JSON object with the documented fields"}`, http.StatusBadRequest)
 				return
 			}
+			// As planque takes a managed app's tools: with a profile, one operation for each tool, by KIFF's name for it.
+			if req.Profile == nil || req.Profile.V != "kiff.profile.v1" || req.Profile.Vendor != "Outlook" || len(req.Profile.Operations) != len(req.Tools) {
+				http.Error(w, `{"error":"these tools go with a profile, which says what each does and is approved with them, and none was sent"}`, http.StatusBadRequest)
+				return
+			}
+			for i, op := range req.Profile.Operations {
+				if op.Tool != strings.ToLower(req.Tools[i].Tool) || op.Kind != "read" || op.Effect != "" || op.Shape != "single" || op.Title == "" {
+					http.Error(w, `{"error":"an operation isn't its tool's read"}`, http.StatusBadRequest)
+					return
+				}
+			}
+			p.mu.Lock()
+			p.profiles++
+			p.mu.Unlock()
 			p.mu.Lock()
 			for _, tr := range req.Tools {
 				p.set = append(p.set, tr.Tool+"|"+tr.Title)
@@ -114,7 +142,7 @@ func TestTheJudgesReadIsSetOnItsKeptConnection(t *testing.T) {
 	if strings.Join(p.set, ",") != "OUTLOOK_LIST_MESSAGES|List messages" {
 		t.Fatalf("set: %v", p.set)
 	}
-	if !strings.Contains(log, "OUTLOOK_LIST_MESSAGES set, read back as pending") || strings.Contains(log, "grt_judgeOutlook4q2") {
+	if p.profiles != 1 || !strings.Contains(log, "OUTLOOK_LIST_MESSAGES set, read back as pending") || strings.Contains(log, "grt_judgeOutlook4q2") {
 		t.Fatalf("the log: %s", log)
 	}
 }
@@ -178,5 +206,75 @@ func TestAJudgesReadSetAlreadyPassesAndOneItsSignInCantRunSaysWhy(t *testing.T) 
 	if err == nil || len(p.set) != 0 || !strings.Contains(log, "OUTLOOK_LIST_CONTACTS: listed, and this sign-in can't run it: this sign-in didn't give contacts") ||
 		strings.Contains(log, "no kept connection's catalog lists it") {
 		t.Fatalf("%v, set %v: %s", err, p.set, log)
+	}
+}
+
+// A connection that carries its profile is approved as the app approves one: KIFF's words for the profile read first, and
+// the digest sent with them; planque refuses an approve without them. One whose words can't be read isn't approved, and
+// a run with nothing to read the words fails, saying so, so a connection that waits is never said to be connected.
+func TestAJudgesConnectionWithAProfileIsApprovedWithKIFFsWords(t *testing.T) {
+	const id = "grt_judgeOutlook4q2"
+	var approves []string
+	planque := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/tnt/grants/"+id+"/approve":
+			var body struct {
+				Digest  string `json:"digest"`
+				Profile *struct {
+					P string `json:"profile_sha256"`
+					W string `json:"words_sha256"`
+				} `json:"kiff_profile"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			approves = append(approves, body.Digest)
+			// As planque takes a yes to a connection with a profile: only with KIFF's words for it.
+			if body.Digest != "d1" || body.Profile == nil || body.Profile.P != "ps1" || body.Profile.W != "ws1" {
+				http.Error(w, `{"error":"approved without KIFF's words for its profile"}`, http.StatusConflict)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "connected"})
+		default:
+			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		}
+	}))
+	defer planque.Close()
+	words := "ok"
+	kiff := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/profiles/words" || words != "ok" {
+			http.Error(w, `{"error":"unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"profile_sha256": "ps1", "words_sha256": "ws1", "words": []string{"Reads your messages"}})
+	}))
+	defer kiff.Close()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tt := &test{kiff: testaccount.KIFFSession(kiff.URL, "s", "tnt", key, kiff.Client()), phone: testaccount.NewPhone(key, planque.URL, "tnt", planque.Client())}
+	g := judgeKept("pending", "OUTLOOK_LIST_MESSAGES")
+	g.Digest = "d1"
+	g.Request.Profile = json.RawMessage(`{"v":"kiff.profile.v1","vendor":"Outlook","operations":[{"tool":"outlook_list_messages_k","kind":"read"}]}`)
+	apps := []string{"connector:composio:outlook"}
+	var sealed, log strings.Builder
+	if err := approveKept(context.Background(), tt.phone, []testaccount.Grant{g}, apps, &sealed, tt.approveWithWords, &redacting{w: &log}); err != nil {
+		t.Fatalf("%v: %s", err, log.String())
+	}
+	if !strings.Contains(log.String(), "approved with KIFF's words for its profile, as the account's phone: connected") || sealed.Len() != 0 || len(approves) != 1 {
+		t.Fatalf("approves %v: %s", approves, log.String())
+	}
+	words, log = "down", strings.Builder{}
+	if err := approveKept(context.Background(), tt.phone, []testaccount.Grant{g}, apps, &sealed, tt.approveWithWords, &redacting{w: &log}); err == nil || len(approves) != 1 {
+		t.Fatalf("words unread: %v, approves %v: %s", err, approves, log.String())
+	}
+	log.Reset()
+	if err := approveKept(context.Background(), tt.phone, []testaccount.Grant{g}, apps, &sealed, nil, &redacting{w: &log}); err == nil || !strings.Contains(log.String(), "nothing here reads KIFF's words for it") {
+		t.Fatalf("no words to read: %v: %s", err, log.String())
+	}
+}
+
+// An operation's title is cut at 80 letters, never inside one: planque takes it as words a person reads.
+func TestAReadsTitleIsCutByLetters(t *testing.T) {
+	op := keptReadOperation(keptCatalogTool{Name: "connector_x", Title: strings.Repeat("é", 100)})
+	title, _ := op["title"].(string)
+	if !utf8.ValidString(title) || utf8.RuneCountInString(title) != 80 {
+		t.Fatalf("title cut to %d letters, valid %v", utf8.RuneCountInString(title), utf8.ValidString(title))
 	}
 }

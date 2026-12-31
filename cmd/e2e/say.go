@@ -1035,6 +1035,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		if err := keptHas(keptBefore, plan.Kept); err != nil {
 			return err
 		}
+		if plan.Judge, err = judgeServed(plan.Judge, keptBefore); err != nil {
+			return err
+		}
 	}
 	// With nothing connected before it but the kept sign-ins, the taf can call only what this run connects.
 	phone, err := sayStart(ctx, account, liveWeeklyPhone{t: t}, t.phone.Disconnect, plan.GoOn, stdout)

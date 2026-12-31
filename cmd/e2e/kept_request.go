@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -70,7 +71,7 @@ func runKeptApprove(ctx context.Context, entries string, sealed io.Writer, env f
 	if err != nil {
 		return fmt.Errorf("the account's connections couldn't be read, so nothing was approved: %w", err)
 	}
-	return approveKept(ctx, t.phone, keptOf(gs, agent), apps, sealed, out)
+	return approveKept(ctx, t.phone, keptOf(gs, agent), apps, sealed, t.approveWithWords, out)
 }
 
 func runKeptConfirm(ctx context.Context, entries string, links string, env func(string) string, out *redacting) error {
@@ -96,7 +97,10 @@ func runKeptConfirm(ctx context.Context, entries string, links string, env func(
 // for each sign-in planque opens. One connected already, or not asked yet, is said and left. One whose yes fails is said, and
 // the next app is still approved, so the links sealed before it are never lost: an ask approved is never approved again, and
 // its link is in no other place. The run fails at the end, naming how many weren't approved.
-func approveKept(ctx context.Context, phone *testaccount.Phone, kept []testaccount.Grant, apps []string, sealed io.Writer, out *redacting) error {
+//
+// A connection that carries a profile (the judge's reads, -kept-step reads) is approved with KIFF's words for it, as the
+// app's yes is (withWords); with none to give, it's said and left.
+func approveKept(ctx context.Context, phone *testaccount.Phone, kept []testaccount.Grant, apps []string, sealed io.Writer, withWords func(context.Context, testaccount.Grant) (string, error), out *redacting) error {
 	failed := 0
 	for _, entry := range apps {
 		i := slices.IndexFunc(kept, func(g testaccount.Grant) bool {
@@ -119,6 +123,21 @@ func approveKept(ctx context.Context, phone *testaccount.Phone, kept []testaccou
 		}
 		if g.Status != "pending" {
 			fmt.Fprintf(out, "%s: %s, so nothing is approved\n", entry, g.Status)
+			continue
+		}
+		if len(g.Request.Profile) > 0 && string(g.Request.Profile) != "null" {
+			if withWords == nil {
+				fmt.Fprintf(out, "%s: it carries a profile, and nothing here reads KIFF's words for it, so nothing is approved\n", entry)
+				failed++
+				continue
+			}
+			status, err := withWords(ctx, g)
+			if err != nil || status != "connected" {
+				fmt.Fprintf(out, "%s: not approved with KIFF's words as the account's phone: %s %v\n", entry, status, err)
+				failed++
+				continue
+			}
+			fmt.Fprintf(out, "%s: approved with KIFF's words for its profile, as the account's phone: connected, with no sign-in\n", entry)
 			continue
 		}
 		connected, link, err := phone.Approve(ctx, g)
@@ -302,4 +321,24 @@ func keptGrantEntry(g testaccount.Grant) string {
 		return "connector:" + c.Provider + ":" + c.Toolkit
 	}
 	return ""
+}
+
+// approveWithWords gives the account's phone's yes to a connection that carries a profile, as the app does: KIFF's words for
+// the profile read first, and its digest sent with them (held_send.go does the same for a browser). It answers the status
+// planque gives back.
+func (t *test) approveWithWords(ctx context.Context, g testaccount.Grant) (string, error) {
+	w, err := t.kiff.Do(ctx, http.MethodPost, "/v1/profiles/words", g.Request.Profile)
+	if err != nil || w.Err() != nil {
+		return "", fmt.Errorf("KIFF's words for the profile: %v %v", err, w.Err())
+	}
+	ps, _ := w.Body["profile_sha256"].(string)
+	ws, _ := w.Body["words_sha256"].(string)
+	if ps == "" || ws == "" {
+		return "", errors.New("KIFF's words for the profile came with no digest, so nothing was approved")
+	}
+	body, err := json.Marshal(map[string]any{"digest": g.Digest, "kiff_profile": map[string]any{"profile_sha256": ps, "words_sha256": ws}})
+	if err != nil {
+		return "", err
+	}
+	return liveWeeklyPhone{t}.ApproveConnect(ctx, g.ID, body)
 }
