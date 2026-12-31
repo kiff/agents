@@ -234,3 +234,34 @@ func TestAKeptAppIsTakenOnlyByItsKeptSignIn(t *testing.T) {
 		t.Error("an app was taken with nothing kept")
 	}
 }
+
+// A read the plan names by the app's own name is called by the name KIFF's gateway serves it under, its kept connection's,
+// and the log and the try's record keep the plan's name; a read no connected kept connection holds stops the try before
+// Coach hears a word, naming it.
+func TestTheJudgeCallsEachReadByItsServedName(t *testing.T) {
+	var g testaccount.Grant
+	g.Status = "connected"
+	g.Request.Tools = []testaccount.GrantTool{{Tool: "OUTLOOK_LIST_MESSAGES", Name: "connector_0d8c"}}
+	reads := []appCall{{Tool: "OUTLOOK_LIST_MESSAGES", Items: "value"}}
+	served, err := judgeServed(reads, []testaccount.Grant{g})
+	if err != nil || served[0].served != "connector_0d8c" || served[0].Tool != "OUTLOOK_LIST_MESSAGES" || reads[0].served != "" {
+		t.Fatalf("%+v %v", served, err)
+	}
+	mail := &app{answers: map[string]string{"connector_0d8c": `{"value":[{"id":"m1"}]}`}}
+	var out bytes.Buffer
+	rec := &sayRecord{w: &out, host: "cloud.test", now: time.Now}
+	if got, err := judgeReads(context.Background(), mail, served, rec); err != nil || len(got) != 1 || !slices.Equal(mail.called, []string{"connector_0d8c"}) {
+		t.Fatalf("%v %v, called %v", got, err, mail.called)
+	}
+	if !strings.Contains(out.String(), "OUTLOOK_LIST_MESSAGES") || strings.Contains(out.String(), "connector_0d8c") {
+		t.Fatalf("the record: %s", out.String())
+	}
+	cal := append(reads, appCall{Tool: "GOOGLECALENDAR_EVENTS_LIST"})
+	if _, err := judgeServed(cal, []testaccount.Grant{g}); !errors.Is(err, errJudgeUnread) || !strings.Contains(err.Error(), "no kept connection holds GOOGLECALENDAR_EVENTS_LIST") {
+		t.Fatalf("a read nothing holds: %v", err)
+	}
+	g.Status = "pending"
+	if _, err := judgeServed(reads, []testaccount.Grant{g}); err == nil {
+		t.Fatal("a connection waiting for its yes served a read")
+	}
+}

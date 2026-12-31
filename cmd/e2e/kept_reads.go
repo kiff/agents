@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -96,6 +97,7 @@ func setKeptReads(ctx context.Context, asks *client, phone *testaccount.Phone, k
 			continue
 		}
 		var set []map[string]any
+		var ops []map[string]any
 		for _, n := range names {
 			if u := slices.IndexFunc(cat.Unusable, func(ut keptUnusableTool) bool { return ut.Slug == n || ut.Name == n }); u >= 0 {
 				found[n] = true
@@ -124,6 +126,7 @@ func setKeptReads(ctx context.Context, asks *client, phone *testaccount.Phone, k
 				tr["title"] = cat.Tools[j].Title
 			}
 			set = append(set, tr)
+			ops = append(ops, keptReadOperation(cat.Tools[j]))
 		}
 		if len(set) == 0 {
 			fmt.Fprintf(out, "%s: nothing more to set on it\n", entry)
@@ -133,7 +136,9 @@ func setKeptReads(ctx context.Context, asks *client, phone *testaccount.Phone, k
 			fmt.Fprintf(out, "%s: would set %s (a dry run: nothing set)\n", entry, keptToolList(set))
 			continue
 		}
-		r, err := asks.Do(ctx, http.MethodPost, phone.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/tools", map[string]any{"tools": set})
+		// A managed app's tools go with a profile that says what each does, approved with them: here, each a read.
+		r, err := asks.Do(ctx, http.MethodPost, phone.AccountPath()+"/grants/"+url.PathEscape(g.ID)+"/tools",
+			map[string]any{"tools": set, "profile": keptReadsProfile(cmp.Or(g.Request.Connector.Title, g.Request.Connector.Toolkit), ops)})
 		if err != nil || r.Err() != nil {
 			fmt.Fprintf(out, "%s: its tools weren't set: %v %v\n", entry, err, r.Err())
 			failed++
@@ -157,6 +162,22 @@ func setKeptReads(ctx context.Context, asks *client, phone *testaccount.Phone, k
 		return fmt.Errorf("%d tool(s) or app(s) not set; what was set stands", failed)
 	}
 	return nil
+}
+
+// keptReadOperation is a read's operation in a managed app's profile (kiff.profile.v1), named as KIFF names the tool, the
+// catalog's own name for it, with its title: a read says no effect.
+func keptReadOperation(ct keptCatalogTool) map[string]any {
+	title := cmp.Or(ct.Title, ct.Slug, ct.Name)
+	if len(title) > 80 {
+		title = title[:80]
+	}
+	return map[string]any{"tool": ct.Name, "title": title, "kind": "read", "shape": "single"}
+}
+
+// keptReadsProfile is the profile the judge's reads go with: drafted, of the app it names, its operations reads alone.
+func keptReadsProfile(vendor string, ops []map[string]any) map[string]any {
+	return map[string]any{"v": "kiff.profile.v1", "vendor": vendor, "transport": "rest", "pin": map[string]any{"kind": "none"},
+		"source": "drafted", "test_proven": false, "operations": ops}
 }
 
 // keptUnusableTool is a tool a connection's catalog lists apart: its sign-in's permissions don't cover it, and why.

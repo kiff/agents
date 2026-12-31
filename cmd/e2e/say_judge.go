@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,36 @@ type appCall struct {
 	// read is the same mail, and one sent, moved or deleted is another list.
 	Items string `json:"items,omitempty"`
 	ID    string `json:"id,omitempty"`
+	// served is the tool's name at KIFF's gateway, where it's another than Tool: a managed app's tool is served under the
+	// name its connection gives it (judgeServed). Tool stays the name the plan and the log say.
+	served string
+}
+
+// judgeServed gives each read the name KIFF's gateway serves its tool under, from the judge's kept connections: the tool
+// one of them holds by the app's own name (Tool) is called by its connection's name for it. A read whose tool none of them
+// holds is an error before the try, naming it: the judge would be refused it at its first read.
+func judgeServed(reads []appCall, kept []testaccount.Grant) ([]appCall, error) {
+	out := slices.Clone(reads)
+	var missing []string
+	for i, r := range out {
+		found := false
+		for _, g := range kept {
+			if g.Status != "connected" {
+				continue
+			}
+			if j := slices.IndexFunc(g.Request.Tools, func(tl testaccount.GrantTool) bool { return tl.Tool == r.Tool || tl.Name == r.Tool }); j >= 0 {
+				out[i].served, found = cmp.Or(g.Request.Tools[j].Name, r.Tool), true
+				break
+			}
+		}
+		if !found {
+			missing = append(missing, r.Tool)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("%w: no kept connection holds %s; set the judge's reads on it first (-kept-step reads, approve, card)", errJudgeUnread, strings.Join(missing, ", "))
+	}
+	return out, nil
 }
 
 // itemsOf are the ids of the items in a judge's read's answer, sorted, or why they can't be told.
@@ -120,7 +151,7 @@ func gatewayAgent(env func(string) string, keyEnv string, hc *http.Client) (call
 func judgeReads(ctx context.Context, j caller, reads []appCall, rec *sayRecord) ([]string, error) {
 	out := make([]string, len(reads))
 	for i, r := range reads {
-		res, err := j.Call(ctx, r.Tool, r.input())
+		res, err := j.Call(ctx, cmp.Or(r.served, r.Tool), r.input())
 		status := http.StatusOK
 		if err != nil || res.IsError {
 			status = 0
