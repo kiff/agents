@@ -401,3 +401,30 @@ func TestManyDraftRecordsOpenAFewAtATime(t *testing.T) {
 		t.Fatalf("a record moved in among many was listed: %d %v", len(got), err)
 	}
 }
+
+// A page with a record that isn't sealed fails before any of the page is opened: nothing is left opening once the list
+// has failed.
+func TestAnUnsealedDraftRecordFailsTheListBeforeAnyIsOpened(t *testing.T) {
+	d, db, name, k, _ := draftsStore(t)
+	for i := range 2 * dynamodb.OpenAtOnce {
+		if err := d.Put(ctx, "t1", fmt.Sprintf("drf_%02d", i), drafts.Record{AgentID: "a", Secret: "s"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := rawItem(t, db, name, "t1", fmt.Sprintf("drf_%02d", 2*dynamodb.OpenAtOnce-1))
+	delete(last, "sealed")
+	if _, err := db.PutItem(ctx, &ddb.PutItemInput{TableName: &name, Item: last}); err != nil {
+		t.Fatal(err)
+	}
+	k.mu.Lock()
+	k.calls = 0
+	k.mu.Unlock()
+	if got, err := d.ListToClaim(ctx, "t1"); err == nil || got != nil {
+		t.Fatalf("a page with an unsealed record was listed: %d %v", len(got), err)
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.calls != 0 {
+		t.Fatalf("%d records opened before the list failed", k.calls)
+	}
+}

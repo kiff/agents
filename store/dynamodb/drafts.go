@@ -222,16 +222,21 @@ const OpenAtOnce = 8
 // openAll opens each of items, a page of the tenant's draft records, under its own tenant and draft, OpenAtOnce at a
 // time, in items' order: any that isn't sealed, doesn't open or isn't a record fails them all.
 func (d *Drafts) openAll(ctx context.Context, tenant string, items []map[string]types.AttributeValue) ([]drafts.Record, error) {
-	out := make([]drafts.Record, len(items))
-	errs := make([]error, len(items))
-	slots := make(chan struct{}, OpenAtOnce)
-	var wg sync.WaitGroup
+	// Each is read whole before any is opened, so none is left opening once the list has failed.
+	names, seals := make([]string, len(items)), make([][]byte, len(items))
 	for i, it := range items {
 		draft := getS(it, "sk")
 		sealed, _ := it["sealed"].(*types.AttributeValueMemberB)
 		if draft == "" || sealed == nil || len(sealed.Value) == 0 {
 			return nil, errors.New("dynamodb: a draft's record is not sealed")
 		}
+		names[i], seals[i] = draft, sealed.Value
+	}
+	out := make([]drafts.Record, len(items))
+	errs := make([]error, len(items))
+	slots := make(chan struct{}, OpenAtOnce)
+	var wg sync.WaitGroup
+	for i := range items {
 		wg.Add(1)
 		slots <- struct{}{}
 		go func(i int, draft string, sealed []byte) {
@@ -244,7 +249,7 @@ func (d *Drafts) openAll(ctx context.Context, tenant string, items []map[string]
 			if err := json.Unmarshal(opened.Plaintext, &out[i]); err != nil {
 				errs[i] = errors.New("dynamodb: a draft's record is not a record")
 			}
-		}(i, draft, sealed.Value)
+		}(i, names[i], seals[i])
 	}
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
