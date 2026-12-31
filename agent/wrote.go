@@ -252,3 +252,24 @@ func earlierIn(msgs []model.Message, name string) (out []string) {
 	}
 	return out
 }
+
+// givenIn is every text the agent was given in msgs (tool.WithGiven): what each turn that isn't its own says, a card's answer
+// among them, and each tool's result as it was read, even one cleared since.
+func givenIn(msgs []model.Message) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		for _, bl := range m.Blocks {
+			text := bl.Text
+			switch {
+			case bl.Kind == model.ToolResult:
+				text = wasRead(bl)
+			case m.Role == model.Assistant:
+				continue
+			}
+			if text = strings.TrimSpace(text); text != "" {
+				b.WriteString(text + "\n")
+			}
+		}
+	}
+	return b.String()
+}

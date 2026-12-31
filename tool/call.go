@@ -227,3 +227,20 @@ func ChoseFrom(ctx context.Context) string {
 	}
 	return ""
 }
+
+type givenKey struct{}
+
+// WithGiven marks ctx with every text the agent was given in this chat: each turn's input, the person's and ours alike, and
+// each tool's result, never the agent's own words. A tool reads it to check that what the agent offers as its own idea
+// wasn't something it read. Set by the agent's loop from the chat's own record, never by the model.
+func WithGiven(ctx context.Context, w Wrote) context.Context {
+	return context.WithValue(ctx, givenKey{}, w)
+}
+
+// GivenFrom is that text; ok is false where nobody says.
+func GivenFrom(ctx context.Context) (text string, ok bool) {
+	if w, ok := ctx.Value(givenKey{}).(Wrote); ok && w != nil {
+		return w(), true
+	}
+	return "", false
+}

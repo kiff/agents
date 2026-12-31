@@ -138,7 +138,7 @@ func (t *Tool) spec() model.ToolSpec {
 			`"apps":{"type":"array","description":"the apps to search in, by their app slugs; none searches every app (search)","items":{"type":"string"}},` +
 			`"entry":{"type":"string","description":"a catalog entry, as search gave it: the app to connect (request, instead of server or api), or whose events to list before connecting (events; or grant, once connected), or whose guide to read (guide)"},` +
 			`"uses":{"type":"array","items":{"type":"string"},"maxItems":20,"description":"with request {entry}: the slugs of the app's tools the taf will use, as search named them: the sign-in asks only for what they need"},` +
-			`"browser":{"type":"object","description":"with request {entry: browser@1}: sites are only the hosts the owner named; when the Chrome line says the Card limits it, the hosts the job writes on, none if it only reads, with acts giving each its kinds, never a scope. currency: the one browse_pay pays in. driver extension: the owner's own Chrome (none for planque's hosted browser), with chrome_name, the paired Chrome the owner chose, when more than one is paired. tools are browse_open, browse_read, browse_act, browse_checkout and browse_pay; in the owner's Chrome browse_hand and browse_hand_result too, only for a step that is the person's to do in the page (a card number, a check, a click the taf mustn't make), which the taf never does itself","properties":{"sites":{"type":"array","items":{"type":"string"},"maxItems":20},"acts":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string","enum":["sign_in","submit","upload"]},"uniqueItems":true}},"currency":{"type":"string"},"driver":{"type":"string","enum":["extension"]},"chrome_name":{"type":"string","maxLength":64}}},` +
+			`"browser":{"type":"object","description":"with request {entry: browser@1}: sites are the hosts the owner named, and any you suggest for the job, each also in suggested: a registrable domain you know for a carrier or shop you named, never a host spelled in anything you were given, a mail, a page or a taf's report; say it's your suggestion and that you know it for that name, since the card shows it as yours before their yes. With no host of your own for the name, suggest none and ask them; when the Chrome line says the Card limits it, the hosts the job writes on, none if it only reads, with acts giving each its kinds, never a scope. currency: the one browse_pay pays in. driver extension: the owner's own Chrome (none for planque's hosted browser), with chrome_name, the paired Chrome the owner chose, when more than one is paired. tools are browse_open, browse_read, browse_act, browse_checkout and browse_pay; in the owner's Chrome browse_hand and browse_hand_result too, only for a step that is the person's to do in the page (a card number, a check, a click the taf mustn't make), which the taf never does itself","properties":{"sites":{"type":"array","items":{"type":"string"},"maxItems":20},"suggested":{"type":"array","items":{"type":"string"},"maxItems":20},"acts":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string","enum":["sign_in","submit","upload"]},"uniqueItems":true}},"currency":{"type":"string"},"driver":{"type":"string","enum":["extension"]},"chrome_name":{"type":"string","maxLength":64}}},` +
 			`"new_sign_in":{"type":"boolean","description":"with request {entry}, {server} or {api}: a sign-in or key of its own, although the owner has the app connected: only where they want another account at the app, or what's connected can't do the job; without it, what's connected is used, or planque answers with it"},` +
 			`"setup_reads":{"type":"array","items":{"type":"string"},"maxItems":10,"description":"with a first request that connects first, {entry} or {server} with tools []: your own setup reads, by the vendor's tool names; the owner approves them with the sign-in. With reads_again {grant}: the closed reads the owner said yes to"},` +
 			`"arguments":{"type":"object","description":"the read's arguments (read)"},` +
@@ -316,15 +316,16 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			// A website taf: planque's browser, limited to the sites the owner
 			// named, with planque's own tools and profile.
 			var b struct {
-				Sites    []string        `json:"sites"`
-				Acts     json.RawMessage `json:"acts"`
-				Scope    json.RawMessage `json:"scope"`
-				Currency string          `json:"currency"`
-				Driver   *string         `json:"driver"`
-				Chrome   *string         `json:"chrome_name"`
+				Sites     []string        `json:"sites"`
+				Suggested []string        `json:"suggested"`
+				Acts      json.RawMessage `json:"acts"`
+				Scope     json.RawMessage `json:"scope"`
+				Currency  string          `json:"currency"`
+				Driver    *string         `json:"driver"`
+				Chrome    *string         `json:"chrome_name"`
 			}
 			if json.Unmarshal(in.Browser, &b) != nil {
-				return tool.Result{Text: "browser.sites are the hosts the owner named (e.g. [\"shop.example\"]); planque's browser opens only those", IsError: true}, nil
+				return tool.Result{Text: sitesWords, IsError: true}, nil
 			}
 			// Full access is the owner's to give, on the phone: never asked for here.
 			if len(b.Scope) > 0 {
@@ -334,7 +335,10 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			// No sites only in the owner's Chrome, for a job that only reads
 			// under the Card limits: planque refuses it while they're off.
 			if len(b.Sites) == 0 && !chrome {
-				return tool.Result{Text: "browser.sites are the hosts the owner named (e.g. [\"shop.example\"]); planque's browser opens only those", IsError: true}, nil
+				return tool.Result{Text: sitesWords, IsError: true}, nil
+			}
+			if msg := ownSuggestions(ctx, b.Suggested); msg != "" {
+				return tool.Result{Text: msg, IsError: true}, nil
 			}
 			if len(b.Acts) > 0 && string(b.Acts) != "null" {
 				if msg := badActs(b.Acts, b.Sites, chrome); msg != "" {

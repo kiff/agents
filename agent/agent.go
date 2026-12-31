@@ -1321,6 +1321,8 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 	ctx = tool.WithWrote(ctx, func() string { return wroteIn(msgs) })
 	ctx = tool.WithTyped(ctx, func() string { return typedIn(msgs) })
 	ctx = tool.WithGave(ctx, func() string { return gaveIn(msgs) })
+	// What it read before a carry-on that msgs no longer hold counts as given, as the browser's marks count it (asSent).
+	ctx = tool.WithGiven(ctx, func() string { return givenIn(append([]model.Message{{Role: model.User, Blocks: a.read}}, msgs...)) })
 	ctx = tool.WithChose(ctx, func() string { return choseIn(msgs) })
 	ctx = tool.WithPicked(ctx, func() []tool.Picked { return pickedIn(msgs) })
 	ctx = tool.WithEarlier(ctx, func(name string) []string { return earlierIn(msgs, name) })
