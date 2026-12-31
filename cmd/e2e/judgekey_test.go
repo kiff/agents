@@ -60,23 +60,26 @@ func madeWithNoCard(t *testing.T, who minted) {
 		roles   []any
 		replace bool
 		stays   bool   // a revoked key still listed after its revoke
+		refused bool   // KIFF refuses the draft, as it does for an agent that holds Cards
 		want    string // the error's words, or "" when the key is written
 	}{
-		{"made", `[{"id":"setup"},{"id":"` + other + `"}]`, []any{"gateway_agent"}, false, false, ""},
-		{"exists", `[{"id":"setup"},{"id":"` + who.ID + `"}]`, []any{"gateway_agent"}, false, false, "exists already"},
-		{"wrong role", `[{"id":"setup"}]`, []any{"setup_reader"}, false, false, "gateway_agent alone"},
-		{"replaced", `[{"id":"setup"},{"id":"` + who.ID + `"}]`, []any{"gateway_agent"}, true, false, ""},
-		{"a revoke that doesn't hold", `[{"id":"setup"},{"id":"` + who.ID + `"}]`, []any{"gateway_agent"}, true, true, "still stand"},
+		{"made", `[{"id":"setup"},{"id":"` + other + `"}]`, []any{"gateway_agent"}, false, false, false, ""},
+		{"exists", `[{"id":"setup"},{"id":"` + who.ID + `"}]`, []any{"gateway_agent"}, false, false, false, "exists already"},
+		{"wrong role", `[{"id":"setup"}]`, []any{"setup_reader"}, false, false, false, "gateway_agent alone"},
+		{"replaced", `[{"id":"setup"},{"id":"` + who.ID + `"}]`, []any{"gateway_agent"}, true, false, false, ""},
+		{"a revoke that doesn't hold", `[{"id":"setup"},{"id":"` + who.ID + `"}]`, []any{"gateway_agent"}, true, true, false, "still stand"},
+		{"a draft KIFF refuses", `[{"id":"setup"},{"id":"` + who.ID + `"}]`, []any{"gateway_agent"}, true, false, true, "draft"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var drafted map[string]any
 			var signed bool
 			// The account's keys: two of this agent's, the other agent's one, and the account's own.
 			keys := map[string]string{"key-agent-0a11": who.ID, "key-agent-0a22": who.ID, "key-other-0o99": other, "key-acct-0c33": ""}
-			var revoked []string
-			unsigned := false
+			var revoked, asked []string
+			unsigned, claimed := false, false
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
+				asked = append(asked, r.Method+" "+r.URL.Path)
 				switch r.URL.Path {
 				case "/v1/me":
 					_, _ = w.Write([]byte(`{"tenant_id":"t-test","approval_mode":"key"}`))
@@ -95,11 +98,17 @@ func madeWithNoCard(t *testing.T, who minted) {
 				case "/v1/me/agent-drafts":
 					_ = json.NewDecoder(r.Body).Decode(&drafted)
 					signed = r.Header.Get("Authorization") == "Bearer sess-held" && r.Header.Get("KIFF-Device-Signature") != ""
+					if c.refused {
+						w.WriteHeader(http.StatusConflict)
+						_ = json.NewEncoder(w).Encode(map[string]string{"error": "this agent already holds Cards; a draft with no_tools starts a new agent"})
+						return
+					}
 					_ = json.NewEncoder(w).Encode(map[string]string{"id": "drf_j", "claim_secret": "cs", "status": "confirmed"})
 				case "/v1/agent-drafts/drf_j/claim":
 					if r.Header.Get("Authorization") != "Bearer cs" {
 						t.Errorf("claimed with %q", r.Header.Get("Authorization"))
 					}
+					claimed = true
 					_ = json.NewEncoder(w).Encode(map[string]any{"plaintext": "judge-key-1", "roles": c.roles})
 				default:
 					if id, ok := strings.CutPrefix(r.URL.Path, "/v1/keys/"); ok && r.Method == http.MethodDelete {
@@ -130,10 +139,20 @@ func madeWithNoCard(t *testing.T, who minted) {
 				if c.name == "exists" && (drafted != nil || len(revoked) > 0) {
 					t.Fatalf("drafted %v, revoked %v, for an account that has its agent, with no replace", drafted, revoked)
 				}
-				if c.stays && (drafted != nil || !strings.Contains(err.Error(), "…0a11") || strings.Contains(err.Error(), "key-agent")) {
-					t.Fatalf("drafted %v, said %v, with a key of the %s still standing; want it named by its last four", drafted, err, who.ID)
+				if c.stays && (claimed || !strings.Contains(err.Error(), "…0a11") || strings.Contains(err.Error(), "key-agent")) {
+					t.Fatalf("claimed %v, said %v, with a key of the %s still standing; want nothing claimed, and it named by its last four", claimed, err, who.ID)
+				}
+				if c.refused && (len(revoked) > 0 || claimed) {
+					t.Fatalf("revoked %v, claimed %v, on a draft KIFF refused; want the old keys as they were", revoked, claimed)
 				}
 				return
+			}
+			// The draft first, then each revoke, then the claim.
+			draft, claim := slices.Index(asked, "POST /v1/me/agent-drafts"), slices.Index(asked, "POST /v1/agent-drafts/drf_j/claim")
+			for i, a := range asked {
+				if strings.HasPrefix(a, "DELETE ") && (i < draft || i > claim) {
+					t.Fatalf("asked %v; want the draft, then each revoke, then the claim", asked)
+				}
 			}
 			slices.Sort(revoked)
 			if c.replace && (strings.Join(revoked, ",") != "key-agent-0a11,key-agent-0a22" || unsigned) {
