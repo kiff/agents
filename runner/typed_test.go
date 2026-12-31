@@ -56,7 +56,8 @@ func TestOnlyWhatThePersonTypedIsTheirWord(t *testing.T) {
 			f.goes(f.start(server.Start{Session: first.Session, Input: "Go on.", Requester: ana}).ID)
 		}, true},
 		{"on a question's card, in an earlier run", func(f *fixture) {
-			f.model.add(asks, say("Waiting."), say("I will."), hear, say("Done."))
+			// After the answer its words alone get one more turn (StepNudge), with nothing to add.
+			f.model.add(asks, say("Waiting."), say("I will."), model.Reply{Stop: model.EndTurn}, hear, say("Done."))
 			first := f.start(server.Start{Input: "Mail it to me", Requester: ana})
 			f.goes(first.ID)
 			answer := json.RawMessage(`{"answer":{"to":{"own":"` + theirs + `"}},"words":"` + theirs + `"}`)
@@ -287,7 +288,7 @@ func TestWhatTheyPickedIsTheirsAtTheNextMessage(t *testing.T) {
 			h := &hearsTyped{gatewayTool: &gatewayTool{name: "hears"}}
 			f.extra = append(f.extra, h, show.New())
 			f.model.add(use("q", show.Name, `{"type":"questions","id":"to","text":"Who gets it?","questions":[{"id":"to","text":"Which address should it go to?","options":[{"value":"a","label":"My work mail","description":"`+picked+`, 20 a day"},{"value":"b","label":"`+other+`"}]}]}`),
-				say("Waiting."), say("I will."), use("h", "hears", `{}`), say("Done."))
+				say("Waiting."), say("I will."), model.Reply{Stop: model.EndTurn}, use("h", "hears", `{}`), say("Done."))
 			first := f.start(server.Start{Input: "Mail it to me", Requester: ana})
 			f.goes(first.ID)
 			if _, err := run.AnswerCard(ctx, f.runs, "t1", first.ID, f.get(first.ID).Requirements[0].CallID, json.RawMessage(`{"answer":{"to":{"value":"a"}},"words":"My work mail"}`), f.clock.now()); err != nil {

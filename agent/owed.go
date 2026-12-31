@@ -2,12 +2,16 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 
 	"github.com/kiff/agents/logsafe"
+	"github.com/kiff/agents/model"
 	"github.com/kiff/agents/run"
 	"github.com/kiff/agents/tool"
+	"github.com/kiff/agents/tool/drafts"
+	"github.com/kiff/agents/tool/show"
 )
 
 // ErrNothingSaid ends a run that a person waits for, when it stopped on its
@@ -62,4 +66,36 @@ func personAnswered(r run.Run, held []ToolResultBody) bool {
 		}
 		return q.Answer == "approved" || q.Answer == "refused" || wentThrough(h)
 	})
+}
+
+// answeredQuestions reports whether the run carries on from its person's answer to a questions card it showed: in their own
+// words or by a choice, or by a message in its place. An approval's answer isn't one: a hand-over follows its yes.
+func answeredQuestions(r run.Run, held []ToolResultBody) bool {
+	return slices.ContainsFunc(held, func(h ToolResultBody) bool {
+		q, ok := requirement(r, h.CallID)
+		if !ok || !q.Card() || q.Answered.IsZero() {
+			return false
+		}
+		for _, b := range r.Paused.Reply.Blocks {
+			if b.Kind == model.ToolUse && b.CallID == h.CallID && b.Tool == show.Name {
+				var c struct {
+					Type string `json:"type"`
+				}
+				return json.Unmarshal(b.Input, &c) == nil && c.Type == "questions"
+			}
+		}
+		return false
+	})
+}
+
+// madeIn reports whether msgs show or draft anything: a card, or a draft of a taf's rules.
+func madeIn(msgs []model.Message) bool {
+	for _, m := range msgs {
+		for _, b := range m.Blocks {
+			if b.Kind == model.ToolUse && (b.Tool == show.Name || b.Tool == drafts.Name) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -1646,8 +1646,8 @@ func (x *execution) stop(ctx context.Context, rec *session.Recording, keep sessi
 	defer cancel()
 	// A run asked once more after a silent turn (agent.CloseNudge), and what came of it: words, or nothing again. Codes
 	// alone, like "run ended".
-	if out.Nudged > 0 && x.rn.Log != nil {
-		x.rn.Log.Info("run nudged", "nudged", out.Nudged, "said", out.Text != "", "nothing_said", errors.Is(runErr, agent.ErrNothingSaid))
+	if (out.Nudged > 0 || out.Stepped > 0) && x.rn.Log != nil {
+		x.rn.Log.Info("run nudged", "nudged", out.Nudged, "stepped", out.Stepped, "said", out.Text != "", "nothing_said", errors.Is(runErr, agent.ErrNothingSaid))
 	}
 	now := x.rn.now()
 	if out.Stop == agent.Paused && out.Turn != nil {

@@ -225,6 +225,9 @@ type Agent struct {
 	// resumed says the next turn is the first after Continue: its timing
 	// says so (Resumed).
 	resumed bool
+	// askedOn says the run carries on from its person's answer to a questions card of its own (Continue): a turn that then
+	// ends in words, with nothing shown or drafted since, is asked once more (StepNudge).
+	askedOn bool
 	// resolved is the outcome of each held call Continue carries the run on
 	// with, by call id.
 	resolved map[string]string
@@ -469,8 +472,11 @@ type Outcome struct {
 	turnCost int64
 	// Nudged is how many times this part of the run was asked once more after a turn that ended on its tool results with
 	// nothing said (CloseNudge): a count the runner logs, so a nudge is seen without a run's words being read.
-	Nudged int  `json:"-"`
-	Stop   Stop `json:"stop"`
+	Nudged int `json:"-"`
+	// Stepped is how many times this part of the run was asked once more after a turn that ended in words, after its person
+	// answered its questions card, with nothing shown or drafted since (StepNudge).
+	Stepped int  `json:"-"`
+	Stop    Stop `json:"stop"`
 	// Text is the agent's last answer; for a paused run, what it waits for.
 	Text string `json:"text"`
 	// Refusal is the category a Refused run's turn was declined for, or ""
@@ -778,6 +784,7 @@ func Continue(ctx context.Context, a Agent, rec *session.Recording, history []mo
 		return base, msgs, err
 	}
 	a.resumed = true
+	a.askedOn = answeredQuestions(r, held)
 	a.read, a.readMore = r.Paused.Read, r.Paused.ReadMore
 	a.resolved = make(map[string]string, len(held))
 	for _, h := range held {
@@ -1335,6 +1342,8 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 		return noticeStanding(events), nil
 	})
 	nudged := false  // the turn just taken was asked for after a silent one (CloseNudge)
+	stepped := false // the turn just taken was asked for after one that ended in words with nothing made (StepNudge)
+	begun := len(msgs)
 	reworded := 0    // messages held back for a wording rule (Reworded at most)
 	var listed pages // reads of the same list in a row: LoopPages of them ask the owner
 	for first := true; ; first = false {
@@ -1386,6 +1395,11 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 				calls = append(calls, b)
 			}
 		}
+		if stepped && len(calls) == 0 && !hasContent(reply.Blocks) {
+			// Asked once more, it had nothing to add: what it said stands, and an empty reply isn't kept.
+			out.Text, out.Stop = out.stands, Answered
+			return out, msgs, nil
+		}
 		if len(calls) == 0 && out.Text == "" && (a.CloseInText || out.owed(ctx)) && !nudged && afterTools(msgs) && reply.Stop != model.MaxTokens {
 			// Ended on its tool results with nothing said: one more turn, to
 			// go on or to say what came of it. An empty reply isn't kept.
@@ -1415,8 +1429,18 @@ func (a Agent) turns(ctx context.Context, rec *session.Recording, msgs []model.M
 		if noted := toldToNote(msgs[:len(msgs)-1]); !noted || len(calls) == 0 {
 			a.shown(out.Text, noted, emit)
 		}
-		if err := a.say(rec, out.Text, len(calls) == 0 && unsaid == ""); err != nil {
+		// Words alone, after its person answered its questions card, with nothing shown or drafted since: once more, to take
+		// the step it may have named, or say what stops it. Read from its calls and cards, never from its words.
+		step := len(calls) == 0 && unsaid == "" && out.Text != "" && a.askedOn && !stepped && reply.Stop != model.MaxTokens && !madeIn(msgs[begun:])
+		if err := a.say(rec, out.Text, len(calls) == 0 && unsaid == "" && !step); err != nil {
 			return out, msgs, err
+		}
+		if step {
+			stepped = true
+			out.Stepped++
+			out.stands = out.Text
+			msgs = append(msgs, model.Message{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: StepNudge}}})
+			continue
 		}
 		if unsaid != "" && len(calls) == 0 {
 			msgs = append(msgs, model.Message{Role: model.User, Blocks: []model.Block{{Kind: model.Text, Text: RewordNote + unsaid}}})
@@ -2013,6 +2037,10 @@ func serverBlock(b model.Block) (id string, result, ok bool) {
 	}
 	return "", false, false
 }
+
+// StepNudge is what a run is told, once, when a turn ended in words after its person answered its questions card, with nothing
+// shown or drafted since that answer: whether it named a next step is its own reading of its own words.
+const StepNudge = "[tafs] Your turn ended in words after the person answered you, with nothing shown or drafted since. If a step you said comes next is yours to take, make its call now. If something stops it, tell them plainly what. If neither, add nothing."
 
 // CloseNudge is what a run is told when a turn ended on its tool results with
 // no words and no call: a person's (owed), or any of a CloseInText agent.
