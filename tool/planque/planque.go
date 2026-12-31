@@ -898,6 +898,9 @@ type grantView struct {
 	Next string `json:"next,omitempty"`
 	// Buying is how a purchase's rule is written (show.Buying), on each answer about a connection that can pay, and on no other.
 	Buying string `json:"buying,omitempty"`
+	// LessWhenFixed is planque's word in the answer to setting tools, as planque gave it: each tool just set that KIFF's
+	// reviewed row says is less with values its request leaves unmet, which values, and the two ways to meet them.
+	LessWhenFixed json.RawMessage `json:"less_when_fixed,omitempty"`
 }
 
 // ToTheDraft, ToTheSignIn and ToItsTools are what follows a connection that a draft's one approval can carry, which planque

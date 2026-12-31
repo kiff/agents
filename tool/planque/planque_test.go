@@ -310,6 +310,29 @@ func TestTheModelReadsWhatAToolRunsWith(t *testing.T) {
 	}
 }
 
+// What planque says in the answer to setting tools of a value that keeps a tool less reaches the model as planque gave it;
+// an answer that says nothing of it says nothing.
+func TestTheModelReadsWhatKeepsAToolLess(t *testing.T) {
+	const less = `[{"tool":"add_quote_row","slug":"GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND","fixed":{"valueInputOption":"RAW"},"class":"write","why":"w","unmet":["valueInputOption"],"ways":"Set the tool again"}]`
+	answer := `{"id":"grt_1","status":"pending","less_when_fixed":` + less + `}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/tools") {
+			w.Write([]byte(answer))
+			return
+		}
+		w.Write([]byte(`{"id":"grt_1","status":"pending"}`))
+	}))
+	t.Cleanup(srv.Close)
+	tl := planque.New(srv.URL, "tnt_1", "k_setup", nil)
+	text, isErr := call(t, tl, `{"action":"tools","grant":"grt_1","tools":[{"tool":"add_quote_row","title":"Add a quote row"}]}`)
+	if isErr || !strings.Contains(text, `"less_when_fixed":`+less) {
+		t.Fatalf("%.600s", text)
+	}
+	if text, _ := call(t, tl, `{"action":"status","grant":"grt_1"}`); strings.Contains(text, "less_when_fixed") {
+		t.Fatalf("an answer with nothing of it: %.300s", text)
+	}
+}
+
 // KIFF's class of each tool, as planque's list says it, reaches the model with its row, as the search before any sign-in
 // says it: also where the rest of the row was cut. A row KIFF said nothing more of says nothing more.
 func TestTheModelReadsKIFFsClassOfATool(t *testing.T) {
