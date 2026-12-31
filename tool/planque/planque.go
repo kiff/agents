@@ -1256,6 +1256,13 @@ type catalogTool struct {
 	// RunsWith are the arguments the tool runs with, asking nobody, where
 	// another it takes is what it's held for: KIFF's word.
 	RunsWith []string `json:"runs_with,omitempty"`
+	// Class, Floor, Unknown and ByItself are KIFF's class of the tool, as planque's list says it: its class, the lowest a
+	// Card may sign it at, whether KIFF knows it, and whether a call may ever run by itself, and by what. KIFF's word, as
+	// the search before any sign-in says it too.
+	Class    string `json:"class,omitempty"`
+	Floor    string `json:"floor,omitempty"`
+	Unknown  bool   `json:"unknown,omitempty"`
+	ByItself string `json:"by_itself,omitempty"`
 	// Shortened: the description was cut, or the arguments left out to
 	// keep the catalog bounded; catalog {grant, tool} shows it in full.
 	Shortened bool `json:"shortened,omitempty"`

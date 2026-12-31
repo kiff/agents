@@ -310,6 +310,30 @@ func TestTheModelReadsWhatAToolRunsWith(t *testing.T) {
 	}
 }
 
+// KIFF's class of each tool, as planque's list says it, reaches the model with its row, as the search before any sign-in
+// says it: also where the rest of the row was cut. A row KIFF said nothing more of says nothing more.
+func TestTheModelReadsKIFFsClassOfATool(t *testing.T) {
+	long := strings.Repeat("d", planque.MaxDescription+1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/guide") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(`{"grant":"grt_1","tools":[{"name":"refund","description":"` + long + `","class":"money","floor":"money","by_itself":"within_a_total"},` +
+			`{"name":"frobnicate","description":"Does a thing","class":"irreversible","floor":"irreversible","unknown":true},{"name":"add_row","description":"Adds a row"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	text, isErr := call(t, planque.New(srv.URL, "tnt_1", "k_setup", nil), `{"action":"catalog","grant":"grt_1"}`)
+	for _, want := range []string{`"class":"money","floor":"money"`, `"by_itself":"within_a_total"`, `"class":"irreversible","floor":"irreversible","unknown":true`} {
+		if isErr || !strings.Contains(text, want) {
+			t.Fatalf("without %s: %.600s", want, text)
+		}
+	}
+	if strings.Count(text, `"class"`) != 2 || strings.Count(text, `"by_itself"`) != 1 {
+		t.Fatalf("a row KIFF said nothing of says something: %.600s", text)
+	}
+}
+
 // A catalog too large even for names and short descriptions keeps every
 // tool's name: the last tools lose their words, never their name, so the
 // model can still ask for any of them in full (the v21 Coach check, where a
