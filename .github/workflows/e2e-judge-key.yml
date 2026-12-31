@@ -2,8 +2,8 @@
 # (cmd/e2e -judge-key), whose reads judge a try by the app's own record (cmd/e2e/say_judge.go), or the seeder
 # (-seeder-key), which puts in what a plan's tries read, once before them (-seed). Each is a new agent with no Card, its
 # draft signed by the test phone's approval key, and its key claimed. Each is made once; an account that has it is left
-# as it is, unless `replace`: then the agent's keys are revoked first, signed by the test phone, and a new one is minted. It calls nothing until its sign-ins bring Cards,
-# each its person's yes (E2E kept request).
+# as it is, unless `replace`: then the agent's keys are revoked first, signed by the test phone, and read gone before a
+# new one is minted. It calls nothing until its sign-ins bring Cards, each its person's yes (E2E kept request).
 #
 # The agent and its key leave the run only sealed (age) to the one public key pinned in the repository variable
 # E2E_SIGNIN_RECIPIENT, never one named at dispatch, as an artifact kept one day: whoever holds its private key opens
