@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/kiff/agents/cmd/internal/testaccount"
@@ -124,6 +125,7 @@ func revokeAgentKeys(ctx context.Context, k *testaccount.Client, agent string, s
 				}
 			}
 		}
+		slices.Sort(ids) // named in one order, whatever order KIFF lists them in
 		return ids, nil
 	}
 	ids, err := held()
