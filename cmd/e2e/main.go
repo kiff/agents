@@ -158,6 +158,8 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 		"for E2E_JUDGE_AGENT and E2E_JUDGE_KEY; the E2E judge key workflow seals them with age as they're written. An account that has a judge is left as it is")
 	seederKeyFile := fs.String("seeder-key", "", "only this, on the test stack: make the seeder (-seed), as -judge-key makes the judge, and write its agent and key, "+
 		"two lines, to this file (0600), the key for E2E_SEEDER_KEY. An account that has a seeder is left as it is")
+	replace := fs.Bool("replace", false, "with -judge-key or -seeder-key: where the account has that agent already, revoke each of its keys first, "+
+		"signed by the phone, and mint it a new one; for a key nobody holds, such as one sealed to a recipient that's gone")
 	approvalKeyFile := fs.String("approval-key", "", "only this: make the test phone's approval key (a second key, never the phone key), write it to this file (0600) "+
 		"and print its fingerprints for KIFF_PROOF_TEST_KEYS; the E2E sign-in workflow seals it with age as it's written. Needs nothing else")
 	pilotSignin := fs.String("pilot-signin", "", "once, on the machine that runs a robot test user, before its account is a proof test account: make a phone key, print its "+
@@ -217,6 +219,9 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 	var cancel context.CancelFunc
 	ctx, cancel = context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
+	if *replace && *judgeKeyFile == "" && *seederKeyFile == "" {
+		return errors.New("-replace goes with -judge-key or -seeder-key")
+	}
 	for _, m := range []struct {
 		file *string
 		who  minted
@@ -233,7 +238,7 @@ func run(ctx context.Context, args []string, stdout *redacting, env func(string)
 			return err
 		}
 		defer f.Close()
-		return mintAgent(ctx, m.who, kiffAPI, env("E2E_KIFF_SESSION"), env("E2E_PHONE_KEY"), env("E2E_APPROVAL_KEY"), &http.Client{Timeout: 30 * time.Second}, f, stdout)
+		return mintAgent(ctx, m.who, kiffAPI, env("E2E_KIFF_SESSION"), env("E2E_PHONE_KEY"), env("E2E_APPROVAL_KEY"), *replace, &http.Client{Timeout: 30 * time.Second}, f, stdout)
 	}
 	if *approvalKeyFile != "" {
 		// Written through, never kept: the workflow hands a pipe to age (e2e-signin.yml), so the file may already exist.
