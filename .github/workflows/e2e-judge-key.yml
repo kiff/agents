@@ -1,12 +1,13 @@
-# E2E judge key: makes the judge on the test stack's account (cmd/e2e -judge-key), the agent whose reads judge a try by
-# the app's own record (cmd/e2e/say_judge.go): a new agent with no Card, its draft signed by the test phone's approval
-# key, and its key claimed. It's made once; an account that has a judge is left as it is, and a person revokes the old
-# key before a new one is made. The judge calls nothing until its sign-ins bring Cards, each its person's yes (E2E kept
-# request).
+# E2E judge key: makes one of the test's own agents on the test stack's account, the one named at dispatch: the judge
+# (cmd/e2e -judge-key), whose reads judge a try by the app's own record (cmd/e2e/say_judge.go), or the seeder
+# (-seeder-key), which puts in what a plan's tries read, once before them (-seed). Each is a new agent with no Card, its
+# draft signed by the test phone's approval key, and its key claimed. Each is made once; an account that has it is left
+# as it is, and a person revokes the old key before a new one is made. It calls nothing until its sign-ins bring Cards,
+# each its person's yes (E2E kept request).
 #
 # The agent and its key leave the run only sealed (age) to the one public key pinned in the repository variable
 # E2E_SIGNIN_RECIPIENT, never one named at dispatch, as an artifact kept one day: whoever holds its private key opens
-# it and sets the test environment's TEST_E2E_JUDGE_AGENT and TEST_E2E_JUDGE_KEY. They go from cmd/e2e to age through a
+# it and sets the test environment's TEST_E2E_JUDGE_AGENT and TEST_E2E_JUDGE_KEY, or TEST_E2E_SEEDER_KEY. They go from cmd/e2e to age through a
 # pipe and touch no file unsealed. No token here may write secrets, and nothing secret is printed.
 #
 # Only a login named in the repository variable E2E_SIGNIN_ACTORS (space-separated) may run it, or re-run it; with
@@ -15,16 +16,22 @@ name: E2E judge key (test stack)
 
 on:
   workflow_dispatch:
+    inputs:
+      agent:
+        description: "which agent of the test's own to make"
+        type: choice
+        options: ["judge", "seeder"]
+        default: "judge"
 
 permissions: {}
 
-# The test account's group: it never runs beside a try, whose judge it makes.
+# The test account's group: it never runs beside a try, whose judge or seeder it makes.
 concurrency:
   group: test-account-2
   queue: max
 
 jobs:
-  judge:
+  mint:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: test
@@ -40,7 +47,7 @@ jobs:
           RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
         run: |
           # Both who dispatched it and who started this attempt: a re-run keeps the dispatcher as actor.
-          [[ -n "${ACTORS// }" && " $ACTORS " == *" $ACTOR "* && " $ACTORS " == *" $TRIGGERING "* ]] || { echo "::error::only a login in E2E_SIGNIN_ACTORS makes the judge"; exit 1; }
+          [[ -n "${ACTORS// }" && " $ACTORS " == *" $ACTOR "* && " $ACTORS " == *" $TRIGGERING "* ]] || { echo "::error::only a login in E2E_SIGNIN_ACTORS makes the judge or the seeder"; exit 1; }
           [[ "$RECIPIENT" =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || { echo "::error::E2E_SIGNIN_RECIPIENT: one age public key (age1 and 58 more characters)"; exit 1; }
           echo "Sealed to E2E_SIGNIN_RECIPIENT: $RECIPIENT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,7 +58,7 @@ jobs:
           go-version-file: go.mod
       - name: age
         run: sudo apt-get install -y -q age >/dev/null && age --version
-      - name: The judge, made and sealed as it's written
+      - name: The agent, made and sealed as it's written
         env:
           E2E_STACK: test
           # Secrets, masked in the public log: the test stack's addresses are never printed.
@@ -61,20 +68,23 @@ jobs:
           E2E_PHONE_KEY: ${{ secrets.TEST_E2E_PHONE_KEY }}
           E2E_APPROVAL_KEY: ${{ secrets.TEST_E2E_APPROVAL_KEY }}
           RECIPIENT: ${{ vars.E2E_SIGNIN_RECIPIENT }}
+          AGENT: ${{ inputs.agent }}
         run: |
           set -euo pipefail
           umask 077
+          case "$AGENT" in judge|seeder) ;; *) echo "::error::agent: judge or seeder"; exit 1 ;; esac
           mkdir -p "$RUNNER_TEMP/out"
-          sealed="$RUNNER_TEMP/out/e2e-judge-key.age"
+          sealed="$RUNNER_TEMP/out/e2e-key.age"
           go build -o "$RUNNER_TEMP/e2e" ./cmd/e2e
           # Its two lines (the agent, its key) go straight into age; anything but two lines fails. The sealing
           # substitution comes last, so $! is its process and wait gives its status.
-          "$RUNNER_TEMP/e2e" -judge-key >(set -o pipefail; awk '{print} END {exit NR==2 ? 0 : 1}' | age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
-          wait $! || { rm -f "$sealed"; echo "::error::the judge's mint wrote no agent and key"; exit 1; }
-          echo "Sealed. Open with: age -d -i <the key file> e2e-judge-key.age (line 1: TEST_E2E_JUDGE_AGENT; line 2: TEST_E2E_JUDGE_KEY)." >> "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/e2e" "-$AGENT-key" >(set -o pipefail; awk '{print} END {exit NR==2 ? 0 : 1}' | age -r "$RECIPIENT" -o "$sealed") || { rm -f "$sealed"; exit 1; }
+          wait $! || { rm -f "$sealed"; echo "::error::the $AGENT's mint wrote no agent and key"; exit 1; }
+          if [ "$AGENT" = judge ]; then lines="line 1: TEST_E2E_JUDGE_AGENT; line 2: TEST_E2E_JUDGE_KEY"; else lines="line 2: TEST_E2E_SEEDER_KEY"; fi
+          echo "Sealed. Open with: age -d -i <the key file> e2e-key.age ($lines)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-judge-key
-          path: ${{ runner.temp }}/out/e2e-judge-key.age
+          name: e2e-${{ inputs.agent }}-key
+          path: ${{ runner.temp }}/out/e2e-key.age
           retention-days: 1
           if-no-files-found: error

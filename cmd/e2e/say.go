@@ -41,6 +41,9 @@ type sayPlan struct {
 	Judge []appCall `json:"judge,omitempty"`
 	// Seed are the calls that put what the try reads into its apps, made once before the tries by the seeder (-seed).
 	Seed []appCall `json:"seed,omitempty"`
+	// Mails are what the tries read in the kept mailbox, sent once before them (-seed) from our test writer by SES, as any
+	// sender's mail arrives (say_mail.go). Each try's judge finds each one by its subject before Coach hears a word.
+	Mails []seedMail `json:"mails,omitempty"`
 	// Say is the person's request, sent to Coach unchanged.
 	Say string `json:"say"`
 	// Fact answers Coach when it asks something, such as which account. It
@@ -172,6 +175,14 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	for _, c := range slices.Concat(p.Judge, p.Seed) {
 		if strings.TrimSpace(c.Tool) == "" || len(c.Arguments) > 0 && !json.Valid(c.Arguments) {
 			return p, errors.New("-say: each call of judge and seed names its tool, and its arguments are an object or none")
+		}
+	}
+	if len(p.Mails) > 0 && len(p.Judge) == 0 {
+		return p, errors.New("-say: mails are found by the judge's reads before the try, and the plan names none")
+	}
+	for _, m := range p.Mails {
+		if strings.TrimSpace(m.Subject) == "" || strings.TrimSpace(m.Text) == "" || len(m.Subject) > 200 {
+			return p, errors.New("-say: each mail has a subject, of 200 characters at most, and a text")
 		}
 	}
 	if p.MayDecline && len(p.Then)+len(p.After) == 0 {
@@ -1012,11 +1023,12 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	}
 	owner.Phone.VendorKey, owner.Phone.Lang = t.phone.VendorKey, plan.phoneLang()
 	t.kiff, t.phone = owner.KIFF, owner.Phone
-	// The judge's own connections are the kept sign-ins: no try counts them as its own, or takes them away (say_judge.go).
+	// The judge's own connections are the kept sign-ins, and the seeder's are ours too: no try counts them as its own, or
+	// takes them away (say_judge.go).
 	judgeAgent := env(judgeAgentEnv)
-	var account sayAccount = t.phone
-	if judgeAgent != "" {
-		account = withoutKept{sayAccount: t.phone, judge: judgeAgent}
+	var account sayAccount = withoutKept{sayAccount: t.phone, judge: judgeAgent}
+	if len(plan.Mails) > 0 && env(seedRoundEnv) == "" {
+		return errors.New("-say: the plan's mails are waited for by the round that sent them, and " + seedRoundEnv + " names none: seed them in this run")
 	}
 	var judge caller
 	var keptBefore []testaccount.Grant
@@ -1107,12 +1119,10 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 			retErr = errors.Join(retErr, fmt.Errorf("what the account holds after the run couldn't be read: %w", err))
 			return
 		}
-		if judgeAgent != "" {
-			if len(plan.Judge) > 0 {
-				retErr = errors.Join(retErr, keptSame(keptBefore, keptOf(left, judgeAgent)))
-			}
-			left = slices.DeleteFunc(left, func(g testaccount.Grant) bool { return g.Request.Agent == judgeAgent })
+		if judgeAgent != "" && len(plan.Judge) > 0 {
+			retErr = errors.Join(retErr, keptSame(keptBefore, keptOf(left, judgeAgent)))
 		}
+		left = slices.DeleteFunc(left, func(g testaccount.Grant) bool { return keptAgent(g, judgeAgent) })
 		fmt.Fprintf(stdout, "  the account: %d agents before, %d after; %d connections after\n", len(before), len(after), sayConnected(left))
 		retErr = errors.Join(retErr, sayAsFound(before, after, left))
 	}()
@@ -1136,7 +1146,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	// The app's own record, read by the judge before Coach hears a word: after the last request it must read the same.
 	var judgedBefore []string
 	if judge != nil {
-		if judgedBefore, err = judgeReads(ctx, judge, plan.Judge, record); err != nil {
+		// The plan's mails, sent once before the tries, are waited for first: a try whose mail isn't there reads nothing.
+		if judgedBefore, err = waitLanded(ctx, plan.Mails, env(seedRoundEnv), func() ([]string, error) { return judgeReads(ctx, judge, plan.Judge, record) },
+			landedWait, landedEvery, time.Sleep); err != nil {
 			return err
 		}
 		judgeWrite(private, "before the try", plan.Judge, judgedBefore)
