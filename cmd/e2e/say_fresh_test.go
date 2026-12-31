@@ -24,6 +24,8 @@ func TestAFreshCoachsTryEndsEachOfCoachsCards(t *testing.T) {
 		{"id": "refunds", "subject": "ag_taf", "active": true},
 		{"id": "coach-run-stop", "subject": "setup", "active": false},
 		{"id": "setup-reads-grt_1", "subject": "setup", "active": true},
+		// One of Coach's ids another agent holds, Coach beside it: theirs, and it stays.
+		{"id": "coach-reads", "subject": "ag_other", "subjects": []any{"ag_other", "setup"}, "active": true},
 	}
 	coachs := []map[string]any{
 		{"id": "coach-reads", "subject": "setup", "active": true},
