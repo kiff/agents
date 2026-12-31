@@ -139,7 +139,7 @@ func TestATrySeesNoneOfTheKeptSignIns(t *testing.T) {
 	}
 	run := string(b)[strings.Index(string(b), "func sayRun("):]
 	start, cleanup, before, after, said := strings.Index(run, "sayStart(ctx, account,"), strings.Index(run, `"  cleanup: %d taken away\n"`),
-		strings.Index(run, "judgedBefore, err = judgeReads("), strings.Index(run, "after, err := judgeReads("), strings.Index(run, `"== said: %s\n"`)
+		strings.Index(run, "judgedBefore, err = waitLanded(ctx, plan.Mails, func() ([]string, error) { return judgeReads(ctx, judge, plan.Judge, record) }"), strings.Index(run, "after, err := judgeReads("), strings.Index(run, `"== said: %s\n"`)
 	// The after-read is deferred once the before-read is made, after the cleanup's defer: it runs however the try ends,
 	// and before the cleanup takes the taf away.
 	deferred := strings.LastIndex(run[:max(after, 0)], "defer func() {")
@@ -194,9 +194,13 @@ func TestSeedingStopsAtARefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seeds := `if [ "$SEED" = true ]; then ./e2e -seed say.json; fi`
-	if s := string(b); strings.Count(s, "-seed") != 1 || !strings.Contains(s, seeds) || strings.Index(s, seeds) > strings.Index(s, `for i in $(seq 1 "$TRIES")`) ||
-		!strings.Contains(s, "type: boolean\n        default: false") || !strings.Contains(s, "SEED: ${{ inputs.seed }}") {
+	// Its own step, only when asked, with the role that sends the plan's mails taken just before it, and before the tries.
+	s := string(b)
+	seeds, step, role := "./e2e -seed say.json", strings.Index(s, "      - name: What the tries read, put in once before the first\n        if: env.SEED == 'true'\n"),
+		strings.Index(s, "        if: env.SEED == 'true'\n        with:\n          role-to-assume: ${{ secrets.TEST_AWS_EVAL_ROLE }}")
+	if strings.Count(s, "-seed") != 1 || step < 0 || role < 0 || role > step || strings.Index(s, seeds) < step || strings.Index(s, seeds) > strings.Index(s, `for i in $(seq 1 "$TRIES")`) ||
+		!strings.Contains(s, "type: boolean\n        default: false") || !strings.Contains(s, "      SEED: ${{ inputs.seed }}") ||
+		!strings.Contains(s, "E2E_SEED_FROM: ${{ secrets.TEST_E2E_SEED_FROM }}") || !strings.Contains(s, "E2E_SEED_TO: ${{ secrets.TEST_E2E_SEED_TO }}") {
 		t.Error("the say workflow doesn't seed once, before the tries, and only when asked")
 	}
 }

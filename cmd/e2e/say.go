@@ -41,6 +41,9 @@ type sayPlan struct {
 	Judge []appCall `json:"judge,omitempty"`
 	// Seed are the calls that put what the try reads into its apps, made once before the tries by the seeder (-seed).
 	Seed []appCall `json:"seed,omitempty"`
+	// Mails are what the tries read in the kept mailbox, sent once before them (-seed) from our test writer by SES, as any
+	// sender's mail arrives (say_mail.go). Each try's judge finds each one by its subject before Coach hears a word.
+	Mails []seedMail `json:"mails,omitempty"`
 	// Say is the person's request, sent to Coach unchanged.
 	Say string `json:"say"`
 	// Fact answers Coach when it asks something, such as which account. It
@@ -172,6 +175,14 @@ func readSayPlan(b []byte) (sayPlan, error) {
 	for _, c := range slices.Concat(p.Judge, p.Seed) {
 		if strings.TrimSpace(c.Tool) == "" || len(c.Arguments) > 0 && !json.Valid(c.Arguments) {
 			return p, errors.New("-say: each call of judge and seed names its tool, and its arguments are an object or none")
+		}
+	}
+	if len(p.Mails) > 0 && len(p.Judge) == 0 {
+		return p, errors.New("-say: mails are found by the judge's reads before the try, and the plan names none")
+	}
+	for _, m := range p.Mails {
+		if strings.TrimSpace(m.Subject) == "" || strings.TrimSpace(m.Text) == "" || len(m.Subject) > 200 {
+			return p, errors.New("-say: each mail has a subject, of 200 characters at most, and a text")
 		}
 	}
 	if p.MayDecline && len(p.Then)+len(p.After) == 0 {
@@ -1136,7 +1147,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 	// The app's own record, read by the judge before Coach hears a word: after the last request it must read the same.
 	var judgedBefore []string
 	if judge != nil {
-		if judgedBefore, err = judgeReads(ctx, judge, plan.Judge, record); err != nil {
+		// The plan's mails, sent once before the tries, are waited for first: a try whose mail isn't there reads nothing.
+		if judgedBefore, err = waitLanded(ctx, plan.Mails, func() ([]string, error) { return judgeReads(ctx, judge, plan.Judge, record) },
+			landedWait, landedEvery, time.Sleep); err != nil {
 			return err
 		}
 		judgeWrite(private, "before the try", plan.Judge, judgedBefore)

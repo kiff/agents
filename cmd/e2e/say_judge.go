@@ -300,8 +300,23 @@ func runSeed(ctx context.Context, file string, env func(string) string, out io.W
 	if err != nil {
 		return err
 	}
+	if len(plan.Seed) == 0 && len(plan.Mails) == 0 {
+		fmt.Fprintln(out, "  nothing to seed: the plan names no seeding and no mail")
+		return nil
+	}
+	if len(plan.Mails) > 0 {
+		if env(seedFromEnv) == "" || env(seedToEnv) == "" {
+			return errors.New("-seed: the plan names mails, and sending them needs " + seedFromEnv + " and " + seedToEnv)
+		}
+		ses, err := newSESSender(ctx, &http.Client{Timeout: 30 * time.Second})
+		if err != nil {
+			return err
+		}
+		if err := sendMails(ctx, ses, env(seedFromEnv), env(seedToEnv), plan.Mails, out); err != nil {
+			return err
+		}
+	}
 	if len(plan.Seed) == 0 {
-		fmt.Fprintln(out, "  nothing to seed: the plan names no seeding")
 		return nil
 	}
 	s, err := gatewayAgent(env, seederKeyEnv, &http.Client{Timeout: 60 * time.Second})
