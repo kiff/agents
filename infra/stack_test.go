@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -249,6 +250,38 @@ func TestTheReportsRoleIsTheTestStacksAlone(t *testing.T) {
 	}
 	if n := strings.Count(section, `"Action":"lambda:`); n != 1 || !strings.Contains(section, `"Action":"lambda:ListTags","Resource":"'"$ARN_FN"'"`) {
 		t.Errorf("the reports' role may do more of Lambda than list its own function's tags (%d Lambda actions)", n)
+	}
+}
+
+// The reports' role sends a plan's seed mails by SES alone, from the one writer's identity as its one address, to the kept
+// mailbox alone, all three read at the apply and none written here; without them the statement is taken away. An address
+// that isn't one plain address stops the apply.
+func TestTheReportsRoleSendsTheSeedsMailsToTheKeptMailboxAlone(t *testing.T) {
+	b, err := os.ReadFile("aws.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(b), "if [ \"$STACK\" = test ]; then\nEVAL_ROLE=")
+	section, rest, _ := strings.Cut(section, "\nfi\n\n")
+	statement := `{"Effect":"Allow","Action":"ses:SendEmail","Resource":"'"$SEED_IDENTITY"'","Condition":{"StringEquals":{"ses:FromAddress":"'"$SEED_FROM"'"},"ForAllValues:StringEquals":{"ses:Recipients":["'"$SEED_TO"'"]}}}`
+	if strings.Count(section, `"Action":"ses:`) != 1 || !strings.Contains(section, statement) || strings.Contains(rest, "ses:") {
+		t.Error("the reports' role may send otherwise than from the writer to the kept mailbox alone, or outside the test stack's section")
+	}
+	if !strings.Contains(section, "delete-role-policy --role-name \"$EVAL_ROLE\" --policy-name eval-seed-mail") {
+		t.Error("with no writer and mailbox set, the statement isn't taken away")
+	}
+	for _, line := range strings.Split(section, "\n") {
+		if strings.Contains(line, "@") && !strings.Contains(line, "plain_address()") && !strings.Contains(line, "A-Za-z0-9._@+-") {
+			t.Errorf("an address written in aws.sh: %s", strings.TrimSpace(line))
+		}
+	}
+	fn := regexp.MustCompile(`(?m)^plain_address\(\) .*$`).FindString(section)
+	for addr, ok := range map[string]bool{"writer@test.invalid": true, "a.b+c@mail.example.com": true, "": false, "two@a.com,three@b.com": false,
+		`x"@a.com`: false, "x@a.com ": false, "x@localhost": false} {
+		err := exec.Command("bash", "-c", fn+`; plain_address "$0"`, addr).Run()
+		if (err == nil) != ok {
+			t.Errorf("plain_address %q: %v", addr, err)
+		}
 	}
 }
 

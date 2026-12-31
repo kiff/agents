@@ -613,6 +613,28 @@ EOF
 # (not its settings or code).
 aws iam put-role-policy --role-name "$EVAL_ROLE" --policy-name eval-reports --policy-document \
   '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::'"$REPORTS"'/reports/*"},{"Effect":"Allow","Action":"lambda:ListTags","Resource":"'"$ARN_FN"'"}]}'
+# It may also send a plan's mails once before its tries (e2e-say's seed), by
+# SES: from our test writer's identity alone, as that one address, and to the
+# kept mailbox alone. All three are read here at the apply and never written in
+# the repository; without all three the statement is taken away, and a seed
+# with mails is refused by SES. A writer whose identity is in another account
+# takes a sending policy for this role there too, by that account's owner.
+SEED_IDENTITY=${AGENTS_EVAL_SEED_IDENTITY:-}
+SEED_FROM=${AGENTS_EVAL_SEED_FROM:-}
+SEED_TO=${AGENTS_EVAL_SEED_TO:-}
+plain_address() { [[ "$1" =~ ^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; }
+if [ -n "$SEED_IDENTITY$SEED_FROM$SEED_TO" ]; then
+  [[ "$SEED_IDENTITY" =~ ^arn:aws:ses:[a-z0-9-]+:[0-9]{12}:identity/[A-Za-z0-9._@+-]+$ ]] || { echo "AGENTS_EVAL_SEED_IDENTITY: the writer's SES identity, by its ARN" >&2; exit 1; }
+  plain_address "$SEED_FROM" && plain_address "$SEED_TO" || { echo "AGENTS_EVAL_SEED_FROM and AGENTS_EVAL_SEED_TO: one plain address each" >&2; exit 1; }
+  aws iam put-role-policy --role-name "$EVAL_ROLE" --policy-name eval-seed-mail --policy-document \
+    '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"ses:SendEmail","Resource":"'"$SEED_IDENTITY"'","Condition":{"StringEquals":{"ses:FromAddress":"'"$SEED_FROM"'"},"ForAllValues:StringEquals":{"ses:Recipients":["'"$SEED_TO"'"]}}}]}'
+  say "eval role: may send the seed's mails from the writer to the kept mailbox alone"
+  seed_account=$(cut -d: -f5 <<<"$SEED_IDENTITY")
+  [ "$seed_account" = "$ACCOUNT" ] || say "eval role: the writer's identity is another account's: its owner allows $EVAL_ROLE to send from it there (an SES sending policy on that identity), or SES refuses"
+else
+  aws iam delete-role-policy --role-name "$EVAL_ROLE" --policy-name eval-seed-mail 2>/dev/null || true
+  say "eval role: sends no mail (no AGENTS_EVAL_SEED_IDENTITY, AGENTS_EVAL_SEED_FROM and AGENTS_EVAL_SEED_TO)"
+fi
 echo "eval role: set it as the secret TEST_AWS_EVAL_ROLE: aws iam get-role --role-name $EVAL_ROLE --query Role.Arn --output text | gh secret set TEST_AWS_EVAL_ROLE --repo kiff/agents" >&2
 fi
 
