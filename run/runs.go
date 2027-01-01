@@ -1356,6 +1356,12 @@ func AnswerCard(ctx context.Context, runs Runs, tenant, id, call string, result 
 // AnswerCardKeyed is AnswerCard for an answer the owner wrote as a message
 // with the client's id for it (key, its dedup_key), kept on the card.
 func AnswerCardKeyed(ctx context.Context, runs Runs, tenant, id, call string, result json.RawMessage, key string, now time.Time) (Run, error) {
+	return AnswerCardBy(ctx, runs, tenant, id, call, result, key, Requester{}, now)
+}
+
+// AnswerCardBy is AnswerCardKeyed with who answered kept on the card (Requirement.AnsweredBy): a person answering a run that
+// no one asked for. A zero by is the run's own requester, as AnswerCardKeyed.
+func AnswerCardBy(ctx context.Context, runs Runs, tenant, id, call string, result json.RawMessage, key string, by Requester, now time.Time) (Run, error) {
 	for try := 1; ; try++ {
 		r, err := runs.Get(ctx, tenant, id)
 		if err != nil {
@@ -1369,6 +1375,7 @@ func AnswerCardKeyed(ctx context.Context, runs Runs, tenant, id, call string, re
 		}
 		next, err := Change(ctx, runs, r, now, func(n *Run) error {
 			n.Requirements[i].Answered, n.Requirements[i].Answer, n.Requirements[i].Result, n.Requirements[i].Key = now.UTC(), "answered", result, key
+			n.Requirements[i].AnsweredBy = by
 			return nil
 		})
 		if !errors.Is(err, ErrConflict) || try == SaveTries {
