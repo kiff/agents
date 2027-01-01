@@ -155,23 +155,27 @@ func TestEveryRuleKIFFCantHoldIsSaidAtOnce(t *testing.T) {
 	}
 }
 
-// Rules that a taf works under already leave nothing to sign, and that's no end: the job's words or hours change with no draft,
-// and another job is a taf of its own. Another refusal by the same status says neither.
-func TestRulesInForceAlreadySayTheWayOn(t *testing.T) {
-	for code, onward := range map[string]bool{"nothing_to_sign": true, "card_not_a_rule": false} {
-		tl, _ := kiffSays(t, stripe, 409, `{"error":"`+code+`","message":"these rules are the ones already in force"}`)
-		r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
-		if err != nil || !r.IsError || !strings.HasPrefix(r.Text, "KIFF answered 409: these rules are the ones already in force") {
-			t.Fatalf("%s: %+v %v", code, r, err)
+// Rules that a taf works under already leave nothing to sign: the owner's yes to them stands, which is no refusal, and what
+// came of the taf is its approval's answer. The job's words or hours change with no draft, and another job is a taf of its
+// own. Another answer by the same status is a refusal, and says neither.
+func TestRulesInForceAlreadyAreTheYesStanding(t *testing.T) {
+	tl, _ := kiffSays(t, stripe, 409, `{"error":"nothing_to_sign","message":"these rules are the ones already in force"}`)
+	r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
+	if err != nil || r.IsError || len(r.Refused) > 0 {
+		t.Fatalf("rules in force are told as a refusal: %+v %v", r, err)
+	}
+	for _, say := range []string{"in force for agent refunds", "the owner's yes to them stands", "nothing more is to be signed", "approval's own answer", "improves and no draft", "reuse, name and taf_name"} {
+		if !strings.Contains(r.Text, say) {
+			t.Errorf("%q isn't said: %s", say, r.Text)
 		}
-		if why := strings.Join(r.Refused, " "); why != "kiff_409 "+code {
-			t.Errorf("%s: the log is told %q", code, why)
-		}
-		for _, say := range []string{"for agent refunds", "no approval to show", "improves and no draft", "reuse, name and taf_name"} {
-			if strings.Contains(r.Text, say) != onward {
-				t.Errorf("%s: %q said is %v: %s", code, say, !onward, r.Text)
-			}
-		}
+	}
+	if strings.Contains(r.Text, "409") || strings.Contains(strings.ToLower(r.Text), "refus") {
+		t.Errorf("it reads as a refusal: %s", r.Text)
+	}
+	tl, _ = kiffSays(t, stripe, 409, `{"error":"card_not_a_rule","message":"these rules are the ones already in force"}`)
+	r, err = tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
+	if err != nil || !r.IsError || strings.Join(r.Refused, " ") != "kiff_409 card_not_a_rule" || strings.Contains(r.Text, "stands") {
+		t.Fatalf("another 409: %+v %v", r, err)
 	}
 }
 

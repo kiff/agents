@@ -148,6 +148,10 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	case errors.Is(err, errHasRules):
 		return refuse("has_rules", "agent %q has rules already, and the owner changes some of them: a notice with the whole list would put back what they never mentioned. "+
 			"Show notice %q again with change {agent, put, away} in place of rules, holding what they asked for and nothing else, then submit it.", agent, id)
+	case errors.As(err, &ke) && ke.Code == nothingToSign:
+		// Rules in force already: the owner's yes to them stands, which is no refusal (the owner's word, 22 December: a yes
+		// is a yes). What came of the taf is its approval's own answer.
+		return tool.Result{Text: rulesInForce(agent)}, nil
 	case errors.As(err, &ke) && ke.Code == rulesMoved:
 		return refuse("rules_moved", "this taf's rules changed after notice %q was shown. Show it again under the same id with the same change, then submit it.", id)
 	case errors.As(err, &ke):
@@ -628,6 +632,15 @@ func kiffsCodes(e *kiffapi.Error) []string {
 		codes = append(codes, e.Code)
 	}
 	return codes
+}
+
+// rulesInForce is what a submit of the rules an agent works under already says: that the owner's yes to them stands, with
+// nothing more to sign, and the two ways on.
+func rulesInForce(agent string) string {
+	return fmt.Sprintf("These rules are in force for agent %s already: the owner's yes to them stands, and nothing more is to be signed, "+
+		"so there's no approval to show or to wait for. What came of the taf is its approval's own answer: tell the owner that. "+
+		"To change what that taf does or when, show its result with improves and no draft. "+
+		"For another taf beside it, ask planque for that taf's own connection first (request with reuse, name and taf_name), then submit for the agent it answers.", agent)
 }
 
 // refusedRules is KIFF's refusal of a draft of rules, whole: every rule it can't hold, with what it can, or that they're in force

@@ -75,10 +75,11 @@ func TestWholeRulesAreNoChange(t *testing.T) {
 	for name, c := range map[string]struct {
 		status     int
 		says, want string
+		stands     bool // the rules are in force as they are: the owner's yes stands, which is no refusal
 	}{
-		"it has rules in force":    {200, `{"rules":` + stands + `,"stays":[{"each_call":false,"limits":[]}]}`, "change {agent, put, away} in place of rules"},
-		"they're in force as is":   {409, `{"error":"nothing_to_sign","message":"these rules are the ones already in force"}`, "For another taf beside it"},
-		"one that KIFF can't hold": {422, `{"error":"rules_not_held","message":"KIFF can't hold every rule","problems":[{"code":"window_unknown","tool":"refund_charge"}]}`, "window_unknown"},
+		"it has rules in force":    {200, `{"rules":` + stands + `,"stays":[{"each_call":false,"limits":[]}]}`, "change {agent, put, away} in place of rules", false},
+		"they're in force as is":   {409, `{"error":"nothing_to_sign","message":"these rules are the ones already in force"}`, "For another taf beside it", true},
+		"one that KIFF can't hold": {422, `{"error":"rules_not_held","message":"KIFF can't hold every rule","problems":[{"code":"window_unknown","tool":"refund_charge"}]}`, "window_unknown", false},
 	} {
 		tl := kiffAnswers(t, stripe, func(path string, _ map[string]json.RawMessage) (int, string) {
 			if !strings.HasSuffix(path, "/preview") {
@@ -86,7 +87,7 @@ func TestWholeRulesAreNoChange(t *testing.T) {
 			}
 			return c.status, c.says
 		})
-		if r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice)); err != nil || !r.IsError || !strings.Contains(r.Text, c.want) {
+		if r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice)); err != nil || r.IsError == c.stands || !strings.Contains(r.Text, c.want) {
 			t.Errorf("%s: %+v %v", name, r, err)
 		}
 	}
