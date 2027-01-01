@@ -1511,15 +1511,24 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 	// What the lists that handed nothing learned in their reads so far (a first check's cursor, a too-large item passed, a
 	// read that failed), worked out when it's kept, before any list is marked with this firing: kept on every way out where
 	// no run began, during the reads too, so a first check's cursor is never taken anew, and what came after it taken as
-	// old. The lists that handed items keep theirs until their run says how it went.
-	keepLearned := func() error {
+	// old. The lists that handed items keep theirs until their run says how it went. keepCursors is the same for a firing
+	// that's held and tried again: only where each quiet list reads from is kept, so the try counts nothing twice, reads the
+	// lists in the same order, and hands the same run the same input.
+	keep := func(cursorsOnly bool) error {
 		learned := quietKept(s.Checks, next, handed)
+		if cursorsOnly {
+			for i := range learned {
+				learned[i].Unread, learned[i].UnreadWhy, learned[i].Behind = s.Checks[i].Unread, s.Checks[i].UnreadWhy, s.Checks[i].Behind
+			}
+		}
 		if reflect.DeepEqual(learned, s.Checks) {
 			return nil
 		}
 		s.Checks = learned
 		return sv.Store.Put(ctx, s)
 	}
+	keepLearned := func() error { return keep(false) }
+	keepCursors := func() error { return keep(true) }
 	// The list whose items waited for room the most firings in a row is read first, so what some lists keep bringing
 	// never holds another back.
 	order := make([]int, len(s.Checks))
@@ -1545,7 +1554,7 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		case errors.Is(err, ErrUnanswered):
 			// Nobody read the app: no fault of the check's, so it isn't
 			// counted toward failing. The firing is held and tried again.
-			if err := keepLearned(); err != nil {
+			if err := keepCursors(); err != nil {
 				return err
 			}
 			return notBegunError{err}
@@ -1716,8 +1725,8 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 			}
 		default:
 			// Not begun, for no reason named: the firing is held and tried again, and reads every list again from what's
-			// stored, so what the quiet lists learned is kept first.
-			if err := keepLearned(); err != nil {
+			// stored, so where the quiet lists read from is kept first.
+			if err := keepCursors(); err != nil {
 				return err
 			}
 			return notBegunError{err}

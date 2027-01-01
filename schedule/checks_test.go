@@ -564,3 +564,52 @@ func TestAListIsNeverHeldBackByTwoThatAreAlwaysFull(t *testing.T) {
 	}
 	t.Fatalf("the answer was never handed, in %d runs", len(l.started))
 }
+
+// A firing that's held and tried again is still one firing: a list's read that failed in it is counted once, a list
+// that waited for room isn't put first by it, and its run is handed the same input on each try.
+func TestAFiringTriedAgainCountsOnceAndHandsTheSameInput(t *testing.T) {
+	l := &lists{fixture: newFixture(), reads: map[string]string{}, fails: map[string]error{}, made: map[string]int{}}
+	s := scheduletest.Schedule("t1", "inbox")
+	s.Cron = "*/15 * * * *"
+	s.Checks = []schedule.Check{
+		{Tool: "a__list", Items: "data", Cursor: "seq", First: schedule.FirstAll},
+		{Tool: "b__list", Items: "data", Cursor: "seq", First: schedule.FirstAll},
+		{Tool: "c__list", Items: "data", Cursor: "seq", First: schedule.FirstAll},
+	}
+	if err := l.sv.Put(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	big := func(name string) string {
+		return `{"data":[{"id":"` + name + `","seq":1,"text":"` + strings.Repeat("x", 28000) + `"}]}`
+	}
+	l.reads["a__list"], l.reads["b__list"] = big("a1"), big("b1")
+	l.fails["c__list"] = errors.New("the app said no")
+	l.sv.Probe = func(_ context.Context, _, _ string, c schedule.Check) (string, error) {
+		if err := l.fails[c.Tool]; err != nil {
+			return "", err
+		}
+		return l.reads[c.Tool], nil
+	}
+	start := l.sv.Start
+	var inputs []string
+	l.sv.Start = func(ctx context.Context, f schedule.Firing) error {
+		inputs = append(inputs, f.Input)
+		if len(inputs) < 3 {
+			return errors.New("the worker stopped before the run began")
+		}
+		return start(ctx, f)
+	}
+	for range 3 {
+		_ = l.fire(t, 0) // the same firing, delivered again
+	}
+	if len(inputs) != 3 || inputs[1] != inputs[0] || inputs[2] != inputs[0] {
+		t.Fatalf("the same firing was handed different inputs: %d tries", len(inputs))
+	}
+	got := l.stored(t)
+	if got.Checks[2].Unread != 1 {
+		t.Errorf("one firing counted the failed read %d times", got.Checks[2].Unread)
+	}
+	if got.Checks[1].Behind > 1 {
+		t.Errorf("one firing put the list that waited for room %d firings behind", got.Checks[1].Behind)
+	}
+}
