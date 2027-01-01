@@ -853,6 +853,9 @@ type startBody struct {
 	DeliverTo *contract.CardAddress `json:"deliver_to,omitempty"`
 	// OnePerson is whether the account is one person's own (run.Run.OnePerson): with a member's message alone.
 	OnePerson bool `json:"one_person,omitempty"`
+	// Answers is the card, by its id (the call that showed it), that the person's words answer: a question that a run no
+	// one asked for put to them, as the thread drew it (answerNobodys). Empty for any other message.
+	Answers string `json:"answers,omitempty"`
 	// AsideTools names the only tools the run is offered while it reads Aside, by the name the model sees:
 	// required with aside ([] is none), refused without one. The page can steer a call as any input can,
 	// so the sender says which tools a page may lead to, and a sender that forgets is refused rather than
@@ -1214,6 +1217,12 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+	}
+	if body.Answers != "" {
+		// A person's line that answers the question a run no one asked for put to them: a path of its own, which answers that
+		// one card or refuses, and never starts a run.
+		s.answerNobodys(w, r, c, id, q, body)
+		return
 	}
 	if body.SessionID != "" && q.Key() == "" {
 		// Going on in a session with no person: only as the service, by name.
@@ -2463,4 +2472,65 @@ func (s *Server) threadAtWork(ctx context.Context, tenant, sessionID, source str
 		}
 	}
 	return "", nil
+}
+
+// askedByNoOne says rn is a run no one asked for whose words went to its taf's own people: its timetable's, or an app
+// event's. A door's run answered whoever wrote in, and another agent's run is that agent's.
+func askedByNoOne(rn run.Run) bool {
+	return rn.Requester.Key() == "" && (rn.Trigger == run.BySchedule || rn.Trigger == run.ByEvent)
+}
+
+// answerNobodys takes a person's line as their answer to the question a run no one asked for put to them (askedByNoOne),
+// where body.Answers names that question's card as the thread drew it. It answers only:
+//   - a person's own line, with no files and nothing they had open, in the session of that run, of this taf;
+//   - on an account that is one person's (body.OnePerson), as that person hears such a run whole (runner's did): on an
+//     account of several, who may answer one isn't decided, and none is taken;
+//   - the card that waits now, by its id: one answered, changed or run out takes no words meant for it;
+//   - a taf's own question (Requirement.Reply), never a held call, which KIFF's own answer alone resolves.
+//
+// The person is kept on the answer (Requirement.AnsweredBy). Anything else is card_not_waiting, and nothing starts: the
+// line is the caller's to send to the person's chat instead.
+func (s *Server) answerNobodys(w http.ResponseWriter, r *http.Request, c Caller, agent string, q run.Requester, body startBody) {
+	ctx := r.Context()
+	notWaiting := func() {
+		s.fail(w, r, conflict("card_not_waiting", "no question of a run no one asked for waits on this card for this person: send the line to their chat"))
+	}
+	switch {
+	case q.Kind != run.ByMember || body.SessionID == "" || body.Input == "":
+		s.fail(w, r, bad("answers goes with a person's own words, in the session of the run whose card it answers"))
+		return
+	case len(body.Attachments) > 0 || body.Aside != "" || body.Chat != "":
+		s.fail(w, r, bad("a line that answers a card carries the person's words alone"))
+		return
+	case !body.OnePerson:
+		notWaiting()
+		return
+	}
+	sess, _, err := s.Sessions.Read(ctx, c.Tenant, body.SessionID)
+	if err != nil || sess.Agent != agent || sess.Kind != session.KindRun || sess.Owner != "" {
+		notWaiting()
+		return
+	}
+	for _, held := range sess.Held {
+		rn, err := s.Runs.Get(ctx, c.Tenant, held)
+		if err != nil || rn.Agent != agent || !askedByNoOne(rn) {
+			continue
+		}
+		card, ok := openQuestion(rn, s.now())
+		if !ok || card.CallID != body.Answers {
+			continue
+		}
+		result, _ := json.Marshal(show.Answered{Answer: json.RawMessage("null"), Words: "In your words: “" + body.Input + "”", Wrote: body.Input})
+		next, err := run.AnswerCardBy(ctx, s.Runs, c.Tenant, rn.ID, card.CallID, result, body.DedupKey, q, s.now())
+		if err != nil {
+			break // answered meanwhile, or the run went on
+		}
+		if !resolved(next, s.now()) {
+			writeJSON(w, http.StatusAccepted, s.viewRun(next))
+			return
+		}
+		s.goOn(w, r, c, next, body.Background)
+		return
+	}
+	notWaiting()
 }

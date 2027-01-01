@@ -574,6 +574,10 @@ type Requirement struct {
 	// invalidated (withdrawn). The outcome itself is collected from the
 	// gateway (Operation).
 	Answer string `json:"answer,omitempty"`
+	// AnsweredBy is the person who answered a card in words on a run that no one asked for (its timetable's, or an app
+	// event's): AnswerCardBy. Zero where the run's own requester answered, or KIFF did. Kept in the record, never read by
+	// the taf.
+	AnsweredBy Requester `json:"answered_by,omitzero"`
 	// Kind is KindCard for a card shown to the owner that waits for their
 	// answer (tool.StateAwaiting), empty for a call KIFF holds. A card is
 	// answered here, through the API (AnswerCard), not by KIFF; Expires is
