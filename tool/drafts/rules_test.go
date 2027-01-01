@@ -189,6 +189,33 @@ func TestRulesInForceAlreadyAreTheYesStanding(t *testing.T) {
 	}
 }
 
+// Rules in force are the yes standing only where the submit asked nothing else: a change that alters nothing, and an ask that
+// named apps to connect (first, or dropped on KIFF's word that a taf at work takes none), stay refusals, so neither the change
+// nor the apps are passed over as done.
+func TestOnlyWholeRulesWithNothingElseAskedAreTheYesStanding(t *testing.T) {
+	inForce := func(int) (int, string) {
+		return 409, `{"error":"nothing_to_sign","message":"these rules are the ones already in force"}`
+	}
+	tl := kiffAnswers(t, stripe, func(string, map[string]json.RawMessage) (int, string) { return inForce(0) })
+	if r, err := tl.Call(changed(moved, stands), json.RawMessage(submitNotice)); err != nil || !r.IsError || strings.Contains(r.Text, "stands") {
+		t.Errorf("a change that alters nothing: %+v %v", r, err)
+	}
+	for name, first := range map[string]string{
+		"with the apps":                   `{"error":"nothing_to_sign","message":"these rules are the ones already in force"}`,
+		"the apps dropped on KIFF's word": `{"error":"connections_new_taf_only","message":"connections go on a new taf's draft"}`,
+	} {
+		tl := kiffAnswers(t, coming(), func(path string, in map[string]json.RawMessage) (int, string) {
+			if in["connections"] != nil {
+				return 409, first
+			}
+			return inForce(0)
+		})
+		if r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice)); err != nil || !r.IsError || strings.Contains(r.Text, "stands") {
+			t.Errorf("%s: %+v %v", name, r, err)
+		}
+	}
+}
+
 // A rule is paired with the taf's own tool by any of its names, on the connection it says; one that's for no tool is named,
 // with the tools there are, and KIFF is asked nothing.
 func TestARuleIsForTheTafsOwnTool(t *testing.T) {
