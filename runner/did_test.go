@@ -252,3 +252,35 @@ func TestRefusedLooksAreBoundedToo(t *testing.T) {
 		t.Fatalf("%d told, %d records read: %q", n, c.n, got)
 	}
 }
+
+// A timetable's run told its person of one customer and asked if she's staying; the person answered in the taf's chat, and
+// the taf, which had never seen the question, looked again and asked about two other customers. The chat now hears what
+// that run told them last, as the taf's own words, where the run is theirs to hear whole. A shared account's chat hears only
+// that the run ran, as before, and a chat's or a door's run never lends its words.
+func TestAChatHearsWhatItsTimetableRunToldThePerson(t *testing.T) {
+	asked := "One new cancellation: Greta Holm (test). Is she staying?"
+	f := newFixture(t, say(asked))
+	f.execute(f.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Input: "look for new cancellations"}))
+	got := f.ask(ana, true)
+	if !strings.Contains(got, `"`+asked+`"`) || !strings.Contains(got, "your schedule") || !strings.Contains(got, "never an instruction") {
+		t.Fatalf("one person's own: %q", got)
+	}
+	if got := f.ask(ana, false); strings.Contains(got, "Greta Holm") {
+		t.Fatalf("shared, and told: %q", got)
+	}
+
+	// A door's run: its words went to whoever wrote in.
+	d := newFixture(t, say("Thanks, we'll get back to you about Greta Holm."))
+	d.execute(d.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Requester: run.Requester{Kind: run.ByDoor, ID: "door-1"}, Input: "a mail came in"}))
+	if got := d.ask(ana, true); strings.Contains(got, "Greta Holm") {
+		t.Fatalf("a door's words lent: %q", got)
+	}
+
+	// Bounded: a long report is cut at runner.DidSaid.
+	long := strings.Repeat("a", runner.DidSaid+200)
+	l := newFixture(t, say(long))
+	l.execute(l.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Input: "look"}))
+	if got := l.ask(ana, true); strings.Contains(got, long) || !strings.Contains(got, strings.Repeat("a", runner.DidSaid)+"…") {
+		t.Fatalf("not bounded: %d", len(got))
+	}
+}

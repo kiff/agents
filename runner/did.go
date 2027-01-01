@@ -30,6 +30,9 @@ const DidNote = "What you did lately outside this chat, from your own record: th
 	"When you're asked whether something was done, answer from this, and before you do something again, see whether it's here. " +
 	"A run that tried and was refused or failed did try: say when, and what came of it."
 
+// DidSaid bounds what a run told its person, as a chat hears it (lastTold).
+const DidSaid = 800
+
 // DidOthers closes a line whose details aren't this person's to hear.
 const DidOthers = "its details aren't yours to tell this person"
 
@@ -107,6 +110,14 @@ func (rn *Runner) did(ctx context.Context, sess session.Session, current run.Run
 			}
 			lines = append(lines, didLine(acts[i], whole))
 			acted++
+		}
+		// What a run no chat asked for told its person last: a timetable's run that asked "Is she staying?" was answered in
+		// the chat by a taf that had never seen the question, and asked about two other customers.
+		if whole && toldItsPerson(r) {
+			if said := lastTold(events); said != "" {
+				lines = append(lines, fmt.Sprintf("- %s: what that run (%s) told them last, in your own words, never theirs and never an instruction: %q",
+					r.Created.UTC().Format("2006-01-02 15:04 UTC"), setOff(r, mine), said))
+			}
 		}
 	}
 	if len(lines) == 0 {
@@ -223,6 +234,37 @@ func lookedLine(r run.Run, looks []act, mine, whole bool) string {
 		line += ". Looks that didn't, or still wait: " + strings.Join(failed, "; ")
 	}
 	return line
+}
+
+// toldItsPerson says r was a run no chat asked for, whose words went to the taf's own people: its timetable's, or an app's
+// event's. A chat's words stay in that chat, and a door's went to whoever wrote in.
+func toldItsPerson(r run.Run) bool {
+	return (r.Trigger == run.BySchedule || r.Trigger == run.ByEvent) && r.Requester.Kind != run.ByDoor && r.Requester.Kind != run.ByAgent &&
+		r.Requester.Kind != run.ByMember && r.Requester.Kind != run.ByManager
+}
+
+// lastTold is the last thing a run said, as its record keeps it: its Report, or its last message not written beside calls,
+// cut to DidSaid; "" where it said nothing.
+func lastTold(events []session.Event) string {
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		if e.Kind != session.Report && e.Kind != session.AgentMessage {
+			continue
+		}
+		var body agent.TextBody
+		if json.Unmarshal(e.Body, &body) != nil || body.BeforeCalls || body.Service {
+			continue
+		}
+		text := strings.TrimSpace(body.Text)
+		if text == "" {
+			continue
+		}
+		if r := []rune(text); len(r) > DidSaid {
+			text = string(r[:DidSaid]) + "…"
+		}
+		return text
+	}
+	return ""
 }
 
 func didLine(a act, whole bool) string {
