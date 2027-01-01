@@ -1508,7 +1508,20 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 	var asks []int
 	var failed []error
 	n, tooLarge, spent := 0, 0, 0
+	// A list whose items waited for room last time is read first, so what one list keeps bringing never holds another back.
+	order := make([]int, 0, len(s.Checks))
 	for i, c := range s.Checks {
+		if c.Behind {
+			order = append(order, i)
+		}
+	}
+	for i, c := range s.Checks {
+		if !c.Behind {
+			order = append(order, i)
+		}
+	}
+	for _, i := range order {
+		c := s.Checks[i]
 		result, err := sv.Probe(ctx, s.Tenant, s.Agent, c)
 		switch {
 		case errors.Is(err, ErrHalted):
@@ -1558,16 +1571,30 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		before = in[len(s.Input):]
 		n += got
 	}
+	// What the lists that handed nothing learned in their reads (a first check's cursor, a too-large item passed, a read
+	// that failed), worked out before any list is marked with this firing: kept on every way out where no run began, so a
+	// first check's cursor is never taken anew, and what came after it taken as old. The lists that handed items keep
+	// theirs until their run says how it went.
+	learned := quietKept(s.Checks, next, handed)
+	keepLearned := func() error {
+		if reflect.DeepEqual(learned, s.Checks) {
+			return nil
+		}
+		s.Checks = learned
+		return sv.Store.Put(ctx, s)
+	}
 	// A list whose read asks first is left for the run to look at, once an
 	// hour, or whenever its owner fires it by hand.
 	look := sv.byHand || s.firstOfHour(f.Due)
 	if n == 0 {
+		if err := keepLearned(); err != nil {
+			return err
+		}
 		switch {
 		case len(asks) > 0 && look:
 			for _, i := range asks {
 				sv.sayNotMade(ctx, s, s.Checks[i], ReasonAsksFirst)
 			}
-			s.Checks = quietKept(s.Checks, next, handed)
 			return sv.startUnlooked(ctx, s, f, now, asks)
 		case len(asks) > 0:
 			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredHourly})
@@ -1577,12 +1604,6 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 			return sv.checkFailed(ctx, s, f, now, failed[0])
 		case spent == len(s.Checks):
 			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredCountSpent})
-		}
-		if kept := quietKept(s.Checks, next, handed); !reflect.DeepEqual(kept, s.Checks) { // a first check takes its cursor; a too-large item is passed
-			s.Checks = kept
-			if err := sv.Store.Put(ctx, s); err != nil {
-				return err
-			}
 		}
 		outcome := FiredQuiet
 		if tooLarge > 0 {
@@ -1608,18 +1629,33 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		switch {
 		case errors.Is(err, ErrUnworked):
 			// Its run did nothing: the items go back, as each cursor stays.
+			if err := keepLearned(); err != nil {
+				return err
+			}
 			return sv.unworked(ctx, s, f, now)
 		case errors.Is(err, ErrRefused):
 			// No run: the items wait, as each cursor stays.
+			if err := keepLearned(); err != nil {
+				return err
+			}
 			return sv.refused(ctx, s, f, now)
 		case errors.As(err, &credits):
 			// No run: the items wait, as each cursor stays.
+			if err := keepLearned(); err != nil {
+				return err
+			}
 			return sv.waited(ctx, s, f, now, credits.Why)
 		case errors.Is(err, ErrSwitching):
 			// No run: the items wait for the new version, as each cursor stays.
+			if err := keepLearned(); err != nil {
+				return err
+			}
 			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredSwitching})
 		case errors.Is(err, ErrHalted):
 			// No run: the items wait for the halt's end, as each cursor stays.
+			if err := keepLearned(); err != nil {
+				return err
+			}
 			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredHalted})
 		case errors.Is(err, ErrUnfinished):
 			// Its run didn't finish them and changed nothing: each list's items go again, its cursor staying, until that

@@ -404,3 +404,83 @@ func TestAListThatCantBeReadIsCountedOnItsOwn(t *testing.T) {
 		t.Fatalf("read again, and still counted: %+v", s.Checks[1])
 	}
 }
+
+// A list's first check, which only takes its cursor, is kept though the run the other lists' items went to never began:
+// what comes after it is handed, never taken as old.
+func TestAFirstChecksCursorIsKeptWhenTheRunDoesntBegin(t *testing.T) {
+	for name, fail := range map[string]error{
+		"did nothing":         schedule.ErrUnworked,
+		"refused":             schedule.ErrRefused,
+		"waits for credits":   &schedule.CreditsError{Why: "credits_used_up"},
+		"a version switching": schedule.ErrSwitching,
+		"halted":              schedule.ErrHalted,
+	} {
+		l := &lists{fixture: newFixture(), reads: map[string]string{}, fails: map[string]error{}, made: map[string]int{}}
+		s := scheduletest.Schedule("t1", "inbox")
+		s.Cron = "*/15 * * * *"
+		s.Checks = []schedule.Check{
+			{Tool: "billing__list_cancellations", Items: "data", Cursor: "seq", First: schedule.FirstAll},
+			{Tool: "mail__list_messages", Items: "data", Cursor: "seq"},
+		}
+		if err := l.sv.Put(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		l.sv.Probe = func(_ context.Context, _, _ string, c schedule.Check) (string, error) { return l.reads[c.Tool], nil }
+		l.reads["billing__list_cancellations"] = `{"data":[{"id":"c1","seq":7}]}`
+		l.reads["mail__list_messages"] = `{"data":[{"id":"m1","seq":1}]}`
+		start := l.sv.Start
+		l.sv.Start = func(context.Context, schedule.Firing) error { return fail }
+		_ = l.fire(t, 0)
+		if got := l.stored(t); got.Checks[1].Last != "1" {
+			t.Errorf("%s: the mail's first cursor is lost: %+v", name, got.Checks[1])
+			continue
+		}
+		l.sv.Start = start
+		l.reads["mail__list_messages"] = `{"data":[{"id":"m1","seq":1},{"id":"m2","seq":2}]}`
+		if err := l.fire(t, 15); err != nil || len(l.started) != 1 || !strings.Contains(l.started[0].Input, `"id":"m2"`) {
+			t.Errorf("%s: what came after the first check isn't handed: %v, %+v", name, err, l.started)
+		}
+	}
+}
+
+// Off its hour, a firing whose list asks first starts nothing, and keeps what its other lists' first checks took.
+func TestAFirstChecksCursorIsKeptOffTheHour(t *testing.T) {
+	l := newLists(t)
+	l.fails["billing__list_cancellations"] = asksFirst()
+	l.reads["mail__list_messages"] = `{"data":[{"id":"m1","received":500}]}`
+	if err := l.fire(t, 15); err != nil || len(l.started) != 0 || l.outcome(15) != schedule.FiredHourly {
+		t.Fatalf("off the hour: %v, %d, %s", err, len(l.started), l.outcome(15))
+	}
+	if s := l.stored(t); s.Checks[1].Last != "500" {
+		t.Fatalf("the mail's first cursor isn't kept off the hour: %+v", s.Checks[1])
+	}
+}
+
+// A list whose items waited for room is read first at the next firing: a queue that fills each run in one list never
+// holds the answer in another back.
+func TestAListThatWaitedForRoomIsReadFirstNextTime(t *testing.T) {
+	l := newLists(t)
+	l.reads["billing__list_cancellations"] = `{"data":[{"id":"c0","created":1}]}`
+	l.reads["mail__list_messages"] = `{"data":[{"id":"m0","received":1}]}`
+	if err := l.fire(t, 0); err != nil {
+		t.Fatal(err)
+	}
+	var queue []string
+	for i := range 6 {
+		queue = append(queue, `{"id":"c`+itoa(i+1)+`","created":`+itoa(10+i)+`,"text":"`+strings.Repeat("x", 28000)+`"}`)
+	}
+	l.reads["billing__list_cancellations"] = `{"data":[` + strings.Join(queue, ",") + `]}`
+	l.reads["mail__list_messages"] = `{"data":[{"id":"m1","received":20,"text":"` + strings.Repeat("y", 6000) + `"}]}`
+	if err := l.fire(t, 15); err != nil || len(l.started) != 1 || strings.Contains(l.started[0].Input, `"id":"m1"`) {
+		t.Fatalf("the first run: %v, %d", err, len(l.started))
+	}
+	if s := l.stored(t); !s.Checks[1].Behind {
+		t.Fatalf("the answer waited for room and isn't marked: %+v", s.Checks[1])
+	}
+	if err := l.fire(t, 30); err != nil || len(l.started) != 2 || !strings.Contains(l.started[1].Input, `"id":"m1"`) {
+		t.Fatalf("the answer isn't in the next run: %v, %d", err, len(l.started))
+	}
+	if s := l.stored(t); s.Checks[1].Behind || s.Checks[1].Last != "20" {
+		t.Fatalf("after it was handed: %+v", s.Checks[1])
+	}
+}
