@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -26,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/schedule"
 	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/undrawn"
 )
@@ -430,8 +430,13 @@ type Look struct {
 	None      bool            `json:"none,omitempty"`
 }
 
-// MaxChecks is schedule.MaxChecks: the lists a new taf's schedule may read.
-const MaxChecks = 4
+// MaxChecks is the lists a new taf's schedule may read: the schedule's own bound.
+const MaxChecks = schedule.MaxChecks
+
+// read is c as the schedule reads it, so a card counts its lists as the schedule does (schedule.Check.Reads).
+func (c Check) read() schedule.Check {
+	return schedule.Check{Tool: c.Tool, Arguments: c.Arguments, Items: c.Items, Cursor: c.Cursor, ID: c.ID}
+}
 
 // lists is the lists t's schedule reads: Checks, or Check as a list of one, or none.
 func (t *Taf) lists() []Check {
@@ -499,28 +504,12 @@ func checkLists(t *Taf, tools []string) error {
 			return err
 		}
 		for _, o := range lists[:i] {
-			if o.Tool == lists[i].Tool && o.Items == lists[i].Items && o.Cursor == lists[i].Cursor && cmp.Or(o.ID, "id") == cmp.Or(lists[i].ID, "id") && sameArguments(o.Arguments, lists[i].Arguments) {
+			if o.read().Reads(lists[i].read()) {
 				return fmt.Errorf("taf.checks reads each list once")
 			}
 		}
 	}
 	return nil
-}
-
-// sameArguments says two reads' arguments are the same JSON value, however each is written, as the schedule compares
-// them (schedule.Check.Reads); none is the empty object.
-func sameArguments(a, b json.RawMessage) bool {
-	value := func(raw json.RawMessage) any {
-		if len(raw) == 0 {
-			return map[string]any{}
-		}
-		var v any
-		if json.Unmarshal(raw, &v) != nil {
-			return string(raw)
-		}
-		return v
-	}
-	return reflect.DeepEqual(value(a), value(b))
 }
 
 // checkCheck says what's wrong with a new taf's check, if anything; tools
