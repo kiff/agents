@@ -1702,6 +1702,11 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 				}
 			}
 		default:
+			// Not begun, for no reason named: the firing is held and tried again, and reads every list again from what's
+			// stored, so what the quiet lists learned is kept first.
+			if err := keepLearned(); err != nil {
+				return err
+			}
 			return notBegunError{err}
 		}
 	} else {

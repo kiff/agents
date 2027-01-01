@@ -414,6 +414,7 @@ func TestAFirstChecksCursorIsKeptWhenTheRunDoesntBegin(t *testing.T) {
 		"waits for credits":   &schedule.CreditsError{Why: "credits_used_up"},
 		"a version switching": schedule.ErrSwitching,
 		"halted":              schedule.ErrHalted,
+		"for no reason named": errors.New("the worker stopped before the run began"),
 	} {
 		l := &lists{fixture: newFixture(), reads: map[string]string{}, fails: map[string]error{}, made: map[string]int{}}
 		s := scheduletest.Schedule("t1", "inbox")
