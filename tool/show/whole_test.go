@@ -183,12 +183,13 @@ func TestANewTafsCardCarriesEachListItReads(t *testing.T) {
 		rest string
 		not  string
 	}{
-		"two lists":                   {`"tools":["billing_list","mail_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, ""},
-		"one, as a list":              {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `]}`, ""},
-		"both ways at once":           {`"tools":["billing_list","mail_list"],` + tafWith + `"check":` + list("billing_list") + `,"checks":[` + list("mail_list") + `]}`, "never both"},
-		"the same list twice":         {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("billing_list") + `]}`, "each list once"},
-		"five lists":                  {`"tools":["a","b","c","d","e"],` + tafWith + `"checks":[` + list("a") + `,` + list("b") + `,` + list("c") + `,` + list("d") + `,` + list("e") + `]}`, "at most 4 lists"},
-		"a list its tools don't hold": {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, "mail_list"},
+		"two lists":                              {`"tools":["billing_list","mail_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, ""},
+		"one, as a list":                         {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `]}`, ""},
+		"both ways at once":                      {`"tools":["billing_list","mail_list"],` + tafWith + `"check":` + list("billing_list") + `,"checks":[` + list("mail_list") + `]}`, "never both"},
+		"the same list twice":                    {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("billing_list") + `]}`, "each list once"},
+		"the same list twice, written otherwise": {`"tools":["billing_list"],` + tafWith + `"checks":[{"tool":"billing_list","arguments":{"a":1,"b":2},"items":"data","cursor":"created"},{"tool":"billing_list","arguments":{"b":2, "a":1},"items":"data","cursor":"created"}]}`, "each list once"},
+		"five lists":                             {`"tools":["a","b","c","d","e"],` + tafWith + `"checks":[` + list("a") + `,` + list("b") + `,` + list("c") + `,` + list("d") + `,` + list("e") + `]}`, "at most 4 lists"},
+		"a list its tools don't hold":            {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, "mail_list"},
 	} {
 		ctx := tool.WithEarlier(t.Context(), func(string) []string {
 			return []string{`{"id":"drf_1","agent_id":"keeper-k3f9","status":"draft","holds":[{"action":"billing_list","each_call":"runs"},{"action":"mail_list","each_call":"runs"},{"action":"a","each_call":"runs"},{"action":"b","each_call":"runs"},{"action":"c","each_call":"runs"},{"action":"d","each_call":"runs"},{"action":"e","each_call":"runs"}]}`}

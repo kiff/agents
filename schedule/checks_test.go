@@ -475,13 +475,92 @@ func TestAListThatWaitedForRoomIsReadFirstNextTime(t *testing.T) {
 	if err := l.fire(t, 15); err != nil || len(l.started) != 1 || strings.Contains(l.started[0].Input, `"id":"m1"`) {
 		t.Fatalf("the first run: %v, %d", err, len(l.started))
 	}
-	if s := l.stored(t); !s.Checks[1].Behind {
+	if s := l.stored(t); s.Checks[1].Behind != 1 {
 		t.Fatalf("the answer waited for room and isn't marked: %+v", s.Checks[1])
 	}
 	if err := l.fire(t, 30); err != nil || len(l.started) != 2 || !strings.Contains(l.started[1].Input, `"id":"m1"`) {
 		t.Fatalf("the answer isn't in the next run: %v, %d", err, len(l.started))
 	}
-	if s := l.stored(t); s.Checks[1].Behind || s.Checks[1].Last != "20" {
+	if s := l.stored(t); s.Checks[1].Behind != 0 || s.Checks[1].Last != "20" {
 		t.Fatalf("after it was handed: %+v", s.Checks[1])
 	}
+}
+
+// A read that meets a halt, a switch, or no answer from KIFF ends the firing during the reads: what the lists read before
+// it learned, a first cursor among it, is kept.
+func TestAFirstChecksCursorIsKeptWhenALaterReadEndsTheFiring(t *testing.T) {
+	for name, fail := range map[string]error{
+		"halted":              schedule.ErrHalted,
+		"a version switching": schedule.ErrSwitching,
+		"no answer from KIFF": schedule.ErrUnanswered,
+	} {
+		l := &lists{fixture: newFixture(), reads: map[string]string{}, fails: map[string]error{}, made: map[string]int{}}
+		s := scheduletest.Schedule("t1", "inbox")
+		s.Cron = "*/15 * * * *"
+		s.Checks = []schedule.Check{
+			{Tool: "mail__list_messages", Items: "data", Cursor: "seq"},
+			{Tool: "billing__list_cancellations", Items: "data", Cursor: "seq"},
+		}
+		if err := l.sv.Put(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		l.sv.Probe = func(_ context.Context, _, _ string, c schedule.Check) (string, error) {
+			if err := l.fails[c.Tool]; err != nil {
+				return "", err
+			}
+			return l.reads[c.Tool], nil
+		}
+		l.reads["mail__list_messages"] = `{"data":[{"id":"m1","seq":1}]}`
+		l.fails["billing__list_cancellations"] = fail
+		_ = l.fire(t, 0)
+		if got := l.stored(t); got.Checks[0].Last != "1" {
+			t.Errorf("%s: the mail's first cursor is lost: %+v", name, got.Checks[0])
+			continue
+		}
+		delete(l.fails, "billing__list_cancellations")
+		l.reads["billing__list_cancellations"] = `{"data":[{"id":"c1","seq":7}]}`
+		_ = l.fire(t, 15) // the billing list's own first check
+		l.reads["mail__list_messages"] = `{"data":[{"id":"m1","seq":1},{"id":"m2","seq":2}]}`
+		if err := l.fire(t, 30); err != nil || len(l.started) != 1 || !strings.Contains(l.started[0].Input, `"id":"m2"`) {
+			t.Errorf("%s: what came after the first check isn't handed: %v, %+v", name, err, l.started)
+		}
+	}
+}
+
+// With two lists that each fill a run at every firing, a third with one small item is handed within a few firings: the
+// list that waited the most firings in a row is read first.
+func TestAListIsNeverHeldBackByTwoThatAreAlwaysFull(t *testing.T) {
+	l := &lists{fixture: newFixture(), reads: map[string]string{}, fails: map[string]error{}, made: map[string]int{}}
+	s := scheduletest.Schedule("t1", "inbox")
+	s.Cron = "*/15 * * * *"
+	s.Checks = []schedule.Check{
+		{Tool: "a__list", Items: "data", Cursor: "seq", First: schedule.FirstAll},
+		{Tool: "b__list", Items: "data", Cursor: "seq", First: schedule.FirstAll},
+		{Tool: "c__list", Items: "data", Cursor: "seq", First: schedule.FirstAll},
+	}
+	if err := l.sv.Put(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	queue := func(name string) string {
+		var items []string
+		for i := range 40 {
+			items = append(items, `{"id":"`+name+itoa(i)+`","seq":`+itoa(i+1)+`,"text":"`+strings.Repeat("x", 28000)+`"}`)
+		}
+		return `{"data":[` + strings.Join(items, ",") + `]}`
+	}
+	l.reads["a__list"], l.reads["b__list"] = queue("a"), queue("b")
+	l.reads["c__list"] = `{"data":[{"id":"answer","seq":1,"text":"` + strings.Repeat("y", 6000) + `"}]}`
+	l.sv.Probe = func(_ context.Context, _, _ string, c schedule.Check) (string, error) { return l.reads[c.Tool], nil }
+	for m := 0; m < 12*15; m += 15 {
+		if err := l.fire(t, m); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(l.started); n > 0 && strings.Contains(l.started[n-1].Input, `"id":"answer"`) {
+			if n > 3 {
+				t.Fatalf("the answer waited %d runs", n)
+			}
+			return
+		}
+	}
+	t.Fatalf("the answer was never handed, in %d runs", len(l.started))
 }

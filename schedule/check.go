@@ -72,10 +72,10 @@ type Check struct {
 	// cursor moves past them all the same, and Tries stays there, to say
 	// so, until the check hands a run items again.
 	Tries int `json:"tries,omitempty"`
-	// Behind is set, by the service, when this list's last read handed nothing and left items that a run of their own could
-	// take, for want of the room the lists before it took: the next firing reads it first, so a long queue in one list never holds another
+	// Behind counts, kept by the service, the firings in a row whose read of this list handed nothing and left items a run
+	// of their own could take, for want of the room the lists before it took: the next firing reads the one with most first, so a long queue in one list never holds another
 	// back for good.
-	Behind bool `json:"behind,omitempty"`
+	Behind int `json:"behind,omitempty"`
 	// Unread counts the firings in a row whose read of this list failed while another list of the schedule could be read,
 	// and UnreadWhy is the last one's reason, kept by the service: a list that can't be read is seen by whoever reads the
 	// schedule, though the others keep it from failing. Unset once this list is read again.
@@ -132,7 +132,7 @@ func sameJSON(a, b json.RawMessage) bool {
 // caller's.
 func (c Check) Fresh() Check {
 	c.Last, c.Since, c.Due, c.Unlooked, c.Partial, c.Tries, c.Handed = "", time.Time{}, time.Time{}, time.Time{}, nil, 0, nil
-	c.Unread, c.UnreadWhy, c.Behind = 0, "", false
+	c.Unread, c.UnreadWhy, c.Behind = 0, "", 0
 	return c
 }
 
@@ -408,7 +408,12 @@ func (c Check) batchAfter(input, before, result, tool string) (runInput string, 
 	b.WriteString(section)
 	left := false // items a run of their own could take, left for want of room
 	// Behind only where it handed none of them: a list that took some of the room isn't held back.
-	defer func() { next.Behind = left && n == 0 }()
+	defer func() {
+		next.Behind = 0
+		if left && n == 0 {
+			next.Behind = c.Behind + 1
+		}
+	}()
 	for i := 0; i < len(fresh); {
 		j := i
 		for j < len(fresh) && fresh[j].cur == fresh[i].cur {

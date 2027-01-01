@@ -1508,30 +1508,46 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 	var asks []int
 	var failed []error
 	n, tooLarge, spent := 0, 0, 0
-	// A list whose items waited for room last time is read first, so what one list keeps bringing never holds another back.
-	order := make([]int, 0, len(s.Checks))
-	for i, c := range s.Checks {
-		if c.Behind {
-			order = append(order, i)
+	// What the lists that handed nothing learned in their reads so far (a first check's cursor, a too-large item passed, a
+	// read that failed), worked out when it's kept, before any list is marked with this firing: kept on every way out where
+	// no run began, during the reads too, so a first check's cursor is never taken anew, and what came after it taken as
+	// old. The lists that handed items keep theirs until their run says how it went.
+	keepLearned := func() error {
+		learned := quietKept(s.Checks, next, handed)
+		if reflect.DeepEqual(learned, s.Checks) {
+			return nil
 		}
+		s.Checks = learned
+		return sv.Store.Put(ctx, s)
 	}
-	for i, c := range s.Checks {
-		if !c.Behind {
-			order = append(order, i)
-		}
+	// The list whose items waited for room the most firings in a row is read first, so what some lists keep bringing
+	// never holds another back.
+	order := make([]int, len(s.Checks))
+	for i := range order {
+		order[i] = i
 	}
+	slices.SortStableFunc(order, func(a, b int) int { return s.Checks[b].Behind - s.Checks[a].Behind })
 	for _, i := range order {
 		c := s.Checks[i]
 		result, err := sv.Probe(ctx, s.Tenant, s.Agent, c)
 		switch {
 		case errors.Is(err, ErrHalted):
-			// Nothing read, nothing runs: each cursor stays where it was.
+			// Nothing more read, nothing runs: each cursor stays where it was, but for what the lists read before learned.
+			if err := keepLearned(); err != nil {
+				return err
+			}
 			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredHalted})
 		case errors.Is(err, ErrSwitching):
+			if err := keepLearned(); err != nil {
+				return err
+			}
 			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredSwitching})
 		case errors.Is(err, ErrUnanswered):
 			// Nobody read the app: no fault of the check's, so it isn't
-			// counted toward failing.
+			// counted toward failing. The firing is held and tried again.
+			if err := keepLearned(); err != nil {
+				return err
+			}
 			return notBegunError{err}
 		case err != nil && reasonOf(err) == ReasonCountSpent:
 			sv.sayNotMade(ctx, s, c, ReasonCountSpent)
@@ -1571,18 +1587,6 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		before = in[len(s.Input):]
 		n += got
 	}
-	// What the lists that handed nothing learned in their reads (a first check's cursor, a too-large item passed, a read
-	// that failed), worked out before any list is marked with this firing: kept on every way out where no run began, so a
-	// first check's cursor is never taken anew, and what came after it taken as old. The lists that handed items keep
-	// theirs until their run says how it went.
-	learned := quietKept(s.Checks, next, handed)
-	keepLearned := func() error {
-		if reflect.DeepEqual(learned, s.Checks) {
-			return nil
-		}
-		s.Checks = learned
-		return sv.Store.Put(ctx, s)
-	}
 	// A list whose read asks first is left for the run to look at, once an
 	// hour, or whenever its owner fires it by hand.
 	look := sv.byHand || s.firstOfHour(f.Due)
@@ -1617,11 +1621,19 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		// starts the same run, with the same input.
 		for _, i := range asks {
 			sv.sayNotMade(ctx, s, s.Checks[i], ReasonAsksFirst)
-			next[i].Unlooked = f.Due
 			input += fmt.Sprintf(unlookedListNote, s.Checks[i].Tool)
 		}
 	}
 	f.Input = input
+	// The lists left for the run are marked with this firing where its outcome is stored, never before, nor where no run
+	// began.
+	markLeft := func() {
+		if look {
+			for _, i := range asks {
+				next[i].Unlooked = f.Due
+			}
+		}
+	}
 	unfinished := false
 	var credits *CreditsError
 	err := sv.Start(ctx, f)
@@ -1679,6 +1691,7 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 						next[i].Due = f.Due
 					}
 				}
+				markLeft()
 				s.Checks, s.Waited = next, nil
 				if err := sv.Store.Put(ctx, s); err != nil {
 					return err
@@ -1721,6 +1734,7 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 			next[i].Due = f.Due
 		}
 	}
+	markLeft()
 	s.Checks = next
 	if unfinished {
 		s.Waited = nil
