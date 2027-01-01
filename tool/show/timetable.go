@@ -120,11 +120,11 @@ func readsBack(c Component) string {
 	gets := ""
 	switch {
 	case once != "":
-	case t.Check != nil && c.Type == "result":
+	case t.checked() && c.Type == "result":
 		gets = "; its first run is as its approval said, and each run after gets only what's new since the last"
-	case t.Check != nil && c.AtSetup != nil && c.AtSetup.Runs:
+	case t.checked() && c.AtSetup != nil && c.AtSetup.Runs:
 		gets = "; its first run, as soon as it's set up, gets everything its read lists then, and each run after only what's new since the last"
-	case t.Check != nil:
+	case t.checked():
 		gets = "; each run gets only what's new since the owner's yes, and nothing older"
 	case t.timed():
 		gets = "; each run reads everything that's there and is told nothing of what's new, so it can't keep to only what's new: that takes a check"

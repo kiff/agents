@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/schedule"
 	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/tool/show"
 )
@@ -168,5 +169,39 @@ func TestAWholeApprovalIsAnsweredByItsOwnerOrWithWhatCameOfIt(t *testing.T) {
 	result := show.Component{Type: "result", Taf: whole.Taf}
 	if _, err := show.Answer(result, json.RawMessage(`{"taf_id":"taf_9","by_colleague":true}`)); err == nil {
 		t.Error("a result with no approval's yes behind it was said to be on a colleague's")
+	}
+}
+
+// A new taf's card carries every list its schedule reads, on its one yes: the work it watches and where the answers come.
+func TestANewTafsCardCarriesEachListItReads(t *testing.T) {
+	if show.MaxChecks != schedule.MaxChecks {
+		t.Fatalf("show reads at most %d lists and the schedule %d", show.MaxChecks, schedule.MaxChecks)
+	}
+	const tafWith = `"taf":{"name":"Keeper","kickoff":"Keep each customer who cancels.",`
+	list := func(tool string) string { return `{"tool":"` + tool + `","items":"data","cursor":"created"}` }
+	for name, c := range map[string]struct {
+		rest string
+		not  string
+	}{
+		"two lists":                   {`"tools":["billing_list","mail_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, ""},
+		"one, as a list":              {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `]}`, ""},
+		"both ways at once":           {`"tools":["billing_list","mail_list"],` + tafWith + `"check":` + list("billing_list") + `,"checks":[` + list("mail_list") + `]}`, "never both"},
+		"the same list twice":         {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("billing_list") + `]}`, "each list once"},
+		"five lists":                  {`"tools":["a","b","c","d","e"],` + tafWith + `"checks":[` + list("a") + `,` + list("b") + `,` + list("c") + `,` + list("d") + `,` + list("e") + `]}`, "at most 4 lists"},
+		"a list its tools don't hold": {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, "mail_list"},
+	} {
+		ctx := tool.WithEarlier(t.Context(), func(string) []string {
+			return []string{`{"id":"drf_1","agent_id":"keeper-k3f9","status":"draft","holds":[{"action":"billing_list","each_call":"runs"},{"action":"mail_list","each_call":"runs"},{"action":"a","each_call":"runs"},{"action":"b","each_call":"runs"},{"action":"c","each_call":"runs"},{"action":"d","each_call":"runs"},{"action":"e","each_call":"runs"}]}`}
+		})
+		r, err := show.New().Call(ctx, json.RawMessage(wholeCard("a1", nine+c.rest)))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if c.not == "" && (r.IsError || !r.Waits()) {
+			t.Errorf("%s: %+v; want it shown", name, r)
+		}
+		if c.not != "" && (!r.IsError || !strings.Contains(r.Text, c.not)) {
+			t.Errorf("%s: %+v; want a refusal that says %q", name, r.Text, c.not)
+		}
 	}
 }
