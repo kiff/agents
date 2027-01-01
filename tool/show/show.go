@@ -449,6 +449,22 @@ func (t *Taf) lists() []Check {
 	return nil
 }
 
+// listsField is the field t's lists were sent in, taf.checks or taf.check, for a refusal to name what the card has.
+func (t *Taf) listsField() string {
+	if len(t.Checks) > 0 {
+		return "taf.checks"
+	}
+	return "taf.check"
+}
+
+// listField is where in t the list at i was sent: taf.check, or its entry in taf.checks.
+func (t *Taf) listField(i int) string {
+	if len(t.Checks) > 0 {
+		return fmt.Sprintf("taf.checks[%d]", i)
+	}
+	return "taf.check"
+}
+
 // checked says t's schedule reads a list first.
 func (t *Taf) checked() bool { return t.Check != nil || len(t.Checks) > 0 }
 
@@ -460,7 +476,7 @@ func checkLook(t *Taf, tools []string) error {
 	case l == nil:
 		return nil
 	case t.checked():
-		return fmt.Errorf("taf.look is for a taf with no taf.check: a taf's check is its first look, so leave taf.look out")
+		return fmt.Errorf("taf.look is for a taf with no %s: a taf's check is its first look, so leave taf.look out", t.listsField())
 	case l.None && (l.Tool != "" || len(l.Arguments) > 0):
 		return fmt.Errorf("taf.look is {tool, arguments} or {none: true}, not both")
 	case l.None:
@@ -500,7 +516,7 @@ func checkLists(t *Taf, tools []string) error {
 	}
 	lists := t.lists()
 	for i := range lists {
-		if err := checkCheck(&lists[i], tools); err != nil {
+		if err := checkCheck(t.listField(i), &lists[i], tools); err != nil {
 			return err
 		}
 		for _, o := range lists[:i] {
@@ -514,21 +530,21 @@ func checkLists(t *Taf, tools []string) error {
 
 // checkCheck says what's wrong with a new taf's check, if anything; tools
 // are the result's, which the check's read is one of when it names any.
-func checkCheck(c *Check, tools []string) error {
+func checkCheck(at string, c *Check, tools []string) error {
 	field := func(name, v string, required bool) error {
 		if v == "" && !required {
 			return nil
 		}
 		if v == "" || len(v) > MaxDisclose.Length || slices.Contains(strings.Split(v, "."), "") || strings.ContainsFunc(v, unicode.IsSpace) {
-			return fmt.Errorf("taf.check.%s is a field of the read's result, a dotted path such as data or created", name)
+			return fmt.Errorf("%s.%s is a field of the read's result, a dotted path such as data or created", at, name)
 		}
 		return nil
 	}
 	switch {
 	case c.Tool == "" || len(c.Tool) > MaxDisclose.Length:
-		return fmt.Errorf("taf.check.tool is the read that lists the taf's work, as KIFF names it")
+		return fmt.Errorf("%s.tool is the read that lists the taf's work, as KIFF names it", at)
 	case len(tools) > 0 && !slices.Contains(tools, c.Tool):
-		return fmt.Errorf("taf.check.tool %s isn't among the result's tools: name the read that lists the taf's work, as tools names it", c.Tool)
+		return fmt.Errorf("%s.tool %s isn't among the result's tools: name the read that lists the taf's work, as tools names it", at, c.Tool)
 	}
 	if err := field("items", c.Items, false); err != nil {
 		return err
@@ -539,7 +555,7 @@ func checkCheck(c *Check, tools []string) error {
 	if err := field("id", c.ID, false); err != nil {
 		return err
 	}
-	return readArguments("taf.check", c.Arguments)
+	return readArguments(at, c.Arguments)
 }
 
 // writesFor says what's wrong with a result's taf.writes_for, if anything:
@@ -635,7 +651,8 @@ func startsAsApproved(c Component) error {
 	case c.AtSetup != nil && c.AtSetup.Runs && worksOn(c.AtSetup.On) == "":
 		return fmt.Errorf("at_setup.on is what that first run works on, in the owner's language, one line of at most %d characters, such as this week's orders, with no emoji or other mark that a card can't draw: the owner reads it before they sign", MaxAtSetupOn)
 	case (c.Type == "result" || c.Type == "approval") && c.Taf != nil && slices.ContainsFunc(c.Taf.lists(), func(k Check) bool { return k.First != "" }):
-		return fmt.Errorf("leave taf.check.first out: whether a new taf works on what's there already is at_setup's, on the approval its owner signed")
+		i := slices.IndexFunc(c.Taf.lists(), func(k Check) bool { return k.First != "" })
+		return fmt.Errorf("leave %s.first out: whether a new taf works on what's there already is at_setup's, on the approval its owner signed", c.Taf.listField(i))
 	}
 	return nil
 }
@@ -1526,7 +1543,7 @@ func (c Component) check() error {
 			}
 			switch {
 			case c.Taf.Once != "" && (c.Taf.Cron != "" || c.Taf.Unscheduled || c.Taf.timed() || c.Taf.checked()):
-				return fmt.Errorf("taf.once is a job for one date by itself: leave taf.cron, taf.timed, taf.check and taf.unscheduled out, or leave taf.once out for a job that comes back")
+				return fmt.Errorf("taf.once is a job for one date by itself: leave taf.cron, taf.timed, %s and taf.unscheduled out, or leave taf.once out for a job that comes back", c.Taf.listsField())
 			case c.Taf.Once != "":
 				if !onceAt(c.Taf.Once) {
 					return fmt.Errorf("taf.once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the person's own time")
@@ -1534,7 +1551,7 @@ func (c Component) check() error {
 			case c.Taf.timed() && c.Taf.Unscheduled:
 				return fmt.Errorf("taf.timed is for a taf on a schedule; an unscheduled one works from its chat")
 			case c.Taf.timed() && c.Taf.checked():
-				return fmt.Errorf("taf.timed is for a job with no work list to check: leave taf.check out, or taf.timed")
+				return fmt.Errorf("taf.timed is for a job with no work list to check: leave %s out, or taf.timed", c.Taf.listsField())
 			case c.Taf.timed() && !hourlyCron.MatchString(c.Taf.Cron):
 				// Each firing of a timed taf wakes the AI: never more often than hourly.
 				return fmt.Errorf("a timed taf runs at most hourly: taf.cron's minute is one number, such as \"0 9 * * 1-5\"")
@@ -1543,7 +1560,7 @@ func (c Component) check() error {
 			case !c.Taf.Unscheduled && !cronPattern.MatchString(c.Taf.Cron):
 				return fmt.Errorf("taf.cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\", taf.once for a job on one date, or set taf.unscheduled")
 			case c.Taf.Unscheduled && c.Taf.checked():
-				return fmt.Errorf("taf.check is for a taf on a schedule; an unscheduled one works from its chat")
+				return fmt.Errorf("%s is for a taf on a schedule; an unscheduled one works from its chat", c.Taf.listsField())
 			case !c.Taf.Unscheduled && !c.Taf.timed() && !c.Taf.checked():
 				// Every schedule checks first, so a firing with nothing to do
 				// wakes no AI and costs nothing.
@@ -1588,7 +1605,7 @@ func (c Component) check() error {
 				return fmt.Errorf("taf.look is for a new taf: an improvement is tried by its owner")
 			}
 			if c.Taf.checked() {
-				return fmt.Errorf("taf.check is for a new taf: an improvement keeps its schedule, and the dial changes its check")
+				return fmt.Errorf("%s is for a new taf: an improvement keeps its schedule, and the dial changes its check", c.Taf.listsField())
 			}
 			if err := checkSources(c.Taf.Sources); err != nil {
 				return err

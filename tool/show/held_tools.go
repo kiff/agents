@@ -61,8 +61,8 @@ func namesItsOwn(ctx context.Context, c Component) error {
 		return nil
 	}
 	if len(held) == 0 {
-		return fmt.Errorf("%s %s names %s, and draft %s has no Card, so this taf has no tool: leave tools, taf.look and taf.check out", said, c.ID, strings.Join(not, ", "), c.Taf.Draft)
+		return fmt.Errorf("%s %s names %s, and draft %s has no Card, so this taf has no tool: leave tools, taf.look and %s out", said, c.ID, strings.Join(not, ", "), c.Taf.Draft, c.Taf.listsField())
 	}
 	return fmt.Errorf("%s %s names %s, which the Cards of draft %s don't hold. The taf's tools, as KIFF names them, are %s. "+
-		"Show it again with those names, in tools and in taf.look or taf.check", said, c.ID, strings.Join(not, ", "), c.Taf.Draft, strings.Join(held, ", "))
+		"Show it again with those names, in tools and in taf.look or %s", said, c.ID, strings.Join(not, ", "), c.Taf.Draft, strings.Join(held, ", "), c.Taf.listsField())
 }
