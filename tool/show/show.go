@@ -484,7 +484,8 @@ func readArguments(field string, raw json.RawMessage) error {
 const MaxCheckArguments = 2048
 
 // checkLists says what's wrong with the lists a new taf's schedule reads, if anything: each is held as one check is, at
-// most MaxChecks, each read once, and Check or Checks, never both.
+// most MaxChecks, each read once (as the schedule counts a read: its tool, items, cursor, id and arguments), and Check or
+// Checks, never both.
 func checkLists(t *Taf, tools []string) error {
 	switch {
 	case t.Check != nil && len(t.Checks) > 0:
@@ -498,7 +499,7 @@ func checkLists(t *Taf, tools []string) error {
 			return err
 		}
 		for _, o := range lists[:i] {
-			if o.Tool == lists[i].Tool && o.Items == lists[i].Items && o.Cursor == lists[i].Cursor && sameArguments(o.Arguments, lists[i].Arguments) {
+			if o.Tool == lists[i].Tool && o.Items == lists[i].Items && o.Cursor == lists[i].Cursor && cmp.Or(o.ID, "id") == cmp.Or(lists[i].ID, "id") && sameArguments(o.Arguments, lists[i].Arguments) {
 				return fmt.Errorf("taf.checks reads each list once")
 			}
 		}

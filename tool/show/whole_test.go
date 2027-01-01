@@ -188,6 +188,8 @@ func TestANewTafsCardCarriesEachListItReads(t *testing.T) {
 		"both ways at once":                      {`"tools":["billing_list","mail_list"],` + tafWith + `"check":` + list("billing_list") + `,"checks":[` + list("mail_list") + `]}`, "never both"},
 		"the same list twice":                    {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("billing_list") + `]}`, "each list once"},
 		"the same list twice, written otherwise": {`"tools":["billing_list"],` + tafWith + `"checks":[{"tool":"billing_list","arguments":{"a":1,"b":2},"items":"data","cursor":"created"},{"tool":"billing_list","arguments":{"b":2, "a":1},"items":"data","cursor":"created"}]}`, "each list once"},
+		"the same read, named by its id":         {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,{"tool":"billing_list","items":"data","cursor":"created","id":"id"}]}`, "each list once"},
+		"one read, two ids":                      {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,{"tool":"billing_list","items":"data","cursor":"created","id":"number"}]}`, ""},
 		"five lists":                             {`"tools":["a","b","c","d","e"],` + tafWith + `"checks":[` + list("a") + `,` + list("b") + `,` + list("c") + `,` + list("d") + `,` + list("e") + `]}`, "at most 4 lists"},
 		"a list its tools don't hold":            {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, "mail_list"},
 	} {
