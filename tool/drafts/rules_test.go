@@ -172,6 +172,16 @@ func TestRulesInForceAlreadyAreTheYesStanding(t *testing.T) {
 	if strings.Contains(r.Text, "409") || strings.Contains(strings.ToLower(r.Text), "refus") {
 		t.Errorf("it reads as a refusal: %s", r.Text)
 	}
+	for _, claim := range []string{"was made", "is made", "is set up", "works"} {
+		if strings.Contains(r.Text, claim) {
+			t.Errorf("it says of the taf %q, which only the approval's answer knows: %s", claim, r.Text)
+		}
+	}
+	// Rules that differ from those in force are a draft of their own, for a yes of their own, and never the yes standing.
+	tl, _ = kiffSays(t, stripe, 201, taken)
+	if r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice)); err != nil || r.IsError || strings.Contains(r.Text, "stands") {
+		t.Fatalf("a new draft is told as the yes standing: %+v %v", r, err)
+	}
 	tl, _ = kiffSays(t, stripe, 409, `{"error":"card_not_a_rule","message":"these rules are the ones already in force"}`)
 	r, err = tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
 	if err != nil || !r.IsError || strings.Join(r.Refused, " ") != "kiff_409 card_not_a_rule" || strings.Contains(r.Text, "stands") {
