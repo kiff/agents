@@ -106,6 +106,13 @@ func TestAPersonsLineAnswersTheQuestionATimetableRunPutToThem(t *testing.T) {
 	notWaiting("a held call", code, body)
 	untouched("a held call", h)
 
+	// A card that isn't the taf's question (one the person signs or picks from) takes no words either.
+	sign := run.Requirement{CallID: "c1", Tool: "show", Input: json.RawMessage(confirmCard), Kind: run.KindCard, Expires: now.Add(run.CardWait)}
+	k := f.timetableAsks("payouts", "s-sign", run.BySchedule, run.Requester{}, []run.Requirement{sign, held})
+	code, body = line("payouts", "s-sign", "c1", true, nil)
+	notWaiting("a card that isn't a question", code, body)
+	untouched("a card that isn't a question", k)
+
 	// A door's run answered whoever wrote in: no line of the person's answers it.
 	d := f.timetableAsks("payouts", "s-door", run.BySchedule, run.Requester{Kind: run.ByDoor, ID: "door-1"}, []run.Requirement{question("s1")})
 	code, body = line("payouts", "s-door", "s1", true, nil)
