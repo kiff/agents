@@ -435,20 +435,3 @@ func TestEachCallSaysWhatRunsByItself(t *testing.T) {
 		}
 	}
 }
-
-// A card's checks is taken and not yet told of: what makes a taf from a card reads one check until its own half is live,
-// so no word the agent reads of this tool, its description, its schema or Coach's own words, names checks.
-func TestNoWordOfShowTellsOfChecksYet(t *testing.T) {
-	said := map[string]string{"coach's description": coachSpec().Description, "coach's schema": string(coachSpec().InputSchema)}
-	spec := New().Spec()
-	said["the description"], said["the schema"] = spec.Description, string(spec.InputSchema)
-	for name, w := range baseWords {
-		said["the words for "+name] = w
-	}
-	for where, w := range said {
-		if strings.Contains(w, "checks") {
-			i := strings.Index(w, "checks")
-			t.Errorf("%s tells of checks: %q", where, w[max(0, i-60):min(len(w), i+40)])
-		}
-	}
-}

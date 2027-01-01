@@ -233,8 +233,7 @@ type Taf struct {
 	Check *Check `json:"check,omitempty"`
 	// Checks is Check for a new taf that reads more than one list, such as the work it watches and where the answers to
 	// it come: each list as Check is, at most MaxChecks, one run for what's new in any (schedule.Checks). Check or
-	// Checks, never both: Check is a list of one. Taken, and not yet in what the agent is told of this tool: its words
-	// come once what makes a taf from a card reads it too.
+	// Checks, never both: Check is a list of one.
 	Checks []Check `json:"checks,omitempty"`
 	// Look is the read a new taf with no Check makes once when it's set up,
 	// inside its signed Card and without the model, so its owner hears
@@ -978,7 +977,7 @@ func coachSpec() model.ToolSpec {
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: a change that waits for its owner, by the version that a tafs tool's answer names for this card, which the app draws from tafs cloud's words, with the yes that installs it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
-			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, once, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times whose runs read everything that's there, once for a job on one date, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
+			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check (or checks, for a job that reads more than one list), cron and timed, once, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check (or checks, for more than one list), cron with timed for a job at set times whose runs read everything that's there, once for a job on one date, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
 			"to improve a taf instead, result {taf:{agent, name, job, improves, note, notes?, draft?, summary?}, text, tools}: improves is the taf's tafs id, note what changed, notes its full new instructions from the owner (omit to keep them), " +
 			"and draft the KIFF draft revising its Cards, which the owner confirms only when they switch to the new version, never in this chat. " +
 			"A result waits while the taf or its version is made for the owner; what came of it is the call's result: {taf_id} (set up; with check, set up but its first check couldn't read its work: say so and what to fix, never that it's working), {version} (the new version) or {failed} (why not): then say why, and hand over again once it's fixed. " +
@@ -1058,6 +1057,8 @@ func coachSpec() model.ToolSpec {
 			`"properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input"},` +
 			`"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},` +
 			`"id":{"type":"string","description":"the field naming an item; id when empty"}},"required":["tool","cursor"]},` +
+			`"checks":{"type":"array","maxItems":4,"description":"in place of check, a new taf whose job reads more than one list, such as the work it watches and where the answers to it come: each list as check is, one run for what's new in any",` +
+			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input"},"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},"id":{"type":"string","description":"the field naming an item; id when empty"}},"required":["tool","cursor"]}},` +
 			`"look":{"type":"object","description":"a new taf with tools and no check: the read its job begins with, made once when it's set up, so its owner hears whether its app answers before they rely on it. Pick one that answers whatever is there today (an empty list is a good answer), never one that needs an id nobody has yet",` +
 			`"properties":{"tool":{"type":"string","description":"the read, one of tools"},"arguments":{"type":"object","description":"its input, as small as answers it"},"none":{"type":"boolean","description":"true, alone, when none of its tools reads"}}},` +
 			`"sources":{"type":"array","description":"a new taf: each form, sheet, folder or board its job names, with the id its connection gives it, found by name in the connection's list or asked of the owner; never a placeholder for the id",` +
@@ -1556,7 +1557,7 @@ func (c Component) check() error {
 			case !c.Taf.Unscheduled && !c.Taf.timed() && !c.Taf.checked():
 				// Every schedule checks first, so a firing with nothing to do
 				// wakes no AI and costs nothing.
-				return fmt.Errorf("a taf on a schedule checks its work first: add taf.check, the read that lists its open work (tool, items, cursor), so each run gets only what's new since the owner's yes; or, for a job at set times with nothing to work through, set taf.timed, whose runs read everything that's there and are told nothing of what's new")
+				return fmt.Errorf("a taf on a schedule checks its work first: add taf.check, the read that lists its open work (tool, items, cursor), or taf.checks for a job that reads more than one list, so each run gets only what's new since the owner's yes; or, for a job at set times with nothing to work through, set taf.timed, whose runs read everything that's there and are told nothing of what's new")
 			}
 			if err := checkLists(c.Taf, c.Tools); err != nil {
 				return err
