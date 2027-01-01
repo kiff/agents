@@ -2724,7 +2724,7 @@ func TestTriggerAScheduleThatChecksFirst(t *testing.T) {
 	f.putAgent("t1", "payouts")
 	sc := scheduleBody("inbox")
 	sc.TimeZone = "Europe/Paris"
-	sc.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}
+	sc.Checks = []schedule.Check{{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}}
 	code, body := f.do("t1", "POST", "/schedules", sc)
 	f.want(201, code, body, "create schedule")
 	result := `{"data":[]}`
@@ -2746,8 +2746,8 @@ func TestTriggerAScheduleThatChecksFirst(t *testing.T) {
 	if err != nil || !strings.HasPrefix(stored.Input, sc.Input) || !strings.Contains(stored.Input, `"id":"r1"`) || stored.Zone != "Europe/Paris" {
 		t.Fatalf("stored %+v (%v), want the schedule's input with the item, and its zone", stored, err)
 	}
-	if got, _ := f.server.Schedules.Store.Get(ctx, "t1", "inbox"); got.AppCheck == nil || got.AppCheck.Last != "100" {
-		t.Fatalf("cursor %+v", got.AppCheck)
+	if got, _ := f.server.Schedules.Store.Get(ctx, "t1", "inbox"); len(got.Checks) == 0 || got.Checks[0].Last != "100" {
+		t.Fatalf("cursor %+v", got.Checks[0])
 	}
 }
 
@@ -2816,7 +2816,7 @@ func TestATriggerWithAKeyThatChecksFirst(t *testing.T) {
 	f.server.NotifyURLs = []string{"https://api.tafs.test/v1/agents/runs"}
 	f.putAgent("t1", "payouts")
 	sc := scheduleBody("inbox")
-	sc.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}
+	sc.Checks = []schedule.Check{{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}}
 	code, body := f.do("t1", "POST", "/schedules", sc)
 	f.want(201, code, body, "create schedule")
 	reads := 0
@@ -2839,8 +2839,8 @@ func TestATriggerWithAKeyThatChecksFirst(t *testing.T) {
 		t.Errorf("its end is announced to %q", ref)
 	}
 	got, err := f.server.Schedules.Store.Get(ctx, "t1", "inbox")
-	if err != nil || got.AppCheck.Last != "100" || got.AppCheck.Handed == nil || got.AppCheck.Handed.Run != id {
-		t.Fatalf("kept %+v (%v), want its items handed to run %s", got.AppCheck, err, id)
+	if err != nil || got.Checks[0].Last != "100" || got.Checks[0].Handed == nil || got.Checks[0].Handed.Run != id {
+		t.Fatalf("kept %+v (%v), want its items handed to run %s", got.Checks[0], err, id)
 	}
 }
 
@@ -2850,7 +2850,7 @@ func TestATriggerWithAKeyAnswersTheRunStartedBesideIt(t *testing.T) {
 	f := newRunFixture(t)
 	f.putAgent("t1", "payouts")
 	sc := scheduleBody("inbox")
-	sc.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}
+	sc.Checks = []schedule.Check{{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}}
 	code, body := f.do("t1", "POST", "/schedules", sc)
 	f.want(201, code, body, "create schedule")
 	id := server.TriggerRunID("t1", "inbox", "start")
@@ -2885,7 +2885,7 @@ func TestTriggerAScheduleThatChecksFirstSaysWhyNoRunStarted(t *testing.T) {
 		f := newRunFixture(t)
 		f.putAgent("t1", "payouts")
 		sc := scheduleBody("inbox")
-		sc.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}
+		sc.Checks = []schedule.Check{{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}}
 		code, body := f.do("t1", "POST", "/schedules", sc)
 		f.want(201, code, body, "create schedule")
 		f.server.Schedules.Probe = func(context.Context, string, string, schedule.Check) (string, error) { return tc.result, tc.readErr }

@@ -2030,7 +2030,7 @@ func (s *Server) triggerSchedule(ctx context.Context, c Caller, r *http.Request)
 			return 0, nil, err
 		}
 	}
-	if sc.AppCheck != nil && s.Schedules.Probe != nil {
+	if len(sc.Checks) > 0 && s.Schedules.Probe != nil {
 		// A schedule that checks first is fired as any firing: the read,
 		// then a run only with something new in its input. With no run, the
 		// answer says what the firing was kept as (quiet, halted…), and a

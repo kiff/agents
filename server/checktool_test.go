@@ -75,7 +75,7 @@ func TestAScheduleUpdateRefusesACheckOfAReadTheAgentHasnt(t *testing.T) {
 	f.putAgent("t1", "inbox")
 	sc := scheduleBody("morning")
 	sc.Agent = "inbox"
-	sc.AppCheck = &schedule.Check{Tool: "mail__list_emails", Items: "messages", Cursor: "internalDate"}
+	sc.Checks = []schedule.Check{{Tool: "mail__list_emails", Items: "messages", Cursor: "internalDate"}}
 	code, body := f.do("t1", "POST", "/schedules", sc)
 	f.want(201, code, body, "create")
 	f.server.Schedules.HasTool = tools
@@ -87,23 +87,23 @@ func TestAScheduleUpdateRefusesACheckOfAReadTheAgentHasnt(t *testing.T) {
 	f.want(200, code, body, "the same read, moved")
 
 	other := moved
-	other.AppCheck = &schedule.Check{Tool: "mail__list_threads", Items: "threads", Cursor: "id"}
+	other.Checks = []schedule.Check{{Tool: "mail__list_threads", Items: "threads", Cursor: "id"}}
 	code, body = f.do("t1", "PUT", "/schedules/morning", other)
 	f.want(409, code, body, "another read the agent hasn't")
 	if body["error"] != "no_tool" || !strings.Contains(body["message"].(string), "mail__list_threads") {
 		t.Fatalf("refused: %v", body)
 	}
-	if got, _ := f.server.Schedules.Store.Get(ctx, "t1", "morning"); got.AppCheck == nil || got.AppCheck.Tool != "mail__list_emails" || got.Cron != "0 9 * * *" {
+	if got, _ := f.server.Schedules.Store.Get(ctx, "t1", "morning"); len(got.Checks) == 0 || got.Checks[0].Tool != "mail__list_emails" || got.Cron != "0 9 * * *" {
 		t.Fatalf("a refused update changed the schedule: %+v", got)
 	}
 
 	// The fix: a read it has.
 	fixed := moved
-	fixed.AppCheck = &schedule.Check{Tool: "calendar__list_events", Items: "items", Cursor: "updated"}
+	fixed.Checks = []schedule.Check{{Tool: "calendar__list_events", Items: "items", Cursor: "updated"}}
 	code, body = f.do("t1", "PUT", "/schedules/morning", fixed)
 	f.want(200, code, body, "a read it has")
-	if got, _ := f.server.Schedules.Store.Get(ctx, "t1", "morning"); got.AppCheck == nil || got.AppCheck.Tool != "calendar__list_events" {
-		t.Fatalf("not set: %+v", got.AppCheck)
+	if got, _ := f.server.Schedules.Store.Get(ctx, "t1", "morning"); len(got.Checks) == 0 || got.Checks[0].Tool != "calendar__list_events" {
+		t.Fatalf("not set: %+v", got.Checks[0])
 	}
 
 	// The same read, moved to another agent that hasn't it: refused, and the schedule stays.
@@ -121,14 +121,14 @@ func TestAScheduleUpdateRefusesACheckOfAReadTheAgentHasnt(t *testing.T) {
 	if body["error"] != "no_tool" {
 		t.Fatalf("moved: %v", body)
 	}
-	if got, _ := f.server.Schedules.Store.Get(ctx, "t1", "morning"); got.Agent != "inbox" || got.AppCheck == nil || got.AppCheck.Tool != "calendar__list_events" {
+	if got, _ := f.server.Schedules.Store.Get(ctx, "t1", "morning"); got.Agent != "inbox" || len(got.Checks) == 0 || got.Checks[0].Tool != "calendar__list_events" {
 		t.Fatalf("a refused move changed the schedule: %+v", got)
 	}
 	f.server.Schedules.HasTool = tools
 
 	// A list that can't be read now never refuses.
 	flaky := fixed
-	flaky.AppCheck = &schedule.Check{Tool: "flaky__list", Items: "data", Cursor: "id"}
+	flaky.Checks = []schedule.Check{{Tool: "flaky__list", Items: "data", Cursor: "id"}}
 	code, body = f.do("t1", "PUT", "/schedules/morning", flaky)
 	f.want(200, code, body, "a list that can't be read")
 }

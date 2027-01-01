@@ -660,43 +660,46 @@ func TestACheckKeepsItsCursorOnAnUpdate(t *testing.T) {
 		return &schedule.Check{Tool: "gmail__list", Arguments: json.RawMessage(`{"label":"refunds","max":50}`), Items: "data", Cursor: "created"}
 	}
 	body := scheduleBody("inbox")
-	body.Cron, body.AppCheck = "*/15 * * * *", check()
-	body.AppCheck.Last, body.AppCheck.Due = "999", now
-	body.AppCheck.Partial = &schedule.Partial{Cursor: "999", Seen: []string{"x"}}
+	body.Cron, body.Checks = "*/15 * * * *", []schedule.Check{*check()}
+	body.Checks[0].Last, body.Checks[0].Due = "999", now
+	body.Checks[0].Partial = &schedule.Partial{Cursor: "999", Seen: []string{"x"}}
 	// A body can't backdate a first check: its since is the server's own.
 	backdated := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	body.AppCheck.Since = backdated
+	body.Checks[0].Since = backdated
 	code, got := f.do("t1", "POST", "/schedules", body)
 	f.want(201, code, got, "create")
 	stored, _ := f.schedSvc.Store.Get(ctx, "t1", "inbox")
-	if c := stored.AppCheck; c == nil || c.Last != "" || !c.Due.IsZero() || c.Partial != nil || c.Since.Equal(backdated) {
-		t.Fatalf("created with a body's cursor or since: %+v", stored.AppCheck)
+	if len(stored.Checks) != 1 {
+		t.Fatalf("created with %d lists", len(stored.Checks))
+	}
+	if c := stored.Checks[0]; c.Last != "" || !c.Due.IsZero() || c.Partial != nil || c.Since.Equal(backdated) {
+		t.Fatalf("created with a body's cursor or since: %+v", stored.Checks[0])
 	}
 	// The firings move it.
 	due := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
-	stored.AppCheck.Last, stored.AppCheck.Due = "1700", due
-	stored.AppCheck.Partial = &schedule.Partial{Cursor: "1701", Seen: []string{"a", "b"}}
+	stored.Checks[0].Last, stored.Checks[0].Due = "1700", due
+	stored.Checks[0].Partial = &schedule.Partial{Cursor: "1701", Seen: []string{"a", "b"}}
 	if err := f.schedSvc.Store.Put(ctx, stored); err != nil {
 		t.Fatal(err)
 	}
 	kept := func(what string, want bool) {
 		t.Helper()
 		after, err := f.schedSvc.Store.Get(ctx, "t1", "inbox")
-		if err != nil || after.AppCheck == nil {
+		if err != nil || len(after.Checks) == 0 {
 			t.Fatalf("%s: %+v, %v", what, after, err)
 		}
-		c := after.AppCheck
+		c := after.Checks[0]
 		has := c.Last == "1700" && c.Due.Equal(due) && c.Partial != nil && c.Partial.Cursor == "1701" && len(c.Partial.Seen) == 2
 		none := c.Last == "" && c.Due.IsZero() && c.Partial == nil
 		if want && !has || !want && !none {
-			t.Fatalf("%s: the check is %+v (partial %+v); kept should be %v", what, *c, c.Partial, want)
+			t.Fatalf("%s: the check is %+v (partial %+v); kept should be %v", what, c, c.Partial, want)
 		}
 	}
 	// The same dial written again, as a caller that never saw the cursor
 	// sends it, its arguments in another order: the cursor stays.
 	upd := scheduleBody("")
-	upd.ID, upd.Cron, upd.AppCheck = "", "*/30 * * * *", check()
-	upd.AppCheck.Arguments = json.RawMessage(`{ "max": 50, "label": "refunds" }`)
+	upd.ID, upd.Cron, upd.Checks = "", "*/30 * * * *", []schedule.Check{*check()}
+	upd.Checks[0].Arguments = json.RawMessage(`{ "max": 50, "label": "refunds" }`)
 	code, got = f.do("t1", "PUT", "/schedules/inbox", upd)
 	f.want(200, code, got, "update")
 	kept("the same read", true)
@@ -704,8 +707,8 @@ func TestACheckKeepsItsCursorOnAnUpdate(t *testing.T) {
 		t.Fatalf("the update answered %v", got["check"])
 	}
 	// A body's own cursor is ignored: the stored one stays.
-	upd.AppCheck = check()
-	upd.AppCheck.Last = "5"
+	upd.Checks = []schedule.Check{*check()}
+	upd.Checks[0].Last = "5"
 	code, got = f.do("t1", "PUT", "/schedules/inbox", upd)
 	f.want(200, code, got, "update with a cursor")
 	kept("a body's cursor", true)
@@ -718,35 +721,35 @@ func TestACheckKeepsItsCursorOnAnUpdate(t *testing.T) {
 		"another id field":     func(c *schedule.Check) { c.ID = "thread" },
 	} {
 		again, _ := f.schedSvc.Store.Get(ctx, "t1", "inbox")
-		again.AppCheck = check()
-		again.AppCheck.Last, again.AppCheck.Due = "1700", due
-		again.AppCheck.Partial = &schedule.Partial{Cursor: "1701", Seen: []string{"a", "b"}}
+		again.Checks = []schedule.Check{*check()}
+		again.Checks[0].Last, again.Checks[0].Due = "1700", due
+		again.Checks[0].Partial = &schedule.Partial{Cursor: "1701", Seen: []string{"a", "b"}}
 		if err := f.schedSvc.Store.Put(ctx, again); err != nil {
 			t.Fatal(err)
 		}
-		upd.AppCheck = check()
-		change(upd.AppCheck)
-		upd.AppCheck.Last = "1700" // a caller can't carry it over either
+		upd.Checks = []schedule.Check{*check()}
+		change(&upd.Checks[0])
+		upd.Checks[0].Last = "1700" // a caller can't carry it over either
 		code, got = f.do("t1", "PUT", "/schedules/inbox", upd)
 		f.want(200, code, got, what)
 		kept(what, false)
 	}
 	// The id field's default is "id": naming it changes nothing.
 	again, _ := f.schedSvc.Store.Get(ctx, "t1", "inbox")
-	again.AppCheck = check()
-	again.AppCheck.Last, again.AppCheck.Due = "1700", due
-	again.AppCheck.Partial = &schedule.Partial{Cursor: "1701", Seen: []string{"a", "b"}}
+	again.Checks = []schedule.Check{*check()}
+	again.Checks[0].Last, again.Checks[0].Due = "1700", due
+	again.Checks[0].Partial = &schedule.Partial{Cursor: "1701", Seen: []string{"a", "b"}}
 	if err := f.schedSvc.Store.Put(ctx, again); err != nil {
 		t.Fatal(err)
 	}
-	upd.AppCheck = check()
-	upd.AppCheck.ID = "id"
+	upd.Checks = []schedule.Check{*check()}
+	upd.Checks[0].ID = "id"
 	code, got = f.do("t1", "PUT", "/schedules/inbox", upd)
 	f.want(200, code, got, "the default id field, named")
 	kept("the default id field, named", true)
 	// A schedule moved to another agent reads through another gateway.
 	f.putAgent("t1", "returns")
-	upd.AppCheck, upd.Agent = check(), "returns"
+	upd.Checks[0], upd.Agent = *check(), "returns"
 	code, got = f.do("t1", "PUT", "/schedules/inbox", upd)
 	f.want(200, code, got, "another agent")
 	kept("another agent", false)

@@ -27,7 +27,7 @@ func TestAMisfitCheckNamesWhereTheListsAre(t *testing.T) {
 		{"data", `{"data":{"x":1}}`, `has no list at "data"; the answer holds no list`, ReasonNotAList},
 	}
 	for _, c := range cases {
-		_, _, _, _, err := Check{Tool: "t", Items: c.items, Cursor: "created"}.batch("", c.result)
+		_, _, _, _, err := Check{Tool: "t", Items: c.items, Cursor: "created"}.batch("", c.result, "")
 		var ce *CheckError
 		if !errors.As(err, &ce) || ce.Reason != c.reason {
 			t.Fatalf("%s: err %v, want %s", c.items, err, c.reason)
@@ -52,7 +52,7 @@ func TestAMisfitCheckNamesWhereTheListsAre(t *testing.T) {
 func TestListsAtNamesAMapKeyedByDataByItsOwnKey(t *testing.T) {
 	result := `{"by_customer":{"Ana Lopez":[{"x":1}],"+33612345678":[1],"AAMk1":[{"x":2}],"cus_Q1w2e3":[3]},` +
 		`"Ana Lopez":[1],"meta":{"page_items":[1]}}`
-	_, _, _, _, err := Check{Tool: "t", Items: "data.items", Cursor: "id"}.batch("", result)
+	_, _, _, _, err := Check{Tool: "t", Items: "data.items", Cursor: "id"}.batch("", result, "")
 	var ce *CheckError
 	if !errors.As(err, &ce) || ce.Reason != ReasonNoItems {
 		t.Fatalf("err %v, want %s", err, ReasonNoItems)
@@ -70,7 +70,7 @@ func TestListsAtNamesAMapKeyedByDataByItsOwnKey(t *testing.T) {
 // One-word keys may be names: an object of two or more lists and nothing else
 // is named by its own key, and none of its keys is said.
 func TestListsAtNeverSaysTheKeysOfAMapOfLists(t *testing.T) {
-	_, _, _, _, err := Check{Tool: "t", Items: "data.items", Cursor: "id"}.batch("", `{"by":{"Ana":[1],"Lopez":[2]},"meta":{"next":"x"}}`)
+	_, _, _, _, err := Check{Tool: "t", Items: "data.items", Cursor: "id"}.batch("", `{"by":{"Ana":[1],"Lopez":[2]},"meta":{"next":"x"}}`, "")
 	var ce *CheckError
 	if !errors.As(err, &ce) || ce.Reason != ReasonNoItems {
 		t.Fatalf("err %v, want %s", err, ReasonNoItems)
@@ -119,7 +119,7 @@ func TestACheckFindsTheOneListItCanRead(t *testing.T) {
 		"two empty lists":                {items: "emails", result: `{"inbox":[],"warnings":[],"page":1}`, reason: ReasonNotAList},
 		"the one it names, among others": {items: "sent", result: `{"inbox":[` + mail + `],"sent":[],"page":1}`},
 	} {
-		_, next, n, _, err := Check{Tool: "t", Items: c.items, Cursor: "receivedDateTime", First: FirstAll}.batch("Work.", c.result)
+		_, next, n, _, err := Check{Tool: "t", Items: c.items, Cursor: "receivedDateTime", First: FirstAll}.batch("Work.", c.result, "")
 		var ce *CheckError
 		if c.reason != "" {
 			if !errors.As(err, &ce) || ce.Reason != c.reason {
@@ -132,7 +132,7 @@ func TestACheckFindsTheOneListItCanRead(t *testing.T) {
 		}
 	}
 	// A wrong cursor names the fields that hold a time, and no value.
-	_, _, _, _, err := Check{Tool: "t", Items: "value", Cursor: "created", First: FirstAll}.batch("Work.", `{"value":[`+mail+`]}`)
+	_, _, _, _, err := Check{Tool: "t", Items: "value", Cursor: "created", First: FirstAll}.batch("Work.", `{"value":[`+mail+`]}`, "")
 	if err == nil || !strings.HasSuffix(err.Error(), `no "created" field; those that hold a time are "receivedDateTime"`) || strings.Contains(err.Error(), "2026") {
 		t.Errorf("a wrong cursor: %v", err)
 	}

@@ -243,7 +243,7 @@ func TestAHeldFiringNobodyTookStaysHeld(t *testing.T) {
 // no pause; one that was answered, and couldn't be used, is as it was.
 func TestACheckNobodyAnsweredIsTriedAgain(t *testing.T) {
 	h := newHolding(t, func(s *schedule.Schedule) {
-		s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+		s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}}
 	})
 	h.stop = false
 	read := errors.Join(errors.New("connection refused"), schedule.ErrUnanswered)
@@ -286,7 +286,7 @@ func TestAWaitingFiringEndsWithItsCheck(t *testing.T) {
 	} {
 		h := newHolding(t, func(s *schedule.Schedule) {
 			s.Busy = schedule.BusyLatest
-			s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+			s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}}
 		})
 		waitings := memory.NewWaitings()
 		h.sv.Waitings, h.busy, h.now = waitings, true, heldDue
@@ -349,7 +349,7 @@ func TestAFiringWhoseKeyKIFFRefusesIsOver(t *testing.T) {
 // the next firing that runs hands the same items, and the refusal is over.
 func TestACheckWhoseRunKIFFRefusesKeepsItsItems(t *testing.T) {
 	h := newHolding(t, func(s *schedule.Schedule) {
-		s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+		s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}}
 	})
 	h.now = heldDue
 	h.sv.Probe = func(context.Context, string, string, schedule.Check) (string, error) {
@@ -361,7 +361,7 @@ func TestACheckWhoseRunKIFFRefusesKeepsItsItems(t *testing.T) {
 	}
 	h.want(t, heldDue, schedule.FiredUnworked, schedule.FiredKeyRefused, 0)
 	s, err := h.store.Get(ctx, "t1", "morning")
-	if err != nil || s.AppCheck.Last != "100" || s.Failing == nil || s.Failing.Firings != 1 {
-		t.Fatalf("cursor %q, failing %+v (%v); want the items kept and the firing counted", s.AppCheck.Last, s.Failing, err)
+	if err != nil || s.Checks[0].Last != "100" || s.Failing == nil || s.Failing.Firings != 1 {
+		t.Fatalf("cursor %q, failing %+v (%v); want the items kept and the firing counted", s.Checks[0].Last, s.Failing, err)
 	}
 }

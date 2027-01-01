@@ -26,7 +26,7 @@ func newUnwaited(t *testing.T, cron string) *unwaited {
 	u := &unwaited{read: `[{"id":"m1","n":1}]`}
 	u.holding = newHolding(t, func(s *schedule.Schedule) {
 		s.Cron = cron
-		s.AppCheck = &schedule.Check{Tool: "gmail__list", Cursor: "n", Last: "0"}
+		s.Checks = []schedule.Check{{Tool: "gmail__list", Cursor: "n", Last: "0"}}
 	})
 	u.stop = false
 	u.sv.Probe = func(context.Context, string, string, schedule.Check) (string, error) {
@@ -73,8 +73,8 @@ func TestARunBeginsWithoutTheReadThatNobodyWaitsFor(t *testing.T) {
 	if len(u.started) != 1 || !strings.Contains(u.started[0].Input, "Nothing was looked at before this run") {
 		t.Fatalf("started %+v, want one run that's told to look", u.started)
 	}
-	if s := u.stored(t); s.Failing != nil || s.AppCheck.Last != "0" || !s.AppCheck.Unlooked.Equal(heldDue) {
-		t.Fatalf("failing %+v, check %+v", s.Failing, s.AppCheck)
+	if s := u.stored(t); s.Failing != nil || s.Checks[0].Last != "0" || !s.Checks[0].Unlooked.Equal(heldDue) {
+		t.Fatalf("failing %+v, check %+v", s.Failing, s.Checks[0])
 	}
 	if err := u.sv.Fire(ctx, "t1", "morning", heldDue); err != nil || u.made != 1 {
 		t.Fatalf("the same firing again: %v, %d reads", err, u.made)
@@ -131,8 +131,8 @@ func TestARunByHandTakesNoPlaceInTheTimetable(t *testing.T) {
 		if err != nil || outcome != schedule.FiredRun {
 			t.Fatalf("by hand: %s, %v", outcome, err)
 		}
-		if s := u.stored(t); s.AppCheck.Handed != nil {
-			t.Fatalf("handed %+v, though nothing was", s.AppCheck.Handed)
+		if s := u.stored(t); s.Checks[0].Handed != nil {
+			t.Fatalf("handed %+v, though nothing was", s.Checks[0].Handed)
 		}
 	}
 	byHand(5 * time.Minute)
@@ -152,8 +152,8 @@ func TestNoRunBeginsWhereTheCountIsSpent(t *testing.T) {
 	u.no = &schedule.CheckError{Reason: schedule.ReasonCountSpent, Err: errors.New("used up")}
 	u.fire(t, 0)
 	u.want(t, heldDue, schedule.FiredCountSpent, "", 0)
-	if s := u.stored(t); len(u.started) != 0 || s.Failing != nil || s.AppCheck.Last != "0" {
-		t.Fatalf("started %+v, failing %+v, check %+v", u.started, s.Failing, s.AppCheck)
+	if s := u.stored(t); len(u.started) != 0 || s.Failing != nil || s.Checks[0].Last != "0" {
+		t.Fatalf("started %+v, failing %+v, check %+v", u.started, s.Failing, s.Checks[0])
 	}
 }
 
