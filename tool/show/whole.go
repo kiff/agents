@@ -27,7 +27,7 @@ func (c Component) whole() Component {
 
 // wholeAtItsHour is the refusal of an approval that says when its new taf comes back and holds no taf: its owner would sign
 // an hour and never read what each run looks at, and the taf wouldn't be made.
-const wholeAtItsHour = "an approval with cron holds its taf, so its owner reads what each run looks at before they sign: add taf, with taf.check, the read that lists its open work, or taf.timed for a job at set times"
+const wholeAtItsHour = "an approval with cron holds its taf, so its owner reads what each run looks at before they sign: add taf, with taf.check, the read that lists its open work (or taf.checks, for more than one list), or taf.timed for a job at set times"
 
 // checkWhole says what's wrong with the taf an approval holds. The card says its draft and its hour, once.
 func (c Component) checkWhole() error {

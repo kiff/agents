@@ -435,3 +435,22 @@ func TestEachCallSaysWhatRunsByItself(t *testing.T) {
 		}
 	}
 }
+
+// Wherever the agent is told a new taf's check, it's told checks too: a taf whose job reads more than one list is drafted
+// on the card where it's made, the approval with an hour among them, and not only where a result stands.
+func TestEveryWordOfATafsCheckTellsOfChecks(t *testing.T) {
+	said := map[string]string{"coach's description": coachSpec().Description, "the refusal of an hour with no taf": wholeAtItsHour}
+	for name, w := range baseWords {
+		said["the words for "+name] = w
+	}
+	for where, w := range said {
+		for _, of := range []string{"cron with check", "cron and check", "holds its taf, with check", "taf.check,"} {
+			for rest := w; strings.Contains(rest, of); {
+				rest = rest[strings.Index(rest, of)+len(of):]
+				if next := rest[:min(len(rest), 80)]; !strings.Contains(next, "checks") {
+					t.Errorf("%s tells of a taf's check and not of checks: %q", where, of+next)
+				}
+			}
+		}
+	}
+}
