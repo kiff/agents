@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -230,6 +231,11 @@ type Taf struct {
 	// something new (schedule.Check). Required with Cron, so a quiet firing
 	// costs nothing, unless the taf is Timed.
 	Check *Check `json:"check,omitempty"`
+	// Checks is Check for a new taf that reads more than one list, such as the work it watches and where the answers to
+	// it come: each list as Check is, at most MaxChecks, one run for what's new in any (schedule.Checks). Check or
+	// Checks, never both: Check is a list of one. Taken, and not yet in what the agent is told of this tool: its words
+	// come once what makes a taf from a card reads it too.
+	Checks []Check `json:"checks,omitempty"`
 	// Look is the read a new taf with no Check makes once when it's set up,
 	// inside its signed Card and without the model, so its owner hears
 	// whether its app answers before they rely on it. A taf with a Check
@@ -425,14 +431,31 @@ type Look struct {
 	None      bool            `json:"none,omitempty"`
 }
 
+// MaxChecks is schedule.MaxChecks: the lists a new taf's schedule may read.
+const MaxChecks = 4
+
+// lists is the lists t's schedule reads: Checks, or Check as a list of one, or none.
+func (t *Taf) lists() []Check {
+	switch {
+	case len(t.Checks) > 0:
+		return t.Checks
+	case t.Check != nil:
+		return []Check{*t.Check}
+	}
+	return nil
+}
+
+// checked says t's schedule reads a list first.
+func (t *Taf) checked() bool { return t.Check != nil || len(t.Checks) > 0 }
+
 // checkLook says what's wrong with a new taf's look, if anything.
 func checkLook(t *Taf, tools []string) error {
 	switch l := t.Look; {
-	case l == nil && t.Check == nil && len(tools) > 0:
+	case l == nil && !t.checked() && len(tools) > 0:
 		return fmt.Errorf("a new taf looks once when it's set up, so its owner hears whether its app answers: add taf.look, the read its job begins with (tool, one of tools, and arguments), or {none: true} when none of its tools reads")
 	case l == nil:
 		return nil
-	case t.Check != nil:
+	case t.checked():
 		return fmt.Errorf("taf.look is for a taf with no taf.check: a taf's check is its first look, so leave taf.look out")
 	case l.None && (l.Tool != "" || len(l.Arguments) > 0):
 		return fmt.Errorf("taf.look is {tool, arguments} or {none: true}, not both")
@@ -460,6 +483,45 @@ func readArguments(field string, raw json.RawMessage) error {
 
 // MaxCheckArguments bounds a check's arguments, as JSON.
 const MaxCheckArguments = 2048
+
+// checkLists says what's wrong with the lists a new taf's schedule reads, if anything: each is held as one check is, at
+// most MaxChecks, each read once, and Check or Checks, never both.
+func checkLists(t *Taf, tools []string) error {
+	switch {
+	case t.Check != nil && len(t.Checks) > 0:
+		return fmt.Errorf("taf.check is one list and taf.checks several: send one or the other, never both")
+	case len(t.Checks) > MaxChecks:
+		return fmt.Errorf("taf.checks reads at most %d lists", MaxChecks)
+	}
+	lists := t.lists()
+	for i := range lists {
+		if err := checkCheck(&lists[i], tools); err != nil {
+			return err
+		}
+		for _, o := range lists[:i] {
+			if o.Tool == lists[i].Tool && o.Items == lists[i].Items && o.Cursor == lists[i].Cursor && sameArguments(o.Arguments, lists[i].Arguments) {
+				return fmt.Errorf("taf.checks reads each list once")
+			}
+		}
+	}
+	return nil
+}
+
+// sameArguments says two reads' arguments are the same JSON value, however each is written, as the schedule compares
+// them (schedule.Check.Reads); none is the empty object.
+func sameArguments(a, b json.RawMessage) bool {
+	value := func(raw json.RawMessage) any {
+		if len(raw) == 0 {
+			return map[string]any{}
+		}
+		var v any
+		if json.Unmarshal(raw, &v) != nil {
+			return string(raw)
+		}
+		return v
+	}
+	return reflect.DeepEqual(value(a), value(b))
+}
 
 // checkCheck says what's wrong with a new taf's check, if anything; tools
 // are the result's, which the check's read is one of when it names any.
@@ -571,15 +633,19 @@ func checkAtSetup(c Component) error {
 }
 
 // startsAsApproved refuses what would start a new taf with its owner not told: an approval with an hour that doesn't say whether
-// it works before then too, a first run in words that no card can say, and a result that says it in the approval's place. Asked
-// as the card is shown, as whoseTime is.
+// it works before then too, or holds no taf to say what each run looks at, a first run in words that no card can say, and a
+// result that says it in the approval's place. Asked as the card is shown, as whoseTime is, so a card drawn before keeps being
+// read and answered as it was.
 func startsAsApproved(c Component) error {
 	switch {
+	case c.Type == "approval" && c.Cron != "" && c.Taf == nil:
+		// A yes to an hour with nothing said of what each run looks at makes no taf: it's asked whole.
+		return errors.New(wholeAtItsHour)
 	case c.Type == "approval" && c.Cron != "" && c.AtSetup == nil:
 		return fmt.Errorf("the approval says when the taf comes back, and has to say whether it works before that as well: at_setup {runs: true, on, asked or suggested} for once as soon as it's set up, or {runs: false} where nothing runs until its hour. Somebody who asks for this week's and then each Monday's asked for both")
 	case c.AtSetup != nil && c.AtSetup.Runs && worksOn(c.AtSetup.On) == "":
 		return fmt.Errorf("at_setup.on is what that first run works on, in the owner's language, one line of at most %d characters, such as this week's orders, with no emoji or other mark that a card can't draw: the owner reads it before they sign", MaxAtSetupOn)
-	case (c.Type == "result" || c.Type == "approval") && c.Taf != nil && c.Taf.Check != nil && c.Taf.Check.First != "":
+	case (c.Type == "result" || c.Type == "approval") && c.Taf != nil && slices.ContainsFunc(c.Taf.lists(), func(k Check) bool { return k.First != "" }):
 		return fmt.Errorf("leave taf.check.first out: whether a new taf works on what's there already is at_setup's, on the approval its owner signed")
 	}
 	return nil
@@ -908,7 +974,7 @@ func coachSpec() model.ToolSpec {
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 0 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: what you ask the owner, one question or several, answered together, when none depends on another's answer. What only they can type, such as an address, is a question here too, with options [], and never asked for in a message. Ask only what their words leave open and the job can't be done without: what they said they give with each request is settled, and how they come to it is theirs. Where what the taf makes stays a draft that they send or finish themselves, anything else it needs isn't asked, here or at each job: the taf takes a usual value, which they can still change there, and says which it took. That's never so of how much, to whom, which one or a date of theirs; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
 			"[questions <id>] then a JSON object from each question's id to {value}, {values} (multi) or {own} (the owner's own words); " +
-			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will, and whose idea that time was, asked or suggested, and whether it works once as soon as it's set up, at_setup. One with no time starts nothing by itself later: its result is unscheduled; " +
+			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will, and whose idea that time was, asked or suggested, and whether it works once as soon as it's set up, at_setup; with cron it holds its taf, with check or timed, so its owner reads what each run looks at. One with no time starts nothing by itself later: its result is unscheduled; " +
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: a change that waits for its owner, by the version that a tafs tool's answer names for this card, which the app draws from tafs cloud's words, with the yes that installs it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
@@ -1468,7 +1534,7 @@ func (c Component) check() error {
 				return err
 			}
 			switch {
-			case c.Taf.Once != "" && (c.Taf.Cron != "" || c.Taf.Unscheduled || c.Taf.timed() || c.Taf.Check != nil):
+			case c.Taf.Once != "" && (c.Taf.Cron != "" || c.Taf.Unscheduled || c.Taf.timed() || c.Taf.checked()):
 				return fmt.Errorf("taf.once is a job for one date by itself: leave taf.cron, taf.timed, taf.check and taf.unscheduled out, or leave taf.once out for a job that comes back")
 			case c.Taf.Once != "":
 				if !onceAt(c.Taf.Once) {
@@ -1476,7 +1542,7 @@ func (c Component) check() error {
 				}
 			case c.Taf.timed() && c.Taf.Unscheduled:
 				return fmt.Errorf("taf.timed is for a taf on a schedule; an unscheduled one works from its chat")
-			case c.Taf.timed() && c.Taf.Check != nil:
+			case c.Taf.timed() && c.Taf.checked():
 				return fmt.Errorf("taf.timed is for a job with no work list to check: leave taf.check out, or taf.timed")
 			case c.Taf.timed() && !hourlyCron.MatchString(c.Taf.Cron):
 				// Each firing of a timed taf wakes the AI: never more often than hourly.
@@ -1485,17 +1551,15 @@ func (c Component) check() error {
 				return fmt.Errorf("taf.cron is for a taf with a schedule; an unscheduled one has none")
 			case !c.Taf.Unscheduled && !cronPattern.MatchString(c.Taf.Cron):
 				return fmt.Errorf("taf.cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\", taf.once for a job on one date, or set taf.unscheduled")
-			case c.Taf.Unscheduled && c.Taf.Check != nil:
+			case c.Taf.Unscheduled && c.Taf.checked():
 				return fmt.Errorf("taf.check is for a taf on a schedule; an unscheduled one works from its chat")
-			case !c.Taf.Unscheduled && !c.Taf.timed() && c.Taf.Check == nil:
+			case !c.Taf.Unscheduled && !c.Taf.timed() && !c.Taf.checked():
 				// Every schedule checks first, so a firing with nothing to do
 				// wakes no AI and costs nothing.
 				return fmt.Errorf("a taf on a schedule checks its work first: add taf.check, the read that lists its open work (tool, items, cursor), so each run gets only what's new since the owner's yes; or, for a job at set times with nothing to work through, set taf.timed, whose runs read everything that's there and are told nothing of what's new")
 			}
-			if c.Taf.Check != nil {
-				if err := checkCheck(c.Taf.Check, c.Tools); err != nil {
-					return err
-				}
+			if err := checkLists(c.Taf, c.Tools); err != nil {
+				return err
 			}
 			if err := checkLook(c.Taf, c.Tools); err != nil {
 				return err
@@ -1532,7 +1596,7 @@ func (c Component) check() error {
 			if c.Taf.Look != nil {
 				return fmt.Errorf("taf.look is for a new taf: an improvement is tried by its owner")
 			}
-			if c.Taf.Check != nil {
+			if c.Taf.checked() {
 				return fmt.Errorf("taf.check is for a new taf: an improvement keeps its schedule, and the dial changes its check")
 			}
 			if err := checkSources(c.Taf.Sources); err != nil {

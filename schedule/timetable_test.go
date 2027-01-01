@@ -19,7 +19,7 @@ func TestATafIsToldItsHoursAsTheyAreNow(t *testing.T) {
 	done.Kind, done.Cron, done.At = KindOnce, "", now.Add(-time.Hour)
 	last.Kind, last.Cron = KindMonthlyLastDay, "30 18 * * *"
 	later.Kind, later.Cron, later.At, later.FollowUp = KindOnce, "", now.Add(time.Hour), true
-	looks.AppCheck = &Check{Tool: "list_mail"}
+	looks.Checks = []Check{{Tool: "list_mail"}}
 	for name, c := range map[string]struct {
 		all    []Schedule
 		says   []string

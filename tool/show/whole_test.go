@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/schedule"
 	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/tool/show"
 )
@@ -37,6 +38,8 @@ func TestAnApprovalHoldsItsWholeTaf(t *testing.T) {
 		"its draft said twice":       {wholeCard("a1", nine+strings.Replace(cleaning, `"timed"`, `"draft":"drf_1","timed"`, 1)), "are the approval's own"},
 		"no instructions":            {wholeCard("a1", `"taf":{"name":"Cleaning"}`), "taf.kickoff"},
 		"no look for its work":       {wholeCard("a1", nine+`"taf":{"name":"Cleaning","kickoff":"Clean."}`), "checks its work first"},
+		"an hour, and no taf":        {wholeCard("a1", strings.TrimSuffix(nine, ",")), "an approval with cron holds its taf"},
+		"a date, and no taf":         {wholeCard("a1", `"once":"2026-12-26T09:00","suggested":true`), ""},
 		"a first run in its check":   {wholeCard("a1", nine+`"taf":{"name":"Mail","kickoff":"List them.","check":{"tool":"outlook_query_emails_mmu3","cursor":"received","first":"all"}}`), "taf.check.first"},
 		"every five minutes, timed":  {wholeCard("a1", strings.Replace(nine, "0 9", "*/5 *", 1)+cleaning), ": cron's minute is one number"},
 	} {
@@ -77,12 +80,12 @@ func TestOneDraftMakesOneTaf(t *testing.T) {
 		"another tool, all else same": {wholeCard("a1", nine+`"tools":["outlook_query_emails"],`+strings.Replace(cleaning, `"timed"`, `"look":{"none":true},"timed"`, 1)), wrote, false, wholeCard("a2", nine+`"tools":["outlook_list_folders"],`+strings.Replace(cleaning, `"timed"`, `"look":{"none":true},"timed"`, 1)), "stands on approval a1 already"},
 		"another hand-off":            {wholeCard("a1", nine+cleaning), wrote, false, wholeCard("a2", nine+`"hands_off":["Mail"],`+cleaning), "stands on approval a1 already"},
 		"another first run":           {wholeCard("a1", nine+cleaning), wrote, false, wholeCard("a2", strings.Replace(nine, `"runs":false`, `"runs":true,"suggested":true,"on":"this week's list"`, 1)+cleaning), "stands on approval a1 already"},
-		"the taf left out":            {wholeCard("a1", nine+cleaning), wrote, false, wholeCard("a2", bare), "stands on approval a1 already"},
+		"the taf left out":            {wholeCard("a1", nine+cleaning), wrote, false, wholeCard("a2", bare), "an approval with cron holds its taf"},
 		"the taf put in":              {wholeCard("a1", bare), wrote, false, wholeCard("a2", nine+cleaning), "stands on approval a1 already"},
 		"the same again":              {wholeCard("a1", nine+cleaning), wrote, false, wholeCard("a2", nine+cleaning), ""},
 		"a draft of its own":          {wholeCard("a1", nine+cleaning), wrote, false, strings.Replace(wholeCard("a2", at14+cleaning), "drf_1", "drf_2", 1), ""},
 		"the first was never shown":   {wholeCard("a1", nine+cleaning), "leave taf.draft out", true, wholeCard("a2", at14+cleaning), ""},
-		"two that hold no taf":        {wholeCard("a1", bare), wrote, false, wholeCard("a2", strings.TrimSuffix(at14, ",")), ""},
+		"two that hold no taf":        {wholeCard("a1", bare), wrote, false, wholeCard("a2", strings.TrimSuffix(at14, ",")), "an approval with cron holds its taf"},
 		"a result, its taf made":      {wholeCard("a1", nine+cleaning), `{"answer":{"taf_id":"taf_9"},"words":"Cleaning is set up","answered_by":"tafs cloud"}`, false, cleaningDone, "is set up already, by its approval a1"},
 		"a result, its taf not made":  {wholeCard("a1", nine+cleaning), `{"answer":{"failed":"no plan"},"words":"It didn't go through: no plan","answered_by":"tafs cloud"}`, false, cleaningDone, "comes after its approval"},
 		"a result, a yes with no taf": {wholeCard("a1", bare), `{"answer":"approved","words":"Approved"}`, false, cleaningDone, ""},
@@ -166,5 +169,40 @@ func TestAWholeApprovalIsAnsweredByItsOwnerOrWithWhatCameOfIt(t *testing.T) {
 	result := show.Component{Type: "result", Taf: whole.Taf}
 	if _, err := show.Answer(result, json.RawMessage(`{"taf_id":"taf_9","by_colleague":true}`)); err == nil {
 		t.Error("a result with no approval's yes behind it was said to be on a colleague's")
+	}
+}
+
+// A new taf's card carries every list its schedule reads, on its one yes: the work it watches and where the answers come.
+func TestANewTafsCardCarriesEachListItReads(t *testing.T) {
+	if show.MaxChecks != schedule.MaxChecks {
+		t.Fatalf("show reads at most %d lists and the schedule %d", show.MaxChecks, schedule.MaxChecks)
+	}
+	const tafWith = `"taf":{"name":"Keeper","kickoff":"Keep each customer who cancels.",`
+	list := func(tool string) string { return `{"tool":"` + tool + `","items":"data","cursor":"created"}` }
+	for name, c := range map[string]struct {
+		rest string
+		not  string
+	}{
+		"two lists":                              {`"tools":["billing_list","mail_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, ""},
+		"one, as a list":                         {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `]}`, ""},
+		"both ways at once":                      {`"tools":["billing_list","mail_list"],` + tafWith + `"check":` + list("billing_list") + `,"checks":[` + list("mail_list") + `]}`, "never both"},
+		"the same list twice":                    {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("billing_list") + `]}`, "each list once"},
+		"the same list twice, written otherwise": {`"tools":["billing_list"],` + tafWith + `"checks":[{"tool":"billing_list","arguments":{"a":1,"b":2},"items":"data","cursor":"created"},{"tool":"billing_list","arguments":{"b":2, "a":1},"items":"data","cursor":"created"}]}`, "each list once"},
+		"five lists":                             {`"tools":["a","b","c","d","e"],` + tafWith + `"checks":[` + list("a") + `,` + list("b") + `,` + list("c") + `,` + list("d") + `,` + list("e") + `]}`, "at most 4 lists"},
+		"a list its tools don't hold":            {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, "mail_list"},
+	} {
+		ctx := tool.WithEarlier(t.Context(), func(string) []string {
+			return []string{`{"id":"drf_1","agent_id":"keeper-k3f9","status":"draft","holds":[{"action":"billing_list","each_call":"runs"},{"action":"mail_list","each_call":"runs"},{"action":"a","each_call":"runs"},{"action":"b","each_call":"runs"},{"action":"c","each_call":"runs"},{"action":"d","each_call":"runs"},{"action":"e","each_call":"runs"}]}`}
+		})
+		r, err := show.New().Call(ctx, json.RawMessage(wholeCard("a1", nine+c.rest)))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if c.not == "" && (r.IsError || !r.Waits()) {
+			t.Errorf("%s: %+v; want it shown", name, r)
+		}
+		if c.not != "" && (!r.IsError || !strings.Contains(r.Text, c.not)) {
+			t.Errorf("%s: %+v; want a refusal that says %q", name, r.Text, c.not)
+		}
 	}
 }

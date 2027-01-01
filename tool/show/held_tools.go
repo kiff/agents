@@ -48,8 +48,8 @@ func namesItsOwn(ctx context.Context, c Component) error {
 	if c.Taf.Look != nil && c.Taf.Look.Tool != "" {
 		named = append(named, c.Taf.Look.Tool)
 	}
-	if c.Taf.Check != nil {
-		named = append(named, c.Taf.Check.Tool)
+	for _, k := range c.Taf.lists() {
+		named = append(named, k.Tool)
 	}
 	var not []string
 	for _, n := range named {

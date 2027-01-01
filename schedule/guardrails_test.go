@@ -118,7 +118,7 @@ func TestQuietFiringsNeverSlowIt(t *testing.T) {
 	f := newFixture()
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron, s.TimeZone = "*/15 * * * *", "UTC"
-	s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+	s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}}
 	if err := f.store.Put(ctx, s); err != nil {
 		t.Fatal(err)
 	}

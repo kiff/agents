@@ -726,7 +726,7 @@ func TestACheckRunsOnlyForWhatIsNew(t *testing.T) {
 	f := newFixture()
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron = "*/15 * * * *"
-	s.AppCheck = &schedule.Check{Tool: "gmail__list", Arguments: json.RawMessage(`{"q":"refund"}`), Items: "data", Cursor: "created"}
+	s.Checks = []schedule.Check{{Tool: "gmail__list", Arguments: json.RawMessage(`{"q":"refund"}`), Items: "data", Cursor: "created"}}
 	if err := f.sv.Put(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -760,8 +760,8 @@ func TestACheckRunsOnlyForWhatIsNew(t *testing.T) {
 	if len(f.started) != 0 || outcome(at(0)) != schedule.FiredQuiet {
 		t.Fatalf("first check: started %d, %s", len(f.started), outcome(at(0)))
 	}
-	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.AppCheck.Last != "120" {
-		t.Fatalf("cursor %q", got.AppCheck.Last)
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Checks[0].Last != "120" {
+		t.Fatalf("cursor %q", got.Checks[0].Last)
 	}
 
 	fire(at(15)) // nothing past 120
@@ -788,8 +788,8 @@ func TestACheckRunsOnlyForWhatIsNew(t *testing.T) {
 	if err := f.sv.Fire(ctx, "t1", "inbox", at(45)); err == nil {
 		t.Fatal("a failed start isn't an error")
 	}
-	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.AppCheck.Last != "130" {
-		t.Fatalf("cursor moved to %q on a failed start", got.AppCheck.Last)
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Checks[0].Last != "130" {
+		t.Fatalf("cursor moved to %q on a failed start", got.Checks[0].Last)
 	}
 	f.sv.Start = start
 	fire(at(45))
@@ -807,7 +807,7 @@ func TestAnUnworkedRunGivesItsItemsBack(t *testing.T) {
 	f := newFixture()
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron = "*/15 * * * *"
-	s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+	s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}}
 	if err := f.sv.Put(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -841,8 +841,8 @@ func TestAnUnworkedRunGivesItsItemsBack(t *testing.T) {
 	}
 
 	got := fire(at(30))
-	if got.AppCheck.Last != "100" || outcome(at(30)) != schedule.FiredUnworked {
-		t.Fatalf("cursor %q, %s", got.AppCheck.Last, outcome(at(30)))
+	if got.Checks[0].Last != "100" || outcome(at(30)) != schedule.FiredUnworked {
+		t.Fatalf("cursor %q, %s", got.Checks[0].Last, outcome(at(30)))
 	}
 	if got.Failing == nil || !got.Failing.Since.Equal(at(30)) || got.Failing.Firings != 1 || got.Failing.Run != f.started[0].Key() {
 		t.Fatalf("failing %+v", got.Failing)
@@ -851,8 +851,8 @@ func TestAnUnworkedRunGivesItsItemsBack(t *testing.T) {
 	if len(f.started) != 2 || !strings.Contains(f.started[1].Input, `"id":"m1"`) || f.started[1].Key() == f.started[0].Key() {
 		t.Fatalf("started %+v", f.started)
 	}
-	if got.AppCheck.Last != "100" || got.Failing.Firings != 2 || !got.Failing.Since.Equal(at(30)) || got.Failing.Run != f.started[1].Key() {
-		t.Fatalf("cursor %q, failing %+v", got.AppCheck.Last, got.Failing)
+	if got.Checks[0].Last != "100" || got.Failing.Firings != 2 || !got.Failing.Since.Equal(at(30)) || got.Failing.Run != f.started[1].Key() {
+		t.Fatalf("cursor %q, failing %+v", got.Checks[0].Last, got.Failing)
 	}
 
 	// The model answers again: the run that works takes what waited, and what's new.
@@ -862,8 +862,8 @@ func TestAnUnworkedRunGivesItsItemsBack(t *testing.T) {
 	if len(f.started) != 3 || !strings.Contains(f.started[2].Input, `"id":"m1"`) || !strings.Contains(f.started[2].Input, `"id":"m2"`) {
 		t.Fatalf("started %+v", f.started[2])
 	}
-	if got.AppCheck.Last != "120" || got.Failing != nil || outcome(at(60)) != schedule.FiredRun {
-		t.Fatalf("cursor %q, failing %+v, %s", got.AppCheck.Last, got.Failing, outcome(at(60)))
+	if got.Checks[0].Last != "120" || got.Failing != nil || outcome(at(60)) != schedule.FiredRun {
+		t.Fatalf("cursor %q, failing %+v, %s", got.Checks[0].Last, got.Failing, outcome(at(60)))
 	}
 }
 
@@ -903,7 +903,7 @@ func checked(t *testing.T) (f *fixture, fire func(time.Time) schedule.Schedule, 
 	f = newFixture()
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron = "*/15 * * * *"
-	s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+	s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}}
 	if err := f.sv.Put(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -954,7 +954,7 @@ func TestAnUnfinishedRunsItemsGoAgainThreeTimesAtMost(t *testing.T) {
 	if o := outcome(at(0)); o.Outcome != schedule.FiredRetrying || o.Run != f.started[0].Key() {
 		t.Fatalf("the first unfinished firing: %+v", o)
 	}
-	if c := got.AppCheck; c.Last != "100" || c.Tries != 1 || !c.Due.Equal(at(0)) || got.Failing != nil {
+	if c := got.Checks[0]; c.Last != "100" || c.Tries != 1 || !c.Due.Equal(at(0)) || got.Failing != nil {
 		t.Fatalf("after the first: check %+v, failing %+v", c, got.Failing)
 	}
 	if strings.Contains(f.started[0].Input, again) {
@@ -965,14 +965,14 @@ func TestAnUnfinishedRunsItemsGoAgainThreeTimesAtMost(t *testing.T) {
 		!strings.Contains(f.started[1].Input, "so nothing is done twice") {
 		t.Fatalf("the second run's input: %+v", f.started)
 	}
-	if c := got.AppCheck; c.Last != "100" || c.Tries != 2 || got.Failing != nil || outcome(at(15)).Outcome != schedule.FiredRetrying {
+	if c := got.Checks[0]; c.Last != "100" || c.Tries != 2 || got.Failing != nil || outcome(at(15)).Outcome != schedule.FiredRetrying {
 		t.Fatalf("after the second: check %+v, failing %+v, %s", c, got.Failing, outcome(at(15)).Outcome)
 	}
 	got = fire(at(30)) // the third and last
 	if len(f.started) != 3 || !strings.Contains(f.started[2].Input, `"id":"m1"`) || !strings.Contains(f.started[2].Input, again) {
 		t.Fatalf("the third run's input: %+v", f.started)
 	}
-	if c := got.AppCheck; c.Last != "110" || c.Tries != 3 || outcome(at(30)).Outcome != schedule.FiredUnfinished || outcome(at(30)).Run != f.started[2].Key() {
+	if c := got.Checks[0]; c.Last != "110" || c.Tries != 3 || outcome(at(30)).Outcome != schedule.FiredUnfinished || outcome(at(30)).Run != f.started[2].Key() {
 		t.Fatalf("after the third: check %+v, %+v", c, outcome(at(30)))
 	}
 	if fl := got.Failing; fl == nil || fl.Firings != 1 || !fl.Since.Equal(at(30)) || fl.Run != f.started[2].Key() || fl.Outcome != schedule.FiredUnfinished {
@@ -980,8 +980,8 @@ func TestAnUnfinishedRunsItemsGoAgainThreeTimesAtMost(t *testing.T) {
 	}
 	// No fourth hand-over: the item is behind the cursor, and tries still says 3.
 	got = fire(at(45))
-	if len(f.started) != 3 || outcome(at(45)).Outcome != schedule.FiredQuiet || got.AppCheck.Tries != 3 || got.AppCheck.Last != "110" {
-		t.Fatalf("a fourth firing: started %d, %s, check %+v", len(f.started), outcome(at(45)).Outcome, got.AppCheck)
+	if len(f.started) != 3 || outcome(at(45)).Outcome != schedule.FiredQuiet || got.Checks[0].Tries != 3 || got.Checks[0].Last != "110" {
+		t.Fatalf("a fourth firing: started %d, %s, check %+v", len(f.started), outcome(at(45)).Outcome, got.Checks[0])
 	}
 	// What comes next starts its own count, and its run isn't told of an earlier one.
 	f.sv.Probe = func(context.Context, string, string, schedule.Check) (string, error) {
@@ -991,13 +991,13 @@ func TestAnUnfinishedRunsItemsGoAgainThreeTimesAtMost(t *testing.T) {
 	if len(f.started) != 4 || strings.Contains(f.started[3].Input, `"id":"m1"`) || !strings.Contains(f.started[3].Input, `"id":"m2"`) || strings.Contains(f.started[3].Input, again) {
 		t.Fatalf("the next batch: %+v", f.started[3])
 	}
-	if c := got.AppCheck; c.Last != "110" || c.Tries != 1 || outcome(at(60)).Outcome != schedule.FiredRetrying {
+	if c := got.Checks[0]; c.Last != "110" || c.Tries != 1 || outcome(at(60)).Outcome != schedule.FiredRetrying {
 		t.Fatalf("the next batch's first unfinished run: check %+v, %s", c, outcome(at(60)).Outcome)
 	}
 	// A run that finishes them moves the cursor, and ends the count and the failing.
 	f.sv.Start = func(_ context.Context, fi schedule.Firing) error { f.started = append(f.started, fi); return nil }
 	got = fire(at(75))
-	if c := got.AppCheck; c.Last != "120" || c.Tries != 0 || got.Failing != nil || outcome(at(75)).Outcome != schedule.FiredRun || !strings.Contains(f.started[4].Input, again) {
+	if c := got.Checks[0]; c.Last != "120" || c.Tries != 0 || got.Failing != nil || outcome(at(75)).Outcome != schedule.FiredRun || !strings.Contains(f.started[4].Input, again) {
 		t.Fatalf("the run that finished: check %+v, failing %+v, %s", c, got.Failing, outcome(at(75)).Outcome)
 	}
 }
@@ -1014,7 +1014,7 @@ func TestAnUnfinishedRunThatMayHaveActedIsNeverHandedAgain(t *testing.T) {
 		return schedule.ErrNotAgain
 	}
 	got := fire(at(0))
-	if c := got.AppCheck; c.Last != "110" || c.Tries != 0 || !c.Due.Equal(at(0)) {
+	if c := got.Checks[0]; c.Last != "110" || c.Tries != 0 || !c.Due.Equal(at(0)) {
 		t.Fatalf("the check after a run that may have acted: %+v", c)
 	}
 	if o := outcome(at(0)); o.Outcome != schedule.FiredUnfinished || o.Run != f.started[0].Key() {
@@ -1038,7 +1038,7 @@ func TestAnUnfinishedRunThatMayHaveActedIsNeverHandedAgain(t *testing.T) {
 	fire(at(0))
 	fire(at(15))
 	got = fire(at(30))
-	if c := got.AppCheck; c.Last != "110" || c.Tries != 0 || outcome(at(30)).Outcome != schedule.FiredUnfinished || got.Failing == nil || got.Failing.Firings != 1 {
+	if c := got.Checks[0]; c.Last != "110" || c.Tries != 0 || outcome(at(30)).Outcome != schedule.FiredUnfinished || got.Failing == nil || got.Failing.Firings != 1 {
 		t.Fatalf("acted on the third: check %+v, %s, failing %+v", c, outcome(at(30)).Outcome, got.Failing)
 	}
 }
@@ -1054,7 +1054,7 @@ func TestARepeatedUnfinishedFiringCountsOnce(t *testing.T) {
 	}
 	fire(at(0))
 	got := fire(at(0)) // delivered again: no new read, the same run
-	if c := got.AppCheck; c.Tries != 1 || c.Last != "100" || outcome(at(0)).Outcome != schedule.FiredRetrying || got.Failing != nil {
+	if c := got.Checks[0]; c.Tries != 1 || c.Last != "100" || outcome(at(0)).Outcome != schedule.FiredRetrying || got.Failing != nil {
 		t.Fatalf("a repeated first firing: check %+v, %s, failing %+v", c, outcome(at(0)).Outcome, got.Failing)
 	}
 	if len(f.started) != 2 || f.started[0].Key() != f.started[1].Key() {
@@ -1063,7 +1063,7 @@ func TestARepeatedUnfinishedFiringCountsOnce(t *testing.T) {
 	fire(at(15))
 	fire(at(30)) // the third: given up, counted in failing
 	got = fire(at(30))
-	if c := got.AppCheck; c.Tries != 3 || c.Last != "110" || outcome(at(30)).Outcome != schedule.FiredUnfinished || got.Failing == nil || got.Failing.Firings != 1 {
+	if c := got.Checks[0]; c.Tries != 3 || c.Last != "110" || outcome(at(30)).Outcome != schedule.FiredUnfinished || got.Failing == nil || got.Failing.Firings != 1 {
 		t.Fatalf("a repeated third firing: check %+v, %s, failing %+v", c, outcome(at(30)).Outcome, got.Failing)
 	}
 	// A run that may have acted, delivered again: failing counts it once.
@@ -1074,8 +1074,8 @@ func TestARepeatedUnfinishedFiringCountsOnce(t *testing.T) {
 	}
 	fire(at(0))
 	got = fire(at(0))
-	if got.Failing == nil || got.Failing.Firings != 1 || got.AppCheck.Last != "110" || outcome(at(0)).Outcome != schedule.FiredUnfinished {
-		t.Fatalf("a repeated acted firing: check %+v, %s, failing %+v", got.AppCheck, outcome(at(0)).Outcome, got.Failing)
+	if got.Failing == nil || got.Failing.Firings != 1 || got.Checks[0].Last != "110" || outcome(at(0)).Outcome != schedule.FiredUnfinished {
+		t.Fatalf("a repeated acted firing: check %+v, %s, failing %+v", got.Checks[0], outcome(at(0)).Outcome, got.Failing)
 	}
 }
 
@@ -1282,7 +1282,7 @@ func TestAHaltedAgentsFiringIsSkippedHalted(t *testing.T) {
 	f := newFixture()
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron = "*/15 * * * *"
-	s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "0"}
+	s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "0"}}
 	since := time.Date(2026, 11, 3, 8, 45, 0, 0, time.UTC)
 	s.Failing = &schedule.Failing{Since: since, Firings: 2, Last: since}
 	if err := f.store.Put(ctx, s); err != nil { // as stored then: failing is the service's own field
@@ -1304,8 +1304,8 @@ func TestAHaltedAgentsFiringIsSkippedHalted(t *testing.T) {
 		t.Fatalf("history %+v", h)
 	}
 	got, _ := f.store.Get(ctx, "t1", "inbox")
-	if got.AppCheck.Last != "0" || !got.AppCheck.Due.IsZero() || got.Failing == nil || got.Failing.Firings != 2 {
-		t.Fatalf("a halt after the read: check %+v, failing %+v", got.AppCheck, got.Failing)
+	if got.Checks[0].Last != "0" || !got.Checks[0].Due.IsZero() || got.Failing == nil || got.Failing.Firings != 2 {
+		t.Fatalf("a halt after the read: check %+v, failing %+v", got.Checks[0], got.Failing)
 	}
 	// Halted before the read: nothing is read, nothing starts, the cursor stays.
 	f.started = nil
@@ -1317,8 +1317,8 @@ func TestAHaltedAgentsFiringIsSkippedHalted(t *testing.T) {
 	if len(h) != 2 || h[0].Outcome != schedule.FiredHalted || h[0].Run != "" || len(f.started) != 0 {
 		t.Fatalf("halted before the read: history %+v, started %+v", h, f.started)
 	}
-	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.AppCheck.Last != "0" || got.Failing == nil || got.Failing.Firings != 2 {
-		t.Fatalf("halted before the read: check %+v, failing %+v", got.AppCheck, got.Failing)
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Checks[0].Last != "0" || got.Failing == nil || got.Failing.Firings != 2 {
+		t.Fatalf("halted before the read: check %+v, failing %+v", got.Checks[0], got.Failing)
 	}
 	// The halt over: the next firing hands over what came meanwhile.
 	f.sv.Probe = func(context.Context, string, string, schedule.Check) (string, error) {
@@ -1334,8 +1334,8 @@ func TestAHaltedAgentsFiringIsSkippedHalted(t *testing.T) {
 	if len(f.started) != 1 || !strings.Contains(f.started[0].Input, `"m1"`) || !strings.Contains(f.started[0].Input, `"m3"`) {
 		t.Fatalf("after the halt: started %+v", f.started)
 	}
-	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.AppCheck.Last != "3" {
-		t.Fatalf("after the halt: check %+v", got.AppCheck)
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Checks[0].Last != "3" {
+		t.Fatalf("after the halt: check %+v", got.Checks[0])
 	}
 	f.sv.Start = func(_ context.Context, fi schedule.Firing) error {
 		f.started = append(f.started, fi)
@@ -1367,7 +1367,7 @@ func TestACheckLeavesNothingBehind(t *testing.T) {
 	f := newFixture()
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron = "*/15 * * * *"
-	s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "0"}
+	s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "0"}}
 	if err := f.sv.Put(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -1392,8 +1392,8 @@ func TestACheckLeavesNothingBehind(t *testing.T) {
 		strings.Contains(f.started[0].Input, `"id":"m51"`) {
 		t.Fatalf("first: %+v", f.started)
 	}
-	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.AppCheck.Last != "50" {
-		t.Fatalf("cursor %q after the first 50", got.AppCheck.Last)
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Checks[0].Last != "50" {
+		t.Fatalf("cursor %q after the first 50", got.Checks[0].Last)
 	}
 	if err := f.sv.Fire(ctx, "t1", "inbox", at(15)); err != nil {
 		t.Fatal(err)
@@ -1436,7 +1436,7 @@ func TestACheckHandsOverOnlyWhatTheInputHolds(t *testing.T) {
 		f := newFixture()
 		s := scheduletest.Schedule("t1", "inbox")
 		s.Cron, s.Input = "*/15 * * * *", input
-		s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "0"}
+		s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "0"}}
 		if err := f.sv.Put(ctx, s); err != nil {
 			t.Fatal(err)
 		}
@@ -1452,7 +1452,7 @@ func TestACheckHandsOverOnlyWhatTheInputHolds(t *testing.T) {
 	}
 	cursor := func(f *fixture) schedule.Check {
 		got, _ := f.store.Get(ctx, "t1", "inbox")
-		return *got.AppCheck
+		return got.Checks[0]
 	}
 	text := func(n int) string { return strings.Repeat("x", n) }
 
@@ -1546,7 +1546,7 @@ func TestACheckIsChecked(t *testing.T) {
 		"first, unknown": {Tool: "x", Cursor: "c", First: "some"},
 	} {
 		s := scheduletest.Schedule("t1", "inbox")
-		s.AppCheck = c
+		s.Checks = []schedule.Check{*c}
 		if err := s.Check(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
@@ -1572,7 +1572,7 @@ func TestAFiringWhileTheTafsWaitIsSkippedCredits(t *testing.T) {
 	f := newFixture()
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron = "*/15 * * * *"
-	s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+	s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}}
 	since := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 	s.Failing = &schedule.Failing{Since: since, Firings: 1, Last: since}
 	if err := f.store.Put(ctx, s); err != nil { // as stored: failing is the service's own field
@@ -1590,9 +1590,9 @@ func TestAFiringWhileTheTafsWaitIsSkippedCredits(t *testing.T) {
 		t.Fatalf("a firing that waits is no error: %v", err)
 	}
 	got, _ := f.store.Get(ctx, "t1", "inbox")
-	if got.AppCheck.Last != "100" || got.Failing == nil || got.Failing.Firings != 1 ||
+	if got.Checks[0].Last != "100" || got.Failing == nil || got.Failing.Firings != 1 ||
 		got.Waited == nil || !got.Waited.Due.Equal(at(30)) || got.Waited.Why != "credits_used_up" {
-		t.Fatalf("cursor %q, failing %+v, waited %+v", got.AppCheck.Last, got.Failing, got.Waited)
+		t.Fatalf("cursor %q, failing %+v, waited %+v", got.Checks[0].Last, got.Failing, got.Waited)
 	}
 	if h, _ := f.history.Firings(ctx, "t1", "inbox", 10); len(h) != 1 || h[0].Outcome != schedule.FiredCredits || h[0].Run != "" {
 		t.Fatalf("history %+v", h)
@@ -1607,8 +1607,8 @@ func TestAFiringWhileTheTafsWaitIsSkippedCredits(t *testing.T) {
 	if len(f.started) != 2 || !strings.Contains(f.started[1].Input, `"id":"m1"`) || !strings.Contains(f.started[1].Input, `"id":"m2"`) {
 		t.Fatalf("started %+v", f.started)
 	}
-	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.AppCheck.Last != "120" || got.Failing != nil || got.Waited != nil {
-		t.Fatalf("after a run: cursor %q, failing %+v, waited %+v", got.AppCheck.Last, got.Failing, got.Waited)
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Checks[0].Last != "120" || got.Failing != nil || got.Waited != nil {
+		t.Fatalf("after a run: cursor %q, failing %+v, waited %+v", got.Checks[0].Last, got.Failing, got.Waited)
 	}
 
 	// Without a check, the same; a run unsets waited.
@@ -1657,7 +1657,7 @@ func TestASwitchingAgentsFiringIsSkippedSwitching(t *testing.T) {
 	f := newFixture()
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron = "*/15 * * * *"
-	s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "0"}
+	s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "0"}}
 	since := time.Date(2026, 11, 3, 8, 45, 0, 0, time.UTC)
 	s.Failing = &schedule.Failing{Since: since, Firings: 2, Last: since}
 	if err := f.store.Put(ctx, s); err != nil {
@@ -1683,8 +1683,8 @@ func TestASwitchingAgentsFiringIsSkippedSwitching(t *testing.T) {
 		t.Fatalf("history %+v", h)
 	}
 	got, _ := f.store.Get(ctx, "t1", "inbox")
-	if got.AppCheck.Last != "0" || got.Failing == nil || got.Failing.Firings != 2 {
-		t.Fatalf("cursor %q, failing %+v", got.AppCheck.Last, got.Failing)
+	if got.Checks[0].Last != "0" || got.Failing == nil || got.Failing.Firings != 2 {
+		t.Fatalf("cursor %q, failing %+v", got.Checks[0].Last, got.Failing)
 	}
 	// Once the new version is live, the next firing hands it the same items.
 	switching = false
@@ -1722,7 +1722,7 @@ func TestACheckThatCouldntReadIsKeptAsFailing(t *testing.T) {
 	f := newFixture()
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron = "*/15 * * * *"
-	s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+	s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}}
 	if err := f.store.Put(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -1743,8 +1743,8 @@ func TestACheckThatCouldntReadIsKeptAsFailing(t *testing.T) {
 		t.Fatalf("history %+v", h)
 	}
 	got, _ := f.store.Get(ctx, "t1", "inbox")
-	if got.AppCheck.Last != "100" || got.Failing == nil || got.Failing.Firings != 1 || !got.Failing.Since.Equal(at(0)) {
-		t.Fatalf("cursor %q, failing %+v", got.AppCheck.Last, got.Failing)
+	if got.Checks[0].Last != "100" || got.Failing == nil || got.Failing.Firings != 1 || !got.Failing.Since.Equal(at(0)) {
+		t.Fatalf("cursor %q, failing %+v", got.Checks[0].Last, got.Failing)
 	}
 	if len(f.started) != 0 {
 		t.Fatalf("a run started: %+v", f.started)
@@ -1776,8 +1776,8 @@ func TestACheckThatCouldntReadIsKeptAsFailing(t *testing.T) {
 	if err := f.sv.Fire(ctx, "t1", "inbox", at(90)); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Failing != nil || got.AppCheck.Last != "110" {
-		t.Fatalf("cursor %q, failing %+v", got.AppCheck.Last, got.Failing)
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Failing != nil || got.Checks[0].Last != "110" {
+		t.Fatalf("cursor %q, failing %+v", got.Checks[0].Last, got.Failing)
 	}
 }
 
@@ -1791,7 +1791,7 @@ func TestACheckReadRefusedForAHaltOrASwitchIsThatSkip(t *testing.T) {
 		f := newFixture()
 		s := scheduletest.Schedule("t1", "inbox")
 		s.Cron = "*/15 * * * *"
-		s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+		s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}}
 		if err := f.store.Put(ctx, s); err != nil {
 			t.Fatal(err)
 		}
@@ -1803,8 +1803,8 @@ func TestACheckReadRefusedForAHaltOrASwitchIsThatSkip(t *testing.T) {
 		if len(h) != 1 || h[0].Outcome != c.outcome {
 			t.Fatalf("%s: history %+v", c.outcome, h)
 		}
-		if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Failing != nil || got.AppCheck.Last != "100" {
-			t.Fatalf("%s: cursor %q, failing %+v", c.outcome, got.AppCheck.Last, got.Failing)
+		if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Failing != nil || got.Checks[0].Last != "100" {
+			t.Fatalf("%s: cursor %q, failing %+v", c.outcome, got.Checks[0].Last, got.Failing)
 		}
 	}
 }
@@ -1816,7 +1816,7 @@ func TestACheckThatTakesAllHandsTheQueueAlreadyThere(t *testing.T) {
 	f := newFixture()
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron = "*/15 * * * *"
-	s.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}
+	s.Checks = []schedule.Check{{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}}
 	if err := f.sv.Put(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -1831,16 +1831,16 @@ func TestACheckThatTakesAllHandsTheQueueAlreadyThere(t *testing.T) {
 	}
 
 	fire(at(0)) // nothing open yet: quiet, and still first
-	if got, _ := f.store.Get(ctx, "t1", "inbox"); len(f.started) != 0 || got.AppCheck.Last != "" {
-		t.Fatalf("empty queue: started %d, cursor %q", len(f.started), got.AppCheck.Last)
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); len(f.started) != 0 || got.Checks[0].Last != "" {
+		t.Fatalf("empty queue: started %d, cursor %q", len(f.started), got.Checks[0].Last)
 	}
 	result = `{"data":[{"id":"r1","created":100},{"id":"r2","created":120}]}`
 	fire(at(15)) // the queue already there is the work
 	if len(f.started) != 1 || !strings.Contains(f.started[0].Input, `"id":"r1"`) || !strings.Contains(f.started[0].Input, `"id":"r2"`) {
 		t.Fatalf("first check with all: %+v", f.started)
 	}
-	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.AppCheck.Last != "120" {
-		t.Fatalf("cursor %q", got.AppCheck.Last)
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Checks[0].Last != "120" {
+		t.Fatalf("cursor %q", got.Checks[0].Last)
 	}
 	result = `{"data":[{"id":"r2","created":120},{"id":"r3","created":130}]}`
 	fire(at(30))
@@ -1857,7 +1857,7 @@ func TestACheckWhoseItemsLackTheCursorFails(t *testing.T) {
 		f := newFixture()
 		s := scheduletest.Schedule("t1", "inbox")
 		s.Cron = "*/15 * * * *"
-		s.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created_at", First: first}
+		s.Checks = []schedule.Check{{Tool: "helpdesk__open", Items: "data", Cursor: "created_at", First: first}}
 		if err := f.sv.Put(ctx, s); err != nil {
 			t.Fatal(err)
 		}
@@ -1895,7 +1895,7 @@ func TestARunStartedByHandThatDidNothingHandsItsItemsAgain(t *testing.T) {
 		f := newFixture()
 		s := scheduletest.Schedule("t1", "inbox")
 		s.Cron = "*/15 * * * *"
-		s.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}
+		s.Checks = []schedule.Check{{Tool: "helpdesk__open", Items: "data", Cursor: "created", First: schedule.FirstAll}}
 		if err := f.sv.Put(ctx, s); err != nil {
 			t.Fatal(err)
 		}
@@ -1912,8 +1912,8 @@ func TestARunStartedByHandThatDidNothingHandsItsItemsAgain(t *testing.T) {
 			t.Fatalf("%s: by hand %q %v %+v", tc.name, outcome, err, byHand)
 		}
 		got, _ := f.store.Get(ctx, "t1", "inbox")
-		if got.AppCheck.Last != "120" || got.AppCheck.Handed == nil || got.AppCheck.Handed.Run != byHand[0].Key() || got.AppCheck.Handed.Last != "" {
-			t.Fatalf("%s: kept %+v", tc.name, got.AppCheck)
+		if got.Checks[0].Last != "120" || got.Checks[0].Handed == nil || got.Checks[0].Handed.Run != byHand[0].Key() || got.Checks[0].Handed.Last != "" {
+			t.Fatalf("%s: kept %+v", tc.name, got.Checks[0])
 		}
 		f.sv.RunEnded = func(_ context.Context, tenant, run string) (bool, error) {
 			if tenant != "t1" || run != byHand[0].Key() {
@@ -1931,8 +1931,8 @@ func TestARunStartedByHandThatDidNothingHandsItsItemsAgain(t *testing.T) {
 			t.Fatalf("%s: started %+v, want again %v", tc.name, f.started, tc.again)
 		}
 		after, _ := f.store.Get(ctx, "t1", "inbox")
-		if wantHanded := !tc.done; (after.AppCheck.Handed != nil) != wantHanded {
-			t.Fatalf("%s: handed kept %+v", tc.name, after.AppCheck.Handed)
+		if wantHanded := !tc.done; (after.Checks[0].Handed != nil) != wantHanded {
+			t.Fatalf("%s: handed kept %+v", tc.name, after.Checks[0].Handed)
 		}
 	}
 }
@@ -1961,9 +1961,9 @@ func TestACheckThatCouldntBeUsedLogsItsReason(t *testing.T) {
 		f.sv.Log = slog.New(slog.NewJSONHandler(&out, nil))
 		s := scheduletest.Schedule("t1", "inbox")
 		s.Cron = "*/15 * * * *"
-		s.AppCheck = &schedule.Check{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}
+		s.Checks = []schedule.Check{{Tool: "gmail__list", Items: "data", Cursor: "created", Last: "100"}}
 		if c.result == "[1,2]" {
-			s.AppCheck.Items = ""
+			s.Checks[0].Items = ""
 		}
 		if err := f.store.Put(ctx, s); err != nil {
 			t.Fatal(err)
@@ -2035,19 +2035,19 @@ func TestACheckRunThatOutgrewItsContextCountsAsFailing(t *testing.T) {
 	if o := outcome(at(0)); o.Outcome != schedule.FiredContextOverflow || o.Run != f.started[0].Key() {
 		t.Fatalf("its firing: %+v", o)
 	}
-	if c := got.AppCheck; c.Last != "100" || c.Tries != 1 || !c.Due.Equal(at(0)) {
+	if c := got.Checks[0]; c.Last != "100" || c.Tries != 1 || !c.Due.Equal(at(0)) {
 		t.Fatalf("the cursor moved past items a run that changed nothing didn't finish: %+v", c)
 	}
 	if fl := got.Failing; fl == nil || fl.Firings != 1 || fl.Outcome != schedule.FiredContextOverflow {
 		t.Fatalf("failing %+v", got.Failing)
 	}
 	got = fire(at(0)) // delivered again: counted once, tries too
-	if got.Failing.Firings != 1 || got.AppCheck.Tries != 1 || outcome(at(0)).Outcome != schedule.FiredContextOverflow {
-		t.Fatalf("a repeat: check %+v, failing %+v", got.AppCheck, got.Failing)
+	if got.Failing.Firings != 1 || got.Checks[0].Tries != 1 || outcome(at(0)).Outcome != schedule.FiredContextOverflow {
+		t.Fatalf("a repeat: check %+v, failing %+v", got.Checks[0], got.Failing)
 	}
 	got = fire(at(15)) // handed again, counted again
-	if len(f.started) != 3 || !strings.Contains(f.started[2].Input, `"id":"m1"`) || got.Failing.Firings != 2 || got.AppCheck.Tries != 2 {
-		t.Fatalf("the second: started %d, check %+v, failing %+v", len(f.started), got.AppCheck, got.Failing)
+	if len(f.started) != 3 || !strings.Contains(f.started[2].Input, `"id":"m1"`) || got.Failing.Firings != 2 || got.Checks[0].Tries != 2 {
+		t.Fatalf("the second: started %d, check %+v, failing %+v", len(f.started), got.Checks[0], got.Failing)
 	}
 
 	f, fire, outcome, at = checked(t)
@@ -2056,7 +2056,7 @@ func TestACheckRunThatOutgrewItsContextCountsAsFailing(t *testing.T) {
 		return errors.Join(schedule.ErrContextOverflow, schedule.ErrNotAgain)
 	}
 	got = fire(at(0))
-	if c := got.AppCheck; c.Last != "110" || c.Tries != 0 || outcome(at(0)).Outcome != schedule.FiredContextOverflow || got.Failing == nil || got.Failing.Firings != 1 {
+	if c := got.Checks[0]; c.Last != "110" || c.Tries != 0 || outcome(at(0)).Outcome != schedule.FiredContextOverflow || got.Failing == nil || got.Failing.Firings != 1 {
 		t.Fatalf("one that may have acted: check %+v, %s, failing %+v", c, outcome(at(0)).Outcome, got.Failing)
 	}
 }
@@ -2091,7 +2091,7 @@ func TestACheckTheAppRefusedKeepsHowItAnswered(t *testing.T) {
 	f.sv.Log = slog.New(slog.NewJSONHandler(&out, nil))
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron = "*/15 * * * *"
-	s.AppCheck = &schedule.Check{Tool: "list_threads", Items: "threads", Cursor: "historyId"}
+	s.Checks = []schedule.Check{{Tool: "list_threads", Items: "threads", Cursor: "historyId"}}
 	if err := f.store.Put(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -2128,12 +2128,12 @@ func TestACheckFirstFiringHandsWhatCameAfterItWasSet(t *testing.T) {
 	f.sv.Now = func() time.Time { return set }
 	s := scheduletest.Schedule("t1", "inbox")
 	s.Cron = "*/15 * * * *"
-	s.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "submitted_at"}
+	s.Checks = []schedule.Check{{Tool: "helpdesk__open", Items: "data", Cursor: "submitted_at"}}
 	if err := f.sv.Put(ctx, s); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := f.store.Get(ctx, "t1", "inbox"); !got.AppCheck.Since.Equal(set) || got.AppCheck.Last != "" {
-		t.Fatalf("stored check: since %v, cursor %q", got.AppCheck.Since, got.AppCheck.Last)
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); !got.Checks[0].Since.Equal(set) || got.Checks[0].Last != "" {
+		t.Fatalf("stored check: since %v, cursor %q", got.Checks[0].Since, got.Checks[0].Last)
 	}
 	result := `{"data":[{"id":"old","submitted_at":"2026-11-10T08:55:00Z"},{"id":"lead","submitted_at":"2026-11-10T09:07:18Z"}]}`
 	f.sv.Probe = func(context.Context, string, string, schedule.Check) (string, error) { return result, nil }
@@ -2143,14 +2143,14 @@ func TestACheckFirstFiringHandsWhatCameAfterItWasSet(t *testing.T) {
 	if len(f.started) != 1 || !strings.Contains(f.started[0].Input, `"id":"lead"`) || strings.Contains(f.started[0].Input, `"id":"old"`) {
 		t.Fatalf("first firing: %+v", f.started)
 	}
-	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.AppCheck.Last != "2026-11-10T09:07:18Z" {
-		t.Fatalf("cursor %q", got.AppCheck.Last)
+	if got, _ := f.store.Get(ctx, "t1", "inbox"); got.Checks[0].Last != "2026-11-10T09:07:18Z" {
+		t.Fatalf("cursor %q", got.Checks[0].Last)
 	}
 	// More items at one time after since than one run takes: the next firing,
 	// still a first one, hands only the ones left, never the same items again.
 	b := scheduletest.Schedule("t1", "burst")
 	b.Cron = "*/15 * * * *"
-	b.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "submitted_at"}
+	b.Checks = []schedule.Check{{Tool: "helpdesk__open", Items: "data", Cursor: "submitted_at"}}
 	if err := f.sv.Put(ctx, b); err != nil {
 		t.Fatal(err)
 	}
@@ -2163,8 +2163,8 @@ func TestACheckFirstFiringHandsWhatCameAfterItWasSet(t *testing.T) {
 	if err := f.sv.Fire(ctx, "t1", "burst", set.Add(15*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := f.store.Get(ctx, "t1", "burst"); len(f.started) != before+1 || got.AppCheck.Partial == nil || got.AppCheck.Last != "" {
-		t.Fatalf("a burst's first firing: started %d, check %+v", len(f.started)-before, got.AppCheck)
+	if got, _ := f.store.Get(ctx, "t1", "burst"); len(f.started) != before+1 || got.Checks[0].Partial == nil || got.Checks[0].Last != "" {
+		t.Fatalf("a burst's first firing: started %d, check %+v", len(f.started)-before, got.Checks[0])
 	}
 	if err := f.sv.Fire(ctx, "t1", "burst", set.Add(30*time.Minute)); err != nil {
 		t.Fatal(err)
@@ -2176,7 +2176,7 @@ func TestACheckFirstFiringHandsWhatCameAfterItWasSet(t *testing.T) {
 	// Nothing after it at the first firing: quiet, and it still hands what comes next.
 	q := scheduletest.Schedule("t1", "quiet")
 	q.Cron = "*/15 * * * *"
-	q.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "submitted_at"}
+	q.Checks = []schedule.Check{{Tool: "helpdesk__open", Items: "data", Cursor: "submitted_at"}}
 	if err := f.sv.Put(ctx, q); err != nil {
 		t.Fatal(err)
 	}
@@ -2191,7 +2191,7 @@ func TestACheckFirstFiringHandsWhatCameAfterItWasSet(t *testing.T) {
 	// A cursor that isn't a time (an increasing number): the first firing only takes it, as before.
 	n := scheduletest.Schedule("t1", "numbered")
 	n.Cron = "*/15 * * * *"
-	n.AppCheck = &schedule.Check{Tool: "helpdesk__open", Items: "data", Cursor: "created"}
+	n.Checks = []schedule.Check{{Tool: "helpdesk__open", Items: "data", Cursor: "created"}}
 	if err := f.sv.Put(ctx, n); err != nil {
 		t.Fatal(err)
 	}
@@ -2200,8 +2200,8 @@ func TestACheckFirstFiringHandsWhatCameAfterItWasSet(t *testing.T) {
 	if err := f.sv.Fire(ctx, "t1", "numbered", set.Add(15*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := f.store.Get(ctx, "t1", "numbered"); len(f.started) != before || got.AppCheck.Last != "100" {
-		t.Fatalf("a numbered cursor: started %d, cursor %q", len(f.started)-before, got.AppCheck.Last)
+	if got, _ := f.store.Get(ctx, "t1", "numbered"); len(f.started) != before || got.Checks[0].Last != "100" {
+		t.Fatalf("a numbered cursor: started %d, cursor %q", len(f.started)-before, got.Checks[0].Last)
 	}
 }
 
@@ -2221,7 +2221,7 @@ func TestACheckFirstFiringReadsAUnixTimeCursor(t *testing.T) {
 		t.Helper()
 		s := scheduletest.Schedule("t1", name)
 		s.Cron = "*/15 * * * *"
-		s.AppCheck = &schedule.Check{Tool: "payments__list_charges", Items: "data", Cursor: cursor}
+		s.Checks = []schedule.Check{{Tool: "payments__list_charges", Items: "data", Cursor: cursor}}
 		if err := f.sv.Put(ctx, s); err != nil {
 			t.Fatal(err)
 		}
@@ -2231,7 +2231,7 @@ func TestACheckFirstFiringReadsAUnixTimeCursor(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, _ := f.store.Get(ctx, "t1", name)
-		return len(f.started) - before, got.AppCheck.Last
+		return len(f.started) - before, got.Checks[0].Last
 	}
 	old, after := set.Add(-5*time.Minute).Unix(), set.Add(7*time.Minute).Unix()
 	// Seconds, under Stripe's created: the charge after since wakes the run, the old one stays old.

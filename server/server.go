@@ -1260,6 +1260,23 @@ type scheduleView struct {
 	Next *time.Time `json:"next,omitempty"`
 }
 
+// MarshalJSON writes v's schedule as it writes itself (Schedule.MarshalJSON, which v would otherwise take in place of its own
+// fields), with its next firing beside it.
+func (v scheduleView) MarshalJSON() ([]byte, error) {
+	b, err := json.Marshal(v.Schedule)
+	if err != nil || v.Next == nil {
+		return b, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return nil, err
+	}
+	if fields["next"], err = json.Marshal(v.Next); err != nil {
+		return nil, err
+	}
+	return json.Marshal(fields)
+}
+
 func (s *Server) view(sc schedule.Schedule) scheduleView {
 	// Its rules as they apply: an empty one is its default.
 	sc.Kind, sc.Missed, sc.Busy = sc.KindOf(), sc.MissedRule(), cmp.Or(sc.Busy, schedule.BusySkip)
@@ -1274,9 +1291,13 @@ func (s *Server) view(sc schedule.Schedule) scheduleView {
 // readSchedule reads a schedule from the body. Its tenant is the caller's; a
 // body that names another is refused rather than read.
 func readSchedule(r *http.Request, c Caller) (schedule.Schedule, error) {
-	var sc schedule.Schedule
-	if err := decode(r, &sc); err != nil {
-		return sc, err
+	var raw json.RawMessage
+	if err := decode(r, &raw); err != nil {
+		return schedule.Schedule{}, err
+	}
+	sc, err := schedule.ReadStrict(raw)
+	if err != nil {
+		return sc, bad("the body is not the JSON this route takes: %v", err)
 	}
 	if sc.Tenant != "" && sc.Tenant != c.Tenant {
 		return sc, bad("the tenant comes from the caller, not the body")
@@ -1285,10 +1306,7 @@ func readSchedule(r *http.Request, c Caller) (schedule.Schedule, error) {
 	// The service keeps them, from the firings: a body's are ignored, and so
 	// is what a body's check says it kept (its cursor).
 	sc.Failing, sc.Waited, sc.Ceiling = nil, nil, nil
-	if sc.AppCheck != nil {
-		fresh := sc.AppCheck.Fresh()
-		sc.AppCheck = &fresh
-	}
+	sc.Checks = schedule.KeepingAll(sc.Checks, nil)
 	return sc, nil
 }
 
@@ -1376,17 +1394,19 @@ func (s *Server) updateSchedule(ctx context.Context, c Caller, r *http.Request) 
 	// skips what came since the last check. One that reads something else,
 	// or for another agent, starts anew, and takes its cursor at its first
 	// firing.
-	if sc.AppCheck != nil && sc.Agent == old.Agent {
-		kept := sc.AppCheck.Keeping(old.AppCheck)
-		sc.AppCheck = &kept
+	if sc.Agent == old.Agent {
+		sc.Checks = schedule.KeepingAll(sc.Checks, old.Checks)
 	}
 	// A check that now reads another tool, or another agent's, reads one the agent has: a new
 	// version that moved the taf to another connection while its check kept the old read failed at
 	// every firing as no_tool (Nov 2026). One that reads what it read keeps
 	// working as it did, so a schedule whose read is gone can still be paused or moved.
-	if sc.AppCheck != nil && (old.AppCheck == nil || old.AppCheck.Tool != sc.AppCheck.Tool || old.Agent != sc.Agent) {
-		if ce := s.Schedules.MissingTool(ctx, c.Tenant, sc.Agent, sc.AppCheck.Tool); ce != nil {
-			return 0, nil, conflict(string(ce.Reason), checkToolWords(ce, sc.AppCheck.Tool))
+	for _, ck := range sc.Checks {
+		if old.Agent == sc.Agent && slices.ContainsFunc(old.Checks, func(o schedule.Check) bool { return o.Tool == ck.Tool }) {
+			continue
+		}
+		if ce := s.Schedules.MissingTool(ctx, c.Tenant, sc.Agent, ck.Tool); ce != nil {
+			return 0, nil, conflict(string(ce.Reason), checkToolWords(ce, ck.Tool))
 		}
 	}
 	if err := s.putSchedule(ctx, &sc); err != nil {
