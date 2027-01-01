@@ -362,7 +362,7 @@ func (c Check) batchAfter(input, before, result, tool string) (runInput string, 
 		carried++
 		// A cursor that stands null is a good read of nothing yet, such as a cancel time on a subscription nobody
 		// cancelled: the item has the field, so the list isn't stuck, and it's neither new nor where the cursor is.
-		if v == nil {
+		if isNull(v) {
 			continue
 		}
 		cur := cursorText(v)
@@ -393,6 +393,11 @@ func (c Check) batchAfter(input, before, result, tool string) (runInput string, 
 	// the schedule's failing count says so.
 	if len(arr) > 0 && carried == 0 {
 		return "", c, 0, 0, &CheckError{Reason: ReasonNoCursor, Err: fmt.Errorf("schedule: the check's items have no %q field%s", c.Cursor, timesIn(arr))}
+	}
+	if taking && stuck && next.Last == "" {
+		// Nothing but nulls yet: it stays as it was until a cursor comes, so no later firing takes its long-past yes
+		// or its queue for what came after it.
+		next.Last = "null"
 	}
 	if taking {
 		return "", next, 0, 0, nil
@@ -674,7 +679,7 @@ func allTimes(arr []any, field string) bool {
 			continue
 		}
 		v, ok := m[field]
-		if !ok || v == nil {
+		if !ok || isNull(v) {
 			continue
 		}
 		if _, ok := cursorTime(cursorText(v), field); !ok {
@@ -684,6 +689,9 @@ func allTimes(arr []any, field string) bool {
 	}
 	return n > 0
 }
+
+// isNull says a cursor's value stands for nothing yet: JSON null, or the text null where an app writes it so.
+func isNull(v any) bool { return v == nil || v == "null" }
 
 // after reports whether a is past b: as numbers when both are, else as text.
 func after(a, b string) bool {

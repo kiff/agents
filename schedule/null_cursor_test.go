@@ -119,3 +119,41 @@ func TestAListWithNoYesTimeTakesNoNullForItsCursor(t *testing.T) {
 		t.Fatalf("the next cancel isn't handed: %v, %+v", err, l.started)
 	}
 }
+
+// A stuck list that reads nothing but nulls stays as it was: no later firing hands what's old, under its yes or its queue.
+func TestAStuckListThatReadsOnlyNullsHandsNothingOldLater(t *testing.T) {
+	for _, first := range []string{"", schedule.FirstAll} {
+		l := subscriptions(t, 0)
+		s := l.stored(t)
+		s.Checks[0].Last, s.Checks[0].First = "null", first
+		if err := l.store.Put(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		l.read(sub("sub_a", -1))
+		l.fire(t, 0)
+		l.read(sub("sub_a", -1), sub("sub_old", -120), sub("sub_older", -240))
+		l.fire(t, 15)
+		if len(l.started) != 0 {
+			t.Fatalf("first %q: a stuck list handed what's old: %+v", first, l.started)
+		}
+		l.read(sub("sub_a", -1), sub("sub_old", -120), sub("sub_new", 40))
+		if err := l.fire(t, 45); err != nil || len(l.started) != 1 || !strings.Contains(l.started[0].Input, `"sub_new"`) || strings.Contains(l.started[0].Input, `"sub_old"`) {
+			t.Fatalf("first %q: what came after isn't handed alone: %v, %+v", first, err, l.started)
+		}
+	}
+}
+
+// An app that writes an unset cursor as the text null is read as one that writes null.
+func TestACursorWrittenAsTheTextNullIsNull(t *testing.T) {
+	l := subscriptions(t, 0)
+	s := l.stored(t)
+	s.Checks[0].Since = time.Time{}
+	if err := l.store.Put(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	l.reads["billing__list_subscriptions"] = `{"data":[{"id":"sub_a","canceled_at":"null"},` + sub("sub_gone", -60) + `]}`
+	l.fire(t, 0)
+	if got := l.stored(t).Checks[0].Last; got == "null" || got == "" {
+		t.Fatalf("the first check kept %q for its cursor", got)
+	}
+}
