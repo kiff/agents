@@ -72,6 +72,11 @@ type Check struct {
 	// cursor moves past them all the same, and Tries stays there, to say
 	// so, until the check hands a run items again.
 	Tries int `json:"tries,omitempty"`
+	// Unread counts the firings in a row whose read of this list failed while another list of the schedule could be read,
+	// and UnreadWhy is the last one's reason, kept by the service: a list that can't be read is seen by whoever reads the
+	// schedule, though the others keep it from failing. Unset once this list is read again.
+	Unread    int    `json:"unread,omitempty"`
+	UnreadWhy string `json:"unread_why,omitempty"`
 	// Handed is the run a firing by hand (Service.TriggerNow) handed items
 	// to, which runs in the background, with the check's state before it:
 	// if that run ends having done nothing, the next firing hands the same
@@ -123,6 +128,7 @@ func sameJSON(a, b json.RawMessage) bool {
 // caller's.
 func (c Check) Fresh() Check {
 	c.Last, c.Since, c.Due, c.Unlooked, c.Partial, c.Tries, c.Handed = "", time.Time{}, time.Time{}, time.Time{}, nil, 0, nil
+	c.Unread, c.UnreadWhy = 0, ""
 	return c
 }
 
@@ -134,6 +140,7 @@ func (c Check) Keeping(o *Check) Check {
 	c = c.Fresh()
 	if o != nil && c.Reads(*o) {
 		c.Last, c.Since, c.Due, c.Unlooked, c.Partial, c.Tries, c.Handed = o.Last, o.Since, o.Due, o.Unlooked, o.Partial, o.Tries, o.Handed
+		c.Unread, c.UnreadWhy = o.Unread, o.UnreadWhy
 	}
 	return c
 }
@@ -295,6 +302,13 @@ func reasonOf(err error) CheckReason {
 // batch is the run's input with c's new items in result after it, under their heading, which names tool when it isn't
 // "" (a schedule of several lists), and c as it is once they're handed.
 func (c Check) batch(input, result, tool string) (runInput string, next Check, n, tooLarge int, err error) {
+	return c.batchAfter(input, "", result, tool)
+}
+
+// batchAfter is batch where the lists read before c handed before, which follows input in the run's input. An item is too
+// large only if no run could take it with input alone; one that would fit a run of its own, but not the room before left,
+// waits for the next firing.
+func (c Check) batchAfter(input, before, result, tool string) (runInput string, next Check, n, tooLarge int, err error) {
 	next = c
 	next.Unlooked = time.Time{}
 	var root any
@@ -370,21 +384,24 @@ func (c Check) batch(input, result, tool string) (runInput string, next Check, n
 	// Oldest first, whatever order the app lists them in.
 	sort.SliceStable(fresh, func(i, j int) bool { return after(fresh[j].cur, fresh[i].cur) })
 
-	head := input
+	section := ""
 	switch {
 	case c.Tries > 0 && c.Tries < MaxCheckTries:
-		head += againNote
+		section += againNote
 	case !c.Unlooked.IsZero():
-		head += lookedAloneNote
+		section += lookedAloneNote
 	}
 	if tool == "" {
-		head += itemsHead
+		section += itemsHead
 	} else {
-		head += fmt.Sprintf(itemsFromHead, tool)
+		section += fmt.Sprintf(itemsFromHead, tool)
 	}
-	room := MaxInput - len(head) - len(tooLargeNote) - 8
+	head := input + section
+	room := MaxInput - len(head) - len(before) - len(tooLargeNote) - 8
 	var b strings.Builder
-	b.WriteString(head)
+	b.WriteString(input)
+	b.WriteString(before)
+	b.WriteString(section)
 	for i := 0; i < len(fresh); {
 		j := i
 		for j < len(fresh) && fresh[j].cur == fresh[i].cur {

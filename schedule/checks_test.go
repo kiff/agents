@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -243,5 +244,163 @@ func TestATimetableReadsAtMostFourListsEachOnce(t *testing.T) {
 	s.Checks = []schedule.Check{{Tool: "mail__list_messages", Cursor: "received"}, {Tool: "mail__list_messages", Cursor: "received"}}
 	if err := s.Check(); err == nil {
 		t.Fatal("the same list twice accepted")
+	}
+}
+
+// An item of a later list that doesn't fit the room the lists before it left waits for the next firing, whole: it's too
+// large only if no run could take it.
+func TestAnItemThatDoesntFitWhatTheListsBeforeLeftWaitsForTheNextFiring(t *testing.T) {
+	l := newLists(t)
+	l.reads["billing__list_cancellations"] = `{"data":[{"id":"c0","created":1}]}`
+	l.reads["mail__list_messages"] = `{"data":[{"id":"m0","received":1}]}`
+	if err := l.fire(t, 0); err != nil {
+		t.Fatal(err)
+	}
+	// Cancellations enough to fill most of a run, and one answer that would fit a run of its own.
+	var many []string
+	for i := range schedule.MaxCheckItems {
+		many = append(many, `{"id":"c`+strings.Repeat("x", 560)+string(rune('A'+i%26))+`","created":`+itoa(10+i)+`}`)
+	}
+	l.reads["billing__list_cancellations"] = `{"data":[` + strings.Join(many, ",") + `]}`
+	answer := `{"id":"m1","received":20,"text":"` + strings.Repeat("y", 5000) + `"}`
+	l.reads["mail__list_messages"] = `{"data":[` + answer + `]}`
+	if err := l.fire(t, 15); err != nil || len(l.started) != 1 {
+		t.Fatalf("the first run: %v, %d", err, len(l.started))
+	}
+	if len(l.started[0].Input) > schedule.MaxInput {
+		t.Fatalf("the run's input is %d bytes, past %d", len(l.started[0].Input), schedule.MaxInput)
+	}
+	if strings.Contains(l.started[0].Input, `"id":"m1"`) || l.outcome(15) == schedule.FiredTooLarge || strings.Contains(l.started[0].Input, "too large") {
+		t.Fatalf("the answer was handed, or called too large: %s", l.outcome(15))
+	}
+	if s := l.stored(t); s.Checks[1].Last != "1" {
+		t.Fatalf("the answer's list moved past it: %q", s.Checks[1].Last)
+	}
+	// The next firing hands it.
+	l.reads["billing__list_cancellations"] = `{"data":[]}`
+	if err := l.fire(t, 30); err != nil || len(l.started) != 2 || !strings.Contains(l.started[1].Input, `"id":"m1"`) {
+		t.Fatalf("the answer waited, and wasn't handed: %v, %d", err, len(l.started))
+	}
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// A firing that handed one list's items and left another for the run stores nothing before its run: delivered again, it
+// reads again and starts the same run with the same input, so its items are neither lost nor handed twice.
+func TestAFiringThatLeftAListForItsRunIsTheSameWhenDeliveredAgain(t *testing.T) {
+	l := newLists(t)
+	l.reads["billing__list_cancellations"] = `{"data":[{"id":"c1","created":100}]}`
+	l.reads["mail__list_messages"] = `{"data":[{"id":"m1","received":500}]}`
+	if err := l.fire(t, 0); err != nil {
+		t.Fatal(err)
+	}
+	l.fails["billing__list_cancellations"] = asksFirst()
+	l.reads["mail__list_messages"] = `{"data":[{"id":"m2","received":510}]}`
+	var tried []schedule.Firing
+	start := l.sv.Start
+	l.sv.Start = func(_ context.Context, fi schedule.Firing) error {
+		tried = append(tried, fi)
+		return errors.New("the worker stopped before the run began")
+	}
+	if err := l.fire(t, 60); err == nil {
+		t.Fatal("a run that never began isn't an error")
+	}
+	if s := l.stored(t); !s.Checks[0].Unlooked.IsZero() || !s.Checks[1].Due.IsZero() || s.Checks[1].Last != "500" {
+		t.Fatalf("stored before its run: %+v", s.Checks)
+	}
+	l.sv.Start = start
+	if err := l.fire(t, 60); err != nil || len(l.started) != 1 {
+		t.Fatalf("delivered again: %v, %d", err, len(l.started))
+	}
+	if len(tried) != 1 || l.started[0].Input != tried[0].Input || l.started[0].Key() != tried[0].Key() || !strings.Contains(l.started[0].Input, `"id":"m2"`) {
+		t.Fatalf("delivered again with another input or run: %+v, %+v", tried, l.started)
+	}
+	if s := l.stored(t); !s.Checks[0].Unlooked.Equal(listsAt(60)) || !s.Checks[1].Due.Equal(listsAt(60)) || s.Checks[1].Last != "510" {
+		t.Fatalf("after its run: %+v", s.Checks)
+	}
+}
+
+// Each list counts the runs it handed the same items to: one that hands its items for the first time beside one that has
+// handed its own twice is handed again, while the other is given up.
+func TestEachListCountsItsOwnTries(t *testing.T) {
+	l := newLists(t)
+	l.reads["billing__list_cancellations"] = `{"data":[{"id":"c0","created":1}]}`
+	l.reads["mail__list_messages"] = `{"data":[{"id":"m0","received":1}]}`
+	if err := l.fire(t, 0); err != nil {
+		t.Fatal(err)
+	}
+	l.sv.Start = func(_ context.Context, fi schedule.Firing) error {
+		l.started = append(l.started, fi)
+		return schedule.ErrUnfinished
+	}
+	l.reads["billing__list_cancellations"] = `{"data":[{"id":"c1","created":2}]}`
+	for m := 15; m <= 30; m += 15 {
+		_ = l.fire(t, m)
+	}
+	if s := l.stored(t); s.Checks[0].Tries != 2 || s.Checks[0].Last != "1" {
+		t.Fatalf("after two runs that didn't finish: %+v", s.Checks[0])
+	}
+	l.reads["mail__list_messages"] = `{"data":[{"id":"m1","received":2}]}`
+	_ = l.fire(t, 45)
+	s := l.stored(t)
+	if s.Checks[0].Last != "2" || s.Checks[0].Tries != schedule.MaxCheckTries {
+		t.Fatalf("the list handed three times isn't given up: %+v", s.Checks[0])
+	}
+	if s.Checks[1].Last != "1" || s.Checks[1].Tries != 1 || l.outcome(45) != schedule.FiredRetrying {
+		t.Fatalf("the list handed once is given up with the other: %+v, %s", s.Checks[1], l.outcome(45))
+	}
+}
+
+// A body the API reads is held to a schedule's fields, and to one list where it says its check beside its checks; a
+// record stored is read as it was, whatever it holds besides.
+func TestABodyIsReadStrictlyAndAStoredScheduleAsItWas(t *testing.T) {
+	base := `"tenant":"t1","id":"inbox","agent":"payouts","cron":"*/15 * * * *","input":"x","enabled":true`
+	list := `{"tool":"mail__list_messages","cursor":"received"}`
+	for name, c := range map[string]struct {
+		body string
+		ok   bool
+	}{
+		"its list":                  {`{` + base + `,"checks":[` + list + `]}`, true},
+		"its one check":             {`{` + base + `,"check":` + list + `}`, true},
+		"both, alike":               {`{` + base + `,"check":` + list + `,"checks":[` + list + `]}`, true},
+		"both, another list":        {`{` + base + `,"check":{"tool":"mail__search","cursor":"received"},"checks":[` + list + `]}`, false},
+		"both, beside two":          {`{` + base + `,"check":` + list + `,"checks":[` + list + `,{"tool":"billing__list","cursor":"created"}]}`, false},
+		"a field no schedule has":   {`{` + base + `,"time_zon":"Europe/Paris"}`, false},
+		"a misspelled list of them": {`{` + base + `,"chekcs":[` + list + `]}`, false},
+	} {
+		if _, err := schedule.ReadStrict([]byte(c.body)); (err == nil) != c.ok {
+			t.Errorf("%s: %v, want read %v", name, err, c.ok)
+		}
+	}
+	var stored schedule.Schedule
+	if err := json.Unmarshal([]byte(`{`+base+`,"check":`+list+`,"kept_long_ago":1}`), &stored); err != nil || len(stored.Checks) != 1 {
+		t.Fatalf("a stored record isn't read as it was: %v, %+v", err, stored.Checks)
+	}
+}
+
+// A list that can't be read while another can is counted on that list, with why, so whoever reads the schedule sees it,
+// and the count ends once it's read again.
+func TestAListThatCantBeReadIsCountedOnItsOwn(t *testing.T) {
+	l := newLists(t)
+	l.reads["billing__list_cancellations"] = `{"data":[{"id":"c1","created":100}]}`
+	l.reads["mail__list_messages"] = `{"data":[{"id":"m1","received":500}]}`
+	if err := l.fire(t, 0); err != nil {
+		t.Fatal(err)
+	}
+	l.fails["mail__list_messages"] = &schedule.CheckError{Reason: schedule.ReasonReadFailed, Err: errors.New("the grant was revoked")}
+	for m := 15; m <= 30; m += 15 {
+		if err := l.fire(t, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := l.stored(t); s.Checks[1].Unread != 2 || s.Checks[1].UnreadWhy != string(schedule.ReasonReadFailed) || s.Checks[0].Unread != 0 || s.Failing != nil {
+		t.Fatalf("after two firings it couldn't read: %+v, failing %+v", s.Checks, s.Failing)
+	}
+	delete(l.fails, "mail__list_messages")
+	if err := l.fire(t, 45); err != nil {
+		t.Fatal(err)
+	}
+	if s := l.stored(t); s.Checks[1].Unread != 0 || s.Checks[1].UnreadWhy != "" {
+		t.Fatalf("read again, and still counted: %+v", s.Checks[1])
 	}
 }

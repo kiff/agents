@@ -924,3 +924,17 @@ func TestEraseTenantDeletesEverythingKeptForIt(t *testing.T) {
 	code, body = f.do("t1", "DELETE", "/tenant", nil)
 	f.want(204, code, body, "erasing again")
 }
+
+// A schedule's body is held to a schedule's fields, as every body of the API is: a misspelled one is refused, never dropped.
+func TestAScheduleBodyWithAFieldNoScheduleHasIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.putAgent("t1", "payouts")
+	body := map[string]any{"id": "morning", "agent": "payouts", "cron": "0 9 * * 1-5", "time_zon": "Europe/Paris", "input": "x", "enabled": true}
+	if code, got := f.do("t1", "POST", "/schedules", body); code != 400 {
+		t.Fatalf("a misspelled field: %d %v", code, got)
+	}
+	delete(body, "time_zon")
+	body["time_zone"] = "Europe/Paris"
+	code, got := f.do("t1", "POST", "/schedules", body)
+	f.want(201, code, got, "the same, spelled right")
+}

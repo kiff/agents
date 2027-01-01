@@ -10,6 +10,7 @@
 package schedule
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -120,19 +121,45 @@ func (s Schedule) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// UnmarshalJSON reads s, and a schedule stored or sent with the one check of before lists as a list of one, its cursor
-// kept, so no running taf loses its place. A body with both is read by its list.
+// UnmarshalJSON reads s as stored, and a schedule stored or sent with the one check of before lists as a list of one, its
+// cursor kept, so no running taf loses its place. A body sent to the API is read by ReadStrict.
 func (s *Schedule) UnmarshalJSON(b []byte) error {
-	var in struct {
-		scheduleFields
-		Check *Check `json:"check"`
-	}
+	var in scheduleIn
 	if err := json.Unmarshal(b, &in); err != nil {
 		return err
 	}
+	return s.from(in)
+}
+
+// ReadStrict reads a schedule a caller sent: as UnmarshalJSON does, and refusing a field no schedule has, as the API refuses
+// one in any body.
+func ReadStrict(b []byte) (Schedule, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var in scheduleIn
+	if err := dec.Decode(&in); err != nil {
+		return Schedule{}, err
+	}
+	var s Schedule
+	return s, s.from(in)
+}
+
+// scheduleIn is a Schedule as it's read, with the one check of before lists beside its list.
+type scheduleIn struct {
+	scheduleFields
+	Check *Check `json:"check"`
+}
+
+// from is s read from in: its one check, where it has no list, is a list of one. One that says another list than its list
+// of one, or stands beside several, says two things, and neither is taken.
+func (s *Schedule) from(in scheduleIn) error {
 	*s = Schedule(in.scheduleFields)
-	if len(s.Checks) == 0 && in.Check != nil {
+	switch {
+	case in.Check == nil:
+	case len(s.Checks) == 0:
 		s.Checks = []Check{*in.Check}
+	case len(s.Checks) != 1 || !s.Checks[0].Reads(*in.Check):
+		return errors.New("schedule: check and checks say different lists: send checks alone")
 	}
 	return nil
 }
@@ -1474,7 +1501,7 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredDropped})
 	}
 	several := len(s.Checks) > 1
-	input := s.Input
+	input, before := s.Input, ""
 	next := slices.Clone(s.Checks)
 	cur := slices.Clone(s.Checks)
 	handed := make([]bool, len(s.Checks))
@@ -1502,6 +1529,7 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 			continue
 		case err != nil:
 			failed = append(failed, sv.sayFailed(ctx, s, c, err))
+			next[i].Unread, next[i].UnreadWhy = c.Unread+1, string(reasonOf(err))
 			continue
 		}
 		// How often these items were handed already. A batch given up on is
@@ -1513,11 +1541,13 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		if several {
 			tool = c.Tool
 		}
-		in, nx, got, large, err := cur[i].batch(input, result, tool)
+		in, nx, got, large, err := cur[i].batchAfter(s.Input, before, result, tool)
 		if err != nil {
 			failed = append(failed, sv.sayFailed(ctx, s, c, err))
+			next[i].Unread, next[i].UnreadWhy = c.Unread+1, string(reasonOf(err))
 			continue
 		}
+		nx.Unread, nx.UnreadWhy = 0, "" // read: seen again
 		tooLarge += large
 		if got == 0 {
 			nx.Tries = c.Tries // nothing handed: the count says what it said
@@ -1525,6 +1555,7 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 			continue
 		}
 		input, next[i], handed[i] = in, nx, true
+		before = in[len(s.Input):]
 		n += got
 	}
 	// A list whose read asks first is left for the run to look at, once an
@@ -1560,28 +1591,18 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: outcome})
 	}
 	if len(asks) > 0 && look {
-		// Left for the run: named in its input, and marked before it begins,
-		// so a run that lasts an hour doesn't hide it from the next firing.
-		s.Checks = slices.Clone(s.Checks)
+		// Left for the run: named in its input, and marked with the firing once its run has said how it went, as the lists
+		// it handed are. Nothing is stored before the run, so a repeated delivery reads again, finds the same items and
+		// starts the same run, with the same input.
 		for _, i := range asks {
 			sv.sayNotMade(ctx, s, s.Checks[i], ReasonAsksFirst)
-			s.Checks[i].Unlooked = f.Due
 			next[i].Unlooked = f.Due
 			input += fmt.Sprintf(unlookedListNote, s.Checks[i].Tool)
-		}
-		if err := sv.Store.Put(ctx, s); err != nil {
-			return err
 		}
 	}
 	f.Input = input
 	unfinished := false
 	var credits *CreditsError
-	tries := 0
-	for i := range cur {
-		if handed[i] {
-			tries = max(tries, cur[i].Tries)
-		}
-	}
 	err := sv.Start(ctx, f)
 	if err != nil {
 		switch {
@@ -1600,31 +1621,40 @@ func (sv *Service) start(ctx context.Context, s Schedule, f Firing, now time.Tim
 		case errors.Is(err, ErrHalted):
 			// No run: the items wait for the halt's end, as each cursor stays.
 			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredHalted})
-		case errors.Is(err, ErrContextOverflow) && errors.Is(err, ErrUnfinished) && tries+1 < MaxCheckTries:
-			// Changed nothing: the items go again, as after any run
-			// that didn't finish, but it counts toward failing.
-			s.Checks, s.Waited = again(s.Checks, cur, next, handed, tries+1, f.Due), nil
-			if err := sv.Store.Put(ctx, s); err != nil {
-				return err
-			}
-			return sv.failed(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredContextOverflow, Run: f.Key()})
-		case errors.Is(err, ErrUnfinished) && tries+1 < MaxCheckTries:
-			// Its run didn't finish them and changed nothing: they go
-			// again, as each cursor stays. Due names this firing, so its
-			// repeated delivery counts once.
-			s.Checks, s.Waited = again(s.Checks, cur, next, handed, tries+1, f.Due), nil
-			if err := sv.Store.Put(ctx, s); err != nil {
-				return err
-			}
-			return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredRetrying, Run: f.Key()})
 		case errors.Is(err, ErrUnfinished):
-			// Handed MaxCheckTries runs, none finished them: each cursor moves on.
-			unfinished = true
+			// Its run didn't finish them and changed nothing: each list's items go again, its cursor staying, until that
+			// list has handed them MaxCheckTries runs; then its cursor moves on. Each list counts its own. Due names this
+			// firing, so its repeated delivery counts once.
+			retry := false
 			for i := range next {
-				if handed[i] {
+				if !handed[i] {
+					continue
+				}
+				if cur[i].Tries+1 < MaxCheckTries {
+					next[i], retry = cur[i], true
+					next[i].Tries = cur[i].Tries + 1
+				} else {
 					next[i].Tries = MaxCheckTries
 				}
 			}
+			if retry {
+				for i := range next {
+					if handed[i] {
+						next[i].Due = f.Due
+					}
+				}
+				s.Checks, s.Waited = next, nil
+				if err := sv.Store.Put(ctx, s); err != nil {
+					return err
+				}
+				if errors.Is(err, ErrContextOverflow) {
+					// Changed nothing, but it counts toward failing.
+					return sv.failed(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredContextOverflow, Run: f.Key()})
+				}
+				return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredRetrying, Run: f.Key()})
+			}
+			// Handed MaxCheckTries runs each, none finished them: each cursor moves on.
+			unfinished = true
 		case errors.Is(err, ErrNotAgain):
 			// A call of its run may have changed something, or a turn of
 			// it was declined: never handed again, so nothing is done
@@ -1678,21 +1708,6 @@ func quietKept(checks, next []Check, handed []bool) []Check {
 	return out
 }
 
-// again is checks after a run that didn't finish what it was handed and
-// changed nothing: each list that handed items keeps its cursor, with tries
-// counted and this firing named (so its repeated delivery counts once); the
-// others keep what their read learned.
-func again(checks, cur, next []Check, handed []bool, tries int, due time.Time) []Check {
-	out := quietKept(checks, next, handed)
-	for i := range out {
-		if handed[i] {
-			out[i] = cur[i]
-			out[i].Tries, out[i].Due = tries, due
-		}
-	}
-	return out
-}
-
 // sayNotMade logs that KIFF didn't make a list's read, since nobody waits for
 // it: the agent, the list's tool and KIFF's code, never the tenant.
 func (sv *Service) sayNotMade(ctx context.Context, s Schedule, c Check, why CheckReason) {
@@ -1734,10 +1749,10 @@ func (sv *Service) startUnlooked(ctx context.Context, s Schedule, f Firing, now 
 // schedule's, a repeated delivery of a check's, or one begun without its
 // lists' reads.
 func (sv *Service) startPlain(ctx context.Context, s Schedule, f Firing, now time.Time) error {
-	handed, tries := false, 0
+	handed, left := false, false
 	for _, c := range s.Checks {
 		if c.Due.Equal(f.Due) {
-			handed, tries = true, max(tries, c.Tries)
+			handed, left = true, left || c.Tries < MaxCheckTries
 		}
 	}
 	if err := sv.Start(ctx, f); err != nil {
@@ -1761,7 +1776,7 @@ func (sv *Service) startPlain(ctx context.Context, s Schedule, f Firing, now tim
 		case (errors.Is(err, ErrUnfinished) || errors.Is(err, ErrNotAgain)) && handed:
 			// A repeated delivery of a check's firing whose run didn't
 			// finish: kept as the first delivery kept it, and counted once.
-			if errors.Is(err, ErrUnfinished) && tries < MaxCheckTries {
+			if errors.Is(err, ErrUnfinished) && left {
 				return sv.keep(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredRetrying, Run: f.Key()})
 			}
 			return sv.failed(ctx, s, f, Fired{Due: f.Due, At: now, Outcome: FiredUnfinished, Run: f.Key()})

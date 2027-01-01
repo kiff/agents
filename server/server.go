@@ -1291,9 +1291,13 @@ func (s *Server) view(sc schedule.Schedule) scheduleView {
 // readSchedule reads a schedule from the body. Its tenant is the caller's; a
 // body that names another is refused rather than read.
 func readSchedule(r *http.Request, c Caller) (schedule.Schedule, error) {
-	var sc schedule.Schedule
-	if err := decode(r, &sc); err != nil {
-		return sc, err
+	var raw json.RawMessage
+	if err := decode(r, &raw); err != nil {
+		return schedule.Schedule{}, err
+	}
+	sc, err := schedule.ReadStrict(raw)
+	if err != nil {
+		return sc, bad("the body is not the JSON this route takes: %v", err)
 	}
 	if sc.Tenant != "" && sc.Tenant != c.Tenant {
 		return sc, bad("the tenant comes from the caller, not the body")
