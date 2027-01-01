@@ -20,8 +20,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -221,7 +224,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		Browser json.RawMessage `json:"browser"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
-		return tool.Result{Text: "the input must be {action, …}", IsError: true}, nil
+		return own("the input must be {action, …}"), nil
 	}
 	// An operation the agent wasn't given is refused before anything is sent, a way of request's as much as an action.
 	if t.only != nil {
@@ -239,7 +242,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		}
 		for _, op := range ops {
 			if why := t.notOffered(op); why != "" {
-				return tool.Result{Text: why, IsError: true, Code: tool.CodeCoachRequest}, nil
+				return own(why, tool.CodeCoachRequest), nil
 			}
 		}
 		// A sign-in reused is held to the way it was made by: reusing a browser, a key or a server's sign-in is that way.
@@ -249,7 +252,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				return *refused, nil
 			}
 			if why := t.notOffered(way); way != "" && why != "" {
-				return tool.Result{Text: why, IsError: true, Code: tool.CodeCoachRequest}, nil
+				return own(why, tool.CodeCoachRequest), nil
 			}
 		}
 	}
@@ -272,7 +275,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		}
 		if in.Agent != "" {
 			if !pathSafe(in.Agent) {
-				return tool.Result{Text: "grants takes the taf's agent id, or none for every connection you asked for", IsError: true}, nil
+				return own("grants takes the taf's agent id, or none for every connection you asked for"), nil
 			}
 			at = "/v1/accounts/" + url.PathEscape(t.tenant) + "/agents/" + url.PathEscape(in.Agent) + "/grants"
 		}
@@ -299,18 +302,18 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// such a taf takes instead, under its agent id, and nothing is sent.
 		if ways == 0 && (len(in.Tools) == 0 || string(in.Tools) == "null") && len(in.Uses) == 0 && len(in.SetupReads) == 0 &&
 			(len(in.Browser) == 0 || string(in.Browser) == "null") && (in.Agent == "") != (in.Name == "") {
-			return tool.Result{Text: noApp(newAgent(in.Agent, in.Name, in.TafName)), IsError: true, Code: tool.CodeCoachRequest}, nil
+			return own(noApp(newAgent(in.Agent, in.Name, in.TafName)), tool.CodeCoachRequest), nil
 		}
 		if ways != 1 || (in.Agent == "") == (in.Name == "") {
-			return tool.Result{Text: "request needs one of server (an MCP server), api (a REST vendor by its key), entry (an app from search, such as connector:composio:gmail) or reuse (a connected grant whose sign-in to use), not two, and either name (a new taf's agent) or agent (an id already made); and tools, unless you connect first or name an entry", IsError: true, Code: tool.CodeCoachRequest}, nil
+			return own("request needs one of server (an MCP server), api (a REST vendor by its key), entry (an app from search, such as connector:composio:gmail) or reuse (a connected grant whose sign-in to use), not two, and either name (a new taf's agent) or agent (an id already made); and tools, unless you connect first or name an entry", tool.CodeCoachRequest), nil
 		}
 		if in.Name != "" && tafName(in.TafName) == "" {
 			// The approval names a new taf by it, never by its agent id.
-			return tool.Result{Text: NoTafName, IsError: true}, nil
+			return own(NoTafName), nil
 		}
 		hasBrowser := len(in.Browser) > 0 && string(in.Browser) != "null"
 		if hasBrowser != (in.Entry == BrowserEntry) {
-			return tool.Result{Text: "browser {sites, currency?} goes with request {entry: \"" + BrowserEntry + "\"}, and that entry needs it", IsError: true}, nil
+			return own("browser {sites, currency?} goes with request {entry: \"" + BrowserEntry + "\"}, and that entry needs it"), nil
 		}
 		if in.Entry == BrowserEntry {
 			// A website taf: planque's browser, limited to the sites the owner
@@ -325,37 +328,37 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 				Chrome    *string         `json:"chrome_name"`
 			}
 			if json.Unmarshal(in.Browser, &b) != nil {
-				return tool.Result{Text: sitesWords, IsError: true}, nil
+				return own(sitesWords), nil
 			}
 			// Full access is the owner's to give, on the phone: never asked for here.
 			if len(b.Scope) > 0 {
-				return tool.Result{Text: NoScope, IsError: true}, nil
+				return own(NoScope), nil
 			}
 			chrome := b.Driver != nil && *b.Driver == DriverExtension
 			// No sites only in the owner's Chrome, for a job that only reads
 			// under the Card limits: planque refuses it while they're off.
 			if len(b.Sites) == 0 && !chrome {
-				return tool.Result{Text: sitesWords, IsError: true}, nil
+				return own(sitesWords), nil
 			}
 			if msg := ownSuggestions(ctx, b.Suggested); msg != "" {
-				return tool.Result{Text: msg, IsError: true}, nil
+				return own(msg), nil
 			}
 			if len(b.Acts) > 0 && string(b.Acts) != "null" {
 				if msg := badActs(b.Acts, b.Sites, chrome); msg != "" {
-					return tool.Result{Text: msg, IsError: true}, nil
+					return own(msg), nil
 				}
 			}
 			// The owner's own Chrome is asked for by name: without it, planque
 			// runs the taf in its hosted browser whenever that's offered.
 			if b.Driver != nil && *b.Driver != DriverExtension {
-				return tool.Result{Text: "browser.driver is \"" + DriverExtension + "\" for the owner's own Chrome, or left out for planque's hosted browser", IsError: true}, nil
+				return own("browser.driver is \"" + DriverExtension + "\" for the owner's own Chrome, or left out for planque's hosted browser"), nil
 			}
 			// A Chrome is named only for the owner's own Chrome, as the owner chose it.
 			if b.Chrome != nil && (b.Driver == nil || *b.Chrome == "") {
-				return tool.Result{Text: "browser.chrome_name goes with driver \"" + DriverExtension + "\": the paired Chrome the owner chose, as its name is listed", IsError: true}, nil
+				return own("browser.chrome_name goes with driver \"" + DriverExtension + "\": the paired Chrome the owner chose, as its name is listed"), nil
 			}
 			if len(in.Tools) == 0 || string(in.Tools) == "null" || string(in.Tools) == "[]" {
-				return tool.Result{Text: "a website taf names its tools: browse_open and browse_read to read, browse_act to fill in and click, browse_checkout and browse_pay to pay, browse_hand and browse_hand_result to hand the person a step that is theirs (the owner's Chrome only), each {tool, title}", IsError: true}, nil
+				return own("a website taf names its tools: browse_open and browse_read to read, browse_act to fill in and click, browse_checkout and browse_pay to pay, browse_hand and browse_hand_result to hand the person a step that is theirs (the owner's Chrome only), each {tool, title}"), nil
 			}
 			agent := newAgent(in.Agent, in.Name, in.TafName)
 			ask := map[string]any{"agent": agent, "browser": in.Browser, "tools": in.Tools}
@@ -384,10 +387,10 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			// sets up its sign-in, and its tools are listed once the owner
 			// signed in, to be asked for then with tools {grant, tools}.
 			if !pathSafe(in.Entry) {
-				return tool.Result{Text: "entry is a catalog entry as search gives it, such as connector:composio:gmail", IsError: true}, nil
+				return own("entry is a catalog entry as search gives it, such as connector:composio:gmail"), nil
 			}
 			if len(in.Tools) > 0 && string(in.Tools) != "null" && string(in.Tools) != "[]" {
-				return tool.Result{Text: "request {entry} connects the app first, with no tools: once the owner signed in, pick them with catalog {grant} and ask with tools {grant, tools}", IsError: true}, nil
+				return own("request {entry} connects the app first, with no tools: once the owner signed in, pick them with catalog {grant} and ask with tools {grant, tools}"), nil
 			}
 			agent := newAgent(in.Agent, in.Name, in.TafName)
 			ask := map[string]any{"agent": agent}
@@ -396,13 +399,13 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			}
 			if len(in.Uses) > 0 {
 				if msg := checkUses(in.Uses); msg != "" {
-					return tool.Result{Text: msg, IsError: true}, nil
+					return own(msg), nil
 				}
 				ask["tools"] = in.Uses
 			}
 			if len(in.SetupReads) > 0 {
 				if msg := checkSetupReads(in.SetupReads); msg != "" {
-					return tool.Result{Text: msg, IsError: true}, nil
+					return own(msg), nil
 				}
 				ask["setup_reads"] = in.SetupReads
 			}
@@ -437,29 +440,29 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			return tool.Result{Text: string(b)}, nil
 		}
 		if len(in.Uses) > 0 {
-			return tool.Result{Text: "uses goes with request {entry}: the app's tools the taf will use, as search named them", IsError: true}, nil
+			return own("uses goes with request {entry}: the app's tools the taf will use, as search named them"), nil
 		}
 		connectFirst := len(in.Tools) == 0 || string(in.Tools) == "null" || string(in.Tools) == "[]"
 		if len(in.SetupReads) > 0 {
 			// A server connected first takes them too, approved with the sign-in;
 			// a key, a reused sign-in or tools at once take them with the tools.
 			if !connectFirst || byKey || in.Reuse != "" {
-				return tool.Result{Text: "setup_reads goes with a first request that connects first (request {server} or {entry}, no tools): with tools at once, a key or reuse, put them on the tools (tools: [{…, setup_reads: true}])", IsError: true}, nil
+				return own("setup_reads goes with a first request that connects first (request {server} or {entry}, no tools): with tools at once, a key or reuse, put them on the tools (tools: [{…, setup_reads: true}])"), nil
 			}
 			if msg := checkSetupReads(in.SetupReads); msg != "" {
-				return tool.Result{Text: msg, IsError: true}, nil
+				return own(msg), nil
 			}
 		}
 		tools := in.Tools
 		if len(tools) == 0 || string(tools) == "null" || string(tools) == "[]" {
 			if byKey {
 				// A key request with no tools is never declared, so the owner would approve the key, then the Card.
-				return tool.Result{Text: NoKeyTools, IsError: true}, nil
+				return own(NoKeyTools), nil
 			}
 			tools = json.RawMessage("[]") // connect first
 		}
 		if msg := untitled(tools); msg != "" {
-			return tool.Result{Text: msg, IsError: true}, nil
+			return own(msg), nil
 		}
 		// A name makes a new id here (kiff/tafs#78); an agent id is sent as
 		// given, for Setups whose instructions still make their own.
@@ -472,7 +475,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			// The account's sign-in to that vendor, as a connected grant has it: the
 			// owner approves the tools alone, with no new sign-in or key (kiff/tafs#476).
 			if !pathSafe(in.Reuse) {
-				return tool.Result{Text: "reuse is a connected grant's id, as grants lists it", IsError: true}, nil
+				return own("reuse is a connected grant's id, as grants lists it"), nil
 			}
 			ask = map[string]any{"reuse": in.Reuse, "agent": agent, "tools": tools}
 			if !connectFirst && t.managed(ctx, in.Reuse) {
@@ -504,7 +507,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// A key vendor's operations, as planque names them, before any grant: the request then names the job's
 		// operations by them, so it's declared and the key and the Card are one approval. Nothing is kept.
 		if len(in.API) == 0 || string(in.API) == "null" {
-			return tool.Result{Text: "describe needs api {url, auth}: the vendor's published OpenAPI description and where the key goes", IsError: true}, nil
+			return own("describe needs api {url, auth}: the vendor's published OpenAPI description and where the key goes"), nil
 		}
 		ask := map[string]any{"api": in.API}
 		if q := strings.TrimSpace(in.Q); q != "" {
@@ -522,14 +525,14 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// any connection (kiff/planque#87): planque's own search, as the agent.
 		q := strings.TrimSpace(in.Q)
 		if q == "" || len(q) > 200 {
-			return tool.Result{Text: "search needs q, a few words from the job, at most 200 characters", IsError: true}, nil
+			return own("search needs q, a few words from the job, at most 200 characters"), nil
 		}
 		if len(in.Apps) > 20 {
-			return tool.Result{Text: "search takes at most 20 apps", IsError: true}, nil
+			return own("search takes at most 20 apps"), nil
 		}
 		for _, a := range in.Apps {
 			if a == "" || strings.ContainsAny(a, "/?#,& ") {
-				return tool.Result{Text: "apps are app slugs as the catalog names them, such as gmail", IsError: true}, nil
+				return own("apps are app slugs as the catalog names them, such as gmail"), nil
 			}
 		}
 		return t.search(ctx, q, in.Apps, in.Cursor)
@@ -537,18 +540,18 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// An app's events, before connecting (by its catalog entry) or once
 		// connected (by the grant), so an event is picked as an action is.
 		if (in.Entry == "") == (in.Grant == "") {
-			return tool.Result{Text: "events needs entry (an app's catalog entry, from search) or grant (a connection), not both", IsError: true}, nil
+			return own("events needs entry (an app's catalog entry, from search) or grant (a connection), not both"), nil
 		}
 		at := "/v1/accounts/" + url.PathEscape(t.tenant)
 		switch {
 		case in.Entry != "":
 			if !pathSafe(in.Entry) {
-				return tool.Result{Text: "entry is a catalog entry as search gives it, such as connector:composio:gmail", IsError: true}, nil
+				return own("entry is a catalog entry as search gives it, such as connector:composio:gmail"), nil
 			}
 			at += "/catalog/" + url.PathEscape(in.Entry) + "/events"
 		default:
 			if !pathSafe(in.Grant) {
-				return tool.Result{Text: "events needs the grant's id", IsError: true}, nil
+				return own("events needs the grant's id"), nil
 			}
 			at += "/grants/" + url.PathEscape(in.Grant) + "/events"
 		}
@@ -564,7 +567,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		// One app's guide, as data, before it is offered: only the guide is
 		// read, and an app with none answers so, plainly, not as a failure.
 		if !pathSafe(in.Entry) {
-			return tool.Result{Text: "guide needs entry, a catalog entry as search gives it, such as connector:composio:gmail", IsError: true}, nil
+			return own("guide needs entry, a catalog entry as search gives it, such as connector:composio:gmail"), nil
 		}
 		g := t.guide(ctx, in.Entry, true)
 		if g == nil {
@@ -578,7 +581,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 		return tool.Result{Text: string(b)}, nil
 	case "status", "catalog", "tools", "read", "reads_again", "withdraw":
 		if !pathSafe(in.Grant) {
-			return tool.Result{Text: in.Action + " needs the grant's id", IsError: true}, nil
+			return own(in.Action + " needs the grant's id"), nil
 		}
 		at := path + "/" + url.PathEscape(in.Grant)
 		switch in.Action {
@@ -594,10 +597,10 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			// where they may say a read only reads. planque takes the asking
 			// agent from this key, never from the model.
 			if len(in.SetupReads) == 0 {
-				return tool.Result{Text: "reads_again needs setup_reads: the closed reads to ask for, by the vendor's tool names", IsError: true, Code: tool.CodeCoachRequest}, nil
+				return own("reads_again needs setup_reads: the closed reads to ask for, by the vendor's tool names", tool.CodeCoachRequest), nil
 			}
 			if msg := checkSetupReads(in.SetupReads); msg != "" {
-				return tool.Result{Text: msg, IsError: true, Code: tool.CodeCoachRequest}, nil
+				return own(msg, tool.CodeCoachRequest), nil
 			}
 			body, _ := json.Marshal(withSession(ctx, map[string]any{"setup_reads": in.SetupReads}))
 			return t.reasked(ctx, at+"/setup-reads", body)
@@ -607,10 +610,10 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			// gateway like any call, decided on Setup's own read Card, so it
 			// has a permit, a receipt and a line in the Record (kiff/tafs#138).
 			if in.Tool == "" {
-				return tool.Result{Text: "read needs the tool, by the name the grant lists, and its arguments", IsError: true}, nil
+				return own("read needs the tool, by the name the grant lists, and its arguments"), nil
 			}
 			if t.reads == nil {
-				return tool.Result{Text: "reads go through KIFF's gateway, and none is set up here", IsError: true}, nil
+				return own("reads go through KIFF's gateway, and none is set up here"), nil
 			}
 			args := in.Args
 			if len(args) == 0 || string(args) == "null" {
@@ -619,15 +622,15 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			return t.read(ctx, in.Tool, args)
 		case "tools":
 			if len(in.Tools) == 0 || in.Tools[0] != '[' || string(in.Tools) == "[]" {
-				return tool.Result{Text: "tools needs the taf's tools, from the grant's catalog", IsError: true}, nil
+				return own("tools needs the taf's tools, from the grant's catalog"), nil
 			}
 			if msg := untitled(in.Tools); msg != "" {
-				return tool.Result{Text: msg, IsError: true}, nil
+				return own(msg), nil
 			}
 			ask := toWhom(ctx, in.Tools, in.OpenTo)
 			if len(in.Profile) > 0 && string(in.Profile) != "null" {
 				if in.Profile[0] != '{' {
-					return tool.Result{Text: "profile is an object, kiff.profile.v1", IsError: true}, nil
+					return own("profile is an object, kiff.profile.v1"), nil
 				}
 				// A managed app's tools come with the profile the owner
 				// approves with them (planque's managed connectors, step 5).
@@ -640,7 +643,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	}
 	// describe is gone (kiff/planque#23): nothing is read from the owner's
 	// account before they approve the tools that read it. Ask which mode.
-	return tool.Result{Text: "action is request, status, catalog, tools, read, reads_again, withdraw, grants, search, events, guide or describe", IsError: true}, nil
+	return own("action is request, status, catalog, tools, read, reads_again, withdraw, grants, search, events, guide or describe"), nil
 }
 
 // NoKeyTools refuses a key request with no tools: it would never be
@@ -1441,4 +1444,12 @@ func forWhom(ctx context.Context, ask map[string]any) map[string]any {
 		ask["person"] = q.ID
 	}
 	return ask
+}
+
+// own is a refusal of this tool's own, made before planque is asked: its words for the agent, its code where it has one, and
+// for the log alone (runner.Execute) where in this file it was made, so a refusal that keeps coming is found without a chat's
+// words being read. The place is a code of ours, read against the engine's deployed commit; it holds nothing of the call.
+func own(text string, code ...string) tool.Result {
+	_, file, line, _ := runtime.Caller(1)
+	return tool.Result{Text: text, IsError: true, Code: strings.Join(code, ""), Refused: []string{path.Base(file) + ":" + strconv.Itoa(line)}}
 }
