@@ -28,10 +28,10 @@ var baseWords = map[string]string{
 	"approval": "approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services word them, and the owner " +
 		"approves it on their own device. A taf with no app (submit with no_tools) has no grant: {draft} alone. A new taf's approval says when " +
 		"it works, once or cron, as its result will, whose idea that time was, asked or suggested, and at_setup when it works once as " +
-		"soon as it's set up; with cron it holds its taf, with check or timed, so its owner reads what each run looks at; with no time, " +
+		"soon as it's set up; with cron it holds its taf, with check (or checks, for more than one list) or timed, so its owner reads what each run looks at; with no time, " +
 		"it starts nothing by itself and its result is unscheduled. An approval takes no words of " +
 		"yours: what it grants, and its buttons, are planque's, KIFF's and the app's.",
-	"result": "result {taf: {agent, name, draft, kickoff, instructions, and cron with check, cron with timed, once, or unscheduled, " +
+	"result": "result {taf: {agent, name, draft, kickoff, instructions, and cron with check (or checks, for more than one list), cron with timed, once, or unscheduled, " +
 		"look?, summary?}, text, tools}: hands the owner over to a new taf, made from the KIFF draft they approved; show refuses it " +
 		"until that draft's approval was answered approved. A new taf has no job. summary is one line on what the taf does. To " +
 		"improve a taf instead: result {taf: {agent, name, job, improves, note, notes?, draft?, summary?}, text, tools}: improves is " +

@@ -436,19 +436,21 @@ func TestEachCallSaysWhatRunsByItself(t *testing.T) {
 	}
 }
 
-// A card's checks is taken and not yet told of: what makes a taf from a card reads one check until its own half is live,
-// so no word the agent reads of this tool, its description, its schema or Coach's own words, names checks.
-func TestNoWordOfShowTellsOfChecksYet(t *testing.T) {
-	said := map[string]string{"coach's description": coachSpec().Description, "coach's schema": string(coachSpec().InputSchema)}
-	spec := New().Spec()
-	said["the description"], said["the schema"] = spec.Description, string(spec.InputSchema)
+// Wherever the agent is told a new taf's check, it's told checks too: a taf whose job reads more than one list is drafted
+// on the card where it's made, the approval with an hour among them, and not only where a result stands.
+func TestEveryWordOfATafsCheckTellsOfChecks(t *testing.T) {
+	said := map[string]string{"coach's description": coachSpec().Description, "the refusal of an hour with no taf": wholeAtItsHour}
 	for name, w := range baseWords {
 		said["the words for "+name] = w
 	}
 	for where, w := range said {
-		if strings.Contains(w, "checks") {
-			i := strings.Index(w, "checks")
-			t.Errorf("%s tells of checks: %q", where, w[max(0, i-60):min(len(w), i+40)])
+		for _, of := range []string{"cron with check", "cron and check", "holds its taf, with check", "taf.check,"} {
+			for rest := w; strings.Contains(rest, of); {
+				rest = rest[strings.Index(rest, of)+len(of):]
+				if next := rest[:min(len(rest), 80)]; !strings.Contains(next, "checks") {
+					t.Errorf("%s tells of a taf's check and not of checks: %q", where, of+next)
+				}
+			}
 		}
 	}
 }

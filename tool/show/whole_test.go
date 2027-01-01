@@ -27,21 +27,22 @@ func TestAnApprovalHoldsItsWholeTaf(t *testing.T) {
 		card string
 		not  string // what the refusal says; "": the card is shown
 	}{
-		"at its hour":                {wholeCard("a1", nine+cleaning), ""},
-		"in its chat alone":          {wholeCard("a1", `"taf":{"name":"Cleaning","kickoff":"Remind the team."}`), ""},
-		"with its tools":             {wholeCard("a1", `"tools":["outlook_query_emails_mmu3"],"taf":{"name":"Mail","kickoff":"List them.","look":{"tool":"outlook_query_emails_mmu3"}}`), ""},
-		"tools its Cards don't hold": {wholeCard("a1", `"tools":["outlook_send"],"taf":{"name":"Mail","kickoff":"List them.","look":{"none":true}}`), "approval a1 names outlook_send"},
-		"tools with no taf":          {wholeCard("a1", `"tools":["outlook_query_emails_mmu3"]`), "tools stand beside taf"},
-		"no draft":                   {`{"type":"approval","id":"a1","grant":"grt_1",` + cleaning + `}`, "names the taf's draft"},
-		"an improvement":             {wholeCard("a1", `"taf":{"name":"Cleaning","improves":"taf_1","note":"at ten"}`), "holds a new taf"},
-		"its hour said twice":        {wholeCard("a1", nine+strings.Replace(cleaning, `"timed"`, `"cron":"0 9 * * 1-5","timed"`, 1)), "are the approval's own"},
-		"its draft said twice":       {wholeCard("a1", nine+strings.Replace(cleaning, `"timed"`, `"draft":"drf_1","timed"`, 1)), "are the approval's own"},
-		"no instructions":            {wholeCard("a1", `"taf":{"name":"Cleaning"}`), "taf.kickoff"},
-		"no look for its work":       {wholeCard("a1", nine+`"taf":{"name":"Cleaning","kickoff":"Clean."}`), "checks its work first"},
-		"an hour, and no taf":        {wholeCard("a1", strings.TrimSuffix(nine, ",")), "an approval with cron holds its taf"},
-		"a date, and no taf":         {wholeCard("a1", `"once":"2026-12-26T09:00","suggested":true`), ""},
-		"a first run in its check":   {wholeCard("a1", nine+`"taf":{"name":"Mail","kickoff":"List them.","check":{"tool":"outlook_query_emails_mmu3","cursor":"received","first":"all"}}`), "taf.check.first"},
-		"every five minutes, timed":  {wholeCard("a1", strings.Replace(nine, "0 9", "*/5 *", 1)+cleaning), ": cron's minute is one number"},
+		"at its hour":                 {wholeCard("a1", nine+cleaning), ""},
+		"in its chat alone":           {wholeCard("a1", `"taf":{"name":"Cleaning","kickoff":"Remind the team."}`), ""},
+		"with its tools":              {wholeCard("a1", `"tools":["outlook_query_emails_mmu3"],"taf":{"name":"Mail","kickoff":"List them.","look":{"tool":"outlook_query_emails_mmu3"}}`), ""},
+		"tools its Cards don't hold":  {wholeCard("a1", `"tools":["outlook_send"],"taf":{"name":"Mail","kickoff":"List them.","look":{"none":true}}`), "approval a1 names outlook_send"},
+		"tools with no taf":           {wholeCard("a1", `"tools":["outlook_query_emails_mmu3"]`), "tools stand beside taf"},
+		"no draft":                    {`{"type":"approval","id":"a1","grant":"grt_1",` + cleaning + `}`, "names the taf's draft"},
+		"an improvement":              {wholeCard("a1", `"taf":{"name":"Cleaning","improves":"taf_1","note":"at ten"}`), "holds a new taf"},
+		"its hour said twice":         {wholeCard("a1", nine+strings.Replace(cleaning, `"timed"`, `"cron":"0 9 * * 1-5","timed"`, 1)), "are the approval's own"},
+		"its draft said twice":        {wholeCard("a1", nine+strings.Replace(cleaning, `"timed"`, `"draft":"drf_1","timed"`, 1)), "are the approval's own"},
+		"no instructions":             {wholeCard("a1", `"taf":{"name":"Cleaning"}`), "taf.kickoff"},
+		"no look for its work":        {wholeCard("a1", nine+`"taf":{"name":"Cleaning","kickoff":"Clean."}`), "checks its work first"},
+		"an hour, and no taf":         {wholeCard("a1", strings.TrimSuffix(nine, ",")), "an approval with cron holds its taf"},
+		"a date, and no taf":          {wholeCard("a1", `"once":"2026-12-26T09:00","suggested":true`), ""},
+		"at its hour, with two lists": {wholeCard("a1", nine+twoLists), ""},
+		"a first run in its check":    {wholeCard("a1", nine+`"taf":{"name":"Mail","kickoff":"List them.","check":{"tool":"outlook_query_emails_mmu3","cursor":"received","first":"all"}}`), "taf.check.first"},
+		"every five minutes, timed":   {wholeCard("a1", strings.Replace(nine, "0 9", "*/5 *", 1)+cleaning), ": cron's minute is one number"},
 	} {
 		ctx := tool.WithEarlier(t.Context(), func(string) []string {
 			return []string{`{"id":"drf_1","agent_id":"cleaning-k3f9","status":"draft","holds":[{"action":"outlook_query_emails_mmu3","each_call":"runs"}]}`}
@@ -56,6 +57,25 @@ func TestAnApprovalHoldsItsWholeTaf(t *testing.T) {
 		if c.not != "" && (!r.IsError || r.Component != nil || !strings.Contains(r.Text, c.not)) {
 			t.Errorf("%s: %+v; want a refusal that says %q", name, r, c.not)
 		}
+	}
+}
+
+// twoLists is a new taf that reads two lists: the work it watches and where the answers to it come.
+const twoLists = `"tools":["outlook_query_emails_mmu3"],"taf":{"name":"Keeper","kickoff":"Keep each customer who cancels.","checks":[` +
+	`{"tool":"outlook_query_emails_mmu3","arguments":{"folder":"cancellations"},"items":"value","cursor":"received"},` +
+	`{"tool":"outlook_query_emails_mmu3","arguments":{"folder":"replies"},"items":"value","cursor":"received"}]}`
+
+// An approval with an hour holds every list its taf reads, on its one yes.
+func TestAnApprovalAtItsHourHoldsEachListItsTafReads(t *testing.T) {
+	ctx := tool.WithEarlier(t.Context(), func(string) []string {
+		return []string{`{"id":"drf_1","agent_id":"keeper-k3f9","status":"draft","holds":[{"action":"outlook_query_emails_mmu3","each_call":"runs"}]}`}
+	})
+	r, err := show.New().Call(ctx, json.RawMessage(wholeCard("a1", nine+twoLists)))
+	if err != nil || r.IsError {
+		t.Fatalf("%v, %+v", err, r)
+	}
+	if shown := string(r.Component); !strings.Contains(shown, `"cancellations"`) || !strings.Contains(shown, `"replies"`) {
+		t.Errorf("the card doesn't hold both lists: %s", shown)
 	}
 }
 
@@ -183,13 +203,20 @@ func TestANewTafsCardCarriesEachListItReads(t *testing.T) {
 		rest string
 		not  string
 	}{
-		"two lists":                              {`"tools":["billing_list","mail_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, ""},
-		"one, as a list":                         {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `]}`, ""},
-		"both ways at once":                      {`"tools":["billing_list","mail_list"],` + tafWith + `"check":` + list("billing_list") + `,"checks":[` + list("mail_list") + `]}`, "never both"},
-		"the same list twice":                    {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("billing_list") + `]}`, "each list once"},
-		"the same list twice, written otherwise": {`"tools":["billing_list"],` + tafWith + `"checks":[{"tool":"billing_list","arguments":{"a":1,"b":2},"items":"data","cursor":"created"},{"tool":"billing_list","arguments":{"b":2, "a":1},"items":"data","cursor":"created"}]}`, "each list once"},
-		"five lists":                             {`"tools":["a","b","c","d","e"],` + tafWith + `"checks":[` + list("a") + `,` + list("b") + `,` + list("c") + `,` + list("d") + `,` + list("e") + `]}`, "at most 4 lists"},
-		"a list its tools don't hold":            {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, "mail_list"},
+		"two lists":                                {`"tools":["billing_list","mail_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, ""},
+		"one, as a list":                           {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `]}`, ""},
+		"both ways at once":                        {`"tools":["billing_list","mail_list"],` + tafWith + `"check":` + list("billing_list") + `,"checks":[` + list("mail_list") + `]}`, "never both"},
+		"the same list twice":                      {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("billing_list") + `]}`, "each list once"},
+		"the same list twice, written otherwise":   {`"tools":["billing_list"],` + tafWith + `"checks":[{"tool":"billing_list","arguments":{"a":1,"b":2},"items":"data","cursor":"created"},{"tool":"billing_list","arguments":{"b":2, "a":1},"items":"data","cursor":"created"}]}`, "each list once"},
+		"the same read, named by its id":           {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,{"tool":"billing_list","items":"data","cursor":"created","id":"id"}]}`, "each list once"},
+		"one read, two ids":                        {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,{"tool":"billing_list","items":"data","cursor":"created","id":"number"}]}`, ""},
+		"a list's field wrong, named by its place": {`"tools":["billing_list","mail_list"],` + tafWith + `"checks":[` + list("billing_list") + `,{"tool":"mail_list","items":"data","cursor":""}]}`, "taf.checks[1].cursor"},
+		"a first run in one of the lists":          {`"tools":["billing_list","mail_list"],` + tafWith + `"checks":[{"tool":"billing_list","items":"data","cursor":"created","first":"all"},` + list("mail_list") + `]}`, "leave taf.checks[0].first out"},
+		"timed, with lists":                        {`"tools":["billing_list","mail_list"],` + tafWith + `"timed":true,"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, "leave taf.checks out"},
+		"a look beside lists":                      {`"tools":["billing_list","mail_list"],` + tafWith + `"look":{"tool":"billing_list"},"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, "a taf with no taf.checks"},
+		"a list its Card doesn't hold":             {`"tools":["billing_list","zz_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("zz_list") + `]}`, "taf.look or taf.checks"},
+		"five lists":                               {`"tools":["a","b","c","d","e"],` + tafWith + `"checks":[` + list("a") + `,` + list("b") + `,` + list("c") + `,` + list("d") + `,` + list("e") + `]}`, "at most 4 lists"},
+		"a list its tools don't hold":              {`"tools":["billing_list"],` + tafWith + `"checks":[` + list("billing_list") + `,` + list("mail_list") + `]}`, "mail_list"},
 	} {
 		ctx := tool.WithEarlier(t.Context(), func(string) []string {
 			return []string{`{"id":"drf_1","agent_id":"keeper-k3f9","status":"draft","holds":[{"action":"billing_list","each_call":"runs"},{"action":"mail_list","each_call":"runs"},{"action":"a","each_call":"runs"},{"action":"b","each_call":"runs"},{"action":"c","each_call":"runs"},{"action":"d","each_call":"runs"},{"action":"e","each_call":"runs"}]}`}

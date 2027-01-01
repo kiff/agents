@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -26,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kiff/agents/model"
+	"github.com/kiff/agents/schedule"
 	"github.com/kiff/agents/tool"
 	"github.com/kiff/agents/undrawn"
 )
@@ -233,8 +233,7 @@ type Taf struct {
 	Check *Check `json:"check,omitempty"`
 	// Checks is Check for a new taf that reads more than one list, such as the work it watches and where the answers to
 	// it come: each list as Check is, at most MaxChecks, one run for what's new in any (schedule.Checks). Check or
-	// Checks, never both: Check is a list of one. Taken, and not yet in what the agent is told of this tool: its words
-	// come once what makes a taf from a card reads it too.
+	// Checks, never both: Check is a list of one.
 	Checks []Check `json:"checks,omitempty"`
 	// Look is the read a new taf with no Check makes once when it's set up,
 	// inside its signed Card and without the model, so its owner hears
@@ -431,8 +430,13 @@ type Look struct {
 	None      bool            `json:"none,omitempty"`
 }
 
-// MaxChecks is schedule.MaxChecks: the lists a new taf's schedule may read.
-const MaxChecks = 4
+// MaxChecks is the lists a new taf's schedule may read: the schedule's own bound.
+const MaxChecks = schedule.MaxChecks
+
+// read is c as the schedule reads it, so a card counts its lists as the schedule does (schedule.Check.Reads).
+func (c Check) read() schedule.Check {
+	return schedule.Check{Tool: c.Tool, Arguments: c.Arguments, Items: c.Items, Cursor: c.Cursor, ID: c.ID}
+}
 
 // lists is the lists t's schedule reads: Checks, or Check as a list of one, or none.
 func (t *Taf) lists() []Check {
@@ -443,6 +447,22 @@ func (t *Taf) lists() []Check {
 		return []Check{*t.Check}
 	}
 	return nil
+}
+
+// listsField is the field t's lists were sent in, taf.checks or taf.check, for a refusal to name what the card has.
+func (t *Taf) listsField() string {
+	if len(t.Checks) > 0 {
+		return "taf.checks"
+	}
+	return "taf.check"
+}
+
+// listField is where in t the list at i was sent: taf.check, or its entry in taf.checks.
+func (t *Taf) listField(i int) string {
+	if len(t.Checks) > 0 {
+		return fmt.Sprintf("taf.checks[%d]", i)
+	}
+	return "taf.check"
 }
 
 // checked says t's schedule reads a list first.
@@ -456,7 +476,7 @@ func checkLook(t *Taf, tools []string) error {
 	case l == nil:
 		return nil
 	case t.checked():
-		return fmt.Errorf("taf.look is for a taf with no taf.check: a taf's check is its first look, so leave taf.look out")
+		return fmt.Errorf("taf.look is for a taf with no %s: a taf's check is its first look, so leave taf.look out", t.listsField())
 	case l.None && (l.Tool != "" || len(l.Arguments) > 0):
 		return fmt.Errorf("taf.look is {tool, arguments} or {none: true}, not both")
 	case l.None:
@@ -485,7 +505,8 @@ func readArguments(field string, raw json.RawMessage) error {
 const MaxCheckArguments = 2048
 
 // checkLists says what's wrong with the lists a new taf's schedule reads, if anything: each is held as one check is, at
-// most MaxChecks, each read once, and Check or Checks, never both.
+// most MaxChecks, each read once (as the schedule counts a read: its tool, items, cursor, id and arguments), and Check or
+// Checks, never both.
 func checkLists(t *Taf, tools []string) error {
 	switch {
 	case t.Check != nil && len(t.Checks) > 0:
@@ -495,11 +516,11 @@ func checkLists(t *Taf, tools []string) error {
 	}
 	lists := t.lists()
 	for i := range lists {
-		if err := checkCheck(&lists[i], tools); err != nil {
+		if err := checkCheck(t.listField(i), &lists[i], tools); err != nil {
 			return err
 		}
 		for _, o := range lists[:i] {
-			if o.Tool == lists[i].Tool && o.Items == lists[i].Items && o.Cursor == lists[i].Cursor && sameArguments(o.Arguments, lists[i].Arguments) {
+			if o.read().Reads(lists[i].read()) {
 				return fmt.Errorf("taf.checks reads each list once")
 			}
 		}
@@ -507,39 +528,23 @@ func checkLists(t *Taf, tools []string) error {
 	return nil
 }
 
-// sameArguments says two reads' arguments are the same JSON value, however each is written, as the schedule compares
-// them (schedule.Check.Reads); none is the empty object.
-func sameArguments(a, b json.RawMessage) bool {
-	value := func(raw json.RawMessage) any {
-		if len(raw) == 0 {
-			return map[string]any{}
-		}
-		var v any
-		if json.Unmarshal(raw, &v) != nil {
-			return string(raw)
-		}
-		return v
-	}
-	return reflect.DeepEqual(value(a), value(b))
-}
-
 // checkCheck says what's wrong with a new taf's check, if anything; tools
 // are the result's, which the check's read is one of when it names any.
-func checkCheck(c *Check, tools []string) error {
+func checkCheck(at string, c *Check, tools []string) error {
 	field := func(name, v string, required bool) error {
 		if v == "" && !required {
 			return nil
 		}
 		if v == "" || len(v) > MaxDisclose.Length || slices.Contains(strings.Split(v, "."), "") || strings.ContainsFunc(v, unicode.IsSpace) {
-			return fmt.Errorf("taf.check.%s is a field of the read's result, a dotted path such as data or created", name)
+			return fmt.Errorf("%s.%s is a field of the read's result, a dotted path such as data or created", at, name)
 		}
 		return nil
 	}
 	switch {
 	case c.Tool == "" || len(c.Tool) > MaxDisclose.Length:
-		return fmt.Errorf("taf.check.tool is the read that lists the taf's work, as KIFF names it")
+		return fmt.Errorf("%s.tool is the read that lists the taf's work, as KIFF names it", at)
 	case len(tools) > 0 && !slices.Contains(tools, c.Tool):
-		return fmt.Errorf("taf.check.tool %s isn't among the result's tools: name the read that lists the taf's work, as tools names it", c.Tool)
+		return fmt.Errorf("%s.tool %s isn't among the result's tools: name the read that lists the taf's work, as tools names it", at, c.Tool)
 	}
 	if err := field("items", c.Items, false); err != nil {
 		return err
@@ -550,7 +555,7 @@ func checkCheck(c *Check, tools []string) error {
 	if err := field("id", c.ID, false); err != nil {
 		return err
 	}
-	return readArguments("taf.check", c.Arguments)
+	return readArguments(at, c.Arguments)
 }
 
 // writesFor says what's wrong with a result's taf.writes_for, if anything:
@@ -646,7 +651,8 @@ func startsAsApproved(c Component) error {
 	case c.AtSetup != nil && c.AtSetup.Runs && worksOn(c.AtSetup.On) == "":
 		return fmt.Errorf("at_setup.on is what that first run works on, in the owner's language, one line of at most %d characters, such as this week's orders, with no emoji or other mark that a card can't draw: the owner reads it before they sign", MaxAtSetupOn)
 	case (c.Type == "result" || c.Type == "approval") && c.Taf != nil && slices.ContainsFunc(c.Taf.lists(), func(k Check) bool { return k.First != "" }):
-		return fmt.Errorf("leave taf.check.first out: whether a new taf works on what's there already is at_setup's, on the approval its owner signed")
+		i := slices.IndexFunc(c.Taf.lists(), func(k Check) bool { return k.First != "" })
+		return fmt.Errorf("leave %s.first out: whether a new taf works on what's there already is at_setup's, on the approval its owner signed", c.Taf.listField(i))
 	}
 	return nil
 }
@@ -974,11 +980,11 @@ func coachSpec() model.ToolSpec {
 			"questions {text, questions:[{id, text, options:[{value, label, description?}], 0 to 5, the app adding Something else… for the owner's own words, multi?, note?}], 1 to 4}: what you ask the owner, one question or several, answered together, when none depends on another's answer. What only they can type, such as an address, is a question here too, with options [], and never asked for in a message. Ask only what their words leave open and the job can't be done without: what they said they give with each request is settled, and how they come to it is theirs. Where what the taf makes stays a draft that they send or finish themselves, anything else it needs isn't asked, here or at each job: the taf takes a usual value, which they can still change there, and says which it took. That's never so of how much, to whom, which one or a date of theirs; " +
 			"the app adds a field for the owner's own words under each, and Chat about this; the answers come back as one message, " +
 			"[questions <id>] then a JSON object from each question's id to {value}, {values} (multi) or {own} (the owner's own words); " +
-			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will, and whose idea that time was, asked or suggested, and whether it works once as soon as it's set up, at_setup; with cron it holds its taf, with check or timed, so its owner reads what each run looks at. One with no time starts nothing by itself later: its result is unscheduled; " +
+			"approval {grant, draft?}: the app shows planque's grant and KIFF's draft as those services say, and the owner approves with Face ID; a taf with no app (submit with no_tools) has no grant, so its approval is {draft} alone; a new taf's says when it works, once or cron, as its result will, and whose idea that time was, asked or suggested, and whether it works once as soon as it's set up, at_setup; with cron it holds its taf, with check (or checks, for more than one list) or timed, so its owner reads what each run looks at. One with no time starts nothing by itself later: its result is unscheduled; " +
 			"sign_in {grant, service}: the owner signs in at the vendor again; " +
 			"knob {taf_id, version}: a change that waits for its owner, by the version that a tafs tool's answer names for this card, which the app draws from tafs cloud's words, with the yes that installs it; " +
 			"door {taf_id, draft_id}: the door from another application you drafted for a taf (taf_door_api's answer), which the app draws as tafs cloud keeps it; the owner makes it there with their fingerprint, and its key is never yours; " +
-			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check, cron and timed, once, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check, cron with timed for a job at set times whose runs read everything that's there, once for a job on one date, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
+			"drive {text}: ask to drive the app on the owner's phone for one request, text naming it in their words; they approve it with their fingerprint, and the answer is \"approved: the drive is on\" or \"declined\"; result {taf:{agent, name, draft, kickoff, instructions, cron and check (or checks, for a job that reads more than one list), cron and timed, once, or unscheduled, look?, summary?}, text, tools}: hand the owner over to a new taf, with the job you drafted with the owner (kickoff, instructions, and cron with check (or checks, for more than one list), cron with timed for a job at set times whose runs read everything that's there, once for a job on one date, or unscheduled; never a job name: a new taf leaves job out) and the KIFF draft the owner confirmed: show it only after that draft's approval was answered approved, never before (show refuses it); summary is one short line on what the taf does, in the owner's language; " +
 			"to improve a taf instead, result {taf:{agent, name, job, improves, note, notes?, draft?, summary?}, text, tools}: improves is the taf's tafs id, note what changed, notes its full new instructions from the owner (omit to keep them), " +
 			"and draft the KIFF draft revising its Cards, which the owner confirms only when they switch to the new version, never in this chat. " +
 			"A result waits while the taf or its version is made for the owner; what came of it is the call's result: {taf_id} (set up; with check, set up but its first check couldn't read its work: say so and what to fix, never that it's working), {version} (the new version) or {failed} (why not): then say why, and hand over again once it's fixed. " +
@@ -1058,6 +1064,8 @@ func coachSpec() model.ToolSpec {
 			`"properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input"},` +
 			`"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},` +
 			`"id":{"type":"string","description":"the field naming an item; id when empty"}},"required":["tool","cursor"]},` +
+			`"checks":{"type":"array","maxItems":4,"description":"in place of check, a new taf whose job reads more than one list, such as the work it watches and where the answers to it come: each list as check is, one run for what's new in any",` +
+			`"items":{"type":"object","properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input"},"items":{"type":"string","description":"the dotted path to the list in its result; empty when the result is the list"},"cursor":{"type":"string","description":"a field of each item that only grows: its created time or an increasing id"},"id":{"type":"string","description":"the field naming an item; id when empty"}},"required":["tool","cursor"]}},` +
 			`"look":{"type":"object","description":"a new taf with tools and no check: the read its job begins with, made once when it's set up, so its owner hears whether its app answers before they rely on it. Pick one that answers whatever is there today (an empty list is a good answer), never one that needs an id nobody has yet",` +
 			`"properties":{"tool":{"type":"string","description":"the read, one of tools"},"arguments":{"type":"object","description":"its input, as small as answers it"},"none":{"type":"boolean","description":"true, alone, when none of its tools reads"}}},` +
 			`"sources":{"type":"array","description":"a new taf: each form, sheet, folder or board its job names, with the id its connection gives it, found by name in the connection's list or asked of the owner; never a placeholder for the id",` +
@@ -1535,7 +1543,7 @@ func (c Component) check() error {
 			}
 			switch {
 			case c.Taf.Once != "" && (c.Taf.Cron != "" || c.Taf.Unscheduled || c.Taf.timed() || c.Taf.checked()):
-				return fmt.Errorf("taf.once is a job for one date by itself: leave taf.cron, taf.timed, taf.check and taf.unscheduled out, or leave taf.once out for a job that comes back")
+				return fmt.Errorf("taf.once is a job for one date by itself: leave taf.cron, taf.timed, %s and taf.unscheduled out, or leave taf.once out for a job that comes back", c.Taf.listsField())
 			case c.Taf.Once != "":
 				if !onceAt(c.Taf.Once) {
 					return fmt.Errorf("taf.once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the person's own time")
@@ -1543,7 +1551,7 @@ func (c Component) check() error {
 			case c.Taf.timed() && c.Taf.Unscheduled:
 				return fmt.Errorf("taf.timed is for a taf on a schedule; an unscheduled one works from its chat")
 			case c.Taf.timed() && c.Taf.checked():
-				return fmt.Errorf("taf.timed is for a job with no work list to check: leave taf.check out, or taf.timed")
+				return fmt.Errorf("taf.timed is for a job with no work list to check: leave %s out, or taf.timed", c.Taf.listsField())
 			case c.Taf.timed() && !hourlyCron.MatchString(c.Taf.Cron):
 				// Each firing of a timed taf wakes the AI: never more often than hourly.
 				return fmt.Errorf("a timed taf runs at most hourly: taf.cron's minute is one number, such as \"0 9 * * 1-5\"")
@@ -1552,11 +1560,11 @@ func (c Component) check() error {
 			case !c.Taf.Unscheduled && !cronPattern.MatchString(c.Taf.Cron):
 				return fmt.Errorf("taf.cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\", taf.once for a job on one date, or set taf.unscheduled")
 			case c.Taf.Unscheduled && c.Taf.checked():
-				return fmt.Errorf("taf.check is for a taf on a schedule; an unscheduled one works from its chat")
+				return fmt.Errorf("%s is for a taf on a schedule; an unscheduled one works from its chat", c.Taf.listsField())
 			case !c.Taf.Unscheduled && !c.Taf.timed() && !c.Taf.checked():
 				// Every schedule checks first, so a firing with nothing to do
 				// wakes no AI and costs nothing.
-				return fmt.Errorf("a taf on a schedule checks its work first: add taf.check, the read that lists its open work (tool, items, cursor), so each run gets only what's new since the owner's yes; or, for a job at set times with nothing to work through, set taf.timed, whose runs read everything that's there and are told nothing of what's new")
+				return fmt.Errorf("a taf on a schedule checks its work first: add taf.check, the read that lists its open work (tool, items, cursor), or taf.checks for a job that reads more than one list, so each run gets only what's new since the owner's yes; or, for a job at set times with nothing to work through, set taf.timed, whose runs read everything that's there and are told nothing of what's new")
 			}
 			if err := checkLists(c.Taf, c.Tools); err != nil {
 				return err
@@ -1597,7 +1605,7 @@ func (c Component) check() error {
 				return fmt.Errorf("taf.look is for a new taf: an improvement is tried by its owner")
 			}
 			if c.Taf.checked() {
-				return fmt.Errorf("taf.check is for a new taf: an improvement keeps its schedule, and the dial changes its check")
+				return fmt.Errorf("%s is for a new taf: an improvement keeps its schedule, and the dial changes its check", c.Taf.listsField())
 			}
 			if err := checkSources(c.Taf.Sources); err != nil {
 				return err
