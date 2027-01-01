@@ -96,7 +96,11 @@ the one list `checks` has; otherwise it's refused.
   list there, the check reads the only list whose items have its `cursor` field,
   wherever it is; with more than one, it fails and names them. `cursor` is the field
   compared with the last check's value (numbers as numbers, anything else as text); `id` names an item for good
-  (`id` when empty).
+  (`id` when empty). An item whose cursor stands `null`, such as a cancel time on a
+  subscription nobody cancelled, is a good read of nothing yet: it's neither new
+  nor where the cursor is, and a list of nothing but such items is quiet, not
+  stuck. A list whose cursor was once kept as `null` takes its cursor anew at its
+  next firing and hands nothing old.
 - `first` says what the first check does. `"new"` (the default) hands only
   what came after the check was stored (`since`, kept by the service): when
   every item's cursor is a time (RFC 3339, or a Unix number in seconds or

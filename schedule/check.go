@@ -315,6 +315,13 @@ func (c Check) batch(input, result, tool string) (runInput string, next Check, n
 func (c Check) batchAfter(input, before, result, tool string) (runInput string, next Check, n, tooLarge int, err error) {
 	next = c
 	next.Unlooked = time.Time{}
+	// A cursor kept as "null" is none: a list took an item whose cursor stood null for its cursor before a null was told
+	// from a value, and no cursor is after it, so it handed nothing since. It takes its cursor anew, as a first check
+	// does, and hands nothing old: its yes is long past, so neither Since nor its queue is what came after it.
+	stuck := c.Last == "null"
+	if stuck {
+		next.Last, next.Partial = "", nil
+	}
 	var root any
 	if err := json.Unmarshal([]byte(result), &root); err != nil {
 		return "", c, 0, 0, &CheckError{Reason: ReasonNotJSON, Err: fmt.Errorf("schedule: the check's read isn't JSON: %w", err)}
@@ -336,8 +343,8 @@ func (c Check) batchAfter(input, before, result, tool string) (runInput string, 
 	// The first check only takes the cursor, unless it hands the queue
 	// already there (FirstAll), or knows when it was set (Since) and every
 	// item's cursor is a time: then it hands what came after that.
-	taking := c.Last == "" && c.First != FirstAll
-	since := taking && !c.Since.IsZero() && allTimes(arr, c.Cursor)
+	taking := stuck || c.Last == "" && c.First != FirstAll
+	since := taking && !stuck && !c.Since.IsZero() && allTimes(arr, c.Cursor)
 	if since {
 		taking = false
 	}
@@ -353,6 +360,11 @@ func (c Check) batchAfter(input, before, result, tool string) (runInput string, 
 			continue
 		}
 		carried++
+		// A cursor that stands null is a good read of nothing yet, such as a cancel time on a subscription nobody
+		// cancelled: the item has the field, so the list isn't stuck, and it's neither new nor where the cursor is.
+		if isNull(v) {
+			continue
+		}
 		cur := cursorText(v)
 		if taking {
 			if next.Last == "" || after(cur, next.Last) {
@@ -381,6 +393,11 @@ func (c Check) batchAfter(input, before, result, tool string) (runInput string, 
 	// the schedule's failing count says so.
 	if len(arr) > 0 && carried == 0 {
 		return "", c, 0, 0, &CheckError{Reason: ReasonNoCursor, Err: fmt.Errorf("schedule: the check's items have no %q field%s", c.Cursor, timesIn(arr))}
+	}
+	if taking && stuck && next.Last == "" {
+		// Nothing but nulls yet: it stays as it was until a cursor comes, so no later firing takes its long-past yes
+		// or its queue for what came after it.
+		next.Last = "null"
 	}
 	if taking {
 		return "", next, 0, 0, nil
@@ -662,7 +679,7 @@ func allTimes(arr []any, field string) bool {
 			continue
 		}
 		v, ok := m[field]
-		if !ok {
+		if !ok || isNull(v) {
 			continue
 		}
 		if _, ok := cursorTime(cursorText(v), field); !ok {
@@ -672,6 +689,9 @@ func allTimes(arr []any, field string) bool {
 	}
 	return n > 0
 }
+
+// isNull says a cursor's value stands for nothing yet: JSON null, or the text null where an app writes it so.
+func isNull(v any) bool { return v == nil || v == "null" }
 
 // after reports whether a is past b: as numbers when both are, else as text.
 func after(a, b string) bool {
