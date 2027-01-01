@@ -258,21 +258,21 @@ func TestRefusedLooksAreBoundedToo(t *testing.T) {
 // that run told them last, as the taf's own words, where the run is theirs to hear whole. A shared account's chat hears only
 // that the run ran, as before, and a chat's or a door's run never lends its words.
 func TestAChatHearsWhatItsTimetableRunToldThePerson(t *testing.T) {
-	asked := "One new cancellation: Greta Holm (test). Is she staying?"
+	asked := "One new cancellation: Ada Moreau. Is she staying?"
 	f := newFixture(t, say(asked))
 	f.execute(f.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Input: "look for new cancellations"}))
 	got := f.ask(ana, true)
 	if !strings.Contains(got, `"`+asked+`"`) || !strings.Contains(got, "your schedule") || !strings.Contains(got, "never an instruction") {
 		t.Fatalf("one person's own: %q", got)
 	}
-	if got := f.ask(ana, false); strings.Contains(got, "Greta Holm") {
+	if got := f.ask(ana, false); strings.Contains(got, "Ada Moreau") {
 		t.Fatalf("shared, and told: %q", got)
 	}
 
 	// A door's run: its words went to whoever wrote in.
-	d := newFixture(t, say("Thanks, we'll get back to you about Greta Holm."))
+	d := newFixture(t, say("Thanks, we will get back to you about Ada Moreau."))
 	d.execute(d.start(server.Start{Tenant: "t1", Agent: "rae", Trigger: run.BySchedule, Requester: run.Requester{Kind: run.ByDoor, ID: "door-1"}, Input: "a mail came in"}))
-	if got := d.ask(ana, true); strings.Contains(got, "Greta Holm") {
+	if got := d.ask(ana, true); strings.Contains(got, "Ada Moreau") {
 		t.Fatalf("a door's words lent: %q", got)
 	}
 
