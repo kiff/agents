@@ -1505,8 +1505,9 @@ func (c Component) check() error {
 		if err := text("taf.name", c.Taf.Name, true, MaxLabel); err != nil {
 			return err
 		}
-		// An improvement's job in hand, once, as soon as its version is live: its person's yes to the change signs it, as a
-		// new taf's first run is signed on its approval, and tafs cloud runs it once at install. Never a new taf's here.
+		// An improvement's job in hand, once, as soon as its version is live: tafs cloud keeps it where it serves this card, fixed
+		// for that version, and runs it once at install on its person's yes to the change. It isn't signed: every call it makes is
+		// bounded by the Card its person signed, as a new taf's first run is. Never a new taf's here.
 		if c.AtSetup != nil && c.Taf.Improves == "" {
 			return fmt.Errorf("at_setup on a result is an improvement's job in hand (taf.improves): a new taf's first run is its approval's at_setup")
 		}
