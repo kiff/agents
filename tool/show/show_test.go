@@ -1037,14 +1037,14 @@ func TestAnImprovementCarriesTheJobInHandOnce(t *testing.T) {
 	if r.IsError || !strings.Contains(string(r.Component), `"at_setup":{"runs":true,"on":"the latest order mail","asked":"tell me where it is"}`) {
 		t.Fatalf("an improvement with the job in hand: %+v %s", r, r.Component)
 	}
-	for in, want := range map[string]string{
-		fmt.Sprintf(improves, `{"runs":true,"on":"the latest order mail"}`):                                         "whose idea",
-		fmt.Sprintf(improves, `{"runs":true,"on":"`+strings.Repeat("o", show.MaxAtSetupOn+1)+`","suggested":true}`): "at_setup.on",
-		fmt.Sprintf(improves, `{"runs":false,"on":"x"}`):                                                            "{runs: false} alone",
-		`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","unscheduled":true},"text":"done","at_setup":{"runs":true,"on":"x","suggested":true}}`: "a new taf's first run is its approval's",
+	for _, c := range []struct{ in, want string }{
+		{fmt.Sprintf(improves, `{"runs":true,"on":"the latest order mail"}`), "whose idea"},
+		{fmt.Sprintf(improves, `{"runs":true,"on":"`+strings.Repeat("o", show.MaxAtSetupOn+1)+`","suggested":true}`), "at_setup.on"},
+		{fmt.Sprintf(improves, `{"runs":false,"on":"x"}`), "{runs: false} alone"},
+		{`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","unscheduled":true},"text":"done","at_setup":{"runs":true,"on":"x","suggested":true}}`, "a new taf's first run is its approval's"},
 	} {
-		if r := call(t, in); !r.IsError || !strings.Contains(r.Text, want) {
-			t.Errorf("%s: %+v, want an error with %q", in, r, want)
+		if r := call(t, c.in); !r.IsError || !strings.Contains(r.Text, c.want) {
+			t.Errorf("%s: %+v, want an error with %q", c.in, r, c.want)
 		}
 	}
 }
