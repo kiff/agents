@@ -6,6 +6,9 @@ name: E2E say (test stack)
 #
 # This log is public: it gets the turns, the cost and KIFF's outcomes. What was
 # signed names the account, so it goes only to the test stack's private bucket.
+# The plan is read from the run's own event file, and never put in a step's
+# environment, which the log prints whole. A plan names no address: the kept
+# mailbox is {seed-to} in a seed, filled in from a secret.
 on:
   workflow_dispatch:
     inputs:
@@ -68,10 +71,9 @@ jobs:
           # This round's mark on its mails' subjects: a copy from an earlier round, or an earlier attempt of this run, is
           # never taken for this one's.
           E2E_SEED_ROUND: ${{ github.run_id }}-${{ github.run_attempt }}
-          PLAN: ${{ inputs.plan }}
         run: |
           set -euo pipefail
-          printf '%s' "$PLAN" > say.json
+          jq -r '.inputs.plan' "$GITHUB_EVENT_PATH" > say.json
           # They only read what's put in, so it stands through the last try, and nothing takes it out: once a round.
           go build -o e2e ./cmd/e2e
           ./e2e -seed say.json
@@ -104,11 +106,10 @@ jobs:
           E2E_JUDGE_KEY: ${{ secrets.TEST_E2E_JUDGE_KEY }}
           # The round whose mails a try waits for, when this run seeded them; with no seed, the plan's mails as written.
           E2E_SEED_ROUND: ${{ env.SEED == 'true' && format('{0}-{1}', github.run_id, github.run_attempt) || '' }}
-          PLAN: ${{ inputs.plan }}
           TRIES: ${{ inputs.tries }}
         run: |
           set -euo pipefail
-          printf '%s' "$PLAN" > say.json
+          jq -r '.inputs.plan' "$GITHUB_EVENT_PATH" > say.json
           # Each try is a new person's: the one before has taken away what it connected, so none sees another's.
           # Every try runs, and the job fails if any one did.
           go build -o e2e ./cmd/e2e

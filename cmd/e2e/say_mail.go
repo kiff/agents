@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +26,29 @@ import (
 // Coach hears a word, or the try isn't started: a mail in junk, or not arrived, would make a try that reads nothing.
 // Each round's mails carry the round's mark in their subject (E2E_SEED_ROUND, the workflow's run), so a copy from an
 // earlier round, which stays in the mailbox, is never taken for this one's.
+
+// seedToWord stands for the kept mailbox in a seed's arguments: the seeder puts in E2E_SEED_TO, so no plan holds its address.
+const seedToWord = "{seed-to}"
+
+// seedTo is each seeding call with the kept mailbox's address in the place of its word. A seed that names it, with no
+// address given, is an error before anything is sent.
+func seedTo(calls []appCall, to string) ([]appCall, error) {
+	out := slices.Clone(calls)
+	for i, c := range out {
+		if !bytes.Contains(c.Arguments, []byte(seedToWord)) {
+			continue
+		}
+		if to == "" {
+			return nil, errors.New("-seed: the plan's seed writes to " + seedToWord + ", and " + seedToEnv + " names no mailbox")
+		}
+		q, err := json.Marshal(to)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Arguments = bytes.ReplaceAll(c.Arguments, []byte(seedToWord), q[1:len(q)-1])
+	}
+	return out, nil
+}
 
 const (
 	seedFromEnv     = "E2E_SEED_FROM"

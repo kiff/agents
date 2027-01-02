@@ -177,6 +177,12 @@ func readSayPlan(b []byte) (sayPlan, error) {
 			return p, errors.New("-say: each call of judge and seed names its tool, and its arguments are an object or none")
 		}
 	}
+	// A plan can be seen by whoever can see the run, so it names no address: a seed writes to the kept mailbox as {seed-to}.
+	for _, c := range p.Seed {
+		if strings.Contains(string(c.Arguments), "@") {
+			return p, errors.New("-say: a seed names no address: the kept mailbox is " + seedToWord + ", which the seeder fills in from " + seedToEnv)
+		}
+	}
 	if len(p.Mails) > 0 && len(p.Judge) == 0 {
 		return p, errors.New("-say: mails are found by the judge's reads before the try, and the plan names none")
 	}

@@ -176,6 +176,33 @@ func TestAPlanWithJudgeReadsNamesWhatItKeeps(t *testing.T) {
 	}
 }
 
+// A plan names no address, since whoever sees the run may see it: a seed writes to the kept mailbox as {seed-to}, and the
+// seeder puts in the one its environment gives, or sends nothing.
+func TestASeedNamesTheKeptMailboxByItsWord(t *testing.T) {
+	const start = `{"row":"r1","zone":"Europe/Paris","say":"s","fact":"f","seed":[{"tool":"SEND","arguments":`
+	if _, err := readSayPlan([]byte(start + `{"to":"someone@example.test"}}]}`)); err == nil || !strings.Contains(err.Error(), seedToWord) {
+		t.Errorf("a seed with an address in it was taken: %v", err)
+	}
+	if _, err := readSayPlan([]byte(start + `{"to":"{seed-to}","text":"hi"}}]}`)); err != nil {
+		t.Errorf("a seed to the kept mailbox was refused: %v", err)
+	}
+	calls := []appCall{{Tool: "SEND", Arguments: json.RawMessage(`{"to":"{seed-to}"}`)}, {Tool: "ADD", Arguments: json.RawMessage(`{"title":"x"}`)}}
+	got, err := seedTo(calls, `kept"@example.test`)
+	if err != nil || string(got[0].Arguments) != `{"to":"kept\"@example.test"}` || string(got[1].Arguments) != `{"title":"x"}` || string(calls[0].Arguments) != `{"to":"{seed-to}"}` {
+		t.Errorf("the kept mailbox wasn't put in its word's place, as JSON, on a copy: %v %s", err, got)
+	}
+	if _, err := seedTo(calls, ""); err == nil || !strings.Contains(err.Error(), seedToEnv) {
+		t.Errorf("a seed to the kept mailbox went with no mailbox given: %v", err)
+	}
+	// With none given, nothing is sent: the error comes before the seeder is even looked for.
+	plan := t.TempDir() + "/p.json"
+	_ = os.WriteFile(plan, []byte(start+`{"to":"{seed-to}"}}]}`), 0o600)
+	stack := func(k string) string { return map[string]string{"E2E_STACK": "test"}[k] }
+	if err := runSeed(context.Background(), plan, stack, io.Discard); err == nil || !strings.Contains(err.Error(), seedToEnv) {
+		t.Errorf("a seed to the kept mailbox ran with no mailbox given: %v", err)
+	}
+}
+
 // Seeding stops at the first call refused, and needs the seeder; a plan with none seeds nothing. The test stack alone.
 func TestSeedingStopsAtARefusal(t *testing.T) {
 	calls := []appCall{{Tool: "SEND_ONE"}, {Tool: "SEND_TWO"}, {Tool: "SEND_THREE"}}
