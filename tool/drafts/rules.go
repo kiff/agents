@@ -120,15 +120,21 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		}
 		ask = c.ask(grants, n.Delivers)
 		ask["label"] = label
-	} else if conns = t.connections(ctx, agent, covered); len(conns.named) > 0 {
+		// A change connects the apps its rules bring under its one yes, as a new taf's does: each that waits for it and that a rule
+		// of the change is for.
+		if conns = t.connections(ctx, agent, c.covers(grants), true); len(conns.named) > 0 {
+			ask["connections"] = conns.named
+		}
+	} else if conns = t.connections(ctx, agent, covered, false); len(conns.named) > 0 {
 		ask["connections"] = conns.named
 	}
 	submit := func() (drafts.Draft, error) {
 		body, _ := json.Marshal(ask)
-		// KIFF takes a draft that connects an app for a new taf alone. Any other whole list may be for a taf that has rules in force,
-		// and only a preview says so before anything is made: a draft says revision for one whose Cards have all ended too, and it
-		// stands among what waits for the owner by then. It asks with what the draft sends, so the two are judged alike.
-		if n.Change == nil && ask["connections"] == nil {
+		// A whole list may be for a taf that has rules in force, whether or not it connects an app, since a change's one yes
+		// connects its apps as a new taf's does: only a preview says so before anything is made. A draft says revision for one whose
+		// Cards have all ended too, and it stands among what waits for the owner by then. It asks with what the draft sends, its
+		// connections included, so the two are judged alike.
+		if n.Change == nil {
 			switch p, err := t.svc.KIFF.Preview(ctx, t.key, body); {
 			case err != nil:
 				return drafts.Draft{}, err
@@ -141,11 +147,6 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 	// Whether the ask named apps to connect: what it asked for beside the rules, said by what KIFF answers to it.
 	askedConns := len(conns.named) > 0
 	d, err := submit()
-	if errors.As(err, &ke) && ke.Code == connectsNewTaf && len(conns.named) > 0 {
-		delete(ask, "connections") // a taf whose Cards have all ended: its new app has an approval of its own
-		conns, ke = waiting{}, nil
-		d, err = submit()
-	}
 	switch {
 	case errors.Is(err, errHasRules):
 		return refuse("has_rules", "agent %q has rules already, and the owner changes some of them: a notice with the whole list would put back what they never mentioned. "+

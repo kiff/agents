@@ -165,11 +165,14 @@ var knownStatus = map[string]bool{"connected": true, "needs_reconnect": true}
 var approvableStatus = map[string]bool{"pending": true, "approved": true, "signed_in": true, "needs_reconnect": true}
 
 // revisionHint is what follows a draft KIFF marks as revising the Cards an agent works under. Its owner confirms it when
-// they switch to the new version: approved before, it would change the Cards the taf runs on now. A connection the new
-// version needs that still waits is approved all the same, with no draft: that yes gives the app and touches no Card.
-func revisionHint(grants []tool.GrantTools) string {
+// they switch to the new version: approved before, it would change the Cards the taf runs on now. The connections the draft
+// names (connects) go with it: that one yes connects them, so none has an approval of its own. One it doesn't name that still
+// waits is approved all the same, with no draft: that yes gives the app and touches no Card.
+func revisionHint(grants []tool.GrantTools, connects bool) string {
 	text := "\nThis draft revises Cards the taf works under now, so it's on no approval here: its owner confirms it when they switch to the new version. Next: "
-	if _, waiting := liveGrants(grants); len(waiting) > 0 {
+	if connects {
+		text += "nothing for its connections: they're named on this draft, and the owner's one yes to the new version connects them, so none has an approval of its own. Then "
+	} else if _, waiting := liveGrants(grants); len(waiting) > 0 {
 		each := make([]string, len(waiting))
 		for i, g := range waiting {
 			step := "approval"
@@ -224,7 +227,7 @@ func (t *Tool) next(ctx context.Context, d drafts.Draft, cards []contract.Card, 
 		grants = namedOn(grants, on)
 	}
 	if d.Revision {
-		return revisionHint(grants)
+		return revisionHint(grants, connects)
 	}
 	if connects {
 		return rulesHint(grants, cards) + jobHint(grants, d.ID)
@@ -607,7 +610,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	// setup a turn each time (Eval 42206117004): the Card KIFF names goes
 	// again under the agent's own name, once each, never a Card it accepted.
 	var renamed []string
-	conns := t.connections(ctx, in.AgentID, actionsOn(cards))
+	conns := t.connections(ctx, in.AgentID, actionsOn(cards), false)
 	connects := conns.named
 	for {
 		ask := map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards}
@@ -623,10 +626,6 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			}
 		}
 		var ke *kiffapi.Error
-		if errors.As(err, &ke) && ke.Code == connectsNewTaf && len(connects) > 0 {
-			connects = nil // a change to a taf at work: its new app has an approval of its own
-			continue
-		}
 		if errors.As(err, &ke) {
 			text := ke.Error()
 			if l, ok := t.granted.(grantLister); ok && ke.Status == http.StatusBadRequest {
@@ -690,9 +689,6 @@ func savedAddress(ctx context.Context, cards []contract.Card) string {
 	return ""
 }
 
-// connectsNewTaf is KIFF's code for its refusal of connections on a draft that revises the Cards of a taf at work.
-const connectsNewTaf = "connections_new_taf_only"
-
 // waiting are a taf's connections that wait only for its draft's approval (Tool.connections).
 type waiting struct {
 	named []json.RawMessage // each as planque names it, for the draft
@@ -700,12 +696,14 @@ type waiting struct {
 	left  string            // what a new taf's approval doesn't connect, since planque didn't say it so that it could be read
 }
 
-// connections are the taf's connections its draft's one approval connects too: each that waits only for that, as planque
-// names it. Coach writes none of it. KIFF says first whether the draft is a new taf's (connectsNewTaf), and only then
-// refuses one that holds a tool no Card names, so nothing is refused here: a change to a taf at work connects nothing. One that
+// connections are the taf's connections its draft's one approval connects too, a new taf's or a change's alike: each that
+// waits only for that, as planque names it. Coach writes none of it. KIFF refuses one that holds a tool no Card names, so
+// nothing is refused here, and a refusal of KIFF's comes back as its own words, never a second draft without them. One that
 // the agent looks with alone (allLooks) is named only where each of its tools is on a Card: a look can't be left out of planque's
-// request, so the draft goes without that connection, which has an approval of its own.
-func (t *Tool) connections(ctx context.Context, agent string, covered map[string]bool) (w waiting) {
+// request, so the draft goes without that connection, which has an approval of its own. touched, for a change: only a connection
+// with a tool that the draft's Cards name goes with it, since one none of whose tools it names is another app's, with an approval of
+// its own, and named here it would have the change refused for an app it isn't about.
+func (t *Tool) connections(ctx context.Context, agent string, covered map[string]bool, touched bool) (w waiting) {
 	l, ok := t.granted.(grantLister)
 	if !ok {
 		return w
@@ -732,6 +730,9 @@ func (t *Tool) connections(ctx context.Context, agent string, covered map[string
 			if !covered[name] {
 				bare = append(bare, name)
 			}
+		}
+		if touched && len(bare) == len(c.Tools) {
+			continue
 		}
 		if len(bare) > 0 && allLooks(g, c.Tools) {
 			apart = append(apart, strings.TrimSpace(g.ID+" "+g.Vendor)+" ("+strings.Join(bare, ", ")+")")

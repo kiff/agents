@@ -1027,3 +1027,24 @@ func TestAChangeIsHandedOverInAnyChat(t *testing.T) {
 		t.Error("the tool still asks for the taf's job")
 	}
 }
+
+// An improvement's card carries the job in hand once, as soon as its version is live, and whose idea that was: tafs cloud keeps
+// it where it serves the card and runs it on its person's yes to the change, and it isn't signed: every call it makes is bounded
+// by the Card its person signed. A new taf's result never carries it, and it's held to the same words and checks as an approval's.
+func TestAnImprovementCarriesTheJobInHandOnce(t *testing.T) {
+	improves := `{"type":"result","id":"v2","taf":{"agent":"r","name":"Where's my order","job":"orders","improves":"taf-1","note":"Opens the carrier's page."},"text":"Ready as version 2.","at_setup":%s}`
+	r := call(t, fmt.Sprintf(improves, `{"runs":true,"on":"the latest order mail","asked":"tell me where it is"}`))
+	if r.IsError || !strings.Contains(string(r.Component), `"at_setup":{"runs":true,"on":"the latest order mail","asked":"tell me where it is"}`) {
+		t.Fatalf("an improvement with the job in hand: %+v %s", r, r.Component)
+	}
+	for _, c := range []struct{ in, want string }{
+		{fmt.Sprintf(improves, `{"runs":true,"on":"the latest order mail"}`), "whose idea"},
+		{fmt.Sprintf(improves, `{"runs":true,"on":"`+strings.Repeat("o", show.MaxAtSetupOn+1)+`","suggested":true}`), "at_setup.on"},
+		{fmt.Sprintf(improves, `{"runs":false,"on":"x"}`), "{runs: false} alone"},
+		{`{"type":"result","id":"a","taf":{"agent":"r","name":"R","draft":"drf_1","kickoff":"k","unscheduled":true},"text":"done","at_setup":{"runs":true,"on":"x","suggested":true}}`, "a new taf's first run is its approval's"},
+	} {
+		if r := call(t, c.in); !r.IsError || !strings.Contains(r.Text, c.want) {
+			t.Errorf("%s: %+v, want an error with %q", c.in, r, c.want)
+		}
+	}
+}

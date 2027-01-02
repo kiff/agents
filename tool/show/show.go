@@ -621,7 +621,7 @@ func checkAtSetup(c Component) error {
 	switch {
 	case a == nil:
 		return nil
-	case c.Draft == "":
+	case c.Type == "approval" && c.Draft == "":
 		return fmt.Errorf("at_setup says whether a new taf works as soon as it's set up: it goes on the approval that names its draft")
 	case c.Once != "":
 		return fmt.Errorf("a job for one date runs on that date alone: leave at_setup out")
@@ -786,7 +786,7 @@ var fields = map[string][]string{
 	"questions": {"text", "questions"},
 	"approval":  {"grant", "draft", "hands_off", "once", "cron", "asked", "suggested", "at_setup", "taf", "tools"}, // no agent words: the owner's tap grants, so its text is planque's and the app's
 	"sign_in":   {"grant", "service", "title", "text", "yes", "no", "note"},
-	"result":    {"taf", "text", "tools", "yes"},
+	"result":    {"taf", "text", "tools", "yes", "at_setup"},
 	"knob":      {"taf_id", "version"},  // no agent words: the app draws the dial's draft as tafs cloud words it
 	"door":      {"taf_id", "draft_id"}, // no agent words: the app draws the door's draft as tafs cloud keeps it
 	"drive":     {"text"},               // the request, in the owner's words: the app's approval prompt names it (kiff/tafs#544)
@@ -1035,7 +1035,7 @@ func coachSpec() model.ToolSpec {
 			`"cron":{"type":"string","description":"an approval of a new taf on a schedule: when it runs, the same as taf.cron in its result. The owner reads it before they sign, and a result with another is refused, as is one with a time where the approval had none"},` +
 			`"asked":{"type":"string","maxLength":120,"description":"an approval with once or cron: the owner's own words in this chat for when it works, copied exactly as they typed them. Leave it out when they gave no time, and say suggested"},` +
 			`"suggested":{"type":"boolean","description":"an approval with once or cron: true for a time you proposed. The owner sees it named as your suggestion before they sign"},` +
-			`"at_setup":{"type":"object","description":"an approval of a new taf: whether it works once as soon as it's set up, said beside every cron. True where they want it now, alone or as well as at its hour; and where the job is one to do now, with no hour, their yes is its start. False where they only named an hour, unless you have a reason to propose it. Never beside once",` +
+			`"at_setup":{"type":"object","description":"an approval of a new taf: whether it works once as soon as it's set up, said beside every cron. True where they want it now, alone or as well as at its hour; and where the job is one to do now, with no hour, their yes is its start. False where they only named an hour, unless you have a reason to propose it. Never beside once. On a result that improves a taf (taf.improves): whether its new version works once as soon as it's live, on the job in hand, where the owner asked for it now",` +
 			`"properties":{"runs":{"type":"boolean"},"on":{"type":"string","maxLength":60,"description":"with runs true: what that first run works on, in the owner's language, as they'd say it, since much can be there already"},` +
 			`"asked":{"type":"string","maxLength":120,"description":"the owner's own words in this chat that ask for it now, copied exactly as they typed them"},` +
 			`"suggested":{"type":"boolean","description":"true where it's your idea, with no asked: the owner reads it as your suggestion"}},"required":["runs"]},` +
@@ -1503,6 +1503,15 @@ func (c Component) check() error {
 			return fmt.Errorf("taf.agent is the taf's agent id")
 		}
 		if err := text("taf.name", c.Taf.Name, true, MaxLabel); err != nil {
+			return err
+		}
+		// An improvement's job in hand, once, as soon as its version is live: tafs cloud keeps it where it serves this card, fixed
+		// for that version, and runs it once at install on its person's yes to the change. It isn't signed: every call it makes is
+		// bounded by the Card its person signed, as a new taf's first run is. Never a new taf's here.
+		if c.AtSetup != nil && c.Taf.Improves == "" {
+			return fmt.Errorf("at_setup on a result is an improvement's job in hand (taf.improves): a new taf's first run is its approval's at_setup")
+		}
+		if err := checkAtSetup(c); err != nil {
 			return err
 		}
 		if c.Taf.Improves == "" {

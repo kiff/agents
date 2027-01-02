@@ -110,10 +110,7 @@ func TestATafWhoseCardsHaveEndedIsGivenRulesAgain(t *testing.T) {
 	for name, grants := range map[string]lists{"its app is connected": stripe, "its app is new": coming()} {
 		var drafted []map[string]json.RawMessage
 		tl := kiffAnswers(t, grants, func(path string, in map[string]json.RawMessage) (int, string) {
-			switch {
-			case in["connections"] != nil:
-				return 409, `{"error":"connections_new_taf_only","message":"only a new agent's draft can connect apps"}`
-			case strings.HasSuffix(path, "/preview"):
+			if strings.HasSuffix(path, "/preview") {
 				return 200, `{"rules":` + stands + `}`
 			}
 			drafted = append(drafted, in)
@@ -122,6 +119,10 @@ func TestATafWhoseCardsHaveEndedIsGivenRulesAgain(t *testing.T) {
 		r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
 		if err != nil || r.IsError || len(drafted) != 1 || drafted[0]["rules"] == nil || drafted[0]["change"] != nil {
 			t.Errorf("%s: %+v %v, drafted %v", name, r, err, drafted)
+		}
+		// A new app rides on the change's one yes, as on a new taf's: named once, never dropped for an approval of its own.
+		if new := name == "its app is new"; len(drafted) == 1 && (drafted[0]["connections"] != nil) != new {
+			t.Errorf("%s: the draft's connections %s", name, drafted[0]["connections"])
 		}
 	}
 }
@@ -262,19 +263,23 @@ func TestAnAddressAloneIsAChange(t *testing.T) {
 	}
 }
 
-// A new taf's draft names the apps that its one approval connects, which is all that tells two accounts of one app apart. KIFF takes
-// such a draft for a new taf alone, so it's asked once, with all of it, and nothing is asked without them first.
-func TestANewTafsDraftIsAskedOnceWithItsConnections(t *testing.T) {
+// A draft names the apps that its one approval connects, which is all that tells two accounts of one app apart, a new taf's
+// or a change's alike. Whether the taf has rules in force is asked first, by a preview of what the draft sends, its connections
+// included, then the draft once: nothing is asked without them.
+func TestADraftIsAskedWithItsConnectionsEachTime(t *testing.T) {
 	var asked []string
 	tl := kiffAnswers(t, coming(), func(path string, in map[string]json.RawMessage) (int, string) {
 		asked = append(asked, path)
 		if in["connections"] == nil {
 			return 422, `{"error":"rules_not_held","message":"KIFF can't hold every rule","problems":[{"code":"two_fit","tool":"refund_charge"}]}`
 		}
+		if strings.HasSuffix(path, "/preview") {
+			return 200, `{"rules":[]}`
+		}
 		return 201, taken
 	})
 	r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
-	if err != nil || r.IsError || !slices.Equal(asked, []string{"/v1/me/agent-drafts"}) {
+	if err != nil || r.IsError || !slices.Equal(asked, []string{"/v1/me/agent-drafts/preview", "/v1/me/agent-drafts"}) {
 		t.Errorf("%+v %v, asked %v", r, err, asked)
 	}
 }
@@ -282,10 +287,7 @@ func TestANewTafsDraftIsAskedOnceWithItsConnections(t *testing.T) {
 // A taf at work that's given a new app has its rules in force all the same: whole rules are refused for it too, and nothing is made.
 func TestWholeRulesAreNoChangeForATafWithANewApp(t *testing.T) {
 	tl := kiffAnswers(t, coming(), func(path string, in map[string]json.RawMessage) (int, string) {
-		switch {
-		case in["connections"] != nil:
-			return 409, `{"error":"connections_new_taf_only","message":"connections go on a new taf's draft"}`
-		case strings.HasSuffix(path, "/preview"):
+		if strings.HasSuffix(path, "/preview") {
 			return 200, `{"rules":` + stands + `,"stays":[{"each_call":false,"limits":[]}]}`
 		}
 		t.Error("a draft was made")
@@ -303,4 +305,56 @@ func coming() lists {
 	l.all = slices.Clone(stripe.all)
 	l.all[0].Status, l.all[0].Connection = "pending", json.RawMessage(`{"id":"grt_K3f9x","tools":["refund_charge_k3f9","read_charge_k3f9"]}`)
 	return l
+}
+
+// A change whose rule is for an app that waits for its yes connects it under that one yes, as a new taf's does: the notice's
+// preview and its draft both name it, so KIFF says the app with the change and the owner is asked once. A connection that waits
+// and that no rule of the change is for is another app's, with its own approval: it isn't named, or the change would be refused
+// for an app it isn't about. One the change reaches only in part is named, and KIFF says which of its tools no Card names.
+func TestAChangeConnectsTheAppItsRulesBring(t *testing.T) {
+	const parcel = `{"id":"grt_P4rcl","tools":["track_parcel_p4rc"]}`
+	site := tool.GrantTools{ID: "grt_P4rcl", Vendor: "Carrier", Title: "Carrier's site", Status: "pending", Connection: json.RawMessage(parcel),
+		Names: []string{"track_parcel_p4rc"}, Tools: []tool.GrantTool{{Tool: "track_parcel", Name: "track_parcel_p4rc"}}}
+	other := tool.GrantTools{ID: "grt_M4ilx", Vendor: "Mail", Title: "Mail", Status: "pending", Connection: json.RawMessage(`{"id":"grt_M4ilx","tools":["send_mail_m4il"]}`),
+		Names: []string{"send_mail_m4il"}, Tools: []tool.GrantTool{{Tool: "send_mail", Name: "send_mail_m4il"}}}
+	both := tool.GrantTools{ID: "grt_P4rcl", Vendor: "Carrier", Title: "Carrier's site", Status: "pending", Connection: json.RawMessage(`{"id":"grt_P4rcl","tools":["track_parcel_p4rc","cancel_parcel_p4rc"]}`),
+		Names: []string{"track_parcel_p4rc", "cancel_parcel_p4rc"}, Tools: []tool.GrantTool{{Tool: "track_parcel", Name: "track_parcel_p4rc"}, {Tool: "cancel_parcel", Name: "cancel_parcel_p4rc"}}}
+	const change = `{"agent":"refunds","from":"before","put":[{"tool":"track_parcel","each_call":"runs","asked":"tell me where my parcel is"}]}`
+	for name, c := range map[string]struct {
+		waits []tool.GrantTools
+		named string // the connections the preview and the draft carry, "" for none
+	}{
+		"the site its rule is for":                 {[]tool.GrantTools{site}, "[" + parcel + "]"},
+		"beside another app's, which it isn't for": {[]tool.GrantTools{site, other}, "[" + parcel + "]"},
+		"only another app's":                       {[]tool.GrantTools{other}, ""},
+		"an app it reaches in part":                {[]tool.GrantTools{both}, `[{"id":"grt_P4rcl","tools":["track_parcel_p4rc","cancel_parcel_p4rc"]}]`},
+	} {
+		grants := stripe
+		grants.all = append(slices.Clone(stripe.all), c.waits...)
+		var previewed, drafted []map[string]json.RawMessage
+		tl := kiffAnswers(t, grants, func(path string, in map[string]json.RawMessage) (int, string) {
+			if strings.HasSuffix(path, "/preview") {
+				previewed = append(previewed, in)
+				return 200, `{"rules":` + stands + `,"from":"before"}`
+			}
+			drafted = append(drafted, in)
+			return 201, revised
+		})
+		if _, err := tl.Preview(context.Background(), json.RawMessage(change), false); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		r, err := tl.Call(changed(change, stands), json.RawMessage(submitNotice))
+		if err != nil || r.IsError || len(previewed) != 1 || len(drafted) != 1 {
+			t.Fatalf("%s: %+v %v, previewed %d, drafted %d", name, r, err, len(previewed), len(drafted))
+		}
+		for what, sent := range map[string]map[string]json.RawMessage{"the preview": previewed[0], "the draft": drafted[0]} {
+			if got := string(sent["connections"]); got != c.named || sent["change"] == nil || sent["rules"] != nil {
+				t.Errorf("%s: %s carries connections %s, want %q", name, what, got, c.named)
+			}
+		}
+		// What follows the draft says the one yes connects them, where it named any, and never a yes of their own.
+		if c.named != "" && (!strings.Contains(r.Text, "the owner's one yes to the new version connects them") || strings.Contains(r.Text, "each with no draft")) {
+			t.Errorf("%s: after the draft: %s", name, r.Text)
+		}
+	}
 }
