@@ -110,10 +110,7 @@ func TestATafWhoseCardsHaveEndedIsGivenRulesAgain(t *testing.T) {
 	for name, grants := range map[string]lists{"its app is connected": stripe, "its app is new": coming()} {
 		var drafted []map[string]json.RawMessage
 		tl := kiffAnswers(t, grants, func(path string, in map[string]json.RawMessage) (int, string) {
-			switch {
-			case in["connections"] != nil:
-				return 409, `{"error":"connections_new_taf_only","message":"only a new agent's draft can connect apps"}`
-			case strings.HasSuffix(path, "/preview"):
+			if strings.HasSuffix(path, "/preview") {
 				return 200, `{"rules":` + stands + `}`
 			}
 			drafted = append(drafted, in)
@@ -122,6 +119,10 @@ func TestATafWhoseCardsHaveEndedIsGivenRulesAgain(t *testing.T) {
 		r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
 		if err != nil || r.IsError || len(drafted) != 1 || drafted[0]["rules"] == nil || drafted[0]["change"] != nil {
 			t.Errorf("%s: %+v %v, drafted %v", name, r, err, drafted)
+		}
+		// A new app rides on the change's one yes, as on a new taf's: named once, never dropped for an approval of its own.
+		if new := name == "its app is new"; len(drafted) == 1 && (drafted[0]["connections"] != nil) != new {
+			t.Errorf("%s: the draft's connections %s", name, drafted[0]["connections"])
 		}
 	}
 }
@@ -262,19 +263,23 @@ func TestAnAddressAloneIsAChange(t *testing.T) {
 	}
 }
 
-// A new taf's draft names the apps that its one approval connects, which is all that tells two accounts of one app apart. KIFF takes
-// such a draft for a new taf alone, so it's asked once, with all of it, and nothing is asked without them first.
-func TestANewTafsDraftIsAskedOnceWithItsConnections(t *testing.T) {
+// A draft names the apps that its one approval connects, which is all that tells two accounts of one app apart, a new taf's
+// or a change's alike. Whether the taf has rules in force is asked first, by a preview of what the draft sends, its connections
+// included, then the draft once: nothing is asked without them.
+func TestADraftIsAskedWithItsConnectionsEachTime(t *testing.T) {
 	var asked []string
 	tl := kiffAnswers(t, coming(), func(path string, in map[string]json.RawMessage) (int, string) {
 		asked = append(asked, path)
 		if in["connections"] == nil {
 			return 422, `{"error":"rules_not_held","message":"KIFF can't hold every rule","problems":[{"code":"two_fit","tool":"refund_charge"}]}`
 		}
+		if strings.HasSuffix(path, "/preview") {
+			return 200, `{"rules":[]}`
+		}
 		return 201, taken
 	})
 	r, err := tl.Call(chat("rules-1", agreed), json.RawMessage(submitNotice))
-	if err != nil || r.IsError || !slices.Equal(asked, []string{"/v1/me/agent-drafts"}) {
+	if err != nil || r.IsError || !slices.Equal(asked, []string{"/v1/me/agent-drafts/preview", "/v1/me/agent-drafts"}) {
 		t.Errorf("%+v %v, asked %v", r, err, asked)
 	}
 }
@@ -282,10 +287,7 @@ func TestANewTafsDraftIsAskedOnceWithItsConnections(t *testing.T) {
 // A taf at work that's given a new app has its rules in force all the same: whole rules are refused for it too, and nothing is made.
 func TestWholeRulesAreNoChangeForATafWithANewApp(t *testing.T) {
 	tl := kiffAnswers(t, coming(), func(path string, in map[string]json.RawMessage) (int, string) {
-		switch {
-		case in["connections"] != nil:
-			return 409, `{"error":"connections_new_taf_only","message":"connections go on a new taf's draft"}`
-		case strings.HasSuffix(path, "/preview"):
+		if strings.HasSuffix(path, "/preview") {
 			return 200, `{"rules":` + stands + `,"stays":[{"each_call":false,"limits":[]}]}`
 		}
 		t.Error("a draft was made")

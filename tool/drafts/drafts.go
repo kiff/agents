@@ -623,10 +623,6 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 			}
 		}
 		var ke *kiffapi.Error
-		if errors.As(err, &ke) && ke.Code == connectsNewTaf && len(connects) > 0 {
-			connects = nil // a change to a taf at work: its new app has an approval of its own
-			continue
-		}
 		if errors.As(err, &ke) {
 			text := ke.Error()
 			if l, ok := t.granted.(grantLister); ok && ke.Status == http.StatusBadRequest {
@@ -690,9 +686,6 @@ func savedAddress(ctx context.Context, cards []contract.Card) string {
 	return ""
 }
 
-// connectsNewTaf is KIFF's code for its refusal of connections on a draft that revises the Cards of a taf at work.
-const connectsNewTaf = "connections_new_taf_only"
-
 // waiting are a taf's connections that wait only for its draft's approval (Tool.connections).
 type waiting struct {
 	named []json.RawMessage // each as planque names it, for the draft
@@ -700,9 +693,9 @@ type waiting struct {
 	left  string            // what a new taf's approval doesn't connect, since planque didn't say it so that it could be read
 }
 
-// connections are the taf's connections its draft's one approval connects too: each that waits only for that, as planque
-// names it. Coach writes none of it. KIFF says first whether the draft is a new taf's (connectsNewTaf), and only then
-// refuses one that holds a tool no Card names, so nothing is refused here: a change to a taf at work connects nothing. One that
+// connections are the taf's connections its draft's one approval connects too, a new taf's or a change's alike: each that
+// waits only for that, as planque names it. Coach writes none of it. KIFF refuses one that holds a tool no Card names, so
+// nothing is refused here, and a refusal of KIFF's comes back as its own words, never a second draft without them. One that
 // the agent looks with alone (allLooks) is named only where each of its tools is on a Card: a look can't be left out of planque's
 // request, so the draft goes without that connection, which has an approval of its own.
 func (t *Tool) connections(ctx context.Context, agent string, covered map[string]bool) (w waiting) {

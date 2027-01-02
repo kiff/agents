@@ -872,6 +872,7 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 		err      error
 		cards    string
 		atWork   bool
+		oldKIFF  bool     // refuses connections on a change, as KIFF did before a change's yes could connect them
 		sent     []string // the connections of each submit KIFF received
 		want     string
 		never    string
@@ -882,7 +883,7 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 			want: `approval {draft: "drf_1"}, once, with no grant. It agrees to every Card and connects the taf's apps`, never: "each once"},
 		"a job with a time says it before the yes": {all: both, cards: cards, sent: []string{"[" + mail + "," + sheet + "]"},
 			want: "none of them has an approval of its own. A job with a time has it on that approval, once or cron, as its result will"},
-		"a change to a taf at work says no time": {all: both, cards: cards, atWork: true, sent: []string{"[" + mail + "," + sheet + "]", ""}, revision: true,
+		"a change to a taf at work says no time": {all: both, cards: cards, atWork: true, sent: []string{"[" + mail + "," + sheet + "]"}, revision: true,
 			want: "This draft revises Cards the taf works under now", never: "A job with a time"},
 		"two apps signed in, the rules' tools named": {all: both, cards: cards, sent: []string{"[" + mail + "," + sheet + "]"},
 			want: "Its Cards cover add_rows, read_mail. The rules notice has a rule for each of these that does more than read, or the owner's yes is refused.\nNext, below the rules notice"},
@@ -892,14 +893,16 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 			sent: []string{"[" + mail + "]"}, want: "Not in it, since the owner hasn't signed in or its tools aren't asked for: g2 Google Sheets."},
 		"a tool no Card names": {all: both, cards: `[{"id":"c0","grants":[{"action":"read_mail"}]}]`, refused: true, sent: []string{"[" + mail + "," + sheet + "]"},
 			want: "Google Sheets would connect add_rows too, and no Card names it"},
-		"a change to a taf at work, with another app waiting": {all: both, cards: `[{"id":"c0","grants":[{"action":"read_mail"}]}]`, atWork: true, sent: []string{"[" + mail + "," + sheet + "]", ""}, revision: true,
+		"a change to a taf at work, with another app waiting": {all: both, cards: `[{"id":"c0","grants":[{"action":"read_mail"}]}]`, atWork: true, sent: []string{"[" + mail + "," + sheet + "]"}, revision: true,
 			want: "This draft revises Cards the taf works under now", never: "add_rows"},
 		"planque's list can't be read": {err: errors.New("down"), cards: cards, sent: []string{""}, want: "connects none of them. Submit it again in a moment"},
 		"one that can't be read": {all: []tool.GrantTools{both[0], waits("g2", "Google Sheets", `{"tools":"add_rows"}`, "add_rows")}, cards: cards, sent: []string{"[" + mail + "]"},
 			want: "This draft doesn't connect g2 Google Sheets: what planque says of it can't be read"},
 		"one that names no tool": {all: []tool.GrantTools{both[0], waits("g2", "Google Sheets", `{"grant":"g2","tools":[]}`, "add_rows")}, cards: cards, sent: []string{"[" + mail + "]"},
 			want: "This draft doesn't connect g2 Google Sheets: what planque says of it can't be read"},
-		"a change to a taf at work": {all: both, cards: cards, atWork: true, sent: []string{"[" + mail + "," + sheet + "]", ""}, revision: true,
+		"a change's connections refused by a KIFF that takes them on a new taf's alone: its words, and no second draft": {all: both, cards: cards, atWork: true, oldKIFF: true, refused: true,
+			sent: []string{"[" + mail + "," + sheet + "]"}, want: "connections go on a new taf's draft"},
+		"a change to a taf at work": {all: both, cards: cards, atWork: true, sent: []string{"[" + mail + "," + sheet + "]"}, revision: true,
 			want: "This draft revises Cards the taf works under now", never: "once, with no grant"},
 		"no connection waits": {all: []tool.GrantTools{{ID: "g1", Vendor: "Outlook", Status: "connected", Names: []string{"read_mail", "add_rows"}}}, cards: cards,
 			sent: []string{""}, want: `approval {grant: "g1", draft: "drf_1"}, once.`},
@@ -912,7 +915,7 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 				}
 				_ = json.NewDecoder(r.Body).Decode(&in)
 				sent = append(sent, string(in.Connections))
-				if c.atWork && len(in.Connections) > 0 {
+				if c.oldKIFF && len(in.Connections) > 0 { // a KIFF that took connections on a new taf's draft alone
 					w.WriteHeader(409)
 					w.Write([]byte(`{"error":"connections_new_taf_only","message":"connections go on a new taf's draft"}`))
 					return
