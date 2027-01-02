@@ -168,7 +168,7 @@ func TestWhatDoesNotFitIsRefused(t *testing.T) {
 		`{"type":"approval","id":"a","grant":"g1","cron":"0 9 * * 1-5","taf":{"agent":"","name":"Desk","kickoff":"Work the desk.","timed":true}}`: "the approval that names its draft",
 		`{"type":"approval","id":"a","draft":"d1","once":"2027-01-14T09:00","cron":"0 9 * * 1-5","taf":{"agent":"","name":"Desk","kickoff":"Work the desk.","timed":true}}`: "never both",
 		`{"type":"approval","id":"a","draft":"d1","once":"14 January at 9"}`:                                                                                                "the day and hour of a job for one date",
-		`{"type":"approval","id":"a","draft":"d1","cron":"every weekday at 9","taf":{"agent":"","name":"Desk","kickoff":"Work the desk.","timed":true}}`:                    "five POSIX cron fields",
+		`{"type":"approval","id":"a","draft":"d1","cron":"every weekday at 9","taf":{"agent":"","name":"Desk","kickoff":"Work the desk.","timed":true}}`:                    "five cron fields",
 		`{"type":"notice","id":"a","tone":"info","text":"x","once":"2027-01-14T09:00"}`:                                                                                     `has no field "once"`,
 		// A time says whose idea it was, one or the other, and nothing says it of an approval with no time.
 		`{"type":"approval","id":"a","draft":"d1","once":"2027-01-14T09:00"}`:                                                                                                     "has to say whose idea that was",
@@ -1025,5 +1025,31 @@ func TestAChangeIsHandedOverInAnyChat(t *testing.T) {
 	}
 	if spec := string(show.Tool{}.Spec().InputSchema); strings.Contains(spec, "as tafs has it") || strings.Contains(spec, `"job":{`) {
 		t.Error("the tool still asks for the taf's job")
+	}
+}
+
+// A card says only a time that the engine keeps and runs: the month's first Monday, its last Friday and its last day among them,
+// on an approval and on a new taf's result. One the engine would refuse, such as both day fields set, is refused here, before
+// anything is drawn for a yes, with the forms it may take.
+func TestACardSaysOnlyATimeTheEngineRuns(t *testing.T) {
+	for cron, ok := range map[string]bool{
+		"0 9 * * 1-5": true, "0 9 * * 1#1": true, "30 18 * * 5L": true, "0 9 L * *": true, "0 9 L 1,7 *": false,
+		"0 9 1 * 1": false, "0 9 1-7 * 1": false, "0 9 * * 1#6": false, "0 9 L * 1": false, "09 9 * * 1": false,
+		"0  9 * * 1-5": false, "+0 9 * * 1-5": false, " 0 9 * * 1-5": false,
+		// A day of the month's own only as a card's words say it: every month, at one hour.
+		"0 9 L 1 *": false, "0 9 * 1,7 1#1": false, "0 9,17 * * 5L": false, "0 9 * * 0#5": true,
+	} {
+		approval := `{"type":"approval","id":"desk-setup","draft":"draft_11","cron":"` + cron + `","asked":"as they said it","at_setup":{"runs":false},"taf":{"agent":"","name":"Desk","kickoff":"Work the desk.","timed":true}}`
+		result := `{"type":"result","id":"done","taf":{"agent":"desk","name":"Desk","draft":"drf_01","kickoff":"Work the desk.","cron":"` + cron + `","timed":true},"text":"done"}`
+		for what, in := range map[string]string{"an approval": approval, "a result": result} {
+			r := call(t, in)
+			want := `"0 9 * * 1#1" for the month's first Monday`
+			if !strings.HasPrefix(cron, "0 9 ") { // its minute is what's wrong, said first for a timed taf
+				want = `such as "0 9 * * 1-5"`
+			}
+			if r.IsError == ok || !ok && !strings.Contains(r.Text, want) {
+				t.Errorf("%s with %q: %+v", what, cron, r)
+			}
+		}
 	}
 }

@@ -8,7 +8,8 @@ import (
 
 // cronWords is a new taf's timetable in words, as tafs cloud's card says it in English (cronWords in runtime/src/cloud/knob.ts),
 // for the forms a card can say: every few minutes, every few minutes between two hours, every hour, every day at one hour
-// or a few, weekdays, some days of the week, or one day of each month, at an hour. "" for any other: no words fit it, and a card never shows the five fields.
+// or a few, weekdays, some days of the week, one day of each month, the nth or the last of a weekday in it, or its last day,
+// at an hour. "" for any other: no words fit it, and a card never shows the five fields.
 // The two read the same cases (testdata/cron-words.json, kept byte for byte with tafs cloud's), so what Coach says of a
 // timetable is what its owner reads on the card.
 func cronWords(cron string) string {
@@ -67,6 +68,20 @@ func cronWords(cron string) string {
 	case plainField.MatchString(dom) && dow == "*":
 		n, _ := strconv.Atoi(dom)
 		return "On day " + strconv.Itoa(n) + " of each month at " + t
+	case dom == "L" && dow == "*":
+		return "On the last day of each month at " + t
+	case dom == "*" && nthWeekday.MatchString(dow):
+		m := nthWeekday.FindStringSubmatch(dow)
+		d, _ := strconv.Atoi(m[1])
+		which, month := "last", "each month"
+		if m[2] != "" {
+			n, _ := strconv.Atoi(m[2])
+			which = ordinals[n]
+			if n == 5 { // not every month has a fifth
+				month = "each month that has one"
+			}
+		}
+		return "On the " + which + " " + strings.TrimSuffix(dayNames[d%7], "s") + " of " + month + " at " + t
 	}
 	return ""
 }
@@ -77,6 +92,8 @@ var (
 	plainField   = regexp.MustCompile(`^\d{1,2}$`)
 	hourList     = regexp.MustCompile(`^\d{1,2}(,\d{1,2})+$`)
 	weekDays     = regexp.MustCompile(`^[0-6](,[0-6])*$`)
+	nthWeekday   = regexp.MustCompile(`^([0-7])(?:#([1-5])|L)$`)
+	ordinals     = []string{"", "first", "second", "third", "fourth", "fifth"}
 	dayNames     = []string{"Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"}
 )
 
