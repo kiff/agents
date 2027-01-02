@@ -657,8 +657,15 @@ func startsAsApproved(c Component) error {
 	return nil
 }
 
-// cronPattern is five POSIX cron fields; tafs checks how often it runs.
-var cronPattern = regexp.MustCompile(`^[0-9*/,-]+( [0-9*/,-]+){4}$`)
+// isCron is five cron fields that the engine keeps and runs (schedule.ParseCron): one grammar, so a card never says a time
+// that nothing would run. tafs checks how often it runs.
+func isCron(s string) bool {
+	_, err := schedule.ParseCron(s)
+	return err == nil
+}
+
+// cronForms is what a cron may be, for a refusal.
+const cronForms = `five cron fields in the person's own time, such as "0 9 * * 1-5", "0 9 * * 1#1" for the month's first Monday, "0 9 * * 5L" for its last Friday or "0 9 L * *" for its last day`
 
 // onceForm is a day and an hour with no place: the person's own clock.
 const onceForm = "2006-01-02T15:04"
@@ -670,8 +677,12 @@ func onceAt(s string) bool {
 }
 
 // hourlyCron is a timed taf's cron: its minute one number, 0 to 59, so it
-// fires at most once an hour.
-var hourlyCron = regexp.MustCompile(`^([0-9]|[1-5][0-9])( [0-9*/,-]+){4}$`)
+// fires at most once an hour. Whether it's a cron at all is isCron's to say.
+func hourlyCron(s string) bool {
+	m, _, _ := strings.Cut(s, " ")
+	n, err := strconv.Atoi(m)
+	return err == nil && strconv.Itoa(n) == m && n < 60
+}
 
 // Component is one component. Which fields it has depends on its type.
 // Loop is what a loop card asks about: the read a run made page after page,
@@ -1058,7 +1069,7 @@ func coachSpec() model.ToolSpec {
 			`"timed":{"type":"boolean","description":"a new taf whose job runs at set times on its own (a reminder, a summary of what it reads) with no work list to check: each run reads everything that's there and is told nothing of what's new, so a job on what arrives, or on only what's new, takes a check instead; with cron, at most hourly, and no check"},` +
 			`"kickoff":{"type":"string","description":"a new taf: what each run is asked to do, in one or two sentences, drafted with the owner. Never when it runs, nor from what day: cron or once alone says that, and every screen reads it there. A day that the work itself is about stays"},` +
 			`"instructions":{"type":"string","description":"a new taf: how it works, from what was agreed with the owner, and its never rules, and nothing of when it runs. It starts on what the owner said they give with each request, and names nothing more to wait for. Words that only describe the work (a title, a note) it writes from the request, with what the owner asked to have written there. How much, to whom and which one it never guesses. Where what it makes stays a draft that they send or finish themselves, it takes a usual value for anything else it needs, but for a date of theirs, and says which it took"},` +
-			`"cron":{"type":"string","description":"a new taf with a schedule, or an improvement that changes when it works: when it runs, five POSIX cron fields in the person's own time, as they say it, such as 0 9 * * 1-5. An improvement that leaves it out keeps its hours, whatever its note says; one that changes when it works and nothing else says it here alone"},` +
+			`"cron":{"type":"string","description":"a new taf with a schedule, or an improvement that changes when it works: when it runs, five cron fields in the person's own time, as they say it, such as 0 9 * * 1-5; for a day of the month's own, the day of the week as 1#1 for its first Monday or 5L for its last Friday, or the day of the month as L for its last day. An improvement that leaves it out keeps its hours, whatever its note says; one that changes when it works and nothing else says it here alone"},` +
 			`"once":{"type":"string","description":"a new taf, or an improvement, whose job is for one date only: that day and hour in the person's own time, as they say it, such as 2026-12-26T09:00, in place of cron. It works then and never again, and nothing runs before; no check, and no timed. A cron comes back"},` +
 			`"check":{"type":"object","description":"a new taf with a schedule (required with cron, unless timed): the read that lists its open work, checked at each firing without the AI, which runs only when there's something new",` +
 			`"properties":{"tool":{"type":"string","description":"the read tool that lists the work, one of tools"},"arguments":{"type":"object","description":"its input"},` +
@@ -1480,8 +1491,8 @@ func (c Component) check() error {
 			return fmt.Errorf("an approval has once, for a job on one date, or cron, for one that comes back, never both")
 		case c.Once != "" && !onceAt(c.Once):
 			return fmt.Errorf("once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the person's own time")
-		case c.Cron != "" && !cronPattern.MatchString(c.Cron):
-			return fmt.Errorf("cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\"")
+		case c.Cron != "" && !isCron(c.Cron):
+			return fmt.Errorf("cron is when it runs, %s", cronForms)
 		}
 		return cmp.Or(checkAtSetup(c), c.checkWhole())
 	case "knob":
@@ -1552,13 +1563,13 @@ func (c Component) check() error {
 				return fmt.Errorf("taf.timed is for a taf on a schedule; an unscheduled one works from its chat")
 			case c.Taf.timed() && c.Taf.checked():
 				return fmt.Errorf("taf.timed is for a job with no work list to check: leave %s out, or taf.timed", c.Taf.listsField())
-			case c.Taf.timed() && !hourlyCron.MatchString(c.Taf.Cron):
+			case c.Taf.timed() && !hourlyCron(c.Taf.Cron):
 				// Each firing of a timed taf wakes the AI: never more often than hourly.
 				return fmt.Errorf("a timed taf runs at most hourly: taf.cron's minute is one number, such as \"0 9 * * 1-5\"")
 			case c.Taf.Unscheduled && c.Taf.Cron != "":
 				return fmt.Errorf("taf.cron is for a taf with a schedule; an unscheduled one has none")
-			case !c.Taf.Unscheduled && !cronPattern.MatchString(c.Taf.Cron):
-				return fmt.Errorf("taf.cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\", taf.once for a job on one date, or set taf.unscheduled")
+			case !c.Taf.Unscheduled && !isCron(c.Taf.Cron):
+				return fmt.Errorf("taf.cron is when it runs, %s, taf.once for a job on one date, or set taf.unscheduled", cronForms)
 			case c.Taf.Unscheduled && c.Taf.checked():
 				return fmt.Errorf("%s is for a taf on a schedule; an unscheduled one works from its chat", c.Taf.listsField())
 			case !c.Taf.Unscheduled && !c.Taf.timed() && !c.Taf.checked():
@@ -1592,8 +1603,8 @@ func (c Component) check() error {
 			if c.Taf.Once != "" && !onceAt(c.Taf.Once) {
 				return fmt.Errorf("taf.once is the day and hour of a job for one date, such as \"2026-12-26T09:00\", in the person's own time")
 			}
-			if c.Taf.Cron != "" && !cronPattern.MatchString(c.Taf.Cron) {
-				return fmt.Errorf("taf.cron is when it runs, five POSIX cron fields such as \"0 9 * * 1-5\", in the person's own time")
+			if c.Taf.Cron != "" && !isCron(c.Taf.Cron) {
+				return fmt.Errorf("taf.cron is when it runs, %s", cronForms)
 			}
 			if c.Taf.Repoints != 0 && (c.Taf.Once != "" || c.Taf.Cron != "") {
 				return fmt.Errorf("taf.repoints changes that version's connections alone: a new hour is an improvement of its own")
