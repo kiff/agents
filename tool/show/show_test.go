@@ -1033,9 +1033,11 @@ func TestAChangeIsHandedOverInAnyChat(t *testing.T) {
 // anything is drawn for a yes, with the forms it may take.
 func TestACardSaysOnlyATimeTheEngineRuns(t *testing.T) {
 	for cron, ok := range map[string]bool{
-		"0 9 * * 1-5": true, "0 9 * * 1#1": true, "30 18 * * 5L": true, "0 9 L * *": true, "0 9 L 1,7 *": true,
+		"0 9 * * 1-5": true, "0 9 * * 1#1": true, "30 18 * * 5L": true, "0 9 L * *": true, "0 9 L 1,7 *": false,
 		"0 9 1 * 1": false, "0 9 1-7 * 1": false, "0 9 * * 1#6": false, "0 9 L * 1": false, "09 9 * * 1": false,
 		"0  9 * * 1-5": false, "+0 9 * * 1-5": false, " 0 9 * * 1-5": false,
+		// A day of the month's own only as a card's words say it: every month, at one hour.
+		"0 9 L 1 *": false, "0 9 * 1,7 1#1": false, "0 9,17 * * 5L": false, "0 9 * * 0#5": true,
 	} {
 		approval := `{"type":"approval","id":"desk-setup","draft":"draft_11","cron":"` + cron + `","asked":"as they said it","at_setup":{"runs":false},"taf":{"agent":"","name":"Desk","kickoff":"Work the desk.","timed":true}}`
 		result := `{"type":"result","id":"done","taf":{"agent":"desk","name":"Desk","draft":"drf_01","kickoff":"Work the desk.","cron":"` + cron + `","timed":true},"text":"done"}`

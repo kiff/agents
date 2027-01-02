@@ -73,12 +73,15 @@ func cronWords(cron string) string {
 	case dom == "*" && nthWeekday.MatchString(dow):
 		m := nthWeekday.FindStringSubmatch(dow)
 		d, _ := strconv.Atoi(m[1])
-		which := "last"
+		which, month := "last", "each month"
 		if m[2] != "" {
 			n, _ := strconv.Atoi(m[2])
 			which = ordinals[n]
+			if n == 5 { // not every month has a fifth
+				month = "each month that has one"
+			}
 		}
-		return "On the " + which + " " + strings.TrimSuffix(dayNames[d%7], "s") + " of each month at " + t
+		return "On the " + which + " " + strings.TrimSuffix(dayNames[d%7], "s") + " of " + month + " at " + t
 	}
 	return ""
 }

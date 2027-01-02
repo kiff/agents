@@ -658,17 +658,18 @@ func startsAsApproved(c Component) error {
 }
 
 // isCron is five cron fields that the engine keeps and runs (schedule.ParseCron): one grammar, so a card never says a time
-// that nothing would run. tafs checks how often it runs.
+// that nothing would run. A day of the month's own (#, L) is on a card only as its words say it, every month: a card never
+// says it's on a schedule in place of the day its person named. tafs checks how often it runs.
 func isCron(s string) bool {
 	_, err := schedule.ParseCron(s)
-	return err == nil && cronShape.MatchString(s)
+	return err == nil && cronShape.MatchString(s) && (!strings.ContainsAny(s, "#L") || cronWords(s) != "")
 }
 
 // cronShape is five fields, one space apart, of what a cron's fields are written with: what tafs cloud reads as the engine does.
 var cronShape = regexp.MustCompile(`^[0-9*/,#L-]+( [0-9*/,#L-]+){4}$`)
 
 // cronForms is what a cron may be, for a refusal.
-const cronForms = `five cron fields in the person's own time, such as "0 9 * * 1-5", "0 9 * * 1#1" for the month's first Monday, "0 9 * * 5L" for its last Friday or "0 9 L * *" for its last day`
+const cronForms = `five cron fields in the person's own time, such as "0 9 * * 1-5", "0 9 * * 1#1" for the month's first Monday, "0 9 * * 5L" for its last Friday or "0 9 L * *" for its last day, each of those every month at one hour`
 
 // onceForm is a day and an hour with no place: the person's own clock.
 const onceForm = "2006-01-02T15:04"
