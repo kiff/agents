@@ -2436,6 +2436,32 @@ func TestEachRequestersChatIsTheirOwn(t *testing.T) {
 	if _, ok := body["follows"]; ok || body["new_session"] != false {
 		t.Fatalf("zoe in her new live chat: new_session %v, follows %v", body["new_session"], body["follows"])
 	}
+	// A task handed over from another chat goes on in a live chat as "live" does, but where the chat has gone quiet its
+	// new one follows none: the quiet chat's last turns aren't what its person wrote on from, so the agent doesn't read
+	// them as if they were (a day-old answer was told as today's).
+	handed := func(who string) map[string]any {
+		b := live(who)
+		b["chat"] = "handed"
+		return b
+	}
+	quietToo := session.Session{ID: "s-quiet-too", Tenant: "t1", Agent: "payouts", Kind: session.KindChat, Started: now.Add(-2 * time.Hour), Updated: now.Add(-time.Hour), Owner: "member:ivo"}
+	if err := f.store.Create(ctx, quietToo); err != nil {
+		t.Fatal(err)
+	}
+	code, body = f.do("t1", "POST", "/agents/payouts/runs", handed("ivo"))
+	f.want(202, code, body, "a task handed for ivo after an hour")
+	if _, ok := body["follows"]; ok || body["new_session"] != true || body["session"] == "s-quiet-too" {
+		t.Fatalf("a handed task after a quiet hour: session %v, new_session %v, follows %v", body["session"], body["new_session"], body["follows"])
+	}
+	if got, err := f.runs.Get(ctx, "t1", body["id"].(string)); err != nil || got.Follows != "" {
+		t.Fatalf("the stored handed run follows %q (%v)", got.Follows, err)
+	}
+	ivo, _ := body["session"].(string)
+	code, body = f.do("t1", "POST", "/agents/payouts/runs", handed("ivo"))
+	f.want(202, code, body, "a second task handed for ivo")
+	if body["session"] != ivo || body["new_session"] != false {
+		t.Fatalf("a handed task in a chat still live didn't go on there: session %v (want %s), new_session %v", body["session"], ivo, body["new_session"])
+	}
 	// A quiet chat she put away is never followed: a new chat on its own.
 	put := session.Session{ID: "s-put-away", Tenant: "t1", Agent: "payouts", Kind: session.KindChat, Started: now.Add(-3 * time.Hour), Updated: now.Add(-time.Hour), Owner: "member:eva", Archived: true}
 	if err := f.store.Create(ctx, put); err != nil {
@@ -2453,6 +2479,8 @@ func TestEachRequestersChatIsTheirOwn(t *testing.T) {
 	}{
 		{"live with no requester", map[string]any{"input": "x", "chat": "live"}},
 		{"live with a session", map[string]any{"input": "x", "chat": "live", "session_id": ana, "requester": map[string]any{"kind": "member", "id": "ana"}}},
+		{"handed with no requester", map[string]any{"input": "x", "chat": "handed"}},
+		{"handed with a session", map[string]any{"input": "x", "chat": "handed", "session_id": ana, "requester": map[string]any{"kind": "member", "id": "ana"}}},
 		{"an unknown chat", map[string]any{"input": "x", "chat": "newest"}},
 		{"an unknown requester kind", map[string]any{"input": "x", "requester": map[string]any{"kind": "boss", "id": "ana"}}},
 		{"a requester id with a colon", map[string]any{"input": "x", "requester": map[string]any{"kind": "member", "id": "a:b"}}},

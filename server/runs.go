@@ -879,8 +879,12 @@ type startBody struct {
 	// one must be theirs or have no owner.
 	Requester *run.Requester `json:"requester,omitempty"`
 	// Chat "live" goes on in the requester's live chat: their latest chat,
-	// if its last message is within Server.LiveChat, else a new one. It
-	// needs a requester and no session_id. Empty: session_id, or a new one.
+	// if its last message is within Server.LiveChat, else a new one, which
+	// follows on from that quiet chat (run.Run.Follows). Chat "handed" is a
+	// task handed over from another chat, such as Coach's: it goes on in the
+	// live chat as "live" does, and where that chat has gone quiet its new
+	// one follows none, since the person didn't write on there. Either needs
+	// a requester and no session_id. Empty: session_id, or a new one.
 	Chat string `json:"chat,omitempty"`
 	// RunGrant is the account's grant for a member's run: the requester
 	// is the person KIFF signed it for (Server.ResolveGrant).
@@ -1121,13 +1125,13 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	}
 	switch body.Chat {
 	case "":
-	case "live":
+	case "live", "handed":
 		if q.Key() == "" || body.SessionID != "" {
-			s.fail(w, r, bad(`chat "live" needs a requester, and no session_id`))
+			s.fail(w, r, bad(`chat %q needs a requester, and no session_id`, body.Chat))
 			return
 		}
 	default:
-		s.fail(w, r, bad(`chat is "live", or left out`))
+		s.fail(w, r, bad(`chat is "live", "handed", or left out`))
 		return
 	}
 	if body.Only != nil {
@@ -1258,13 +1262,16 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var follows string // the requester's chat that went quiet, which a new live one follows on from
-	if body.Chat == "live" {
+	if body.Chat == "live" || body.Chat == "handed" {
 		live, quiet, err := s.liveChat(ctx, c.Tenant, id, q)
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		body.SessionID, follows = live, quiet
+		body.SessionID = live
+		if body.Chat == "live" {
+			follows = quiet // a handed task starts from what it's handed: the quiet chat's turns were never its person's next words
+		}
 	}
 	if len(body.Attachments) > 0 && q.Kind != run.ByMember {
 		s.fail(w, r, bad("only a person's own chat message carries attachments: a door's never does"))
