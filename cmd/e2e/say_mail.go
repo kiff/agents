@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +27,37 @@ import (
 // Coach hears a word, or the try isn't started: a mail in junk, or not arrived, would make a try that reads nothing.
 // Each round's mails carry the round's mark in their subject (E2E_SEED_ROUND, the workflow's run), so a copy from an
 // earlier round, which stays in the mailbox, is never taken for this one's.
+
+// anAddress is a mail address's shape: something, an at sign, and a name with a dot in it.
+var anAddress = regexp.MustCompile(`[^\s@"<>()]+@[^\s@"<>()]+\.[^\s@"<>()]+`)
+
+// namesAddress says whether the seed's or the judge's arguments, or a mail, hold an address: each value as it's read, so
+// an escaped letter is the letter it stands for, and the names of the fields too.
+func (p sayPlan) namesAddress() bool {
+	var in func(v any) bool
+	in = func(v any) bool {
+		switch v := v.(type) {
+		case string:
+			return anAddress.MatchString(v)
+		case []any:
+			return slices.ContainsFunc(v, in)
+		case map[string]any:
+			for k, x := range v {
+				if in(k) || in(x) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, c := range slices.Concat(p.Seed, p.Judge) {
+		var v any
+		if json.Unmarshal(c.Arguments, &v) == nil && in(v) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(p.Mails, func(m seedMail) bool { return in(m.Subject) || in(m.Text) })
+}
 
 // seedToWord stands for the kept mailbox in a seed's arguments: the seeder puts in E2E_SEED_TO, so no plan holds its address.
 const seedToWord = "{seed-to}"

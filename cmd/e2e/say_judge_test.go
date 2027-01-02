@@ -180,11 +180,20 @@ func TestAPlanWithJudgeReadsNamesWhatItKeeps(t *testing.T) {
 // seeder puts in the one its environment gives, or sends nothing.
 func TestASeedNamesTheKeptMailboxByItsWord(t *testing.T) {
 	const start = `{"row":"r1","zone":"Europe/Paris","say":"s","fact":"f","seed":[{"tool":"SEND","arguments":`
-	if _, err := readSayPlan([]byte(start + `{"to":"someone@example.test"}}]}`)); err == nil || !strings.Contains(err.Error(), seedToWord) {
-		t.Errorf("a seed with an address in it was taken: %v", err)
-	}
-	if _, err := readSayPlan([]byte(start + `{"to":"{seed-to}","text":"hi"}}]}`)); err != nil {
-		t.Errorf("a seed to the kept mailbox was refused: %v", err)
+	const judged = `,"kept":["Mail"],"judge":[{"tool":"LIST"`
+	for plan, ok := range map[string]bool{
+		start + `{"to":"someone@example.test"}}]}`:                                                                  false,
+		start + `{"to":"someone\u0040example.test"}}]}`:                                                             false,
+		start + `{"to":["a","b@example.test"]}}]}`:                                                                  false,
+		start + `{"someone@example.test":"to"}}]}`:                                                                  false,
+		start + `{"to":"{seed-to}","text":"Lunch @ noon, ping @team"}}]}`:                                           true,
+		start + `{"to":"{seed-to}"}}]` + judged + `,"arguments":{"q":"to:x@example.test"}}]}`:                       false,
+		start + `{"to":"{seed-to}"}}]` + judged + `}],"mails":[{"subject":"Hi","text":"Write to x@example.test"}]}`: false,
+		start + `{"to":"{seed-to}"}}]` + judged + `}],"mails":[{"subject":"Hi","text":"Lunch @ noon"}]}`:            true,
+	} {
+		if _, err := readSayPlan([]byte(plan)); (err == nil) != ok || !ok && !strings.Contains(err.Error(), seedToWord) {
+			t.Errorf("%s: %v", plan, err)
+		}
 	}
 	calls := []appCall{{Tool: "SEND", Arguments: json.RawMessage(`{"to":"{seed-to}"}`)}, {Tool: "ADD", Arguments: json.RawMessage(`{"title":"x"}`)}}
 	got, err := seedTo(calls, `kept"@example.test`)

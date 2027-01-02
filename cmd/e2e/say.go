@@ -178,10 +178,8 @@ func readSayPlan(b []byte) (sayPlan, error) {
 		}
 	}
 	// A plan can be seen by whoever can see the run, so it names no address: a seed writes to the kept mailbox as {seed-to}.
-	for _, c := range p.Seed {
-		if strings.Contains(string(c.Arguments), "@") {
-			return p, errors.New("-say: a seed names no address: the kept mailbox is " + seedToWord + ", which the seeder fills in from " + seedToEnv)
-		}
+	if p.namesAddress() {
+		return p, errors.New("-say: a plan names no address: a seed writes to the kept mailbox as " + seedToWord + ", which the seeder fills in from " + seedToEnv)
 	}
 	if len(p.Mails) > 0 && len(p.Judge) == 0 {
 		return p, errors.New("-say: mails are found by the judge's reads before the try, and the plan names none")
