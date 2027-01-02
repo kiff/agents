@@ -64,6 +64,16 @@ func (c changed) ask(grants []tool.GrantTools, delivers bool) map[string]any {
 	return ask
 }
 
+// covers are the tools the change's rules put on its Cards, by KIFF's name: what its one yes may connect (Tool.connections).
+func (c changed) covers(grants []tool.GrantTools) map[string]bool {
+	out := map[string]bool{}
+	acts, _ := actionsFor(c.said[:len(c.Put)], grants)
+	for _, a := range acts {
+		out[a.Action] = true
+	}
+	return out
+}
+
 // Preview asks KIFF how the taf's rules would stand with change, for its notice (show.Previewer).
 func (t *Tool) Preview(ctx context.Context, change json.RawMessage, delivers bool) (drafts.Preview, error) {
 	c, err := readChange(change)
@@ -74,7 +84,12 @@ func (t *Tool) Preview(ctx context.Context, change json.RawMessage, delivers boo
 	if no != "" {
 		return drafts.Preview{}, drafts.Refused("Not shown: " + no)
 	}
-	body, _ := json.Marshal(c.ask(grants, delivers))
+	// Asked with what its draft will connect, so the preview says the apps it brings as the draft will.
+	ask := c.ask(grants, delivers)
+	if w := t.connections(ctx, c.Agent, c.covers(grants), true); len(w.named) > 0 {
+		ask["connections"] = w.named
+	}
+	body, _ := json.Marshal(ask)
 	p, err := t.svc.KIFF.Preview(ctx, t.key, body)
 	if ke := (*kiffapi.Error)(nil); errors.As(err, &ke) && ke.Status < http.StatusInternalServerError {
 		return drafts.Preview{}, drafts.Refused(refusedChange(ke, c.Agent))

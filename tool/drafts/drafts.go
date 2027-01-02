@@ -610,7 +610,7 @@ func (t *Tool) Call(ctx context.Context, input json.RawMessage) (tool.Result, er
 	// setup a turn each time (Eval 42206117004): the Card KIFF names goes
 	// again under the agent's own name, once each, never a Card it accepted.
 	var renamed []string
-	conns := t.connections(ctx, in.AgentID, actionsOn(cards))
+	conns := t.connections(ctx, in.AgentID, actionsOn(cards), false)
 	connects := conns.named
 	for {
 		ask := map[string]any{"agent_id": in.AgentID, "label": in.Label, "cards": cards}
@@ -700,8 +700,10 @@ type waiting struct {
 // waits only for that, as planque names it. Coach writes none of it. KIFF refuses one that holds a tool no Card names, so
 // nothing is refused here, and a refusal of KIFF's comes back as its own words, never a second draft without them. One that
 // the agent looks with alone (allLooks) is named only where each of its tools is on a Card: a look can't be left out of planque's
-// request, so the draft goes without that connection, which has an approval of its own.
-func (t *Tool) connections(ctx context.Context, agent string, covered map[string]bool) (w waiting) {
+// request, so the draft goes without that connection, which has an approval of its own. touched, for a change: only a connection
+// with a tool that the draft's Cards name goes with it, since one none of whose tools it names is another app's, with an approval of
+// its own, and named here it would have the change refused for an app it isn't about.
+func (t *Tool) connections(ctx context.Context, agent string, covered map[string]bool, touched bool) (w waiting) {
 	l, ok := t.granted.(grantLister)
 	if !ok {
 		return w
@@ -728,6 +730,9 @@ func (t *Tool) connections(ctx context.Context, agent string, covered map[string
 			if !covered[name] {
 				bare = append(bare, name)
 			}
+		}
+		if touched && len(bare) == len(c.Tools) {
+			continue
 		}
 		if len(bare) > 0 && allLooks(g, c.Tools) {
 			apart = append(apart, strings.TrimSpace(g.ID+" "+g.Vendor)+" ("+strings.Join(bare, ", ")+")")

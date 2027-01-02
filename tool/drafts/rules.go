@@ -120,7 +120,12 @@ func (t *Tool) fromNotice(ctx context.Context, agent, label, id string) (tool.Re
 		}
 		ask = c.ask(grants, n.Delivers)
 		ask["label"] = label
-	} else if conns = t.connections(ctx, agent, covered); len(conns.named) > 0 {
+		// A change connects the apps its rules bring under its one yes, as a new taf's does: each that waits for it and that a rule
+		// of the change is for.
+		if conns = t.connections(ctx, agent, c.covers(grants), true); len(conns.named) > 0 {
+			ask["connections"] = conns.named
+		}
+	} else if conns = t.connections(ctx, agent, covered, false); len(conns.named) > 0 {
 		ask["connections"] = conns.named
 	}
 	submit := func() (drafts.Draft, error) {

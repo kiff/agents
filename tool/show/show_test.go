@@ -1028,9 +1028,9 @@ func TestAChangeIsHandedOverInAnyChat(t *testing.T) {
 	}
 }
 
-// An improvement's card carries the job in hand once, as soon as its version is live, and whose idea that was: its person's
-// yes to the change signs it, as a new taf's approval signs its first run. A new taf's result never carries it, and it's held
-// to the same words and checks as an approval's.
+// An improvement's card carries the job in hand once, as soon as its version is live, and whose idea that was: tafs cloud keeps
+// it where it serves the card and runs it on its person's yes to the change, and it isn't signed: every call it makes is bounded
+// by the Card its person signed. A new taf's result never carries it, and it's held to the same words and checks as an approval's.
 func TestAnImprovementCarriesTheJobInHandOnce(t *testing.T) {
 	improves := `{"type":"result","id":"v2","taf":{"agent":"r","name":"Where's my order","job":"orders","improves":"taf-1","note":"Opens the carrier's page."},"text":"Ready as version 2.","at_setup":%s}`
 	r := call(t, fmt.Sprintf(improves, `{"runs":true,"on":"the latest order mail","asked":"tell me where it is"}`))
