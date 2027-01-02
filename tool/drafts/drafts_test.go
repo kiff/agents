@@ -903,7 +903,7 @@ func TestANewTafsDraftNamesItsConnections(t *testing.T) {
 		"a change's connections refused by a KIFF that takes them on a new taf's alone: its words, and no second draft": {all: both, cards: cards, atWork: true, oldKIFF: true, refused: true,
 			sent: []string{"[" + mail + "," + sheet + "]"}, want: "connections go on a new taf's draft"},
 		"a change to a taf at work": {all: both, cards: cards, atWork: true, sent: []string{"[" + mail + "," + sheet + "]"}, revision: true,
-			want: "This draft revises Cards the taf works under now", never: "once, with no grant"},
+			want: "the owner's one yes to the new version connects them", never: "each with no draft"},
 		"no connection waits": {all: []tool.GrantTools{{ID: "g1", Vendor: "Outlook", Status: "connected", Names: []string{"read_mail", "add_rows"}}}, cards: cards,
 			sent: []string{""}, want: `approval {grant: "g1", draft: "drf_1"}, once.`},
 	} {

@@ -165,11 +165,14 @@ var knownStatus = map[string]bool{"connected": true, "needs_reconnect": true}
 var approvableStatus = map[string]bool{"pending": true, "approved": true, "signed_in": true, "needs_reconnect": true}
 
 // revisionHint is what follows a draft KIFF marks as revising the Cards an agent works under. Its owner confirms it when
-// they switch to the new version: approved before, it would change the Cards the taf runs on now. A connection the new
-// version needs that still waits is approved all the same, with no draft: that yes gives the app and touches no Card.
-func revisionHint(grants []tool.GrantTools) string {
+// they switch to the new version: approved before, it would change the Cards the taf runs on now. The connections the draft
+// names (connects) go with it: that one yes connects them, so none has an approval of its own. One it doesn't name that still
+// waits is approved all the same, with no draft: that yes gives the app and touches no Card.
+func revisionHint(grants []tool.GrantTools, connects bool) string {
 	text := "\nThis draft revises Cards the taf works under now, so it's on no approval here: its owner confirms it when they switch to the new version. Next: "
-	if _, waiting := liveGrants(grants); len(waiting) > 0 {
+	if connects {
+		text += "nothing for its connections: they're named on this draft, and the owner's one yes to the new version connects them, so none has an approval of its own. Then "
+	} else if _, waiting := liveGrants(grants); len(waiting) > 0 {
 		each := make([]string, len(waiting))
 		for i, g := range waiting {
 			step := "approval"
@@ -224,7 +227,7 @@ func (t *Tool) next(ctx context.Context, d drafts.Draft, cards []contract.Card, 
 		grants = namedOn(grants, on)
 	}
 	if d.Revision {
-		return revisionHint(grants)
+		return revisionHint(grants, connects)
 	}
 	if connects {
 		return rulesHint(grants, cards) + jobHint(grants, d.ID)
