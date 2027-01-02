@@ -31,9 +31,14 @@ import (
 // anAddress is a mail address's shape: something, an at sign, and a name with a dot in it.
 var anAddress = regexp.MustCompile(`[^\s@"<>()]+@[^\s@"<>()]+\.[^\s@"<>()]+`)
 
-// namesAddress says whether the seed's or the judge's arguments, or a mail, hold an address: each value as it's read, so
-// an escaped letter is the letter it stands for, and the names of the fields too.
-func (p sayPlan) namesAddress() bool {
+// namesAddress says whether a plan holds an address anywhere: the person's words, which the log prints, a seed's or a
+// judge's arguments, a mail, or a field's name. Each value is read as JSON reads it, so an escaped letter is the letter it
+// stands for.
+func namesAddress(plan []byte) bool {
+	var v any
+	if json.Unmarshal(plan, &v) != nil {
+		return false
+	}
 	var in func(v any) bool
 	in = func(v any) bool {
 		switch v := v.(type) {
@@ -50,13 +55,7 @@ func (p sayPlan) namesAddress() bool {
 		}
 		return false
 	}
-	for _, c := range slices.Concat(p.Seed, p.Judge) {
-		var v any
-		if json.Unmarshal(c.Arguments, &v) == nil && in(v) {
-			return true
-		}
-	}
-	return slices.ContainsFunc(p.Mails, func(m seedMail) bool { return in(m.Subject) || in(m.Text) })
+	return in(v)
 }
 
 // seedToWord stands for the kept mailbox in a seed's arguments: the seeder puts in E2E_SEED_TO, so no plan holds its address.

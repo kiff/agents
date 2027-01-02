@@ -182,14 +182,18 @@ func TestASeedNamesTheKeptMailboxByItsWord(t *testing.T) {
 	const start = `{"row":"r1","zone":"Europe/Paris","say":"s","fact":"f","seed":[{"tool":"SEND","arguments":`
 	const judged = `,"kept":["Mail"],"judge":[{"tool":"LIST"`
 	for plan, ok := range map[string]bool{
-		start + `{"to":"someone@example.test"}}]}`:                                                                  false,
-		start + `{"to":"someone\u0040example.test"}}]}`:                                                             false,
-		start + `{"to":["a","b@example.test"]}}]}`:                                                                  false,
-		start + `{"someone@example.test":"to"}}]}`:                                                                  false,
-		start + `{"to":"{seed-to}","text":"Lunch @ noon, ping @team"}}]}`:                                           true,
-		start + `{"to":"{seed-to}"}}]` + judged + `,"arguments":{"q":"to:x@example.test"}}]}`:                       false,
-		start + `{"to":"{seed-to}"}}]` + judged + `}],"mails":[{"subject":"Hi","text":"Write to x@example.test"}]}`: false,
-		start + `{"to":"{seed-to}"}}]` + judged + `}],"mails":[{"subject":"Hi","text":"Lunch @ noon"}]}`:            true,
+		start + `{"to":"someone@example.test"}}]}`:                                                                          false,
+		start + `{"to":"someone\u0040example.test"}}]}`:                                                                     false,
+		start + `{"to":["a","b@example.test"]}}]}`:                                                                          false,
+		start + `{"someone@example.test":"to"}}]}`:                                                                          false,
+		start + `{"to":"{seed-to}","text":"Lunch @ noon, ping @team"}}]}`:                                                   true,
+		start + `{"to":"{seed-to}"}}]` + judged + `,"arguments":{"q":"to:x@example.test"}}]}`:                               false,
+		start + `{"to":"{seed-to}"}}]` + judged + `}],"mails":[{"subject":"Hi","text":"Write to x@example.test"}]}`:         false,
+		start + `{"to":"{seed-to}"}}]` + judged + `}],"mails":[{"subject":"Hi","text":"Lunch @ noon"}]}`:                    true,
+		`{"row":"r1","zone":"Europe/Paris","say":"Send it to x@example.test","fact":"f"}`:                                   false,
+		`{"row":"r1","zone":"Europe/Paris","say":"s","fact":"Mine is x@example.test"}`:                                      false,
+		`{"row":"r1","zone":"Europe/Paris","say":"s","fact":"f","then":["and copy x@example.test"]}`:                        false,
+		`{"row":"r1","zone":"Europe/Paris","say":"s","fact":"f","change":"c","change_fact":"x@example.test","after":["a"]}`: false,
 	} {
 		if _, err := readSayPlan([]byte(plan)); (err == nil) != ok || !ok && !strings.Contains(err.Error(), seedToWord) {
 			t.Errorf("%s: %v", plan, err)
