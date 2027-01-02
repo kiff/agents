@@ -1163,7 +1163,9 @@ func TestTheLogGetsOutcomesAndTheTranscriptTheCalls(t *testing.T) {
 }
 
 // The workflow runs by hand, on main, on the test stack's own secrets, and
-// passes the plan and the key by the environment alone.
+// passes the key and the tries by the environment alone. The plan is read from
+// the run's event file by each step that needs it, and never stands in a step's
+// environment, which a public log prints whole.
 func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 	b, err := os.ReadFile("../../.github/workflows/e2e-say.yml")
 	if err != nil {
@@ -1172,7 +1174,7 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 	wf := string(b)
 	for _, want := range []string{"  workflow_dispatch:\n", "    environment: test\n", "    if: github.ref == 'refs/heads/main'\n", "  group: test-account-2\n",
 		"E2E_STACK: test\n", "E2E_SAY_KEY: ${{ secrets.TEST_STRIPE_API_KEY }}",
-		"PLAN: ${{ inputs.plan }}", "TRIES: ${{ inputs.tries }}", `-transcript "say-$i.md"`} {
+		"TRIES: ${{ inputs.tries }}", `-transcript "say-$i.md"`} {
 		if !strings.Contains(wf, want) {
 			t.Errorf("e2e-say.yml is missing %q", want)
 		}
@@ -1182,13 +1184,16 @@ func TestTheSayWorkflowStaysOnTheTestStack(t *testing.T) {
 			t.Errorf("a secret that isn't the test stack's: %s", strings.TrimSpace(line))
 		}
 	}
-	for _, never := range []string{"pull_request", "schedule:", "push:", "set -x", "cat say.md", "PROOF_TENANT", "SETUP_KEY"} {
+	if strings.Count(wf, `jq -r '.inputs.plan' "$GITHUB_EVENT_PATH" > say.json`) != 2 {
+		t.Error("e2e-say.yml doesn't read the plan from the run's event file in each step that uses it")
+	}
+	for _, never := range []string{"pull_request", "schedule:", "push:", "set -x", "cat say.md", "PROOF_TENANT", "SETUP_KEY", "PLAN:", "$PLAN"} {
 		if strings.Contains(wf, never) {
 			t.Errorf("e2e-say.yml has %q", never)
 		}
 	}
 	for _, line := range strings.Split(wf, "\n") {
-		if strings.Contains(line, "inputs.") && !strings.HasPrefix(strings.TrimSpace(line), "PLAN: ") && !strings.HasPrefix(strings.TrimSpace(line), "TRIES: ") && !strings.HasPrefix(strings.TrimSpace(line), "SEED: ") {
+		if strings.Contains(line, "inputs.") && !strings.Contains(line, `jq -r '.inputs.plan' "$GITHUB_EVENT_PATH"`) && !strings.HasPrefix(strings.TrimSpace(line), "TRIES: ") && !strings.HasPrefix(strings.TrimSpace(line), "SEED: ") {
 			t.Errorf("an input is used outside the environment: %s", strings.TrimSpace(line))
 		}
 	}
