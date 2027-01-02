@@ -38,8 +38,8 @@ func (s *sentMails) Send(_ context.Context, from, to string, m seedMail) (string
 	return "msg-1", nil
 }
 
-// Each of a plan's mails is sent from the writer to the kept mailbox, and the log says each one's subject, never an
-// address. With no address set, nothing is sent; a mail refused, or answered with no message id, stops the seeding.
+// Each of a plan's mails is sent from the writer to the kept mailbox, and the log says each one by its place, never its
+// subject or an address: what a try reads stays out of the public log until it's over. With no address set, nothing is sent; a mail refused, or answered with no message id, stops the seeding.
 func TestAPlansMailsAreSentFromTheWriterToTheKeptMailboxAlone(t *testing.T) {
 	mails := []seedMail{{"Quote for the kitchen", "How much for the tap?"}, {"Invoice 12", "Attached."}}
 	s := &sentMails{}
@@ -47,7 +47,7 @@ func TestAPlansMailsAreSentFromTheWriterToTheKeptMailboxAlone(t *testing.T) {
 	if err := sendMails(context.Background(), s, "writer@test.invalid", "kept@test.invalid", "run-7", mails, &out); err != nil || len(s.sent) != 2 {
 		t.Fatalf("err %v, sent %v", err, s.sent)
 	}
-	if strings.Contains(out.String(), "@") || !strings.Contains(out.String(), `"Invoice 12 (run-7)"`) || s.sent[0].Subject != "Quote for the kitchen (run-7)" || s.sent[0].Text != "How much for the tap?" {
+	if strings.Contains(out.String(), "@") || strings.Contains(out.String(), "Invoice") || out.String() != "  sent: mail 1 of 2\n  sent: mail 2 of 2\n" || s.sent[0].Subject != "Quote for the kitchen (run-7)" || s.sent[0].Text != "How much for the tap?" {
 		t.Fatalf("said %q, sent %v", out.String(), s.sent)
 	}
 	for _, c := range []struct {

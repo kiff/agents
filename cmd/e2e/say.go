@@ -177,6 +177,11 @@ func readSayPlan(b []byte) (sayPlan, error) {
 			return p, errors.New("-say: each call of judge and seed names its tool, and its arguments are an object or none")
 		}
 	}
+	// What the person says is printed in the run's log, which anyone can read, so a plan names no address anywhere: a seed
+	// writes to the kept mailbox as {seed-to}.
+	if namesAddress(b) {
+		return p, errors.New("-say: a plan names no address, since the log prints what the person says: a seed writes to the kept mailbox as " + seedToWord + ", which the seeder fills in from " + seedToEnv)
+	}
 	if len(p.Mails) > 0 && len(p.Judge) == 0 {
 		return p, errors.New("-say: mails are found by the judge's reads before the try, and the plan names none")
 	}
@@ -984,6 +989,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		stdout.hide(buysAt, payShopWord)
 	}
 	plan = plan.at(shops, payShop)
+	for _, w := range plan.theirWords() {
+		stdout.hide(w, "<row "+plan.Row+"'s words>")
+	}
 	private, err := os.OpenFile(transcript, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err

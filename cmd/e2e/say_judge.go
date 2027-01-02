@@ -310,7 +310,17 @@ func runSeed(ctx context.Context, file string, env func(string) string, out io.W
 		fmt.Fprintln(out, "  nothing to seed: the plan names no seeding and no mail")
 		return nil
 	}
+	// The log is public: a mail that's named in an error says what the try reads, so it's hidden there, as -say hides it.
+	if r, ok := out.(*redacting); ok {
+		for _, w := range plan.theirWords() {
+			r.hide(w, "<row "+plan.Row+"'s words>")
+		}
+	}
 	// Whatever's missing is said before anything is sent: a mail sent twice, by a run that's redone, is one too many.
+	calls, err := seedTo(plan.Seed, env(seedToEnv))
+	if err != nil {
+		return err
+	}
 	var s caller
 	if len(plan.Seed) > 0 {
 		if s, err = gatewayAgent(env, seederKeyEnv, &http.Client{Timeout: 60 * time.Second}); err != nil {
@@ -335,7 +345,7 @@ func runSeed(ctx context.Context, file string, env func(string) string, out io.W
 	if s == nil {
 		return nil
 	}
-	return seed(ctx, s, plan.Seed, out)
+	return seed(ctx, s, calls, out)
 }
 
 // cantShow are what a try by this plan can't show, written beside its result (the fair-try page, §6): a new person's

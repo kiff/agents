@@ -11,8 +11,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -25,6 +28,86 @@ import (
 // Coach hears a word, or the try isn't started: a mail in junk, or not arrived, would make a try that reads nothing.
 // Each round's mails carry the round's mark in their subject (E2E_SEED_ROUND, the workflow's run), so a copy from an
 // earlier round, which stays in the mailbox, is never taken for this one's.
+
+// anAddress is a mail address's shape: something, an at sign, and a name with a dot in it.
+var anAddress = regexp.MustCompile(`[^\s@"<>()]+@[^\s@"<>()]+\.[^\s@"<>()]+`)
+
+// namesAddress says whether a plan holds an address anywhere: the person's words, which the log prints, a seed's or a
+// judge's arguments, a mail, or a field's name. Each value is read as JSON reads it, so an escaped letter is the letter it
+// stands for.
+func namesAddress(plan []byte) bool {
+	var v any
+	if json.Unmarshal(plan, &v) != nil {
+		return false
+	}
+	var in func(v any) bool
+	in = func(v any) bool {
+		switch v := v.(type) {
+		case string:
+			return anAddress.MatchString(v)
+		case []any:
+			return slices.ContainsFunc(v, in)
+		case map[string]any:
+			for k, x := range v {
+				if in(k) || in(x) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return in(v)
+}
+
+// minHidden is the shortest line of a person's words that's hidden in the log: a shorter one, such as "yes", says nothing of
+// the job, and hidden it would take that word out of every line of the log.
+const minHidden = 8
+
+// theirWords are each line of what the plan has the person say, and of the mails their apps are given, as the log would
+// print them, the longest first, so a line that stands inside another is never put in its place first. The log is public,
+// and a try's words stay unread by whoever builds Coach until the try is over: they're in the transcript, which is private.
+func (p sayPlan) theirWords() []string {
+	all := slices.Concat([]string{p.Say, p.Fact, p.No, p.Change, p.ChangeFact, p.Quick}, p.Then, p.Coach, p.Stops, p.After)
+	if p.Keeps != nil {
+		all = append(all, p.Keeps.Subject, p.Keeps.Text)
+	}
+	for _, m := range p.Mails {
+		all = append(all, m.Subject, m.Text)
+	}
+	var out []string
+	for _, w := range all {
+		for _, l := range strings.Split(w, "\n") {
+			if l = strings.TrimSpace(l); utf8.RuneCountInString(l) >= minHidden && !slices.Contains(out, l) {
+				out = append(out, l)
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b string) int { return len(b) - len(a) })
+	return out
+}
+
+// seedToWord stands for the kept mailbox in a seed's arguments: the seeder puts in E2E_SEED_TO, so no plan holds its address.
+const seedToWord = "{seed-to}"
+
+// seedTo is each seeding call with the kept mailbox's address in the place of its word. A seed that names it, with no
+// address given, is an error before anything is sent.
+func seedTo(calls []appCall, to string) ([]appCall, error) {
+	out := slices.Clone(calls)
+	for i, c := range out {
+		if !bytes.Contains(c.Arguments, []byte(seedToWord)) {
+			continue
+		}
+		if to == "" {
+			return nil, errors.New("-seed: the plan's seed writes to " + seedToWord + ", and " + seedToEnv + " names no mailbox")
+		}
+		q, err := json.Marshal(to)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Arguments = bytes.ReplaceAll(c.Arguments, []byte(seedToWord), q[1:len(q)-1])
+	}
+	return out, nil
+}
 
 const (
 	seedFromEnv     = "E2E_SEED_FROM"
@@ -61,7 +144,7 @@ func sendMails(ctx context.Context, s mailSender, from, to, round string, mails 
 	if from == "" || to == "" {
 		return errors.New("the plan names mails, and the seeder's sending needs " + seedFromEnv + " and " + seedToEnv)
 	}
-	for _, m := range mails {
+	for i, m := range mails {
 		m = m.in(round)
 		id, err := s.Send(ctx, from, to, m)
 		if err != nil {
@@ -70,7 +153,7 @@ func sendMails(ctx context.Context, s mailSender, from, to, round string, mails 
 		if id == "" {
 			return fmt.Errorf("the mail %q: SES answered with no message id", m.Subject)
 		}
-		fmt.Fprintf(out, "  sent: %q\n", m.Subject)
+		fmt.Fprintf(out, "  sent: mail %d of %d\n", i+1, len(mails))
 	}
 	return nil
 }

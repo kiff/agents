@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -176,6 +177,46 @@ func TestAPlanWithJudgeReadsNamesWhatItKeeps(t *testing.T) {
 	}
 }
 
+// A plan names no address, since whoever sees the run may see it: a seed writes to the kept mailbox as {seed-to}, and the
+// seeder puts in the one its environment gives, or sends nothing.
+func TestASeedNamesTheKeptMailboxByItsWord(t *testing.T) {
+	const start = `{"row":"r1","zone":"Europe/Paris","say":"s","fact":"f","seed":[{"tool":"SEND","arguments":`
+	const judged = `,"kept":["Mail"],"judge":[{"tool":"LIST"`
+	for plan, ok := range map[string]bool{
+		start + `{"to":"someone@example.test"}}]}`:                                                                          false,
+		start + `{"to":"someone\u0040example.test"}}]}`:                                                                     false,
+		start + `{"to":["a","b@example.test"]}}]}`:                                                                          false,
+		start + `{"someone@example.test":"to"}}]}`:                                                                          false,
+		start + `{"to":"{seed-to}","text":"Lunch @ noon, ping @team"}}]}`:                                                   true,
+		start + `{"to":"{seed-to}"}}]` + judged + `,"arguments":{"q":"to:x@example.test"}}]}`:                               false,
+		start + `{"to":"{seed-to}"}}]` + judged + `}],"mails":[{"subject":"Hi","text":"Write to x@example.test"}]}`:         false,
+		start + `{"to":"{seed-to}"}}]` + judged + `}],"mails":[{"subject":"Hi","text":"Lunch @ noon"}]}`:                    true,
+		`{"row":"r1","zone":"Europe/Paris","say":"Send it to x@example.test","fact":"f"}`:                                   false,
+		`{"row":"r1","zone":"Europe/Paris","say":"s","fact":"Mine is x@example.test"}`:                                      false,
+		`{"row":"r1","zone":"Europe/Paris","say":"s","fact":"f","then":["and copy x@example.test"]}`:                        false,
+		`{"row":"r1","zone":"Europe/Paris","say":"s","fact":"f","change":"c","change_fact":"x@example.test","after":["a"]}`: false,
+	} {
+		if _, err := readSayPlan([]byte(plan)); (err == nil) != ok || !ok && !strings.Contains(err.Error(), seedToWord) {
+			t.Errorf("%s: %v", plan, err)
+		}
+	}
+	calls := []appCall{{Tool: "SEND", Arguments: json.RawMessage(`{"to":"{seed-to}"}`)}, {Tool: "ADD", Arguments: json.RawMessage(`{"title":"x"}`)}}
+	got, err := seedTo(calls, `kept"@example.test`)
+	if err != nil || string(got[0].Arguments) != `{"to":"kept\"@example.test"}` || string(got[1].Arguments) != `{"title":"x"}` || string(calls[0].Arguments) != `{"to":"{seed-to}"}` {
+		t.Errorf("the kept mailbox wasn't put in its word's place, as JSON, on a copy: %v %s", err, got)
+	}
+	if _, err := seedTo(calls, ""); err == nil || !strings.Contains(err.Error(), seedToEnv) {
+		t.Errorf("a seed to the kept mailbox went with no mailbox given: %v", err)
+	}
+	// With none given, nothing is sent: the error comes before the seeder is even looked for.
+	plan := t.TempDir() + "/p.json"
+	_ = os.WriteFile(plan, []byte(start+`{"to":"{seed-to}"}}]}`), 0o600)
+	stack := func(k string) string { return map[string]string{"E2E_STACK": "test"}[k] }
+	if err := runSeed(context.Background(), plan, stack, io.Discard); err == nil || !strings.Contains(err.Error(), seedToEnv) {
+		t.Errorf("a seed to the kept mailbox ran with no mailbox given: %v", err)
+	}
+}
+
 // Seeding stops at the first call refused, and needs the seeder; a plan with none seeds nothing. The test stack alone.
 func TestSeedingStopsAtARefusal(t *testing.T) {
 	calls := []appCall{{Tool: "SEND_ONE"}, {Tool: "SEND_TWO"}, {Tool: "SEND_THREE"}}
@@ -212,6 +253,18 @@ func TestSeedingStopsAtARefusal(t *testing.T) {
 		!strings.Contains(s, "E2E_SEED_FROM: ${{ secrets.TEST_E2E_SEED_FROM }}") || !strings.Contains(s, "E2E_SEED_TO: ${{ secrets.TEST_E2E_SEED_TO }}") ||
 		!strings.Contains(s, "E2E_SEED_IDENTITY: ${{ secrets.TEST_E2E_SEED_IDENTITY }}") {
 		t.Error("the say workflow doesn't seed once, before the tries, and only when asked")
+	}
+	// Each step that runs the program names the test stack's addresses, since the program checks them first in every mode:
+	// the seed's step, without them, was refused before it seeded anything.
+	for i, step := range strings.Split(s, "      - name: ")[1:] {
+		if !strings.Contains(step, "go build -o e2e ./cmd/e2e") {
+			continue
+		}
+		for _, want := range []string{"E2E_STACK: test\n", "E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}\n", "E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}\n"} {
+			if !strings.Contains(step, want) {
+				t.Errorf("step %d runs the program without %q", i+1, strings.TrimSpace(want))
+			}
+		}
 	}
 	// Each attempt of a run is a round of its own: an attempt started again never takes an earlier one's mails.
 	if strings.Count(s, "github.run_attempt") != 2 {
@@ -305,3 +358,74 @@ func TestTheJudgeCallsEachReadByItsServedName(t *testing.T) {
 		t.Fatal("a connection waiting for its yes served a read")
 	}
 }
+
+// The log is public, and a try's words stay unread by whoever builds Coach until it's over: each line of what the person
+// says, and of the mails their apps are given, is hidden there as the row's words, with a mask for each line in CI. A short
+// line such as "yes" stays: hidden, it would take that word out of every line.
+func TestTheLogNamesTheRowAndNotItsWords(t *testing.T) {
+	p, err := readSayPlan([]byte(`{"row":"f1-r3","zone":"Europe/Paris","say":"Tell me what came in this week","fact":"Only the invoices.\nIn euros, please.","then":["yes","And the one from the plumber?"],` +
+		`"kept":["Mail"],"judge":[{"tool":"LIST_MAILS"}],"mails":[{"subject":"Invoice for the kitchen tap","text":"Total due: 80 euros"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := p.theirWords()
+	for _, want := range []string{"Tell me what came in this week", "Only the invoices.", "In euros, please.", "And the one from the plumber?", "Invoice for the kitchen tap", "Total due: 80 euros"} {
+		if !slices.Contains(words, want) {
+			t.Errorf("%q isn't hidden: %q", want, words)
+		}
+	}
+	if slices.Contains(words, "yes") || slices.Contains(words, "f1-r3") || slices.Contains(words, "LIST_MAILS") || !slices.IsSortedFunc(words, func(a, b string) int { return len(b) - len(a) }) {
+		t.Errorf("a short line, the row or a tool is hidden, or the longest don't come first: %q", words)
+	}
+	var log bytes.Buffer
+	out := &redacting{w: &log, ci: true}
+	for _, w := range words {
+		out.hide(w, "<row "+p.Row+"'s words>")
+	}
+	fmt.Fprintf(out, "== said: %s\n", p.Say)
+	fmt.Fprintf(out, "FAIL: asking Coach %q: no answer\n", p.Then[1])
+	// A mask is a command to the runner, which it takes and never shows: what's shown is every other line.
+	var shown []string
+	for _, l := range strings.Split(log.String(), "\n") {
+		if !strings.HasPrefix(l, "::add-mask::") {
+			shown = append(shown, l)
+		}
+	}
+	got := strings.Join(shown, "\n")
+	if strings.Contains(got, "came in this week") || strings.Contains(got, "plumber?\"") || !strings.Contains(got, "== said: <row f1-r3's words>\n") || !strings.Contains(got, `FAIL: asking Coach "<row f1-r3's words>": no answer`) {
+		t.Errorf("the log says the person's words:\n%s", got)
+	}
+	if masks := strings.Count(log.String(), "::add-mask::"); masks != len(words) {
+		t.Errorf("%d mask(s) for %d line(s) of their words", masks, len(words))
+	}
+	for _, l := range strings.Split(log.String(), "\n") {
+		if m, ok := strings.CutPrefix(l, "::add-mask::"); ok && !slices.Contains(words, m) {
+			t.Errorf("a mask that isn't one whole line of their words: %q", l)
+		}
+	}
+	// Both steps hide them before anything is printed: -say once the shops are in their words' place, -seed before a mail goes.
+	b, err := os.ReadFile("say.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := string(b)[strings.Index(string(b), "func sayRun("):]
+	if at, hid, said := strings.Index(run, "plan = plan.at(shops, payShop)"), strings.Index(run, "for _, w := range plan.theirWords() {"), strings.Index(run, `"== said: %s\n"`); at < 0 || hid < at || said < hid {
+		t.Errorf("-say doesn't hide the person's words before it prints: at %d, hidden %d, said %d", at, hid, said)
+	}
+	j, err := os.ReadFile("say_judge.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedRun := string(j)[strings.Index(string(j), "func runSeed("):]
+	if hid, sent := strings.Index(seedRun, "for _, w := range plan.theirWords() {"), strings.Index(seedRun, "sendMails("); hid < 0 || sent < hid {
+		t.Errorf("-seed doesn't hide the mails before it sends them: hidden %d, sent %d", hid, sent)
+	}
+	var sent bytes.Buffer
+	if err := sendMails(context.Background(), okSender{}, "a", "b", "", p.Mails, &sent); err != nil || sent.String() != "  sent: mail 1 of 1\n" {
+		t.Errorf("the seed names a mail by its subject: %v %q", err, sent.String())
+	}
+}
+
+type okSender struct{}
+
+func (okSender) Send(context.Context, string, string, seedMail) (string, error) { return "m1", nil }
