@@ -661,8 +661,11 @@ func startsAsApproved(c Component) error {
 // that nothing would run. tafs checks how often it runs.
 func isCron(s string) bool {
 	_, err := schedule.ParseCron(s)
-	return err == nil
+	return err == nil && cronShape.MatchString(s)
 }
+
+// cronShape is five fields, one space apart, of what a cron's fields are written with: what tafs cloud reads as the engine does.
+var cronShape = regexp.MustCompile(`^[0-9*/,#L-]+( [0-9*/,#L-]+){4}$`)
 
 // cronForms is what a cron may be, for a refusal.
 const cronForms = `five cron fields in the person's own time, such as "0 9 * * 1-5", "0 9 * * 1#1" for the month's first Monday, "0 9 * * 5L" for its last Friday or "0 9 L * *" for its last day`

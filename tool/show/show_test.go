@@ -1035,14 +1035,15 @@ func TestACardSaysOnlyATimeTheEngineRuns(t *testing.T) {
 	for cron, ok := range map[string]bool{
 		"0 9 * * 1-5": true, "0 9 * * 1#1": true, "30 18 * * 5L": true, "0 9 L * *": true, "0 9 L 1,7 *": true,
 		"0 9 1 * 1": false, "0 9 1-7 * 1": false, "0 9 * * 1#6": false, "0 9 L * 1": false, "09 9 * * 1": false,
+		"0  9 * * 1-5": false, "+0 9 * * 1-5": false, " 0 9 * * 1-5": false,
 	} {
 		approval := `{"type":"approval","id":"desk-setup","draft":"draft_11","cron":"` + cron + `","asked":"as they said it","at_setup":{"runs":false},"taf":{"agent":"","name":"Desk","kickoff":"Work the desk.","timed":true}}`
 		result := `{"type":"result","id":"done","taf":{"agent":"desk","name":"Desk","draft":"drf_01","kickoff":"Work the desk.","cron":"` + cron + `","timed":true},"text":"done"}`
 		for what, in := range map[string]string{"an approval": approval, "a result": result} {
 			r := call(t, in)
 			want := `"0 9 * * 1#1" for the month's first Monday`
-			if strings.HasPrefix(cron, "09 ") { // a cron, whose minute isn't one number as a timed taf's is
-				want = "minute is one number"
+			if !strings.HasPrefix(cron, "0 9 ") { // its minute is what's wrong, said first for a timed taf
+				want = `such as "0 9 * * 1-5"`
 			}
 			if r.IsError == ok || !ok && !strings.Contains(r.Text, want) {
 				t.Errorf("%s with %q: %+v", what, cron, r)
