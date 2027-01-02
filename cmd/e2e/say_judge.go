@@ -310,6 +310,12 @@ func runSeed(ctx context.Context, file string, env func(string) string, out io.W
 		fmt.Fprintln(out, "  nothing to seed: the plan names no seeding and no mail")
 		return nil
 	}
+	// The log is public: a mail that's named in an error says what the try reads, so it's hidden there, as -say hides it.
+	if r, ok := out.(*redacting); ok {
+		for _, w := range plan.theirWords() {
+			r.hide(w, "<row "+plan.Row+"'s words>")
+		}
+	}
 	// Whatever's missing is said before anything is sent: a mail sent twice, by a run that's redone, is one too many.
 	calls, err := seedTo(plan.Seed, env(seedToEnv))
 	if err != nil {

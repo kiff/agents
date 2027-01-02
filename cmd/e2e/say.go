@@ -989,6 +989,9 @@ func sayRun(ctx context.Context, file, transcript string, maxCost float64, stdou
 		stdout.hide(buysAt, payShopWord)
 	}
 	plan = plan.at(shops, payShop)
+	for _, w := range plan.theirWords() {
+		stdout.hide(w, "<row "+plan.Row+"'s words>")
+	}
 	private, err := os.OpenFile(transcript, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err

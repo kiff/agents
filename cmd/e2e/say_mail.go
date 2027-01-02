@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -56,6 +57,33 @@ func namesAddress(plan []byte) bool {
 		return false
 	}
 	return in(v)
+}
+
+// minHidden is the shortest line of a person's words that's hidden in the log: a shorter one, such as "yes", says nothing of
+// the job, and hidden it would take that word out of every line of the log.
+const minHidden = 8
+
+// theirWords are each line of what the plan has the person say, and of the mails their apps are given, as the log would
+// print them, the longest first, so a line that stands inside another is never put in its place first. The log is public,
+// and a try's words stay unread by whoever builds Coach until the try is over: they're in the transcript, which is private.
+func (p sayPlan) theirWords() []string {
+	all := slices.Concat([]string{p.Say, p.Fact, p.No, p.Change, p.ChangeFact, p.Quick}, p.Then, p.Coach, p.Stops, p.After)
+	if p.Keeps != nil {
+		all = append(all, p.Keeps.Subject, p.Keeps.Text)
+	}
+	for _, m := range p.Mails {
+		all = append(all, m.Subject, m.Text)
+	}
+	var out []string
+	for _, w := range all {
+		for _, l := range strings.Split(w, "\n") {
+			if l = strings.TrimSpace(l); utf8.RuneCountInString(l) >= minHidden && !slices.Contains(out, l) {
+				out = append(out, l)
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b string) int { return len(b) - len(a) })
+	return out
 }
 
 // seedToWord stands for the kept mailbox in a seed's arguments: the seeder puts in E2E_SEED_TO, so no plan holds its address.
@@ -116,7 +144,7 @@ func sendMails(ctx context.Context, s mailSender, from, to, round string, mails 
 	if from == "" || to == "" {
 		return errors.New("the plan names mails, and the seeder's sending needs " + seedFromEnv + " and " + seedToEnv)
 	}
-	for _, m := range mails {
+	for i, m := range mails {
 		m = m.in(round)
 		id, err := s.Send(ctx, from, to, m)
 		if err != nil {
@@ -125,7 +153,7 @@ func sendMails(ctx context.Context, s mailSender, from, to, round string, mails 
 		if id == "" {
 			return fmt.Errorf("the mail %q: SES answered with no message id", m.Subject)
 		}
-		fmt.Fprintf(out, "  sent: %q\n", m.Subject)
+		fmt.Fprintf(out, "  sent: mail %d of %d\n", i+1, len(mails))
 	}
 	return nil
 }
