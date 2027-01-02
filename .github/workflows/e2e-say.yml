@@ -60,6 +60,9 @@ jobs:
         if: env.SEED == 'true'
         env:
           E2E_STACK: test
+          # The test stack's addresses, as the tries have them: every run of the program checks them first, the seed's too.
+          E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}
+          E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}
           # The seeder that puts in what a plan reads (a Card pinned to our own test mailboxes and calendars), and the two
           # addresses its mails go from and to: secrets, never in a plan or the log.
           E2E_KIFF_GATEWAY: ${{ secrets.TEST_E2E_KIFF_GATEWAY }}

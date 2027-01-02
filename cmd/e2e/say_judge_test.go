@@ -249,6 +249,18 @@ func TestSeedingStopsAtARefusal(t *testing.T) {
 		!strings.Contains(s, "E2E_SEED_IDENTITY: ${{ secrets.TEST_E2E_SEED_IDENTITY }}") {
 		t.Error("the say workflow doesn't seed once, before the tries, and only when asked")
 	}
+	// Each step that runs the program names the test stack's addresses, since the program checks them first in every mode:
+	// the seed's step, without them, was refused before it seeded anything.
+	for i, step := range strings.Split(s, "      - name: ")[1:] {
+		if !strings.Contains(step, "go build -o e2e ./cmd/e2e") {
+			continue
+		}
+		for _, want := range []string{"E2E_STACK: test\n", "E2E_PLANQUE: ${{ secrets.TEST_E2E_PLANQUE }}\n", "E2E_TAFS_CLOUD: ${{ secrets.TEST_E2E_TAFS_CLOUD }}\n"} {
+			if !strings.Contains(step, want) {
+				t.Errorf("step %d runs the program without %q", i+1, strings.TrimSpace(want))
+			}
+		}
+	}
 	// Each attempt of a run is a round of its own: an attempt started again never takes an earlier one's mails.
 	if strings.Count(s, "github.run_attempt") != 2 {
 		t.Error("a run's mark doesn't name its attempt, where it seeds and where it waits")
