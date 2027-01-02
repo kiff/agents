@@ -429,3 +429,32 @@ func TestTheLogNamesTheRowAndNotItsWords(t *testing.T) {
 type okSender struct{}
 
 func (okSender) Send(context.Context, string, string, seedMail) (string, error) { return "m1", nil }
+
+// -say hides the person's words in its log before it prints, run and not read: it stops where it opens the transcript, just
+// after, and by then what it writes says the row's words in their place, with a mask for each line in CI.
+func TestSayHidesThePersonsWordsBeforeItPrints(t *testing.T) {
+	dir := t.TempDir()
+	plan := dir + "/p.json"
+	const say, fact = "Tell me what came in this week", "Only the invoices, in euros"
+	if err := os.WriteFile(plan, []byte(`{"row":"f1-r3","zone":"Europe/Paris","say":"`+say+`","fact":"`+fact+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	out := &redacting{w: &log, ci: true}
+	env := func(k string) string { return map[string]string{"E2E_STACK": "test", sayKeyEnv: "rk_test_x"}[k] }
+	if err := sayRun(context.Background(), plan, dir+"/no such folder/t.md", 1, out, env); err == nil {
+		t.Fatal("-say went on with no transcript to write to")
+	}
+	fmt.Fprintf(out, "== said: %s\n  fact: %s\n", say, fact)
+	var masks, shown []string
+	for _, l := range strings.Split(log.String(), "\n") {
+		if m, ok := strings.CutPrefix(l, "::add-mask::"); ok {
+			masks = append(masks, m)
+		} else {
+			shown = append(shown, l)
+		}
+	}
+	if !slices.Contains(masks, say) || !slices.Contains(masks, fact) || strings.Join(shown, "\n") != "== said: <row f1-r3's words>\n  fact: <row f1-r3's words>\n" {
+		t.Errorf("-say printed the person's words: masks %q, shown %q", masks, shown)
+	}
+}
